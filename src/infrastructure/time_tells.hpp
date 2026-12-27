@@ -6,9 +6,11 @@
 
 #include <chrono>
 #include <filesystem>
+#include <map>
 #include <string>
 #include <vector>
 
+#include "application/path_key.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -60,6 +62,19 @@ public:
     }
     // One of them was seen to change, or could not be looked at.
     bool changed() const { return m_changed; }
+
+    // The files whose time is well ahead of the clock, by normalizedPathKey(),
+    // for ContentStamp::goByTimesAhead().
+    std::map<std::string, std::filesystem::file_time_type> timesAhead() const
+    {
+        std::map<std::string, std::filesystem::file_time_type> ahead;
+        for (const Seen &seen : m_files) {
+            if (seen.stamp.looked && seen.stamp.present && timeIsWellAhead(seen.stamp.modified)) {
+                ahead.emplace(application::normalizedPathKey(pathToUtf8(seen.file)), seen.stamp.modified);
+            }
+        }
+        return ahead;
+    }
 
 private:
     struct Seen {

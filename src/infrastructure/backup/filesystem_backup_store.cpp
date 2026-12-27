@@ -1486,7 +1486,9 @@ FilesystemBackupStore::Unwritten FilesystemBackupStore::unwritten(const fs::path
     if (!recordStillThere(recordDir)) {
         return {pathToUtf8(target), "the stick was taken out"};
     }
-    return {pathToUtf8(target), whyNotWritten(), notWrittenForWantOfALook()};
+    const bool couldNotLook = notWrittenForWantOfALook();
+    return {pathToUtf8(target), whyNotWritten(), couldNotLook,
+            !couldNotLook && lastReplaceFoundFileOpen() && !lastReplaceFoundFileChanged()};
 }
 
 bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const OpenedArchive &opened,

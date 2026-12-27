@@ -19,7 +19,10 @@
 #include "infrastructure/paths/presence.hpp"
 #include "infrastructure/own_folder.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/library_watch.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/settle_for_put_back.hpp"
+#include "infrastructure/unreadable_for_testing.hpp"
 #include "infrastructure/stick_catalog_stamps.hpp"
 #include <algorithm>
 #include <cctype>
@@ -123,14 +126,17 @@ public:
     }
     // A database settled in place holds whatever its -wal or -journal held:
     // Seabass's own only when the undo did not go on over a yes (#413).
+    void mayBeWritten(const std::string &path) override { m_ctx.noteMayBeWritten(path); }
     void settled(const std::string &path, const std::string &whole) override
     {
+        m_ctx.noteMayBeWritten(path);
         if (!m_ctx.wentOverAYes()) {
             m_ctx.noteWriteBegun(path, whole);
         }
     }
     void landed(const std::string &path, const std::string &digest) override
     {
+        m_ctx.noteMayBeWritten(path);
         const std::size_t bar = digest.find('|');
         if (bar != std::string::npos) {
             m_ctx.noteWrittenFile(path, digest.substr(0, bar), digest.substr(bar + 1));
@@ -190,6 +196,28 @@ void SaveContext::noteWriteBegun(const std::string &path, const std::string &who
     const std::string key = application::normalizedPathKey(path);
     const std::lock_guard<std::mutex> guard(m_writtenLock);
     m_cutOffWrites.wholes[key].push_back(whole);
+}
+
+void SaveContext::noteMayBeWritten(const std::string &path)
+{
+    const std::lock_guard<std::mutex> guard(m_writtenLock);
+    m_mayBeWritten.insert(application::normalizedPathKey(path));
+}
+
+bool SaveContext::heldAndNeverWritten(const Checkpoint &checkpoint) const
+{
+    if (!checkpoint.asCopied) {
+        return false;
+    }
+    {
+        const std::lock_guard<std::mutex> guard(m_writtenLock);
+        if (m_mayBeWritten.contains(application::normalizedPathKey(checkpoint.original))) {
+            return false;
+        }
+    }
+    const auto now = infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(checkpoint.original), 100);
+    return now.looked && now.present && !now.headRead && now.sameAsFarAsRead(*checkpoint.asCopied)
+           && (checkpoint.timeTold || m_everyWriteIsTold) && infrastructure::fileIsHeldOpen(checkpoint.original);
 }
 
 CutOffWrites SaveContext::cutOffWrites() const
@@ -2074,6 +2102,9 @@ bool sameBytes(const std::string &a, const std::string &b)
     if (fs::file_size(pathFromUtf8(a), ec) != fs::file_size(pathFromUtf8(b), ec) || ec) {
         return false;
     }
+    if (infrastructure::unreadableForTesting(b)) {
+        return false;
+    }
     std::ifstream left(pathFromUtf8(a), std::ios::binary);
     std::ifstream right(pathFromUtf8(b), std::ios::binary);
     // "I could not read them" is not "they are the same". Neither
@@ -2328,6 +2359,13 @@ void SaveContext::protectFile(const std::string &file, std::vector<std::string> 
             const fs::file_time_type before = fs::last_write_time(memberPath, timeEc);
             if (!timeEc) {
                 checkpoint.before = before;
+            }
+            if (infrastructure::isLibraryFile(member)) {
+                auto is = infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(member), 100);
+                if (is.looked && is.present) {
+                    checkpoint.timeTold = !infrastructure::timeMayHideAWrite(is.modified);
+                    checkpoint.asCopied = std::move(is);
+                }
             }
         }
         if (!isFile) {
@@ -3157,6 +3195,14 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
                 // database whose own transaction went back): noted as a
                 // put-back, for the earlier save's Undo.
                 notePutBackTime(*it);
+                continue;
+            }
+            // Waited for, it would be put back over what it already is, or
+            // said to hold what this save wrote.
+            if (!changedByOthers(it->original) && heldAndNeverWritten(*it)) {
+                if (hasStick()) {
+                    log().record("put back: " + it->original + " was never written, and another program has it open");
+                }
                 continue;
             }
             (void)mayReplace(it->original);

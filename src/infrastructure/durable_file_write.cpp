@@ -1324,6 +1324,13 @@ bool observingDurableWrites()
     return writeObserver != nullptr;
 }
 
+void noteMayBeWritten(const std::string &path)
+{
+    if (writeObserver) {
+        writeObserver->mayBeWritten(path);
+    }
+}
+
 void noteSettledInPlace(const std::string &path, const std::string &whole)
 {
     if (writeObserver) {

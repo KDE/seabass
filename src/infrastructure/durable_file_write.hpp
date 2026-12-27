@@ -309,6 +309,9 @@ public:
         (void)path;
         (void)whole;
     }
+    // `path` is about to be written another way than by a durable write:
+    // whether that works or not, it may not be as it was.
+    virtual void mayBeWritten(const std::string &path) { (void)path; }
 };
 
 // For a change made in place, outside the durable writes: tells this
@@ -317,6 +320,7 @@ public:
 // worth reading otherwise).
 bool observingDurableWrites();
 void noteSettledInPlace(const std::string &path, const std::string &whole);
+void noteMayBeWritten(const std::string &path);
 
 // While it lives, `observer` is told this thread's durable writes.
 class ObservedDurableWrites

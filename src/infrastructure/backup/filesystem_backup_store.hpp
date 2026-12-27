@@ -200,6 +200,8 @@ public:
         std::string why;
         // It could not be looked at first, which may be over by the next try.
         bool couldNotLook = false;
+        // Another program had it open to the end of the wait.
+        bool heldOpen = false;
     };
     const std::optional<Unwritten> &lastRestoreUnwritten() const { return m_lastRestoreUnwritten; }
     // The file a save moved that made the last restore() fail, as it is in both

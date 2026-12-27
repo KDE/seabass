@@ -1525,6 +1525,58 @@ int main()
             }
         }
     }
+    // Another program has m.db to itself from before the undo comes to it to
+    // the end, so nothing is written to it: the undo says that, and what to
+    // do, once, and waits once.
+    for (const std::string left : {"", "-wal"}) {
+        for (const bool coarse : {false, true}) {
+            const std::string what = "never written" + left + (coarse ? ", its time not telling" : "");
+#if defined(_WIN32)
+            if (coarse) {
+                continue;  // the steps are simulated
+            }
+#endif
+            const Stick stick("never_written");
+            const fs::path log = pathFromUtf8(pathToUtf8(stick.db) + "-wal");
+            const fs::path dir = stick.root / "Seabass" / "backups";
+            infrastructure::backup::FilesystemBackupStore store(pathToUtf8(dir));
+            // Restored last record first: export.pdb, then m.db.
+            const std::string engine = store.backup({pathToUtf8(stick.db)}, "engine").id;
+            const std::string rekordbox = store.backup({pathToUtf8(stick.pdb)}, "rekordbox").id;
+            write(stick.pdb, "pdb saved");
+            write(stick.db, "db saved");
+            if (!left.empty()) {
+                write(log, "log saved");
+            }
+            std::optional<testing::OneTimeStep> step;
+            if (coarse) {
+                step.emplace(3600s);
+            }
+            std::unique_ptr<HeldAndChanged> other;
+            infrastructure::setDurableStepFailureForTests([&](const std::string &path, infrastructure::DurableStep) {
+                if (!other && pathFromUtf8(path) == pathFromUtf8(pathToUtf8(stick.pdb) + ".tmp-seabass-write")) {
+                    other = std::make_unique<HeldAndChanged>(stick.db, fs::path(), ForGood, true);
+                }
+                return 0;
+            });
+            const auto started = Clock::now();
+            const SaveLoopResult result = stick.save({std::make_shared<RestoreBackupsChange>(
+                std::vector<UndoableBackup>{{pathToQString(dir), QString::fromStdString(engine)},
+                                            {pathToQString(dir), QString::fromStdString(rekordbox)}})});
+            const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started);
+            infrastructure::setDurableStepFailureForTests(nullptr);
+            check(other != nullptr, what + ": it was held");
+            other.reset();
+            check(result.error
+                      == "Undo Last Save stopped: the Engine library could not be put back: another program has it open. Nothing it had "
+                         "restored was kept. Close that program, then press Undo Last Save again.",
+                  what + ": said once: " + result.error.toStdString());
+            check(result.rolledBack && read(stick.pdb) == "pdb saved" && read(stick.db) == "db saved"
+                      && (left.empty() || read(log) == "log saved"),
+                  what + ": all as before the undo");
+            check(took < 9s, what + ": waited for once (" + std::to_string(took.count()) + " ms)");
+        }
+    }
     // Held to the end of the wait: what to do about that comes first.
     for (const bool undo : {false, true}) {
         const Stick stick("held_to_the_end");
@@ -1556,8 +1608,8 @@ int main()
         other.reset();
         const std::string said = result.error.toStdString();
         std::cout << "  held to the end" << (undo ? " of an undo" : "") << ", said: " << said << "\n";
-        check(said.find(undo ? ". Close the other program without saving to the stick with it, make sure that"
-                             : "To put it back, close the other program without saving to the stick with it, make sure that")
+        check(said.find(undo ? ". Close the other program without saving to the stick with it, then press Undo Last Save again."
+                             : "To put it back, close the other program without saving to the stick with it, then press Discard and Undo Last Save.")
                   != std::string::npos,
               std::string("held to the end") + (undo ? " of an undo" : "") + ", close that program first: " + said);
     }

@@ -462,6 +462,7 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
                 }
                 SettleTry last;
                 std::optional<SinceLooked> beforeWait;
+                noteMayBeWritten(pathToUtf8(target));
                 if (settleSidecarsInPlace(target, why, &last, stillSameOnceOpen, [&] {
                         if (!beforeWait) {
                             beforeWait.emplace(putBack);
@@ -519,6 +520,7 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
                 }
                 fs::rename(longPathSafe(restored), longPathSafe(target), ec);
                 if (!ec) {
+                    noteMayBeWritten(pathToUtf8(target));
                     since.nowHolds(its);
                 }
                 return !ec;
@@ -622,6 +624,9 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
             return since.refuses();
         }
         fs::rename(longPathSafe(restored), longPathSafe(target), ec);
+        if (!ec) {
+            noteMayBeWritten(pathToUtf8(target));
+        }
         return !ec;
     }, asked);
     if (refused(ended)) {

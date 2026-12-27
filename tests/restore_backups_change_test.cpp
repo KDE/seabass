@@ -43,6 +43,7 @@
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
@@ -152,6 +153,40 @@ struct DamagedFile {
     DamagedFile(const DamagedFile &) = delete;
     DamagedFile &operator=(const DamagedFile &) = delete;
 };
+
+// Times as FAT keeps them, in steps of two seconds.
+struct FatTimes {
+    FatTimes()
+    {
+        seabass::infrastructure::fileTimeHooksForTesting() = {
+            [](const fs::path &, fs::file_time_type real) {
+                return fs::file_time_type(real.time_since_epoch() - real.time_since_epoch() % std::chrono::seconds(2));
+            },
+            [] { return fs::file_time_type::clock::now(); }};
+    }
+    ~FatTimes() { seabass::infrastructure::fileTimeHooksForTesting() = {}; }
+    FatTimes(const FatTimes &) = delete;
+    FatTimes &operator=(const FatTimes &) = delete;
+};
+
+// `undo`, and `at` run on its own thread, once, when it says a status that
+// begins with `status`.
+SaveLoopResult runUndoAnd(const fs::path &pioneer, const std::shared_ptr<RestoreBackupsChange> &undo, const QString &status,
+                          std::function<void()> at)
+{
+    CancellationToken token;
+    SaveContext ctx(token, application::NullProgressReporter::instance(), [&](const QString &text) {
+        if (at && text.startsWith(status)) {
+            std::exchange(at, {})();
+        }
+    }, seabass::gui::pathToQString(pioneer), {});
+    const SaveLoopResult result = runSaveLoop({undo}, ctx);
+    if (at) {
+        std::cerr << "FAILED: the undo never said: " << status.toStdString() << ": " << result.error.toStdString() << std::endl;
+        std::exit(1);
+    }
+    return result;
+}
 
 // What an undo copied aside before it wrote: the files of every record it
 // made, by the file names they hold.
@@ -1083,6 +1118,105 @@ int main()
         }
     }
     std::cout << "case 18 (a damaged database is left out of the undo's copy with its -wal) OK\n";
+
+    // 18b. The same with times as FAT keeps them, right after the write: what
+    //      a damaged database holds can't be compared, so the undo waits until
+    //      its time tells (#517). One written while it waits stays.
+    for (const bool theyWrite : {false, true}) {
+        const std::string what = std::string("case 18b") + (theyWrite ? ", written meanwhile" : "");
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_damaged_database_fat");
+        const SavedStick saved(scratch.path);
+        const fs::path db = scratch.path / "Engine Library" / "Database2" / "m.db";
+        const fs::path wal = pathFromUtf8(seabass::pathToUtf8(db) + "-wal");
+        write(db, "db-before");
+        write(wal, "wal-before");
+        const fs::path backupDir = scratch.path / "Seabass" / "backups";
+        const std::string record = FilesystemBackupStore(seabass::pathToUtf8(backupDir))
+                                       .backup({seabass::pathToUtf8(wal), seabass::pathToUtf8(saved.pdb), seabass::pathToUtf8(db)}, "engine-save")
+                                       .id;
+        write(db, "db-after");
+        write(wal, "wal-after");
+        const DamagedFile damaged(db, "db-after");
+        const FatTimes times;
+        const SaveLoopResult result = runUndoAnd(
+            saved.pioneer,
+            std::make_shared<RestoreBackupsChange>(
+                std::vector<UndoableBackup>{{seabass::gui::pathToQString(backupDir), QString::fromStdString(record)}}),
+            QStringLiteral("Making sure that nothing is still writing"), [&] {
+                if (theyWrite) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(2100));  // into the next step
+                    write(db, "theirs");
+                }
+            });
+        const bool asMeant = theyWrite
+            ? result.error == QStringLiteral("Undo Last Save stopped: the Engine library could not be put back: another program is "
+                                             "still writing there. Nothing was changed. Close that program, then press Undo Last "
+                                             "Save again.")
+                && read(db) == "theirs" && read(wal) == "wal-after" && read(saved.pdb) == "pdb-after"
+            : result.error.isEmpty() && read(db) == "db-before" && read(wal) == "wal-before" && read(saved.pdb) == "pdb-before";
+        if (!asMeant) {
+            std::cerr << "FAILED: " << what << ": \"" << read(db) << "\" \"" << read(wal) << "\" \"" << read(saved.pdb) << "\" "
+                      << result.error.toStdString() << std::endl;
+            return 1;
+        }
+        std::cout << what << " (a damaged database on FAT) OK\n";
+    }
+
+    // 18c. After a cut-off run and the yes, another program writes the damaged
+    //      library while the backups are checked: it stays (#517). Or it reads
+    //      again by then: a copy of it is kept, and nothing else is said.
+    for (const bool thePdb : {false, true}) {
+        for (const bool readsAgain : {false, true}) {
+            const std::string what = std::string("case 18c, ") + (thePdb ? "export.pdb" : "m.db") + (readsAgain ? ", reads again" : ", theirs");
+            const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_damaged_then_written");
+            const SavedStick saved(scratch.path);
+            const fs::path db = scratch.path / "Engine Library" / "Database2" / "m.db";
+            write(db, "db-before");
+            const fs::path backupDir = scratch.path / "Seabass" / "backups";
+            const std::string record = FilesystemBackupStore(seabass::pathToUtf8(backupDir))
+                                           .backup({seabass::pathToUtf8(saved.pdb), seabass::pathToUtf8(db)}, "engine-save")
+                                           .id;
+            write(db, "db-after");
+            const fs::path file = thePdb ? saved.pdb : db;
+            const std::string damagedBytes = read(file);
+            bool healed = false;
+            const FatTimes times;
+            seabass::infrastructure::readStopsAtForTesting() = [&](const std::string &path) -> std::optional<std::size_t> {
+                return !healed && pathFromUtf8(path) == file && read(file) == damagedBytes ? std::optional<std::size_t>(3) : std::nullopt;
+            };
+            const auto undo = [&](const UndoAsked &yes) {
+                auto change = std::make_shared<RestoreBackupsChange>(
+                    std::vector<UndoableBackup>{{seabass::gui::pathToQString(backupDir), QString::fromStdString(record)}});
+                change->compareAfterCutOff({}, false);
+                change->allowOver(yes);
+                return change;
+            };
+            const SaveLoopResult asked = runUndoAnd(saved.pioneer, undo({}), QStringLiteral("Making sure that nothing is still writing"), [] {});
+            const SaveLoopResult result = runUndoAnd(saved.pioneer, undo(asked.undoAsk), QStringLiteral("Checking the backups of that save"), [&] {
+                if (readsAgain) {
+                    healed = true;
+                } else {
+                    write(file, "theirs");
+                }
+            });
+            seabass::infrastructure::readStopsAtForTesting() = nullptr;
+            const std::vector<std::string> kept = keptBeforeTheUndo(scratch.path);
+            const QString notes = result.notes.join(QLatin1Char(' '));
+            const bool copied = std::find(kept.begin(), kept.end(), seabass::pathToUtf8(file.filename())) != kept.end();
+            const bool asMeant = readsAgain
+                ? result.error.isEmpty() && read(db) == "db-before" && read(saved.pdb) == "pdb-before" && copied
+                    && !notes.contains(QStringLiteral("no copy was kept"))
+                : result.error.contains(QStringLiteral("could not be put back: another program changed it")) && read(file) == "theirs"
+                    && read(thePdb ? db : saved.pdb) == (thePdb ? "db-after" : "pdb-after");
+            if (asked.undoAsk.empty() || !asMeant) {
+                std::cerr << "FAILED: " << what << ": asked about " << asked.undoAsk.size() << " (" << asked.error.toStdString() << "), \""
+                          << read(db) << "\" \"" << read(saved.pdb) << "\" copied " << copied << " notes: " << notes.toStdString() << " / "
+                          << result.error.toStdString() << std::endl;
+                return 1;
+            }
+            std::cout << what << " (a damaged library after the yes) OK\n";
+        }
+    }
 
     // 19. The list of files waiting to be deleted is damaged as well: the
     //     undo is refused before it restores anything. Refused after, the

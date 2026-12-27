@@ -63,13 +63,15 @@ public:
     // until the next look().
     void forget(const std::string &file) { m_libraries.erase(application::normalizedPathKey(mainFileOf(file))); }
 
-    // Whether `file` may be replaced or removed. Yes for one not looked at.
+    // Whether `file` may be replaced or removed. One never looked at cannot
+    // be told, so it may not.
     // Changed has told noteChangedByAnother(), so no rollback goes over it.
     MayReplace mayReplace(const std::string &file, std::string &why)
     {
         const auto library = m_libraries.find(application::normalizedPathKey(mainFileOf(file)));
         if (library == m_libraries.end()) {
-            return MayReplace::Yes;
+            why = pathToUtf8(pathFromUtf8(file).filename()) + " was not looked at";
+            return MayReplace::CannotTell;
         }
         switch (ask(library->second, why)) {
         case Since::Changed:

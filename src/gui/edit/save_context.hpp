@@ -189,6 +189,11 @@ public:
     // The write observer's: `path` is about to get bytes of this whole
     // SHA-256, and has got them (CutOffWrites, #413).
     void noteWriteBegun(const std::string &path, const std::string &whole);
+    // Seabass wrote `path` just now, or is about to have SQLite do so.
+    void noteMayBeWritten(const std::string &path);
+    // For a change that writes the libraries only through what is told to the
+    // DurableWriteObserver, as an undo does: what was not told of is as it was.
+    void noteEveryWriteIsTold() { m_everyWriteIsTold = true; }
     CutOffWrites cutOffWrites() const;
     void noteWrittenFile(const std::string &path, const std::string &whole, const std::string &ends);
     std::optional<WrittenFile> writtenFile(const std::string &path) const;
@@ -1132,6 +1137,8 @@ private:
     std::set<std::string> m_changedBeforeWriting;
     std::set<std::string> m_unknownBeforeWriting;
     CutOffWrites m_cutOffWrites;  // under m_writtenLock
+    std::set<std::string> m_mayBeWritten;  // by normalizedPathKey, under m_writtenLock
+    bool m_everyWriteIsTold = false;
     std::vector<UndoableBackup> m_backups;
     std::vector<std::string> m_spareOfThisClick;  // spareBackupsOfThisClick()
     UndoRefusal m_undoRefusal = UndoRefusal::None;
@@ -1203,7 +1210,14 @@ private:
         std::optional<std::string> copyHash;
         // The file's time when the copy was taken, before this save wrote it.
         std::optional<std::filesystem::file_time_type> before;
+        // A library's own file: as it was right before it was copied, and
+        // whether every write from then on moves its time.
+        std::optional<infrastructure::StickDatabaseStamp::File> asCopied;
+        bool timeTold = false;
     };
+    // Another program has it to itself, so its bytes can't be compared, but
+    // this save never wrote it: there is nothing to put back.
+    bool heldAndNeverWritten(const Checkpoint &checkpoint) const;
     // A file put back (or found back already): PutBackTime.
     void notePutBackTime(const Checkpoint &checkpoint);
     // Puts every checkpoint in `checkpoints` back, newest first, the

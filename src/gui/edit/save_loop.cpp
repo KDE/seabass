@@ -971,6 +971,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         ctx.markSaveFailed();
     }
     std::optional<QString> rollbackError;
+    bool waitFirst = false;
     if (ctx.saveFailed()) {
         rollbackError = ctx.rollBackSave();
         result.rolledBack = !rollbackError;
@@ -980,6 +981,10 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         result.cancelled = false;
         if (rollbackError) {
             result.error.remove(RestoreBackupsChange::KeptNothing);  // not so
+            // What to do is said once, at the end.
+            waitFirst = result.error.contains(RestoreBackupsChange::TryAgainSoon);
+            result.error.remove(RestoreBackupsChange::TryAgainSoon);
+            result.error.remove(RestoreBackupsChange::CloseThatProgram);
             while (result.error.endsWith(QLatin1Char('.'))) {
                 result.error.chop(1); // one sentence with what follows
             }
@@ -1213,14 +1218,18 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                                                    "save, which can replace what the other program wrote");
                 }
             } else {
-                result.error += QStringLiteral("; putting the stick back as it was before %2 failed (%1)")
-                                    .arg(*rollbackError, undo ? QStringLiteral("this undo") : QStringLiteral("this save"));
+                // Why, unless what stopped it has said just that.
+                const QString why = result.error.contains(*rollbackError) ? QString()
+                                                                          : QStringLiteral(" (%1)").arg(*rollbackError);
+                result.error += QStringLiteral("; putting the stick back as it was before %2 failed%1")
+                                    .arg(why, undo ? QStringLiteral("this undo") : QStringLiteral("this save"));
                 if (const QString stayed = ctx.notPutBack(); !stayed.isEmpty()) {
                     // Which is in which state (#470).
                     result.error += QStringLiteral(". %1 may still hold what %2 wrote; the other library files are as they "
-                                                   "were before it. The backup is kept")
+                                                   "were before it%3")
                                         .arg(stayed.left(1).toUpper() + stayed.mid(1),
-                                             undo ? QStringLiteral("this undo") : QStringLiteral("this save"));
+                                             undo ? QStringLiteral("this undo") : QStringLiteral("this save"),
+                                             undo ? QString() : QStringLiteral(". The backup is kept"));
                 }
                 if (!olderLog.isEmpty()) {
                     result.error += QStringLiteral(". ") + olderLog;
@@ -1228,8 +1237,9 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                 // First what stopped it (#492). What that program saves to
                 // the stick from here on, the undo would take back.
                 const QString toDo = ctx.putBackHeldOpen()
-                    ? QStringLiteral("close the other program without saving to the stick with it, make sure that "
-                                     "the stick is plugged in and has some room free, ")
+                    ? QStringLiteral("close the other program without saving to the stick with it, ")
+                    : waitFirst
+                    ? QStringLiteral("wait a few seconds, make sure that the stick is plugged in, ")
                     : QStringLiteral("make sure that the stick is plugged in and has some room free, ");
                 if (!undo) {
                     // Saved again first, the undo would go back only to what

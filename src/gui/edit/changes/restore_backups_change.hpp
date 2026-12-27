@@ -5,7 +5,9 @@
 #pragma once
 
 #include <chrono>
+#include <filesystem>
 #include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -53,6 +55,11 @@ public:
     // Said by one that stopped halfway; the save loop takes it out again when
     // its own rollback fails.
     static constexpr QLatin1String KeptNothing{" Nothing it had restored was kept."};
+    // What to do then. Taken out as well: after a failed rollback there is
+    // more to say, and it is said at the end.
+    static constexpr QLatin1String CloseThatProgram{" Close that program, then press Undo Last Save again."};
+    static constexpr QLatin1String TryAgainSoon{
+        " Wait a few seconds, then press Undo Last Save again. If this comes back, check the stick for errors."};
     // `after`: what the files looked like when the save ended
     // (afterFingerprintsOf()). Before writing anything, under the undo's
     // lock, every file the records would restore, remove or move back is
@@ -120,11 +127,23 @@ private:
     std::optional<ChangeOutcome> refusalOverNewerWork(SaveContext &ctx, bool librariesOnly = false) const;
     // The same after a cut-off run (compareAfterCutOff()). A file that is
     // damaged, not held open, and that the undo replaces or removes is asked
-    // about too, as long as the rest of the stick reads (#428). Of a database that does not
+    // about too, as long as the rest of the stick reads (#428). Of a library that does not
     // read only its time can tell a write after the yes, so while it can't
-    // yet, this waits before it asks (#517): `mayWait` in all, however many.
+    // yet, this waits before it asks (#517): `mayWait` for each call, however
+    // many files.
     std::optional<ChangeOutcome> refusalAfterCutOff(SaveContext &ctx, bool librariesOnly,
                                                     std::chrono::milliseconds mayWait = std::chrono::seconds(15)) const;
+    // Waits until the time of each of `files`, which don't read, tells every
+    // write from then on.
+    struct TimeWaited {
+        std::optional<ChangeOutcome> stop;  // cancelled, or the stick went
+        bool tells = false;
+        bool changed = false;  // one was written meanwhile
+        std::chrono::milliseconds took{0};
+        std::map<std::string, std::filesystem::file_time_type> ahead;  // TimeTells::timesAhead()
+    };
+    TimeWaited waitUntilTimeTells(SaveContext &ctx, const std::string &stickRoot, const std::vector<std::string> &files,
+                                  std::chrono::milliseconds mayWait) const;
     // The stick, or its backups folder, gone: a pull, whatever the files read as.
     std::optional<ChangeOutcome> refusalForAPull(SaveContext &ctx, const std::string &stickRoot) const;
     std::string stickRootOfBackups() const;
