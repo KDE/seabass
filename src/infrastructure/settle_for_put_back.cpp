@@ -462,7 +462,10 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
                 }
                 SettleTry last;
                 std::optional<SinceLooked> beforeWait;
-                noteMayBeWritten(pathToUtf8(target));
+                // SQLite empties or removes the logs it settles.
+                for (const char *suffix : {"", "-wal", "-journal"}) {
+                    noteMayBeWritten(pathToUtf8(beside(target, suffix)));
+                }
                 if (settleSidecarsInPlace(target, why, &last, stillSameOnceOpen, [&] {
                         if (!beforeWait) {
                             beforeWait.emplace(putBack);
@@ -540,6 +543,7 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
                             copyWhy = heldOpen().message();
                             return since.refuses();
                         }
+                        noteMayBeWritten(pathToUtf8(side));
                         return removeEntry(side, copyWhy);
                     }, asked);
                     if (since.refuses()) {
@@ -601,6 +605,9 @@ PutBackPrepared settleForPutBack(const DatabasePutBack &putBack, std::string &fa
                 return since.refuses();
             }
             fs::rename(longPathSafe(side), longPathSafe(aside), ec);
+            if (!ec) {
+                noteMayBeWritten(pathToUtf8(side));
+            }
             return !ec;
         }, asked);
         if (refused(ended)) {

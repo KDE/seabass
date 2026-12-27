@@ -191,8 +191,12 @@ public:
     void noteWriteBegun(const std::string &path, const std::string &whole);
     // Seabass wrote `path` just now, or is about to have SQLite do so.
     void noteMayBeWritten(const std::string &path);
-    // For a change that writes the libraries only through what is told to the
-    // DurableWriteObserver, as an undo does: what was not told of is as it was.
+    // For a change that tells the DurableWriteObserver of every write to a
+    // library file, as an undo does: one still there and not told of was not
+    // written by it. A removal is not told of, so a file that another program
+    // made anew after it counts as not written, too. Not for a change that
+    // writes libraries in a DurableWriteBatch: that tells only once all its
+    // renames worked.
     void noteEveryWriteIsTold() { m_everyWriteIsTold = true; }
     CutOffWrites cutOffWrites() const;
     void noteWrittenFile(const std::string &path, const std::string &whole, const std::string &ends);

@@ -1351,6 +1351,69 @@ int main()
         }
     }
 
+    // 18e. The -wal does not read when the undo copies it, so no copy of it is
+    //      kept, and reads again when SQLite settles it. SQLite can't remove
+    //      it, only empty it (a virus scanner has it, on Windows), and nor can
+    //      the undo after it, which fails with that: what only the log held is
+    //      gone, and that is said (#517).
+    {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_log_settled");
+        const SavedStick saved(scratch.path);
+        const fs::path library = scratch.path / "Engine Library" / "Database2" / "m.db";
+        const std::string db = seabass::pathToUtf8(library);
+        const fs::path wal = pathFromUtf8(db + "-wal");
+        const fs::path backupDir = scratch.path / "Seabass" / "backups";
+        fs::create_directories(library.parent_path());
+        const auto run = [&db](const char *sql) {
+            sqlite3 *handle = nullptr;
+            sqlite3_open(db.c_str(), &handle);
+            sqlite3_db_config(handle, SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, 1, nullptr);
+            const bool ok = sqlite3_exec(handle, sql, nullptr, nullptr, nullptr) == SQLITE_OK;
+            sqlite3_close(handle);
+            return ok;
+        };
+        bool ok = run("CREATE TABLE t(x); INSERT INTO t VALUES ('before')");
+        const std::string id = FilesystemBackupStore(seabass::pathToUtf8(backupDir)).backup({db}, "engine-save").id;
+        ok = ok && run("PRAGMA journal_mode=WAL; INSERT INTO t VALUES ('after')") && seabass::infrastructure::sidecarHasContent(wal);
+        bool healed = false;
+        seabass::infrastructure::readStopsAtForTesting() = [&](const std::string &path) -> std::optional<std::size_t> {
+            return !healed && pathFromUtf8(path) == wal ? std::optional<std::size_t>(300) : std::nullopt;
+        };
+        FilesystemBackupStore::setBeforeSettleForTesting([&](const std::string &file) { healed = healed || pathFromUtf8(file) == library; });
+        bool emptied = false;
+        FilesystemBackupStore::setSettleHooksForTesting({}, [&](const std::string &file) {
+            if (!emptied && pathFromUtf8(file) == library) {
+                emptied = !seabass::infrastructure::sidecarHasContent(wal);
+                write(wal, "");
+            }
+        }, false);
+        std::chrono::steady_clock::time_point heldUntil{};
+        FilesystemBackupStore::setBeforeRemovalForTesting([&](const std::string &file) {
+            if (emptied && heldUntil == std::chrono::steady_clock::time_point{} && pathFromUtf8(file) == wal) {
+                heldUntil = std::chrono::steady_clock::now() + seabass::infrastructure::ReplaceRetryFor + std::chrono::seconds(1);
+            }
+        });
+        seabass::infrastructure::fileIsOpenForTesting() = [&](const std::string &file) {
+            return pathFromUtf8(file) == wal && std::chrono::steady_clock::now() < heldUntil;
+        };
+        // The newest first: m.db, then export.pdb.
+        const SaveLoopResult result = runUndo(saved.pioneer, {{seabass::gui::pathToQString(backupDir), QString::fromStdString(saved.pdbRecord)},
+                                                              {seabass::gui::pathToQString(backupDir), QString::fromStdString(id)}});
+        seabass::infrastructure::fileIsOpenForTesting() = nullptr;
+        FilesystemBackupStore::setBeforeRemovalForTesting(nullptr);
+        FilesystemBackupStore::setSettleHooksForTesting({}, {}, false);
+        FilesystemBackupStore::setBeforeSettleForTesting(nullptr);
+        seabass::infrastructure::readStopsAtForTesting() = nullptr;
+        if (!ok || !emptied || read(saved.pdb) != "pdb-after" || result.rolledBack
+            || !result.error.contains(QStringLiteral("m.db-wal was damaged on the stick before this undo"))
+            || !result.error.contains(QStringLiteral("The Engine library may still hold what this undo wrote"))) {
+            std::cerr << "FAILED: case 18e: made " << ok << ", emptied " << emptied << ", rolled back " << result.rolledBack << ", \""
+                      << read(saved.pdb) << "\": " << result.error.toStdString() << std::endl;
+            return 1;
+        }
+        std::cout << "case 18e (a log without a copy that the undo emptied is told of) OK\n";
+    }
+
     // 19. The list of files waiting to be deleted is damaged as well: the
     //     undo is refused before it restores anything. Refused after, the
     //     damaged file it had replaced could not go back (#295).

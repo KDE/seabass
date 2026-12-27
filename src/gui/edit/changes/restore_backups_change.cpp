@@ -1142,8 +1142,12 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
     std::map<std::string, infrastructure::StickDatabaseStamp::File> asCompared;
     if (!m_cutOffMode && !m_after) {
         for (const std::string &file : recordFilesOf(m_backups)) {
-            if (infrastructure::isLibraryFile(file)) {
-                asCompared.emplace(file, infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(file), 100));
+            if (!infrastructure::isLibraryFile(file)) {
+                continue;
+            }
+            // A log beside it need not be in the record, and may not read.
+            for (const std::string &one : {file, file + "-wal", file + "-journal"}) {
+                asCompared.emplace(one, infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(one), 100));
             }
         }
     }
