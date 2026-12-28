@@ -1341,7 +1341,6 @@ private:
     std::map<std::string, std::string> m_logsNotKeptOut;       // key -> its database
     std::map<std::string, std::string> m_logsLeftBesideOthers; // key -> its database
     std::map<std::string, std::string> m_sharedLogsBesideOthers;  // key -> its database
-    bool m_changeWritersClosedBesideOthers = false;              // by rollBackChange()
     // With `damaged`, a file that is damaged on the stick is added to it
     // rather than refused.
     void protectFiles(const std::vector<std::string> &files, std::vector<std::string> *damaged = nullptr);

@@ -3798,10 +3798,10 @@ std::vector<std::string> SaveContext::closeWritersBesideOthers(bool wholeSave)
         databases.emplace(key, keeper.first);
     }
     std::vector<std::string> changed;
-    // Not again after rollBackChange() closed the change's writers this way:
-    // a hold then holds nothing, and one that failed would be said.
-    const bool writersOpen =
-        !m_shared.empty() || (wholeSave && !m_wholeSaveShared.empty() && !m_changeWritersClosedBesideOthers);
+    // Also after rollBackChange() closed the change's writers this way: what
+    // the whole save shares may have a connection of its own. A hold too many
+    // costs a needless warning at worst, one too few their database.
+    const bool writersOpen = !m_shared.empty() || (wholeSave && !m_wholeSaveShared.empty());
     // A -wal with frames in it: a connection of the save's may still have
     // them to checkpoint as it closes, into the other program's database.
     // SQLite checkpoints on close only under an exclusive lock, which it
@@ -3843,7 +3843,6 @@ std::vector<std::string> SaveContext::closeWritersBesideOthers(bool wholeSave)
         closeWriters();
     } else {
         m_shared.clear();
-        m_changeWritersClosedBesideOthers = true;
     }
     // Only now, with no connection of the save's open: Windows refuses to
     // rename a file that is open, and the holds have the -wal open.
