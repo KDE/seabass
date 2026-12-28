@@ -78,6 +78,9 @@ QtObject {
     readonly property color rowOdd: mix(surface, text, 0.045)
     readonly property color rowHover: mix(surface, text, 0.09)
     readonly property color rowPressed: mix(surface, text, 0.16)
+    // A selected row, and the muted ink on it: textMuted is too dark there.
+    readonly property color rowSelected: isLightBackground ? mix(surface, accent, 0.35) : "#17506f"
+    readonly property color rowSelectedMuted: isLightBackground ? mix(text, surface, 0.2) : "#d3dde4"
     readonly property color groupBackground: mix(surface, background, 0.5)
 
     // Perceptual luminance of the *actual current* background -- not just
