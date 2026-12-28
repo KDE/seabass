@@ -732,6 +732,49 @@ int main()
         std::cout << "a deletion in rekordbox beside a moved loop is not undone OK\n";
     }
 
+    // #516 round 5: Engine holds the same loop on two pads. The page holds
+    // the track out with Sync Cue Points' words, with or without a record,
+    // beside a hot cue or not; nothing is written, nothing asked.
+    {
+        int failed = 0;
+        const auto expect = [&failed](bool ok, const std::string &what) {
+            if (!ok) {
+                ++failed;
+                std::cerr << "FAILED same loop on two pads: " << what << "\n";
+            }
+        };
+        const std::vector<CuePoint> beside{hot(1, 10000), hotLoop(1, 120000, 122000), hot(2, 20000),
+                                           hotLoop(4, 120000, 122000)};
+        const std::vector<CuePoint> alone{hot(2, 20000), hotLoop(1, 120000, 122000), hotLoop(4, 120000, 122000)};
+        for (const auto &[what, engineCues, withRecord] :
+             std::vector<std::tuple<std::string, std::vector<CuePoint>, bool>>{{"beside a hot cue, no record", beside, false},
+                                                                              {"beside a hot cue, a record", beside, true},
+                                                                              {"alone, no record", alone, false},
+                                                                              {"alone, a record", alone, true}}) {
+            const World recorded = cuePair({hot(1, 10000), hot(2, 20000), hotLoop(3, 120000, 122000)}, engineCues);
+            World w = recorded;
+            w.rekordbox[0].cues.push_back(mem(180000));  // new in rekordbox
+            const auto p = withRecord ? plan(w, baselineOf(recorded)) : plan(w, std::nullopt);
+            expect(p.cuesToRekordbox.empty() && p.cuesToEngine.empty() && p.conflicts.empty(),
+                   what + ": no write and no question (" + std::to_string(p.cuesToRekordbox.size()) + " onto rekordbox, "
+                       + std::to_string(p.cuesToEngine.size()) + " onto Engine, " + std::to_string(p.conflicts.size())
+                       + " conflicts)");
+            const auto held = std::find_if(p.engineOwnKept.begin(), p.engineOwnKept.end(), [](const EngineOwnItem &kept) {
+                return kept.header.reason == EngineUpdateReason::LoopBesideHotCueHeldOut;
+            });
+            expect(held != p.engineOwnKept.end(), what + ": one row holds the track out");
+            if (held != p.engineOwnKept.end()) {
+                expect(held->header.reasonText.find("Engine DJ has the same loop on pads 1 and 4. Delete one of them "
+                                                    "in Browse Library, then Sync again")
+                           != std::string::npos,
+                       what + ": the row names pads 1 and 4: " + held->header.reasonText);
+                expect(!held->header.checkedByDefault, what + ": never ticked");
+            }
+        }
+        assert(failed == 0);
+        std::cout << "the same loop on two Engine pads is held out OK\n";
+    }
+
     // R equals E: nothing, with or without a baseline.
     {
         World w;

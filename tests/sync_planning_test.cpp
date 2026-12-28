@@ -649,26 +649,6 @@ void runReview4(bool engineIsA, const std::string &order)
         std::cout << name << " done\n";
     }
 
-    // S2: two rekordbox loops at Engine's loop's place (the loop question)
-    // and an Engine hot cue 2 rekordbox's answer replaces: still said.
-    {
-        const std::string name = "s2-loop-question-says-what-rekordbox-takes" + order;
-        const Track x = side("rekordbox", {hot(1, 10000.0), hot(2, 20000.0), loop(3, 120000.0, 122000.0),
-                                           loop(4, 120000.0, 122000.0), memoryCue(180000.0)});
-        const Track e = side("engine", {hot(1, 10000.0), loop(1, 120000.0, 122000.0), hot(2, 60000.0), hot(6, 180000.0)});
-        const SyncPlan plan = planOf(x, e, engineIsA);
-        check(plan.needsChoice, name, "a question" + said(plan));
-        const auto writes = writesOntoE(plan, engineIsA);
-        check(!writes.empty(), name, "rekordbox's answer is offered" + said(plan));
-        for (const auto &[answer, write] : writes) {
-            const bool keeps = std::any_of(write.begin(), write.end(), [](const CuePoint &c) {
-                return c.kind == CuePoint::Kind::Hot && !c.isLoop && std::abs(c.positionMs - 60000.0) < 1.0;
-            });
-            check(keeps || plan.reasonText.contains("1:00.000"), name,
-                  answer + " takes Engine's hot cue 2 at 1:00.000 off, said" + said(plan));
-        }
-        std::cout << name << " done\n";
-    }
 
     // S4: hot cue 1 in the first second on both sides, Engine's loop 1
     // beside it moves in rekordbox: the note does not say Engine's hot
@@ -684,6 +664,70 @@ void runReview4(bool engineIsA, const std::string &order)
     }
 }
 
+bool writesNothing(const SyncPlan &plan)
+{
+    return plan.cuesToApply.empty() && plan.cuesIfAWins.empty() && plan.cuesIfBWins.empty()
+        && plan.cuesIfKeepBoth.empty() && !plan.offersA && !plan.offersB;
+}
+
+// Round 5: rare shapes are held out and said, not handled.
+void runReview5(bool engineIsA, const std::string &order)
+{
+    // 1. Engine DJ holds the same loop on two pads: held out before it is
+    // planned, with the pads, whatever else differs. Round 4's M1 (loop 1
+    // beside hot cue 1, loop 4 where the import puts the memory loop), one
+    // of round 4's 48 (loops 1 and 2, a hot cue in the first second on
+    // pad 2), and two loops with no hot cue beside either.
+    for (const auto &[what, xCues, eCues, pads] :
+         std::vector<std::tuple<std::string, std::vector<CuePoint>, std::vector<CuePoint>, std::string>>{
+             {"round 4's M1",
+              {hot(1, 10000.0), hot(2, 20000.0), memoryLoop(120000.0, 122000.0), memoryCue(180000.0)},
+              {hot(1, 10000.0), loop(1, 120000.0, 122000.0), hot(2, 20000.0), loop(4, 120000.0, 122000.0)},
+              "pads 1 and 4"},
+             {"one of round 4's 48",
+              {memoryCue(180000.0), memoryLoop(120000.0, 122000.0)},
+              {hot(1, 10000.0), loop(1, 120000.0, 122000.0), hot(2, 400.0), loop(2, 120000.0, 122000.0)},
+              "pads 1 and 2"},
+             {"no hot cue beside either",
+              {loop(2, 120000.0, 122000.0), memoryCue(180000.0)},
+              {loop(2, 120000.0, 122000.0), loop(5, 120020.0, 122010.0)},
+              "pads 2 and 5"}}) {
+        const std::string name = "r5-same-loop-on-two-pads-held-out (" + what + ")" + order;
+        const SyncPlan plan = planOf(side("rekordbox", xCues), side("engine", eCues), engineIsA);
+        check(plan.reason == SyncPlan::Reason::LoopsHeldOut && plan.needsChoice && writesNothing(plan), name,
+              "held out, nothing offered" + said(plan));
+        check(contains(plan.reasonText, "Engine DJ has the same loop on " + pads
+                                            + ". Delete one of them in Browse Library, then Sync again"),
+              name, "the text names " + pads + said(plan));
+        check(plan.padNote.empty(), name, "no pad note beside it" + said(plan));
+        std::cout << name << " done\n";
+    }
+    // rekordbox holds one loop on two pads: a write onto Engine would hold
+    // it there twice, and which of them Engine's loop is nothing tells.
+    // Held out too, said for rekordbox, whether Engine holds a loop or not.
+    for (const auto &[what, eCues] : std::vector<std::pair<std::string, std::vector<CuePoint>>>{
+             {"Engine holds a loop", {hot(1, 10000.0), loop(1, 150000.0, 152000.0)}},
+             {"Engine holds none", {hot(1, 10000.0)}}}) {
+        const std::string name = "r5-same-loop-on-two-rekordbox-pads-held-out (" + what + ")" + order;
+        const Track x = side("rekordbox", {loop(2, 120000.0, 122000.0), loop(5, 120000.0, 122000.0), hot(1, 10000.0)});
+        const SyncPlan plan = planOf(x, side("engine", eCues), engineIsA);
+        check(plan.reason == SyncPlan::Reason::LoopsHeldOut && writesNothing(plan), name,
+              "held out, nothing offered" + said(plan));
+        check(contains(plan.reasonText, "rekordbox has the same loop on pads 2 and 5. Delete one of them in rekordbox, "
+                                        "export the track again, then Sync again"),
+              name, "the text names rekordbox's pads 2 and 5" + said(plan));
+        std::cout << name << " done\n";
+    }
+    // Both sides hold the same: nothing to do, so no row at all.
+    {
+        const std::string name = "r5-same-loop-on-two-pads-agreeing-is-quiet" + order;
+        const std::vector<CuePoint> cues{loop(2, 120000.0, 122000.0), loop(5, 120000.0, 122000.0)};
+        const SyncPlan plan = planOf(side("rekordbox", cues), side("engine", cues), engineIsA);
+        check(quiet(plan), name, "quiet" + said(plan));
+        std::cout << name << " done\n";
+    }
+}
+
 void run()
 {
     for (const bool engineIsA : {false, true}) {
@@ -691,6 +735,7 @@ void run()
         runReview2(engineIsA, order);
         runReview3(engineIsA, order);
         runReview4(engineIsA, order);
+        runReview5(engineIsA, order);
 
         // 1. displaced-loop-same: Engine's loop 1 is rekordbox's loop 3, at
         // the same place: agreement, nothing written. Colour never decides.
@@ -731,40 +776,20 @@ void run()
         }
 
         // 2. displaced-loop-two-candidates: the loop on rekordbox pads 3
-        // and 6: which one is Engine's is asked, both pads named, and no
-        // answer puts one loop on two pads or another number.
+        // and 6, at the place of Engine's loop 1. Which one is Engine's
+        // nothing tells: since round 5 such a track is held out and said,
+        // also where one of the two is a little nearer.
         {
             const std::string name = "displaced-loop-two-candidates" + order;
-            const Track x = side("rekordbox", {hot(1, 1000.0), loop(3, 2268.0, 2721.0), loop(6, 2268.0, 2721.0)});
             const Track e = side("engine", {hot(1, 1000.0), loop(1, 2268.0, 2721.0)});
-            const SyncPlan plan = planOf(x, e, engineIsA);
-            check(plan.needsChoice && plan.reason == SyncPlan::Reason::LoopPadUnsure, name, "a choice" + said(plan));
-            check(contains(plan.reasonText, "pads 3 and 6"), name, "names pads 3 and 6" + said(plan));
-            // Engine's answer keeps the nearest (equal: the lower pad) and
-            // takes the other off, so either answer settles the track.
-            check(loopsOf(ontoX(plan, engineIsA)).size() == 1 && hasLoop(ontoX(plan, engineIsA), 3, 2268.0, 2721.0)
-                      && !anyPair(ontoX(plan, engineIsA)),
-                  name, "Engine's answer keeps pad 3, the nearest, takes pad 6 off, none onto pad 1");
-            // Round 3, N1 and S1: equally near, the lower pad; and the
-            // question before it stays, after it.
-            check(contains(plan.reasonText, "keep pad 3, the lower of the two equally near, and take the loop on pad 6 off rekordbox"),
-                  name, "says which stays" + said(plan));
-            check(contains(plan.reasonText, "rekordbox's cues put it on Engine DJ as well. Pad 6: "), name,
-                  "the pads the answers overwrite are named after it" + said(plan));
-            Track afterEngine = x;
-            afterEngine.cues = ontoX(plan, engineIsA);
-            const SyncPlan settledE = planOf(afterEngine, e, engineIsA);
-            check(quiet(settledE), name + " after Engine's answer", "quiet" + said(settledE));
-            Track afterOther = e;
-            afterOther.cues = ontoE(plan, engineIsA);
-            const SyncPlan settledX = planOf(x, afterOther, engineIsA);
-            check(quiet(settledX), name + " after rekordbox's answer", "quiet" + said(settledX));
-            // The nearer of two is Engine's, whatever its pad.
-            const Track nearer = side("rekordbox", {hot(1, 1000.0), loop(3, 2368.0, 2721.0), loop(6, 2268.0, 2721.0)});
-            const SyncPlan nearerPlan = planOf(nearer, e, engineIsA);
-            check(contains(nearerPlan.reasonText, "keep pad 6, the nearest"), name + " nearer", "pad 6" + said(nearerPlan));
-            check(!loopOnPad(ontoE(plan, engineIsA), 3) && hasLoop(ontoE(plan, engineIsA), 1, 2268.0, 2721.0), name,
-                  "rekordbox's answer leaves Engine's loop on its own number 1, not on 3");
+            for (const double three : {2268.0, 2368.0}) {
+                const Track x = side("rekordbox", {hot(1, 1000.0), loop(3, three, 2721.0), loop(6, 2268.0, 2721.0)});
+                const SyncPlan plan = planOf(x, e, engineIsA);
+                check(plan.reason == SyncPlan::Reason::LoopsHeldOut && writesNothing(plan), name,
+                      "held out, nothing offered" + said(plan));
+                check(contains(plan.reasonText, "rekordbox has the same loop on pads 3 and 6"), name,
+                      "names pads 3 and 6" + said(plan));
+            }
             std::cout << name << " done\n";
         }
 
@@ -997,14 +1022,13 @@ void run()
             for (const auto *list : {&plan.cuesToApply, &ontoX(plan, engineIsA)}) {
                 check(!loopOnPad(*list, 1) && loopsOf(*list).size() <= 1, name, "no copy of the loop onto pad 1");
             }
-            // A second candidate on pad 5: asked, no loop written twice.
+            // A second candidate on pad 5: held out and said (round 5).
             Track two = x;
             two.cues.push_back(loop(5, 5100.0, 9000.0));
             const SyncPlan unsure = planOf(two, e, engineIsA);
-            check(unsure.needsChoice && unsure.reason == SyncPlan::Reason::LoopPadUnsure, name + " two candidates",
-                  "a choice" + said(unsure));
-            check(!loopOnPad(ontoX(unsure, engineIsA), 1) && !loopOnPad(ontoE(unsure, engineIsA), 3),
-                  name + " two candidates", "no loop copied onto another number");
+            check(unsure.reason == SyncPlan::Reason::LoopsHeldOut && writesNothing(unsure)
+                      && contains(unsure.reasonText, "rekordbox has the same loop on pads 3 and 5"),
+                  name + " two candidates", "held out, pads 3 and 5 named" + said(unsure));
             std::cout << name << " done\n";
         }
 
