@@ -859,6 +859,42 @@ void testRekeyed()
                                                   {"cue:hot:2:own tWin", "not known a"}};
     assert(values.declined == each);
 
+    // #559: who put a track, a playlist or an entry there goes with it to
+    // the key of now, onto each of a key that is now two. A cue's mark goes
+    // with one key, never onto two files.
+    RekordboxBaseline origins = record;
+    origins.declined = {{"seabass:track:twin", "added"},
+                        {"seabass-unknown:track:one", "unknown"},
+                        {"seabass:member:7:one", "added"},
+                        {"seabass:playlist:7", "added"},
+                        {"seabass-unknown:playlist:8", "entries\none\ntwin"},
+                        {"seabass:cue:hot:2:one", "replaced 1000"},
+                        {"seabass:cue:hot:3:twin", "replaced 2000"}};
+    const auto originsApart =
+        seabass::domain::rekeyed(origins, [](const std::string &path) { return "own " + path; });
+    std::map<std::string, std::string> originsNow;
+    for (const auto &[text, state] : originsApart.declined) {
+        if (seabass::domain::isItemOriginKey(text)) {
+            originsNow.emplace(text, state);
+        }
+    }
+    const std::map<std::string, std::string> originsExpected{
+        {"seabass:track:own Twin", "added"},
+        {"seabass:track:own tWin", "added"},
+        {"seabass-unknown:track:own One", "unknown"},
+        {"seabass:member:7:own One", "added"},
+        {"seabass:playlist:7", "added"},
+        {"seabass-unknown:playlist:8", "entries\nown One\nown Twin\nown tWin"},
+        {"seabass:cue:hot:2:own One", "replaced 1000"}};
+    if (originsNow != originsExpected) {
+        std::cerr << "FAIL #559b: rekeyed origins:";
+        for (const auto &[text, state] : originsNow) {
+            std::cerr << " [" << text << "=" << state << "]";
+        }
+        std::cerr << "\n";
+    }
+    assert(originsNow == originsExpected);
+
     // And back, once one of them is gone and the key is shared again.
     const auto back = seabass::domain::rekeyed(apart, lowerKey);
     assert(back.tracks[1].pathKey == "twin" && back.trackRowsOf("twin").size() == 2);

@@ -243,7 +243,11 @@ RekordboxBaseline baselineFrom(const std::vector<Track> &rekordbox, const std::v
 namespace
 {
 const std::string ForEither = "not known ";
-}
+
+void rekeyOrigin(std::map<std::string, std::string> &out, const std::string &text, const std::string &state,
+                 const std::function<std::string(const std::string &)> &keyNow,
+                 const std::map<std::string, std::set<std::string>> &keysNow);
+}  // namespace
 
 std::string declinedForEither(const std::string &state)
 {
@@ -296,6 +300,10 @@ RekordboxBaseline rekeyed(RekordboxBaseline record,
         std::erase_if(playlist.members, [](const std::string &member) { return member.empty(); });
     }
     for (const auto &[text, state] : record.declined) {
+        if (isItemOriginKey(text)) {
+            rekeyOrigin(declined, text, state, keyNow, keysNow);
+            continue;
+        }
         std::string renamed = text;
         if (auto item = parseItemKey(text)) {
             if (!item->pathKey.empty()) {
@@ -632,6 +640,53 @@ void pruneItemOrigins(RekordboxBaseline &record)
             }
         }
         it = keep ? std::next(it) : record.declined.erase(it);
+    }
+}
+
+// rekeyed's part for one origin entry (#559): the item it names, under the
+// key its track has now. A key that is now several gives each of them a
+// track's or an entry's origin, as which of them Seabass added is not
+// known and either way the planner asks; a cue's mark, which would tick a
+// write, goes. The keys an unknown list names go the same way.
+void rekeyOrigin(std::map<std::string, std::string> &out, const std::string &text, const std::string &state,
+                 const std::function<std::string(const std::string &)> &keyNow,
+                 const std::map<std::string, std::set<std::string>> &keysNow)
+{
+    const auto keysOf = [&](const std::string &key) {
+        if (std::string now = keyNow(key); !now.empty()) {
+            return std::vector<std::string>{std::move(now)};
+        }
+        const auto it = keysNow.find(key);
+        return it == keysNow.end() ? std::vector<std::string>{}
+                                   : std::vector<std::string>(it->second.begin(), it->second.end());
+    };
+    const std::string_view head = text.starts_with(SeabassHead) ? SeabassHead : UnknownHead;
+    auto item = parseItemKey(text.substr(head.size()));
+    if (item && head == UnknownHead && item->kind == ItemKey::Kind::Playlist) {
+        UnknownOfPlaylist unknown = parseUnknownOfPlaylist(state);
+        std::vector<std::string> entries;
+        for (const std::string &entry : unknown.entries) {
+            for (std::string &own : keysOf(entry)) {
+                if (std::find(entries.begin(), entries.end(), own) == entries.end()) {
+                    entries.push_back(std::move(own));
+                }
+            }
+        }
+        unknown.entries = std::move(entries);
+        out.emplace(text, unknownOfPlaylistText(unknown));
+        return;
+    }
+    if (!item || item->pathKey.empty()) {
+        out.emplace(text, state);
+        return;
+    }
+    const std::vector<std::string> keys = keysOf(item->pathKey);
+    if (keys.size() > 1 && !structureKind(item->kind)) {
+        return;
+    }
+    for (const std::string &own : keys) {
+        item->pathKey = own;
+        out.emplace(std::string(head) + itemKey(*item), state);
     }
 }
 
