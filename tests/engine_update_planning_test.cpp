@@ -775,6 +775,52 @@ int main()
         std::cout << "the same loop on two Engine pads is held out OK\n";
     }
 
+    // #516 round 5 (review 4, M2): a track held out, then a save of the
+    // page for something else, then the next visit. The save records the
+    // track; the record's three-way merge must not write what Sync Cue
+    // Points held out: its writes go through the same last check.
+    {
+        int failed = 0;
+        const auto expect = [&failed](bool ok, const std::string &what) {
+            if (!ok) {
+                ++failed;
+                std::cerr << "FAILED held out, saved, visited again: " << what << "\n";
+            }
+        };
+        World w = cuePair({hotLoop(2, 120000, 122000)}, {hotLoop(1, 120000, 122000)});
+        World none = w;
+        none.rekordbox.clear();
+        const RekordboxBaseline noRecord = baselineOf(none);
+        const auto first = plan(w, noRecord);
+        expect(first.cuesToEngine.empty() && first.cuesToRekordbox.empty() && first.conflicts.empty(),
+               "the first visit writes nothing and asks nothing");
+        const RekordboxBaseline saved = recordAfterSave(noRecord, w, first);
+        const auto second = plan(w, saved);
+        const auto loopOnBoth = [](const std::vector<CuePoint> &cues) {
+            return std::count_if(cues.begin(), cues.end(), [](const CuePoint &c) {
+                       return c.kind == CuePoint::Kind::Hot && c.isLoop && c.positionMs == 120000;
+                   }) > 1;
+        };
+        for (const auto *rows : {&second.cuesToEngine, &second.cuesToRekordbox}) {
+            for (const auto &edit : *rows) {
+                expect(!loopOnBoth(edit.plan.cuesToApply), "no write puts the loop on two pads ("
+                                                               + std::string(rows == &second.cuesToEngine ? "onto Engine"
+                                                                                                          : "onto rekordbox")
+                                                               + ": " + edit.header.reasonText + ")");
+            }
+        }
+        expect(second.cuesToEngine.empty() && second.cuesToRekordbox.empty() && second.conflicts.empty(),
+               "the second visit writes nothing either (" + std::to_string(second.cuesToRekordbox.size())
+                   + " onto rekordbox, " + std::to_string(second.cuesToEngine.size()) + " onto Engine, "
+                   + std::to_string(second.conflicts.size()) + " conflicts)");
+        const bool held = std::any_of(second.engineOwnKept.begin(), second.engineOwnKept.end(), [](const EngineOwnItem &kept) {
+            return kept.header.reason == EngineUpdateReason::LoopBesideHotCueHeldOut;
+        });
+        expect(held, "the second visit holds the track out, said");
+        assert(failed == 0);
+        std::cout << "a held-out track stays held out after a save OK\n";
+    }
+
     // R equals E: nothing, with or without a baseline.
     {
         World w;
