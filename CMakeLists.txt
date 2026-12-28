@@ -6765,8 +6765,9 @@ endif()
 
     # A save that succeeds although another program wrote a library while it
     # waited: said, no log of Seabass's left beside it, Undo asks (#514).
-    add_executable(save_changed_by_others_test tests/save_changed_by_others_test.cpp)
+    add_executable(save_changed_by_others_test tests/save_changed_by_others_test.cpp tests/onelibrary_sql_apart.cpp)
     target_include_directories(save_changed_by_others_test PRIVATE src tests)
+    target_compile_definitions(save_changed_by_others_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(save_changed_by_others_test PRIVATE seabass_edit Qt6::Core DjInterop SQLite::SQLite3)
     add_test(NAME save_changed_by_others_test COMMAND save_changed_by_others_test)
     set_tests_properties(save_changed_by_others_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
