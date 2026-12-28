@@ -547,15 +547,15 @@ void nothingToChange(Logs logs, bool vacuumed, const std::string &label)
 
 // Another program that has the library open and locked: said so, with what
 // to do.
-void lockedByAnotherProgram(bool alsoForReading)
+void lockedByAnotherProgram(const std::string &how, const std::string &begin)
 {
-    const std::string what = std::string("locked by another program") + (alsoForReading ? ", for reading too: " : ": ");
-    Case c(alsoForReading ? "locked_whole" : "locked");
+    const std::string what = "locked by another program, " + how + ": ";
+    Case c("locked_" + how);
     Other other;
     Hooks hooks;
     Hooks::at(CoverStep::Before, [&](const fs::path &main) {
         other.db = open(main);
-        run(other.db, alsoForReading ? "BEGIN EXCLUSIVE;" : "BEGIN IMMEDIATE;");
+        run(other.db, begin.c_str());
     });
     const RestoreSummary summary = c.restore("C");
     expect(warnings(summary, InUse) == 1 && summary.warnings.size() == 1, what + "it is said, with the way out:" + allWarnings(summary));
@@ -669,8 +669,10 @@ int main(int argc, char **argv)
         nothingToChange(Logs::None, true, "STICK");
         nothingToChange(Logs::None, true, "C");
         nothingToChange(Logs::Wal, false, "C");
-        lockedByAnotherProgram(false);
-        lockedByAnotherProgram(true);
+        lockedByAnotherProgram("for writing", "BEGIN IMMEDIATE;");
+        lockedByAnotherProgram("whole", "BEGIN EXCLUSIVE;");
+        // It only reads: the covers are begun, and stopped as they are committed.
+        lockedByAnotherProgram("for reading", "BEGIN; SELECT * FROM AlbumArt;");
 #if !defined(_WIN32)
         notReadAgain(Logs::None, false);
         notReadAgain(Logs::Journal, false);

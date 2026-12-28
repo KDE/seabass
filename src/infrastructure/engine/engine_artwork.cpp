@@ -1807,6 +1807,8 @@ ArtworkRepair repairArtwork(const std::string &engineLibraryPath, const std::vec
         }
     }
     if (sqlite3_exec(handle, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK) {
+        // One that only reads lets the transaction begin and stops it here.
+        result.databaseInUse = heldByAnother(handle);
         return fail(std::string("could not commit the art repair: ") + sqlite3_errmsg(handle));
     }
     if (around != nullptr) {

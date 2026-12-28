@@ -424,7 +424,7 @@ struct ArtworkRepair
     int rowsRemoved = 0;
     std::vector<std::string> filesRemoved;
     std::vector<std::string> filesNotRemoved;
-    // With `error`: nothing was begun, another connection holds the database.
+    // With `error`: nothing was written, another connection holds the database.
     bool databaseInUse = false;
     std::string error;
 };
