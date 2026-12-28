@@ -96,7 +96,8 @@ TestCase {
 
     // A page on a stick copy, with no session left over from an earlier
     // test (one filesystem, one library id for every copy).
-    function openOn(stick, properties) {
+    // `created` is handed the page before its libraries are read.
+    function openOn(stick, properties, created) {
         const libraryId = EditSessionRegistry.libraryIdForPath(stick + "/PIONEER");
         verify(libraryId.length > 0);
         if (EditSessionRegistry.hasSession(libraryId)) {
@@ -107,6 +108,9 @@ TestCase {
             enginePath: stick + "/Engine Library",
         }, properties || {}));
         verify(page !== null, "the page must instantiate");
+        if (created) {
+            created(page);
+        }
         tryVerify(() => page.controller.loaded && !page.controller.loading, 120000, "the libraries are read");
         compare(page.controller.errorMessage, "");
         return {page: page, c: page.controller, libraryId: libraryId};
@@ -1884,6 +1888,29 @@ TestCase {
         compare(keptForCues, 3);
     }
 
+    // What the preview's bar did, noted as it happens: the work can begin
+    // and end between two looks of the test.
+    function watchBar(bar) {
+        const words = findChild(bar, "currentItemLabel");
+        const seen = {worked: false, shown: false, opacityWhenDone: -1, words: words};
+        seen.again = () => {
+            seen.worked = bar.active;
+            seen.shown = words.visible;
+            seen.opacityWhenDone = -1;
+        };
+        words.visibleChanged.connect(() => seen.shown = seen.shown || words.visible);
+        bar.activeChanged.connect(() => {
+            if (bar.active) {
+                seen.worked = true;
+                seen.shown = seen.shown || words.visible;
+            } else {
+                Qt.callLater(() => seen.opacityWhenDone = bar.opacity);
+            }
+        });
+        seen.again();
+        return seen;
+    }
+
     // While the page works through the tracks, its bar says what it does
     // (#135): it converts rekordbox's waveforms and beat grids, to see what
     // syncing them would change. Only a preview runs under this bar (a
@@ -1891,38 +1918,43 @@ TestCase {
     function test_theProgressSaysWhatThePageDoes() {
         const stick = stickFixture.stickCopy(fixture("anonymized_library"));
         verify(stick.length > 0);
-        const o = openOn(stick);
-        const bar = findChild(o.page, "previewProgress");
-        verify(bar !== null);
-        // The 1161 tracks of All tracks take a while to work out.
-        tryVerify(() => bar.active && bar.visible, 30000, "the bar shows while the tracks are worked out");
+        let bar = null;
+        let seen = null;
+        const o = openOn(stick, {}, page => {
+            bar = findChild(page, "previewProgress");
+            verify(bar !== null);
+            seen = watchBar(bar);
+        });
+        tryVerify(() => seen.worked && seen.shown, 30000, "the bar and its words show while the tracks are worked out");
         if (screenshotDir) {
             grabImage(o.page).save(screenshotDir + "/BeatGridsWaveformsPage-progress.png");
         }
         const wanted = "Converting waveform and beat grid data to check what syncing would change...";
-        const words = findChild(bar, "currentItemLabel");
-        verify(words.visible, "the words are on screen");
+        const words = seen.words;
         compare(words.text, wanted);
         verify(!/copying|writ|saving/i.test(words.text), "a preview never reads as a write: " + words.text);
         waitSettled(o.c);
 
         // With one of the two parts ticked, the words name only that one.
         // Each box change works the tracks out again, under the same bar.
+        seen.again();
         clickOn(findChild(o.page, "gridsCheckBox"));
         compare(o.c.grids, false);
-        tryVerify(() => bar.active && bar.visible, 30000, "the tracks are worked out again");
+        tryVerify(() => seen.worked && seen.shown, 30000, "the tracks are worked out again");
         compare(words.text, "Converting waveform data to check what syncing would change...");
         waitSettled(o.c);
         clickOn(findChild(o.page, "gridsCheckBox"));
+        seen.again();
         clickOn(findChild(o.page, "waveformsCheckBox"));
         compare(o.c.grids, true);
         compare(o.c.waveforms, false);
-        tryVerify(() => bar.active && bar.visible, 30000, "the tracks are worked out again");
+        tryVerify(() => seen.worked && seen.shown, 30000, "the tracks are worked out again");
         compare(words.text, "Converting beat grid data to check what syncing would change...");
         // Done, it fades out rather than vanishing.
         tryVerify(() => !bar.active, 30000, "the preview is done");
-        verify(bar.visible && bar.opacity > 0, "still fading: " + bar.opacity);
-        tryVerify(() => !bar.visible, 3000, "then gone");
+        tryVerify(() => seen.opacityWhenDone >= 0, 30000, "its opacity right then is noted");
+        verify(seen.opacityWhenDone > 0, "still fading: " + seen.opacityWhenDone);
+        tryVerify(() => !bar.visible, 10000, "then gone");
         waitSettled(o.c);
     }
 

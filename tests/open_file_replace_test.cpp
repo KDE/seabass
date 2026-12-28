@@ -2012,18 +2012,20 @@ int main()
                 step.emplace(3600s);
             }
             std::unique_ptr<HeldAndChanged> other;
-            auto started = Clock::now();
             // Right after the undo's own copy of m.db.
             infrastructure::backup::FilesystemBackupStore::setBeforeSettleForTesting([&](const std::string &path) {
                 if (!other && pathFromUtf8(path) == stick.db) {
                     other = std::make_unique<HeldAndChanged>(stick.db, fs::path(), ForGood, true);
-                    started = Clock::now();
                 }
             });
+            // Counted, not timed: a slow machine takes long for one wait too.
+            int waits = 0;
+            std::optional<infrastructure::WaitForOpenFiles> counted;
+            counted.emplace([](const std::string &) { return false; }, [&] { ++waits; });
             const SaveLoopResult result = stick.save({std::make_shared<RestoreBackupsChange>(
                 std::vector<UndoableBackup>{{pathToQString(dir), QString::fromStdString(engine)},
                                             {pathToQString(dir), QString::fromStdString(rekordbox)}})});
-            const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started);
+            counted.reset();
             infrastructure::backup::FilesystemBackupStore::setBeforeSettleForTesting(nullptr);
             check(other != nullptr, what + ": it was held");
             other.reset();
@@ -2034,7 +2036,7 @@ int main()
             check(result.rolledBack && read(stick.pdb) == "pdb saved" && read(stick.db) == "db saved"
                       && (left.empty() || read(log) == "log saved"),
                   what + ": all as before the undo");
-            check(took < 9s, what + ": waited for once (" + std::to_string(took.count()) + " ms)");
+            check(waits == 1, what + ": waited for once (" + std::to_string(waits) + " times)");
         }
     }
     // Held to the end of the wait: what to do about that comes first.

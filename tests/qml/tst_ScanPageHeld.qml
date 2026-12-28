@@ -502,10 +502,21 @@ TestCase {
         SystemFontMetrics.generalPointSizeOverride = data.points;
         const t = makeFilterPage();
         const search = openSearch(t.page);
-        waitForPolish(testCase);
         const metrics = createTemporaryObject(hintMetricsComponent, testCase,
                                               {font: search.font, text: search.placeholderText});
-        const room = search.width - search.leftPadding - search.rightPadding;
+        // The row gives the field its width a while after it asked for it:
+        // measured once it holds the hint and stands still, or after 10 s.
+        const roomNow = () => search.width - search.leftPadding - search.rightPadding;
+        let room = -1;
+        for (const until = Date.now() + 10000; Date.now() < until;) {
+            waitForPolish(testCase);
+            if (roomNow() === room && metrics.advanceWidth <= room) {
+                break;
+            }
+            room = roomNow();
+            wait(50);
+        }
+        room = roomNow();
         console.log("search hint width", metrics.advanceWidth, "room", room, "field", search.width);
         verify(metrics.advanceWidth <= room,
                "the hint '" + search.placeholderText + "' needs " + metrics.advanceWidth
