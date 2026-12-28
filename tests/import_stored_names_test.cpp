@@ -66,6 +66,12 @@ const std::string FolderDecomposed = "Bjo\xcc\x88rk";
 const std::string NameComposed = "J\xc3\xb3ga.wav";
 const std::string NameDecomposed = "Jo\xcc\x81ga.wav";
 
+// As the libraries' readers give a file: with the system's own separators.
+std::string asRead(fs::path file)
+{
+    return pathToUtf8(file.make_preferred());
+}
+
 void writeWav(const fs::path &file, std::uint32_t frames, std::int16_t mark)
 {
     fs::create_directories(file.parent_path());
@@ -136,6 +142,9 @@ void run(const fs::path &root, bool onVolume)
                 std::error_code there;
                 fs::create_directories(stored, there);
                 fs::create_hard_link(file, stored / pathFromUtf8(NameComposed), there);
+                if (there) {  // FAT32 and exFAT have no links: a copy does
+                    fs::copy_file(file, stored / pathFromUtf8(NameComposed), there);
+                }
             }
             return true;
         };
@@ -170,7 +179,7 @@ void run(const fs::path &root, bool onVolume)
         const SaveLoopResult saved =
             testing::saveChanges({imports[0]}, pathToQString(root / "PIONEER"), pathToQString(root / "Engine Library"));
         check(saved.error.isEmpty(), "saved " + saved.error.toStdString());
-        const std::string whole = pathToGenericUtf8(root) + wanted;
+        const std::string whole = asRead(root / pathFromUtf8(wanted.substr(1)));
         const std::string pioneer = pathToUtf8(root / "PIONEER");
         const auto lists = [&](const std::vector<domain::Track> &tracks, const std::string &library, const std::string &path) {
             check(tracks.size() == 1 && tracks[0].filePath == path,
@@ -183,7 +192,7 @@ void run(const fs::path &root, bool onVolume)
         // only sameEntryForTesting says that it stores another name;
         // asListed() below is what such a disk really does.
         lists(infrastructure::engine::LibdjinteropEngineReader(pathToUtf8(root / "Engine Library")).readAll(), "Engine",
-              onVolume || secondName ? whole : pathToGenericUtf8(file));
+              onVolume || secondName ? whole : asRead(file));
         check(fs::exists(file), "the file is there");
     }
     if (!onVolume) {
@@ -215,7 +224,7 @@ void run(const fs::path &root, bool onVolume)
     if (imports.size() == 1) {
         const SaveLoopResult saved =
             testing::saveChanges({imports[0]}, pathToQString(root / "PIONEER"), pathToQString(root / "Engine Library"));
-        const std::string whole = pathToGenericUtf8(root) + "/Contents/UnknownArtist/plain/" + NameComposed;
+        const std::string whole = asRead(root / "Contents" / "UnknownArtist" / "plain" / pathFromUtf8(NameComposed));
         check(saved.error.isEmpty() && testing::fileBytes(pathFromUtf8(whole)) == testing::fileBytes(decomposed),
               "copied under the composed name " + saved.error.toStdString());
         int listed = 0;
@@ -255,7 +264,7 @@ void asListed(const fs::path &root)
     for (const auto &tracks : {infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readAll(),
                                infrastructure::onelibrary::OneLibraryReader(pioneer).readAll(),
                                infrastructure::engine::LibdjinteropEngineReader(pathToUtf8(root / "Engine Library")).readAll()}) {
-        check(tracks.size() == 1 && tracks[0].filePath == pathToGenericUtf8(file),
+        check(tracks.size() == 1 && tracks[0].filePath == asRead(file),
               "as listed: in the library under the disk's name: " + (tracks.empty() ? std::string("no row") : tracks[0].filePath));
     }
 }
