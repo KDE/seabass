@@ -1635,6 +1635,72 @@ int main(int argc, char **argv)
             }
             sessionOf(stick)->discard();
         }
+        // Removed from the playlist they are to go to: that takes the move
+        // back, and only what the stick has there is taken out of it. b01 is
+        // both on the stick and added again.
+        for (const bool one : {false, true}) {
+            const std::string what = one ? "8: removed one by one" : "8: removed";
+            const Names names{"a03", "a04", "a01", "b01", "c01"};
+            const Stick stick = makeStick(pdbFixtures, olFixture);
+            PlaylistEditController edits;
+            QSignalSpy told(&edits, SIGNAL(movesTakenBack(QString)));
+            move(edits, stick, inFolder, {"a03", "a04", "a05"});
+            waitStaged(edits,
+                       edits.addTracksToPlaylist(stick.pioneer, stick.engine, inFolder, stick.tracks({"a01", "b01"}), {},
+                                                 inFolderTitles),
+                       what + ": add");
+            QSignalSpy changed(&edits, &PlaylistEditController::pendingChanged);
+            if (one) {
+                for (const std::string &name : names) {
+                    waitStaged(edits,
+                               edits.removeFromPlaylist(stick.pioneer, stick.engine, inFolder,
+                                                        QString::fromStdString(stick.file(name)),
+                                                        QStringLiteral("Tone"), inFolderTitles),
+                               what);
+                }
+            } else {
+                waitStaged(edits,
+                           edits.removeTracksFromPlaylist(stick.pioneer, stick.engine, inFolder, stick.tracks(names),
+                                                          inFolderTitles),
+                           what);
+                check(changed.count() <= 2, what + ": the page is not told track by track");
+            }
+            checkPending(stick,
+                         added(stick, "F1/F1A", {"a05"}) + removed(stick, "Q1", {"a05"})
+                             + removed(stick, "F1/F1A", {"b01", "c01"}),
+                         what + ": what is left");
+            check(told.count() == (one ? 2 : 1)
+                      && told.first().at(0).toString()
+                             == QStringLiteral("What was to move to \"F1/F1A\" stays where it is."),
+                  what + ": and it says so");
+            save(stick, what);
+            const Names stays{"a01", "a02", "a03", "a04"};
+            checkHolds(stick, "Q1", "Q1", stays, stays, what);
+            checkHolds(stick, "F1/F1A", "F1A", {"a05"}, {"a05"}, what);
+        }
+        {
+            // A playlist not made yet has nothing else to take out; and
+            // several adds taken back at once are told once.
+            const Stick stick = makeStick(pdbFixtures, olFixture);
+            const QString fresh = QStringLiteral("Fresh");
+            PlaylistEditController edits;
+            waitStaged(edits, edits.createPlaylist(stick.pioneer, stick.engine, fresh), "8: create");
+            move(edits, stick, fresh, {"a03", "a04", "a05"});
+            waitStaged(edits,
+                       edits.removeTracksFromPlaylist(stick.pioneer, stick.engine, fresh, stick.tracks({"a03"}), {fresh}),
+                       "8: removed from a new playlist");
+            checkPending(stick,
+                         QStringList{CreatePlaylistChange::idFor("Fresh")} + added(stick, "Fresh", {"a04", "a05"})
+                             + removed(stick, "Q1", {"a04", "a05"}),
+                         "8: that one stays in Q1");
+            QSignalSpy changed(&edits, &PlaylistEditController::pendingChanged);
+            check(QMetaObject::invokeMethod(&edits, "keepTracksOutOfPlaylist", Q_ARG(QString, fresh),
+                                            Q_ARG(QVariantList, stick.tracks({"a04", "a05"}))),
+                  "8: the page can take several back");
+            check(changed.count() == 1, "8: several taken back, told once");
+            checkPending(stick, {CreatePlaylistChange::idFor("Fresh")}, "8: all of them stay");
+            sessionOf(stick)->discard();
+        }
         {
             // The playlist they go to moved into a new folder: that taken
             // back, the playlist is still there, and so is the move.
