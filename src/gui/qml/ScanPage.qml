@@ -3168,6 +3168,12 @@ Page {
         // The libraries with a folder of the playlist's name, which takes
         // no tracks: left out as well.
         property var folders: []
+        // Several tracks at once (additionsNeedLibraries), one question for
+        // them all; null for one track.
+        property var batch: null
+        // How many can go anywhere, and how many of those everywhere.
+        readonly property int addable: batch === null ? 1 : batch.tracks - batch.nowhere
+        readonly property int everywhere: batch === null ? 0 : batch.everywhere
         readonly property bool engineMissing: missing.indexOf(FormatLabels.label("engine")) >= 0
         readonly property bool pioneerMissing: missing.indexOf("rekordbox") >= 0 || missing.indexOf("OneLibrary") >= 0
         readonly property bool pioneerLeftOut: pioneerMissing || folders.indexOf("rekordbox") >= 0
@@ -3181,7 +3187,40 @@ Page {
         function names(list) {
             return list.length <= 1 ? list.join("") : list.slice(0, -1).join(", ") + " and " + list[list.length - 1];
         }
-        readonly property string text: {
+        readonly property string batchText: {
+            if (batch === null) {
+                return "";
+            }
+            const lines = [];
+            const lacking = batch.lacking;
+            if (lacking > 0 && batch.alike && added.length > 0) {
+                lines.push((lacking === 1
+                    ? qsTr("%1 of the %2 tracks is not in %3, so it would be added to \"%4\" in %5 only.")
+                    : qsTr("%1 of the %2 tracks are not in %3, so they would be added to \"%4\" in %5 only."))
+                        .arg(lacking).arg(batch.tracks).arg(names(missing)).arg(playlist).arg(names(added)));
+            } else if (lacking > batch.nowhere) {
+                lines.push(qsTr("%1 of the %2 tracks are not in every library (%3), so each would be added to \"%4\" "
+                                + "only in the libraries that have it.")
+                               .arg(lacking).arg(batch.tracks).arg(names(missing)).arg(playlist));
+            }
+            if (batch.nowhere > 0) {
+                lines.push((batch.nowhere === 1
+                    ? qsTr("%1 of the %2 tracks is in no library that has \"%3\", so it cannot be added.")
+                    : qsTr("%1 of the %2 tracks are in no library that has \"%3\", so they cannot be added."))
+                        .arg(batch.nowhere).arg(batch.tracks).arg(playlist));
+            }
+            if (folders.length > 0) {
+                lines.push(lacking > 0
+                    ? qsTr("In %1, \"%2\" is a folder, not a playlist, so none of the tracks is added there.")
+                          .arg(names(folders)).arg(playlist)
+                    : qsTr("In %1, \"%2\" is a folder, not a playlist, so the tracks would be added to the playlist "
+                           + "\"%2\" in %3 only.")
+                          .arg(names(folders)).arg(playlist).arg(names(added)));
+            }
+            return lines.join(" ");
+        }
+        readonly property string text: batch === null ? trackText : batchText
+        readonly property string trackText: {
             const players = engineLeftOut && pioneerLeftOut ? qsTr("Denon and Pioneer players")
                 : engineLeftOut ? qsTr("a Denon player") : qsTr("a Pioneer player");
             const lines = [];
@@ -3227,8 +3266,24 @@ Page {
             }
             Button {
                 objectName: "addAnywayButton"
-                text: qsTr("Add anyway")
+                // Not where it would add no more than the next one.
+                visible: missingLibrariesDialog.addable > missingLibrariesDialog.everywhere
+                text: missingLibrariesDialog.batch === null
+                    ? qsTr("Add anyway") : qsTr("Add all %1 anyway").arg(missingLibrariesDialog.addable)
                 DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
+            Button {
+                objectName: "addEverywhereButton"
+                visible: missingLibrariesDialog.everywhere > 0
+                text: qsTr("Add only the %1 in every library").arg(missingLibrariesDialog.everywhere)
+                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+                onClicked: {
+                    if (!missingLibrariesDialog.answered) {
+                        missingLibrariesDialog.answered = true;
+                        root.playlistEditController.addOnlyThoseEverywhere(missingLibrariesDialog.batch.ask);
+                    }
+                    missingLibrariesDialog.close();
+                }
             }
             Button {
                 objectName: "dontAddButton"
@@ -3242,14 +3297,22 @@ Page {
         function drop() {
             if (!answered) {
                 answered = true;
-                root.playlistEditController.dropAddition(playlist, filePath);
+                if (batch !== null) {
+                    root.playlistEditController.dropAdditions(batch.ask);
+                } else {
+                    root.playlistEditController.dropAddition(playlist, filePath);
+                }
             }
             close();
         }
         onAccepted: {
             if (!answered) {
                 answered = true;
-                root.playlistEditController.addAnyway(playlist, filePath);
+                if (batch !== null) {
+                    root.playlistEditController.addAllAnyway(batch.ask);
+                } else {
+                    root.playlistEditController.addAnyway(playlist, filePath);
+                }
             }
         }
         onRejected: drop()
@@ -3273,6 +3336,7 @@ Page {
             missing = next.missing;
             added = next.added;
             folders = next.folders;
+            batch = next.batch ?? null;
             open();
         }
         onClosed: Qt.callLater(askNext)
@@ -3315,6 +3379,12 @@ Page {
             missingLibrariesDialog.waitingAsks = missingLibrariesDialog.waitingAsks.concat([{
                 playlist: playlist, filePath: filePath, title: title, missing: missing, added: added ?? [],
                 folders: folders ?? []}]);
+            missingLibrariesDialog.askNext();
+        }
+        function onAdditionsNeedLibraries(question) {
+            missingLibrariesDialog.waitingAsks = missingLibrariesDialog.waitingAsks.concat([{
+                playlist: question.playlist, filePath: "", title: "", missing: question.missingLibraries,
+                added: question.addedLibraries, folders: question.folderLibraries, batch: question}]);
             missingLibrariesDialog.askNext();
         }
         function onDeleteWithTracksPlanned(plan) {
@@ -5231,6 +5301,9 @@ Page {
         // The question or the refusal is the answer: no note after it,
         // not even once an "Add anyway" stages the add.
         function onAdditionNeedsLibraries() {
+            root.forgetAwaitedDropNote();
+        }
+        function onAdditionsNeedLibraries() {
             root.forgetAwaitedDropNote();
         }
         function onErrorMessageChanged() {
