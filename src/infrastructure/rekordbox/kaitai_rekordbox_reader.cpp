@@ -13,6 +13,7 @@
 #include <iostream>
 #include <sstream>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "domain/local_restore.hpp"
 #include "infrastructure/paths/file_times.hpp"
@@ -23,6 +24,7 @@
 #include "infrastructure/rekordbox/anlz_source_for_root.hpp"
 #include "infrastructure/rekordbox/big_endian.hpp"
 #include "infrastructure/rekordbox/cue_list_check.hpp"
+#include "infrastructure/rekordbox/export_ext_tags.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -1000,6 +1002,21 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
     progress.finish();
     if (m_damage.any() && !m_tolerateDamage) {
         throw domain::CatalogDamaged(m_damage);
+    }
+
+    // My Tags are in a file of their own (#369), by the ids read here. What is
+    // wrong with that file costs the tags alone.
+    std::unordered_set<uint32_t> trackIds;
+    for (const auto &track : tracks) {
+        trackIds.insert(static_cast<uint32_t>(std::stoul(track.sourceId)));
+    }
+    const domain::MyTagCatalog myTags =
+        readExportExtTags(m_pioneerRoot, [&trackIds](std::uint32_t id) { return trackIds.count(id) > 0; });
+    for (const std::string &note : myTags.notes()) {
+        std::cerr << "warning: exportExt.pdb: " << note << "\n";
+    }
+    for (auto &track : tracks) {
+        track.myTags = myTags.of(static_cast<uint32_t>(std::stoul(track.sourceId)));
     }
     return tracks;
 }

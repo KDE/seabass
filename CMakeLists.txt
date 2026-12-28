@@ -671,6 +671,7 @@ add_library(seabass_core STATIC
     src/infrastructure/rekordbox/rekordbox_cleanup_writer.cpp
     src/infrastructure/rekordbox/rekordbox_cue_writer.cpp
     src/infrastructure/rekordbox/rekordbox_xml_writer.cpp
+    src/infrastructure/rekordbox/export_ext_tags.cpp
     src/infrastructure/rekordbox/kaitai_rekordbox_reader.cpp
     src/infrastructure/rekordbox/rekordbox_beat_grid_reader.cpp
     src/infrastructure/rekordbox/rekordbox_waveform_reader.cpp
@@ -1031,6 +1032,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/onelibrary/sqlcipher_dyn.cpp
     src/infrastructure/rekordbox/anlz_byte_source.cpp
     src/infrastructure/rekordbox/anlz_source_for_root.cpp
+    src/infrastructure/rekordbox/export_ext_tags.cpp
     src/infrastructure/rekordbox/kaitai_rekordbox_reader.cpp
     src/infrastructure/stick_backup/archive_anlz_source.cpp
     src/infrastructure/stick_backup/archive_journal.cpp
@@ -9011,11 +9013,19 @@ if(NOT WIN32)
 endif()
 add_test(NAME genre_readers_test COMMAND genre_readers_test ${CMAKE_SOURCE_DIR}/tests/fixtures/testshark_t73)
 
-# My Tags (#369): what they mean once read.
+# My Tags (#369): what they mean once read, and the two readers.
 add_executable(my_tags_test tests/my_tags_test.cpp)
 target_include_directories(my_tags_test PRIVATE src)
 target_link_libraries(my_tags_test PRIVATE seabass_core)
 add_test(NAME my_tags_test COMMAND my_tags_test)
+
+add_executable(my_tag_readers_test tests/my_tag_readers_test.cpp)
+target_link_libraries(my_tag_readers_test PRIVATE seabass_core seabass_core_testing rekordbox_format ZLIB::ZLIB)
+target_include_directories(my_tag_readers_test PRIVATE src tests)
+if(NOT WIN32)
+    target_link_libraries(my_tag_readers_test PRIVATE ${CMAKE_DL_LIBS})
+endif()
+add_test(NAME my_tag_readers_test COMMAND my_tag_readers_test ${CMAKE_SOURCE_DIR}/tests/fixtures)
 
 add_executable(pdb_damaged_entries_test tests/pdb_damaged_entries_test.cpp)
 target_link_libraries(pdb_damaged_entries_test PRIVATE seabass_core seabass_core_testing rekordbox_format ZLIB::ZLIB)

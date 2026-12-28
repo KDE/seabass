@@ -10,8 +10,10 @@
 #include <filesystem>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
@@ -103,6 +105,61 @@ std::unordered_map<int64_t, std::vector<PlaylistMembership>> playlistMemberships
             PlaylistMembership{path, static_cast<int>(stmt.columnInt64(2)), static_cast<std::uint32_t>(stmt.columnInt64(1)), std::move(titles)});
     }
     return playlistsByContentId;
+}
+
+// The My Tags (#369), by content_id. A database without the two tables
+// carries none; one that has them and does not give them up has every
+// track's tags unread, and the rest of the library reads on.
+domain::MyTagCatalog myTagsIn(SqlCipherDb &db, const std::unordered_set<int64_t> &contentIds)
+{
+    const auto isId = [](int64_t id) { return id > 0 && id <= std::numeric_limits<std::uint32_t>::max(); };
+    try {
+        int64_t tables = 0;
+        {
+            SqlCipherStatement count(db, "SELECT count(*) FROM sqlite_master WHERE type='table' "
+                                         "AND name IN ('myTag', 'myTag_content')");
+            if (count.step()) {
+                tables = count.columnInt64(0);
+            }
+        }
+        if (tables == 0) {
+            return {};
+        }
+        std::vector<domain::MyTagCatalog::Row> rows;
+        std::size_t rowsLost = 0;
+        {
+            // A category is a row in no other: attribute 1 and parent 0 in
+            // every database seen.
+            SqlCipherStatement tag(db, "SELECT myTag_id, sequenceNo, name, myTag_id_parent FROM myTag");
+            while (tag.step()) {
+                const int64_t id = tag.columnInt64(0);
+                const int64_t position = tag.columnInt64(1);
+                const int64_t parent = tag.columnInt64(3);
+                if (!isId(id) || (parent != 0 && !isId(parent))) {
+                    ++rowsLost;
+                    continue;
+                }
+                rows.push_back({static_cast<std::uint32_t>(id), parent == 0, static_cast<std::uint32_t>(parent),
+                                position >= 0 && position <= std::numeric_limits<std::uint32_t>::max()
+                                    ? static_cast<std::uint32_t>(position)
+                                    : 0,
+                                tag.columnText(2)});
+            }
+        }
+        std::vector<domain::MyTagCatalog::Link> links;
+        SqlCipherStatement link(db, "SELECT content_id, myTag_id FROM myTag_content");
+        while (link.step()) {
+            const int64_t track = link.columnInt64(0);
+            const int64_t tag = link.columnInt64(1);
+            // 0 is no track's and no tag's id: said, or unread, below.
+            links.push_back({isId(track) ? static_cast<std::uint32_t>(track) : 0,
+                             isId(tag) ? static_cast<std::uint32_t>(tag) : 0});
+        }
+        return domain::MyTagCatalog(rows, rowsLost, links,
+                                    [&contentIds](std::uint32_t id) { return contentIds.count(id) > 0; });
+    } catch (const std::exception &e) {
+        return domain::MyTagCatalog::unreadable(e.what());
+    }
 }
 
 }  // namespace
@@ -433,6 +490,17 @@ std::vector<Track> OneLibraryReader::readCatalog(application::ProgressReporter &
     }
     progress.finish();
 
+    std::unordered_set<int64_t> contentIds;
+    for (const Track &track : tracks) {
+        contentIds.insert(std::stoll(track.sourceId));
+    }
+    const domain::MyTagCatalog myTags = myTagsIn(db, contentIds);
+    for (const std::string &note : myTags.notes()) {
+        m_progress->warn("exportLibrary.db: " + note);
+    }
+    for (Track &track : tracks) {
+        track.myTags = myTags.of(static_cast<std::uint32_t>(std::stoll(track.sourceId)));
+    }
     return tracks;
 }
 

@@ -111,7 +111,8 @@ public:
     // headers: the same count readTracks() announces.
     std::optional<size_t> countTracks() override;
 
-    // export.pdb alone: every field but the cues and metadataModifiedAt,
+    // export.pdb, and exportExt.pdb beside it for the My Tags (#369): every
+    // field but the cues and metadataModifiedAt,
     // which live in the per-track ANLZ files. No audio file is stat'd
     // (see application::fillFileSizes) and no ANLZ file is opened.
     std::vector<domain::Track> readTracks() override;
