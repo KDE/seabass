@@ -10,6 +10,7 @@
 #include <iostream>
 #include <random>
 #include <string>
+#include <tuple>
 
 #include "domain/matching_policy.hpp"
 #include "domain/onelibrary_cue_table.hpp"
@@ -517,12 +518,127 @@ void runReview3(bool engineIsA, const std::string &order)
     }
 }
 
+// Every list a plan can write onto Engine DJ.
+std::vector<std::pair<std::string, std::vector<CuePoint>>> writesOntoE(const SyncPlan &plan, bool engineIsA)
+{
+    std::vector<std::pair<std::string, std::vector<CuePoint>>> out;
+    if (plan.direction == toE(engineIsA)) {
+        out.push_back({"the write", plan.cuesToApply});
+    }
+    if (plan.needsChoice && !ontoE(plan, engineIsA).empty()) {
+        out.push_back({"rekordbox's answer", ontoE(plan, engineIsA)});
+    }
+    if (!plan.cuesIfKeepBoth.empty() && plan.keepBothDirection == toE(engineIsA)) {
+        out.push_back({"Keep both", plan.cuesIfKeepBoth});
+    }
+    return out;
+}
+
+// Engine DJ holds one hot cue and one loop a pad: a list with two of one
+// kind on a pad loses one of them (its writer keeps the last).
+std::string twoOnOneSlot(const std::vector<CuePoint> &cues)
+{
+    for (int pad = 1; pad <= 8; ++pad) {
+        for (const bool isLoop : {false, true}) {
+            const auto count = std::count_if(cues.begin(), cues.end(), [&](const CuePoint &c) {
+                return c.kind == CuePoint::Kind::Hot && c.hotCueNumber == pad && c.isLoop == isLoop;
+            });
+            if (count > 1) {
+                return std::string("two ") + (isLoop ? "loops" : "hot cues") + " on pad " + std::to_string(pad);
+            }
+        }
+    }
+    return {};
+}
+
+std::string listed(const std::vector<CuePoint> &cues)
+{
+    std::string out;
+    for (const CuePoint &c : cues) {
+        out += (out.empty() ? "" : " ")
+            + (c.kind == CuePoint::Kind::Memory ? std::string(c.isLoop ? "mL" : "m")
+                                                : std::string(c.isLoop ? "L" : "H") + std::to_string(c.hotCueNumber))
+            + "@" + std::to_string(std::llround(c.positionMs));
+    }
+    return "{" + out + "}";
+}
+
+// Round 4 of the review (M1, M2): writes onto Engine DJ that lose a loop.
+void runReview4(bool engineIsA, const std::string &order)
+{
+    // M1: hot cue 1 in the first second on both sides (ignored, the
+    // default), so loop slot 1 looks free to the translation. Engine's
+    // loop 1 at L was just set on the Prime; rekordbox has a new memory
+    // loop K. Every write onto Engine keeps L on loop 1 and gives K
+    // another slot (or leaves it out, said); none holds two loops on one.
+    const CuePoint engineLoop = loop(1, 2268.0, 2721.0);
+    const CuePoint newLoop = memoryLoop(90000.0, 92000.0);
+    std::vector<CuePoint> fullPads;
+    for (int pad = 2; pad <= 8; ++pad) {
+        fullPads.push_back(hot(pad, pad * 5000.0));
+    }
+    std::vector<CuePoint> m1aX{hot(1, 400.0), hot(2, 10000.0), newLoop};
+    std::vector<CuePoint> m1aE{hot(1, 400.0), hot(2, 10000.0), engineLoop};
+    std::vector<CuePoint> m1bX{hot(1, 400.0), hot(2, 10000.0), loop(3, 2268.0, 2721.0), newLoop};
+    std::vector<CuePoint> m1cX{hot(1, 400.0)};
+    std::vector<CuePoint> m1cE{hot(1, 400.0), engineLoop};
+    for (const CuePoint &c : fullPads) {
+        m1cX.push_back(c);
+        m1cE.push_back(c);
+    }
+    m1cX.push_back(newLoop);
+    for (const auto &[what, xCues, eCues] : std::vector<std::tuple<std::string, std::vector<CuePoint>, std::vector<CuePoint>>>{
+             {"a new memory loop", m1aX, m1aE},
+             {"rekordbox holds loop 3 at L already", m1bX, m1aE},
+             {"no pad free", m1cX, m1cE}}) {
+        const std::string name = "m1-first-second-hot-cue-keeps-engine-loop (" + what + ")" + order;
+        const Track x = side("rekordbox", xCues);
+        const Track e = side("engine", eCues);
+        const SyncPlan plan = planOf(x, e, engineIsA);
+        const auto writes = writesOntoE(plan, engineIsA);
+        check(!writes.empty(), name, "a write onto Engine is offered" + said(plan));
+        for (const auto &[answer, write] : writes) {
+            const std::string two = twoOnOneSlot(write);
+            check(two.empty(), name, answer + " holds " + two + " " + listed(write) + said(plan));
+            check(hasLoop(write, 1, 2268.0, 2721.0), name,
+                  answer + " keeps Engine's loop 1 at 0:02.268 " + listed(write) + said(plan));
+        }
+        settlesAfterEveryAnswer(x, e, engineIsA, name);
+        std::cout << name << " done\n";
+    }
+
+    // M2: Engine's loop 1 beside its hot cue 1 is rekordbox's memory loop
+    // at L (no hot loop there). A write onto Engine gives that memory
+    // loop Engine's own number and adds nothing beside it.
+    for (const auto &[what, xCues] : std::vector<std::pair<std::string, std::vector<CuePoint>>>{
+             {"unasked, a new memory cue", {hot(1, 1000.0), memoryLoop(2268.0, 2721.0), memoryCue(90000.0)}},
+             {"rekordbox's answer, hot cue 1 elsewhere", {hot(1, 14000.0), memoryLoop(2268.0, 2721.0)}}}) {
+        const std::string name = "m2-memory-loop-not-written-twice (" + what + ")" + order;
+        const Track x = side("rekordbox", xCues);
+        const Track e = side("engine", {hot(1, 1000.0), engineLoop});
+        const SyncPlan plan = planOf(x, e, engineIsA);
+        const auto writes = writesOntoE(plan, engineIsA);
+        check(!writes.empty(), name, "a write onto Engine is offered" + said(plan));
+        for (const auto &[answer, write] : writes) {
+            const auto atL = std::count_if(write.begin(), write.end(), [](const CuePoint &c) {
+                return c.kind == CuePoint::Kind::Hot && c.isLoop && std::abs(c.positionMs - 2268.0) < 1.0;
+            });
+            check(atL == 1, name, answer + " holds the loop at 0:02.268 once " + listed(write) + said(plan));
+            check(hasLoop(write, 1, 2268.0, 2721.0), name, answer + " keeps it on loop 1 " + listed(write) + said(plan));
+            check(twoOnOneSlot(write).empty(), name, answer + " holds " + twoOnOneSlot(write) + said(plan));
+        }
+        settlesAfterEveryAnswer(x, e, engineIsA, name);
+        std::cout << name << " done\n";
+    }
+}
+
 void run()
 {
     for (const bool engineIsA : {false, true}) {
         const std::string order = engineIsA ? " [Engine as A]" : " [Engine as B]";
         runReview2(engineIsA, order);
         runReview3(engineIsA, order);
+        runReview4(engineIsA, order);
 
         // 1. displaced-loop-same: Engine's loop 1 is rekordbox's loop 3, at
         // the same place: agreement, nothing written. Colour never decides.
