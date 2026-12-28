@@ -5898,6 +5898,7 @@ int main(int argc, char **argv)
                 } else {
                     change = std::make_unique<NamesNoFile>(stick.files());
                     // An earlier save's: the save that is in takes it off.
+                    fs::create_directories(pathFromUtf8(backups));
                     check(infrastructure::backup::noteSaveInProgress(backups, {"earlier"}), name + "noted");
                 }
                 const QVariantMap saved = saveLine(session, std::move(change));
