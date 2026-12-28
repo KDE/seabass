@@ -658,7 +658,7 @@ void PlaybackController::stepOverUnplayableFile()
     m_unplayable.insert(failed);
     // Picked by hand it stays, and says why. So does the last of a list:
     // it is not begun again from the other end.
-    const bool goesOn = step != 0 && isFolder(m_queueFormat) && m_unplayable.size() < MostUnplayableInARow;
+    const bool goesOn = step != 0 && isFolder(followed().format) && m_unplayable.size() < MostUnplayableInARow;
     int row = !goesOn ? -1 : playableRowFrom(currentQueueRow(), step);
     while (row >= 0 && m_unplayable.contains(queueValue(row, "filePath").toString())) {
         row = playableRowFrom(row, step);
@@ -781,7 +781,7 @@ QMediaPlayer *PlaybackController::player()
         if (status != QMediaPlayer::EndOfMedia || m_extractRefused) {
             return;
         }
-        if (libraryBusyAt(m_queueLibraryPath)) {
+        if (libraryBusyAt(followed().libraryPath)) {
             m_advanceWhenLibraryFree = true;   // see writePlaces
         } else if (hasNext()) {
             next();
@@ -930,11 +930,11 @@ void PlaybackController::load(const QString &format, const QString &libraryPath,
     // A row of the queue that stands for no track the library has read (a
     // track an import has not saved yet, or one it saved before the stick
     // was read again) is nothing to play: its id is no library's.
-    if (m_queue && format == m_queueFormat && libraryPath == m_queueLibraryPath) {
-        const int role = m_queue->roleNames().key("sourceId", -1);
-        const int rows = m_queue->rowCount();
+    if (const Queue &queue = followed(); queue.of(format, libraryPath)) {
+        const int role = queue.model->roleNames().key("sourceId", -1);
+        const int rows = queue.model->rowCount();
         for (int row = 0; role >= 0 && row < rows; ++row) {
-            if (m_queue->data(m_queue->index(row, 0), role).toString() == sourceId) {
+            if (queue.model->data(queue.model->index(row, 0), role).toString() == sourceId) {
                 if (queueValue(row, "unreadable").toBool()) {
                     return;
                 }
@@ -951,7 +951,12 @@ void PlaybackController::load(const QString &format, const QString &libraryPath,
     setErrorMessage({});
     setDamagedInBackup(false);
     // The queue belongs to one library; a track from another ends it.
-    if (m_queue && (format != m_queueFormat || libraryPath != m_queueLibraryPath)) {
+    // A list kept ends with a track that is not of it, and the queue
+    // offered meanwhile, if any, is what counts again.
+    if (m_kept.model && !m_kept.of(format, libraryPath)) {
+        dropKeptQueue();
+    }
+    if (!m_kept.model && m_queue.model && !m_queue.of(format, libraryPath)) {
         dropQueue();
     }
     m_advanceWhenLibraryFree = false;
@@ -1072,7 +1077,7 @@ void PlaybackController::takeTrackInfo(const QString &format, const QString &lib
     m_artworkPath = artworkPath;
     // Only of a queue of this side's library: another's row has the other
     // library's tempo and key.
-    const int row = format == m_queueFormat && libraryPath == m_queueLibraryPath ? queueRowOf(sourceId) : -1;
+    const int row = followed().format == format && followed().libraryPath == libraryPath ? queueRowOf(sourceId) : -1;
     m_fallbackArtworkPath = fallbackArtworkPath.isEmpty()
         ? queueValue(row, "fallbackArtworkPath").toString() : fallbackArtworkPath;
     m_bpm = bpm > 0.0 ? bpm : queueValue(row, "bpm").toDouble();
@@ -1284,6 +1289,7 @@ void PlaybackController::loadFile(const QString &format, const QString &libraryP
     }
     setErrorMessage({});
     setDamagedInBackup(false);
+    dropKeptQueue();
     dropQueue();
     m_advanceWhenLibraryFree = false;
     m_seekWhenLoadedMs = -1;
@@ -1972,20 +1978,49 @@ PlaybackController::anlzIndexFor(const QString &pioneerRoot) const
 void PlaybackController::setQueue(QAbstractItemModel *model, const QString &format, const QString &libraryPath)
 {
     dropQueue();
-    m_queue = model;
-    m_queueFormat = format;
-    m_queueLibraryPath = libraryPath;
-    if (m_queue) {
-        // Whatever changes the list changes what comes next.
-        connect(m_queue, &QAbstractItemModel::modelReset, this, &PlaybackController::queueChanged);
-        connect(m_queue, &QAbstractItemModel::layoutChanged, this, &PlaybackController::queueChanged);
-        connect(m_queue, &QAbstractItemModel::rowsInserted, this, &PlaybackController::queueChanged);
-        connect(m_queue, &QAbstractItemModel::rowsRemoved, this, &PlaybackController::queueChanged);
-        connect(m_queue, &QAbstractItemModel::rowsMoved, this, &PlaybackController::queueChanged);
-        // A page that goes takes its list with it, and with it "next".
-        connect(m_queue, &QObject::destroyed, this, &PlaybackController::queueChanged);
+    m_queue = Queue{model, format, libraryPath};
+    // Another library's list, offered while a track of the kept one plays,
+    // waits: it counts once a track of it is played.
+    if (m_kept.model && (!m_hasTrack || m_kept.of(format, libraryPath))) {
+        dropKeptQueue();
     }
+    listenTo(model);
     emit queueChanged();
+}
+
+void PlaybackController::keepQueue(QAbstractItemModel *list, const QString &format, const QString &libraryPath)
+{
+    if (!list) {
+        return;
+    }
+    dropKeptQueue();
+    list->setParent(this);
+    if (m_queue.of(format, libraryPath)) {
+        dropQueue();
+    }
+    m_kept = Queue{list, format, libraryPath};
+    listenTo(list);
+    emit queueChanged();
+}
+
+const PlaybackController::Queue &PlaybackController::followed() const
+{
+    return m_kept.model ? m_kept : m_queue;
+}
+
+void PlaybackController::listenTo(QAbstractItemModel *model)
+{
+    if (!model) {
+        return;
+    }
+    // Whatever changes the list changes what comes next.
+    connect(model, &QAbstractItemModel::modelReset, this, &PlaybackController::queueChanged);
+    connect(model, &QAbstractItemModel::layoutChanged, this, &PlaybackController::queueChanged);
+    connect(model, &QAbstractItemModel::rowsInserted, this, &PlaybackController::queueChanged);
+    connect(model, &QAbstractItemModel::rowsRemoved, this, &PlaybackController::queueChanged);
+    connect(model, &QAbstractItemModel::rowsMoved, this, &PlaybackController::queueChanged);
+    // A page that goes takes its list with it, and with it "next".
+    connect(model, &QObject::destroyed, this, &PlaybackController::queueChanged);
 }
 
 // Lets go of the queue AND of its signals. Forgetting the second made
@@ -1993,10 +2028,20 @@ void PlaybackController::setQueue(QAbstractItemModel *model, const QString &form
 // list then announce itself that many times over.
 void PlaybackController::dropQueue()
 {
-    if (m_queue) {
-        disconnect(m_queue, nullptr, this, nullptr);
+    if (m_queue.model) {
+        disconnect(m_queue.model, nullptr, this, nullptr);
     }
-    m_queue = nullptr;
+    m_queue.model = nullptr;
+}
+
+void PlaybackController::dropKeptQueue()
+{
+    if (m_kept.model) {
+        disconnect(m_kept.model, nullptr, this, nullptr);
+        // Later: this can run inside a signal the list's own rows are read for.
+        m_kept.model->deleteLater();
+    }
+    m_kept = {};
 }
 
 void PlaybackController::setLibraryBusy(bool busy)
@@ -2227,7 +2272,7 @@ void PlaybackController::readAgainAfterWrite(bool loadedTrackWritten)
             requestDetailWaveform();
         }
     }
-    if (m_advanceWhenLibraryFree && !libraryBusyAt(m_queueLibraryPath)) {
+    if (m_advanceWhenLibraryFree && !libraryBusyAt(followed().libraryPath)) {
         m_advanceWhenLibraryFree = false;
         if (m_player && m_player->mediaStatus() == QMediaPlayer::EndOfMedia) {
             next();
@@ -2237,37 +2282,39 @@ void PlaybackController::readAgainAfterWrite(bool loadedTrackWritten)
 
 QVariant PlaybackController::queueValue(int row, const QByteArray &role) const
 {
-    if (!m_queue || row < 0 || row >= m_queue->rowCount()) {
+    const QPointer<QAbstractItemModel> &model = followed().model;
+    if (!model || row < 0 || row >= model->rowCount()) {
         return {};
     }
     // A model need not have every role, and must not be asked for one it
     // has not: QML's ListModel crashes on a role of -1.
-    const int roleId = m_queue->roleNames().key(role, -1);
+    const int roleId = model->roleNames().key(role, -1);
     if (roleId < 0) {
         return {};
     }
-    return m_queue->data(m_queue->index(row, 0), roleId);
+    return model->data(model->index(row, 0), roleId);
 }
 
 int PlaybackController::currentQueueRow() const
 {
     // By the id it has in the queue's own library: another library has an
     // id like it only by coincidence.
-    return m_hasTrack ? queueRowOf(loadedIdIn(m_queueFormat, m_queueLibraryPath)) : -1;
+    return m_hasTrack ? queueRowOf(loadedIdIn(followed().format, followed().libraryPath)) : -1;
 }
 
 int PlaybackController::queueRowOf(const QString &sourceId) const
 {
-    if (!m_queue || sourceId.isEmpty()) {
+    const QPointer<QAbstractItemModel> &model = followed().model;
+    if (!model || sourceId.isEmpty()) {
         return -1;
     }
-    const int role = m_queue->roleNames().key("sourceId", -1);
+    const int role = model->roleNames().key("sourceId", -1);
     if (role < 0) {
         return -1;
     }
-    const int rows = m_queue->rowCount();
+    const int rows = model->rowCount();
     for (int row = 0; row < rows; ++row) {
-        if (m_queue->data(m_queue->index(row, 0), role).toString() == sourceId) {
+        if (model->data(model->index(row, 0), role).toString() == sourceId) {
             // A recording among a list's rows (Browse's Own Recordings) is
             // no row of the queue: nothing comes next after one.
             return queueValue(row, "recording").toBool() ? -1 : row;
@@ -2278,14 +2325,15 @@ int PlaybackController::queueRowOf(const QString &sourceId) const
 
 int PlaybackController::playableRowFrom(int row, int step) const
 {
-    if (!m_queue || row < 0) {
+    const Queue &queue = followed();
+    if (!queue.model || row < 0) {
         return -1;
     }
-    const int rows = m_queue->rowCount();
+    const int rows = queue.model->rowCount();
     // Not asked of the disk for a folder: the check is made in the
     // background once the row is loaded, which also steps over a file that
     // has gone.
-    const bool folder = isFolder(m_queueFormat);
+    const bool folder = isFolder(queue.format);
     // The queue's library resolved to a browsed-backup root once for the
     // whole walk: a row whose audio is only in a browsed backup's archive
     // is playable too (load() extracts it on demand, #226), and asking
@@ -2293,7 +2341,7 @@ int PlaybackController::playableRowFrom(int row, int step) const
     std::optional<infrastructure::local::BrowsedBackupRoot> backupRoot;
     if (!folder) {
         backupRoot =
-            infrastructure::local::BrowsedBackupRoot::atOrAbove(pathFromUtf8(m_queueLibraryPath.toStdString()));
+            infrastructure::local::BrowsedBackupRoot::atOrAbove(pathFromUtf8(queue.libraryPath.toStdString()));
     }
     for (int candidate = row + step; candidate >= 0 && candidate < rows; candidate += step) {
         const QString filePath = queueValue(candidate, "filePath").toString();
@@ -2309,17 +2357,19 @@ int PlaybackController::playableRowFrom(int row, int step) const
 
 void PlaybackController::loadQueueRow(int row, bool startPlaying)
 {
-    if (row < 0 || libraryBusyAt(m_queueLibraryPath)) {
+    const QString format = followed().format;
+    const QString libraryPath = followed().libraryPath;
+    if (row < 0 || libraryBusyAt(libraryPath)) {
         return;
     }
     // A row whose file is on a stick a restore is replacing (#342), also
     // in a queue of a library elsewhere: as load().
-    if (refusedByRestore(queueValue(row, "filePath").toString(), m_queueLibraryPath)) {
+    if (refusedByRestore(queueValue(row, "filePath").toString(), libraryPath)) {
         return;
     }
     // The row left, as the queue's library names it.
-    const QString previousSourceId = loadedIdIn(m_queueFormat, m_queueLibraryPath);
-    load(m_queueFormat, m_queueLibraryPath, queueValue(row, "sourceId").toString(),
+    const QString previousSourceId = loadedIdIn(format, libraryPath);
+    load(format, libraryPath, queueValue(row, "sourceId").toString(),
          queueValue(row, "filePath").toString(), queueValue(row, "title").toString(),
          queueValue(row, "artist").toString(), queueValue(row, "artworkPath").toString(),
          queueValue(row, "cues").toList(), queueValue(row, "fallbackArtworkPath").toString(), startPlaying);
@@ -2505,6 +2555,7 @@ void PlaybackController::stop()
     clearLoadedAnalysis();
     ++m_trackSerial;
     dropDetailWaveform();
+    dropKeptQueue();
     m_stagedPads.clear();
     takeStickCues({});
     m_cueShiftMs = 0.0;

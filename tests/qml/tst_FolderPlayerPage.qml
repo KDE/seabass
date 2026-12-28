@@ -183,7 +183,7 @@ TestCase {
         field.text = "zulu";
         const nothing = findChild(page, "noMatchState");
         compare(nothing.visible, true);
-        compare(player.hasNext, false);
+        compare(player.hasNext, false, "charlie is the last of the folder too");
         saveScreenshot(page, "folder-player-no-match");
         mouseClick(findChild(nothing, "emptyStateAction"));
         compare(field.text, "");
@@ -218,17 +218,137 @@ TestCase {
         saveScreenshot(page, "folder-player-gone");
     }
 
-    // The folder opened again while a track of it plays: next works on.
+    // A search that hides the playing track does not end the music: it goes
+    // on as before the search, not as at some letter typed on the way.
+    function test_theMusicGoesOnPastASearch() {
+        const page = makeListedPage();
+        mouseClick(findChild(page, "durationHeader"));
+        compare(titles(page).join(), "bravo.wav,charlie.wav,alpha.wav");
+        rowFor(page, "bravo.wav").play();
+        const field = findChild(page, "searchField");
+        field.text = "a";
+        compare(titles(page).length, 3);
+        field.text = "al";
+        compare(titles(page).join(), "alpha.wav");
+        compare(player.title, "bravo.wav");
+        compare(player.hasNext, true);
+        compare(player.hasPrevious, false);
+        player.next();
+        compare(player.title, "charlie.wav", "the next as they are sorted, though it is not shown");
+        compare(player.hasPrevious, true);
+        player.next();
+        compare(player.title, "alpha.wav");
+        compare(player.hasPrevious, false, "in sight again: the list shown is walked");
+        field.text = "";
+        compare(player.hasPrevious, true);
+        compare(player.hasNext, false);
+    }
+
+    // Sorted while the playing track is hidden, that order counts.
+    function test_sortingCountsUnderASearch() {
+        const page = makeListedPage();
+        rowFor(page, "alpha.wav").play();
+        findChild(page, "searchField").text = "r";
+        compare(titles(page).join(), "bravo.wav,charlie.wav");
+        compare(player.hasNext, true);
+        const header = findChild(page, "durationHeader");
+        mouseClick(header);
+        mouseClick(header);
+        compare(titles(page).join(), "charlie.wav,bravo.wav");
+        compare(player.hasPrevious, false);
+        player.next();
+        compare(player.title, "charlie.wav");
+    }
+
+    // A wider search that brings the playing track back adds rows only: the
+    // list shown is walked from then on.
+    function test_aWiderSearchCountsAgain() {
+        const page = makeListedPage();
+        const header = findChild(page, "durationHeader");
+        mouseClick(header);
+        mouseClick(header);
+        compare(titles(page).join(), "alpha.wav,charlie.wav,bravo.wav");
+        rowFor(page, "charlie.wav").play();
+        const field = findChild(page, "searchField");
+        field.text = "bra";
+        compare(titles(page).join(), "bravo.wav");
+        compare(player.hasPrevious, true, "alpha, as before the search");
+        field.text = "r";
+        compare(titles(page).join(), "charlie.wav,bravo.wav");
+        compare(player.hasPrevious, false);
+        compare(player.hasNext, true);
+    }
+
+    // Left with a search on that shows the playing track: what was shown is
+    // what goes on.
+    function test_theListShownGoesOnPastThePage() {
+        const page = makeListedPage();
+        findChild(page, "searchField").text = "r";
+        compare(titles(page).join(), "bravo.wav,charlie.wav");
+        rowFor(page, "bravo.wav").play();
+        compare(player.hasPrevious, false);
+        page.destroy();
+        wait(50);
+        compare(player.hasPrevious, false, "alpha was not shown");
+        player.next();
+        compare(player.title, "charlie.wav");
+        compare(player.hasNext, false);
+    }
+
+    // Nor does another folder on the same page.
+    function test_theMusicGoesOnPastAnotherFolder() {
+        const page = makeListedPage();
+        rowFor(page, "alpha.wav").play();
+        page.openAnotherFolder(stickFixture.scratchDirectory());
+        tryVerify(() => page.controller.listed, 10000);
+        compare(page.controller.fileCount, 0);
+        compare(player.hasNext, true);
+        player.next();
+        compare(player.title, "bravo.wav");
+        compare(player.hasNext, true);
+        compare(player.hasPrevious, true);
+    }
+
+    // A library's list, offered while the folder's music plays on, counts
+    // from the first track played of it.
+    ListModel { id: libraryList }
+    function test_anotherPagesListWaits() {
+        const page = makeListedPage();
+        rowFor(page, "alpha.wav").play();
+        page.destroy();
+        tryVerify(() => player.hasNext, 5000);
+        wait(0);
+        libraryList.clear();
+        for (const name of ["bravo", "alpha"]) {
+            libraryList.append({sourceId: name, filePath: testCase.folder + "/" + name + ".wav", title: "of the library: " + name});
+        }
+        player.setQueue(null, "", "");
+        player.setQueue(libraryList, "rekordbox", testCase.folder);
+        player.next();
+        compare(player.title, "bravo.wav", "of the folder still");
+        player.load("rekordbox", testCase.folder, "bravo", testCase.folder + "/bravo.wav", "of the library: bravo", "", "", [], "");
+        compare(player.hasPrevious, false);
+        player.next();
+        compare(player.title, "of the library: alpha");
+        player.setQueue(null, "", "");
+    }
+
+    // The page left while a track of it plays, and the folder opened again.
     function test_openingTheFolderAgainKeepsNextGoing() {
         const first = makeListedPage();
         rowFor(first, "alpha.wav").play();
         first.destroy();
-        tryCompare(player, "hasNext", false, 5000);
-        const again = makeListedPage();
+        wait(50);
         compare(player.title, "alpha.wav", "leaving the page does not stop the music");
-        compare(player.hasNext, true);
+        compare(player.hasNext, true, "nor what comes after");
         player.next();
         compare(player.title, "bravo.wav");
-        verify(again !== null);
+        const again = makeListedPage();
+        mouseClick(findChild(again, "durationHeader"));
+        compare(player.hasPrevious, false, "the list shown is walked again");
+        player.next();
+        compare(player.title, "charlie.wav");
+        player.stop();
+        compare(player.hasNext, false);
     }
 }

@@ -89,6 +89,11 @@ public:
     int trackCount() const { return static_cast<int>(m_tracks.size()); }
     const std::vector<FolderTrack> &tracks() const { return m_tracks; }
     int rowOf(const QString &filePath) const;
+    bool holds(const QString &filePath) const { return m_trackOf.contains(filePath); }
+    // The rows as they are shown now, or of all tracks as they would be
+    // shown without the search, as a list of their own.
+    std::unique_ptr<FolderTrackListModel> shownCopy() const;
+    std::unique_ptr<FolderTrackListModel> wholeCopy(Arrangement arrangement) const;
 
     void setTracks(std::vector<FolderTrack> tracks, const Arrangement &arrangement);
     // `tracks` with their tags, in place of those from `first` on.
@@ -101,6 +106,7 @@ signals:
 private:
     std::vector<int> orderFor(const Arrangement &arrangement) const;
     void takeOrder(std::vector<int> order);
+    std::unique_ptr<FolderTrackListModel> copyIn(const std::vector<int> &order) const;
 
     std::vector<FolderTrack> m_tracks;  // by path
     std::vector<int> m_order;           // the track of each row
@@ -174,6 +180,11 @@ public:
     Q_INVOKABLE void sortByColumn(const QString &field);
     // The row a file is on, -1 when it is not shown.
     Q_INVOKABLE int rowOf(const QString &filePath) const { return m_tracks.rowOf(filePath); }
+    // A list for the player to go on with when this one hides `filePath` or
+    // goes (PlaybackController::keepQueue): what is shown while the file is
+    // in it, else every track in the order they are sorted in. Null for a
+    // file that is not of this folder. The caller's.
+    Q_INVOKABLE seabass::gui::FolderTrackListModel *listToGoOnWith(const QString &filePath) const;
 
     void setScannerForTesting(Scanner scanner) { m_scanner = std::move(scanner); }
     void setOnlineOnlyForTesting(std::function<bool(const std::string &filePath)> onlineOnly)

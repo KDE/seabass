@@ -28,11 +28,10 @@ Page {
 
     Component.onCompleted: root.openFolder()
     // Off the stack the page lives on until its way out has played.
-    StackView.onRemoved: root.controller.stop()
-    Component.onDestruction: root.controller.stop()
+    StackView.onRemoved: root.leaveList()
+    Component.onDestruction: root.leaveList()
 
     readonly property string playerFormat: "folder"
-    property bool listSeen: false
     readonly property int shownCount: root.controller.tracks.count
     readonly property bool searching: root.controller.searchText.trim().length > 0
     readonly property string progressText: {
@@ -60,9 +59,39 @@ Page {
     }
 
     // The list as it is shown, sorted and searched, is what next and
-    // previous walk, as on Browse.
+    // previous walk, as on Browse: as long as the playing track is in it.
+    // The music goes on past a search that hides the track, and past this
+    // page: the player then gets a list of its own.
+    property bool followed: false
+    readonly property bool playsFolder: root.playbackController !== null && root.playbackController.hasTrack
+        && root.playbackController.currentFormat === root.playerFormat
     function offerQueue() {
         root.playbackController.setQueue(root.controller.tracks, root.playerFormat, "");
+        root.followed = true;
+    }
+    function keepList() {
+        root.followed = false;
+        const list = root.controller.listToGoOnWith(root.playbackController.currentSourceId);
+        if (list !== null) {
+            root.playbackController.keepQueue(list, root.playerFormat, "");
+        }
+    }
+    function listChanged() {
+        if (!root.playsFolder) {
+            return;
+        }
+        if (root.controller.rowOf(root.playbackController.currentSourceId) < 0) {
+            root.keepList();
+        } else if (!root.followed) {
+            root.offerQueue();
+        }
+    }
+    // Before the list goes, with this page or for another folder's.
+    function leaveList() {
+        if (root.playsFolder && root.followed) {
+            root.keepList();
+        }
+        root.controller.stop();
     }
     function playTrack(sourceId, filePath, title, artist) {
         root.offerQueue();
@@ -70,21 +99,20 @@ Page {
     }
 
     Connections {
-        target: root.controller
-        // The folder was opened again under its own playing track: next and
-        // previous work from here on. Asked once a listing.
-        function onProgressChanged() {
-            const listedNow = root.controller.listed && !root.listSeen;
-            root.listSeen = root.controller.listed;
-            if (listedNow && root.playbackController.hasTrack
-                    && root.playbackController.currentFormat === root.playerFormat
+        target: root.controller.tracks
+        function onModelReset() { root.listChanged(); }
+        function onLayoutChanged() { root.listChanged(); }
+        function onRowsInserted() { root.listChanged(); }
+    }
+    Connections {
+        target: root.playbackController
+        // On to a track that is in sight: the list shown counts again.
+        function onTrackChanged() {
+            if (!root.followed && root.playsFolder
                     && root.controller.rowOf(root.playbackController.currentSourceId) >= 0) {
                 root.offerQueue();
             }
         }
-    }
-    Connections {
-        target: root.playbackController
         // The list follows the player while the track it left is in sight;
         // scrolled elsewhere, it stays.
         function onAdvanced(previousSourceId) {
@@ -107,6 +135,7 @@ Page {
     }
     function openAnotherFolder(path) {
         searchField.text = "";
+        root.leaveList();
         root.folderPath = path;
         root.openFolder();
     }

@@ -505,6 +505,11 @@ public:
     // A plain load() keeps the queue as long as it stays in the same
     // library.
     Q_INVOKABLE void setQueue(QAbstractItemModel *model, const QString &format, const QString &libraryPath);
+    // `list` is the queue from now on and belongs to the player: a list of
+    // its own, that goes on when the page the track was played from hides
+    // it or is left (#458). It ends with the first track that is not of its
+    // library; a queue set meanwhile for another library counts from then.
+    Q_INVOKABLE void keepQueue(QAbstractItemModel *list, const QString &format, const QString &libraryPath);
     Q_INVOKABLE void next();
     Q_INVOKABLE void previous();
     // The queue row the loaded track is on, or -1. Looked up by its id in
@@ -592,7 +597,21 @@ private:
     void clearLevels();
     int queueRowOf(const QString &sourceId) const;
     int playableRowFrom(int row, int step) const;
+    struct Queue
+    {
+        QPointer<QAbstractItemModel> model;
+        QString format;
+        QString libraryPath;
+        bool of(const QString &itsFormat, const QString &itsLibraryPath) const
+        {
+            return model && format == itsFormat && libraryPath == itsLibraryPath;
+        }
+    };
+    // The list the loaded track is walked in: the one kept, else the one set.
+    const Queue &followed() const;
+    void listenTo(QAbstractItemModel *model);
     void dropQueue();
+    void dropKeptQueue();
     void loadQueueRow(int row, bool startPlaying = true);
     QVariant queueValue(int row, const QByteArray &role) const;
 
@@ -667,7 +686,8 @@ private:
         bool known;      // PlaybackShift::known
     };
     std::optional<CueShiftFrom> m_cueShiftFrom;
-    QPointer<QAbstractItemModel> m_queue;
+    Queue m_queue;
+    Queue m_kept;  // see keepQueue(); its model is a child of this
     bool m_desktopMediaControls = false;
     bool m_libraryBusy = false;
     QStringList m_writePlaces;
@@ -692,8 +712,6 @@ private:
     bool m_advanceWhenLibraryFree = false;
     bool m_buffersArrive = false;
     QObject *m_mpris = nullptr;
-    QString m_queueFormat;
-    QString m_queueLibraryPath;
     QList<qreal> m_beatTimesMs;
     QList<int> m_beatNumbers;
     // The loaded track's grid as beatTicksAt() draws it: shifted onto the

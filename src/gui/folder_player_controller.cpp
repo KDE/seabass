@@ -193,6 +193,29 @@ int FolderTrackListModel::rowOf(const QString &filePath) const
     return at == m_trackOf.constEnd() ? -1 : m_rowOf[static_cast<std::size_t>(*at)];
 }
 
+std::unique_ptr<FolderTrackListModel> FolderTrackListModel::copyIn(const std::vector<int> &order) const
+{
+    std::vector<FolderTrack> tracks;
+    tracks.reserve(order.size());
+    for (const int track : order) {
+        tracks.push_back(m_tracks[static_cast<std::size_t>(track)]);
+    }
+    auto copy = std::make_unique<FolderTrackListModel>();
+    copy->setTracks(std::move(tracks), {});
+    return copy;
+}
+
+std::unique_ptr<FolderTrackListModel> FolderTrackListModel::shownCopy() const
+{
+    return copyIn(m_order);
+}
+
+std::unique_ptr<FolderTrackListModel> FolderTrackListModel::wholeCopy(Arrangement arrangement) const
+{
+    arrangement.search.clear();
+    return copyIn(orderFor(arrangement));
+}
+
 void FolderTrackListModel::setTracks(std::vector<FolderTrack> tracks, const Arrangement &arrangement)
 {
     beginResetModel();
@@ -400,6 +423,14 @@ void FolderPlayerController::sortByColumn(const QString &field)
     }
     emit sortChanged();
     m_tracks.arrange(m_arrangement, FolderTrackListModel::Moves::Allowed);
+}
+
+FolderTrackListModel *FolderPlayerController::listToGoOnWith(const QString &filePath) const
+{
+    if (m_tracks.rowOf(filePath) >= 0) {
+        return m_tracks.shownCopy().release();
+    }
+    return m_tracks.holds(filePath) ? m_tracks.wholeCopy(m_arrangement).release() : nullptr;
 }
 
 void FolderPlayerController::openFolder(const QString &folderPath)
