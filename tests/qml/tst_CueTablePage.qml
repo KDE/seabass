@@ -761,6 +761,58 @@ TestCase {
         compare(JSON.stringify(order(again)), JSON.stringify(wanted), "the stick holds it at its place");
     }
 
+    // #564: a track staged out of its playlist and added to it again shows
+    // where Save puts it: at the end, before the ones added after it. One
+    // the playlist holds, added without being taken out, stays in place.
+    function test_aTrackTakenOutAndAddedAgainShowsAtTheEnd() {
+        const t = scannedCopy(null);
+        const engine = t.stick + "/Engine Library";
+        const browse = createTemporaryObject(playlistEditComponent, testCase);
+        const scan = createTemporaryObject(scanControllerComponent, testCase);
+        scan.scan("onelibrary", t.pioneer);
+        tryVerify(() => !scan.busy && scan.playlistNames.length > 0, 120000, "onelibrary scanned");
+        const order = (s) => {
+            const files = [];
+            for (let i = 0; i < s.tracks.trackCount(); ++i) {
+                files.push(s.tracks.trackAt(i).filePath);
+            }
+            return files;
+        };
+        const file = fileOnStick(t, "Contents/795079.mp3");
+        const playlist = scan.playlistNames.filter(n => {
+            if (scan.playlistTrackCounts[n] < 3) {
+                return false;
+            }
+            scan.filterByPlaylist(n);
+            return order(scan).indexOf(file) < 0 && new Set(order(scan)).size === order(scan).length;
+        })[0];
+        verify(playlist !== undefined, JSON.stringify(scan.playlistTrackCounts));
+        scan.filterByPlaylist(playlist);
+        const before = order(scan);
+        const again = before[0];
+        verify(edited(browse, browse.addToPlaylist(t.pioneer, engine, playlist, before[1], "Held")), browse.errorMessage);
+        verify(edited(browse, browse.removeFromPlaylist(t.pioneer, engine, playlist, again, "Again")), browse.errorMessage);
+        verify(edited(browse, browse.addToPlaylist(t.pioneer, engine, playlist, again, "Again")), browse.errorMessage);
+        verify(edited(browse, browse.addToPlaylist(t.pioneer, engine, playlist, file, "After")), browse.errorMessage);
+        compare(t.session.pendingCount, 4);
+        scan.setPendingEdits(browse.pendingAdditions, browse.pendingMoves, browse.pendingAddedAgain);
+        const wanted = before.slice(1).concat([again, file]);
+        compare(JSON.stringify(order(scan)), JSON.stringify(wanted), "shown at the end");
+        compare(JSON.stringify(scan.playlistTracks(playlist).map(row => row.filePath)), JSON.stringify(wanted),
+                "and in its popup");
+        verify(scan.tracks.trackAt(wanted.length - 2).pendingAddition === true, "flagged as added");
+        verify(scan.tracks.trackAt(0).pendingAddition === false, "the one held is where it was");
+        verify(browse.isRemovalStaged(playlist, again) && !browse.leavesPlaylist(playlist, again), "not struck out");
+
+        const summary = saveAndWait(t.session);
+        compare(summary.error, "", JSON.stringify(summary));
+        const saved = createTemporaryObject(scanControllerComponent, testCase);
+        saved.scan("onelibrary", t.pioneer);
+        tryVerify(() => !saved.busy && saved.playlistNames.length > 0, 120000, "onelibrary scanned again");
+        saved.filterByPlaylist(playlist);
+        compare(JSON.stringify(order(saved)), JSON.stringify(wanted), "saved in the order shown");
+    }
+
     // #410: adding a track the playlist holds already adds nothing, and
     // the save says so, in place of "1 track added". Beside a track that
     // does go in, the two are counted apart. The anonymized fixture has

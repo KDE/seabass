@@ -343,17 +343,48 @@ int main(int argc, char **argv)
                                                   inFolderTitles),
                    "1: remove");
         waitStaged(edits,
-                   edits.addTracksToPlaylist(stick.pioneer, stick.engine, inFolder, stick.tracks({"a03", "a04"}), {},
-                                             inFolderTitles),
+                   edits.addTracksToPlaylist(stick.pioneer, stick.engine, inFolder,
+                                             stick.tracks({"a03", "b01", "a04"}), {}, inFolderTitles),
                    "1: add again");
         checkPending(stick,
                      added(stick, "F1/F1A", {"a01", "a02"}) + removed(stick, "F1/F1A", {"b01"})
-                         + added(stick, "F1/F1A", {"a03", "a04"}),
+                         + added(stick, "F1/F1A", {"a03", "b01", "a04"}),
                      "1: the one added again goes last");
-        check(edits.pendingAdditions().value(inFolder).toStringList().size() == 4, "1: the page lists four");
+        check(edits.pendingAdditions().value(inFolder).toStringList().size() == 5, "1: the page lists five");
+        // Out and in again, b01 is shown at the end, not in its old place
+        // (tst_CueTablePage has the list itself).
+        const auto again = [&edits](const QString &playlist) {
+            return edits.property("pendingAddedAgain").toMap().value(playlist).toStringList();
+        };
+        const auto files = [&stick](const Names &names) {
+            QStringList list;
+            for (const std::string &name : names) {
+                list << QString::fromStdString(stick.file(name));
+            }
+            return list;
+        };
+        check(again(inFolder) == files({"b01"}), "1: the page is told which goes from its place to the end");
         save(stick, "1");
-        const Names held{"c01", "a01", "a02", "a03", "a04"};
+        const Names held{"c01", "a01", "a02", "a03", "b01", "a04"};
         checkHolds(stick, "F1/F1A", "F1A", held, held, "1");
+
+        // Moved there and back before Save.
+        const Stick other = makeStick(pdbFixtures, olFixture);
+        PlaylistEditController moves;
+        waitStaged(moves,
+                   moves.addTracksToPlaylist(other.pioneer, other.engine, inFolder, other.tracks({"a01", "a02"}), q1,
+                                             inFolderTitles, q1Titles),
+                   "1: there");
+        waitStaged(moves,
+                   moves.addTracksToPlaylist(other.pioneer, other.engine, q1, other.tracks({"a01", "a02"}), inFolder,
+                                             q1Titles, inFolderTitles),
+                   "1: and back");
+        const QVariantMap told = moves.property("pendingAddedAgain").toMap();
+        check(told.size() == 1 && told.value(q1).toStringList().size() == 2, "1: both shown at the end of Q1");
+        save(other, "1: there and back");
+        const Names back{"a03", "a04", "a05", "a01", "a02"};
+        checkHolds(other, "Q1", "Q1", back, back, "1: there and back");
+        checkHolds(other, "F1/F1A", "F1A", {"b01", "c01"}, {"b01", "c01"}, "1: there and back");
     }
     std::cout << "case 1 (add, remove and add again, saved in the order shown) OK" << std::endl;
 
