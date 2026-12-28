@@ -739,6 +739,33 @@ void runReview5(bool engineIsA, const std::string &order)
         settlesAfterEveryAnswer(x, e, engineIsA, name, 1);
         std::cout << name << " done\n";
     }
+    // Round 6 (review 5, M2): loops of half and a quarter beat from one
+    // start (at 128 BPM their ends are 117 ms apart) are two loops, to
+    // stutter with. Seabass cannot tell them apart within half a beat, so
+    // the track is still held out, but the text says why, names pads and
+    // places, and gives no advice to delete either. Only loops within the
+    // 60 ms of the last check's rule 3 are called the same loop.
+    for (const auto &[what, xCues, eCues, says] :
+         std::vector<std::tuple<std::string, std::vector<CuePoint>, std::vector<CuePoint>, std::string>>{
+             {"on Engine",
+              {hot(1, 10000.0), loop(5, 150000.0, 152000.0), memoryCue(180000.0)},
+              {hot(1, 10000.0), loop(2, 120000.0, 120234.375), loop(3, 120000.0, 120117.1875)},
+              "Engine DJ's loops on pads 2 (2:00.000 to 2:00.234) and 3 (2:00.000 to 2:00.117) are too close "
+              "together for Seabass to tell apart, so it leaves the cues of this track alone"},
+             {"in rekordbox",
+              {hot(1, 10000.0), loop(2, 120000.0, 120234.375), loop(3, 120000.0, 120117.1875)},
+              {hot(1, 10000.0), loop(5, 150000.0, 152000.0)},
+              "rekordbox's loops on pads 2 (2:00.000 to 2:00.234) and 3 (2:00.000 to 2:00.117) are too close "
+              "together for Seabass to tell apart, so it leaves the cues of this track alone"}}) {
+        const std::string name = "r6-m2-loops-too-close-to-tell-apart (" + what + ")" + order;
+        const SyncPlan plan = planOf(side("rekordbox", xCues), side("engine", eCues), engineIsA);
+        check(plan.reason == SyncPlan::Reason::LoopsHeldOut && writesNothing(plan), name,
+              "held out, nothing offered" + said(plan));
+        check(plan.reasonText == says, name, "said as \"" + says + "\"" + said(plan));
+        check(!contains(plan.reasonText, "elete") && !contains(plan.reasonText, "same loop"), name,
+              "no advice to delete, not called the same loop" + said(plan));
+        std::cout << name << " done\n";
+    }
     // 4 (review 4, S1): the last check holds out no ordinary track.
     // A hot loop and a memory loop with one start and two ends: Engine's
     // import keeps the hot one (one loop per start), so the memory loop
