@@ -1654,8 +1654,9 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
         const std::string pdbBefore = m.stick->bytesOf(m.stick->pdbFile());
         engineRead = EngineRead::Cancel;
         application::CancellationToken token;
-        SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, pathToQString(m.stick->engine));
         try {
+            // Gone before the stick is deleted: it has the stick's log open.
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, pathToQString(m.stick->engine));
             const auto result = runSaveLoop({m.inside.front(), m.other}, ctx);
             check(result.cancelled && result.error.isEmpty(), tag + "a cancel, no error: " + result.error.toStdString());
             check(result.appliedIds.isEmpty(), tag + "nothing landed");

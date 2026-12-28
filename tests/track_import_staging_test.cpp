@@ -1298,8 +1298,11 @@ int main(int argc, char **argv)
         });
         assert(firstImport != changes.end());
         changes.insert(firstImport + 1, std::make_shared<PressCancel>(token));
-        SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, cut.pioneerPath(), cut.enginePath());
-        const SaveLoopResult saved = runSaveLoop(changes, ctx);
+        // The context has the stick's log open, and Windows deletes no open file.
+        const SaveLoopResult saved = [&] {
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, cut.pioneerPath(), cut.enginePath());
+            return runSaveLoop(changes, ctx);
+        }();
         if (!saved.error.isEmpty() || !saved.cancelled) {
             std::cerr << "case 7j: cancelled " << saved.cancelled << ", error " << saved.error.toStdString() << "\n";
             assert(false);
