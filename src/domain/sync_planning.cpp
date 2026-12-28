@@ -2219,7 +2219,11 @@ SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
         std::vector<CuePoint> &ontoX = aIsEngine ? result.cuesIfAWins : result.cuesIfBWins;
         std::vector<CuePoint> &ontoE = aIsEngine ? result.cuesIfBWins : result.cuesIfAWins;
         if (!ontoX.empty()) {
-            keepLoopsOnOther(ontoX, kept);
+            // A question names the pads its Engine answer clears, the kept
+            // loops' among them: that answer does what it says.
+            if (!result.needsChoice) {
+                keepLoopsOnOther(ontoX, kept);
+            }
             keepMemoryLoopsOnOther(ontoX, loopPads);
         }
         if (result.direction == toX) {
