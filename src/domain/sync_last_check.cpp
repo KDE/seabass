@@ -199,7 +199,7 @@ bool padDiffers(const std::vector<CuePoint> &a, const std::vector<CuePoint> &b, 
 
 std::string lastCheckProblem(const Track &source, const Track &target, const std::vector<CuePoint> &written,
                              const std::string &said, const std::vector<CuePoint> &saidOut, bool question,
-                             double toleranceMs, double placeMs)
+                             double toleranceMs, double placeMs, bool wholeSource)
 {
     const bool ontoEngine = target.format == "engine";
     const std::vector<CuePoint> from = counted(source.cues);
@@ -292,8 +292,9 @@ std::string lastCheckProblem(const Track &source, const Track &target, const std
         }
     }
     // 5. What the source holds on its pads, and its memory loops, arrives,
-    // or is said to stay out.
-    for (const CuePoint &cue : from) {
+    // or is said to stay out. Not for a write that carries only part of
+    // its source on purpose (round 6, review 5's M1).
+    for (const CuePoint &cue : wholeSource ? from : std::vector<CuePoint>{}) {
         if (!onPad(cue) && !cue.isLoop) {
             continue;
         }

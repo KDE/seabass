@@ -4644,7 +4644,11 @@ private:
     // last check of Sync Cue Points (#516 round 5, review 4's M2): a track
     // Sync Cue Points held out was recorded at a save and then written
     // here, the loop onto two pads. As there, only where Engine holds a
-    // loop; a write that fails holds the whole track out.
+    // loop; a write that fails holds the whole track out. Rule 5 is not
+    // for these writes (round 6, review 5's M1): the merge carries only
+    // part of each side on purpose (one row a direction, a pad in
+    // conflict apart, Engine's own changes and what the DJ declined left
+    // alone), and the record decides what goes over, said in its rows.
     void planTrackCues(const std::string &key, const Track &r, const Track &e, const BaselineTrack &b)
     {
         const std::size_t kept = out.engineOwnKept.size();
@@ -4662,7 +4666,7 @@ private:
         const auto fails = [&](const CueEdit &edit, const std::string &said) {
             const bool ontoEngine = edit.plan.direction == SyncPlan::Direction::ToB;
             const std::string problem = lastCheckProblem(ontoEngine ? r : e, ontoEngine ? e : r, edit.plan.cuesToApply,
-                                                         said, edit.plan.cuesLeftOut, false, tol, tol);
+                                                         said, edit.plan.cuesLeftOut, false, tol, tol, false);
             if (!problem.empty() && firstSaid.empty()) {
                 firstSaid = lastCheckSays(problem, ontoEngine ? r : e, ontoEngine ? e : r);
             }
@@ -4675,12 +4679,24 @@ private:
                 failed = failed || fails((*rows)[i], (*rows)[i].header.reasonText + " " + (*rows)[i].plan.reasonText);
             }
         }
+        // A conflict's answer is written over its direction's row, which
+        // it depends on: what that row says, the answer's write does too.
+        const auto rowsSay = [&](bool ontoEngine) {
+            std::string text;
+            const auto &rows = ontoEngine ? out.cuesToEngine : out.cuesToRekordbox;
+            for (std::size_t i = ontoEngine ? toEngine : toRekordbox; i < rows.size(); ++i) {
+                text += " " + rows[i].header.reasonText + " " + rows[i].plan.reasonText;
+            }
+            return text;
+        };
         for (std::size_t i = conflicts; i < out.conflicts.size(); ++i) {
             for (const auto *choice : {&out.conflicts[i].rekordboxChoice, &out.conflicts[i].engineChoice}) {
                 for (const EngineUpdateEdit &edit : *choice) {
                     if (const auto *cueEdit = std::get_if<CueEdit>(&edit)) {
+                        const bool ontoEngine = cueEdit->plan.direction == SyncPlan::Direction::ToB;
                         failed = failed
-                            || fails(*cueEdit, out.conflicts[i].header.reasonText + " " + cueEdit->plan.reasonText);
+                            || fails(*cueEdit, out.conflicts[i].header.reasonText + " " + cueEdit->plan.reasonText
+                                                   + rowsSay(ontoEngine));
                     }
                 }
             }

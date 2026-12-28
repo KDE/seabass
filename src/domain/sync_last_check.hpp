@@ -28,7 +28,8 @@ namespace seabass::domain
 // 4. every cue and loop its target had is still there, or the plan's
 //    texts name it;
 // 5. every hot cue and loop of its source is on the target afterwards,
-//    or the plan's texts say it stays out;
+//    or the plan's texts say it stays out (a write meant to carry only
+//    part of its source, the record's merge, skips this rule);
 // 6. it renumbers nothing of Engine's own.
 // Positions compare within the pair's cue tolerance (cueToleranceFor).
 
@@ -42,10 +43,13 @@ std::string lastCheckSays(const std::string &problem, const Track &source, const
 // fails the check: the first rule it breaks, in a line for a log and a
 // test. Empty when it passes. `said` is what the plan tells the DJ,
 // `saidOut` the cues it says stay off. `question` is set for an answer
-// of a question, whose panel shows both sides' pads.
+// of a question, whose panel shows both sides' pads. `wholeSource` false
+// skips rule 5: the write carries only part of its source on purpose (the
+// three-way merge of the rekordbox Export page, where the record decides
+// what goes over and its rows say so).
 std::string lastCheckProblem(const Track &source, const Track &target, const std::vector<CuePoint> &written,
                              const std::string &said, const std::vector<CuePoint> &saidOut, bool question,
-                             double toleranceMs, double placeMs);
+                             double toleranceMs, double placeMs, bool wholeSource = true);
 
 // Applies the check to every write of `plan` (plan.match as scanned). A
 // write that fails is not offered: an answer of a question is taken away
