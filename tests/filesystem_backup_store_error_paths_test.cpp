@@ -197,6 +197,19 @@ int main()
         std::cout << "case 4 (a manifest cut short is damaged: not listed, not restored, not appended to) OK\n";
     }
 
+    // An empty one, as a pull right after it was written leaves it on a FAT
+    // stick (#542): cut short as well, and not a record of no files, made
+    // by itself and so the first to be deleted.
+    {
+        Stick s(root / "empty-manifest");
+        writeFile(s.manifest, "");
+        assert(s.store.list().empty() && "an empty manifest says nothing about whose record this is");
+        assert(s.store.pruneCandidates(0).empty() && "and none is deleted for it");
+        assert(!s.store.restore(s.record.id));
+        assert(s.store.lastRestoreError() == "backup " + s.record.id + " lists no files");
+        std::cout << "case 4b (an empty manifest is damaged: not listed, not restored, not deleted) OK\n";
+    }
+
     // A manifest holding a line this build never writes (no tab): the
     // record is refused rather than restored from whatever lines parse.
     {
