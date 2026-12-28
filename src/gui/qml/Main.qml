@@ -177,8 +177,12 @@ ApplicationWindow {
         }
         // A hot cue's name still being typed is a change not saved too.
         // Refused, it is still there with the reason.
-        if (!OpenWaveform.finishTyping()) {
+        // Text typed in a comment or genre field, which a click on the
+        // close button leaves open, is staged first (#538). Refused, it is
+        // still in its field, with the reason.
+        if (!OpenEdits.commitAll()) {
             close.accepted = false;
+            openEditsRefusedDialog.open();
             return;
         }
         if (EditSessionRegistry.anyDirty) {
@@ -586,6 +590,15 @@ ApplicationWindow {
     }
 
     // Closing while an import's tracks are copied in the background.
+    MessageDialog {
+        id: openEditsRefusedDialog
+        objectName: "openEditsRefusedDialog"
+        severity: SeabassDialog.Warning
+        title: "Text not kept"
+        headline: OpenEdits.refusal
+        showReject: false
+        acceptText: "OK"
+    }
     MessageDialog {
         id: copyCloseDialog
         objectName: "copyCloseDialog"

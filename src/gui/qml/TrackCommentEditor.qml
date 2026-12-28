@@ -50,6 +50,12 @@ Item {
     property var editTarget: null
     property var editLimit: null
     property bool userEdited: false
+    // What the field held when it was opened: text put back to this is no
+    // change, and stages nothing.
+    property string startText: ""
+    // True when the open field holds text that differs from what it was
+    // opened with. Only this offers Save; an open field alone never does.
+    readonly property bool differs: root.editing && root.userEdited && field.text !== root.startText
 
     implicitHeight: editing ? field.implicitHeight + (counter.visible ? counter.implicitHeight : 0)
                             : shown.implicitHeight
@@ -63,6 +69,7 @@ Item {
         root.editLimit = Object.assign({}, root.limit);
         root.userEdited = false;
         field.text = root.text;
+        root.startText = field.text;
         // Measured against what the field holds, which is the base every
         // edit is told from.
         field.lastGood = field.text;
@@ -79,7 +86,7 @@ Item {
         }
         // Only what the user did: a field merely opened and left stages
         // nothing, whatever the widget made of the text it was handed.
-        if (accept && root.userEdited && root.commitFn !== null) {
+        if (accept && root.differs && root.commitFn !== null) {
             if (!root.commitFn(field.text, root.editTarget)) {
                 return false;
             }
@@ -101,6 +108,8 @@ Item {
         return "";
     }
     // Before a save: staged if it can be; left open, with its text, if not.
+    Component.onCompleted: OpenEdits.add(root)
+    Component.onDestruction: OpenEdits.remove(root)
     function commitOpenEdit() {
         return root.finish(true);
     }

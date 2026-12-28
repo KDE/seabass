@@ -428,6 +428,13 @@ Item {
     // saying why; one that leaves nothing staged (a failed Undo Last
     // Save, say) still goes, as nothing would be lost.
     function requestLeave(leaveFn) {
+        // Text still open in a comment or genre field is staged first, so
+        // that the question below knows of it (#538). Refused, the page
+        // stays and says why.
+        if (!OpenEdits.commitAll()) {
+            openEditsRefusedDialog.open();
+            return;
+        }
         if (host.backgroundSaveRunning) {
             leaveFn();
             return;
@@ -716,6 +723,15 @@ Item {
 
     // Undo Last Save after a cut-off run, over files it cannot match
     // (#413). No writes nothing, and the offer stays.
+    MessageDialog {
+        id: openEditsRefusedDialog
+        objectName: "openEditsRefusedDialog"
+        severity: SeabassDialog.Warning
+        title: "Text not kept"
+        headline: OpenEdits.refusal
+        showReject: false
+        acceptText: "OK"
+    }
     MessageDialog {
         id: undoQuestionDialog
         objectName: "undoQuestionDialog"

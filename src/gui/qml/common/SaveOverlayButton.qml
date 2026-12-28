@@ -38,6 +38,11 @@ Item {
     property bool asksFirst: false
     signal saveAsked()
     function save() {
+        // Text typed and not yet staged goes in with this save (#538).
+        // Refused, nothing is saved: the text is still in its field.
+        if (!OpenEdits.commitAll()) {
+            return;
+        }
         if (root.asksFirst) {
             root.saveAsked();
             return;
@@ -110,7 +115,7 @@ Item {
     property string lockedLabel: ""
     readonly property bool locked: root.lockedText.length > 0 && root.pendingCount > 0
         && !(root.hasSession && root.session.state === "writing")
-    readonly property bool canSave: !root.held && !root.locked && root.hasSession && root.session.dirty === true && root.session.state !== "writing"
+    readonly property bool canSave: !root.held && !root.locked && root.hasSession && (root.session.dirty === true || OpenEdits.edited) && root.session.state !== "writing"
 
     implicitWidth: button.implicitWidth
     implicitHeight: button.implicitHeight
@@ -119,7 +124,7 @@ Item {
     // floating button that does nothing the most prominent thing on a
     // page the user was only reading. Stays up while a save is running,
     // because that is when its progress matters most.
-    visible: root.blocked || (root.hasSession && (root.pendingCount > 0 || root.session.state === "writing"))
+    visible: root.blocked || (root.hasSession && (root.pendingCount > 0 || OpenEdits.edited || root.session.state === "writing"))
 
     // Ctrl+S (Cmd+S on the Mac) saves whenever the button would: a DJ who
     // has just staged an edit should not have to reach for the mouse
