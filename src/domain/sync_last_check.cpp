@@ -1,0 +1,359 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#include "domain/sync_last_check.hpp"
+
+#include "domain/cue_tolerance.hpp"
+#include "domain/junk_cue.hpp"
+#include "domain/product_names.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <set>
+#include <tuple>
+
+namespace seabass::domain
+{
+
+namespace
+{
+
+// Its own small words on purpose (see the header): nothing here comes from
+// the planner, so a mistake there is not repeated here.
+
+constexpr int Pads = 8;
+
+bool onPad(const CuePoint &cue)
+{
+    return cue.kind == CuePoint::Kind::Hot && cue.hotCueNumber >= 1 && cue.hotCueNumber <= Pads;
+}
+
+// One cue at one place: a cue against a cue, a loop against a loop that
+// also ends there.
+bool atPlace(const CuePoint &a, const CuePoint &b, double withinMs)
+{
+    return a.isLoop == b.isLoop && std::abs(a.positionMs - b.positionMs) < withinMs
+        && (!a.isLoop || std::abs(a.loopEndMs - b.loopEndMs) < withinMs);
+}
+
+// The cues a Sync deals with: a cue the preference ignores (one in the
+// first second) is never written over and never copied.
+std::vector<CuePoint> counted(const std::vector<CuePoint> &cues)
+{
+    std::vector<CuePoint> out;
+    for (const CuePoint &cue : cues) {
+        if (!isJunkCue(cue)) {
+            out.push_back(cue);
+        }
+    }
+    return out;
+}
+
+bool holdsAt(const std::vector<CuePoint> &cues, const CuePoint &cue, double withinMs)
+{
+    return std::any_of(cues.begin(), cues.end(), [&](const CuePoint &c) { return atPlace(c, cue, withinMs); });
+}
+
+int countAt(const std::vector<CuePoint> &cues, const CuePoint &cue, double withinMs, bool hotOnly,
+            bool sameKind)
+{
+    return static_cast<int>(std::count_if(cues.begin(), cues.end(), [&](const CuePoint &c) {
+        return (!hotOnly || onPad(c)) && (!sameKind || c.kind == cue.kind) && atPlace(c, cue, withinMs);
+    }));
+}
+
+bool hasOn(const std::vector<CuePoint> &cues, int pad, bool isLoop)
+{
+    return std::any_of(cues.begin(), cues.end(),
+                       [&](const CuePoint &c) { return onPad(c) && c.hotCueNumber == pad && c.isLoop == isLoop; });
+}
+
+// m:ss.mmm, the way every text spells a place.
+std::string place(double ms)
+{
+    const long long total = std::llround(std::max(0.0, ms));
+    char text[48];
+    std::snprintf(text, sizeof text, "%lld:%02lld.%03lld", total / 60000, (total / 1000) % 60, total % 1000);
+    return text;
+}
+
+// The pad numbers a text names: "pad 3", "Pad 3", "pads 2, 5 and 7".
+std::set<int> padsNamed(const std::string &text)
+{
+    std::set<int> out;
+    for (std::size_t at = 0; at < text.size(); ++at) {
+        if ((text[at] != 'p' && text[at] != 'P') || text.compare(at + 1, 2, "ad") != 0
+            || (at > 0 && std::isalpha(static_cast<unsigned char>(text[at - 1])))) {
+            continue;
+        }
+        std::size_t i = at + 3;
+        if (i < text.size() && text[i] == 's') {
+            ++i;
+        }
+        // A list: numbers joined by ", " and " and ".
+        while (i < text.size() && text[i] == ' ') {
+            ++i;
+            if (i >= text.size() || !std::isdigit(static_cast<unsigned char>(text[i]))) {
+                break;
+            }
+            int n = 0;
+            while (i < text.size() && std::isdigit(static_cast<unsigned char>(text[i]))) {
+                n = n * 10 + (text[i] - '0');
+                ++i;
+            }
+            out.insert(n);
+            if (text.compare(i, 2, ", ") == 0) {
+                ++i;
+            } else if (text.compare(i, 5, " and ") == 0) {
+                i += 4;
+            } else {
+                break;
+            }
+        }
+    }
+    return out;
+}
+
+// A pad that holds other things on the two sides.
+bool padDiffers(const std::vector<CuePoint> &a, const std::vector<CuePoint> &b, int pad, double withinMs)
+{
+    const auto on = [pad](const std::vector<CuePoint> &cues) {
+        std::vector<CuePoint> out;
+        for (const CuePoint &c : cues) {
+            if (onPad(c) && c.hotCueNumber == pad) {
+                out.push_back(c);
+            }
+        }
+        return out;
+    };
+    const std::vector<CuePoint> onA = on(a);
+    const std::vector<CuePoint> onB = on(b);
+    if (onA.size() != onB.size()) {
+        return true;
+    }
+    return std::any_of(onA.begin(), onA.end(), [&](const CuePoint &c) { return !holdsAt(onB, c, withinMs); });
+}
+
+}  // namespace
+
+std::string lastCheckProblem(const Track &source, const Track &target, const std::vector<CuePoint> &written,
+                             const std::string &said, const std::vector<CuePoint> &saidOut, bool question,
+                             double toleranceMs, double placeMs)
+{
+    const bool ontoEngine = target.format == "engine";
+    const std::vector<CuePoint> from = counted(source.cues);
+    const std::vector<CuePoint> had = counted(target.cues);
+    const std::vector<CuePoint> after = counted(written);
+    const Track &engine = ontoEngine ? target : source;
+    const Track &other = ontoEngine ? source : target;
+    const std::set<int> named = padsNamed(said);
+    const bool morePads = question && said.find(" more pad") != std::string::npos;
+    const auto saysSo = [&](const CuePoint &cue) {
+        // A loop whose length a question is about is named by its end.
+        if (said.find(place(cue.positionMs)) != std::string::npos
+            || (cue.isLoop && said.find(place(cue.loopEndMs)) != std::string::npos)) {
+            return true;
+        }
+        if (!onPad(cue)) {
+            return false;
+        }
+        return named.count(cue.hotCueNumber) != 0
+            || (morePads && padDiffers(counted(source.cues), counted(target.cues), cue.hotCueNumber, placeMs));
+    };
+
+    // 1. No pad pair on the other side it did not have.
+    if (!ontoEngine) {
+        for (int pad = 1; pad <= Pads; ++pad) {
+            if (hasOn(written, pad, false) && hasOn(written, pad, true)
+                && !(hasOn(target.cues, pad, false) && hasOn(target.cues, pad, true))) {
+                return "1: pad " + std::to_string(pad) + " would hold a hot cue and a loop";
+            }
+        }
+    }
+    // 2. One hot cue and one loop an Engine pad.
+    if (ontoEngine) {
+        for (int pad = 1; pad <= Pads; ++pad) {
+            for (const bool isLoop : {false, true}) {
+                const auto count = std::count_if(written.begin(), written.end(), [&](const CuePoint &c) {
+                    return onPad(c) && c.hotCueNumber == pad && c.isLoop == isLoop;
+                });
+                if (count > 1) {
+                    return std::string("2: two ") + (isLoop ? "loops" : "hot cues") + " on Engine pad "
+                        + std::to_string(pad);
+                }
+            }
+        }
+    }
+    // 3. Nothing twice at a place either side holds once. Engine holds a
+    // memory cue as a pad and as its cue point, so only its pads count;
+    // the other side's pads and memory cues count apart.
+    for (const CuePoint &cue : after) {
+        if (ontoEngine && !onPad(cue)) {
+            continue;
+        }
+        const int now = countAt(after, cue, placeMs, ontoEngine, !ontoEngine);
+        const int before = countAt(had, cue, placeMs, ontoEngine, !ontoEngine);
+        const int there = ontoEngine ? countAt(from, cue, placeMs, false, false) : countAt(from, cue, placeMs, true, false);
+        if (now > std::max({1, before, there})) {
+            return "3: " + std::string(cue.isLoop ? "the loop" : "the cue") + " at " + place(cue.positionMs)
+                + " would be there " + std::to_string(now) + " times";
+        }
+    }
+    // 4. What the target had stays, or is named.
+    for (const CuePoint &cue : had) {
+        if (!holdsAt(after, cue, toleranceMs) && !saysSo(cue)) {
+            return "4: " + std::string(cue.isLoop ? "the loop" : "the cue") + " at " + place(cue.positionMs)
+                + " would go unsaid";
+        }
+    }
+    // 5. What the source holds on its pads, and its memory loops, arrives,
+    // or is said to stay out.
+    for (const CuePoint &cue : from) {
+        if (!onPad(cue) && !cue.isLoop) {
+            continue;
+        }
+        if (!holdsAt(after, cue, toleranceMs) && !holdsAt(saidOut, cue, toleranceMs) && !saysSo(cue)) {
+            return "5: " + std::string(cue.isLoop ? "the loop" : "the cue") + " at " + place(cue.positionMs)
+                + " would not arrive, unsaid";
+        }
+    }
+    // 6. Engine's own stays on its number: a pad of Engine's that is no
+    // memory cue of the other side's, written at its place on another pad.
+    // A loop beside Engine's hot cue never moves; anything else only where
+    // the source holds it on that pad itself.
+    if (ontoEngine) {
+        const std::vector<CuePoint> otherCues = counted(other.cues);
+        for (const CuePoint &own : counted(engine.cues)) {
+            if (!onPad(own)) {
+                continue;
+            }
+            const bool translation = std::any_of(otherCues.begin(), otherCues.end(), [&](const CuePoint &c) {
+                return c.kind == CuePoint::Kind::Memory && atPlace(c, own, toleranceMs);
+            });
+            const bool stays = std::any_of(after.begin(), after.end(), [&](const CuePoint &c) {
+                return onPad(c) && c.hotCueNumber == own.hotCueNumber && atPlace(c, own, toleranceMs);
+            });
+            if (translation || stays) {
+                continue;
+            }
+            const bool besideHotCue = own.isLoop && hasOn(engine.cues, own.hotCueNumber, false);
+            for (const CuePoint &c : after) {
+                // Engine's own second copy at that place, on its own pad,
+                // is no move.
+                const bool ownCopy = std::any_of(engine.cues.begin(), engine.cues.end(), [&](const CuePoint &o) {
+                    return onPad(o) && o.hotCueNumber == c.hotCueNumber && atPlace(o, c, toleranceMs);
+                });
+                if (!onPad(c) || c.hotCueNumber == own.hotCueNumber || !atPlace(c, own, toleranceMs) || ownCopy) {
+                    continue;
+                }
+                const bool sourceHasIt = std::any_of(from.begin(), from.end(), [&](const CuePoint &s) {
+                    return onPad(s) && s.hotCueNumber == c.hotCueNumber && atPlace(s, c, toleranceMs);
+                });
+                if (besideHotCue || !sourceHasIt) {
+                    return "6: Engine's " + std::string(own.isLoop ? "loop " : "hot cue ") + std::to_string(own.hotCueNumber)
+                        + " would become pad " + std::to_string(c.hotCueNumber);
+                }
+            }
+        }
+    }
+    return {};
+}
+
+void applyLastCheck(SyncPlan &plan)
+{
+    const Track &a = plan.match.trackA;
+    const Track &b = plan.match.trackB;
+    const bool aIsEngine = a.format == "engine";
+    if (aIsEngine == (b.format == "engine")) {
+        return;
+    }
+    const Track &engine = aIsEngine ? a : b;
+    const Track &other = aIsEngine ? b : a;
+    const bool engineHasLoop = std::any_of(engine.cues.begin(), engine.cues.end(),
+                                           [](const CuePoint &c) { return onPad(c) && c.isLoop; });
+    if (!engineHasLoop) {
+        return;
+    }
+    const CueTolerance tolerance = cueToleranceFor(a.bpm, b.bpm);
+    const double placeMs = tolerance.ms;
+    const double withinMs = plan.reason == SyncPlan::Reason::TempoUnsure ? std::max(tolerance.ms, tolerance.unsureUpToMs)
+                                                                         : tolerance.ms;
+    const std::string said = plan.reasonText + " " + plan.padNote;
+    std::vector<CuePoint> saidOut = plan.cuesLeftOut;
+    saidOut.insert(saidOut.end(), plan.engineLoopsLeftOut.begin(), plan.engineLoopsLeftOut.end());
+    // Onto A from B, or onto B from A.
+    const auto problem = [&](const std::vector<CuePoint> &written, bool ontoA) {
+        return lastCheckProblem(ontoA ? b : a, ontoA ? a : b, written, said, saidOut, plan.needsChoice, withinMs,
+                                placeMs);
+    };
+
+    const std::string otherName = catalogDisplayName(other.format);
+    const auto holdOut = [&](const std::string &why) {
+        plan.kind = SyncPlan::Kind::Conflict;
+        plan.needsChoice = true;
+        plan.direction = SyncPlan::Direction::None;
+        plan.cuesToApply.clear();
+        plan.cuesIfAWins.clear();
+        plan.cuesIfBWins.clear();
+        plan.cuesIfKeepBoth.clear();
+        plan.keepBothDirection = SyncPlan::Direction::None;
+        plan.keepBothLabel.clear();
+        plan.choiceLabelA.clear();
+        plan.choiceLabelB.clear();
+        plan.offersA = false;
+        plan.offersB = false;
+        plan.reason = SyncPlan::Reason::LoopsHeldOut;
+        plan.reasonText = "Seabass cannot place the loops of this track without losing one, so it leaves it alone. "
+                          "To sync it, move or delete a loop in Browse Library (or in "
+            + otherName + ", then export the track again), and Sync again";
+        plan.padNote.clear();
+        plan.lastCheck = why;
+    };
+
+    if (!plan.needsChoice) {
+        if (plan.direction == SyncPlan::Direction::None) {
+            return;
+        }
+        const std::string why = problem(plan.cuesToApply, plan.direction == SyncPlan::Direction::ToA);
+        if (!why.empty()) {
+            holdOut(why);
+        }
+        return;
+    }
+    const std::string whyA = problem(plan.cuesIfAWins, false);
+    const std::string whyB = problem(plan.cuesIfBWins, true);
+    std::string whyBoth;
+    if (!plan.cuesIfKeepBoth.empty()) {
+        whyBoth = problem(plan.cuesIfKeepBoth, plan.keepBothDirection == SyncPlan::Direction::ToA);
+    }
+    const bool keepsBoth = !plan.cuesIfKeepBoth.empty() && whyBoth.empty();
+    if (!whyA.empty() && !whyB.empty() && !keepsBoth) {
+        holdOut(whyA + "; " + whyB + (whyBoth.empty() ? "" : "; " + whyBoth));
+        return;
+    }
+    std::string why;
+    for (const auto &[failing, offers, cues, side] :
+         {std::tuple{&whyA, &plan.offersA, &plan.cuesIfAWins, &a}, std::tuple{&whyB, &plan.offersB, &plan.cuesIfBWins, &b}}) {
+        if (failing->empty()) {
+            continue;
+        }
+        *offers = false;
+        cues->clear();
+        const char last = plan.reasonText.empty() ? '.' : plan.reasonText.back();
+        plan.reasonText += std::string(last == '.' || last == '?' ? " " : ". ") + catalogDisplayName(side->format)
+            + "'s cues are not offered here: Seabass cannot place them without losing a loop.";
+        why += (why.empty() ? "" : "; ") + *failing;
+    }
+    if (!whyBoth.empty()) {
+        plan.cuesIfKeepBoth.clear();
+        plan.keepBothLabel.clear();
+        plan.keepBothDirection = SyncPlan::Direction::None;
+        why += (why.empty() ? "" : "; ") + whyBoth;
+    }
+    plan.lastCheck = why;
+}
+
+}  // namespace seabass::domain

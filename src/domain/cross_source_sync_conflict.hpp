@@ -75,6 +75,11 @@ struct CrossSourceSyncConflict
     std::string labelA;
     std::string labelB;
     std::string keepBothLabel;
+    // SyncPlan::offersA and offersB: whether picking each side is offered
+    // at all (#516's last check). A side not offered has an empty list and
+    // is never staged.
+    bool offersA = true;
+    bool offersB = true;
 };
 
 struct CrossSourceConflictSplit

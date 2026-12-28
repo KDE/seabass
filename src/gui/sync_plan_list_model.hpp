@@ -166,6 +166,9 @@ public:
         // for none (CrossSourceSyncConflict::labelA, labelB, keepBothLabel).
         OptionLabelsRole,
         KeepBothLabelRole,
+        // Whether each side of a decision may be picked, [A, B] (#516's
+        // last check, CrossSourceSyncConflict::offersA and offersB).
+        OffersRole,
     };
 
     explicit SyncPlanListModel(QObject *parent = nullptr);

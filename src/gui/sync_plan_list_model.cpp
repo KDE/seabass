@@ -168,6 +168,8 @@ QVariant SyncPlanListModel::data(const QModelIndex &index, int role) const
             return QVariantList{QString::fromStdString(conflict.labelA), QString::fromStdString(conflict.labelB)};
         case KeepBothLabelRole:
             return QString::fromStdString(conflict.keepBothLabel);
+        case OffersRole:
+            return QVariantList{conflict.offersA, conflict.offersB};
         default:
             return {};
         }
@@ -216,6 +218,8 @@ QVariant SyncPlanListModel::data(const QModelIndex &index, int role) const
         return QVariantList{QString(), QString()};
     case KeepBothLabelRole:
         return QString();
+    case OffersRole:
+        return QVariantList{false, false};
     case IncludedRole:
         return static_cast<bool>(m_included[row.index]);
     case StagedRole:
@@ -257,6 +261,7 @@ QHash<int, QByteArray> SyncPlanListModel::roleNames() const
         {ChangedSinceChosenRole, "changedSinceChosen"},
         {OptionLabelsRole, "optionLabels"},
         {KeepBothLabelRole, "keepBothLabel"},
+        {OffersRole, "offers"},
     };
 }
 

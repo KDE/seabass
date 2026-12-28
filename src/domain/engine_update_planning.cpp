@@ -4542,6 +4542,20 @@ private:
             const char last = text.empty() ? '.' : text.back();
             return text + (last == '.' || last == '?' ? " " : ". ") + plan.padNote;
         };
+        // #516's last check took an answer away, or both: this page's two
+        // ways out are always both, so the track is held out, and said.
+        if (plan.needsChoice && (!plan.offersA || !plan.offersB)) {
+            EngineOwnItem kept;
+            kept.engine = e;
+            kept.header = cueHeader(
+                items, false, false, EngineUpdateReason::LoopBesideHotCueHeldOut,
+                plan.reason == SyncPlan::Reason::LoopsHeldOut
+                    ? plan.reasonText
+                    : "The cue points of this track differ and are not synced here: one way to sync them would lose a "
+                      "loop. Sync them in Sync Cue Points, which offers only the way that keeps every loop");
+            out.engineOwnKept.push_back(std::move(kept));
+            return;
+        }
         if (plan.needsChoice) {
             EngineUpdateConflict conflict;
             conflict.header =

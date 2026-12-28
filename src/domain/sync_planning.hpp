@@ -115,6 +115,11 @@ struct SyncPlan
         // loops it may have been before it changed place. Either choice
         // keeps every loop; the DJ says which one is Engine's.
         LoopPadUnsure,
+        // Not a choice either: the last check (domain::applyLastCheck)
+        // found that every write the plan had would lose a loop or a cue,
+        // or say nothing of it (#516). Nothing is offered, nothing written;
+        // reasonText says so and what the DJ can do.
+        LoopsHeldOut,
     };
 
     Kind kind = Kind::NoCues;
@@ -171,6 +176,15 @@ struct SyncPlan
     std::string choiceLabelA;
     std::string choiceLabelB;
     std::string keepBothLabel;
+
+    // A choice's answers that may be picked: the last check takes away an
+    // answer that would lose a loop or a cue (domain::applyLastCheck), and
+    // its list is then empty. Both false for Reason::LoopsHeldOut.
+    bool offersA = true;
+    bool offersB = true;
+    // Which of the last check's rules a write broke, for a log and the
+    // tests; never shown. Empty when every write passed.
+    std::string lastCheck;
 };
 
 // cuesToApply without the target's own cues in the first second, which

@@ -8,6 +8,7 @@
 
 #include "domain/engine_cue_translation.hpp"
 #include "domain/free_pad.hpp"
+#include "domain/sync_last_check.hpp"
 #include "domain/junk_cue.hpp"
 #include "domain/track_matching.hpp"
 
@@ -2460,8 +2461,10 @@ bool changesNothing(const std::vector<CuePoint> &onto, const std::vector<CuePoin
 
 }  // namespace
 
-SyncPlan SyncPlanner::plan(const SyncMatch &original, std::chrono::system_clock::time_point /*mtimeA*/,
-                           std::chrono::system_clock::time_point /*mtimeB*/)
+namespace
+{
+
+SyncPlan planChecked(const SyncMatch &original)
 {
     SyncPlan result = planOnce(original, true);
     // A TempoUnsure choice one of whose answers writes nothing new would
@@ -2478,6 +2481,17 @@ SyncPlan SyncPlanner::plan(const SyncMatch &original, std::chrono::system_clock:
         }
         return fallback;
     }
+    return result;
+}
+
+}  // namespace
+
+SyncPlan SyncPlanner::plan(const SyncMatch &original, std::chrono::system_clock::time_point /*mtimeA*/,
+                           std::chrono::system_clock::time_point /*mtimeB*/)
+{
+    // #516: the last word on every write, whatever planned it.
+    SyncPlan result = planChecked(original);
+    applyLastCheck(result);
     return result;
 }
 

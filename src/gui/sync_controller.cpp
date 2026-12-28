@@ -1748,6 +1748,11 @@ void SyncController::resolveConflict(int conflictIndex, bool useSourceA)
     }
     // A copy: the decision leaves the model below, before this is done.
     const domain::CrossSourceSyncConflict conflict = m_model.conflicts()[static_cast<size_t>(conflictIndex)];
+    // An answer the last check took away (#516) is never staged: its list
+    // is empty, and writing it would clear the track.
+    if (!(useSourceA ? conflict.offersA : conflict.offersB)) {
+        return;
+    }
 
     domain::SyncPlan plan;
     if (conflict.samePair) {

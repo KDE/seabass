@@ -232,6 +232,10 @@ Page {
     // in the numbers the row already showed.
     function panelSentence(row) {
         if (row.needsDecision) {
+            // #516: held out, nothing to pick; the reason says what to do.
+            if (row.offers[0] !== true && row.offers[1] !== true && row.keepBothLabel.length === 0) {
+                return row.reason + (row.reason.endsWith(".") ? "" : ".") + " Nothing is written for this track.";
+            }
             // #516: Engine's loop and a loop on another pad; the reason in
             // full (the row's line may be cut), and what each way out does.
             if (row.keepBothLabel.length > 0) {
@@ -1076,6 +1080,9 @@ Page {
                 // Cues") and its third way out (empty for none).
                 required property var optionLabels
                 required property string keepBothLabel
+                // Whether each side may be picked: #516's last check takes
+                // away an answer that would lose a loop.
+                required property var offers
                 required property bool included
                 required property bool staged
                 required property string stagedDescription
@@ -1284,7 +1291,7 @@ Page {
                                         eyebrow: row.needsDecision ? "" : (index === 0 ? "source" : "target")
                                         dimmed: !row.needsDecision && index === 1
                                         cueText: root.sideCueText(row, index)
-                                        actionText: !row.needsDecision ? ""
+                                        actionText: !row.needsDecision || row.offers[index] !== true ? ""
                                             : (row.optionLabels[index] || "Use These Cues")
                                         actionTooltip: row.samePair
                                             ? "Stage these cues onto the other catalog's copy of this track, "
