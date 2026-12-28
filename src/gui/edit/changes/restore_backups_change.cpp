@@ -301,7 +301,7 @@ QString RestoreBackupsChange::closeProgram(const std::string &name)
 
 void RestoreBackupsChange::removeCloseProgram(QString &error)
 {
-    static const QRegularExpression close(QStringLiteral(" Close [^.]*, then press Undo Last Save again\\."));
+    static const QRegularExpression close(QStringLiteral(" Close .*?, then press Undo Last Save again\\."));
     error.remove(close);
 }
 

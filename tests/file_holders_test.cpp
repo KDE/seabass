@@ -187,6 +187,8 @@ int main(int argc, char **argv)
     check(asksWhoHasOpen(pathToUtf8(db)) && asksWhoHasOpen(pathToUtf8(db) + "-wal") && asksWhoHasOpen(pathToUtf8(db) + "-journal")
               && asksWhoHasOpen("/stick/PIONEER/rekordbox/export.pdb") && asksWhoHasOpen("/stick/PIONEER/rekordbox/exportLibrary.db"),
           "a library's files and its logs are asked about");
+    check(asksWhoHasOpen("/stick/PIONEER/rekordbox/EXPORT.PDB") && asksWhoHasOpen("/stick/Engine Library/Database2/M.DB-WAL"),
+          "in any case");
     check(!asksWhoHasOpen(pathToUtf8(song)) && !asksWhoHasOpen("/stick/PIONEER/USBANLZ/P000/0000/ANLZ0000.DAT"),
           "songs and analysis files are not");
 

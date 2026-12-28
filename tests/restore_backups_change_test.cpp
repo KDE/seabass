@@ -253,6 +253,18 @@ void heldByEngineDj(const fs::path &file, const std::atomic<bool> *open = nullpt
 
 int main()
 {
+    // 0. What to do is taken out whatever the program is called, also with
+    //    a dot in its name (#520).
+    for (const std::string name : {"Engine DJ", "Tool 1.2", "another program"}) {
+        QString error = QStringLiteral("Undo Last Save stopped: m.db is open.") + RestoreBackupsChange::closeProgram(name) + QStringLiteral(" More.");
+        RestoreBackupsChange::removeCloseProgram(error);
+        if (error != QStringLiteral("Undo Last Save stopped: m.db is open. More.")) {
+            std::cerr << "FAILED: case 0, " << name << ": " << error.toStdString() << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 0 (what to do is taken out for any program name) OK\n";
+
     // 1. Every record there: both files come back.
     {
         const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_restore_backups_whole");

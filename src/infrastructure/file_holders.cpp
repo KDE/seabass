@@ -9,6 +9,7 @@
 #include <cctype>
 #include <cstddef>
 #include <filesystem>
+#include <memory>
 #include <string_view>
 #include <system_error>
 
@@ -81,6 +82,13 @@ struct ProcessIdsUsingFile {
 using NtQueryInformationFileCall = LONG(NTAPI *)(HANDLE, IoStatusBlock *, PVOID, ULONG, int);
 constexpr LONG StatusInfoLengthMismatch = static_cast<LONG>(0xC0000004UL);
 
+// Closes a handle on every way out, also when memory runs out while it is
+// open.
+struct HandleCloser {
+    void operator()(HANDLE handle) const { CloseHandle(handle); }
+};
+using OwnedHandle = std::unique_ptr<void, HandleCloser>;
+
 NtQueryInformationFileCall ntQueryInformationFile()
 {
     static const NtQueryInformationFileCall call = [] {
@@ -100,21 +108,23 @@ std::optional<std::vector<DWORD>> processesWithOpen(const std::wstring &path)
     }
     // For its attributes only, and shared with everybody: this open is in
     // nobody's way, also while another program has the file with no sharing.
-    HANDLE file = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) {
+    std::vector<ULONG_PTR> buffer(64);
+    const HANDLE opened = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (opened == INVALID_HANDLE_VALUE) {
         return std::nullopt;
     }
-    std::vector<ULONG_PTR> buffer(64);
+    OwnedHandle file(opened);
     LONG status = StatusInfoLengthMismatch;
     for (int grown = 0; grown < 8 && status == StatusInfoLengthMismatch; ++grown) {
         IoStatusBlock io{};
-        status = query(file, &io, buffer.data(), static_cast<ULONG>(buffer.size() * sizeof(ULONG_PTR)), FileProcessIdsUsingFileInformation);
+        status = query(file.get(), &io, buffer.data(), static_cast<ULONG>(buffer.size() * sizeof(ULONG_PTR)),
+                       FileProcessIdsUsingFileInformation);
         if (status == StatusInfoLengthMismatch) {
             buffer.resize(buffer.size() * 4);
         }
     }
-    CloseHandle(file);
+    file.reset();
     if (status < 0) {
         return std::nullopt;  // not supported here, refused, or still too small
     }
@@ -147,11 +157,11 @@ bool questionSeesItself()
 
 std::string imageOf(DWORD pid)
 {
-    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    std::wstring image(32768, L'\0');
+    const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (!process) {
         return {};
     }
-    std::wstring image(32768, L'\0');
     DWORD size = static_cast<DWORD>(image.size());
     const bool named = QueryFullProcessImageNameW(process, 0, image.data(), &size) != 0;
     CloseHandle(process);
@@ -229,7 +239,10 @@ FileHolders whoHasOpen(const std::string &path)
 
 bool asksWhoHasOpen(const std::string &path)
 {
-    return path.ends_with(".db") || path.ends_with(".pdb") || path.ends_with(".db-wal") || path.ends_with(".db-journal");
+    // In any case: FAT keeps the case it was given, and Windows finds the
+    // file by either.
+    const std::string low = lowered(path);
+    return low.ends_with(".db") || low.ends_with(".pdb") || low.ends_with(".db-wal") || low.ends_with(".db-journal");
 }
 
 std::string holderName(const FileHolders &holders)
