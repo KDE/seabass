@@ -31,7 +31,7 @@ TestCase {
     }
 
     PlaybackController { id: player }
-    AppSettingsController { id: settings }
+    AppSettingsController { id: settings; firstSteps: "done" }
 
     Component {
         id: pageComponent
@@ -819,5 +819,46 @@ TestCase {
         player.next();
         compare(player.title, "two.wav");
         compare(player.hasNext, false);
+    }
+
+    // Asked once, with the first folder that has music (#553).
+    function test_isItJustAPlayer() {
+        const player = settings.justPlayer;
+        const ask = (page) => findChild(page, "justPlayerQuestion");
+        settings.firstSteps = "new";
+        const none = makePage(testCase.folder + "/nothing-here");
+        tryVerify(() => !none.controller.scanning);
+        compare(ask(none).visible, false);
+        compare(settings.firstSteps, "new");
+
+        const page = makeListedPage();
+        compare(ask(page).visible, true);
+        compare(findChild(ask(page), "askStripTitle").text, "Is Seabass just your music player?");
+        compare(findChild(ask(page), "askStripAccept").text, "Just a Player");
+        compare(findChild(ask(page), "askStripDecline").text, "I Use DJ Sticks Too");
+        saveScreenshot(page, "folder-player-question");
+        mouseClick(findChild(ask(page), "askStripDecline"));
+        compare(ask(page).visible, false);
+        compare(settings.justPlayer, false);
+        compare(settings.firstSteps, "done");
+
+        const another = makeListedPage();
+        compare(ask(another).visible, false, "answered: the next folder does not ask again");
+        compare(settings.firstSteps, "done");
+        // It lies over the first page, which is clicked below.
+        another.visible = false;
+
+        settings.firstSteps = "ask";
+        verify(waitForPolish(testCase.Window.window));
+        mouseClick(findChild(ask(page), "askStripClose"));
+        compare(settings.firstSteps, "done");
+        compare(settings.justPlayer, false);
+
+        settings.firstSteps = "ask";
+        verify(waitForPolish(testCase.Window.window));
+        mouseClick(findChild(ask(page), "askStripAccept"));
+        compare(settings.justPlayer, true);
+        compare(ask(page).visible, false);
+        settings.justPlayer = player;
     }
 }

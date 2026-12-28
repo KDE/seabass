@@ -893,10 +893,10 @@ TestCase {
     ]
     // What AppSettingsController keeps that is no business of Preferences.
     readonly property var keptElsewhere: ["preferredFormat", "waveformZoomBars", "showRemainingTime",
-        "lastPlaylistName", "lastMusicFolder", "homeGroup", "trackRowSize", "snapCuesToBeat"]
+        "lastPlaylistName", "lastMusicFolder", "firstSteps", "homeGroup", "trackRowSize", "snapCuesToBeat"]
     readonly property var readOnlyFacts: ["objectName", "analysisTempoRanges", "analysisTempoLowBpm",
         "analysisTempoHighBpm", "audioComparisonSupported", "exactMatchMaxSeconds", "compareAudioMaxSeconds",
-        "homeGroupKeys", "experimentalBuildSupported"]
+        "homeGroupKeys", "experimentalBuildSupported", "musicFolder"]
 
     function test_every_setting_is_in_its_category() {
         experimentalOn();

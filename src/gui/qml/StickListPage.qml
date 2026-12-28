@@ -189,7 +189,14 @@ Page {
         }
         root.applyRows(next);
     }
+    // Somebody new, who has had no stick in and no folder open yet: asked
+    // what to begin with, in place of the "No USB stick" of every other day.
+    readonly property bool firstStart: root.appSettingsController.firstSteps === "new" && !root.justPlayer
+    readonly property string musicFolder: root.appSettingsController.musicFolder ?? ""
     function applyRows(next) {
+        if (root.firstStart && next.some((row) => row.isFolder !== true)) {
+            root.appSettingsController.firstSteps = "done";
+        }
         const previous = root.rows;
         root.rows = next;
         root.assessNewlyMounted(next);
@@ -1012,7 +1019,8 @@ Page {
                             Layout.fillWidth: true
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.WordWrap
-                            text: root.mediaController.listing === true ? "Looking for USB sticks..." : "No USB stick"
+                            text: root.mediaController.listing === true ? "Looking for USB sticks..."
+                                : root.firstStart ? "No USB stick found" : "No USB stick"
                             color: Theme.text
                             font.pointSize: Theme.fontLarge
                             font.bold: true
@@ -1024,9 +1032,31 @@ Page {
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.WordWrap
                             visible: root.mediaController.listing !== true
-                            text: "Insert one to get started, or play music from this computer."
+                            text: !root.firstStart ? "Insert one to get started, or play music from this computer."
+                                : root.musicFolder.length === 0 ? "Insert one, or play music from a folder on this computer."
+                                : "Insert one, or play the music in " + root.musicFolder
+                                    + ". Nothing in the folder is changed."
                             color: Theme.textMuted
                             font.pointSize: Theme.subtitleSize
+                        }
+                        RowLayout {
+                            objectName: "firstStartButtons"
+                            visible: root.firstStart && root.mediaController.listing !== true
+                            Layout.alignment: Qt.AlignHCenter
+                            spacing: Theme.rowSpacing
+                            Button {
+                                objectName: "useMusicFolderButton"
+                                visible: root.musicFolder.length > 0
+                                text: "Use My Music Folder"
+                                highlighted: true
+                                onClicked: root.playFolderRequested(root.musicFolder)
+                            }
+                            Button {
+                                objectName: "chooseMusicFolderButton"
+                                text: "Choose Another Folder…"
+                                highlighted: root.musicFolder.length === 0
+                                onClicked: musicFolderDialog.open()
+                            }
                         }
                     }
 
@@ -1119,7 +1149,8 @@ Page {
                     // centred message it is centred, under the backup cards
                     // it is one more of them.
                     Repeater {
-                        model: root.selectedRow !== null ? []
+                        // Not beside the first start's own buttons, which do the same.
+                        model: root.selectedRow !== null || (root.firstStart && root.selectedGroup !== "backup") ? []
                             : HomeModel.computerEntries().filter((entry) => root.shows.computer.indexOf(entry.key) >= 0)
                         delegate: ActionCard {
                             required property var modelData

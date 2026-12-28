@@ -1912,4 +1912,72 @@ TestCase {
         compare(findByName(page, "railGroup:backup").visible, true);
         compare(page.backupAdvisor.calls.filter((call) => call === "assess:/media/MAIN").length, 1);
     }
+
+    // Somebody new without a stick is offered this computer's music (#553).
+    function test_theFirstStart() {
+        const settings = createTemporaryObject(playerSettingsComponent, testCase,
+                                               {firstSteps: "new", homeGroup: "explore"});
+        const page = makePage([], {}, {appSettingsController: settings});
+        const title = findByName(page, "noStickTitle");
+        const hint = findByName(page, "noStickHint");
+        const use = findByName(page, "useMusicFolderButton");
+        const other = findByName(page, "chooseMusicFolderButton");
+        compare(title.text, "No USB stick found");
+        compare(hint.text, "Insert one, or play the music in /home/dj/Music. Nothing in the folder is changed.");
+        compare(use.text, "Use My Music Folder");
+        compare(use.visible, true);
+        compare(other.text, "Choose Another Folder…");
+        compare(findByName(page, "playFolderCard"), null, "the buttons do the same");
+        saveScreenshot(page, "first-start");
+        const spy = createTemporaryObject(spyComponent, testCase, {target: page, signalName: "playFolderRequested"});
+        mouseClick(use);
+        compare(spy.count, 1);
+        compare(spy.signalArguments[0][0], "/home/dj/Music");
+        compare(settings.firstSteps, "new", "only a folder with music in it counts");
+
+        settings.musicFolder = "";
+        compare(use.visible, false);
+        compare(other.visible, true);
+        compare(hint.text, "Insert one, or play music from a folder on this computer.");
+        mouseClick(findByName(page, "railGroup:backup"));
+        compare(findByName(page, "noStickBackupTools").visible, true, "the rail still works");
+        compare(findByName(page, "playFolderCard").visible, true);
+
+        // A stick, once: every other day's page from then on.
+        const model = makeModel([makeStick({})]);
+        const again = makePage(model, {}, {appSettingsController: settings});
+        compare(settings.firstSteps, "done");
+        model.clear();
+        again.selectGroup("explore");
+        waitForRendering(again);
+        compare(findByName(again, "noStickTitle").text, "No USB stick");
+        compare(findByName(again, "firstStartButtons").visible, false);
+        compare(findByName(again, "playFolderCard").visible, true);
+    }
+
+    // What the settings begin with, and that an answer is kept.
+    function test_whoIsNewIsKept() {
+        const before = {};
+        for (const key of ["firstSteps", "justPlayer"]) {
+            before[key] = controllerFixture.storeRawSetting(key, undefined);
+        }
+        const group = controllerFixture.storeRawSetting("homeGroup", "sync");
+        try {
+            const old = createTemporaryObject(realAppSettingsComponent, testCase);
+            compare(old.firstSteps, "done", "Seabass ran here before this setting was");
+            compare(old.justPlayer, false);
+            old.firstSteps = "ask";
+            compare(createTemporaryObject(realAppSettingsComponent, testCase).firstSteps, "ask");
+            old.justPlayer = true;
+            compare(old.firstSteps, "done", "chosen: nothing left to ask");
+            const next = createTemporaryObject(realAppSettingsComponent, testCase);
+            compare(next.justPlayer, true);
+            compare(next.firstSteps, "done");
+        } finally {
+            controllerFixture.storeRawSetting("homeGroup", group);
+            for (const key in before) {
+                controllerFixture.storeRawSetting(key, before[key]);
+            }
+        }
+    }
 }

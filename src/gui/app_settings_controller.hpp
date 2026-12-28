@@ -98,6 +98,14 @@ class AppSettingsController : public QObject
     // Seabass is just a music player here (#553): what the home then shows
     // is HomeModel.js's homeShows().
     Q_PROPERTY(bool justPlayer READ justPlayer WRITE setJustPlayer NOTIFY justPlayerChanged)
+    // How far somebody new has come: "new" until a stick or a folder with
+    // music was there, "ask" from the first folder until it is answered
+    // whether Seabass is just a player, then "done". "done" also for
+    // everybody who had settings before this one.
+    Q_PROPERTY(QString firstSteps READ firstSteps WRITE setFirstSteps NOTIFY firstStepsChanged)
+    // This computer's own music folder; empty when it has none, or it cannot
+    // be read. Looked up each time it is read.
+    Q_PROPERTY(QString musicFolder READ musicFolder NOTIFY firstStepsChanged)
     // The tool group the home's rail last showed ("explore", "sync",
     // "backup" or "maintain"), so the home opens where it was left. The
     // stick is not remembered: which stick is in changes every time.
@@ -282,6 +290,9 @@ public:
     void setLastMusicFolder(const QString &value);
     bool justPlayer() const { return m_justPlayer; }
     void setJustPlayer(bool value);
+    QString firstSteps() const { return m_firstSteps; }
+    void setFirstSteps(const QString &value);
+    static QString musicFolder();
     QString homeGroup() const { return m_homeGroup; }
     void setHomeGroup(const QString &value);
     static const QStringList &homeGroupKeys();
@@ -332,6 +343,7 @@ signals:
     void lastPlaylistNameChanged();
     void lastMusicFolderChanged();
     void justPlayerChanged();
+    void firstStepsChanged();
     void homeGroupChanged();
 #ifdef SEABASS_EXPERIMENTAL_BUILD
     void experimentalFeaturesEnabledChanged();
@@ -373,6 +385,7 @@ private:
     QString m_lastPlaylistName;
     QString m_lastMusicFolder;
     bool m_justPlayer = false;
+    QString m_firstSteps;
     QString m_homeGroup;
 #ifdef SEABASS_EXPERIMENTAL_BUILD
     bool m_experimentalFeaturesEnabled = false;

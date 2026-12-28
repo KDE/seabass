@@ -20,6 +20,7 @@
 #include "gui/qt_path.hpp"
 
 #include <QDir>
+#include <QFileInfo>
 #include <QStandardPaths>
 
 namespace seabass::gui
@@ -33,6 +34,23 @@ QString knownDeleteKeyAction(const QString &value)
     const bool known = value == QLatin1String("remove") || value == QLatin1String("delete");
     return known ? value : QStringLiteral("ask");
 }
+
+const QStringList &firstStepKeys()
+{
+    static const QStringList keys = {QStringLiteral("new"), QStringLiteral("ask"), QStringLiteral("done")};
+    return keys;
+}
+
+// Whether Seabass ran here before: anything of its own is stored. Without
+// the fallbacks, which on a Mac are every program's common settings.
+bool hasOwnSettings(QSettings &settings)
+{
+    const bool fallbacks = settings.fallbacksEnabled();
+    settings.setFallbacksEnabled(false);
+    const bool any = !settings.allKeys().isEmpty();
+    settings.setFallbacksEnabled(fallbacks);
+    return any;
+}
 }  // namespace
 
 QString AppSettingsController::defaultStickBackupDirectory()
@@ -43,6 +61,7 @@ QString AppSettingsController::defaultStickBackupDirectory()
 AppSettingsController::AppSettingsController(QObject *parent)
     : QObject(parent), m_settings(openSeabassSettings())
 {
+    const bool hadSettings = hasOwnSettings(m_settings);
     // Not applied while "Match System Theme" is hidden from the
     // preferences: someone who switched it on before gets the app's own
     // palette like everyone else. The stored value is left in place for
@@ -103,6 +122,14 @@ AppSettingsController::AppSettingsController(QObject *parent)
     m_lastPlaylistName = m_settings.value("lastPlaylistName", "").toString();
     m_lastMusicFolder = m_settings.value("lastMusicFolder").toString();
     m_justPlayer = m_settings.value("justPlayer", false).toBool();
+    m_firstSteps = m_settings.value("firstSteps", hadSettings ? QStringLiteral("done") : QStringLiteral("new")).toString();
+    if (!firstStepKeys().contains(m_firstSteps)) {
+        m_firstSteps = QStringLiteral("done");
+    }
+    // Kept at once: other settings are stored before anything is chosen.
+    if (m_settings.value("firstSteps").toString() != m_firstSteps) {
+        m_settings.setValue("firstSteps", m_firstSteps);
+    }
     // Checked as setHomeGroup checks it: a settings file edited by hand
     // or written by another build can hold anything, and every reader of
     // homeGroup may rely on it being one of the groups.
@@ -484,6 +511,30 @@ void AppSettingsController::setJustPlayer(bool value)
     m_justPlayer = value;
     m_settings.setValue("justPlayer", value);
     emit justPlayerChanged();
+    // Chosen, here or in Preferences: nothing left to ask.
+    setFirstSteps(QStringLiteral("done"));
+}
+
+void AppSettingsController::setFirstSteps(const QString &value)
+{
+    if (!firstStepKeys().contains(value) || m_firstSteps == value) {
+        return;
+    }
+    m_firstSteps = value;
+    m_settings.setValue("firstSteps", value);
+    emit firstStepsChanged();
+}
+
+QString AppSettingsController::musicFolder()
+{
+    const QString path = QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
+    const QFileInfo folder(path);
+    // A computer without a music folder names the home folder instead.
+    if (path.isEmpty() || !folder.isDir() || !folder.isReadable()
+        || QDir::cleanPath(path) == QDir::cleanPath(QDir::homePath())) {
+        return {};
+    }
+    return QDir::cleanPath(path);
 }
 
 const QStringList &AppSettingsController::homeGroupKeys()

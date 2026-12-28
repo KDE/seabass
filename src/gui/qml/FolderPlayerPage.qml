@@ -243,6 +243,9 @@ Page {
             if (root.controller.listed && !root.controller.dropped
                     && (root.controller.fileCount > 0 || root.controller.playlists.length > 0)) {
                 root.appSettingsController.lastMusicFolder = root.controller.folderPath;
+                if (root.appSettingsController.firstSteps === "new") {
+                    root.appSettingsController.firstSteps = "ask";
+                }
             }
         }
     }
@@ -317,6 +320,22 @@ Page {
         anchors.fill: parent
         anchors.margins: Theme.pageMargin
         spacing: Theme.sectionSpacing
+
+        // Asked once, with the first folder opened. Any answer ends it.
+        AskStrip {
+            objectName: "justPlayerQuestion"
+            visible: root.appSettingsController.firstSteps === "ask"
+            Layout.fillWidth: true
+            title: "Is Seabass just your music player?"
+            text: "Then Sync, Backup and the other tools for DJ sticks stay out of the way. You can change this "
+                + "at any time in Preferences, Display."
+            acceptText: "Just a Player"
+            declineText: "I Use DJ Sticks Too"
+            closable: true
+            onAccepted: root.appSettingsController.justPlayer = true  // which ends it too
+            onDeclined: root.appSettingsController.firstSteps = "done"
+            onClosed: root.appSettingsController.firstSteps = "done"
+        }
 
         Label {
             objectName: "folderPathLabel"
