@@ -36,6 +36,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/restored_databases.hpp"
 #include "infrastructure/stick_backup/sqlite_db_set.hpp"
+#include "folder_link.hpp"
 #include "scratch_path.hpp"
 #include "stick_fixture.hpp"
 
@@ -207,10 +208,14 @@ struct Other
         if (!inTheLog) {
             close();
         }
-        // A time of its own: later than the backup's.
+        setTimeOf(main);
+        left = setOn(main);
+    }
+    // A time of its own: later than the backup's.
+    void setTimeOf(const fs::path &main)
+    {
         time = stick_backup::fromUnixSeconds(1'750'000'000);
         fs::last_write_time(main, time);
-        left = setOn(main);
     }
     void close()
     {
@@ -302,9 +307,16 @@ void expectNotNotedAsOurs(const Case &c, const RestoreSummary &summary, const st
     }
 }
 
-void expectLeftAlone(const Case &c, const Other &other, const std::string &what)
+// `writtenWhileOpen`: the restore had the library open, and had written it,
+// when the other program did. On FAT and exFAT Windows then dates it anew as
+// the restore closes it, with nothing written.
+void expectLeftAlone(const Case &c, const Other &other, const std::string &what, bool writtenWhileOpen = false)
 {
     expect(setOn(c.main) == other.left, what + "the library is byte for byte what the other program wrote");
+    if (writtenWhileOpen && seabass::testing::diskHoldsNoLinks(c.target)) {
+        std::cout << what << "its time NOT CHECKED here: FAT and exFAT date it anew as it is closed\n";
+        return;
+    }
     expect(fs::last_write_time(c.main) == other.time, what + "and keeps its time");
 }
 
@@ -399,6 +411,8 @@ void leftWithALogBeforeTheCovers()
     Hooks::at(CoverStep::Before, [&](const fs::path &main) {
         other.write(main, true);
         other.stop();
+        // On FAT and exFAT Windows dated the library anew as its writer closed it.
+        other.setTimeOf(main);
         require(setOn(main) == other.left, "a -wal left behind");
     });
     const RestoreSummary summary = c.restore("C");
@@ -446,7 +460,7 @@ void writtenRightAfterTheCommit()
         }
     };
     const RestoreSummary summary = c.restore("C");
-    expectLeftAlone(c, other, what);
+    expectLeftAlone(c, other, what, true);
     expect(summary.coversCopied == 2 && summary.coverLinksRenamed == 1, what + "the covers are there");
     expectNotNotedAsOurs(c, summary, "C", what);
 }
