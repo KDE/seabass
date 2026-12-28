@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cerrno>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -35,6 +36,9 @@
 #include "gui/edit/changes/fix_analysis_folder_change.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/qt_path.hpp"
+#include "gui/undo_tracking.hpp"
+#include "infrastructure/backup/interrupted_save.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -237,6 +241,56 @@ domain::CuePoint freeHotCue(const Track &track)
     }
     assert(pad <= 8 && "the track has a free pad");
     return hotCue(pad, last + 5000.0);
+}
+
+using Files = std::map<std::string, std::string>;
+
+// Every file under PIONEER, by its path there, but the SQLite sidecar SQLite
+// rebuilds on any open.
+Files snapshot(const fs::path &pioneer)
+{
+    Files files;
+    for (const auto &entry : fs::recursive_directory_iterator(pioneer)) {
+        const std::string name = fs::relative(entry.path(), pioneer).generic_string();
+        if (entry.is_regular_file() && !name.ends_with("-shm")) {
+            files[name] = testing::fileBytes(entry.path());
+        }
+    }
+    return files;
+}
+
+bool underPrefix(std::string path, std::string prefix)
+{
+    std::replace(path.begin(), path.end(), '\\', '/');
+    std::replace(prefix.begin(), prefix.end(), '\\', '/');
+    return path.rfind(prefix, 0) == 0;
+}
+
+// What each row of the tracks names now, from both libraries: every one
+// of those files has to be on the stick. Empty when that holds, else what
+// does not.
+std::string rowsNameMissingFiles(const testing::EngineChangeStick &stick, const std::vector<Track> &tracks)
+{
+    std::string missing;
+    try {
+        for (const Track &track : tracks) {
+            const std::string named = pdbNames(stick, track.pdbId);
+            if (!fs::exists(onStick(stick.root, named))) {
+                missing += " export.pdb names " + named;
+            }
+        }
+        for (const std::string &named : oneLibraryNames(stick)) {
+            for (const Track &track : tracks) {
+                const bool ours = named == track.dat || gui::analysisInItsFolder(named, track.path);
+                if (ours && !fs::exists(onStick(stick.root, named))) {
+                    missing += " exportLibrary.db names " + named;
+                }
+            }
+        }
+    } catch (const std::exception &e) {
+        missing += std::string(" a library does not read: ") + e.what();
+    }
+    return missing;
 }
 
 }  // namespace
@@ -540,6 +594,176 @@ int main(int argc, char **argv)
         assert(testing::fileBytes(pdbFile) == bytes && setBytes(stick, tracks.front().dat) == old);
         assert(!fs::exists(onStick(stick.root, at)) && "nothing written at the new place");
         std::cout << "case 7 (damaged export.pdb: nothing moved, said why) OK\n";
+    }
+
+    // 8. The stick pulled at every durable step of a move of two tracks,
+    //    the stick refusing (EIO) or gone (its folder renamed away): at
+    //    every moment each row names files that are there. Undo from each
+    //    point puts every file of PIONEER back byte for byte, the new ones
+    //    taken away; Carry On (what was written put back from the note's
+    //    records, then the save again) ends as a save with no pull does.
+    //    The three places are all among the points: the new files, the
+    //    rows, and the old files' removal after the commit.
+    if (runs(8)) {
+        const auto clean = testing::makeEngineChangeStick(fixture, "analysis_folder_8clean");
+        const std::vector<Track> tracks = misplaced(clean, 2);
+        const Files before = snapshot(clean.pioneer);
+        const std::string cleanPrefix = pathToUtf8(clean.root);
+        std::size_t steps = 0;
+        std::vector<char> kinds;  // per step: 'A' an analysis file, 'L' a library, 'O' anything else
+        infrastructure::setDurableStepFailureForTests([&](const std::string &path, infrastructure::DurableStep) {
+            if (underPrefix(path, cleanPrefix)) {
+                ++steps;
+                std::string generic = path;
+                std::replace(generic.begin(), generic.end(), '\\', '/');
+                kinds.push_back(generic.find("/USBANLZ/") != std::string::npos ? 'A'
+                                    : generic.find("/PIONEER/rekordbox/") != std::string::npos ? 'L' : 'O');
+            }
+            return 0;
+        });
+        const Saved unpulled = moveThroughSave(clean, {fixOf(tracks[0]), fixOf(tracks[1])});
+        infrastructure::setDurableStepFailureForTests({});
+        assert(unpulled.result.error.isEmpty() && unpulled.change->unitsWritten() == 2);
+        Files landed = snapshot(clean.pioneer);
+        std::vector<std::string> newDats;
+        for (const Track &track : tracks) {
+            newDats.push_back(pdbNames(clean, track.pdbId));
+        }
+        std::cout << "  the move has " << steps << " durable steps under the stick\n";
+        assert(steps >= 6 && "the new files and the rows are written durably");
+        // The analysis files of a save with no pull, which Carry On has to
+        // end with; the libraries are compared by what they name.
+        const auto analysisOnly = [](const Files &files) {
+            Files out;
+            for (const auto &[name, bytes] : files) {
+                if (name.starts_with("USBANLZ/")) {
+                    out[name] = bytes;
+                }
+            }
+            return out;
+        };
+
+        std::size_t failures = 0;
+        std::size_t caught = 0;
+        std::size_t places[4] = {0, 0, 0, 0};  // caught at an analysis file, at a library, elsewhere; in the removal
+        // The old files are six (two sets of three, or fewer): the removal
+        // pulled before each, the stick gone, as mode 2.
+        for (const int mode : {0, 1, 2}) {
+            const bool folderGone = mode != 0;
+            for (std::size_t pullAt = 0; pullAt <= (mode == 2 ? 5 : steps + 1); ++pullAt) {
+                const auto stick = testing::makeEngineChangeStick(fixture, "analysis_folder_8");
+                const fs::path away = fs::path(stick.root) += ".gone";
+                const std::string prefix = pathToUtf8(stick.root);
+                std::size_t seen = 0;
+                bool taken = false;
+                infrastructure::setDurableStepFailureForTests([&](const std::string &path, infrastructure::DurableStep) {
+                    if (!underPrefix(path, prefix) || seen++ < pullAt) {
+                        return 0;
+                    }
+                    if (folderGone && !taken) {
+                        taken = true;
+                        std::error_code ec;
+                        fs::remove_all(away, ec);
+                        fs::rename(stick.root, away, ec);
+                        assert(!ec);
+                    }
+                    return EIO;
+                });
+                std::size_t removing = 0;
+                if (mode == 2) {
+                    infrastructure::setDurableStepFailureForTests({});
+                    gui::oldAnalysisRemovalForTesting() = [&](const std::string &) {
+                        if (removing++ == pullAt && !taken) {
+                            taken = true;
+                            std::error_code ec;
+                            fs::remove_all(away, ec);
+                            fs::rename(stick.root, away, ec);
+                            assert(!ec);
+                        }
+                    };
+                }
+                const Saved saved = moveThroughSave(stick, {fixOf(tracks[0]), fixOf(tracks[1])});
+                infrastructure::setDurableStepFailureForTests({});
+                gui::oldAnalysisRemovalForTesting() = {};
+                if (mode == 2 && taken) {
+                    ++places[3];
+                }
+                if (taken) {
+                    std::error_code ec;
+                    assert(!fs::exists(stick.root, ec) && "nothing is made where the stick was");
+                    fs::rename(away, stick.root, ec);
+                    assert(!ec);
+                }
+                const std::string what = std::string(mode == 2 ? "gone in the removal" : folderGone ? "gone" : "EIO") + " at step " + std::to_string(pullAt) + ": ";
+                if (const std::string missing = rowsNameMissingFiles(stick, tracks); !missing.empty()) {
+                    ++failures;
+                    std::cerr << what << "a row names a file that is not there:" << missing << "\n";
+                }
+                const Files after = snapshot(stick.pioneer);
+                const bool finished = saved.result.error.isEmpty() && saved.result.appliedIds.size() == 1;
+
+                // Undo: the note's records of a save cut off, the save's own
+                // of one that finished.
+                std::vector<gui::UndoableBackup> backups = saved.result.backups;
+                const std::string backupDir = pathToUtf8(stick.root / "Seabass" / "backups");
+                if (!finished) {
+                    ++caught;
+                    if (pullAt < kinds.size()) {
+                        places[kinds[pullAt] == 'A' ? 0 : kinds[pullAt] == 'L' ? 1 : 2] += 1;
+                    }
+                    backups.clear();
+                    for (const std::string &id : infrastructure::backup::interruptedSaveRecords(backupDir)) {
+                        backups.push_back({QString::fromStdString(backupDir), QString::fromStdString(id)});
+                    }
+                    if (backups.empty() && after != before) {
+                        ++failures;
+                        std::cerr << what << "files changed and no note names the save's records\n";
+                    }
+                }
+                if (!backups.empty()) {
+                    const auto undone = testing::saveChanges({std::make_shared<gui::RestoreBackupsChange>(backups)}, stick.pioneerPath(), {});
+                    if (!undone.error.isEmpty()) {
+                        ++failures;
+                        std::cerr << what << "Undo says " << undone.error.toStdString() << "\n";
+                    }
+                }
+                const Files restored = snapshot(stick.pioneer);
+                for (const auto &[name, bytes] : before) {
+                    if (const auto now = restored.find(name); now == restored.end() || now->second != bytes) {
+                        ++failures;
+                        std::cerr << what << "after Undo " << name << " is not as it was\n";
+                    }
+                }
+                for (const auto &[name, bytes] : restored) {
+                    if (!before.contains(name)) {
+                        ++failures;
+                        std::cerr << what << "after Undo " << name << " is left behind\n";
+                    }
+                }
+
+                // Carry On: from what Undo put back, the save again.
+                const Saved again = moveThroughSave(stick, {fixOf(tracks[0]), fixOf(tracks[1])});
+                if (!again.result.error.isEmpty() || again.change->unitsWritten() != 2) {
+                    ++failures;
+                    std::cerr << what << "Carry On says " << again.result.error.toStdString() << "\n";
+                }
+                if (analysisOnly(snapshot(stick.pioneer)) != analysisOnly(landed)) {
+                    ++failures;
+                    std::cerr << what << "after Carry On the analysis files are not those of a save with no pull\n";
+                }
+                for (std::size_t i = 0; i < tracks.size(); ++i) {
+                    if (pdbNames(stick, tracks[i].pdbId) != newDats[i] || !oneLibraryNames(stick).contains(newDats[i])) {
+                        ++failures;
+                        std::cerr << what << "after Carry On a row does not name " << newDats[i] << "\n";
+                    }
+                }
+            }
+        }
+        std::cout << "  " << caught << " pulls caught the save: " << places[0] << " at a new analysis file, " << places[1]
+                  << " at a library, " << places[2] << " elsewhere; " << places[3] << " pulls in the old files' removal\n";
+        assert(places[0] > 0 && places[1] > 0 && places[3] > 0 && "the pulls fall at each of the three places");
+        assert(failures == 0);
+        std::cout << "case 8 (pulled at every step: rows name files that are there; Undo and Carry On from each) OK\n";
     }
 
     std::cout << "analysis_folder_move_test OK\n";

@@ -406,6 +406,9 @@ void removeLanded(SaveContext &ctx, const std::vector<OldAnalysisSets::Set> &set
             if (!exists(set->stickRoot, file)) {
                 continue;
             }
+            if (oldAnalysisRemovalForTesting()) {
+                oldAnalysisRemovalForTesting()(seabass::pathToUtf8(onStick(set->stickRoot, file)));
+            }
             std::string failure;
             if (!infrastructure::removeEntry(onStick(set->stickRoot, file), failure)) {
                 ctx.log().record(set->label + ": " + file + " could not be removed and stays (" + failure + ")");
@@ -434,6 +437,12 @@ void queueOldAnalysisRemoval(SaveContext &ctx, const std::string &label, const s
         return made;
     });
     queued.sets->push_back({stickRoot, label, oldDat, changeId});
+}
+
+std::function<void(const std::string &file)> &oldAnalysisRemovalForTesting()
+{
+    static std::function<void(const std::string &)> hook;
+    return hook;
 }
 
 std::uintmax_t analysisSetBytes(const std::string &stickRoot, const std::string &oldDat)

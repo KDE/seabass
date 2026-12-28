@@ -109,6 +109,10 @@ bool writeAnalysisAtPlace(SaveContext &ctx, const std::string &label, const std:
 void queueOldAnalysisRemoval(SaveContext &ctx, const std::string &label, const std::string &stickRoot,
                              const std::string &oldDat, const QString &changeId);
 
+// Tests: called with each old file right before it is removed, after the
+// save's commit (a pull at the third place of a move).
+std::function<void(const std::string &file)> &oldAnalysisRemovalForTesting();
+
 // The bytes every new file of a move adds to the stick, for the room
 // check before a save: the moving set's files' sizes. 0 where they cannot
 // be measured.
