@@ -35,7 +35,6 @@
 #include <vector>
 
 #include <djinterop/djinterop.hpp>
-#include <sqlite3.h>
 
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
@@ -56,6 +55,10 @@
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
+
+// After the project's headers: sqlcipher_dyn.hpp declares names sqlite3.h
+// defines as macros.
+#include <sqlite3.h>
 
 using namespace seabass;
 using namespace seabass::gui;
