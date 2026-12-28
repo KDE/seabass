@@ -8987,7 +8987,7 @@ int main(int argc, char **argv)
             session->save();
             assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
             assert(session->lastSummary().value("error").toString().isEmpty() && session->pendingCount() == 0);
-            std::ofstream(spelled / (nfc + ".m3u")) << "s one.wav\ns two.wav\n";
+            std::ofstream(spelled / pathFromUtf8(nfc + ".m3u")) << "s one.wav\ns two.wav\n";
             controller.resultClosed();
             assert(controller.lookForPlaylists(pioneer, engine, {pathToQString(spelled)}));
             assert(lookEnded() && found->count() == 1 && found->refusal().isEmpty());
