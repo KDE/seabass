@@ -254,13 +254,29 @@ Page {
                         + "Engine DJ's own loop on a free pad in " + other + ". "
                     : row.keepBothLabel + " gives Engine DJ the loop on " + other + "'s pad as well, and Engine DJ's "
                         + "own loop stays off " + other + ". ";
-                const engineLabel = row.optionLabels.find(l => l.startsWith("Replace Engine")) || "";
-                const ownLabel = row.optionLabels.find(l => l.length > 0 && !l.startsWith("Replace Engine")) || "";
-                return root.reasonThen(row.reason, engineLabel + " gives Engine DJ's loop the place of the loop in "
-                    + other + "; " + ownLabel + " gives the loop in " + other + " the place of Engine DJ's. " + both
+                // Only the buttons the row offers: one taken away is said
+                // in the reason (round 4 of the review, N4).
+                const offered = row.optionLabels.filter((l, i) => l.length > 0 && row.offers[i] === true);
+                const engineLabel = offered.find(l => l.startsWith("Replace Engine")) || "";
+                const ownLabel = offered.find(l => !l.startsWith("Replace Engine")) || "";
+                const replaces = [];
+                if (engineLabel.length > 0) {
+                    replaces.push(engineLabel + " gives Engine DJ's loop the place of the loop in " + other);
+                }
+                if (ownLabel.length > 0) {
+                    replaces.push(ownLabel + " gives the loop in " + other + " the place of Engine DJ's");
+                }
+                return root.reasonThen(row.reason, (replaces.length > 0 ? replaces.join("; ") + ". " : "") + both
                     + "Nothing is written until Save.");
             }
             // The reason in full first, as above: the row's line may be cut.
+            // One side's cues taken away: the reason says why, and only the
+            // side still offered is staged (round 4 of the review, N4).
+            const offered = [0, 1].filter(i => row.offers[i] === true);
+            if (row.samePair && offered.length === 1 && row.tracks[offered[0]]) {
+                return root.reasonThen(row.reason, root.formatLabel(row.tracks[offered[0]].side) + "'s cues are "
+                    + "staged onto the other copy, replacing its own. Nothing is written until Save.");
+            }
             if (row.samePair) {
                 return root.reasonThen(row.reason, "Whichever side you pick is staged onto the other copy, replacing "
                     + "its cues. Nothing is written until Save.");
