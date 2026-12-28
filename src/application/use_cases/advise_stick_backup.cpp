@@ -5,6 +5,7 @@
 #include "application/use_cases/advise_stick_backup.hpp"
 
 #include <algorithm>
+#include <iterator>
 #include <set>
 #include <string>
 #include <utility>
@@ -53,6 +54,16 @@ bool isComplete(const StickBackupDescription &backup)
 std::int64_t libraryDate(const StickBackupDescription &backup)
 {
     return isComplete(backup) ? backup.createdAtUnix : backup.wholeLibraryFrom.value_or(0);
+}
+
+// The library in it is newer than the stick's. When the backup was made does
+// not say that: a clone's is made any time after the source changed, and holds
+// the older library (#526). So the time of its library files has to be later
+// too. Not known, or the same time: not newer.
+bool holdsNewerLibrary(const StickBackupAdviceInput &input, const StickBackupDescription &backup)
+{
+    return newerThan(libraryDate(backup), input.catalogModifiedAtUnix)
+        && newerThan(backup.catalogModifiedAtUnix, input.catalogModifiedAtUnix);
 }
 
 const StickBackupDescription *firstByIdentifier(const StickBackupAdviceInput &input,
@@ -189,13 +200,23 @@ bool verdictIsSame(FingerprintSimilarity::Verdict verdict)
 // tracks, cues and playlists do not tell a clone's backup, made after the
 // source's own, from one of a library that moved on. So first a complete
 // one whose library files are newer than the stick's, then one the stick
-// holds, then any other (#526).
-int rankAmongEquals(const StickBackupAdviceInput &input, const StickBackupDescription &backup)
+// holds, then any other (#526). Not newer, whatever the times of the files
+// say: one of the same stick made before a backup in `held`, those the stick
+// holds. The clock of the player that wrote the library was wrong then.
+int rankAmongEquals(const StickBackupAdviceInput &input, const std::vector<const StickBackupDescription *> &held,
+                    const StickBackupDescription &backup)
 {
-    if (holdsThisLibrary(input, backup)) {
+    if (std::find(held.begin(), held.end(), &backup) != held.end()) {
         return 1;
     }
-    return isComplete(backup) && newerThan(backup.catalogModifiedAtUnix, input.catalogModifiedAtUnix) ? 2 : 0;
+    if (!isComplete(backup) || !newerThan(backup.catalogModifiedAtUnix, input.catalogModifiedAtUnix)) {
+        return 0;
+    }
+    const bool beforeOneHeld = std::any_of(held.begin(), held.end(), [&backup](const StickBackupDescription *other) {
+        return !backup.stickIdentifier.empty() && backup.stickIdentifier == other->stickIdentifier
+            && backup.createdAtUnix <= other->createdAtUnix;
+    });
+    return beforeOneHeld ? 0 : 2;
 }
 
 // The backup whose content matches best: a plain "same" beats "same
@@ -207,6 +228,9 @@ Candidate bestByFingerprint(const StickBackupAdviceInput &input, const std::vect
     if (!input.liveFingerprint) {
         return best;
     }
+    std::vector<const StickBackupDescription *> held;
+    std::copy_if(readable.begin(), readable.end(), std::back_inserter(held),
+                 [&input](const StickBackupDescription *backup) { return holdsThisLibrary(input, *backup); });
     for (const StickBackupDescription *backup : readable) {
         const std::optional<LibraryFingerprint> stored = LibraryFingerprint::parse(backup->libraryFingerprint);
         if (!stored) {
@@ -222,8 +246,8 @@ Candidate bestByFingerprint(const StickBackupAdviceInput &input, const std::vect
                             || (similarity.verdict == best.similarity.verdict
                                 && (similarity.trackOverlap > best.similarity.trackOverlap
                                     || (similarity.trackOverlap == best.similarity.trackOverlap
-                                        && std::pair(rankAmongEquals(input, *backup), isComplete(*backup))
-                                            > std::pair(rankAmongEquals(input, *best.backup), isComplete(*best.backup)))));
+                                        && std::pair(rankAmongEquals(input, held, *backup), isComplete(*backup))
+                                            > std::pair(rankAmongEquals(input, held, *best.backup), isComplete(*best.backup)))));
         if (better) {
             best = {backup, StickBackupAdvice::MatchedBy::Fingerprint, similarity};
         }
@@ -434,8 +458,7 @@ StickBackupAdvice adviseDiskBackup(const StickBackupAdviceInput &input, const St
     if (backupIsCurrent(input, *candidate.backup)) {
         advice.state = StickBackupAdvice::State::Current;
         advice.detail = "Backup is up to date.";
-    } else if (!holdsThisLibrary(input, *candidate.backup)
-               && newerThan(libraryDate(*candidate.backup), input.catalogModifiedAtUnix)) {
+    } else if (!holdsThisLibrary(input, *candidate.backup) && holdsNewerLibrary(input, *candidate.backup)) {
         advice.state = StickBackupAdvice::State::BehindBackup;
         advice.detail = "The backup holds a newer copy of this library than the stick.";
     } else if (!isComplete(*candidate.backup)
@@ -444,6 +467,13 @@ StickBackupAdvice adviseDiskBackup(const StickBackupAdviceInput &input, const St
         advice.state = StickBackupAdvice::State::Outdated;
         advice.detail = candidate.backup->wholeLibraryFrom ? "The last update of this backup was not finished."
                                                            : "The last backup of this library is not complete.";
+    } else if (!holdsThisLibrary(input, *candidate.backup)
+               && newerThan(libraryDate(*candidate.backup), input.catalogModifiedAtUnix)
+               && !newerThan(input.catalogModifiedAtUnix, candidate.backup->catalogModifiedAtUnix)) {
+        // Made after the stick's library was last written, and the times of
+        // the library files do not say which of the two came later.
+        advice.state = StickBackupAdvice::State::Outdated;
+        advice.detail = "The library is not the one in its last backup, and Seabass cannot tell which is newer.";
     } else {
         advice.state = StickBackupAdvice::State::Outdated;
         advice.detail = candidate.similarity.verdict == FingerprintSimilarity::Verdict::SameCollectionDifferentState
@@ -498,8 +528,13 @@ void adviseUpdate(const StickBackupAdviceInput &input, const StickBackupDescript
         }
     }
     const bool diskIsNewer = advice.state == StickBackupAdvice::State::BehindBackup && matched != nullptr;
+    // The time of the library itself, on the drive and in the backup: a
+    // backup made last may hold the older one of the two.
+    const std::int64_t matchedLibraryAt = matched == nullptr ? 0
+        : matched->catalogModifiedAtUnix > 0                 ? matched->catalogModifiedAtUnix
+                                                             : matched->createdAtUnix;
 
-    if (newestPeer != nullptr && (!diskIsNewer || newestPeer->catalogModifiedAtUnix >= libraryDate(*matched))) {
+    if (newestPeer != nullptr && (!diskIsNewer || !newerThan(matchedLibraryAt, newestPeer->catalogModifiedAtUnix))) {
         advice.updateSource = peerSource(*newestPeer, fitsOn(capacityBytes, newestPeer->usedBytes));
         // Diverged: the disk backup is the common ancestor, and both
         // copies moved away from it. The date of one that is not complete
@@ -508,8 +543,8 @@ void adviseUpdate(const StickBackupAdviceInput &input, const StickBackupDescript
             && !backupMatchesCopy(newestPeer->databaseFingerprints, newestPeer->restoredDatabases,
                                   newestPeer->fingerprint, *matched)
             && (!isComplete(*matched)
-                || (newerThan(input.catalogModifiedAtUnix, matched->createdAtUnix)
-                    && newerThan(newestPeer->catalogModifiedAtUnix, matched->createdAtUnix)))) {
+                || (newerThan(input.catalogModifiedAtUnix, matchedLibraryAt)
+                    && newerThan(newestPeer->catalogModifiedAtUnix, matchedLibraryAt)))) {
             advice.diverged = true;
         }
         advice.updateSource.detail =
