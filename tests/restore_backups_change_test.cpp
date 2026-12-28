@@ -1947,6 +1947,156 @@ int main()
     }
     std::cout << "case 28 (the rest of the stick is read before a damaged file is asked about: said) OK\n";
 
+    // 29. A file that reads when the undo copies it aside, and stops reading
+    //     while the undo puts files back: the analysis file's backup is put
+    //     back first, export.pdb's second (#540). The undo goes on over it and
+    //     says so in a note of its own, never in the one about files damaged
+    //     from the start, and never for a file another program holds or a
+    //     stick that went.
+    {
+        const QString wentBad = QStringLiteral(
+            "Seabass couldn't read the rekordbox library any more while undoing, so it put back the copy from before "
+            "that save and couldn't keep the one it replaced. The stick may be failing: copy your music off it and use "
+            "another one.");
+        // On FAT the time of a file just written can't tell a write yet (#517).
+        const auto aMinuteAgo = [](const std::vector<fs::path> &files) {
+            for (const fs::path &file : files) {
+                fs::last_write_time(file, fs::file_time_type::clock::now() - std::chrono::minutes(1));
+            }
+        };
+        const auto notesOf = [](const SaveLoopResult &result) { return result.notes.join(QLatin1Char(' ')); };
+
+        // After a finished save, with what the save left to compare with.
+        {
+            const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_went_bad_finished");
+            const SavedStick saved(scratch.path);
+            aMinuteAgo({saved.pdb, saved.anlz});
+            seabass::gui::UndoFingerprints after;
+            for (const fs::path &file : {saved.pdb, saved.anlz}) {
+                after[application::normalizedPathKey(seabass::pathToUtf8(file))] = seabass::infrastructure::undoFingerprintOf(file);
+            }
+            const auto change = std::make_shared<RestoreBackupsChange>(saved.backups, after, QStringLiteral("USB Stick T"));
+            seabass::infrastructure::readStopsAtForTesting() = [&](const std::string &path) -> std::optional<std::size_t> {
+                const bool bad = pathFromUtf8(path) == saved.pdb && read(saved.pdb) == "pdb-after" && read(saved.anlz) == "anlz-before";
+                return bad ? std::optional<std::size_t>(3) : std::nullopt;
+            };
+            CancellationToken token;
+            SaveContext ctx(token, application::NullProgressReporter::instance(), {}, seabass::gui::pathToQString(saved.pioneer), {});
+            const SaveLoopResult result = runSaveLoop({change}, ctx);
+            seabass::infrastructure::readStopsAtForTesting() = nullptr;
+            if (!result.error.isEmpty() || read(saved.pdb) != "pdb-before" || read(saved.anlz) != "anlz-before"
+                || !notesOf(result).contains(wentBad) || notesOf(result).contains(QStringLiteral("damaged on the stick"))) {
+                std::cerr << "FAILED: case 29, after a finished save: \"" << read(saved.pdb) << "\" \"" << read(saved.anlz)
+                          << "\" error: " << result.error.toStdString() << " notes: " << notesOf(result).toStdString() << std::endl;
+                return 1;
+            }
+        }
+
+        // One damaged from the start and one that goes bad: each in its own note.
+        {
+            const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_went_bad_and_damaged");
+            const SavedStick saved(scratch.path);
+            aMinuteAgo({saved.pdb, saved.anlz});
+            seabass::infrastructure::readStopsAtForTesting() = [&](const std::string &path) -> std::optional<std::size_t> {
+                const bool anlzBad = pathFromUtf8(path) == saved.anlz && read(saved.anlz) == "anlz-after";
+                const bool pdbBad = pathFromUtf8(path) == saved.pdb && read(saved.pdb) == "pdb-after" && read(saved.anlz) == "anlz-before";
+                return anlzBad || pdbBad ? std::optional<std::size_t>(3) : std::nullopt;
+            };
+            const SaveLoopResult result = runUndo(saved);
+            seabass::infrastructure::readStopsAtForTesting() = nullptr;
+            const QStringList notes = result.notes;
+            const auto noteWith = [&notes](const QString &text) {
+                for (const QString &note : notes) {
+                    if (note.contains(text)) {
+                        return note;
+                    }
+                }
+                return QString();
+            };
+            const QString fromStart = noteWith(QStringLiteral("damaged on the stick"));
+            const QString onTheWay = noteWith(QStringLiteral("while undoing"));
+            if (!result.error.isEmpty() || read(saved.pdb) != "pdb-before" || read(saved.anlz) != "anlz-before"
+                || !fromStart.contains(QStringLiteral("One file was damaged on the stick (ANLZ0000.EXT)"))
+                || fromStart.contains(QStringLiteral("export.pdb")) || onTheWay != wentBad) {
+                std::cerr << "FAILED: case 29, one damaged from the start and one on the way: error: " << result.error.toStdString()
+                          << " notes: " << notesOf(result).toStdString() << std::endl;
+                return 1;
+            }
+        }
+
+        // A database with its log: named once, as the library, the log only in the stick's log.
+        {
+            const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_went_bad_db");
+            const SavedStick saved(scratch.path);
+            const fs::path db = scratch.path / "Engine Library" / "Database2" / "m.db";
+            const fs::path wal = pathFromUtf8(seabass::pathToUtf8(db) + "-wal");
+            const fs::path backupDir = scratch.path / "Seabass" / "backups";
+            write(db, "db-before");
+            write(wal, "wal-before");
+            const std::string id = FilesystemBackupStore(seabass::pathToUtf8(backupDir))
+                                       .backup({seabass::pathToUtf8(db), seabass::pathToUtf8(wal)}, "engine-save")
+                                       .id;
+            write(db, "db-after");
+            write(wal, "wal-after");
+            aMinuteAgo({saved.pdb, saved.anlz, db, wal});
+            // m.db's backup second, after the analysis file's.
+            const std::vector<UndoableBackup> backups = {{seabass::gui::pathToQString(backupDir), QString::fromStdString(id)},
+                                                         saved.backups.back()};
+            seabass::infrastructure::readStopsAtForTesting() = [&](const std::string &path) -> std::optional<std::size_t> {
+                const bool bad = pathFromUtf8(path) == db && read(db) == "db-after" && read(saved.anlz) == "anlz-before";
+                return bad ? std::optional<std::size_t>(3) : std::nullopt;
+            };
+            const SaveLoopResult result = runUndo(saved.pioneer, backups);
+            seabass::infrastructure::readStopsAtForTesting() = nullptr;
+            const QString notes = notesOf(result);
+            const QString once = QStringLiteral("Seabass couldn't read the Engine library any more while undoing, so it put back "
+                                                "the copy from before that save");
+            if (!result.error.isEmpty() || read(db) != "db-before" || notes.count(once) != 1 || notes.contains(QStringLiteral("m.db-wal"))
+                || notes.contains(QStringLiteral("damaged on the stick"))) {
+                std::cerr << "FAILED: case 29, a database with its log: \"" << read(db) << "\" error: " << result.error.toStdString()
+                          << " notes: " << notes.toStdString() << std::endl;
+                return 1;
+            }
+        }
+
+        // Held by another program, or the stick went, while the undo puts
+        // files back: not damage, so never this note.
+        for (const bool pulled : {false, true}) {
+            const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_went_bad_not_damage");
+            const SavedStick saved(scratch.path);
+            aMinuteAgo({saved.pdb, saved.anlz});
+            const fs::path away = scratch.path / "PIONEER-gone";
+            std::atomic<bool> gone{false};
+            if (pulled) {
+                // export.pdb stops reading with the stick: once the analysis file is back, its folder goes.
+                seabass::infrastructure::readStopsAtForTesting() = [&](const std::string &path) -> std::optional<std::size_t> {
+                    if (pathFromUtf8(path) == saved.pdb && !gone && fs::exists(saved.anlz) && read(saved.anlz) == "anlz-before") {
+                        gone = true;
+                        fs::rename(saved.pioneer, away);
+                    }
+                    return std::nullopt;
+                };
+            } else {
+                seabass::infrastructure::fileIsUnreadableForTesting() = [&](const std::string &path) {
+                    return pathFromUtf8(path) == saved.pdb && fs::exists(saved.anlz) && read(saved.anlz) == "anlz-before";
+                };
+            }
+            const SaveLoopResult result = runUndo(saved);
+            seabass::infrastructure::readStopsAtForTesting() = nullptr;
+            seabass::infrastructure::fileIsUnreadableForTesting() = nullptr;
+            if (notesOf(result).contains(QStringLiteral("while undoing")) || result.error.contains(QStringLiteral("while undoing"))
+                || (pulled && !gone)) {
+                std::cerr << "FAILED: case 29, " << (pulled ? "a stick that went" : "a file another program holds")
+                          << " is not damage: error: " << result.error.toStdString() << " notes: " << notesOf(result).toStdString()
+                          << std::endl;
+                return 1;
+            }
+            std::cout << "case 29, " << (pulled ? "a stick that went" : "a file another program holds") << ": "
+                      << result.error.toStdString() << "\n";
+        }
+    }
+    std::cout << "case 29 (a file that goes bad while the undo puts files back: it goes on and says so apart) OK\n";
+
     std::cout << "restore_backups_change_test: all cases passed\n";
     return 0;
 }
