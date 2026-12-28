@@ -430,6 +430,62 @@ std::unordered_map<uint32_t, std::vector<domain::PlaylistMembership>> playlistMe
     return playlistsByTrackId;
 }
 
+// The one text of every row of a lookup table, by the row's id.
+//
+// One damaged row in a lookup table must not stop the whole list (#506),
+// nor cost the rows behind it on its page (#566). Kaitai parses a row's
+// strings when the row body is first touched, so a bogus string length
+// throws from row.body() and the row's id is not readable either. The row is
+// skipped and named on stderr; a track that points at it finds no row: a
+// genre then comes back genreUnread (the "could not be read" state), an
+// artist, album or key leaves its name empty and the track namesUnread.
+template<typename Row, typename TextOf>
+std::unordered_map<uint32_t, std::string> textsById(Pdb &pdb, Pdb::page_type_t type, const char *name, TextOf textOf)
+{
+    std::unordered_map<uint32_t, std::string> texts;
+    for (const auto &table : *pdb.tables()) {
+        if (table->type() != type) {
+            continue;
+        }
+        forEachDataPage(*table, [&](Pdb::page_t *page) {
+            forEachRowOnPage(
+                *page,
+                [&](Pdb::row_ref_t &row, std::int64_t) {
+                    if (auto *body = row.present() ? dynamic_cast<Row *>(row.body()) : nullptr) {
+                        texts[body->id()] = sqlText(textOf(*body));
+                    }
+                },
+                [&](const std::exception &e) {
+                    std::cerr << "warning: export.pdb " << name << " row is damaged and was skipped: " << e.what() << "\n";
+                });
+        });
+    }
+    return texts;
+}
+
+// A text of a track row: its place among the row's string offsets
+// (specs/rekordbox_pdb.ksy, track_row) and the parser's reading of it.
+struct TrackText
+{
+    std::size_t place;
+    Pdb::device_sql_string_t *(Pdb::track_row_t::*text)();
+};
+constexpr TrackText AnalyzePathText{14, &Pdb::track_row_t::analyze_path};
+constexpr TrackText CommentText{16, &Pdb::track_row_t::comment};
+constexpr TrackText TitleText{17, &Pdb::track_row_t::title};
+constexpr TrackText FilenameText{19, &Pdb::track_row_t::filename};
+constexpr TrackText FilePathText{20, &Pdb::track_row_t::file_path};
+
+// Throws for a damaged text, and leaves the page's stream good for the
+// row's other texts (#566).
+std::string textOfTrack(Pdb::row_ref_t &row, Pdb::track_row_t &track, const TrackText &which, std::int64_t rowsEnd)
+{
+    if (!sqlTextEndsBefore(*row._io(), std::int64_t{row.row_base()} + track.ofs_strings()->at(which.place), rowsEnd)) {
+        throw std::runtime_error("the length of the text is not one it can have");
+    }
+    return sqlText((track.*which.text)());
+}
+
 // The .DAT's own (legacy) lists, of its bytes; nothing where they do not
 // read whole.
 std::optional<std::vector<domain::CuePoint>> legacyCuesOfDat(const std::string &bytes)
@@ -650,153 +706,32 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
     // PIONEER folder itself (#87).
     const std::string stickRoot = paths::normalStickRootForCatalogPath(m_pioneerRoot);
 
-    // One damaged row in a lookup table must not stop the whole list (#506).
-    // Kaitai parses a row's strings when the row body is first touched, so a
-    // bogus string length throws from row->body() and the row's id is not
-    // readable either. The row is skipped and named on stderr; a track that
-    // points at it finds no row: a genre then comes back genreUnread (the
-    // "could not be read" state), an artist, album or key leaves its name
-    // empty and the track namesUnread.
-    const auto warnDamagedRow = [](const char *table, const std::exception &e) {
-        std::cerr << "warning: export.pdb " << table << " row is damaged and was skipped: " << e.what() << "\n";
-    };
-
     // Artist names live in their own normalized table; track rows only
     // carry an artist_id foreign key into it.
-    std::unordered_map<uint32_t, std::string> artistNameById;
-    for (const auto &table : *pdb.tables()) {
-        if (table->type() != Pdb::PAGE_TYPE_ARTISTS) {
-            continue;
-        }
-        forEachDataPage(*table, [&](Pdb::page_t *page) {
-            for (const auto &group : *page->row_groups()) {
-                for (const auto &row : *group->rows()) {
-                    if (!row->present()) {
-                        continue;
-                    }
-                    try {
-                        auto *rowArtist = dynamic_cast<Pdb::artist_row_t *>(row->body());
-                        if (!rowArtist) {
-                            continue;
-                        }
-                        artistNameById[rowArtist->id()] = sqlText(rowArtist->name());
-                    } catch (const std::exception &e) {
-                        warnDamagedRow("artists", e);
-                    }
-                }
-            }
-        });
-    }
+    const auto artistNameById = textsById<Pdb::artist_row_t>(pdb, Pdb::PAGE_TYPE_ARTISTS, "artists",
+                                                             [](auto &row) { return row.name(); });
 
     // Album titles, same shape as artists above: their own normalized
     // table, with track rows carrying an album_id into it. A track with
     // no album has album_id 0, which matches no row and correctly leaves
     // the field empty.
-    std::unordered_map<uint32_t, std::string> albumNameById;
-    for (const auto &table : *pdb.tables()) {
-        if (table->type() != Pdb::PAGE_TYPE_ALBUMS) {
-            continue;
-        }
-        forEachDataPage(*table, [&](Pdb::page_t *page) {
-            for (const auto &group : *page->row_groups()) {
-                for (const auto &row : *group->rows()) {
-                    if (!row->present()) {
-                        continue;
-                    }
-                    try {
-                        auto *rowAlbum = dynamic_cast<Pdb::album_row_t *>(row->body());
-                        if (!rowAlbum) {
-                            continue;
-                        }
-                        albumNameById[rowAlbum->id()] = sqlText(rowAlbum->name());
-                    } catch (const std::exception &e) {
-                        warnDamagedRow("albums", e);
-                    }
-                }
-            }
-        });
-    }
+    const auto albumNameById = textsById<Pdb::album_row_t>(pdb, Pdb::PAGE_TYPE_ALBUMS, "albums",
+                                                           [](auto &row) { return row.name(); });
 
     // Genre names (#368): a track's genre_id 0 means none and matches no
     // row; a row with an empty name stays empty, which also means none.
-    std::unordered_map<uint32_t, std::string> genreNameById;
-    for (const auto &table : *pdb.tables()) {
-        if (table->type() != Pdb::PAGE_TYPE_GENRES) {
-            continue;
-        }
-        forEachDataPage(*table, [&](Pdb::page_t *page) {
-            for (const auto &group : *page->row_groups()) {
-                for (const auto &row : *group->rows()) {
-                    if (!row->present()) {
-                        continue;
-                    }
-                    try {
-                        auto *rowGenre = dynamic_cast<Pdb::genre_row_t *>(row->body());
-                        if (!rowGenre) {
-                            continue;
-                        }
-                        genreNameById[rowGenre->id()] = sqlText(rowGenre->name());
-                    } catch (const std::exception &e) {
-                        warnDamagedRow("genres", e);
-                    }
-                }
-            }
-        });
-    }
+    const auto genreNameById = textsById<Pdb::genre_row_t>(pdb, Pdb::PAGE_TYPE_GENRES, "genres",
+                                                           [](auto &row) { return row.name(); });
 
     // Musical key names live in their own table; track rows only carry a
     // key_id foreign key into it.
-    std::unordered_map<uint32_t, std::string> keyNameById;
-    for (const auto &table : *pdb.tables()) {
-        if (table->type() != Pdb::PAGE_TYPE_KEYS) {
-            continue;
-        }
-        forEachDataPage(*table, [&](Pdb::page_t *page) {
-            for (const auto &group : *page->row_groups()) {
-                for (const auto &row : *group->rows()) {
-                    if (!row->present()) {
-                        continue;
-                    }
-                    try {
-                        auto *rowKey = dynamic_cast<Pdb::key_row_t *>(row->body());
-                        if (!rowKey) {
-                            continue;
-                        }
-                        keyNameById[rowKey->id()] = sqlText(rowKey->name());
-                    } catch (const std::exception &e) {
-                        warnDamagedRow("keys", e);
-                    }
-                }
-            }
-        });
-    }
+    const auto keyNameById = textsById<Pdb::key_row_t>(pdb, Pdb::PAGE_TYPE_KEYS, "keys",
+                                                       [](auto &row) { return row.name(); });
 
     // Cover art images live in their own table; track rows only carry an
     // artwork_id foreign key into it.
-    std::unordered_map<uint32_t, std::string> artworkPathById;
-    for (const auto &table : *pdb.tables()) {
-        if (table->type() != Pdb::PAGE_TYPE_ARTWORK) {
-            continue;
-        }
-        forEachDataPage(*table, [&](Pdb::page_t *page) {
-            for (const auto &group : *page->row_groups()) {
-                for (const auto &row : *group->rows()) {
-                    if (!row->present()) {
-                        continue;
-                    }
-                    try {
-                        auto *rowArtwork = dynamic_cast<Pdb::artwork_row_t *>(row->body());
-                        if (!rowArtwork) {
-                            continue;
-                        }
-                        artworkPathById[rowArtwork->id()] = sqlText(rowArtwork->path());
-                    } catch (const std::exception &e) {
-                        warnDamagedRow("artwork", e);
-                    }
-                }
-            }
-        });
-    }
+    const auto artworkPathById = textsById<Pdb::artwork_row_t>(pdb, Pdb::PAGE_TYPE_ARTWORK, "artwork",
+                                                               [](auto &row) { return row.path(); });
 
     // Playlists: track id -> playlist path(s), see playlistMembershipsOf.
     // A damaged playlist entry (#508) costs the playlists, all of them: a
@@ -834,35 +769,27 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
         }
 
         forEachDataPage(*table, [&](Pdb::page_t *page) {
-            for (const auto &group : *page->row_groups()) {
-                for (const auto &row : *group->rows()) {
-                    if (!row->present()) {
-                        continue;
+            std::string rowNamed;  // for the warning, once its id is read
+            forEachRowOnPage(
+                *page,
+                [&](Pdb::row_ref_t &row, std::int64_t rowsEnd) {
+                    rowNamed.clear();
+                    if (!row.present()) {
+                        return;
                     }
                     // A damaged track entry (#508): one whose file path
                     // does not read is left out and counted, since nothing
                     // says which file it is; a damaged title, file name,
                     // comment or analysis path keeps the track, marked.
-                    Pdb::track_row_t *rowTrack = nullptr;
-                    std::string trackFilePath;
-                    try {
-                        rowTrack = dynamic_cast<Pdb::track_row_t *>(row->body());
-                        if (!rowTrack) {
-                            continue;
-                        }
-                        trackFilePath = sqlText(rowTrack->file_path());
-                    } catch (const std::exception &e) {
-                        ++m_damage.tracksLeftOut;
-                        std::cerr << "warning: export.pdb track row";
-                        if (rowTrack) {
-                            std::cerr << " id=" << rowTrack->id();
-                        }
-                        std::cerr << " is damaged and was left out, its file path does not read: " << e.what() << "\n";
-                        continue;
+                    auto *rowTrack = dynamic_cast<Pdb::track_row_t *>(row.body());
+                    if (!rowTrack) {
+                        return;
                     }
-                    const auto textOf = [&](auto read, const char *field, bool &unread) -> std::string {
+                    rowNamed = " id=" + std::to_string(rowTrack->id());
+                    const std::string trackFilePath = textOfTrack(row, *rowTrack, FilePathText, rowsEnd);
+                    const auto textOf = [&](const TrackText &which, const char *field, bool &unread) -> std::string {
                         try {
-                            return sqlText(read());
+                            return textOfTrack(row, *rowTrack, which, rowsEnd);
                         } catch (const std::exception &e) {
                             unread = true;
                             std::cerr << "warning: export.pdb track row id=" << rowTrack->id() << ": its " << field
@@ -874,12 +801,12 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
                     domain::Track track;
                     track.sourceId = std::to_string(rowTrack->id());
                     track.format = "rekordbox";
-                    track.title = textOf([&] { return rowTrack->title(); }, "title", track.namesUnread);
+                    track.title = textOf(TitleText, "title", track.namesUnread);
                     // A file name that does not read is the file path's
                     // last part, filled in below once that is read (#508):
                     // no name the DJ gave is missing.
                     bool filenameUnread = false;
-                    track.filename = textOf([&] { return rowTrack->filename(); }, "file name", filenameUnread);
+                    track.filename = textOf(FilenameText, "file name", filenameUnread);
                     auto albumIt = albumNameById.find(rowTrack->album_id());
                     if (albumIt != albumNameById.end()) {
                         track.album = albumIt->second;
@@ -974,7 +901,7 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
                     if (rowTrack->rating() > 0) {
                         track.rating = rowTrack->rating();
                     }
-                    track.comment = textOf([&] { return rowTrack->comment(); }, "comment", track.commentUnread);
+                    track.comment = textOf(CommentText, "comment", track.commentUnread);
                     auto playlistsIt = playlistsByTrackId.find(rowTrack->id());
                     if (playlistsIt != playlistsByTrackId.end()) {
                         track.playlists = playlistsIt->second;
@@ -984,8 +911,7 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
                     // here: one folder per track, fifty times this pass.
                     // One that does not read leaves the cues unread, not
                     // none.
-                    std::string analyzePath =
-                        textOf([&] { return rowTrack->analyze_path(); }, "analysis path", track.cuesDamaged);
+                    std::string analyzePath = textOf(AnalyzePathText, "analysis path", track.cuesDamaged);
                     if (!analyzePath.empty()) {
                         track.analysisFile = analyzePath;
                         m_analyzePathBySourceId[track.sourceId] = std::move(analyzePath);
@@ -994,8 +920,12 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
 
                     progress.tick(++processed);
                     m_cancel.throwIfCancelled();
-                }
-            }
+                },
+                [&](const std::exception &e) {
+                    ++m_damage.tracksLeftOut;
+                    std::cerr << "warning: export.pdb track row" << rowNamed
+                              << " is damaged and was left out, its file path does not read: " << e.what() << "\n";
+                });
         });
     }
 
@@ -1038,27 +968,23 @@ std::unordered_map<std::string, std::string> KaitaiRekordboxReader::analyzePaths
             continue;
         }
         forEachDataPage(*table, [&](Pdb::page_t *page) {
-            for (const auto &group : *page->row_groups()) {
-                for (const auto &row : *group->rows()) {
-                    if (!row->present()) {
-                        continue;
+            // A damaged entry has no path to give (#508): the catalog pass
+            // left it out or marked its cues unread. The rows behind it on
+            // the page have theirs (#566): without one a track would come
+            // back with no cues and nothing said about it.
+            forEachRowOnPage(
+                *page,
+                [&](Pdb::row_ref_t &row, std::int64_t rowsEnd) {
+                    auto *rowTrack = row.present() ? dynamic_cast<Pdb::track_row_t *>(row.body()) : nullptr;
+                    if (!rowTrack) {
+                        return;
                     }
-                    // A damaged entry has no path to give (#508): the
-                    // catalog pass left it out or marked its cues unread.
-                    try {
-                        auto *rowTrack = dynamic_cast<Pdb::track_row_t *>(row->body());
-                        if (!rowTrack) {
-                            continue;
-                        }
-                        std::string analyzePath = sqlText(rowTrack->analyze_path());
-                        if (!analyzePath.empty()) {
-                            result[std::to_string(rowTrack->id())] = std::move(analyzePath);
-                        }
-                    } catch (const std::exception &) {
-                        continue;
+                    std::string analyzePath = textOfTrack(row, *rowTrack, AnalyzePathText, rowsEnd);
+                    if (!analyzePath.empty()) {
+                        result[std::to_string(rowTrack->id())] = std::move(analyzePath);
                     }
-                }
-            }
+                },
+                [](const std::exception &) {});
         });
     }
     return result;

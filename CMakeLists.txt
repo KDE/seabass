@@ -9032,6 +9032,12 @@ target_link_libraries(pdb_damaged_entries_test PRIVATE seabass_core seabass_core
 target_include_directories(pdb_damaged_entries_test PRIVATE src tests)
 add_test(NAME pdb_damaged_entries_test COMMAND pdb_damaged_entries_test ${CMAKE_SOURCE_DIR}/tests/fixtures/testshark_t73)
 
+# A text whose length runs past its page costs that text or its row (#566).
+add_executable(pdb_damaged_text_test tests/pdb_damaged_text_test.cpp)
+target_link_libraries(pdb_damaged_text_test PRIVATE seabass_core seabass_core_testing rekordbox_format ZLIB::ZLIB)
+target_include_directories(pdb_damaged_text_test PRIVATE src tests)
+add_test(NAME pdb_damaged_text_test COMMAND pdb_damaged_text_test ${CMAKE_SOURCE_DIR}/tests/fixtures/testshark_t73)
+
 add_executable(pdb_genre_write_test tests/pdb_genre_write_test.cpp)
 target_link_libraries(pdb_genre_write_test PRIVATE seabass_core seabass_core_testing rekordbox_format ZLIB::ZLIB)
 target_include_directories(pdb_genre_write_test PRIVATE src tests)

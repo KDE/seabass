@@ -125,23 +125,17 @@ std::string keyNameOf(Pdb &pdb, uint32_t keyId)
             continue;
         }
         forEachDataPage(*table, [&](Pdb::page_t *page) {
-            for (const auto &group : *page->row_groups()) {
-                for (const auto &row : *group->rows()) {
-                    if (!row->present()) {
-                        continue;
+            // A damaged key row is skipped, as the reader skips it (#506):
+            // it costs another track's key nothing.
+            forEachRowOnPage(
+                *page,
+                [&](Pdb::row_ref_t &row, std::int64_t) {
+                    auto *rowKey = row.present() ? dynamic_cast<Pdb::key_row_t *>(row.body()) : nullptr;
+                    if (rowKey && rowKey->id() == keyId) {
+                        name = sqlText(rowKey->name());
                     }
-                    // A damaged key row is skipped, as the reader skips
-                    // it (#506): it costs another track's key nothing.
-                    try {
-                        auto *rowKey = dynamic_cast<Pdb::key_row_t *>(row->body());
-                        if (rowKey && rowKey->id() == keyId) {
-                            name = sqlText(rowKey->name());
-                        }
-                    } catch (const std::exception &) {
-                        continue;
-                    }
-                }
-            }
+                },
+                [](const std::exception &) {});
         });
     }
     return name;
