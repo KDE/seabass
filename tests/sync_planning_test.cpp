@@ -13,6 +13,7 @@
 #include <tuple>
 
 #include "domain/matching_policy.hpp"
+#include "domain/sync_last_check.hpp"
 #include "domain/onelibrary_cue_table.hpp"
 #include "domain/sync_planning.hpp"
 #include "domain/track_matching.hpp"
@@ -728,8 +729,75 @@ void runReview5(bool engineIsA, const std::string &order)
     }
 }
 
+// Round 5, M1 and S2 of review 4: the last check itself, on writes made by
+// hand, so it is tested without the planner that it checks.
+void runLastCheckRules()
+{
+    const double tol = 234.0;  // half a beat at 128 BPM
+    const auto problem = [&](const Track &source, const Track &target, const std::vector<CuePoint> &written,
+                             const std::string &text) {
+        return lastCheckProblem(source, target, written, text, {}, false, tol, tol);
+    };
+    const auto expectFails = [](const std::string &name, const std::string &why, const std::string &rule) {
+        check(why.rfind(rule, 0) == 0, name, "fails rule " + rule + ", got \"" + why + "\"");
+    };
+    const auto expectPasses = [](const std::string &name, const std::string &why) {
+        check(why.empty(), name, "passes, got \"" + why + "\"");
+    };
+    // M1: a write onto Engine keeps loop 1 at L and drops loop 4 at L. That
+    // something is still at L is not enough: one for one, per kind.
+    {
+        const Track r = side("rekordbox", {hot(1, 10000.0), hot(2, 20000.0), memoryLoop(120000.0, 122000.0),
+                                           memoryCue(180000.0)});
+        const Track e = side("engine", {hot(1, 10000.0), loop(1, 120000.0, 122000.0), hot(2, 20000.0),
+                                        loop(4, 120000.0, 122000.0)});
+        const std::vector<CuePoint> written{hot(1, 10000.0), loop(1, 120000.0, 122000.0), hot(2, 20000.0),
+                                            hot(3, 180000.0)};
+        expectFails("r5-check-m1-one-for-one", problem(r, e, written, ""), "4:");
+        expectPasses("r5-check-m1-one-for-one, pad 4 named",
+                     problem(r, e, written, "Engine DJ's loop on pad 4 goes"));
+    }
+    // S2: a hot cue of rekordbox's replaced by a memory cue at its place is
+    // gone as a hot cue.
+    {
+        const Track e = side("engine", {loop(1, 50000.0, 52000.0), hot(2, 180000.0)});
+        const Track r = side("rekordbox", {loop(1, 50000.0, 52000.0), hot(3, 180000.0)});
+        expectFails("r5-check-hot-cue-is-no-memory-cue",
+                    problem(e, r, {loop(1, 50000.0, 52000.0), memoryCue(180000.0)}, ""), "4:");
+    }
+    // S2: rekordbox holds a loop as a hot loop and as a memory loop: Engine
+    // holds it once (its import gives the memory loop no second slot).
+    {
+        const Track r = side("rekordbox", {loop(2, 120000.0, 122000.0), memoryLoop(120000.0, 122000.0)});
+        const Track e = side("engine", {hot(1, 10000.0), loop(1, 150000.0, 152000.0)});
+        expectFails("r5-check-hot-and-memory-loop-once-on-engine",
+                    problem(r, e, {loop(2, 120000.0, 122000.0), loop(5, 120000.0, 122000.0)},
+                            "Engine DJ's hot cue 1 at 0:10.000 and loop 1 (2:30.000 to 2:32.000) go"),
+                    "3:");
+    }
+    // S2: a hot cue that changes pad in rekordbox, unsaid.
+    {
+        const Track e = side("engine", {loop(1, 50000.0, 52000.0), hot(5, 30000.0)});
+        const Track r = side("rekordbox", {loop(1, 50000.0, 52000.0), hot(3, 30000.0)});
+        expectFails("r5-check-pad-move-on-rekordbox", problem(e, r, {loop(1, 50000.0, 52000.0), hot(5, 30000.0)}, ""),
+                    "4:");
+        expectPasses("r5-check-pad-move-on-rekordbox, said",
+                     problem(e, r, {loop(1, 50000.0, 52000.0), hot(5, 30000.0)}, "Pad 3: rekordbox 0:30.000, Engine DJ empty"));
+    }
+    // S2: a place is named only as itself, not inside another ("0:10.000"
+    // in "10:10.000").
+    {
+        const Track e = side("engine", {loop(1, 50000.0, 52000.0)});
+        const Track r = side("rekordbox", {loop(1, 50000.0, 52000.0), memoryCue(10000.0)});
+        expectFails("r5-check-place-inside-another", problem(e, r, {loop(1, 50000.0, 52000.0)}, "the cue at 10:10.000 goes"),
+                    "4:");
+    }
+    std::cout << "r5-last-check-rules done\n";
+}
+
 void run()
 {
+    runLastCheckRules();
     for (const bool engineIsA : {false, true}) {
         const std::string order = engineIsA ? " [Engine as A]" : " [Engine as B]";
         runReview2(engineIsA, order);
