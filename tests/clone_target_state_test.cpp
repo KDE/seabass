@@ -510,22 +510,46 @@ int main()
     }
 
     // ---- The source written once since: its backup has the fingerprint of the one a clone's clone was made of ----
-    {
-        Fixture f("clonesclone");
+    // Also with a player whose clock was never set: every time is 1 January 1980 then.
+    int wrongAboutTheClonesClone = 0;
+    for (const bool clockSet : {true, false}) {
+        const auto check = [&wrongAboutTheClonesClone](bool ok, const char *what) {
+            if (!ok) {
+                std::cerr << "FAILED: " << what << "\n";
+                ++wrongAboutTheClonesClone;
+            }
+        };
+        Fixture f(clockSet ? "clonesclone" : "clonesclone1980");
+        const auto written = [&](std::int64_t at) { setMtime(Fixture::mdb(f.source), clockSet ? at : 315'532'800); };
+        written(1'700'000'300);
         assert(f.clone().status == CloneStickOutcome::Status::Cloned);
         const fs::path third = f.cloneOnto(f.target, "THIRD");
+        check(f.reads(third, f.target, State::Current, Kind::None, false, "the clone's clone, just made"), "Current at first");
         const std::string added = f.writeSource(1);
+        written(now() + 60);
         const auto databaseOf = [&f](const char *backup) {
             const auto described = RestoreStickBackup::describe(f.backups / backup);
             assert(described.databaseFingerprints.size() == 1);
             return described.databaseFingerprints[0].second;
         };
-        f.cloneOnto(f.source, "NEWER");
+        const fs::path newer = f.cloneOnto(f.source, "NEWER");
         assert(databaseOf("SOURCE.zip") == databaseOf("TARGET.zip") && "two databases with one fingerprint");
+        // Only the source's backup: the clone's own holds what is on the clone's clone.
+        fs::rename(f.backups / "TARGET.zip", f.root / "TARGET.zip");
+        const StickBackupAdvice advice = f.advise(third, newer);
+        std::cout << "the clone's clone: " << advice.detail << "\n";
+        check(advice.state == (clockSet ? State::BehindBackup : State::Outdated), "the clone's clone is not up to date");
+        check(clockSet || advice.newerUnknown, "without a clock nothing says which is newer");
+        check(!clockSet || advice.updateSource.kind == Kind::Stick, "a clone of the newer library is an update for it");
         f.cloneOnto(f.source, "THIRD");
-        assert(readFile(Fixture::mdb(third)).find(added) != std::string::npos && "the newer library went onto the clone's clone");
-        std::cout << "case 3l (a restore does not take another backup's library for this one's) OK\n";
+        check(readFile(Fixture::mdb(third)).find(added) != std::string::npos, "the newer library goes onto the clone's clone");
+        check(f.reads(third, newer, State::Current, Kind::None, false, "written"), "and it is up to date then");
+        const std::string before = readFile(Fixture::mdb(third));
+        f.cloneOnto(f.source, "THIRD");
+        check(readFile(Fixture::mdb(third)) == before, "nothing to write the second time");
     }
+    assert(wrongAboutTheClonesClone == 0);
+    std::cout << "case 3l (another backup's library is not taken for this one's) OK\n";
 
     // ---- What a backup says its database's content was is what the stick has, its log with it ----
     {
