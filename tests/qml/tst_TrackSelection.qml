@@ -116,7 +116,9 @@ TestCase {
         const row = trackRow(t, 1);
         verify(Qt.colorEqual(row.color, Theme.rowSelected), "filled: " + row.color);
         verify(Qt.colorEqual(findChild(row, "rowSubtitle").color, Theme.rowSelectedMuted), "in readable ink");
-        verify(Qt.colorEqual(findChild(trackRow(t, 0), "rowSubtitle").color, Theme.textMuted));
+        // As text: a Label keeps its colour in 8 bits a channel, the theme's
+        // mixed one has more, and colorEqual() tells those two apart.
+        compare(String(findChild(trackRow(t, 0), "rowSubtitle").color), String(Theme.textMuted));
         // The pointer is on it: the shade must not lie over the fill.
         mouseMove(row, 201, row.height / 2);
         wait(2 * Theme.shortTransitionDuration);
