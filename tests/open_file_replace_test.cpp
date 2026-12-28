@@ -1214,6 +1214,10 @@ int main()
             change(stick.pdb, [&](SaveContext &) { return writes(stick.pdb, "pdb after"); }),
             change(stick.db, [&](SaveContext &) {
                 engineDj.letsGoAfter(700ms, [&] { write(stick.db, theirs); });
+                // A loaded machine, slower to the first try than the hold
+                // lasts: the hold is the wait's, it has to outlast nothing
+                // before it.
+                std::this_thread::sleep_for(900ms);
                 return writes(stick.db, "db after");
             }),
         });
