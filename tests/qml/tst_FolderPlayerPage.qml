@@ -265,6 +265,22 @@ TestCase {
         compare(player.hasNext, false);
     }
 
+    // The list the player goes on with came out of a method, so it is the
+    // collector's to take for as long as nobody else has it.
+    function test_theListGoneOnWithIsNotCollected() {
+        const page = makeListedPage();
+        rowFor(page, "bravo.wav").play();
+        findChild(page, "searchField").text = "alpha";
+        compare(titles(page).join(), "alpha.wav");
+        for (let i = 0; i < 5; ++i) {
+            gc();
+            wait(0);
+        }
+        compare(player.hasNext, true);
+        player.next();
+        compare(player.title, "charlie.wav");
+    }
+
     // Sorted while the playing track is hidden, that order counts.
     function test_sortingCountsUnderASearch() {
         const page = makeListedPage();

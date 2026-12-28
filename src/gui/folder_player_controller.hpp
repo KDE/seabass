@@ -184,7 +184,9 @@ public:
     // A list for the player to go on with when this one hides `filePath` or
     // goes (PlaybackController::keepQueue): what is shown while the file is
     // in it, else every track in the order they are sorted in. Null for a
-    // file that is not of this folder. The caller's.
+    // file that is not of this folder.
+    // js-owner: the caller's; the player it is given to becomes its parent,
+    // and an object with a parent is never collected.
     Q_INVOKABLE seabass::gui::FolderTrackListModel *listToGoOnWith(const QString &filePath) const;
 
     void setScannerForTesting(Scanner scanner) { m_scanner = std::move(scanner); }

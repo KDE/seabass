@@ -160,9 +160,11 @@ public:
     // one may be empty; the stick root is their parent, as
     // StickBackupController::configure() has it). Give it back with
     // close() when the page goes.
+    // js-owner: C++, set where the controller is made.
     Q_INVOKABLE QObject *openBackup(const QString &rekordboxPath, const QString &enginePath);
     // The restore page's: the one that restores now or has an outcome no
     // page saw, else a new one.
+    // js-owner: C++, set where the controller is made.
     Q_INVOKABLE QObject *openRestore(const QString &defaultBackupDirectory);
     // A page gives its controller back.
     Q_INVOKABLE void close(QObject *controller);

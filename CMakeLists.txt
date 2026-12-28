@@ -2916,6 +2916,12 @@ add_executable(no_reserved_qml_names_test tests/no_reserved_qml_names_test.cpp)
 target_compile_definitions(no_reserved_qml_names_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME no_reserved_qml_names_test COMMAND no_reserved_qml_names_test)
 
+# Source guard: a Q_INVOKABLE that returns an object says who owns it, as
+# JavaScript takes one without a parent and deletes it when it likes.
+add_executable(invokable_owners_test tests/invokable_owners_test.cpp)
+target_compile_definitions(invokable_owners_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_test(NAME invokable_owners_test COMMAND invokable_owners_test)
+
 # tests/real_syncs.txt lists every test that checks a sync (see
 # seabass_test_no_syncs below).
 add_executable(real_syncs_listed_test tests/real_syncs_listed_test.cpp)
@@ -10438,6 +10444,7 @@ foreach(_lint_test
         no_manual_file_urls_test no_near_far_names_test no_narrow_path_conversions_test no_stick_create_directories_test no_unrooted_stick_writers_test
         no_plain_checkboxes_test no_plain_dialogs_test no_plain_progressbars_test no_qml_multi_arg_test no_control_hovered_tooltip_test
         no_playlist_path_split_test no_qt_audio_decoder_test no_raw_future_reads_test
+        invokable_owners_test
         no_raw_icon_toolbuttons_test no_reserved_qml_names_test no_silent_toggles_test
         real_syncs_listed_test
         nothing_else_running_test onelibrary_writer_readback_handled_test

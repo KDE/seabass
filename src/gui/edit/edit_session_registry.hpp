@@ -279,12 +279,14 @@ public:
 
     // A page opens its session for its lifetime (refcounted); no lock is
     // taken here -- that happens at the first staged change.
+    // js-owner: C++, set where the session is made.
     Q_INVOKABLE seabass::gui::LibraryEditSession *openSession(const QString &libraryId, const QString &stickLabel,
                                                               const QString &rekordboxPath = QString(),
                                                               const QString &enginePath = QString());
     Q_INVOKABLE void closeSession(const QString &libraryId);
     // Lookup without a ref (controllers). Creates an idle session if none
     // exists, so a lazily-editing page (Browse's Add Cue) works too.
+    // js-owner: C++, set where the session is made.
     Q_INVOKABLE seabass::gui::LibraryEditSession *sessionFor(const QString &libraryId,
                                                              const QString &stickLabel = QString());
     Q_INVOKABLE bool hasSession(const QString &libraryId) const;
