@@ -529,7 +529,17 @@ int main(int argc, char **argv)
         check(player.waveform().isEmpty() && player.errorMessage().isEmpty(), "a waveform that cannot be made is no error");
         load(player, Folder, three);
         check(waitUntil([&] { return player.folderWaveformDecodes() - before == 5; }) && began == 6, "and not tried again");
+
+        // Stopped while one is being made: the drive is left in peace.
+        check(changed.open(QIODevice::ReadWrite) && changed.setFileTime(QDateTime::currentDateTime().addDays(-2), QFileDevice::FileModificationTime),
+              "the test cannot set a file's time again");
+        changed.close();
+        holdTwo = true;
+        load(player, Folder, two);
+        check(waitUntil([&] { return began == 7; }) && ended == 6, "a changed file is not tried again");
         player.stop();
+        check(waitUntil([&] { return ended == 7; }), "a decode goes on for a player that was stopped");
+        holdTwo = false;
         check(player.waveform().isEmpty(), "a waveform without a track");
     }
 
