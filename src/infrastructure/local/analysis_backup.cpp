@@ -440,6 +440,21 @@ AnlzPutBackPlan planAnlzPutBack(const fs::path &pioneerRoot, const std::string &
         } else if (datCues && std::string(extension) == "DAT") {
             restored = rekordbox::AnlzFile::fromBytes(rekordbox::withLegacyCues(kept->second, *datCues), "the kept .DAT");
         } else if (!withKeptCueLists) {
+            // A list of no cues is its header alone: the length of that is
+            // the section's second number.
+            plan.extWithoutItsCues = plan.extWithoutItsCues
+                || (std::string(extension) == "EXT"
+                    && std::any_of(restored.sections.begin(), restored.sections.end(), [](const rekordbox::AnlzRawSection &section) {
+                           const std::string &raw = section.rawBytes;
+                           if (!rekordbox::isCueListSection(section.fourcc) || raw.size() < 8) {
+                               return false;
+                           }
+                           std::size_t header = 0;
+                           for (std::size_t i = 4; i < 8; ++i) {
+                               header = (header << 8) | static_cast<unsigned char>(raw[i]);
+                           }
+                           return raw.size() > header;
+                       }));
             std::erase_if(restored.sections, [](const rekordbox::AnlzRawSection &section) {
                 return rekordbox::isCueListSection(section.fourcc);
             });

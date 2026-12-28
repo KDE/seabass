@@ -77,10 +77,12 @@
 //     also where the page lists the track for its rating.
 // 37. The other way about: cues taken off on a player while the page is
 //     open, no file lost. The beat grid ticked alone leaves them off.
+// 38. Lost files put back with the cues not ticked: the summary says that
+//     the cue points stayed out, and what to do.
 //
 // To run one alone, the test takes its place in main()'s list: one more
 // than the number here for 3 to 28, its number for 30, 33 and 34 for 31
-// and 32, 36 and 37 for 36 and 37.
+// and 32, its number for 36 to 38.
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -1876,6 +1878,7 @@ void filesLostBetweenTheReads(LostWhen when)
 
     const auto now = tracksOf(c.root);
     check(fs::exists(lost.dat) && fs::exists(lost.part("EXT")), at + ": the files are back: " + notes);
+    check(notes.find("without the backup's cue points") == std::string::npos, at + ": and nothing is said to stay out: " + notes);
     check(cuesIn(now, lost.file, Rekordbox) == rekordboxWas.size() && hasCueMore(now, lost.file, Rekordbox),
           at + ": DeviceLibrary has its cues (" + std::to_string(cuesIn(now, lost.file, Rekordbox)) + " of "
               + std::to_string(rekordboxWas.size()) + ")");
@@ -1923,12 +1926,31 @@ void cuesTakenOffWhileThePageIsOpen()
           "37: the beat grid alone is ticked");
     c.controller->stageAll();
     check(!c.model->isMetadataStaged(c.indexOf(track)), "37: Select All adds no cues to it");
-    c.save();
+    const std::string notes = c.save().value(QStringLiteral("notes")).toString().toStdString();
+    check(notes.find("without the backup's cue points") == std::string::npos, "37: no lost file, nothing to say: " + notes);
     const auto now = tracksOf(c.root);
     check(!grid.empty() && sectionBytes(track.dat, Pqtz) == grid, "37: the beat grid is back");
     check(cuesIn(now, track.file, Rekordbox) == without.size() && !hasCueMore(now, track.file, Rekordbox),
           "37: the cues are the ones the player left (" + std::to_string(cuesIn(now, track.file, Rekordbox)) + " of "
               + std::to_string(without.size()) + ")");
+}
+
+void cuesLeftUntickedAreSaid()
+{
+    Case c("cues-unticked");
+    const Picked lost = c.picked[0];
+    c.backUp(false);
+    lost.lose({"DAT", "EXT", "2EX"});
+    c.scan();
+    c.choose();
+    check(c.model->isAnalysisStaged(c.indexOf(lost)) && !c.model->isMetadataStaged(c.indexOf(lost)),
+          "38: the beat grid alone is ticked");
+    const std::string notes = c.save().value(QStringLiteral("notes")).toString().toStdString();
+    check(fs::exists(lost.part("EXT")) && cuesIn(tracksOf(c.root), lost.file, Rekordbox) == 0,
+          "38: the files are back, without cues");
+    check(notes.find("without the backup's cue points") != std::string::npos
+              && notes.find("Undo Last Save") != std::string::npos,
+          "38: the summary says so, and what to do: " + notes);
 }
 
 int main(int argc, char **argv)
@@ -1959,7 +1981,8 @@ int main(int argc, char **argv)
         cueOriginsOfANewerSeabass, cueOriginsMovedSinceTheBackup,
         cueOriginsOfALibraryGone, earlyCueOfTheDat, cueOriginsUnderTheOldName, cueOriginsOfTwoSticks,
         extLostCueMovedSinceKept, extLostCueMovedSinceUnkept,
-        extLostCueMovedSinceListOfAnotherFile, cuesLostBetweenTheReads, cuesTakenOffWhileThePageIsOpen};
+        extLostCueMovedSinceListOfAnotherFile, cuesLostBetweenTheReads, cuesTakenOffWhileThePageIsOpen,
+        cuesLeftUntickedAreSaid};
     const int only = argc > 2 ? std::atoi(argv[2]) : 0;
     for (std::size_t i = 0; i < cases.size(); ++i) {
         if (only == 0 || static_cast<std::size_t>(only) == i + 1) {

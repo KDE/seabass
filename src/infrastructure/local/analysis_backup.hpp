@@ -240,6 +240,9 @@ struct AnlzPutBackPlan
     // Files of the set the record left out on purpose (partsNotKept) and
     // the stick has: left as they are, by extension.
     std::vector<std::string> keptAsTheyAre;
+    // The .EXT goes back where the stick has none, and the cues the
+    // backup's file holds are left out of it (`withKeptCueLists` off).
+    bool extWithoutItsCues = false;
     std::string refusal;
 };
 // Whether the .DAT `keptDat` put back beside the .EXT `ext` would leave two

@@ -155,6 +155,55 @@ void noteLeftOverCues(SaveContext &ctx, const QString &id, const QString &track,
     });
 }
 
+// The tracks whose lost .EXT went back without the cue points the backup's
+// has, as the save writes none there either (#574), by change id.
+struct WithoutTheirCues
+{
+    std::map<QString, QString> tracks;
+};
+
+// Said once the save has committed: right where the DJ left the cues
+// unticked, and the only sign of it where something else kept them out.
+void noteWithoutTheirCues(SaveContext &ctx, const QString &id, const QString &track)
+{
+    static const std::string key = "metadata-restore:analysis-without-its-cues";
+    bool created = false;
+    auto &notes = ctx.sharedForWholeSave<WithoutTheirCues>(key, [&]() {
+        created = true;
+        return std::make_unique<WithoutTheirCues>();
+    });
+    notes.tracks[id] = track;
+    if (!created) {
+        return;
+    }
+    ctx.onAfterCommit([&ctx](const SaveContext::AfterCommit &after) {
+        const auto *notes = ctx.sharedForWholeSaveIfPresent<WithoutTheirCues>(key);
+        if (!notes) {
+            return;
+        }
+        int count = 0;
+        QString first;
+        for (const auto &[id, track] : notes->tracks) {
+            if (after.appliedIds.contains(id) && count++ == 0) {
+                first = track;
+            }
+        }
+        if (count == 0) {
+            return;
+        }
+        const QString what = count == 1
+            ? QStringLiteral("The lost analysis file of \"%1\" was put back without the backup's cue points: they were "
+                             "not part of this save.").arg(first)
+            : QStringLiteral("The lost analysis files of %1 tracks were put back without the backup's cue points: they "
+                             "were not part of this save. \"%2\" is one, the save log names the others.")
+                  .arg(count).arg(first);
+        ctx.addSummaryNote(what
+                           + QStringLiteral(" The backup still has them. To put them back too, use Undo Last Save, open "
+                                            "Restore Metadata again and tick the cue points with the beat grid. If they "
+                                            "are not offered there, Sync Cue Points can copy the ones Engine has."));
+    });
+}
+
 // The stick's analysis files as they will be with `files` written.
 class PlannedAnlzFiles : public infrastructure::rekordbox::FilesystemAnlzSource
 {
@@ -419,6 +468,7 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
         }
         std::vector<local::AnlzFileToWrite> files;
         std::vector<std::string> keptAsTheyAre;
+        bool withoutItsCues = false;
         std::map<std::string, std::optional<std::string>> datNow;   // set key -> the .DAT as it is
         std::map<std::string, std::string> datPutBack;              // set key -> the .DAT put back
         for (const auto &[setKey, a] : bySet) {
@@ -428,6 +478,7 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
             if (!plan.refusal.empty()) {
                 return refuse(plan.refusal);
             }
+            withoutItsCues = withoutItsCues || plan.extWithoutItsCues;
             for (const std::string &extension : plan.keptAsTheyAre) {
                 keptAsTheyAre.push_back(a->analyzePath.substr(0, a->analyzePath.size() - 3) + extension);
             }
@@ -701,7 +752,11 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
                 noteCuesBeforePutBack(ctx, analyzePath, std::move(cues), std::move(onStick), extGone);
             }
             catalogs.invalidateWithOneLibraryMirror("rekordbox", pioneer);
-            done.push_back(std::to_string(files.size()) + " analysis file(s) put back");
+            done.push_back(std::to_string(files.size()) + " analysis file(s) put back"
+                           + (withoutItsCues ? ", without the cue points the backup's .EXT has: no cues in this save" : ""));
+            if (withoutItsCues) {
+                noteWithoutTheirCues(ctx, id(), subject());
+            }
         }
         for (const std::string &path : keptAsTheyAre) {
             done.push_back(path + " left as the stick has it: the backup did not keep it");
