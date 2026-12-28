@@ -2576,15 +2576,15 @@ int main()
             const fs::path staleAt = startsSecond ? second : aside;
             writeFile(staleAt, std::string(6000, 'S'), 1'700'000'000);
             writeAsideRecord(main, staleAt);
-            // The rename fails: a folder takes the restored file's
-            // temporary name once the logs are aside and their eligibility
-            // decided. m.db itself stays as it was, so its own log may go
+            // The rename fails: the restored file's temporary is gone once
+            // the logs are aside and their eligibility decided. (A folder
+            // in its place would not do: Windows puts that over a file.)
+            // m.db itself stays as it was, so its own log may go
             // back (#511: not beside a database that changed or cannot be
             // read; case 48).
             seabass::application::restoreBeforePlacingMainHookForTesting = [&](const fs::path &destination) {
                 const fs::path temp(seabass::pathToUtf8(destination) + ".seabass-restore-tmp");
                 fs::remove(temp);
-                fs::create_directory(temp);
             };
             const auto summary = overlayRestore(mineZip, target);
             seabass::application::restoreBeforePlacingMainHookForTesting = nullptr;
@@ -2896,11 +2896,10 @@ int main()
                         writeFile(destination / "in-the-way" / "keep.txt", "x", 1'700'000'000);
                         return;
                     }
-                    // A folder at the restored file's temporary name: the
-                    // rename fails, and m.db stays where it is.
+                    // The restored file's temporary is gone: the rename
+                    // fails, and m.db stays where it is.
                     const fs::path temp(seabass::pathToUtf8(destination) + ".seabass-restore-tmp");
                     fs::remove(temp);
-                    fs::create_directory(temp);
                     if (meanwhile == Meanwhile::WrittenByAnother) {
                         // Another program writes one page of m.db in
                         // place: same size, same time.
@@ -3023,7 +3022,6 @@ int main()
                 }
                 const fs::path temp(seabass::pathToUtf8(destination) + ".seabass-restore-tmp");
                 fs::remove(temp);
-                fs::create_directory(temp);
                 if (variant == Variant::EarlierAloneWritten) {
                     const auto time = fs::last_write_time(destination);
                     std::string bytes = readFile(destination);
@@ -3110,7 +3108,6 @@ int main()
         const auto failTemp = [](const fs::path &destination) {
             const fs::path temp(seabass::pathToUtf8(destination) + ".seabass-restore-tmp");
             fs::remove(temp);
-            fs::create_directory(temp);
         };
         const auto writeInPlace = [](const fs::path &file) {  // one page, same size and time
             const auto time = fs::last_write_time(file);
@@ -3308,7 +3305,6 @@ int main()
             seabass::application::restoreBeforePlacingMainHookForTesting = [&](const fs::path &destination) {
                 const fs::path temp(seabass::pathToUtf8(destination) + ".seabass-restore-tmp");
                 fs::remove(temp);
-                fs::create_directory(temp);
                 const auto time = fs::last_write_time(destination);
                 std::string bytes = readFile(destination);
                 bytes[bytes.size() - 100] = static_cast<char>(bytes[bytes.size() - 100] ^ 0x5a);

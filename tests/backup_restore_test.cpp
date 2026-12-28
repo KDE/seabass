@@ -1832,10 +1832,9 @@ int main()
             const std::string theirs = readFile(main);
             const fs::file_time_type theirTime = fs::last_write_time(main);
             seabass::application::restoreBeforePlacingMainHookForTesting = [&](const fs::path &destination) {
-                // A folder where the database is written from: it cannot be placed.
+                // What would be put in its place is gone: it cannot be placed.
                 const fs::path temp(seabass::pathToUtf8(destination) + ".seabass-restore-tmp");
                 fs::remove(temp);
-                fs::create_directory(temp);
             };
             RestoreOptions notPlaced = v.restore;
             notPlaced.targetLabel = "C";
