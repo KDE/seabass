@@ -14,6 +14,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <algorithm>
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -47,6 +48,7 @@
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/fs_remove.hpp"
@@ -397,10 +399,25 @@ int main(int argc, char **argv)
         auto change = std::make_shared<RelocateMovedFileChange>(finding, finding.candidates[0].file, pathToQString(pioneer));
         assert(change->id() == movedFileChangeId(pathToUtf8(expected)));
         assert(change->formatsTouched().isEmpty() && "no catalog is written");
+        // The folders flushed while the file is where it was moved to (#542).
+        std::set<std::string> flushed;
+        fs::path place = expected;
+        const auto watch = [&](const std::string &folder) {
+            if (fs::is_regular_file(place) && fs::is_regular_file(moved) != fs::is_regular_file(expected)) {
+                flushed.insert(key(folder));
+            }
+            return std::error_code();
+        };
+        const std::set<std::string> both = {key(pathToUtf8(expected.parent_path())), key(pathToUtf8(moved.parent_path()))};
+        const auto flushedBoth = [&] {
+            return std::includes(flushed.begin(), flushed.end(), both.begin(), both.end());
+        };
+        infrastructure::setDirectorySyncFailureForTests(watch);
         const auto result = save({change}, pathToQString(pioneer), {});
         assert(result.error.isEmpty() && result.appliedIds == QStringList{change->id()});
         assert(result.skippedIds.isEmpty());
         assert(fs::is_regular_file(expected) && !fs::exists(moved));
+        assert(flushedBoth() && "the move is flushed, under both names");
         assert(read(expected) == "audio bytes");
         assert(read(pdb) == "pdb-original");
         assert(result.backups.size() == 1 && "one record, holding the move");
@@ -414,9 +431,13 @@ int main(int argc, char **argv)
         assert(store.isRestorable(records[0].id));
 
         // Undo, as the session runs it.
+        flushed.clear();
+        place = moved;
         const auto undone = save({std::make_shared<RestoreBackupsChange>(result.backups)}, pathToQString(pioneer), {});
+        infrastructure::setDirectorySyncFailureForTests({});
         assert(undone.error.isEmpty());
         assert(fs::is_regular_file(moved) && !fs::exists(expected) && "undo moved the file back");
+        assert(flushedBoth() && "and flushed it, under both names");
         assert(read(moved) == "audio bytes");
         // The restore kept a record of its own move (the undo's own store
         // made it), so the restore can itself be undone.
@@ -450,6 +471,13 @@ int main(int argc, char **argv)
         finding.rows = {row("rekordbox", "7", pathToUtf8(expected), "Track")};
         finding.candidates.push_back({fileAt(moved), domain::MovedFileCandidate::Confidence::High, "the same"});
         bool movedWhenTheNextChangeRan = false;
+        std::set<std::string> flushed;
+        infrastructure::setDirectorySyncFailureForTests([&](const std::string &folder) {
+            if (movedWhenTheNextChangeRan && fs::is_regular_file(moved) && !fs::exists(expected)) {
+                flushed.insert(key(folder));
+            }
+            return std::error_code();
+        });
         const auto result =
             save({std::make_shared<RelocateMovedFileChange>(finding, finding.candidates[0].file, pathToQString(pioneer)),
                   std::make_shared<ScriptedChange>("b", [&](SaveContext &) {
@@ -457,7 +485,10 @@ int main(int argc, char **argv)
                       return ChangeOutcome::failure("the next change refused");
                   })},
                  pathToQString(pioneer), {});
+        infrastructure::setDirectorySyncFailureForTests({});
         assert(movedWhenTheNextChangeRan && "the move had landed when the next change ran");
+        assert(flushed.count(key(pathToUtf8(expected.parent_path()))) == 1
+               && flushed.count(key(pathToUtf8(moved.parent_path()))) == 1 && "moving it back is flushed (#542)");
         assert(result.rolledBack && result.failedId == "b");
         assert(fs::is_regular_file(moved) && !fs::exists(expected) && "the failed save moved the file back");
         std::cout << "case 2 (a save that fails after the move moves the file back) OK\n";

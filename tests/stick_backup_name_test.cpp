@@ -19,6 +19,7 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -32,6 +33,7 @@
 #include "gui/qt_path.hpp"
 #include "gui/stick_backup_controller.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
@@ -840,6 +842,22 @@ int main(int argc, char **argv)
             cloneMessage = controller.result().value("message").toString();
             return fs::exists(target / "Contents" / "a.mp3");
         };
+
+        // This stick's own is called after its name, and flushed then: it may
+        // be on a FAT drive (#542).
+        {
+            make(stick, usual, mine, "GIG");
+            bool flushed = false;
+            seabass::infrastructure::setDirectorySyncFailureForTests([&](const std::string &folder) {
+                flushed = flushed || (seabass::pathFromUtf8(folder) == dir && fs::exists(named) && !fs::exists(usual));
+                return std::error_code();
+            });
+            const auto v = visit();
+            seabass::infrastructure::setDirectorySyncFailureForTests({});
+            expect(fs::exists(named) && !fs::exists(usual), "this stick's own, the usual file name: renamed");
+            expect(flushed, "and its folder flushed after it");
+        }
+        fs::remove_all(dir, ec);
 
         const std::vector<std::pair<std::string, std::string>> weak{{"no identifier", ""}, {"the old identifier", legacy}};
         for (const auto &[what, identifier] : weak) {

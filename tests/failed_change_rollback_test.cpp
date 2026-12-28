@@ -22,6 +22,7 @@
 #include <memory>
 #include <optional>
 #include <sstream>
+#include <string>
 #include <system_error>
 #include <vector>
 
@@ -38,6 +39,7 @@
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
@@ -461,7 +463,16 @@ int main()
                 return ChangeOutcome::failure("Device Library Plus refused the next write");
             }),
         };
+        // Flushed once the log is aside (#542).
+        const fs::path asideLog = pathFromUtf8(pathToUtf8(dbPath) + "-wal.seabass-stale");
+        bool flushedAside = false;
+        seabass::infrastructure::setDirectorySyncFailureForTests([&](const std::string &folder) {
+            std::error_code lookEc;
+            flushedAside = flushedAside || (pathFromUtf8(folder) == asideLog.parent_path() && fs::exists(asideLog, lookEc));
+            return std::error_code();
+        });
         auto result = runSaveLoop(changes, ctx);
+        seabass::infrastructure::setDirectorySyncFailureForTests({});
         assert(bRan && "change b never ran, so nothing in this case was checked");
         assert((sabotaged || removalRefused) && "the sabotage failed for a reason other than the platform refusing it");
         if (!sabotaged) {
@@ -491,6 +502,7 @@ int main()
             }
             assert(!fs::exists(wal, ec) && "no live log is left beside a database of another generation");
             assert(fs::exists(stale, ec) && "the log is kept, renamed, not destroyed");
+            assert(flushedAside && "and flushed under that name");
             assert(logText.find("aside as .seabass-stale") != std::string::npos
                    && "the stick log says what was moved");
             std::cout << "case 6 (a database that could not be put back is left unfolded) OK\n";

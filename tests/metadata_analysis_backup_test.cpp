@@ -88,6 +88,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -100,6 +101,7 @@
 #include "application/use_cases/scan_library.hpp"
 #include "domain/track.hpp"
 #include "domain/track_analysis.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
 #include "infrastructure/engine/libdjinterop_beat_grid_reader.hpp"
@@ -777,16 +779,49 @@ void reviewAnlzCases(const Stick &s, const std::string &library, const TwoRows &
     {
         replaceAnlzAnalysis(s, path, otherPath);
         const auto before = setOnStick(s, path);
-        local::setAnlzMovedIntoPlaceHookForTests([](const fs::path &moved) {
+        bool failing = false;
+        bool flushed = false;
+        local::setAnlzMovedIntoPlaceHookForTests([&](const fs::path &moved) {
             if (moved.extension() == ".EXT") {
                 std::ofstream(moved, std::ios::binary | std::ios::app) << "written over";
+                failing = true;
             }
+        });
+        infrastructure::setDirectorySyncFailureForTests([&](const std::string &folder) {
+            fs::path aside = anlzFile(s, path, "DAT");
+            aside += ".seabass-old";
+            flushed = flushed || (failing && pathFromUtf8(folder) == aside.parent_path() && !fs::exists(aside));
+            return std::error_code();
         });
         const bool back = local::writeBackAnlzAnalysis(s.pioneer, path, kept, &error);
         local::setAnlzMovedIntoPlaceHookForTests({});
+        infrastructure::setDirectorySyncFailureForTests({});
         check(!back && error.find("does not read back") != std::string::npos,
               library + ": a file that does not read back as written fails the write (" + error + ")");
         check(setOnStick(s, path) == before, library + ": and the files moved are put back");
+        check(flushed, library + ": and flushed under their old names (#542)");
+        writeSet(s, path, originalSet);
+    }
+
+    // The new files are flushed under their names while the old ones are
+    // still there, and their removal after it (#542).
+    {
+        replaceAnlzAnalysis(s, path, otherPath);
+        fs::path old = anlzFile(s, path, "DAT");
+        old += ".seabass-old";
+        std::string flushes;
+        infrastructure::setDirectorySyncFailureForTests([&](const std::string &folder) {
+            fs::path staged = anlzFile(s, path, "DAT");
+            staged += ".seabass-new";
+            if (pathFromUtf8(folder) == old.parent_path() && fs::exists(anlzFile(s, path, "DAT")) && !fs::exists(staged)) {
+                flushes += fs::exists(old) ? "both " : "new ";
+            }
+            return std::error_code();
+        });
+        const bool back = local::writeBackAnlzAnalysis(s.pioneer, path, kept, &error);
+        infrastructure::setDirectorySyncFailureForTests({});
+        check(back && flushes == "both new ",
+              library + ": the new files are flushed before the old ones go, and again after (" + flushes + error + ")");
         writeSet(s, path, originalSet);
     }
 
