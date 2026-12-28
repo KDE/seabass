@@ -1604,6 +1604,17 @@ LoopPadPass readEngineLoopsOnOtherPads(const PadSides &sides, double toleranceMs
         std::sort(candidates.begin(), candidates.end(), [&](const CuePoint *a, const CuePoint *b) {
             return distance(a) != distance(b) ? distance(a) < distance(b) : a->hotCueNumber < b->hotCueNumber;
         });
+        // Engine loops at this place still to read, this one among them:
+        // as many candidates as those are each one's own, one each, in
+        // pad order. Only more candidates than loops is unsure.
+        const auto atThisPlace = static_cast<std::size_t>(
+            std::count_if(beside.begin() + static_cast<std::ptrdiff_t>(i), beside.end(),
+                          [&](const CuePoint *other) { return sameCuePlace(*other, loop, toleranceMs); }));
+        if (candidates.size() <= atThisPlace) {
+            candidates.resize(1);
+        } else {
+            candidates.resize(candidates.size() - (atThisPlace - 1));
+        }
         pass.renumbered.push_back({pad, candidates.front()->hotCueNumber});
         for (const CuePoint *own : candidates) {
             claimed.push_back(own->hotCueNumber);
