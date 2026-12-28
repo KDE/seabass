@@ -71,6 +71,13 @@ Page {
             : found;
     }
 
+    // What the bar shows: how many files there are is not known until they
+    // are all found.
+    readonly property bool reading: root.controller.scanning || root.controller.readingPlaylist
+        || (root.controller.listed && root.controller.readingTags)
+    readonly property bool counts: root.controller.listed && !root.controller.readingPlaylist
+        && root.controller.tagsWanted > 0
+
     function formatDuration(seconds) {
         if (!(seconds > 0)) {
             return "-";
@@ -447,6 +454,22 @@ Page {
                         text: root.progressText
                         wrapMode: Text.WordWrap
                         color: Theme.textMuted
+                    }
+                    // Its room stays when it is done: the list would move
+                    // under the mouse.
+                    Item {
+                        Layout.fillWidth: true
+                        implicitHeight: readingBar.implicitHeight
+                        ProgressTrack {
+                            id: readingBar
+                            objectName: "readingBar"
+                            width: parent.width
+                            barHeight: Theme.scaled(6)
+                            visible: root.reading
+                            indeterminate: !root.counts
+                            value: root.counts ? root.controller.tagsDone / root.controller.tagsWanted : 0
+                            Accessible.name: root.progressText
+                        }
                     }
                     Label {
                         id: notesLabel

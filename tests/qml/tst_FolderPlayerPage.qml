@@ -110,6 +110,79 @@ TestCase {
         const header = findChild(page, "durationHeader");
         return Math.round(header.mapToItem(page, header.width, 0).x);
     }
+    // A reading held where the test puts it: the controller's shape.
+    Component {
+        id: heldReadingComponent
+        QtObject {
+            property var tracks: ListModel {}
+            property string folderPath: "/music"
+            property string folderName: "music"
+            property bool dropped: false
+            property string dialogFolder: ""
+            property bool scanning: true
+            property bool readingTags: false
+            property bool listed: false
+            property int fileCount: 0
+            property int listCount: 0
+            property int tagsDone: 0
+            property int tagsWanted: 0
+            property var playlists: []
+            property string playlistPath: ""
+            property bool readingPlaylist: false
+            property string playlistError: ""
+            property string errorMessage: ""
+            property var notes: []
+            property string searchText: ""
+            property string sortField: ""
+            property bool sortAscending: true
+            signal sortChanged()
+            signal progressChanged()
+            signal droppedFolder(string folderPath)
+            signal droppedListed()
+            function openFolder(path) {}
+            function stop() {}
+            function rowOf(path) { return -1; }
+            function listToGoOnWith(path) { return null; }
+        }
+    }
+    // The bar moves while files are looked for, fills up while their tags
+    // are read, and goes without moving the list (#552).
+    function test_aBarShowsHowFarTheReadingIs() {
+        const held = createTemporaryObject(heldReadingComponent, testCase);
+        const page = createTemporaryObject(pageComponent, testCase, {folderPath: "/music", controller: held});
+        verify(page !== null);
+        waitForRendering(page);
+        const bar = findChild(page, "readingBar");
+        verify(bar.visible && bar.width > 0 && bar.height > 0, "a bar while files are looked for");
+        verify(bar.indeterminate, "how many there are is not known");
+
+        held.scanning = false;
+        held.listed = true;
+        held.fileCount = 900;
+        held.listCount = 900;
+        held.tagsWanted = 900;
+        held.readingTags = true;
+        verify(bar.visible && !bar.indeterminate, "it counts now");
+        compare(bar.value, 0);
+        held.tagsDone = 225;
+        compare(bar.value, 0.25);
+        waitForRendering(page);
+        const fill = findChild(bar, "progressFill");
+        fuzzyCompare(fill.width, bar.width / 4, 1);
+
+        const list = findChild(page, "searchField");
+        verify(waitForPolish(testCase.Window.window));
+        const listY = list.mapToItem(page, 0, 0).y;
+        held.tagsDone = 900;
+        held.readingTags = false;
+        verify(waitForPolish(testCase.Window.window));
+        verify(!bar.visible, "read: no bar");
+        compare(list.mapToItem(page, 0, 0).y, listY, "and the list stays where it was");
+
+        held.readingPlaylist = true;
+        verify(bar.visible && bar.indeterminate, "a playlist is read");
+    }
+
     function test_theTableIsAsWideAsThePage() {
         const page = makeListedPage();
         const end = tableEnd(page);
