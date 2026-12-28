@@ -661,7 +661,9 @@ std::string describePadsGone(const std::vector<CuePoint> &written, const Track &
     std::vector<int> pads;
     std::vector<double> places;
     for (const CuePoint &cue : target.cues) {
-        if (cue.kind != CuePoint::Kind::Hot || named(cue.hotCueNumber)
+        // Named only with its place: "on pad 2" may be the other side's.
+        const bool namedHere = named(cue.hotCueNumber) && said.find(formatCuePosition(cue.positionMs)) != std::string::npos;
+        if (cue.kind != CuePoint::Kind::Hot || namedHere
             || std::find(pads.begin(), pads.end(), cue.hotCueNumber) != pads.end()) {
             continue;
         }
@@ -727,6 +729,10 @@ void makeChoice(SyncPlan &plan, SyncPlan::Reason reason, std::string text)
 // for certain, though not on the pad Engine DJ's import gives it, which
 // holds Engine's own hot cue as well. Set for one planOnce.
 thread_local std::vector<int> certainLoopTranslations;
+// The loop slots of Engine's loops the same pass read under other numbers,
+// for every translation onto Engine in that planOnce (#516): a memory loop
+// never takes one, and one read as a memory loop's translation keeps it.
+thread_local EngineLoopSlots engineLoopSlots;
 
 SyncPlan planWithEngine(const SyncMatch &original, const SyncMatch &match, bool aIsEngine, double toleranceMs,
                         const CueTolerance &tolerance)
@@ -753,12 +759,31 @@ SyncPlan planWithEngine(const SyncMatch &original, const SyncMatch &match, bool 
 
     const std::vector<CuePoint> hotX = cuesOfKind(x.cues, CuePoint::Kind::Hot);
     const std::vector<CuePoint> memoryX = cuesOfKind(x.cues, CuePoint::Kind::Memory);
-    const EngineCueTranslation translation = translateCuesForEngine(x.cues, e.cues, toleranceMs, e.engineCueWriteShiftMs, startPads);
-    CuesFromEngine seen = cuesFromEngine(e.cues, x.cues, toleranceMs, startPads);
-    std::erase_if(seen.uncertain, [](const CuesFromEngine::Uncertain &pad) {
+    const EngineCueTranslation translation =
+        translateCuesForEngine(x.cues, e.cues, toleranceMs, e.engineCueWriteShiftMs, startPads, engineLoopSlots);
+    CuesFromEngine seen = cuesFromEngine(e.cues, x.cues, toleranceMs, startPads, engineLoopSlots);
+    // A loop on the slot the import gives its memory loop once the slots of
+    // Engine's own loops read elsewhere are taken (round 4, M1): where a
+    // Sync put it, so its translation for certain.
+    std::optional<std::vector<CuePoint>> importWithSlots;
+    const auto onImportsSlot = [&](const CuesFromEngine::Uncertain &pad) {
+        if (engineLoopSlots.taken.empty()) {
+            return false;
+        }
+        if (!importWithSlots) {
+            importWithSlots =
+                translateCuesForEngine(x.cues, {}, toleranceMs, e.engineCueWriteShiftMs, startPads, engineLoopSlots).cues;
+        }
+        return std::any_of(importWithSlots->begin(), importWithSlots->end(), [&](const CuePoint &cue) {
+            return cue.kind == CuePoint::Kind::Hot && cue.isLoop && cue.hotCueNumber == pad.pad.hotCueNumber
+                && cue.positionMs == pad.memory.positionMs;
+        });
+    };
+    std::erase_if(seen.uncertain, [&](const CuesFromEngine::Uncertain &pad) {
         return pad.pad.isLoop
-            && std::find(certainLoopTranslations.begin(), certainLoopTranslations.end(), pad.pad.hotCueNumber)
-            != certainLoopTranslations.end();
+            && (std::find(certainLoopTranslations.begin(), certainLoopTranslations.end(), pad.pad.hotCueNumber)
+                    != certainLoopTranslations.end()
+                || onImportsSlot(pad));
     });
     result.cuesLeftOut = translation.leftOut;
 
@@ -950,8 +975,9 @@ SyncPlan planWithEngine(const SyncMatch &original, const SyncMatch &match, bool 
                 kept.push_back(cue);
             }
         }
-        ifXWins = keepExistingColours(translateCuesForEngine(x.cues, kept, toleranceMs, e.engineCueWriteShiftMs, startPads).cues,
-                                      e.cues, toleranceMs);
+        ifXWins = keepExistingColours(
+            translateCuesForEngine(x.cues, kept, toleranceMs, e.engineCueWriteShiftMs, startPads, engineLoopSlots).cues,
+            e.cues, toleranceMs);
         std::vector<CuePoint> hotFromEngine = seen.hotCues;
         for (const auto &pad : seen.uncertain) {
             hotFromEngine.push_back(pad.pad);
@@ -1390,7 +1416,10 @@ std::vector<CuePoint> keepEngineCuesOverEmptyPads(std::vector<CuePoint> &written
                                           [&](const CuePoint &w) { return isHotOn(w, candidate); })
                 || std::any_of(emptyPads.begin(), emptyPads.end(),
                                [&](const EngineCuesOverEmptyPad &over) { return over.pad == candidate; })
-                || (!cue.isLoop && std::find(startPads.begin(), startPads.end(), candidate) != startPads.end());
+                || (!cue.isLoop && std::find(startPads.begin(), startPads.end(), candidate) != startPads.end())
+                || (cue.isLoop
+                    && std::find(engineLoopSlots.taken.begin(), engineLoopSlots.taken.end(), candidate)
+                        != engineLoopSlots.taken.end());
             if (!used) {
                 pad = candidate;
             }
@@ -1918,12 +1947,17 @@ SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
     // The plan carries the tracks as scanned, those cues included, so the
     // page can show each side as it is and say what a write drops.
     certainLoopTranslations.clear();
+    engineLoopSlots = {};
     struct ClearAfter
     {
         ClearAfter() = default;
         ClearAfter(const ClearAfter &) = delete;
         ClearAfter &operator=(const ClearAfter &) = delete;
-        ~ClearAfter() { certainLoopTranslations.clear(); }
+        ~ClearAfter()
+        {
+            certainLoopTranslations.clear();
+            engineLoopSlots = {};
+        }
     } clearAfter;
     SyncMatch match = original;
     match.trackA.cues = withoutJunkCues(original.trackA.cues);
@@ -2016,6 +2050,29 @@ SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
                     }
                 }
             }
+        }
+        // Round 4, M1: the slots of the loops read under other numbers, and
+        // of those left out, hold Engine's loops once mapped back; a memory
+        // loop of the other side's given one would overwrite it there. And
+        // M2: a loop read as a memory loop keeps its own slot as that
+        // memory loop's translation, so nothing is added beside it.
+        const auto take = [](int slot) {
+            if (std::find(engineLoopSlots.taken.begin(), engineLoopSlots.taken.end(), slot) == engineLoopSlots.taken.end()) {
+                engineLoopSlots.taken.push_back(slot);
+            }
+        };
+        for (const LoopRenumbered &moved : loopPads.renumbered) {
+            if (moved.enginePad != moved.otherPad) {
+                take(moved.enginePad);
+                take(moved.otherPad);
+            }
+        }
+        for (const CuePoint &left : loopPads.leftOut) {
+            take(left.hotCueNumber);
+        }
+        for (const auto &[engineLoop, memory] : loopPads.asMemoryLoop) {
+            take(engineLoop.hotCueNumber);
+            engineLoopSlots.held.emplace_back(memory, engineLoop.hotCueNumber);
         }
     }
     //
@@ -2374,21 +2431,46 @@ SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
             // before: Engine as it is, without the hot cues on those pads.
             // Nothing else changes on Engine (its memory cues' pads, its
             // cue point, its own hot cues stay).
+            const auto offNoRoomPads = [&](std::vector<CuePoint> &cues) {
+                cues.erase(std::remove_if(cues.begin(), cues.end(),
+                                          [&](const CuePoint &cue) {
+                                              return cue.kind == CuePoint::Kind::Hot && !cue.isLoop
+                                                  && std::find(noRoom.begin(), noRoom.end(), cue.hotCueNumber)
+                                                  != noRoom.end();
+                                          }),
+                           cues.end());
+            };
             std::vector<CuePoint> otherWins = ontoE;
             if (!wasChoice || otherWins.empty()) {
                 otherWins = withoutJunkCues(scannedE.cues);
-                otherWins.erase(std::remove_if(otherWins.begin(), otherWins.end(),
-                                               [&](const CuePoint &cue) {
-                                                   return cue.kind == CuePoint::Kind::Hot && !cue.isLoop
-                                                       && std::find(noRoom.begin(), noRoom.end(), cue.hotCueNumber)
-                                                       != noRoom.end();
-                                               }),
-                                otherWins.end());
+                offNoRoomPads(otherWins);
                 otherWins = onto(aIsEngine, std::move(otherWins));
+            } else {
+                // A question before: its answer kept Engine's hot cue on
+                // those pads, which this answer takes off (round 4: the
+                // same question came back after it).
+                offNoRoomPads(otherWins);
             }
             const std::string pads = padList(noRoom);
-            const std::string text = engineName + "'s hot cue and the loop on pad" + (noRoom.size() == 1 ? " " : "s ")
-                + pads + " in " + other + " would share " + (noRoom.size() == 1 ? "that pad" : "those pads")
+            // Each with its place, so the DJ knows which cue and which loop.
+            std::string hotPlaces;
+            std::string loopPlaces;
+            for (const int pad : noRoom) {
+                for (const CuePoint &cue : withoutJunkCues(scannedE.cues)) {
+                    if (cue.kind == CuePoint::Kind::Hot && !cue.isLoop && cue.hotCueNumber == pad) {
+                        hotPlaces += (hotPlaces.empty() ? "" : ", ") + formatCuePosition(cue.positionMs);
+                    }
+                }
+                const std::vector<CuePoint> &written = result.direction == toX ? result.cuesToApply : ontoX;
+                if (const CuePoint *loop = loopOn(written, pad)) {
+                    loopPlaces += (loopPlaces.empty() ? "" : ", ") + loopSpan(*loop);
+                }
+            }
+            const bool one = noRoom.size() == 1;
+            const std::string text = engineName + "'s hot cue" + (one ? "" : "s")
+                + (hotPlaces.empty() ? "" : " (" + hotPlaces + ")") + " and the loop" + (one ? "" : "s") + " on pad"
+                + (one ? " " : "s ") + pads + " in " + other + (loopPlaces.empty() ? "" : " " + loopPlaces)
+                + " would share " + (one ? "that pad" : "those pads")
                 + ", and a player shows only one; every other pad holds a cue point. " + engineName
                 + "'s cues put the hot cue there and take the loop off " + other + ", so it stays on " + engineName
                 + " only; " + other
@@ -2464,9 +2546,73 @@ bool changesNothing(const std::vector<CuePoint> &onto, const std::vector<CuePoin
 namespace
 {
 
+// A loop of Engine's own on a pad where the other side has none, kept by a
+// write that also puts the other side's loop at that place onto the pad the
+// other side has it on: written twice (#516, round 4). The other side's
+// pad stands, as the write it is in takes the other side's pads; Engine's
+// copy goes. Not for a loop beside a hot cue on its pad: that pad is
+// Engine's own, and the last check says no to such a write. Only in the
+// other side's answer to a question, whose text names the pad.
+void dropEngineLoopCopies(SyncPlan &plan)
+{
+    const Track &a = plan.match.trackA;
+    const Track &b = plan.match.trackB;
+    if ((a.format == "engine") == (b.format == "engine")) {
+        return;
+    }
+    const bool engineIsA = a.format == "engine";
+    const Track &engine = engineIsA ? a : b;
+    const Track &other = engineIsA ? b : a;
+    const double toleranceMs = cueToleranceFor(a.bpm, b.bpm).ms;
+    const auto samePlace = [&](const CuePoint &x, const CuePoint &y) {
+        return x.isLoop && y.isLoop && std::abs(x.positionMs - y.positionMs) < toleranceMs
+            && std::abs(x.loopEndMs - y.loopEndMs) < toleranceMs;
+    };
+    const auto padHolds = [](const std::vector<CuePoint> &cues, int pad, const auto &match) {
+        return std::any_of(cues.begin(), cues.end(), [&](const CuePoint &c) {
+            return c.kind == CuePoint::Kind::Hot && c.hotCueNumber == pad && match(c);
+        });
+    };
+    const auto clean = [&](std::vector<CuePoint> &written) {
+        std::erase_if(written, [&](const CuePoint &copy) {
+            if (copy.kind != CuePoint::Kind::Hot || !copy.isLoop) {
+                return false;
+            }
+            const int pad = copy.hotCueNumber;
+            const auto same = [&](const CuePoint &c) { return samePlace(c, copy); };
+            const bool engines = padHolds(engine.cues, pad, same);
+            const bool besideHotCue = padHolds(engine.cues, pad, [](const CuePoint &c) { return !c.isLoop; });
+            const bool othersHere = padHolds(other.cues, pad, [](const CuePoint &c) { return c.isLoop; });
+            if (!engines || besideHotCue || othersHere) {
+                return false;
+            }
+            // A pad it frees below a new cue of the write would be a pad an
+            // import fills first: the next Sync would ask about it.
+            const bool newAbove = std::any_of(written.begin(), written.end(), [&](const CuePoint &c) {
+                return c.kind == CuePoint::Kind::Hot && c.hotCueNumber > pad
+                    && !padHolds(engine.cues, c.hotCueNumber, [&](const CuePoint &own) {
+                           return own.isLoop == c.isLoop && std::abs(own.positionMs - c.positionMs) < toleranceMs;
+                       });
+            });
+            if (newAbove) {
+                return false;
+            }
+            return std::any_of(written.begin(), written.end(), [&](const CuePoint &c) {
+                return &c != &copy && c.kind == CuePoint::Kind::Hot && c.hotCueNumber != pad && samePlace(c, copy)
+                    && padHolds(other.cues, c.hotCueNumber, same);
+            });
+        });
+    };
+    // Only an answer: unasked, no loop of Engine's moves.
+    if (plan.needsChoice) {
+        clean(engineIsA ? plan.cuesIfBWins : plan.cuesIfAWins);
+    }
+}
+
 SyncPlan planChecked(const SyncMatch &original)
 {
     SyncPlan result = planOnce(original, true);
+    dropEngineLoopCopies(result);
     // A TempoUnsure choice one of whose answers writes nothing new would
     // be offered again after that save, every time (#267). Not offered:
     // the plan the fallback tolerance makes stands instead, and says why
@@ -2475,6 +2621,7 @@ SyncPlan planChecked(const SyncMatch &original)
         && (changesNothing(original.trackB.cues, result.cuesIfAWins)
             || changesNothing(original.trackA.cues, result.cuesIfBWins))) {
         SyncPlan fallback = planOnce(original, false);
+        dropEngineLoopCopies(fallback);
         if (fallback.kind == SyncPlan::Kind::Conflict && fallback.reasonText.empty()) {
             fallback.reasonText = describeTempoUnsure(original.trackA, original.trackB)
                 + ". Cues farther apart than that are both kept";

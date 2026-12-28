@@ -153,7 +153,7 @@ std::string said(const SyncPlan &plan)
     return " (reason " + std::to_string(static_cast<int>(plan.reason)) + ", needsChoice "
         + std::to_string(plan.needsChoice) + ", direction " + std::to_string(static_cast<int>(plan.direction))
         + ", kind " + std::to_string(static_cast<int>(plan.kind)) + ": \"" + plan.reasonText + "\" / note \""
-        + plan.padNote + "\")";
+        + plan.padNote + "\"" + (plan.lastCheck.empty() ? "" : ", last check \"" + plan.lastCheck + "\"") + ")";
 }
 
 bool quiet(const SyncPlan &plan)
@@ -181,7 +181,7 @@ std::vector<std::vector<CuePoint>> writesOntoX(const SyncPlan &plan, bool engine
     if (plan.direction == toX(engineIsA)) {
         out.push_back(plan.cuesToApply);
     }
-    if (plan.needsChoice) {
+    if (plan.needsChoice && (engineIsA ? plan.offersA : plan.offersB)) {
         out.push_back(ontoX(plan, engineIsA));
     }
     if (!plan.cuesIfKeepBoth.empty() && plan.keepBothDirection == toX(engineIsA)) {
@@ -396,7 +396,10 @@ bool holds(const std::vector<CuePoint> &cues, const CuePoint &want)
 }
 
 // Every way out of a plan, applied as a save would, then planned again.
-void settlesAfterEveryAnswer(const Track &x, const Track &e, bool engineIsA, const std::string &name)
+// `writesAfter`: that many writes that ask nothing may follow first (a plan
+// writes one way, so what the other side alone has goes over next).
+void settlesAfterEveryAnswer(const Track &x, const Track &e, bool engineIsA, const std::string &name,
+                             int writesAfter = 0)
 {
     const SyncPlan plan = planOf(x, e, engineIsA);
     if (quiet(plan)) {
@@ -406,8 +409,13 @@ void settlesAfterEveryAnswer(const Track &x, const Track &e, bool engineIsA, con
     if (!plan.needsChoice) {
         ways.push_back({"the write", {plan.direction == toE(engineIsA), plan.cuesToApply}});
     } else {
-        ways.push_back({"Engine's answer", {false, ontoX(plan, engineIsA)}});
-        ways.push_back({"rekordbox's answer", {true, ontoE(plan, engineIsA)}});
+        // An answer the last check took away is not there to pick.
+        if (engineIsA ? plan.offersA : plan.offersB) {
+            ways.push_back({"Engine's answer", {false, ontoX(plan, engineIsA)}});
+        }
+        if (engineIsA ? plan.offersB : plan.offersA) {
+            ways.push_back({"rekordbox's answer", {true, ontoE(plan, engineIsA)}});
+        }
         if (!plan.cuesIfKeepBoth.empty()) {
             ways.push_back({"Keep both", {plan.keepBothDirection == toE(engineIsA), plan.cuesIfKeepBoth}});
         }
@@ -416,7 +424,12 @@ void settlesAfterEveryAnswer(const Track &x, const Track &e, bool engineIsA, con
         Track x2 = x;
         Track e2 = e;
         (write.first ? e2 : x2).cues = write.second;
-        const SyncPlan again = planOf(x2, e2, engineIsA);
+        SyncPlan again = planOf(x2, e2, engineIsA);
+        for (int step = 0; step < writesAfter && !again.needsChoice && again.direction != SyncPlan::Direction::None;
+             ++step) {
+            (again.direction == toE(engineIsA) ? e2 : x2).cues = again.cuesToApply;
+            again = planOf(x2, e2, engineIsA);
+        }
         check(quiet(again), name + ", " + answer, "the next Sync is quiet" + said(again));
     }
 }
@@ -525,7 +538,7 @@ std::vector<std::pair<std::string, std::vector<CuePoint>>> writesOntoE(const Syn
     if (plan.direction == toE(engineIsA)) {
         out.push_back({"the write", plan.cuesToApply});
     }
-    if (plan.needsChoice && !ontoE(plan, engineIsA).empty()) {
+    if (plan.needsChoice && (engineIsA ? plan.offersB : plan.offersA)) {
         out.push_back({"rekordbox's answer", ontoE(plan, engineIsA)});
     }
     if (!plan.cuesIfKeepBoth.empty() && plan.keepBothDirection == toE(engineIsA)) {
@@ -596,14 +609,19 @@ void runReview4(bool engineIsA, const std::string &order)
         const Track e = side("engine", eCues);
         const SyncPlan plan = planOf(x, e, engineIsA);
         const auto writes = writesOntoE(plan, engineIsA);
-        check(!writes.empty(), name, "a write onto Engine is offered" + said(plan));
+        // No pad free: K has no slot on Engine and stays off it, said, and
+        // nothing need be written; else a write onto Engine.
+        const bool keptOff = std::any_of(plan.cuesLeftOut.begin(), plan.cuesLeftOut.end(),
+                                         [&](const CuePoint &c) { return std::abs(c.positionMs - newLoop.positionMs) < 1.0; });
+        check(!writes.empty() || (what == "no pad free" && keptOff && plan.reason != SyncPlan::Reason::LoopsHeldOut),
+              name, "a write onto Engine is offered, or K said to stay off" + said(plan));
         for (const auto &[answer, write] : writes) {
             const std::string two = twoOnOneSlot(write);
             check(two.empty(), name, answer + " holds " + two + " " + listed(write) + said(plan));
             check(hasLoop(write, 1, 2268.0, 2721.0), name,
                   answer + " keeps Engine's loop 1 at 0:02.268 " + listed(write) + said(plan));
         }
-        settlesAfterEveryAnswer(x, e, engineIsA, name);
+        settlesAfterEveryAnswer(x, e, engineIsA, name, 1);
         std::cout << name << " done\n";
     }
 
@@ -2651,13 +2669,17 @@ int main(int argc, char **argv)
             e.cues = plan.cuesToApply;
             settled(r, e);
         }
-        // A question about pad 6 whose answer also replaces pad 3 says so.
+        // A question about pad 6 whose answer also replaces pad 3 says so,
+        // and names the other side's cue on pad 3 too (round 4, S2: one
+        // place per pad was named).
         {
             const Track r = side("rekordbox", 120.0, {hot(3, 50000.0), memory(20000.0)});
             const Track e = side("engine", 120.0, {hot(3, 173.0), hot(6, 20000.0)});
             const auto plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
             assert(plan.needsChoice && plan.reason == SyncPlan::Reason::EngineMemoryOrHotCue);
-            assert(plan.reasonText.ends_with("? Choosing rekordbox also replaces Engine DJ's cue at 0:00.173 on pad 3"));
+            assert(plan.reasonText.find("? Choosing rekordbox also replaces Engine DJ's cue at 0:00.173 on pad 3.")
+                   != std::string::npos);
+            assert(plan.reasonText.ends_with("If Engine DJ wins, rekordbox's pad 3 (0:50.000) goes."));
         }
         // An Engine MP3 whose positions move on the write: a cue point
         // nearer to 0 than that stays, as near to 0 as Engine holds one.
@@ -2737,7 +2759,12 @@ int main(int argc, char **argv)
                 return ontoEngine ? self(self, r, written, syncs - 1) : self(self, written, e, syncs - 1);
             };
             if (plan.needsChoice) {
-                return after(true, plan.cuesIfAWins) && after(false, plan.cuesIfBWins);
+                // A track the last check holds out is done; an answer it
+                // takes away is not offered.
+                if (!plan.offersA && !plan.offersB) {
+                    return true;
+                }
+                return (!plan.offersA || after(true, plan.cuesIfAWins)) && (!plan.offersB || after(false, plan.cuesIfBWins));
             }
             return after(plan.direction == SyncPlan::Direction::ToB, plan.cuesToApply);
         };
@@ -2807,6 +2834,30 @@ int main(int argc, char **argv)
                             && c.positionMs == cue.positionMs;
                     }) && "no cue is lost or moved unasked");
                 }
+            }
+            if (!settles(settles, r, e, 5)) {
+                std::cerr << "not settling: rekordbox " << moved_loop::listed(r.cues) << " / Engine " << moved_loop::listed(e.cues) << "\n";
+                const auto trace = [&](const auto &self, const Track &tr, const Track &te, int depth, const std::string &ind) -> void {
+                    const auto p = SyncPlanner::plan(SyncMatch{tr, te}, now, now);
+                    std::cerr << ind << "r " << moved_loop::listed(tr.cues) << " e " << moved_loop::listed(te.cues) << " -> reason "
+                              << int(p.reason) << " choice " << p.needsChoice << " dir " << int(p.direction) << " offers "
+                              << p.offersA << p.offersB << " \"" << p.reasonText << "\" last \"" << p.lastCheck << "\"\n";
+                    if (depth == 0 || (!p.needsChoice && p.direction == SyncPlan::Direction::None)) {
+                        return;
+                    }
+                    const auto go = [&](bool ontoE, const std::vector<CuePoint> &cues) {
+                        Track w = ontoE ? te : tr;
+                        w.cues = cues;
+                        ontoE ? self(self, tr, w, depth - 1, ind + "  ") : self(self, w, te, depth - 1, ind + "  ");
+                    };
+                    if (p.needsChoice) {
+                        if (p.offersA) go(true, p.cuesIfAWins);
+                        if (p.offersB) go(false, p.cuesIfBWins);
+                    } else {
+                        go(p.direction == SyncPlan::Direction::ToB, p.cuesToApply);
+                    }
+                };
+                trace(trace, r, e, 5, "");
             }
             assert(settles(settles, r, e, 5) && "not offered again without end");
         }

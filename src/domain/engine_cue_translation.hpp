@@ -56,10 +56,24 @@ struct EngineCueTranslation
 // in the first second, domain::startCuesOf): no memory cue goes there. A
 // memory loop may, as Engine keeps a pad's loop beside its cue. The memory
 // cues `existing` holds on pads then keep them before new ones get any.
+// `loopSlots` speaks for Engine's loops a Sync reads under other pad
+// numbers (#516), see EngineLoopSlots.
+struct EngineLoopSlots
+{
+    // Loop slots no memory loop may take: they hold, or will hold once
+    // mapped back, a loop of Engine's own that is not in `existing` on
+    // that number.
+    std::vector<int> taken;
+    // Memory loops whose translation Engine holds on a known slot: written
+    // there, beside the hot cue on that pad, and nowhere else.
+    std::vector<std::pair<CuePoint, int>> held;
+};
+
 EngineCueTranslation translateCuesForEngine(const std::vector<CuePoint> &cues,
                                             const std::vector<CuePoint> &existing,
                                             double toleranceMs = CueFallbackToleranceMs, double shiftMs = 0.0,
-                                            const std::vector<int> &takenPads = {});
+                                            const std::vector<int> &takenPads = {},
+                                            const EngineLoopSlots &loopSlots = {});
 
 // Engine's cues read in the terms of a catalog with memory cues, `cues`
 // being that catalog's own. An Engine hot cue or loop on the same pad at
@@ -99,9 +113,11 @@ struct CuesFromEngine
 
 // `takenPads` as for translateCuesForEngine(). With any, nothing is
 // uncertain either where a sync that left them alone may have put all of
-// the track's memory cues.
+// the track's memory cues; a memory loop on a slot `loopSlots` holds it on
+// takes none of those pads (#516).
 CuesFromEngine cuesFromEngine(const std::vector<CuePoint> &engineCues, const std::vector<CuePoint> &cues,
-                              double toleranceMs = CueFallbackToleranceMs, const std::vector<int> &takenPads = {});
+                              double toleranceMs = CueFallbackToleranceMs, const std::vector<int> &takenPads = {},
+                              const EngineLoopSlots &loopSlots = {});
 
 // cuesFromEngine() as one list, the way a page counts it: a memory cue
 // that is on a pad and is the cue point is one cue, not two. For saying
