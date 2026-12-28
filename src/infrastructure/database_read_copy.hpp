@@ -28,6 +28,7 @@
 #include "application/ports/cancellation_token.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/absence_check.hpp"
+#include "infrastructure/paths/shared_read_stream.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stale_leftovers.hpp"
 #include "infrastructure/stick_job_gate.hpp"
@@ -460,10 +461,13 @@ struct StickDatabaseStamp
         if (headBytes == 0) {
             return out;
         }
-        std::ifstream in(asked, std::ios::binary);
+        // Shared for deleting too: asked again and again while another
+        // program has the file open and may be writing it (#520).
+        seabass::infrastructure::SharedReadStream in(asked);
+        const bool opened = static_cast<bool>(in);
         std::string head(headBytes, '\0');
         in.read(head.data(), static_cast<std::streamsize>(headBytes));
-        out.headRead = in.is_open() && !in.bad() && !held;
+        out.headRead = opened && !in.bad() && !held;
         if (!out.headRead) {
             return out;
         }

@@ -18,6 +18,7 @@
 #include "infrastructure/file_holders.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/paths/file_times.hpp"
+#include "infrastructure/paths/shared_read_stream.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
 
@@ -92,8 +93,12 @@ inline StickDatabaseStamp stampWholeFile(const std::filesystem::path &file, bool
     const bool held = hash && unreadableForTesting(pathToUtf8(file));
     stamp.db = StickDatabaseStamp::fileStamp(file, 0);
     if (stamp.db.present && hash) {
-        // A piece at a time: a whole m.db is hundreds of MB.
-        std::ifstream in(file, std::ios::binary);
+        // A piece at a time: a whole m.db is hundreds of MB. Shared for
+        // deleting too: the program that has it open may be writing it
+        // (#520), and SQLite on Windows fails a write whose journal it
+        // can't delete (SharedReadStream).
+        SharedReadStream in(file);
+        const bool opened = static_cast<bool>(in);
         hashing::Sha256 sha;
         std::vector<char> buffer(1 << 16);
         std::uintmax_t read = 0;
@@ -101,7 +106,7 @@ inline StickDatabaseStamp stampWholeFile(const std::filesystem::path &file, bool
             sha.update(std::string_view(buffer.data(), static_cast<std::size_t>(in.gcount())));
             read += static_cast<std::uintmax_t>(in.gcount());
         }
-        stamp.db.headRead = in.is_open() && !in.bad() && read == stamp.db.size && !held;
+        stamp.db.headRead = opened && !in.bad() && read == stamp.db.size && !held;
         if (stamp.db.headRead) {
             stamp.db.head = hashing::toHex(sha.finish());
         }

@@ -20,6 +20,7 @@
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/paths/file_times.hpp"
+#include "infrastructure/paths/shared_read_stream.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
 #include "infrastructure/whole_file.hpp"
@@ -112,7 +113,7 @@ DatabaseMode askDatabaseMode(const std::filesystem::path &file, const std::files
 
 // Hashes [from, from + count) of `in` into `sha`; false if it cannot be
 // read so far.
-bool hashRange(std::ifstream &in, std::uintmax_t from, std::uintmax_t count, hashing::Sha256 &sha, bool stickRead)
+bool hashRange(std::istream &in, std::uintmax_t from, std::uintmax_t count, hashing::Sha256 &sha, bool stickRead)
 {
     in.clear();
     in.seekg(static_cast<std::streamoff>(from));
@@ -140,7 +141,11 @@ bool hashRange(std::ifstream &in, std::uintmax_t from, std::uintmax_t count, has
 // SHA-256 of the first `limit` bytes (all with limit 0) of `file`.
 std::optional<std::string> hashOf(const fs::path &file, std::uintmax_t limit, std::uintmax_t size)
 {
-    std::ifstream in(file, std::ios::binary);
+    // Shared for deleting as well: this reads a library another program
+    // may be writing, again and again while Seabass waits for it (#520),
+    // and an ifstream on Windows would refuse SQLite the delete of its
+    // journal, so that program's write would fail (SharedReadStream).
+    SharedReadStream in(file);
     if (!in) {
         return std::nullopt;
     }
