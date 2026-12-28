@@ -931,9 +931,10 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
             || ec == std::errc::no_such_file_or_directory || ec == std::errc::not_a_directory;
         plan.targetStatFailed = plan.targetStatFailed || (ec && !missing);
         const bool isFile = !ec && fs::is_regular_file(status);
+        std::int64_t mtime = 0;
         if (isFile) {
             std::uint64_t size = fs::file_size(target, ec);
-            std::int64_t mtime = ec ? 0 : toUnixSeconds(fs::last_write_time(target, ec));
+            mtime = ec ? 0 : toUnixSeconds(fs::last_write_time(target, ec));
             plan.targetStatFailed = plan.targetStatFailed || static_cast<bool>(ec);
             if (!ec && size == entry.size
                 && infrastructure::stick_backup::mtimeMatchesRecorded(entry.mtimeUnix, mtime)) {
@@ -961,8 +962,16 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
                     // target still has, and the record vouched for the
                     // content too (the fingerprint does not move on every
                     // write). A set written since is written again as before.
+                    // The record does not say more of the backup than its
+                    // fingerprint, and two databases can have the same one: a
+                    // source written once more, and a clone of it with its
+                    // covers. A restore gives the database the time it has in
+                    // the backup, so another time is another backup (#530).
                     const auto recorded = restored.find(entry.name);
-                    if (!planned.unchanged && live && recorded != restored.end()
+                    const bool sameTime = infrastructure::stick_backup::mtimeMatchesRecorded(entry.mtimeUnix, mtime)
+                        || (row->second->stickSize != 0
+                            && infrastructure::stick_backup::mtimeMatchesRecorded(row->second->stickMtimeUnix, mtime));
+                    if (!planned.unchanged && live && sameTime && recorded != restored.end()
                         && infrastructure::stick_backup::holdsBackupDatabase(restored, entry.name, row->second->extra,
                                                                              live->toHex())) {
                         plan.setsAsRestored.insert(entry.name);
