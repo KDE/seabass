@@ -3712,9 +3712,13 @@ Page {
         MenuItem {
             objectName: "trackDetailsItem"
             readonly property bool shown: trackMenu.row !== null && root.showsDetailsOf(trackMenu.row)
-            enabled: trackMenu.row !== null && root.hasDetails(trackMenu.row)
+            readonly property var detailsRow: trackMenu.row !== null ? root.detailsRowOf(trackMenu.row) : null
+            enabled: detailsRow !== null && root.hasDetails(detailsRow)
             text: trackMenu.pendingImport ? qsTr("Track Details (after saving)")
-                : shown ? qsTr("Close Track Details") : qsTr("Track Details")
+                : shown ? qsTr("Close Track Details")
+                : enabled || trackMenu.row === null ? qsTr("Track Details")
+                : detailsRow === null ? qsTr("Track Details (no longer in this library)")
+                : qsTr("Track Details (once the stick has been read again)")
             onTriggered: root.toggleDetails(trackMenu.row)
         }
         MenuSeparator { objectName: "trackDetailsSeparator" }
@@ -4296,15 +4300,20 @@ Page {
     function showsDetailsOf(row) {
         return root.detailsSourceId.length > 0 && row.sourceId === root.detailsSourceId;
     }
+    // The row the details of `row` are shown from. A Matching result is a map
+    // without all that the pane shows (and without a row's flags): the
+    // library's own row stands in, null when the library has it no more.
+    function detailsRowOf(row) {
+        return row.unreadable === undefined && row.sourceId !== undefined ? root.libraryRow(row.sourceId) : row;
+    }
     // Opens the details of the row's track, or closes them where they are
-    // shown already. A Matching result is a map without all that the pane
-    // shows (and without a row's flags): the library's own row stands in.
+    // shown already.
     function toggleDetails(row) {
         if (root.showsDetailsOf(row)) {
             root.closeDetails();
             return;
         }
-        const full = row.unreadable === undefined && row.sourceId !== undefined ? root.libraryRow(row.sourceId) : row;
+        const full = root.detailsRowOf(row);
         if (full !== null) {
             root.openDetails(full);
         }

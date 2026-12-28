@@ -221,4 +221,28 @@ TestCase {
         compare(JSON.stringify(t.panel.trackPlaylistNames), JSON.stringify(["Held Playlist", "Held Reversed"]));
         compare(t.panel.trackCues.length, 3, "its cues too");
     }
+
+    // A result without details to show: greyed, with the reason.
+    function test_aMatchingResultWithoutDetailsSaysWhy_data() {
+        return [
+            {tag: "gone from the library", more: {sourceId: "999"},
+             text: "Track Details (no longer in this library)"},
+            {tag: "not read yet", more: {sourceId: "4", unreadable: true},
+             text: "Track Details (once the stick has been read again)"},
+        ];
+    }
+    function test_aMatchingResultWithoutDetailsSaysWhy(data) {
+        const t = makePage();
+        const candidate = Object.assign({title: "Held Track 1003", artist: "Held Artist", key: "", bpm: 0,
+            filePath: "/nonexistent/HELD/Contents/held-1003.mp3", streamingSource: "", artworkPath: "",
+            fallbackArtworkPath: "", playlistNames: []}, data.more);
+        findChild(t.page, "matchingPage").menuRequested(candidate, t.page);
+        tryCompare(t.menu, "opened", true);
+        const item = firstEntries(t.menu)[0];
+        compare(item.objectName, "trackDetailsItem");
+        compare(item.enabled, false);
+        compare(item.text, data.text);
+        closeMenu(t);
+        compare(t.page.trackPanelOpen, false);
+    }
 }
