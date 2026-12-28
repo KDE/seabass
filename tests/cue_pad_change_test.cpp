@@ -3095,7 +3095,18 @@ void syncMovedLoop()
     check(plan.padNote.find("Pad 1 loop goes onto pad 7 in rekordbox") != std::string::npos,
           what + ": the row says where the loop goes: " + plan.padNote);
     const auto before = stick.contents();
-    const Lines rest = restOf(stick, 7);
+    // Pad 2 has no name in rekordbox and one somebody typed in Engine, which
+    // the write brings along (#549). As rekordbox writes that cue with this
+    // name: nothing else of the entry is another.
+    const testing::DressedCue unnamed = testing::dressedCues()[1];
+    testing::DressedCue named = unnamed;
+    named.name = "Zwei";
+    check(unnamed.pad == 2 && std::string(unnamed.name).empty()
+              && newerEntryOf(stick, 2) == testing::asRekordboxWrites(unnamed),
+          what + ": pad 2 is as rekordbox wrote it, without a name");
+    Lines rest = restOf(stick, 7);
+    std::replace(rest.begin(), rest.end(), std::pair{std::string("PCO2 pad 2"), testing::asRekordboxWrites(unnamed)},
+                 std::pair{std::string("PCO2 pad 2"), testing::asRekordboxWrites(named)});
     const auto engineBefore = engineLoops(stick);
     const std::string engineRest = stick.engineBut(0);
     const auto result = saved(stick, {syncChange(stick, plan)}, what);
@@ -3122,6 +3133,7 @@ void syncMovedLoop()
     Lines sortedBefore = rest;
     std::sort(sortedNow.begin(), sortedNow.end());
     std::sort(sortedBefore.begin(), sortedBefore.end());
+    check(newerEntryOf(stick, 2) == testing::asRekordboxWrites(named), what + ": pad 2 gets the name typed in Engine alone");
     check(sortedNow == sortedBefore, what + ": every other entry and the memory lists byte for byte:" + differs);
     memoryListEnds(stick, what);
     bool tableRow = false;
