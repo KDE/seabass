@@ -300,7 +300,10 @@ Window {
                 : index % 2 === 0 ? Theme.rowEven : Theme.rowOdd
 
             RowLayout {
+                id: rowCells
                 anchors.fill: parent
+                anchors.topMargin: -RowSizes.overhang(rowCells.implicitHeight, row.height)
+                anchors.bottomMargin: anchors.topMargin
                 anchors.leftMargin: Theme.tightSpacing
                 anchors.rightMargin: Theme.tightSpacing
                 spacing: Theme.rowSpacing

@@ -7486,7 +7486,10 @@ Page {
                     // The page's column geometry, which the header row
                     // above reads too.
                     RowLayout {
+                        id: rowCells
                         anchors.fill: parent
+                        anchors.topMargin: -RowSizes.overhang(rowCells.implicitHeight, trackDelegate.height)
+                        anchors.bottomMargin: anchors.topMargin
                         anchors.leftMargin: root.trackRowInset
                         anchors.rightMargin: root.trackRowInset
                         spacing: root.trackColumnSpacing
@@ -8057,6 +8060,7 @@ Page {
                             keyName: key
                             notation: root.appSettingsController.keyNotation
                             Layout.preferredWidth: root.keyColumnWidth
+                            Layout.preferredHeight: Math.min(implicitHeight, Math.floor(root.rowHeight))
                         }
                         Label {
                             textFormat: Text.PlainText

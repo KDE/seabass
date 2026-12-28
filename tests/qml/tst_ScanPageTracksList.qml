@@ -872,7 +872,8 @@ TestCase {
 
     readonly property var zoomRowHeights: [28, 40, 56, 80, 112]
     function zoomCover(stop) {
-        return stop === 2 ? Theme.iconSizeNormal : Theme.scaled([20, 32, 40, 64, 96][stop]);
+        // With the system's font, but always inside the row.
+        return Math.min(Theme.scaled([20, 32, 40, 64, 96][stop]), zoomRowHeights[stop] - 4);
     }
 
     function zoomTo(t, stop) {
@@ -2340,31 +2341,55 @@ TestCase {
     // The buttons at a row's end stay in it at every zoom, and do not push
     // the rest of the row off its middle; a click at a button's edge is its
     // own row's (#564).
+    // Also with a larger system font (13 points, a Mac's number, makes every
+    // Theme.scaled() length 1.3 times as long at 96 dpi), and with a cell
+    // higher than the row.
     function test_aRowsButtonsStayInTheirRow_data() {
-        return [{tag: "Compact", stop: 0}, {tag: "Small", stop: 1}, {tag: "Normal", stop: 2}, {tag: "Extra large", stop: 4}];
+        const rows = [];
+        for (const points of [0, 13]) {
+            ["Compact", "Small", "Normal", "Large", "Extra large"].forEach((name, stop) => rows.push(
+                {tag: name + (points > 0 ? ", " + points + " points" : ""), stop: stop, points: points}));
+        }
+        return rows;
+    }
+    // What is not in its place in `row`, all of it, "" for nothing.
+    function misplacedCells(row, stop) {
+        const wrong = [];
+        const inside = ["trackRowMenuButton", "trackRowDetailsButton", "rowCell_artwork", "rowCell_key"];
+        const centred = inside.concat(["rowCell_title", "rowCell_bpm", "rowCell_duration", "cueCountLabel"],
+                                      stop === 0 ? ["rowTitle"] : []);
+        for (const name of centred) {
+            const cell = findChild(row, name);
+            if (cell === null || !cell.visible || cell.height <= 0) {
+                wrong.push(name + " is not shown");
+                continue;
+            }
+            const top = cell.mapToItem(row, 0, 0).y;
+            const middle = top + cell.height / 2;
+            if (inside.includes(name) && (top < 0 || top + cell.height > row.height)) {
+                wrong.push(name + " is not in its row: " + top + " to " + (top + cell.height));
+            }
+            if (Math.abs(middle - row.height / 2) > 1) {
+                wrong.push(name + " is not centred: " + middle);
+            }
+        }
+        return wrong.length > 0 ? "row of " + row.height + ": " + wrong.join("; ") : "";
     }
     function test_aRowsButtonsStayInTheirRow(data) {
+        SystemFontMetrics.generalPointSizeOverride = data.points;
         const t = makeZoomPage(6);
         zoomTo(t, data.stop);
         const row = trackRow(t, 1);
-        for (const name of ["trackRowMenuButton", "trackRowDetailsButton"]) {
-            const button = findChild(row, name);
-            const top = button.mapToItem(row, 0, 0).y;
-            verify(button.visible && button.height > 0, name + " is there");
-            verify(top >= 0 && top + button.height <= row.height,
-                   name + " is in its row of " + row.height + ": " + top + " to " + (top + button.height));
-        }
-        const centred = ["trackRowMenuButton", "trackRowDetailsButton", "rowCell_artwork", "rowCell_title", "rowCell_key",
-                         "rowCell_bpm", "rowCell_duration", "cueCountLabel"];
-        if (data.stop === 0) {
-            centred.push("rowTitle");
-        }
-        for (const name of centred) {
-            const cell = findChild(row, name);
-            verify(cell.visible, name + " is shown");
-            const middle = cell.mapToItem(row, 0, cell.height / 2).y;
-            verify(Math.abs(middle - row.height / 2) <= 1, name + " is centred: " + middle + " in " + row.height);
-        }
+        const asItIs = misplacedCells(row, data.stop);
+        // Text higher than the row, whatever the font of this machine.
+        const bpm = findChild(row, "rowCell_bpm");
+        bpm.font.pixelSize = row.height + 10;
+        verify(waitForPolish(t.page));
+        waitForRendering(t.page);
+        verify(bpm.implicitHeight > row.height, "a cell higher than the row");
+        const withATallCell = misplacedCells(row, data.stop);
+        compare([asItIs, withATallCell].filter(text => text.length > 0).join("\nwith a tall cell, "), "");
+
         const arrow = findChild(row, "trackRowDetailsButton");
         compare(arrow.width, t.page.detailsColumnWidth);
         if (data.stop === 0) {

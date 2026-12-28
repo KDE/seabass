@@ -2638,7 +2638,8 @@ TestCase {
 
     readonly property var zoomRowHeights: [28, 40, 56, 80, 112]
     function zoomCover(stop) {
-        return stop === 2 ? Theme.iconSizeNormal : Theme.scaled([20, 32, 40, 64, 96][stop]);
+        // With the system's font, but always inside the row.
+        return Math.min(Theme.scaled([20, 32, 40, 64, 96][stop]), zoomRowHeights[stop] - 4);
     }
 
     // The page at a stop, settled: the size animation done.
