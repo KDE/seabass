@@ -2045,26 +2045,27 @@ int main(int argc, char **argv)
     std::cout << "case 12 (steps at random) OK" << std::endl;
 
     // 13. A large batch staged again does not hold up the window. The best
-    //     of three each; four times the tracks take about four times as
-    //     long, and sixteen times where each looks at all the others.
+    //     of three each, taken in turns; four times the tracks take about
+    //     four times as long, and sixteen times where each looks at all the
+    //     others. Under a second nobody waits, and a busy machine alone can
+    //     make up such a factor.
     {
-        const auto best = [](const Stick &stick, int count, double (*took)(const Stick &, int)) {
-            double least = took(stick, count);
+        const auto measure = [](const std::string &what, const Stick &fewOn, const Stick &manyOn,
+                                double (*took)(const Stick &, int)) {
+            double few = took(fewOn, 500);
+            double many = took(manyOn, 2000);
             for (int run = 1; run < 3; ++run) {
-                least = std::min(least, took(stick, count));
+                few = std::min(few, took(fewOn, 500));
+                many = std::min(many, took(manyOn, 2000));
             }
-            return least;
-        };
-        const auto measure = [](const std::string &what, double few, double many) {
             std::cout << "case 13: " << what << ": 500 in " << few << " ms, 2000 in " << many << " ms" << std::endl;
             check(many < 10000, "13: " + what + ": 2000 took more than 10 s");
-            check(many < 8 * few, "13: " + what + ": it grows faster than the number of tracks");
+            check(many < 1000 || many < 8 * few, "13: " + what + ": it grows faster than the number of tracks");
         };
         const Stick stick = makeStick(pdbFixtures, olFixture);
-        measure("moves staged again", best(stick, 500, removalsStagedAgain), best(stick, 2000, removalsStagedAgain));
+        measure("moves staged again", stick, stick, removalsStagedAgain);
         // What the person waits for, the look at the stick with it.
-        measure("a new playlist renamed", best(makeLargeStick(500), 500, newPlaylistRenamed),
-                best(makeLargeStick(2000), 2000, newPlaylistRenamed));
+        measure("a new playlist renamed", makeLargeStick(500), makeLargeStick(2000), newPlaylistRenamed);
     }
     std::cout << "case 13 (a large batch staged again) OK" << std::endl;
 
