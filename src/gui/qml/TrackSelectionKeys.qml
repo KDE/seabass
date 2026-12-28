@@ -33,9 +33,15 @@ Item {
 
     visible: false
 
+    // Where the keys go on from: kept when the row is deselected.
     function currentRow() {
         const id = root.tracks.currentSourceId;
         return id.length > 0 ? root.tracks.indexOfSourceId(id) : -1;
+    }
+    // The current row while it is selected, else -1: only that one is kept
+    // in sight.
+    function currentSelectedRow() {
+        return root.tracks.isSelected(root.tracks.currentSourceId) ? root.currentRow() : -1;
     }
 
     // One row, by its number in the list. The keyboard leaves a button of
@@ -74,16 +80,16 @@ Item {
         function onSelectionChanged() { root.syncCurrentIndex(); }
     }
 
-    // The row is in sight whole or in part.
+    // The selected row is in sight whole or in part.
     function currentInView() {
-        const row = root.currentRow();
+        const row = root.currentSelectedRow();
         const item = row >= 0 ? root.list.itemAtIndex(row) : null;
         return item !== null && item.y + item.height > root.list.contentY && item.y < root.list.contentY + root.list.height;
     }
     // Clear of what lies over the list's end too (its bottom margin), where
     // the list is long enough to scroll.
     function showCurrentRow() {
-        const row = root.currentRow();
+        const row = root.currentSelectedRow();
         if (row < 0) {
             return;
         }

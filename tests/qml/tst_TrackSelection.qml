@@ -417,6 +417,20 @@ TestCase {
         compare(keys.currentInView(), false);
     }
 
+    // Deselected, a row is no reason to move the list.
+    function test_aSortDoesNotFollowADeselectedRow() {
+        const t = makePage(100);
+        clickRow(t, 2);
+        keyClick(Qt.Key_Escape);
+        compare(selectedId(t), "");
+        t.page.sortByColumn("title");
+        t.page.sortByColumn("title");
+        compare(t.tracks.indexOfSourceId("3"), 97);
+        settle(t);
+        const first = t.list.indexAt(200, t.list.contentY + 1);
+        verify(first >= 0 && first < 50, "the list stays at its beginning: " + first);
+    }
+
     function test_aSearchDeselectsWhatItHides() {
         const t = makePage(12);
         clickRow(t, 2);
