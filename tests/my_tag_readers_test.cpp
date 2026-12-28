@@ -344,6 +344,23 @@ void damagedFiles()
         f.put(name, 0x40, 1);
         f.put(name + 1, 0xffff, 2);
     }, {"3"});
+    damaged("tag-name-too-long-utf16", [](File &f) {
+        const std::size_t name = f.tag(kFifteen).row + 31;
+        f.put(name, 0x90, 1);
+        f.put(name + 1, 0xffff, 2);
+    }, {"3"});
+    // The same row first on its page, every good row behind it: the rows
+    // before it in the index are gone ones.
+    damaged("tag-name-too-long-first-on-the-page", [](File &f) {
+        const File::Slot first = f.tag(1);
+        const File::Slot fifteen = f.tag(kFifteen);
+        const std::uint32_t firstRow = f.get(first.offsetAt, 2);
+        f.put(first.offsetAt, f.get(fifteen.offsetAt, 2), 2);
+        f.put(fifteen.offsetAt, firstRow, 2);
+        const std::size_t name = f.tag(kFifteen).row + 31;
+        f.put(name, 0x40, 1);
+        f.put(name + 1, 0xffff, 2);
+    }, {"3"});
     // Bytes that are UTF-8 where the format has ASCII: not guessed at.
     damaged("tag-name-of-other-bytes", [](File &f) { f.put(f.tag(kFifteen).row + 32, 0xbcc3, 2); }, {"3"});
     damaged("category-row-gone", [](File &f) { f.clearPresent(f.tag(4)); }, {"1"});
