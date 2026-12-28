@@ -65,6 +65,12 @@ public:
             return;
         }
         if (done > m_steps.back().done) {
+            // The first step after a hang starts the pace again: the hang
+            // said nothing about how long the steps after it take.
+            if (stalled(nowMs)) {
+                restart(nowMs, done, total);
+                return;
+            }
             m_steps.push_back({nowMs, done});
         }
         // Forget steps older than the window, but keep the last few.
@@ -78,9 +84,7 @@ public:
             m_eta = -1;
             return;
         }
-        const double perStep = static_cast<double>(last.ms - front.ms) / 1000.0 / static_cast<double>(last.done - front.done);
-        const double since = static_cast<double>(nowMs - last.ms) / 1000.0;
-        if (since > std::max(stallSteps * perStep, static_cast<double>(windowMs) / 1000.0)) {
+        if (stalled(nowMs)) {
             m_eta = -1;
             return;
         }
@@ -97,6 +101,20 @@ public:
         }
         m_eta = TransferEstimate::rounded(std::max(raw, 0.0), m_eta);
         m_etaAt = nowMs;
+    }
+
+    // True when the step under way has taken far longer than the steps
+    // before it (and at least the whole window).
+    bool stalled(std::int64_t nowMs) const
+    {
+        if (m_steps.size() < 2) {
+            return false;
+        }
+        const Step &front = m_steps.front();
+        const Step &last = m_steps.back();
+        const double perStep = static_cast<double>(last.ms - front.ms) / 1000.0 / static_cast<double>(last.done - front.done);
+        const double since = static_cast<double>(nowMs - last.ms) / 1000.0;
+        return since > std::max(stallSteps * perStep, static_cast<double>(windowMs) / 1000.0);
     }
 
     // Seconds left, rounded; -1 for unknown.

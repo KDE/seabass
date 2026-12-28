@@ -103,12 +103,12 @@ TestCase {
         // A step that hangs: unknown, not a guess growing without end.
         overlay.estimate.clockMs = 13000 + 20 * 4000 + 60000;
         compare(overlay.etaText, "", "a hanging step says nothing");
+        // The hang says nothing about the steps after it: the pace starts
+        // again from the first step after it, four seconds a step, 59 left.
         overlay.current = 37;
-        overlay.estimate.clockMs = 13000 + 20 * 4000 + 64000;
-        overlay.current = 38;
-        overlay.estimate.clockMs = 13000 + 20 * 4000 + 68000;
-        overlay.current = 39;
-        verify(overlay.etaText.length > 0, "and it comes back once steps come");
+        compare(overlay.etaText, "", "the first step after the hang starts again");
+        stepAlong(overlay, 13000 + 20 * 4000 + 60000, 37, 4, 4000);
+        compare(overlay.etaText, "about 4 minutes remaining", "the pace after the hang, not with it");
 
         // Done, or no longer busy: nothing.
         overlay.current = 100;

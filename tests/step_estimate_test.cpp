@@ -147,6 +147,7 @@ int main()
         CHECK(job.est.etaSeconds() == -1, "unknown while one step hangs");
         job.runFor(30000, [](std::int64_t) { return 1000; });
         CHECK(job.est.etaSeconds() > 0, "back when steps come again");
+        CHECK(near(job.est.etaSeconds(), (job.total - job.done) * 1.0, 0.15), "at the pace after the hang, not with it");
     }
 
     // Above a day: never shown.
