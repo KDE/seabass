@@ -70,7 +70,9 @@ TestCase {
         if (!item) {
             return;
         }
-        if (item instanceof AbstractButton) {
+        // By what every button has: `instanceof AbstractButton` is true only
+        // of an AbstractButton written as such, not of a Button or ToolButton.
+        if (item.autoExclusive !== undefined && item.focusPolicy !== undefined) {
             item.focusPolicy = Qt.TabFocus;
         }
         for (let i = 0; i < item.children.length; ++i) {
@@ -161,6 +163,9 @@ TestCase {
         tryVerify(() => !stack.busy, 5000, "the page has slid in");
         waitForPolish(testCase.Window.window);
         allFocusless(env.window ? env.window.contentItem : env.page);
+        for (const name of ["saveButton", "closeTrackPanelButton"]) {
+            compare(findChild(env.page, name).focusPolicy, Qt.TabFocus, name + " takes no focus on a click");
+        }
         return env;
     }
 
