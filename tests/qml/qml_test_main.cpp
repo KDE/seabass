@@ -4247,11 +4247,13 @@ public:
     Q_INVOKABLE void holdNamesUnread(int n) { m_namesUnread = n; }
     // The next holdCues: its catalog read had to leave out `leftOut`
     // track entries of a damaged export.pdb, and its playlists when
-    // `playlistsUnread` (domain::CatalogDamage, #508).
+    // `playlistsUnread` (domain::CatalogDamage, #508). A `leftOut` below
+    // zero: nobody knows how many (#568).
     seabass::domain::CatalogDamage m_damage;
     Q_INVOKABLE void holdDamagedEntries(int leftOut, bool playlistsUnread)
     {
-        m_damage.tracksLeftOut = static_cast<std::size_t>(leftOut);
+        m_damage.tracksLeftOut = static_cast<std::size_t>(std::max(leftOut, 0));
+        m_damage.tracksUncounted = leftOut < 0;
         m_damage.playlistsUnread = playlistsUnread ? "a damaged row" : "";
     }
     static std::string manyArtistsOf(int i)

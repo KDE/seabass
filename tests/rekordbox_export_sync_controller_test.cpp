@@ -5432,6 +5432,28 @@ void testDamagedPdbEntry(const fs::path &fixture)
     assert(controller.tracksLeftOutNote().isEmpty() && "nothing left out, no note");
     std::cout << "case 25a2 (#508: the next whole Sync finds the record whole) OK\n";
 
+    // The page that track is on says it is of another table (#568): every
+    // track on it is missing, and nobody knows how many those are.
+    {
+        std::string foreign = wholeBytes;
+        const std::size_t pageSize = static_cast<unsigned char>(foreign[4]) | static_cast<unsigned char>(foreign[5]) << 8;
+        foreign[foreign.find(lostPath) / pageSize * pageSize + 8] = '\x63';
+        std::ofstream(pdb, std::ios::binary | std::ios::trunc) << foreign;
+    }
+    seabass::gui::LibraryCatalogCache::instance().invalidateEveryCatalogOn(testing::stickRootOf(stick));
+    analyze(controller, stick);
+    assert(controller.errorMessage().isEmpty() && controller.hasBaseline());
+    if (controller.tracksLeftOutNote()
+        != "Some tracks could not be read from export.pdb, because part of its track list is damaged, so this Sync "
+           "leaves them out, and removes no track from Engine DJ until they read. Export your library from rekordbox "
+           "again.") {
+        std::cerr << "said: " << controller.tracksLeftOutNote().toStdString() << "\n";
+        assert(false && "the page says that tracks are missing, without a number");
+    }
+    assert(count(controller, "tracksToRemove") == 0 && "no removal is offered while a page of tracks is missing");
+    std::cout << "case 25a3 (#568: a page of tracks that is not the table's own: no removal offered) OK\n";
+    std::ofstream(pdb, std::ios::binary | std::ios::trunc) << wholeBytes;
+
     // A damaged playlist entry: Sync stops, saying so, as it did.
     std::string listName;
     {

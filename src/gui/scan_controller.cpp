@@ -664,6 +664,7 @@ void ScanController::scan(const QString &format, const QString &path, const QStr
     setErrorMessage({}, false);
     setPlaylistsRead({});
     m_tracksLeftOut = 0;
+    m_tracksUncounted = false;
     setScanProgress(0, 0);
     setBusy(true);
 
@@ -1022,6 +1023,7 @@ void ScanController::publishTracks(ScanTaskResult &result)
     setShowRecordings(false);
     setPlaylistsRead(result.playlistReadError);
     m_tracksLeftOut = result.damage.tracksLeftOut;
+    m_tracksUncounted = result.damage.tracksUncounted;
     emit playlistNamesChanged();
     applyFilters();
 
@@ -2846,6 +2848,10 @@ QString ScanController::namesUnreadNote() const
 
 QString ScanController::tracksLeftOutNote() const
 {
+    if (m_tracksUncounted) {
+        return QStringLiteral("Some tracks could not be read from export.pdb, because part of its track list is "
+                              "damaged, so they are not in this list. Export your library from rekordbox again.");
+    }
     if (m_tracksLeftOut == 0) {
         return {};
     }

@@ -36,12 +36,18 @@ std::string extAnlzPath(const std::string &pioneerRoot, const std::string &analy
 // the ".EXT" sibling.
 std::string datAnlzPath(const std::string &pioneerRoot, const std::string &analyzePath);
 
+// Whether the page says it is page `index` and one of this table's. The
+// rows of one that says another type parse as nothing at all.
+bool pageBelongsTo(const rekordbox_pdb_t::table_t &table, const rekordbox_pdb_t::page_t &page, std::uint32_t index);
+
 // Walks every page of a table, invoking visitDataPage(page) for each page
 // that actually holds row data. A chain that comes back to a page it has
 // passed never reaches the table's last page: refused with
-// std::runtime_error rather than walked for ever.
-template<typename Visitor>
-void forEachDataPage(rekordbox_pdb_t::table_t &table, Visitor visitDataPage)
+// std::runtime_error rather than walked for ever. A page that is not the
+// table's own (#568) is not visited: foreignPage(index) is called for it,
+// and the walk goes on where it leads.
+template<typename Visitor, typename Foreign>
+void forEachDataPage(rekordbox_pdb_t::table_t &table, Visitor visitDataPage, Foreign foreignPage)
 {
     uint32_t lastIndex = table.last_page()->index();
     rekordbox_pdb_t::page_ref_t *pageRef = table.first_page();
@@ -53,14 +59,34 @@ void forEachDataPage(rekordbox_pdb_t::table_t &table, Visitor visitDataPage)
                                      + " and never reach the table's last page, " + std::to_string(lastIndex));
         }
         rekordbox_pdb_t::page_t *page = pageRef->body();
-        if (page->is_data_page()) {
+        if (!pageBelongsTo(table, *page, pageRef->index())) {
+            foreignPage(pageRef->index());
+        } else if (page->is_data_page()) {
             visitDataPage(page);
         }
-        if (page->page_index() == lastIndex) {
+        if (pageRef->index() == lastIndex) {
             break;
         }
         pageRef = page->next_page();
     }
+}
+
+// A page listed as one of a table's is not. Its message says what happened
+// and what to do.
+class ForeignPage : public std::runtime_error
+{
+public:
+    using std::runtime_error::runtime_error;
+};
+[[noreturn]] void refuseForeignPage(const rekordbox_pdb_t::table_t &table, std::uint32_t index);
+
+// The same, for whoever needs every row: a page that is not the table's own
+// is refused with ForeignPage, since its rows would be missing
+// without a word. Every writer walks this way.
+template<typename Visitor>
+void forEachDataPage(rekordbox_pdb_t::table_t &table, Visitor visitDataPage)
+{
+    forEachDataPage(table, visitDataPage, [&table](std::uint32_t index) { refuseForeignPage(table, index); });
 }
 
 // Where the rows of a data page end and the index of its rows begins,

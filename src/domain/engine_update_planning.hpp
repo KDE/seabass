@@ -722,6 +722,10 @@ struct EngineUpdateInput
     // domain::CatalogDamage::tracksLeftOut): any of Engine's tracks may be
     // one of them, so none counts as removed in rekordbox.
     std::size_t rekordboxTracksLeftOut = 0;
+    // And more of them, nobody knows how many (#568,
+    // domain::CatalogDamage::tracksUncounted).
+    bool rekordboxTracksUncounted = false;
+    bool rekordboxTracksMissing() const { return rekordboxTracksLeftOut > 0 || rekordboxTracksUncounted; }
 };
 
 // #361: Engine's playlist that holds tracks and playlists at once is a

@@ -34,7 +34,7 @@ AnlzPathIndex::AnlzPathIndex(const std::string &pioneerRoot)
         if (table->type() != Pdb::PAGE_TYPE_TRACKS) {
             continue;
         }
-        forEachDataPage(*table, [&](Pdb::page_t *page) {
+        const auto indexPage = [&](Pdb::page_t *page) {
             for (const auto &group : *page->row_groups()) {
                 for (const auto &row : *group->rows()) {
                     if (!row->present()) {
@@ -51,7 +51,10 @@ AnlzPathIndex::AnlzPathIndex(const std::string &pioneerRoot)
                     }
                 }
             }
-        });
+        };
+        // A track on a page that is not the table's own has no path here,
+        // as the list does not have the track (#568).
+        forEachDataPage(*table, indexPage, [](std::uint32_t) {});
     }
 }
 

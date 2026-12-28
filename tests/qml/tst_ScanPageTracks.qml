@@ -2136,6 +2136,19 @@ TestCase {
         browseFixture.releaseCues();
         browseFixture.waitForScans();
 
+        // Nobody knows how many (#568).
+        browseFixture.holdDamagedEntries(-1, false);
+        browseFixture.holdCues(3);
+        const some = makePage();
+        some.playlistSidebarOpen = true;
+        tryCompare(findChild(some, "trackListView"), "count", 3, 60000);
+        tryCompare(findChild(some, "tracksLeftOutNotice"), "visible", true);
+        compare(findChild(some, "tracksLeftOutNotice").text, "Some tracks could not be read from export.pdb, because "
+                + "part of its track list is damaged, so they are not in this list. Export your library from "
+                + "rekordbox again.");
+        browseFixture.releaseCues();
+        browseFixture.waitForScans();
+
         browseFixture.holdCues(3);
         const whole = makePage();
         whole.playlistSidebarOpen = true;

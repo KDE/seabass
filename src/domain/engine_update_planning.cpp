@@ -1168,14 +1168,16 @@ private:
                 const auto importIt = in.enginePdbImportKey.find(e->sourceId);
                 return importIt == in.enginePdbImportKey.end() || importIt->second != 0;
             }();
-            if (in.rekordboxTracksLeftOut > 0 && removalOffered) {
+            if (in.rekordboxTracksMissing() && removalOffered) {
                 const std::size_t leftOut = in.rekordboxTracksLeftOut;
                 EngineOwnItem kept;
                 kept.engine = *e;
                 kept.header = makeHeader(
                     itemKeyText, false, false, EngineUpdateReason::EngineOwn,
                     "rekordbox does not list this track now, but "
-                        + (leftOut == 1 ? std::string("1 track in export.pdb could not be read, and this may be it")
+                        + (in.rekordboxTracksUncounted
+                               ? std::string("some tracks in export.pdb could not be read, and this may be one of them")
+                               : leftOut == 1 ? std::string("1 track in export.pdb could not be read, and this may be it")
                                         : std::to_string(leftOut)
                                               + " tracks in export.pdb could not be read, and this may be one of them")
                         + ". Seabass removes no track while one is missing. Export your library from rekordbox again.",
@@ -1306,7 +1308,7 @@ private:
         }
         // A member that did not read may be any of `b`'s, so `r` may hold
         // what `b` held (#508): the same playlist renamed, as it reads.
-        if (in.rekordboxTracksLeftOut > 0) {
+        if (in.rekordboxTracksMissing()) {
             return false;
         }
         const std::set<std::string> before(b.members.begin(), b.members.end());
@@ -1798,7 +1800,7 @@ private:
         // A track rekordbox does not list at all, while a track entry is
         // left out, may be that one, in `r` (#508): neither kept nor lost,
         // so not counted.
-        if (in.rekordboxTracksLeftOut > 0) {
+        if (in.rekordboxTracksMissing()) {
             std::erase_if(held, [&](const std::string &member) { return !rByKey.count(member); });
         }
         const std::set<std::string> rSet(r.members.begin(), r.members.end());
@@ -3719,7 +3721,7 @@ private:
             // that copy in the entry that did not read.
             std::set<std::string> swapped;
             for (const auto &key : rm) {
-                if (!addSet.count(key) || in.rekordboxTracksLeftOut > 0) {
+                if (!addSet.count(key) || in.rekordboxTracksMissing()) {
                     continue;
                 }
                 for (const auto &other : em) {

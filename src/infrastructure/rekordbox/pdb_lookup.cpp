@@ -56,6 +56,22 @@ std::string sqlText(Pdb::device_sql_string_t *s)
     return "";
 }
 
+bool pageBelongsTo(const Pdb::table_t &table, const Pdb::page_t &page, std::uint32_t index)
+{
+    // exportExt.pdb numbers its tables on its own (specs/rekordbox_pdb.ksy).
+    const bool sameType = table._root()->is_ext() ? page.type_ext() == table.type_ext() : page.type() == table.type();
+    return sameType && page.page_index() == index;
+}
+
+void refuseForeignPage(const Pdb::table_t &table, std::uint32_t index)
+{
+    const bool ext = table._root()->is_ext();
+    const int type = ext ? static_cast<int>(table.type_ext()) : static_cast<int>(table.type());
+    throw ForeignPage(std::string(ext ? "exportExt.pdb" : "export.pdb") + " is damaged: page " + std::to_string(index) + " is listed as one of table "
+                             + std::to_string(type)
+                             + " but is not, so what it held is unknown. Export your library from rekordbox again");
+}
+
 std::optional<std::int64_t> pageRowsEnd(Pdb::page_t &page)
 {
     // specs/rekordbox_pdb.ksy: a page starts with 40 bytes about itself. The
@@ -124,7 +140,7 @@ std::string keyNameOf(Pdb &pdb, uint32_t keyId)
         if (table->type() != Pdb::PAGE_TYPE_KEYS) {
             continue;
         }
-        forEachDataPage(*table, [&](Pdb::page_t *page) {
+        const auto keysOf = [&](Pdb::page_t *page) {
             // A damaged key row is skipped, as the reader skips it (#506):
             // it costs another track's key nothing.
             forEachRowOnPage(
@@ -136,7 +152,8 @@ std::string keyNameOf(Pdb &pdb, uint32_t keyId)
                     }
                 },
                 [](const std::exception &) {});
-        });
+        };
+        forEachDataPage(*table, keysOf, [](std::uint32_t) {});  // as a damaged row
     }
     return name;
 }
@@ -160,7 +177,7 @@ std::optional<TrackFiles> findTrackFiles(const std::string &pioneerRoot, uint32_
         if (table->type() != Pdb::PAGE_TYPE_TRACKS || result) {
             continue;
         }
-        forEachDataPage(*table, [&](Pdb::page_t *page) {
+        const auto lookOn = [&](Pdb::page_t *page) {
             if (result) {
                 return;
             }
@@ -199,7 +216,10 @@ std::optional<TrackFiles> findTrackFiles(const std::string &pioneerRoot, uint32_
                     return;
                 }
             }
-        });
+        };
+        // A track on a page that is not the table's own is not found, as
+        // the list does not have it (#568).
+        forEachDataPage(*table, lookOn, [](std::uint32_t) {});
     }
     return result;
 }

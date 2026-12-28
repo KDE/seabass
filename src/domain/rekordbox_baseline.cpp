@@ -806,7 +806,7 @@ RekordboxBaseline nextBaseline(const RekordboxBaseline *previous, const std::vec
                                const std::map<std::string, std::string> &declined,
                                const std::function<std::string(const std::string &)> &stickRelativeOf,
                                const std::function<std::string(const std::string &)> &pathKeyOf, BaselineGaps *gaps,
-                               std::size_t tracksLeftOut)
+                               bool tracksMissing)
 {
     RekordboxBaseline next = baselineFrom(rekordboxNow, playlists, sequence, stickRelativeOf, pathKeyOf, gaps);
     if (previous) {
@@ -860,7 +860,7 @@ RekordboxBaseline nextBaseline(const RekordboxBaseline *previous, const std::vec
     for (const auto &[key, hash] : declined) {
         kept.insert(key);
     }
-    if (previous && tracksLeftOut > 0) {
+    if (previous && tracksMissing) {
         // Track entries were left out of this read (#508): any track the
         // record has and the list lacks may be one of them, so the record
         // keeps its row, its places and what was left out of a Sync about

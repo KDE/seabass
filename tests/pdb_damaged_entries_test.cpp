@@ -419,6 +419,26 @@ void syncOffersNoRemovalCase(const fs::path &fixture, const fs::path &scratch)
         assert(false && "Engine's own track is said as before: no record ever had it in rekordbox");
     }
 
+    // More are missing than anybody can count (#568): the same, without a
+    // number.
+    for (const std::size_t counted : {0, 1}) {
+        in.rekordboxTracksLeftOut = counted;
+        in.rekordboxTracksUncounted = true;
+        const auto uncounted = domain::EngineUpdatePlanner::plan(in);
+        assert(uncounted.tracksToRemove.empty() && "no removal is offered while tracks are missing");
+        const auto row = std::find_if(uncounted.engineOwnKept.begin(), uncounted.engineOwnKept.end(),
+                                      [&](const auto &k) { return k.engine.filePath == lostPath; });
+        assert(row != uncounted.engineOwnKept.end());
+        if (row->header.reasonText
+            != "rekordbox does not list this track now, but some tracks in export.pdb could not be read, and this "
+               "may be one of them. Seabass removes no track while one is missing. Export your library from "
+               "rekordbox again.") {
+            std::cerr << "said: " << row->header.reasonText << "\n";
+            assert(false && "the kept row says so without a number");
+        }
+    }
+    in.rekordboxTracksUncounted = false;
+
     // The same read whole: the removal is what a whole list asks.
     in.rekordboxTracksLeftOut = 0;
     const auto whole = domain::EngineUpdatePlanner::plan(in);

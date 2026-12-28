@@ -962,6 +962,7 @@ private:
     QString m_playlistReadError;
     // Track entries of a damaged export.pdb the last scan left out (#508).
     std::size_t m_tracksLeftOut = 0;
+    bool m_tracksUncounted = false;  // and more, nobody knows how many (#568)
 
     AsyncRequest<std::vector<domain::Track>> m_rowsRequest{this, nullptr};
 };

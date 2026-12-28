@@ -22,11 +22,15 @@ struct CatalogDamage
     // Track entries left out of the list: their file path could not be
     // read, so nothing could say which file they are.
     std::size_t tracksLeftOut = 0;
+    // More track entries are missing than tracksLeftOut says, and nobody
+    // knows how many (#568): a whole part of the track list did not read.
+    bool tracksUncounted = false;
     // Why the playlists could not be read, empty when they could. Every
     // track then comes back in no playlist.
     std::string playlistsUnread;
 
-    bool any() const { return tracksLeftOut > 0 || !playlistsUnread.empty(); }
+    bool tracksMissing() const { return tracksLeftOut > 0 || tracksUncounted; }
+    bool any() const { return tracksMissing() || !playlistsUnread.empty(); }
 };
 
 // The error a read that may not go on without what was left out stops
@@ -34,7 +38,9 @@ struct CatalogDamage
 inline std::string catalogDamageText(const CatalogDamage &damage)
 {
     std::string text;
-    if (damage.tracksLeftOut > 0) {
+    if (damage.tracksUncounted) {
+        text = "Some tracks in export.pdb could not be read, because part of its track list is damaged.";
+    } else if (damage.tracksLeftOut > 0) {
         text = damage.tracksLeftOut == 1
             ? std::string("1 track in export.pdb could not be read, because its entry is damaged.")
             : std::to_string(damage.tracksLeftOut) + " tracks in export.pdb could not be read, because their entries "

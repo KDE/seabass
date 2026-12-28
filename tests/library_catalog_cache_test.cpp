@@ -1815,6 +1815,21 @@ void damagedCatalogCases(const std::filesystem::path &fixture)
         assert(again.damage.tracksLeftOut == 2 && reads == 1 && "from the cache as from the read");
     }
 
+    {
+        // Nobody knows how many are missing (#568): no number is said.
+        LibraryCatalogCache cache(
+            [&](Detail, const std::string &, const std::string &, std::vector<seabass::domain::Track> &tracks,
+                LibraryCatalogCache::StageNotes &notes, seabass::application::ProgressReporter &, CancellationToken) {
+                tracks = oneTrack("1");
+                notes.damage.tracksUncounted = true;
+            },
+            mtimeFn);
+        assert(refusal([&] { (void)cache.tracksFor("rekordbox", "/stick", Detail::Tracks); })
+               == "Some tracks in export.pdb could not be read, because part of its track list is damaged. Export your "
+                  "library from rekordbox again.");
+        assert(cache.stagedTracksAllowingDamage("rekordbox", "/stick", Detail::Tracks).damage.tracksUncounted);
+    }
+
     // The real stage, on an export.pdb with one track entry whose file path
     // does not read.
     const fs::path root = seabass::testing::scratchRoot() / "library_catalog_cache_test_damaged";

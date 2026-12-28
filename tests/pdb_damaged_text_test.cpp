@@ -6,10 +6,12 @@
 // left the page's stream failed, and every row behind it on that page was
 // lost with it, or the whole library where the page went on past sixteen
 // rows. Now it costs what #508 decided a damaged text costs: that value, or
-// that one row. Fixtures only, copied first.
+// that one row. And a page that is not its table's own (#568). Fixtures
+// only, copied first.
 #include <algorithm>
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -123,6 +125,23 @@ void overrunAt(std::string &bytes, std::size_t at, char kind)
 std::string overrun(std::string bytes, const std::string &text, char kind = LongAscii)
 {
     overrunAt(bytes, placeOf(bytes, text), kind);
+    return bytes;
+}
+
+std::uint32_t u32At(const std::string &bytes, std::size_t at)
+{
+    std::uint32_t value = 0;
+    for (std::size_t i = 4; i-- > 0;) {
+        value = value << 8 | static_cast<unsigned char>(bytes[at + i]);
+    }
+    return value;
+}
+
+// The file with the page a text is on saying it is of another table: one
+// byte of its type field.
+std::string ofAnotherTable(std::string bytes, std::size_t inPage)
+{
+    bytes[inPage / kPageSize * kPageSize + 8] = '\x63';
     return bytes;
 }
 
@@ -336,6 +355,9 @@ void unusedFilesCase(const fs::path &pdb, const std::string &bytes)
         return infrastructure::cleanup::scanUnusedFiles(pathToUtf8(stick), {},
                                                         application::CancellationToken::none(), 0);
     };
+    // Whose analysis and covers those are nobody knows (#568).
+    const auto page = scan(ofAnotherTable(bytes, placeOf(bytes, "Zztitle03")));
+    assert(!page.usable && !page.refusal.empty() && page.files.empty());
     const auto title = scan(overrun(bytes, "Zztitle03"));
     if (!title.refusal.empty()) {
         std::cerr << "refused: " << title.refusal << "\n";
@@ -347,6 +369,108 @@ void unusedFilesCase(const fs::path &pdb, const std::string &bytes)
         assert(!refused.usable && !refused.refusal.empty() && refused.files.empty());
     }
     std::cout << "Free Up Space beside a damaged text OK\n";
+}
+
+// A page in the chain of a table that says it is of another one (#568): its
+// rows parsed as nothing, and nobody said that they were missing.
+void foreignPageCase(const fs::path &pdb, const std::string &bytes, const Read &whole)
+{
+    const std::string pioneer = pathToUtf8(pdb.parent_path().parent_path());
+    const std::size_t place = placeOf(bytes, "Zztitle03");
+    const std::string damaged = ofAnotherTable(bytes, place);
+    // And one that says it is another page.
+    std::string misplaced = bytes;
+    misplaced[place / kPageSize * kPageSize + 4] ^= '\x40';
+    for (const std::string &with : {damaged, misplaced}) {
+        const Read read = readWith(pdb, with);
+        assert(read.damage.tracksUncounted && read.damage.tracksMissing() && read.damage.tracksLeftOut == 0
+               && read.damage.playlistsUnread.empty());
+        assert(!read.added(3) && !read.tracks.empty() && read.tracks.size() < whole.tracks.size());
+        for (const domain::Track &now : read.tracks) {
+            assert(std::any_of(whole.tracks.begin(), whole.tracks.end(),
+                               [&](const auto &was) { return was.sourceId == now.sourceId && was.title == now.title; }));
+        }
+        try {
+            (void)KaitaiRekordboxReader(pioneer).readTracks();
+            assert(false && "a whole read stops");
+        } catch (const domain::CatalogDamaged &e) {
+            assert(std::string(e.what())
+                   == "Some tracks in export.pdb could not be read, because part of its track list is damaged. "
+                      "Export your library from rekordbox again.");
+        }
+        // The tracks that are listed still have their files, one asked for
+        // on the lost page is not found.
+        const auto id = [&](int i) { return static_cast<std::uint32_t>(std::stoul(whole.added(i)->sourceId)); };
+        assert(read.added(kAdded - 1) && infrastructure::rekordbox::findTrackFiles(pioneer, id(kAdded - 1), true));
+        assert(!infrastructure::rekordbox::findTrackFiles(pioneer, id(3), true));
+    }
+
+    // The page a table's chain starts with holds no rows, and is asked too.
+    for (std::size_t entry = 28; entry < 28 + 16 * u32At(bytes, 8); entry += 16) {
+        if (u32At(bytes, entry) == 0) {
+            const Read read = readWith(pdb, ofAnotherTable(bytes, kPageSize * u32At(bytes, entry + 8)));
+            assert(read.damage.tracksUncounted && read.tracks.size() == whole.tracks.size());
+        }
+    }
+
+    // The names on a lost page are unread, on every track that has one.
+    const Read artists = readWith(pdb, ofAnotherTable(bytes, placeOf(bytes, "Zzartist03")));
+    assert(!artists.damage.any() && artists.tracks.size() == whole.tracks.size());
+    assert(artists.added(3) && artists.added(3)->artist.empty() && artists.added(3)->namesUnread);
+
+    // Playlists: unread, all of them.
+    const Read lists = readWith(pdb, ofAnotherTable(bytes, placeOf(bytes, "Zzlist")));
+    assert(!lists.damage.playlistsUnread.empty() && !lists.damage.tracksMissing()
+           && lists.tracks.size() == whole.tracks.size());
+
+    // Nothing is written into it: what Seabass cannot see it would write
+    // twice, or leave pointing at nothing.
+    write(pdb, damaged);
+    {
+        PdbRowWriter writer(pathToUtf8(pdb));
+        bool refused = false;
+        try {
+            (void)writer.addTrack(added(3));  // on the lost page already
+            refused = !writer.commit();
+        } catch (const std::exception &) {
+            refused = true;
+        }
+        assert(refused && "a track the list lost is not added a second time");
+    }
+    {
+        // An edit of a table that is whole.
+        PdbRowWriter writer(pathToUtf8(pdb));
+        (void)writer.createPlaylist(0, "Zzother", false);
+        assert(!writer.commit());
+        if (writer.commitRefusal().find("is damaged") == std::string::npos
+            || writer.commitRefusal().find("Export your library from rekordbox again") == std::string::npos) {
+            std::cerr << "said: " << writer.commitRefusal() << "\n";
+            assert(false && "the refusal says what is wrong and what to do");
+        }
+    }
+    assert(bytesOf(pdb) == damaged);
+    std::cout << "a page of another table OK\n";
+}
+
+// Every export.pdb of the fixtures, as rekordbox and Seabass wrote them:
+// none has such a page, and none is refused.
+void healthyFilesCase(const fs::path &fixtures, const fs::path &scratch)
+{
+    int read = 0;
+    for (const auto &entry : fs::recursive_directory_iterator(fixtures)) {
+        const std::string name = pathToUtf8(entry.path().filename());
+        if (entry.path().extension() != ".pdb" || name.rfind("exportExt", 0) == 0) {
+            continue;
+        }
+        const Read one = readWith(scratch / "healthy" / "PIONEER" / "rekordbox" / "export.pdb", bytesOf(entry.path()));
+        if (one.damage.any()) {
+            std::cerr << pathToUtf8(entry.path()) << ": " << domain::catalogDamageText(one.damage) << "\n";
+            assert(false && "a healthy export.pdb is not called damaged");
+        }
+        ++read;
+    }
+    assert(read >= 14);
+    std::cout << read << " healthy files OK\n";
 }
 
 }  // namespace
@@ -368,6 +492,8 @@ int main(int argc, char **argv)
     lookupTablesCase(pdb, bytes, whole);
     playlistCase(pdb, bytes, whole);
     unusedFilesCase(pdb, bytes);
+    foreignPageCase(pdb, bytes, whole);
+    healthyFilesCase(pathFromUtf8(argv[1]).parent_path(), scratch);
     fs::remove_all(scratch);
     return 0;
 }

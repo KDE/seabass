@@ -433,7 +433,10 @@ void validateLooksLikeRealPdb(const std::string &buffer)
 // unconditionally would trip on any row whose *other*, untouched string
 // fields simply happen not to be pointing at another real
 // device_sql_string (as in this file's own synthetic test fixture).
-bool reparsesCleanly(const std::string &buffer, bool isExt)
+//
+// `cameDamaged` is set for a page that is not its table's own (#568): no
+// edit makes one, so the file came with it. What to do, in its own words.
+bool reparsesCleanly(const std::string &buffer, bool isExt, std::string &cameDamaged)
 {
     try {
         std::istringstream iss(buffer);
@@ -486,6 +489,9 @@ bool reparsesCleanly(const std::string &buffer, bool isExt)
             });
         }
         return true;
+    } catch (const ForeignPage &e) {
+        cameDamaged = e.what();
+        return false;
     } catch (const std::exception &) {
         return false;
     }
@@ -5110,8 +5116,10 @@ bool PdbRowWriter::commit()
     // A bug in this class producing a broken file must never reach
     // disk -- confirm the edited result is still structurally readable
     // before writing it anywhere.
-    if (!reparsesCleanly(m_buffer, m_format == Format::ExportExt)) {
-        m_commitRefusal = "export.pdb as edited does not read back with Seabass's own parser, so it was not written";
+    if (std::string cameDamaged; !reparsesCleanly(m_buffer, m_format == Format::ExportExt, cameDamaged)) {
+        m_commitRefusal = !cameDamaged.empty()
+            ? cameDamaged
+            : "export.pdb as edited does not read back with Seabass's own parser, so it was not written";
         return false;
     }
     if (const std::string refusal = addedRowsRefusal(); !refusal.empty()) {

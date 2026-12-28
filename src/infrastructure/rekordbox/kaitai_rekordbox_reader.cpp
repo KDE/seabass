@@ -447,7 +447,7 @@ std::unordered_map<uint32_t, std::string> textsById(Pdb &pdb, Pdb::page_type_t t
         if (table->type() != type) {
             continue;
         }
-        forEachDataPage(*table, [&](Pdb::page_t *page) {
+        const auto readPage = [&](Pdb::page_t *page) {
             forEachRowOnPage(
                 *page,
                 [&](Pdb::row_ref_t &row, std::int64_t) {
@@ -458,6 +458,11 @@ std::unordered_map<uint32_t, std::string> textsById(Pdb &pdb, Pdb::page_type_t t
                 [&](const std::exception &e) {
                     std::cerr << "warning: export.pdb " << name << " row is damaged and was skipped: " << e.what() << "\n";
                 });
+        };
+        // The rows of a page that is not the table's own are lost the same
+        // way (#568): a track that points at one finds no row.
+        forEachDataPage(*table, readPage, [&](std::uint32_t index) {
+            std::cerr << "warning: export.pdb " << name << " page " << index << " is damaged and was skipped\n";
         });
     }
     return texts;
@@ -667,7 +672,8 @@ std::optional<size_t> KaitaiRekordboxReader::countTracks()
             if (table->type() != Pdb::PAGE_TYPE_TRACKS) {
                 continue;
             }
-            forEachDataPage(*table, [&totalRows](Pdb::page_t *page) { totalRows += page->num_rows(); });
+            forEachDataPage(
+                *table, [&totalRows](Pdb::page_t *page) { totalRows += page->num_rows(); }, [](std::uint32_t) {});
         }
         return totalRows;
     } catch (const std::exception &) {
@@ -757,7 +763,8 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
         if (table->type() != Pdb::PAGE_TYPE_TRACKS) {
             continue;
         }
-        forEachDataPage(*table, [&totalRows](Pdb::page_t *page) { totalRows += page->num_rows(); });
+        forEachDataPage(
+            *table, [&totalRows](Pdb::page_t *page) { totalRows += page->num_rows(); }, [](std::uint32_t) {});
     }
 
     progress.start("Scanning rekordbox tracks", totalRows);
@@ -768,7 +775,7 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
             continue;
         }
 
-        forEachDataPage(*table, [&](Pdb::page_t *page) {
+        const auto readPage = [&](Pdb::page_t *page) {
             std::string rowNamed;  // for the warning, once its id is read
             forEachRowOnPage(
                 *page,
@@ -926,6 +933,13 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
                     std::cerr << "warning: export.pdb track row" << rowNamed
                               << " is damaged and was left out, its file path does not read: " << e.what() << "\n";
                 });
+        };
+        // A page that is not the table's own (#568): the tracks on it are
+        // missing, and what it says of how many there were is its own damage.
+        forEachDataPage(*table, readPage, [&](std::uint32_t index) {
+            m_damage.tracksUncounted = true;
+            std::cerr << "warning: export.pdb page " << index
+                      << " of the tracks is damaged, and the tracks on it were left out\n";
         });
     }
 
@@ -967,7 +981,7 @@ std::unordered_map<std::string, std::string> KaitaiRekordboxReader::analyzePaths
         if (table->type() != Pdb::PAGE_TYPE_TRACKS) {
             continue;
         }
-        forEachDataPage(*table, [&](Pdb::page_t *page) {
+        const auto readPage = [&](Pdb::page_t *page) {
             // A damaged entry has no path to give (#508): the catalog pass
             // left it out or marked its cues unread. The rows behind it on
             // the page have theirs (#566): without one a track would come
@@ -985,7 +999,10 @@ std::unordered_map<std::string, std::string> KaitaiRekordboxReader::analyzePaths
                     }
                 },
                 [](const std::exception &) {});
-        });
+        };
+        // The catalog pass has none of the tracks on a page that is not the
+        // table's own (#568).
+        forEachDataPage(*table, readPage, [](std::uint32_t) {});
     }
     return result;
 }

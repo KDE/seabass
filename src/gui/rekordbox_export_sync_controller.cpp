@@ -104,6 +104,8 @@ struct RekordboxExportSyncAnalysis
     std::vector<domain::PlaylistInfo> rekordboxPlaylists;
     // Track entries of a damaged export.pdb left out of `rekordbox` (#508).
     std::size_t rekordboxTracksLeftOut = 0;
+    bool rekordboxTracksUncounted = false;
+    bool rekordboxTracksMissing() const { return rekordboxTracksLeftOut > 0 || rekordboxTracksUncounted; }
     std::optional<domain::RekordboxBaseline> baseline;
     std::uint64_t currentSequence = 0;
     std::string stickRoot;
@@ -1049,7 +1051,9 @@ RekordboxExportSyncAnalysis runAnalysis(const QString &rekordboxPath, const QStr
         };
         input.pathKeyOf = result.pathKeyOf;
         input.rekordboxTracksLeftOut = rekordboxRead.damage.tracksLeftOut;
+        input.rekordboxTracksUncounted = rekordboxRead.damage.tracksUncounted;
         result.rekordboxTracksLeftOut = rekordboxRead.damage.tracksLeftOut;
+        result.rekordboxTracksUncounted = rekordboxRead.damage.tracksUncounted;
         result.proposal = domain::EngineUpdatePlanner::plan(input);
         raiseAnalysisConflicts(result.proposal, rekordboxPath, enginePath, analysisStaging, result.baseline,
                                result.rememberedAnalysisAnswers, result.uncomparedAnalysis, result.unkeepableAnalysis,
@@ -1637,11 +1641,17 @@ qint64 RekordboxExportSyncController::currentSequence() const
 
 QString RekordboxExportSyncController::tracksLeftOutNote() const
 {
-    const std::size_t leftOut = m_analysis ? m_analysis->rekordboxTracksLeftOut : 0;
-    if (leftOut == 0) {
+    if (!m_analysis || !m_analysis->rekordboxTracksMissing()) {
         return {};
     }
+    const std::size_t leftOut = m_analysis->rekordboxTracksLeftOut;
     const QString remedy = QStringLiteral(" Export your library from rekordbox again.");
+    if (m_analysis->rekordboxTracksUncounted) {
+        return QStringLiteral("Some tracks could not be read from export.pdb, because part of its track list is "
+                              "damaged, so this Sync leaves them out, and removes no track from Engine DJ until they "
+                              "read.")
+            + remedy;
+    }
     if (leftOut == 1) {
         return QStringLiteral("1 track could not be read from export.pdb, because its entry is damaged, so this "
                               "Sync leaves it out, and removes no track from Engine DJ until it reads.")
@@ -1758,7 +1768,7 @@ bool RekordboxExportSyncController::canRememberExport() const
     // lack them, with no earlier record to keep them from: a track the DJ
     // then deletes in Engine would read as new. A Sync of the whole list
     // makes it.
-    return !m_analysis->proposal.hasBaseline && m_analysis->rekordboxTracksLeftOut == 0;
+    return !m_analysis->proposal.hasBaseline && !m_analysis->rekordboxTracksMissing();
 }
 
 void RekordboxExportSyncController::rememberExport()
@@ -2744,7 +2754,7 @@ void RekordboxExportSyncController::stageSelected()
     domain::RekordboxBaseline next =
         domain::nextBaseline(analysis.baseline ? &*analysis.baseline : nullptr, analysis.rekordbox,
                              analysis.rekordboxPlaylists, analysis.currentSequence, offered, applied, declined,
-                             stickRelativeOf, analysis.pathKeyOf, nullptr, analysis.rekordboxTracksLeftOut);
+                             stickRelativeOf, analysis.pathKeyOf, nullptr, analysis.rekordboxTracksMissing());
     next.authorUnknown = analysis.baseline && analysis.baseline->authorUnknown && leavesOpen(rows, record);
     const int changeCount = static_cast<int>(changes.size() - riderCount);
     std::set<std::string> reusedIds;
