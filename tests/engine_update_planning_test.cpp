@@ -5864,9 +5864,11 @@ int main()
             {{hotLoop(1, 30251, 32251)},
              {hot(1, 30251), hotLoop(1, 30251, 32251)},
              "rekordbox has no cue on pad 1; Engine DJ's cue at 0:30.251 goes back"},
+            // #516: rekordbox holds one of the two per pad: Engine's loop
+            // goes onto pad 3, the first free one (pad 2 is taken).
             {{hot(1, 30251)},
              {hot(1, 30251), hotLoop(1, 30251, 32251)},
-             "rekordbox has no loop on pad 1; Engine DJ's loop at 0:30.251 goes back"},
+             "rekordbox has nothing on pad 3; Engine DJ's loop at 0:30.251 goes back"},
         };
         for (const Case &c : cases) {
             for (const ValueOrigin origin : {ValueOrigin::Unknown, ValueOrigin::Seabass}) {
@@ -5885,7 +5887,10 @@ int main()
                 assert(edit.plan.direction == SyncPlan::Direction::ToA && !edit.plan.needsChoice);
                 World after = w;
                 apply(after, p);
-                assert(sameCuesForSync(after.rekordbox[0].cues, after.engine[0].cues, 250.0));
+                // #516: rekordbox holds one of the two per pad, so Engine's
+                // loop beside its hot cue 1 is on a pad of its own there.
+                assert(sameCuesForSyncWithEngine(after.rekordbox[0], after.engine[0]));
+                assert(!engineHoldsLoopBesideHotCue(after.rekordbox[0]));
                 assert(plan(after, base).empty());
                 assert(plan(after, baselineFrom(after.rekordbox, seabass::testing::titled(after.rekordboxPlaylists), 15132, stickRelative,
                                                 lowerKey))

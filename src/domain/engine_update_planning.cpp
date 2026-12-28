@@ -4403,7 +4403,12 @@ private:
                 continue;  // not "no cues": left alone (#263)
             }
             const BaselineTrack *b = base ? base->findTrack(key) : nullptr;
-            if (b) {
+            // #516: Engine holds a hot cue and a loop on one pad, which
+            // rekordbox cannot: Sync reads that loop under the pad it has
+            // (or gets) in rekordbox, which the pad-by-pad record does not
+            // know. Such a track is planned as Sync Cue Points plans it,
+            // record or not (the same pass, SyncPlanner::plan).
+            if (b && !engineHoldsLoopBesideHotCue(*e)) {
                 planTrackCues(key, *r, *e, *b);
             } else {
                 planTrackCuesWithoutBaseline(key, *r, *e);

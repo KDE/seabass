@@ -355,9 +355,25 @@ void run()
             const SyncPlan plan = planOf(x, e, engineIsA);
             check(plan.needsChoice && plan.reason == SyncPlan::Reason::LoopPadUnsure, name, "a choice" + said(plan));
             check(contains(plan.reasonText, "pads 3 and 6"), name, "names pads 3 and 6" + said(plan));
-            check(loopsOf(ontoX(plan, engineIsA)).size() == 2 && !loopOnPad(ontoX(plan, engineIsA), 1)
+            // Engine's answer keeps the nearest (equal: the lower pad) and
+            // takes the other off, so either answer settles the track.
+            check(loopsOf(ontoX(plan, engineIsA)).size() == 1 && hasLoop(ontoX(plan, engineIsA), 3, 2268.0, 2721.0)
                       && !anyPair(ontoX(plan, engineIsA)),
-                  name, "Engine's answer keeps both of rekordbox's loops, none onto pad 1");
+                  name, "Engine's answer keeps pad 3, the nearest, takes pad 6 off, none onto pad 1");
+            check(contains(plan.reasonText, "keep pad 3, the nearest, and take the loop on pad 6 off rekordbox"), name,
+                  "says which stays" + said(plan));
+            Track afterEngine = x;
+            afterEngine.cues = ontoX(plan, engineIsA);
+            const SyncPlan settledE = planOf(afterEngine, e, engineIsA);
+            check(quiet(settledE), name + " after Engine's answer", "quiet" + said(settledE));
+            Track afterOther = e;
+            afterOther.cues = ontoE(plan, engineIsA);
+            const SyncPlan settledX = planOf(x, afterOther, engineIsA);
+            check(quiet(settledX), name + " after rekordbox's answer", "quiet" + said(settledX));
+            // The nearer of two is Engine's, whatever its pad.
+            const Track nearer = side("rekordbox", {hot(1, 1000.0), loop(3, 2368.0, 2721.0), loop(6, 2268.0, 2721.0)});
+            const SyncPlan near = planOf(nearer, e, engineIsA);
+            check(contains(near.reasonText, "keep pad 6, the nearest"), name + " nearer", "pad 6" + said(near));
             check(!loopOnPad(ontoE(plan, engineIsA), 3) && hasLoop(ontoE(plan, engineIsA), 1, 2268.0, 2721.0), name,
                   "rekordbox's answer leaves Engine's loop on its own number 1, not on 3");
             std::cout << name << " done\n";

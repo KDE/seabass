@@ -282,7 +282,7 @@ void fillCuesOfNewTracks(SaveContext &ctx, domain::RekordboxBaseline &now, const
         }
         const domain::Track &theirs = theirRows[found->second];
         if (theirs.cuesDamaged
-            || !domain::sameCuesForSync(track.cues, theirs.cues, domain::cueToleranceMsFor(track.bpm, theirs.bpm))) {
+            || !domain::sameCuesForSyncWithEngine(track, theirs)) {
             continue;
         }
         for (const std::size_t i : now.trackRowsOf(key)) {
