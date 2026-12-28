@@ -319,7 +319,8 @@ public:
     // user's, so a refusal is quiet. Until the user stages that id again,
     // Undo Last Save may drop it: it is a leftover of the save undone.
     bool stageAgain(std::unique_ptr<PendingChange> change);
-    // Many at once, all or none, with one pendingChanged() at the end.
+    // Many at once, all or none, with one pendingChanged() at the end, in
+    // the order one stage() after the other would leave them.
     // Staging a thousand one at a time is quadratic twice over -- each
     // stage() scans the list for a duplicate id, and each signal makes
     // QML rebuild the whole pending-description list for the Save

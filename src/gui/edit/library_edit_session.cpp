@@ -610,9 +610,15 @@ bool LibraryEditSession::stageAll(std::vector<std::shared_ptr<PendingChange>> ch
     if (!acquireLock()) {
         return false;
     }
+    // As in stage(): the stick the page just read is this one.
+    if (m_stickIdentity.isEmpty()) {
+        m_stickIdentity = m_registry->strongStickIdentityAt(stickRoot());
+    }
     const bool wasDirty = dirty();
     // By id, so replacing an already-staged one stays what it was in
-    // stage() without turning the batch into a scan per change.
+    // stage() without turning the batch into a scan per change. One that
+    // goes behind the others (restagedGoesLast) leaves its old place empty
+    // until the end, so that the places noted here stay right.
     std::map<QString, std::size_t> indexById;
     for (std::size_t i = 0; i < m_changes.size(); ++i) {
         indexById.emplace(m_changes[i]->id(), i);
@@ -623,13 +629,20 @@ bool LibraryEditSession::stageAll(std::vector<std::shared_ptr<PendingChange>> ch
         }
         const QString id = change->id();
         m_stagedAgainIds.erase(id);
-        if (auto existing = indexById.find(id); existing != indexById.end()) {
+        auto existing = indexById.find(id);
+        if (existing != indexById.end() && change->restagedGoesLast()) {
+            m_changes[existing->second].reset();
+            indexById.erase(existing);
+            existing = indexById.end();
+        }
+        if (existing != indexById.end()) {
             m_changes[existing->second] = std::move(change);
         } else {
             indexById.emplace(id, m_changes.size());
             m_changes.push_back(std::move(change));
         }
     }
+    std::erase_if(m_changes, [](const auto &c) { return c == nullptr; });
     // As stage() keeps it: the changes that are written last stay at the
     // end, each kind in the order it was staged.
     std::stable_partition(m_changes.begin(), m_changes.end(), [](const auto &c) { return !c->appliesLast(); });
