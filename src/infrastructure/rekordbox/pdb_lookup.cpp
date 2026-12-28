@@ -270,6 +270,43 @@ std::optional<TrackFiles> findTrackFiles(const std::string &pioneerRoot, uint32_
     return result;
 }
 
+std::set<uint32_t> trackIdsFromRekordboxCollection(const std::string &pioneerRoot)
+{
+    const std::filesystem::path pdbPath = pathFromUtf8(pioneerRoot) / "rekordbox" / "export.pdb";
+    std::ifstream ifs(pdbPath, std::ifstream::binary);
+    if (!ifs.is_open()) {
+        throw std::runtime_error("could not open " + pathToUtf8(pdbPath));
+    }
+    WorkCounters::instance().noteTrackDatabaseParse();
+    kaitai::kstream ks(&ifs);
+    Pdb pdb(false, &ks);
+    std::set<uint32_t> ids;
+    for (const auto &table : *pdb.tables()) {
+        if (table->type() != Pdb::PAGE_TYPE_TRACKS) {
+            continue;
+        }
+        forEachDataPage(
+            *table,
+            [&](Pdb::page_t *page) {
+                for (const auto &group : *page->row_groups()) {
+                    for (const auto &row : *group->rows()) {
+                        if (!row->present()) {
+                            continue;
+                        }
+                        // The fields after file_size: master_content_id (u4),
+                        // then master_db_id as two u2, the low half first.
+                        if (auto *track = dynamic_cast<Pdb::track_row_t *>(row->body());
+                            track && (track->_unnamed6() != 0 || track->_unnamed7() != 0 || track->_unnamed8() != 0)) {
+                            ids.insert(track->id());
+                        }
+                    }
+                }
+            },
+            [](std::uint32_t) {});
+    }
+    return ids;
+}
+
 std::optional<std::string> findAnlzPathForTrackId(const std::string &pioneerRoot, uint32_t trackId)
 {
     std::optional<TrackFiles> files = findTrackFiles(pioneerRoot, trackId);

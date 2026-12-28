@@ -12,6 +12,7 @@
 
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -87,6 +88,34 @@ bool analysisInItsFolder(const std::string &analyzePath, const std::string &trac
 // on the stick, by application::normalizedPathKey(). A library that is
 // there and cannot be read names every path. Reads both once.
 std::function<bool(const std::string &)> libraryRowsNaming(const std::string &pioneerRoot);
+
+// One track whose rows name analysis files outside the folder its path
+// gives (#551), as Library Health lists it.
+struct MisplacedAnalysis
+{
+    std::string trackPath;  // "/Contents/...", export.pdb's spelling where it has a row (the folder follows it)
+    std::string dat;  // the .DAT the rows name
+    bool rekordbox = false;  // export.pdb has a row of the track naming it
+    bool oneLibrary = false;  // exportLibrary.db has one
+    // export.pdb's row is one rekordbox exported (its master ids are not 0):
+    // rekordbox put the files there, so the row is offered unticked. Rows
+    // of exportLibrary.db alone are not known either way, and count as
+    // such.
+    bool fromRekordbox = false;
+    std::string title;
+    std::string artist;
+};
+
+// The tracks of `rekordbox` (export.pdb's rows) and `oneLibrary`
+// (exportLibrary.db's) whose analysis is not in the folder their path
+// gives, on the stick at `stickRoot`. Paths and rows only: no analysis file
+// is read. `fromCollection`: trackIdsFromRekordboxCollection(). A track
+// export.pdb has is listed by its row there, with exportLibrary.db's row
+// counted when it names the same files; a track exportLibrary.db alone has
+// by its row there.
+std::vector<MisplacedAnalysis> findMisplacedAnalysis(const std::string &stickRoot, const std::vector<domain::Track> &rekordbox,
+                                                     const std::vector<domain::Track> &oneLibrary,
+                                                     const std::set<std::uint32_t> &fromCollection);
 
 enum class AnalysisMoveChoice { LeaveConflict, UseNamed };
 

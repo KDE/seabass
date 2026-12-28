@@ -111,6 +111,95 @@ bool sameCues(const std::vector<domain::CuePoint> &a, const std::vector<domain::
 
 }  // namespace
 
+namespace
+{
+
+// "/Contents/x.mp3" for a row's file on the stick, which the readers spell
+// as the stick root joined with the stored path (trackFilePathOnStick());
+// empty when it is not below `rootPrefix` (the root, normalized, with its
+// separator). A string test: the check runs over every row.
+std::string stickPathOfRow(const std::string &rootPrefix, const std::string &file)
+{
+    if (file.size() <= rootPrefix.size() || file.compare(0, rootPrefix.size(), rootPrefix) != 0) {
+        return {};
+    }
+    std::string path = "/" + file.substr(rootPrefix.size());
+    std::replace(path.begin(), path.end(), '\\', '/');
+    return path;
+}
+
+std::string rootPrefixOf(const std::string &stickRoot)
+{
+    std::string root = seabass::pathToUtf8(seabass::pathFromUtf8(stickRoot).lexically_normal().make_preferred());
+    if (!root.empty() && root.back() != '/' && root.back() != '\\') {
+        root += static_cast<char>(fs::path::preferred_separator);
+    }
+    return root;
+}
+
+}  // namespace
+
+std::vector<MisplacedAnalysis> findMisplacedAnalysis(const std::string &stickRoot, const std::vector<domain::Track> &rekordbox,
+                                                     const std::vector<domain::Track> &oneLibrary,
+                                                     const std::set<std::uint32_t> &fromCollection)
+{
+    const std::string root = rootPrefixOf(stickRoot);
+    std::vector<MisplacedAnalysis> found;
+    std::map<std::string, std::size_t> byDat;  // normalized analysis path -> entry
+    std::set<std::string> tracksInPdb;  // normalized track paths export.pdb has
+    for (const domain::Track &row : rekordbox) {
+        const std::string path = stickPathOfRow(root, row.filePath);
+        if (path.empty()) {
+            continue;
+        }
+        tracksInPdb.insert(application::normalizedPathKey(path));
+        if (row.analysisFile.empty() || analysisInItsFolder(row.analysisFile, path)) {
+            continue;
+        }
+        const std::string key = application::normalizedPathKey(row.analysisFile);
+        if (byDat.contains(key)) {
+            continue;  // two rows of one set: listed once, moved together
+        }
+        MisplacedAnalysis entry;
+        entry.trackPath = path;
+        entry.dat = row.analysisFile;
+        entry.rekordbox = true;
+        std::uint32_t id = 0;
+        try {
+            id = static_cast<std::uint32_t>(std::stoul(row.sourceId));
+        } catch (const std::exception &) {
+        }
+        entry.fromRekordbox = fromCollection.contains(id);
+        entry.title = row.title;
+        entry.artist = row.artist;
+        byDat[key] = found.size();
+        found.push_back(std::move(entry));
+    }
+    for (const domain::Track &row : oneLibrary) {
+        if (row.analysisFile.empty()) {
+            continue;
+        }
+        const std::string key = application::normalizedPathKey(row.analysisFile);
+        if (const auto it = byDat.find(key); it != byDat.end()) {
+            found[it->second].oneLibrary = true;
+            continue;
+        }
+        const std::string path = stickPathOfRow(root, row.filePath);
+        if (path.empty() || tracksInPdb.contains(application::normalizedPathKey(path)) || analysisInItsFolder(row.analysisFile, path)) {
+            continue;  // export.pdb's row decides where the files of a track it has go
+        }
+        MisplacedAnalysis entry;
+        entry.trackPath = path;
+        entry.dat = row.analysisFile;
+        entry.oneLibrary = true;
+        entry.title = row.title;
+        entry.artist = row.artist;
+        byDat[key] = found.size();
+        found.push_back(std::move(entry));
+    }
+    return found;
+}
+
 bool analysisInItsFolder(const std::string &analyzePath, const std::string &trackPath)
 {
     try {

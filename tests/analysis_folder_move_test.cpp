@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <chrono>
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
@@ -51,6 +52,7 @@
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "infrastructure/rekordbox/anlz_path_index.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "scratch_path.hpp"
 
@@ -764,6 +766,71 @@ int main(int argc, char **argv)
         assert(places[0] > 0 && places[1] > 0 && places[3] > 0 && "the pulls fall at each of the three places");
         assert(failures == 0);
         std::cout << "case 8 (pulled at every step: rows name files that are there; Undo and Carry On from each) OK\n";
+    }
+
+    // 9. The check: the tracks whose rows name files outside their folder,
+    //    from the rows alone. The fixture's are rekordbox's own (offered
+    //    unticked); a row Seabass points elsewhere is listed as not; one
+    //    moved is no longer listed. And what it costs on 5,000 rows.
+    if (runs(9)) {
+        const auto stick = testing::makeEngineChangeStick(fixture, "analysis_folder_9");
+        const std::string pioneer = pathToUtf8(stick.pioneer);
+        const auto rekordbox = infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readAll();
+        const auto oneLibrary = infrastructure::onelibrary::OneLibraryReader(pioneer).readAll();
+        const auto fromCollection = infrastructure::rekordbox::trackIdsFromRekordboxCollection(pioneer);
+        auto listed = gui::findMisplacedAnalysis(pathToUtf8(stick.root), rekordbox, oneLibrary, fromCollection);
+        std::size_t both = 0;
+        std::size_t theirs = 0;
+        for (const auto &entry : listed) {
+            assert(!gui::analysisInItsFolder(entry.dat, entry.trackPath));
+            both += entry.rekordbox && entry.oneLibrary ? 1 : 0;
+            theirs += entry.fromRekordbox ? 1 : 0;
+        }
+        std::cout << "  " << rekordbox.size() << " rows: " << listed.size() << " listed, " << both << " in both libraries, " << theirs
+                  << " rekordbox's own, " << fromCollection.size() << " rows from rekordbox's collection\n";
+        assert(!listed.empty() && both > 0);
+        // The fixture's exportLibrary.db has rows export.pdb has not: listed
+        // by their own row, never as rekordbox's.
+        for (const auto &entry : listed) {
+            assert(entry.fromRekordbox == entry.rekordbox && "every export.pdb row of the fixture is one rekordbox exported");
+        }
+        assert(theirs == rekordbox.size());
+
+        const Track track = misplaced(stick, 1).front();
+        const auto isListed = [&](const std::string &path) {
+            const auto now = gui::findMisplacedAnalysis(pathToUtf8(stick.root), infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readAll(),
+                                                        infrastructure::onelibrary::OneLibraryReader(pioneer).readAll(),
+                                                        infrastructure::rekordbox::trackIdsFromRekordboxCollection(pioneer));
+            return std::any_of(now.begin(), now.end(), [&](const auto &entry) { return entry.trackPath == path; });
+        };
+        assert(isListed(track.path));
+        assert(moveThroughSave(stick, {fixOf(track)}).result.error.isEmpty());
+        assert(!isListed(track.path) && "a track moved is no longer listed");
+
+        // 5,000 rows: the fixture's five times over, each copy under other
+        // paths.
+        std::vector<domain::Track> many;
+        std::vector<domain::Track> manyPlus;
+        for (int copy = 0; many.size() < 5000; ++copy) {
+            for (domain::Track row : rekordbox) {
+                row.filePath += std::to_string(copy);
+                many.push_back(row);
+            }
+            for (domain::Track row : oneLibrary) {
+                row.filePath += std::to_string(copy);
+                manyPlus.push_back(row);
+            }
+        }
+        many.resize(5000);
+        const auto start = std::chrono::steady_clock::now();
+        (void)infrastructure::rekordbox::trackIdsFromRekordboxCollection(pioneer);
+        const auto read = std::chrono::steady_clock::now();
+        listed = gui::findMisplacedAnalysis(pathToUtf8(stick.root), many, manyPlus, fromCollection);
+        const auto end = std::chrono::steady_clock::now();
+        const auto ms = [](auto from, auto to) { return std::chrono::duration_cast<std::chrono::milliseconds>(to - from).count(); };
+        std::cout << "  master ids of the fixture's export.pdb (" << rekordbox.size() << " rows) read in " << ms(start, read)
+                  << " ms; 5,000 export.pdb rows and " << manyPlus.size() << " exportLibrary.db rows checked in " << ms(read, end) << " ms\n";
+        std::cout << "case 9 (the check from the rows alone) OK\n";
     }
 
     std::cout << "analysis_folder_move_test OK\n";
