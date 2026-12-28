@@ -30,6 +30,7 @@
 
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
+#include "application/use_cases/vacuum_stick_backup.hpp"
 #include "domain/product_names.hpp"
 #include "infrastructure/engine/engine_artwork.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -117,14 +118,14 @@ struct Case
     std::vector<std::int64_t> tracks;
     BackupStickOptions backup;
 
-    explicit Case(const std::string &name, Logs logs = Logs::None)
+    explicit Case(const std::string &name, Logs logs = Logs::None, bool coverLinks = true)
         : root(seabass::testing::scratchRoot() / ("seabass_restore_cover_step_test_" + name)), stick(root / "stick"),
           target(root / "target"), main(target / Database)
     {
         fs::remove_all(root);
         writeFile(stick / "Contents" / "a.mp3", pseudoRandom(9'000, 1), 1'700'000'000);
         createEngineDb(stick / Database);
-        tracks = plantPlayerCoverLinks(stick, "STICK", 3, 2);
+        tracks = plantPlayerCoverLinks(stick, "STICK", coverLinks ? 3 : 0, coverLinks ? 2 : 0);
         giveLogs(logs);
         fs::last_write_time(stick / Database, stick_backup::fromUnixSeconds(1'700'000'300));
         fs::create_directories(target);
@@ -259,6 +260,13 @@ int writeAsAnotherProcess(const fs::path &main)
 #endif
 }
 
+constexpr const char *NotReadAgain =
+    "Some covers may not show on players. The Engine DJ library could not be read again after it was restored, so "
+    "Seabass did not prepare its covers. Close other programs that use the stick, then restore again. If this happens "
+    "again, the stick may be failing.";
+constexpr const char *InUse =
+    "Some covers may not show on players. Another program is using the Engine DJ library, so Seabass could not prepare "
+    "its covers. Close that program, then restore again.";
 constexpr const char *Warning =
     "Some covers may not show on players. The Engine DJ library was written after it was restored, by another program "
     "perhaps, so Seabass left it as it is. Close other programs that use the stick, then restore again. That puts back "
@@ -490,11 +498,114 @@ void nobodyElse(Logs logs, const std::string &name)
         stamped = stamped || (stamp.relative == Database && now && stamp.finishedFingerprint == now->toHex());
     }
     expect(stamped, what + "and the result knows it as the restore's work");
-    expect(c.restore("C").filesWritten == 0, what + "a second restore has nothing to write");
+    for (const std::string which : {"second", "third"}) {
+        expect(c.restore("C").filesWritten == 0, what + "a " + which + " restore has nothing to write");
+        expect(stick_backup::vouchedRestoredDatabases(c.target, "C").size() == 1, what + "and the record still knows it");
+    }
     // Last: looking into a library that uses a -wal leaves an empty one there.
     expect(isStoredCoverFile(c.target, coverOf(c.target, c.tracks[0]))
                && coverOf(c.target, c.tracks[2]).hash == "image://fileart//media/C/PIONEER/Artwork/00001/cover2.jpg",
            what + "and are in the library");
+}
+
+// No cover to change, so nothing is written after the library went in, and
+// it still is not the backup's by its fingerprint: one the backup keeps
+// vacuumed never is, and looking into one that uses a -wal leaves an empty
+// log. The record is what says that the stick holds the backup.
+void nothingToChange(Logs logs, bool vacuumed, const std::string &label)
+{
+    const std::string what = std::string("no cover to change, ") + (vacuumed ? "a vacuumed backup" : "a library with a -wal")
+        + ", onto " + label + ": ";
+    Case c(std::string("no_change_") + (vacuumed ? "vacuumed_" : "wal_") + label, logs, false);
+    if (vacuumed) {
+        sqlite3 *db = open(c.stick / Database);
+        run(db, "CREATE TABLE filler(x); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400) "
+                "INSERT INTO filler SELECT randomblob(900) FROM n; DROP TABLE filler;");
+        sqlite3_close(db);
+        require(BackupStick::execute(c.backup).status == BackupOutcomeStatus::Complete, "a complete backup");
+        VacuumStickBackupOptions options;
+        options.archivePath = c.backup.archivePath;
+        const VacuumOutcome outcome = VacuumStickBackup::execute(options);
+        require(outcome.status == VacuumOutcome::Status::Vacuumed && outcome.databasesVacuumed == 1, "a vacuumed backup");
+    }
+    for (const std::string which : {"first", "second", "third"}) {
+        const RestoreSummary summary = c.restore(label);
+        require(summary.coversCopied == 0 && summary.coverLinksRenamed == 0, "no cover to change");
+        expect(summary.warnings.empty(), what + "the " + which + " restore warns of nothing:" + allWarnings(summary));
+        const auto record = stick_backup::vouchedRestoredDatabases(c.target, label);
+        const auto described = RestoreStickBackup::describe(c.backup.archivePath);
+        const auto live = stick_backup::fingerprintDbSet(c.main);
+        require(live && described.databaseFingerprints.size() == 1, "one database in the backup");
+        expect(stick_backup::holdsBackupDatabase(record, Database, described.databaseFingerprints[0].second, live->toHex()),
+               what + "after the " + which + " restore the stick holds the backup");
+        // Onto its own stick a vacuumed database is written again, as ever.
+        if (which != "first" && label != "STICK") {
+            expect(summary.filesWritten == 0, what + "the " + which + " restore has nothing to write");
+        }
+    }
+}
+
+// Another program that has the library open and locked: said so, with what
+// to do.
+void lockedByAnotherProgram(bool alsoForReading)
+{
+    const std::string what = std::string("locked by another program") + (alsoForReading ? ", for reading too: " : ": ");
+    Case c(alsoForReading ? "locked_whole" : "locked");
+    Other other;
+    Hooks hooks;
+    Hooks::at(CoverStep::Before, [&](const fs::path &main) {
+        other.db = open(main);
+        run(other.db, alsoForReading ? "BEGIN EXCLUSIVE;" : "BEGIN IMMEDIATE;");
+    });
+    const RestoreSummary summary = c.restore("C");
+    expect(warnings(summary, InUse) == 1 && summary.warnings.size() == 1, what + "it is said, with the way out:" + allWarnings(summary));
+    expect(summary.coversCopied == 0 && summary.coverLinksRenamed == 0, what + "no cover is counted");
+    other.close();
+    restoreCoverStepHookForTesting = nullptr;
+    expectNotNotedAsOurs(c, summary, "C", what);
+    const RestoreSummary again = c.restore("C");
+    expect(again.coversCopied == 2 && again.coverLinksRenamed == 1 && again.warnings.empty(),
+           what + "restoring again prepares the covers:" + allWarnings(again));
+}
+
+#if !defined(_WIN32)
+// The library cannot be read whole when the step looks at it: no word of
+// another program that wrote it. A link to itself where a log would be
+// makes the look fail.
+void notReadAgain(Logs logs, bool asRestored)
+{
+    const std::string what = std::string("not read again") + (asRestored ? ", as an earlier restore left it: " : ": ");
+    Case c("unread_" + std::to_string(static_cast<int>(logs)) + (asRestored ? "_as_restored" : ""), logs);
+    if (asRestored) {
+        c.restore("C");
+    }
+    fs::path link;
+    Hooks hooks;
+    Hooks::at(CoverStep::Before, [&](const fs::path &main) {
+        link = logOf(main, logs == Logs::Journal ? "-wal" : "-journal");
+        fs::create_symlink(link.filename(), link);
+        require(!stick_backup::readDbSetContents(main), "a library that cannot be read whole");
+    });
+    const RestoreSummary summary = c.restore("C");
+    fs::remove(link);
+    restoreCoverStepHookForTesting = nullptr;
+    expect(warnings(summary, NotReadAgain) == 1 && summary.warnings.size() == 1, what + "it is said as that:" + allWarnings(summary));
+    expectNotNotedAsOurs(c, summary, "C", what);
+    const RestoreSummary again = c.restore("C");
+    expect(again.coversCopied == 2 && again.coverLinksRenamed == 1 && again.warnings.empty(),
+           what + "restoring again prepares the covers:" + allWarnings(again));
+}
+#endif
+
+// A stick's name no link can have: the covers are copied all the same, and
+// only the link without an image is left.
+void aNameNoLinkCanHave()
+{
+    Case c("slash");
+    const RestoreSummary summary = c.restore("A/B");
+    expect(summary.coversCopied == 2 && summary.coverLinksRenamed == 0 && summary.coverLinksLeft == 1,
+           "a name with a slash: two covers copied, one left:" + allWarnings(summary));
+    expect(warnings(summary, "1 covers could not be copied") == 1, "a name with a slash: the one left is said");
 }
 
 // A stick pulled at any step, of a library with two logs: until both are
@@ -555,6 +666,17 @@ int main(int argc, char **argv)
         nobodyElse(Logs::None, "no log");
         nobodyElse(Logs::Wal, "a -wal");
         nobodyElse(Logs::Journal, "a -journal");
+        nothingToChange(Logs::None, true, "STICK");
+        nothingToChange(Logs::None, true, "C");
+        nothingToChange(Logs::Wal, false, "C");
+        lockedByAnotherProgram(false);
+        lockedByAnotherProgram(true);
+#if !defined(_WIN32)
+        notReadAgain(Logs::None, false);
+        notReadAgain(Logs::Journal, false);
+        notReadAgain(Logs::None, true);
+#endif
+        aNameNoLinkCanHave();
         pulledBetweenTwoLogs();
     } catch (const std::exception &e) {
         std::cerr << e.what() << "\n";
