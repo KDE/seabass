@@ -299,6 +299,44 @@ int main(int argc, char **argv)
         std::cout << "case 2 (over an earlier baseline; Undo restores it byte for byte) OK\n";
     }
 
+    // 2b. #560: a sync onto rekordbox over a cue rekordbox had marks what
+    //     it replaced, and Undo takes the mark away with the record.
+    {
+        const auto stick = testing::makeEngineChangeStick(fixture, "record_replaced_mark");
+        testing::levelImportCounter(stick);
+        const auto tracks = testing::rekordboxTracks(stick, 1);
+        const std::string k1 = testing::keyOf(stick, tracks[0]);
+        domain::RekordboxBaseline previous;
+        previous.pdbSequence = 100;
+        previous.tracks = {testing::baselineRow(stick, tracks[0], std::nullopt, ValueOrigin::Rekordbox, 9000.0)};
+        testing::plantBaseline(stick, previous);
+        const std::string planted = testing::fileBytes(testing::baselineFileOf(stick));
+
+        domain::RekordboxBaseline next;
+        next.tracks = {testing::baselineRow(stick, tracks[0], std::nullopt, ValueOrigin::Rekordbox, 9000.0)};
+        const auto sync = owned(testing::syncOntoRekordbox(stick, tracks[0], {CuePoint{CuePoint::Kind::Hot, 1, 1234.0, "", "synced"}}));
+        const std::string syncId = sync->id().toStdString();
+        const SaveLoopResult saved = testing::saveChanges({sync, record(stick, next, {{syncId, {"cue:hot:1:" + k1}}})},
+                                                          stick.pioneerPath(), stick.enginePath());
+        reportError(saved, "save");
+        assert(saved.error.isEmpty() && saved.warning.isEmpty());
+        const auto recorded = testing::readBaseline(stick);
+        assert(recorded);
+        const std::string mark = "seabass:cue:hot:2:" + k1;  // baselineRow puts its cue on pad 2
+        if (!recorded->declined.contains(mark) || recorded->declined.at(mark) != "replaced 9000") {
+            std::cerr << "FAIL #560: the record does not mark the cue the sync replaced\n";
+        }
+        assert(recorded->declined.contains(mark) && recorded->declined.at(mark) == "replaced 9000");
+
+        const SaveLoopResult undone = testing::undoSave(saved, stick.pioneerPath(), stick.enginePath());
+        reportError(undone, "undo");
+        assert(undone.error.isEmpty());
+        assert(testing::fileBytes(testing::baselineFileOf(stick)) == planted && "Undo puts the earlier record back");
+        const auto afterUndo = testing::readBaseline(stick);
+        assert(afterUndo && !afterUndo->declined.contains(mark) && "Undo takes the mark away");
+        std::cout << "case 2b (#560: the cue a sync replaced is marked; Undo takes the mark away) OK\n";
+    }
+
     // 3. A save that stops on request: the landed change's item is
     //    recorded, the one not reached keeps the previous value. A save that
     //    FAILS after a change landed goes back whole and records nothing,

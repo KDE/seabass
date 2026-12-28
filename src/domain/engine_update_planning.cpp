@@ -5137,6 +5137,23 @@ private:
         std::vector<Pending> overEmpty;                // pads rekordbox holds nothing of Engine's kind on
         std::vector<EngineCuesOverEmptyPad> emptyGoingBack;  // their cues, for every write onto rekordbox
         std::vector<CuePoint> unknownCues;  // Engine's way of the conflicts nobody recorded the origin of
+        // #560: a cue rekordbox had before Seabass wrote over it, that
+        // rekordbox's export brought back (replacedCues). Engine's goes back
+        // over it onto rekordbox, ticked: rekordbox's cue on the pad, or
+        // the memory cue, goes from every write onto rekordbox, so a pad
+        // never holds two. A question about a cue Seabass wrote, answered
+        // Engine's way, writes Engine's over rekordbox's the same way.
+        std::vector<Pending> broughtBack;
+        std::set<int> dropPads;
+        std::vector<CuePoint> dropMemory;
+        std::vector<CuePoint> padsBack;  // Engine's cues on dropPads
+        std::set<int> askedPads;
+        std::vector<CuePoint> askedPadsBack;
+        const auto replacedAt = [&](const std::string &cueKey) {
+            return base ? replacedCues(*base, cueKey) : std::nullopt;
+        };
+        const std::vector<CuePoint> memoryReplaced =
+            base ? replacedMemoryCues(*base, key) : std::vector<CuePoint>{};
 
         // Pads.
         std::set<int> pads;
@@ -5215,6 +5232,50 @@ private:
                 continue;
             }
             if (samePad(bn, en)) {
+                const auto replaced = rn.empty() ? std::nullopt : replacedAt(itemKeyText);
+                if (replaced && samePad(*replaced, rn)) {
+                    dropPads.insert(pad);
+                    padsBack.insert(padsBack.end(), en.begin(), en.end());
+                    broughtBack.push_back(Pending{item, EngineUpdateReason::ExportBroughtBack,
+                                                  "rekordbox's export brought back " + padName + " at " + places(rn)
+                                                      + "; Seabass had "
+                                                      + (en.empty() ? std::string("cleared it")
+                                                                    : "moved it to " + places(en))});
+                    continue;
+                }
+                if (!rn.empty() && (replaced || originOf(bnRows) == ValueOrigin::Seabass)) {
+                    // Seabass wrote this pad. rekordbox's cue there now is
+                    // a change made in rekordbox, or an older one its
+                    // export brought back: nothing on the stick says which.
+                    std::string what = replaced
+                        ? "rekordbox has " + padName + " at " + places(rn) + "; Seabass had "
+                            + (en.empty() ? "cleared it" : "moved it to " + places(en)) + " from "
+                            + places(*replaced)
+                        : "rekordbox has " + padName + " at " + places(rn) + ", where Seabass had written "
+                            + places(bn) + ", and nothing recorded what rekordbox had there before";
+                    // The names typed in Engine that rekordbox's way takes
+                    // (#549), said as the choice's.
+                    if (std::string going = namesGoing(en, rn, bnRows); !going.empty()) {
+                        if (going.starts_with(", and ")) {
+                            going.replace(0, std::string_view(", and ").size(), ", ");
+                        }
+                        what += "; if you pick rekordbox's" + going;
+                    }
+                    conflicting.push_back(Pending{item,
+                                                  replaced ? EngineUpdateReason::BothChanged
+                                                           : EngineUpdateReason::OriginUnknown,
+                                                  what,
+                                                  "Set " + padName + " in " + engineName + " to " + places(rn)
+                                                      + ", rekordbox's position",
+                                                  en.empty() ? "Leave " + padName + " in " + engineName
+                                                          + " empty and clear it in rekordbox"
+                                                             : "Keep " + padName + " in " + engineName + " at "
+                                                          + places(en) + " and write it onto rekordbox"});
+                    rekordboxWay.push_back([pad, rn](Target t) { (*t.first)[pad] = rn; });
+                    askedPads.insert(pad);
+                    askedPadsBack.insert(askedPadsBack.end(), en.begin(), en.end());
+                    continue;
+                }
                 if (!rn.empty()) {
                     tHot[pad] = rn;
                     toEngine.push_back(bn.empty() ? Pending{item, EngineUpdateReason::RekordboxAdded,
@@ -5372,6 +5433,14 @@ private:
                 cueSuppressed.insert(item.key);
                 continue;
             }
+            if (std::any_of(memoryReplaced.begin(), memoryReplaced.end(),
+                            [&](const CuePoint &cue) { return sameCuePlace(cue, rc, tol); })) {
+                dropMemory.push_back(rc);
+                broughtBack.push_back(Pending{item, EngineUpdateReason::ExportBroughtBack,
+                                              "rekordbox's export brought back " + memoryName(rc)
+                                                  + "; Seabass had removed it"});
+                continue;
+            }
             tMem.push_back(rc);
             toEngine.push_back(Pending{item, EngineUpdateReason::RekordboxAdded, "rekordbox added " + memoryName(rc)});
         }
@@ -5479,9 +5548,19 @@ private:
         // rekordbox's cues with Engine's over the 0:00 ones and `extra`
         // added: every write onto rekordbox carries Engine's cues back over
         // the start cues, a conflict's choice too, as it is the last write.
+        // The cues brought back go (dropPads, dropMemory), Engine's on
+        // those pads in their place.
         const auto ontoRekordbox = [&](const std::vector<CuePoint> &extra) {
             std::vector<CuePoint> cues =
                 withEngineCuesOverEmptyPads(withEngineCuesOverStartCues(r.cues, goingBack), emptyGoingBack);
+            std::erase_if(cues, [&](const CuePoint &cue) {
+                if (isHotCue(cue)) {
+                    return dropPads.count(cue.hotCueNumber) > 0;
+                }
+                return std::any_of(dropMemory.begin(), dropMemory.end(),
+                                   [&](const CuePoint &gone) { return sameCuePlace(gone, cue, tol); });
+            });
+            cues.insert(cues.end(), padsBack.begin(), padsBack.end());
             cues.insert(cues.end(), extra.begin(), extra.end());
             return cuePlan(r, e, SyncPlan::Direction::ToA, keepColoursOverEngineOwn(std::move(cues), r.cues), tol);
         };
@@ -5519,13 +5598,16 @@ private:
         // One row onto rekordbox: the restores, Engine's cues over the 0:00
         // ones and over rekordbox's empty pads are one write of the track's
         // whole cue set.
-        if (!restored.empty() || !overStart.empty() || !overEmpty.empty()) {
+        if (!restored.empty() || !overStart.empty() || !overEmpty.empty() || !broughtBack.empty()) {
             std::string text;
             if (!restored.empty()) {
                 const std::size_t n = restoreCues.size();
                 text = "rekordbox's export dropped " + std::to_string(n)
                     + (n == 1 ? " cue Seabass had synced from " + engineName + "; it goes back"
                               : " cues Seabass had synced from " + engineName + "; they go back");
+            }
+            for (const Pending &back : broughtBack) {
+                text += (text.empty() ? "" : "; ") + back.text;
             }
             if (!overStart.empty()) {
                 text += (text.empty() ? "" : "; ") + describeStartCuesOverEngine(goingBack);
@@ -5534,9 +5616,11 @@ private:
                 text += (text.empty() ? "" : "; ") + describeEngineCuesOverEmptyPads(emptyGoingBack);
             }
             std::vector<Pending> items = restored;
+            items.insert(items.end(), broughtBack.begin(), broughtBack.end());
             items.insert(items.end(), overStart.begin(), overStart.end());
             items.insert(items.end(), overEmpty.begin(), overEmpty.end());
             const EngineUpdateReason reason = !restored.empty() ? EngineUpdateReason::ExportDropped
+                : !broughtBack.empty()                          ? EngineUpdateReason::ExportBroughtBack
                 : !overStart.empty()                            ? EngineUpdateReason::StartCueOverEngine
                                                                 : EngineUpdateReason::EngineOverEmptyPad;
             CueEdit edit{cueHeader(itemsOf(items), true, false, reason, std::move(text)), ontoRekordbox(restoreCues),
@@ -5546,8 +5630,9 @@ private:
             edit.startCueOverEngine = !overStart.empty();
             if (restored.empty()) {
                 // The plan says it as SyncPlanner's would.
-                edit.plan.reason = overStart.empty() ? SyncPlan::Reason::EngineOverEmptyPad
-                                                     : SyncPlan::Reason::StartCueOverEngine;
+                edit.plan.reason = !broughtBack.empty() ? edit.plan.reason
+                    : overStart.empty()                 ? SyncPlan::Reason::EngineOverEmptyPad
+                                                        : SyncPlan::Reason::StartCueOverEngine;
                 edit.plan.reasonText = edit.header.reasonText;
             }
             written.push_back(edit.header.key);
@@ -5572,7 +5657,7 @@ private:
             } else {
                 const std::string n = std::to_string(conflicting.size());
                 conflict.rekordboxSide = "Set these " + n + " cues in " + engineName + " as rekordbox has them";
-                conflict.engineSide = unknownCues.empty()
+                conflict.engineSide = unknownCues.empty() && askedPads.empty()
                     ? "Keep these " + n + " cues in " + engineName + " as they are"
                     : "Keep these " + n + " cues in " + engineName + " and write the ones rekordbox lacks back "
                       "onto rekordbox";
@@ -5599,7 +5684,11 @@ private:
                     cueHeader(itemsOf(conflicting), true, false, conflicting.front().reason, conflict.rekordboxSide),
                     std::move(*plan), key});
             }
-            if (!unknownCues.empty()) {
+            if (!unknownCues.empty() || !askedPads.empty()) {
+                // Engine's way of the pads asked about writes Engine's over
+                // rekordbox's there too: the last write onto rekordbox.
+                dropPads.insert(askedPads.begin(), askedPads.end());
+                padsBack.insert(padsBack.end(), askedPadsBack.begin(), askedPadsBack.end());
                 std::vector<CuePoint> back = restoreCues;
                 back.insert(back.end(), unknownCues.begin(), unknownCues.end());
                 SyncPlan plan = ontoRekordbox(back);

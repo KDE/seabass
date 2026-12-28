@@ -98,6 +98,11 @@ enum class EngineUpdateReason {
     // B equals E, R lacks a value B holds with Seabass origin: the export
     // regenerated the file and dropped Seabass's write. Goes back.
     ExportDropped,
+    // R holds again the cue rekordbox had before Seabass moved, cleared or
+    // took it out (replacedCues, #560): rekordbox's export brought it back
+    // from rekordbox's own collection. Engine's goes back over it onto
+    // rekordbox, checked.
+    ExportBroughtBack,
     // rekordbox's export put a cue at 0:00 on a pad where Engine holds a
     // real cue (startCuesOverEngine, "Ignore cues at 0:00" on): export
     // noise, whatever the baseline says. Engine's cue goes back onto

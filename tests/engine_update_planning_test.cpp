@@ -721,6 +721,305 @@ void expectAsked(const EngineUpdateProposal &p, const std::string &key, const st
     }
 }
 
+// #560: a cue Seabass moved, cleared or took out that rekordbox's export
+// brought back from rekordbox's own collection. The record's mark says
+// what rekordbox had there (recordSeabassWrites); with it, Engine's cue
+// goes back over the old one onto rekordbox, ticked, and a pad never
+// holds two cues. Anything else about a cue Seabass wrote is a question.
+void testSeabassReplacedCues()
+{
+    const std::string A = "music/a.mp3";
+    const auto rekordboxWrite = [&](RekordboxBaseline &base, std::vector<CuePoint> cues) {
+        SeabassWrite write;
+        write.pathKey = A;
+        write.cues = std::move(cues);
+        assert(recordSeabassWrites(base, {write}).empty());
+    };
+    int failed = 0;
+    const auto expect = [&failed](bool ok, const std::string &what) {
+        if (!ok) {
+            std::cerr << "FAIL #560: " << what << "\n";
+            ++failed;
+        }
+    };
+    const auto onePerPad = [](const std::vector<CuePoint> &cues) {
+        std::map<int, int> perPad;
+        for (const CuePoint &cue : cues) {
+            if (cue.kind == CuePoint::Kind::Hot && ++perPad[cue.hotCueNumber] > 1) {
+                return false;
+            }
+        }
+        return true;
+    };
+    // rekordbox had pad 2 at 0:10; Seabass wrote pad 2 at 0:20 from Engine.
+    World w = cuePair({hot(1, 5000), hot(2, 10000)}, {hot(1, 5000), hot(2, 20000)});
+    RekordboxBaseline base = baselineOf(w);
+    rekordboxWrite(base, {hot(1, 5000), hot(2, 20000)});
+    expect(base.declined.count("seabass:cue:hot:2:" + A) == 1
+               && base.declined.at("seabass:cue:hot:2:" + A) == "replaced 10000",
+           "the write marks what rekordbox had on pad 2");
+    expect(base.declined.count("seabass:cue:hot:1:" + A) == 0, "a pad the write left alone has no mark");
+
+    // The export brings 0:10 back.
+    {
+        const auto p = plan(w, base);
+        expect(p.cuesToEngine.empty() && p.conflicts.empty(), "moved: nothing goes to Engine, nothing is asked");
+        expect(p.cuesToRekordbox.size() == 1, "moved: one write onto rekordbox");
+        if (p.cuesToRekordbox.size() == 1) {
+            const auto &c = p.cuesToRekordbox[0];
+            expect(c.header.checkedByDefault && !c.header.conflict, "moved: ticked");
+            expect(c.header.reason == EngineUpdateReason::ExportBroughtBack, "moved: its reason");
+            expect(c.header.reasonText
+                       == "rekordbox's export brought back pad 2 at 0:10.000; Seabass had moved it to 0:20.000",
+                   "moved: the row says it, got \"" + c.header.reasonText + "\"");
+            expect(c.plan.direction == SyncPlan::Direction::ToA, "moved: onto rekordbox");
+            expect(sameCueList(c.plan.cuesToApply, {hot(1, 5000), hot(2, 20000)}) && onePerPad(c.plan.cuesToApply),
+                   "moved: pad 2 holds Engine's cue alone");
+            World after = w;
+            apply(after, p);
+            RekordboxBaseline next = base;
+            rekordboxWrite(next, c.plan.cuesToApply);
+            expect(plan(after, next).empty(), "moved: nothing left after the write");
+            expect(next.declined.count("seabass:cue:hot:2:" + A) == 1
+                       && next.declined.at("seabass:cue:hot:2:" + A) == "replaced 10000",
+                   "moved: the mark stays for the next export");
+        }
+    }
+
+    // Two edits in a row: 0:10, 0:20, 0:30. The mark keeps rekordbox's 0:10.
+    {
+        RekordboxBaseline twice = base;
+        rekordboxWrite(twice, {hot(1, 5000), hot(2, 30000)});
+        expect(twice.declined.at("seabass:cue:hot:2:" + A) == "replaced 10000", "twice: rekordbox's 0:10 is kept");
+        World w2 = cuePair({hot(1, 5000), hot(2, 10000)}, {hot(1, 5000), hot(2, 30000)});
+        const auto p = plan(w2, twice);
+        expect(p.cuesToRekordbox.size() == 1 && p.conflicts.empty() && p.cuesToEngine.empty(),
+               "twice: Engine's 0:30 goes onto rekordbox");
+        if (p.cuesToRekordbox.size() == 1) {
+            expect(p.cuesToRekordbox[0].header.reasonText
+                       == "rekordbox's export brought back pad 2 at 0:10.000; Seabass had moved it to 0:30.000",
+                   "twice: the row says 0:30");
+            expect(sameCueList(p.cuesToRekordbox[0].plan.cuesToApply, {hot(1, 5000), hot(2, 30000)}),
+                   "twice: one cue on pad 2");
+        }
+        // Seabass writes 0:10 back itself: the mark goes.
+        RekordboxBaseline back = twice;
+        rekordboxWrite(back, {hot(1, 5000), hot(2, 10000)});
+        expect(back.declined.count("seabass:cue:hot:2:" + A) == 0, "putting rekordbox's cue back takes the mark");
+    }
+
+    // At a third place: a question, unticked, never a write by itself.
+    {
+        World w3 = w;
+        w3.rekordbox[0].cues = {hot(1, 5000), hot(2, 40000)};
+        const auto p = plan(w3, base);
+        expect(p.cuesToEngine.empty() && p.cuesToRekordbox.empty() && p.conflicts.size() == 1,
+               "third place: one question");
+        if (p.conflicts.size() == 1) {
+            const auto &c = p.conflicts[0];
+            expect(!c.header.checkedByDefault && c.header.conflict, "third place: unticked");
+            expect(c.header.reasonText
+                       == "rekordbox has pad 2 at 0:40.000; Seabass had moved it to 0:20.000 from 0:10.000",
+                   "third place: the question says it, got \"" + c.header.reasonText + "\"");
+            expect(c.rekordboxSide == "Set pad 2 in Engine DJ to 0:40.000, rekordbox's position"
+                       && c.engineSide == "Keep pad 2 in Engine DJ at 0:20.000 and write it onto rekordbox",
+                   "third place: the two buttons");
+            expect(c.engineChoice.size() == 1, "third place: Engine's way writes onto rekordbox");
+            if (c.engineChoice.size() == 1) {
+                const auto &choice = std::get<CueEdit>(c.engineChoice[0]);
+                expect(choice.plan.direction == SyncPlan::Direction::ToA
+                           && sameCueList(choice.plan.cuesToApply, {hot(1, 5000), hot(2, 20000)})
+                           && onePerPad(choice.plan.cuesToApply),
+                       "third place: Engine's way leaves one cue on pad 2");
+            }
+        }
+    }
+
+    // Cleared in Seabass: rekordbox had pad 2, the write left it empty.
+    {
+        World wc = cuePair({hot(1, 5000), hot(2, 10000)}, {hot(1, 5000)});
+        RekordboxBaseline cleared = baselineOf(wc);
+        rekordboxWrite(cleared, {hot(1, 5000)});
+        expect(cleared.declined.count("seabass:cue:hot:2:" + A) == 1, "cleared: marked");
+        const auto p = plan(wc, cleared);
+        expect(p.cuesToEngine.empty() && p.conflicts.empty() && p.cuesToRekordbox.size() == 1,
+               "cleared: one write onto rekordbox");
+        if (p.cuesToRekordbox.size() == 1) {
+            const auto &c = p.cuesToRekordbox[0];
+            expect(c.header.checkedByDefault && c.header.reason == EngineUpdateReason::ExportBroughtBack,
+                   "cleared: ticked");
+            expect(c.header.reasonText == "rekordbox's export brought back pad 2 at 0:10.000; Seabass had cleared it",
+                   "cleared: the row says it, got \"" + c.header.reasonText + "\"");
+            expect(sameCueList(c.plan.cuesToApply, {hot(1, 5000)}), "cleared: pad 2 stays empty on rekordbox");
+        }
+    }
+
+    // A memory cue Seabass took out, brought back.
+    {
+        World wm = cuePair({hot(1, 5000), mem(60000)}, {hot(1, 5000)});
+        RekordboxBaseline removed = baselineOf(wm);
+        rekordboxWrite(removed, {hot(1, 5000)});
+        expect(removed.declined.count("seabass:cue:memory:60000:" + A) == 1
+                   && removed.declined.at("seabass:cue:memory:60000:" + A) == "replaced 60000",
+               "memory: marked");
+        const auto p = plan(wm, removed);
+        expect(p.cuesToEngine.empty() && p.conflicts.empty() && p.cuesToRekordbox.size() == 1,
+               "memory: one write onto rekordbox, nothing to Engine");
+        if (p.cuesToRekordbox.size() == 1) {
+            const auto &c = p.cuesToRekordbox[0];
+            expect(c.header.checkedByDefault && c.header.reason == EngineUpdateReason::ExportBroughtBack,
+                   "memory: ticked");
+            expect(c.header.reasonText
+                       == "rekordbox's export brought back the memory cue at 1:00.000; Seabass had removed it",
+                   "memory: the row says it, got \"" + c.header.reasonText + "\"");
+            expect(sameCueList(c.plan.cuesToApply, {hot(1, 5000)}), "memory: the memory cue goes from rekordbox");
+        }
+    }
+
+    // A cue Seabass wrote, no mark (a record from before #560): rekordbox
+    // moving it is a question, never a tick.
+    {
+        World wn = cuePair({hot(1, 5000), hot(2, 20000)}, {hot(1, 5000), hot(2, 20000)});
+        RekordboxBaseline unmarked = baselineOf(wn);
+        setOrigin(unmarked, ValueOrigin::Seabass);
+        wn.rekordbox[0].cues = {hot(1, 5000), hot(2, 10000)};
+        const auto p = plan(wn, unmarked);
+        expect(p.cuesToEngine.empty() && p.cuesToRekordbox.empty() && p.conflicts.size() == 1,
+               "no mark: one question");
+        if (p.conflicts.size() == 1) {
+            const auto &c = p.conflicts[0];
+            expect(!c.header.checkedByDefault && c.header.reason == EngineUpdateReason::OriginUnknown,
+                   "no mark: unticked");
+            expect(c.header.reasonText
+                       == "rekordbox has pad 2 at 0:10.000, where Seabass had written 0:20.000, and nothing recorded "
+                          "what rekordbox had there before",
+                   "no mark: the question says it, got \"" + c.header.reasonText + "\"");
+            expect(c.engineChoice.size() == 1
+                       && onePerPad(std::get<CueEdit>(c.engineChoice[0]).plan.cuesToApply),
+                   "no mark: Engine's way leaves one cue on pad 2");
+        }
+        // rekordbox's own cue moved in rekordbox: today's tick.
+        setOrigin(unmarked, ValueOrigin::Rekordbox);
+        const auto own = plan(wn, unmarked);
+        expect(own.cuesToEngine.size() == 1 && own.cuesToEngine[0].header.checkedByDefault && own.conflicts.empty(),
+               "rekordbox's own cue moved is still ticked to Engine");
+    }
+
+    // The marks go on into the next record, but not for a cue the save
+    // applied: there the DJ took a side.
+    {
+        RekordboxBaseline next = baselineOf(w);
+        settleItemOrigins(next, &base, {}, {}, nullptr);
+        expect(next.declined.count("seabass:cue:hot:2:" + A) == 1, "settle carries a cue mark");
+        RekordboxBaseline answered = baselineOf(w);
+        settleItemOrigins(answered, &base, {"cue:hot:2:" + A}, {}, nullptr);
+        expect(answered.declined.count("seabass:cue:hot:2:" + A) == 0, "settle drops the mark of an applied cue");
+    }
+    // With #549's names (#560 review): a question says which name typed in
+    // Engine rekordbox's way takes; Engine's way carries Engine's name onto
+    // rekordbox; and after the save that writes it, the pad is Seabass's
+    // and rekordbox's cue there is marked, so the next export that brings
+    // it back again is the same tick, never a question.
+    {
+        const auto named = [](CuePoint cue, const std::string &name) {
+            cue.comment = name;
+            return cue;
+        };
+        const auto nameOn = [](const std::vector<CuePoint> &cues, int pad) {
+            for (const CuePoint &cue : cues) {
+                if (cue.kind == CuePoint::Kind::Hot && cue.hotCueNumber == pad) {
+                    return cue.comment;
+                }
+            }
+            return std::string("no cue");
+        };
+        const auto originOn = [&](const RekordboxBaseline &record, int pad) {
+            const BaselineTrack *row = record.findTrack(A);
+            if (row) {
+                for (const BaselineCue &cue : row->cues) {
+                    if (cue.cue.kind == CuePoint::Kind::Hot && cue.cue.hotCueNumber == pad) {
+                        return cue.origin == ValueOrigin::Seabass ? std::string("Seabass")
+                            : cue.origin == ValueOrigin::Unknown  ? std::string("unknown")
+                                                                  : std::string("rekordbox");
+                    }
+                }
+            }
+            return std::string("no cue");
+        };
+        const CuePoint drop = named(hot(2, 20000), "Drop");
+
+        // Brought back: Engine's cue goes onto rekordbox with its name.
+        World wb = cuePair({hot(1, 5000), named(hot(2, 10000), "Theirs")}, {hot(1, 5000), drop});
+        RekordboxBaseline marked = baselineOf(cuePair({hot(1, 5000), named(hot(2, 10000), "Theirs")}, {hot(1, 5000), drop}));
+        rekordboxWrite(marked, {hot(1, 5000), drop});
+        {
+            const auto p = plan(wb, marked);
+            expect(p.cuesToRekordbox.size() == 1 && p.conflicts.empty(), "names, brought back: one write");
+            if (p.cuesToRekordbox.size() == 1) {
+                const auto &c = p.cuesToRekordbox[0];
+                expect(nameOn(c.plan.cuesToApply, 2) == "Drop",
+                       "names, brought back: Engine's name goes onto rekordbox, got " + nameOn(c.plan.cuesToApply, 2));
+                expect(c.header.reasonText.find("name") == std::string::npos,
+                       "names, brought back: no name of Engine's goes, got \"" + c.header.reasonText + "\"");
+            }
+        }
+
+        // At a third place, named in rekordbox: rekordbox's way renames
+        // Engine's "Drop", and the question says so.
+        World wq = cuePair({hot(1, 5000), named(hot(2, 40000), "Theirs")}, {hot(1, 5000), drop});
+        const auto p = plan(wq, marked);
+        expect(p.conflicts.size() == 1 && p.cuesToRekordbox.empty() && p.cuesToEngine.empty(), "names, question: one");
+        if (p.conflicts.size() == 1) {
+            const auto &c = p.conflicts[0];
+            const std::string said = "rekordbox has pad 2 at 0:40.000; Seabass had moved it to 0:20.000 from 0:10.000; "
+                                     "if you pick rekordbox's, its name in Engine DJ, \"Drop\", becomes \"Theirs\"";
+            expect(c.header.reasonText == said, "names, question: the typed name that goes is named, got \""
+                                                    + c.header.reasonText + "\"");
+            expect(c.engineChoice.size() == 1, "names, question: Engine's way writes onto rekordbox");
+            if (c.engineChoice.size() == 1) {
+                const auto &choice = std::get<CueEdit>(c.engineChoice[0]);
+                expect(nameOn(choice.plan.cuesToApply, 2) == "Drop",
+                       "names, question: Engine's way carries Engine's name, got "
+                           + nameOn(choice.plan.cuesToApply, 2));
+
+                // Answered Engine's way and saved: the page's record (the
+                // cue applied), then the save's write onto rekordbox.
+                const std::set<std::string> applied = {"cue:hot:2:" + A};
+                RekordboxBaseline next = nextBaseline(&marked, wq.rekordbox, wq.rekordboxPlaylists, 15132, {},
+                                                      applied, {}, stickRelative, lowerKey);
+                settleItemOrigins(next, &marked, applied, {}, nullptr);
+                rekordboxWrite(next, choice.plan.cuesToApply);
+                expect(originOn(next, 2) == "Seabass",
+                       "names, question: after the save pad 2 is Seabass's, got " + originOn(next, 2));
+                expect(next.declined.count("seabass:cue:hot:2:" + A) == 1
+                           && next.declined.at("seabass:cue:hot:2:" + A) == "replaced 40000",
+                       "names, question: rekordbox's cue at 0:40 is marked");
+                const auto again = plan(wq, next);
+                expect(again.conflicts.empty() && again.cuesToEngine.empty() && again.cuesToRekordbox.size() == 1
+                           && again.cuesToRekordbox[0].header.checkedByDefault,
+                       "names, question: the next export bringing 0:40 back is a tick, not a question");
+                if (again.cuesToRekordbox.size() == 1) {
+                    expect(nameOn(again.cuesToRekordbox[0].plan.cuesToApply, 2) == "Drop",
+                           "names, question: and carries \"Drop\" again");
+                }
+                // The mark gone (Seabass writes rekordbox's cue itself): the
+                // pad stays Seabass's.
+                RekordboxBaseline back = next;
+                rekordboxWrite(back, {hot(1, 5000), named(hot(2, 40000), "Theirs")});
+                expect(back.declined.count("seabass:cue:hot:2:" + A) == 0 && originOn(back, 2) == "Seabass",
+                       "names, question: without the mark pad 2 is still Seabass's, got " + originOn(back, 2));
+                RekordboxBaseline after = nextBaseline(&back, wq.rekordbox, wq.rekordboxPlaylists, 15133, {}, {}, {},
+                                                       stickRelative, lowerKey);
+                settleItemOrigins(after, &back, {}, {}, nullptr);
+                expect(originOn(after, 2) == "Seabass",
+                       "names, question: and the next record keeps it Seabass's, got " + originOn(after, 2));
+            }
+        }
+    }
+    assert(failed == 0);
+    std::cout << "cues Seabass replaced that rekordbox's export brought back (#560) OK\n";
+}
+
 void testSeabassAdditions()
 {
     const std::string unknownTrack =
@@ -8011,7 +8310,11 @@ int main()
                 }
             }
             const auto p = plan(cuePair(exported, engine), base);
-            return p.cuesToEngine.size() == 1 ? p.cuesToEngine[0].header.reasonText : std::string("no row");
+            // A pad Seabass wrote that rekordbox moved is a question (#560):
+            // the names it takes are said there.
+            return p.cuesToEngine.size() == 1 ? p.cuesToEngine[0].header.reasonText
+                : p.cuesToEngine.empty() && p.conflicts.size() == 1 ? p.conflicts[0].header.reasonText
+                                                                    : std::string("no row");
         };
         const auto says = [&](const std::string &text, const std::string &part, const std::string &what) {
             expect(text != "no row" && text.find(part) != std::string::npos, "#549, " + what + ": " + text);
@@ -8105,6 +8408,7 @@ int main()
     }
     testSeabassAdditions();
     testSeabassAdditionsReview();
+    testSeabassReplacedCues();
 
     std::cout << "engine_update_planning_test: all OK\n";
     return 0;

@@ -274,6 +274,26 @@ void settleItemOrigins(RekordboxBaseline &next, const RekordboxBaseline *previou
                        const std::set<std::string> &applied, const std::set<std::string> &offered,
                        const std::map<std::string, std::set<std::string>> *engineMembers);
 
+// The cues rekordbox held where Seabass wrote over them (#560), so the
+// planner knows an export that brings them back from rekordbox's own
+// collection from a change made in rekordbox. Under
+// seabassMarkKey(cueItemKey(pathKey, cue)) of a hot cue's pad, or of a
+// memory cue or loop Seabass took out, the text "replaced" and each cue
+// rekordbox had there: " <ms>" for a cue, " <ms>-<end ms>" for a loop.
+// Written by recordSeabassWrites before it records the write: a mark
+// already there is kept, so rekordbox's cue of before two edits in a row
+// is the one remembered, and goes once Seabass writes that cue back
+// itself. settleItemOrigins carries the marks into the next record, except
+// for a cue whose row the save applied, where the DJ took a side and
+// recordSeabassWrites marks anew whatever the save wrote over.
+std::string replacedCuesText(const std::vector<CuePoint> &cues);
+// What the mark of the cue at `cueItemKeyText` says rekordbox had there,
+// nullopt without a mark (or one this build cannot read).
+std::optional<std::vector<CuePoint>> replacedCues(const RekordboxBaseline &record, const std::string &cueItemKeyText);
+// Every memory cue and loop of the track Seabass took out of rekordbox and
+// marked, by the cue rekordbox had.
+std::vector<CuePoint> replacedMemoryCues(const RekordboxBaseline &record, const std::string &pathKey);
+
 // What baselineFrom could not place, so a caller can say so rather than
 // record a baseline that silently lacks it.
 struct BaselineGaps
@@ -434,7 +454,8 @@ struct SeabassWrite
 // rekordbox side holds for those items now, so they are a valid base for
 // them whether or not the baseline is current. Returns the pathKeys of
 // writes for a track the baseline does not list, which are left out: a
-// track row needs more than a write knows.
+// track row needs more than a write knows. Before a track's cues become
+// the written set, what the write replaced is marked (replacedCues, #560).
 std::vector<std::string> recordSeabassWrites(RekordboxBaseline &baseline, const std::vector<SeabassWrite> &writes);
 
 // The declined entry that says Seabass wrote `comment` (#108): "written "

@@ -630,6 +630,8 @@ void pruneItemOrigins(RekordboxBaseline &record)
                 keep = record.findPlaylist(item->playlistId) != nullptr;
             } else if (item && item->kind == ItemKey::Kind::Member) {
                 keep = hasMember(item->playlistId, item->pathKey);
+            } else if (item && !item->pathKey.empty()) {
+                keep = record.findTrack(item->pathKey) != nullptr;  // a cue's mark (#560)
             }
         } else if (key.starts_with(UnknownHead)) {
             const auto item = parseItemKey(key.substr(std::string_view(UnknownHead).size()));
@@ -809,12 +811,225 @@ void setItemOrigins(RekordboxBaseline &record, const std::vector<std::pair<std::
     }
 }
 
+namespace
+{
+
+constexpr std::string_view ReplacedHead = "replaced";
+
+bool isCueKind(ItemKey::Kind kind)
+{
+    return kind == ItemKey::Kind::HotCue || kind == ItemKey::Kind::MemoryCue || kind == ItemKey::Kind::MemoryLoop;
+}
+
+std::optional<std::int64_t> wholeMsOf(std::string_view text)
+{
+    std::int64_t value = 0;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (error != std::errc() || end != text.data() + text.size() || text.empty()) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+std::optional<std::vector<CuePoint>> parseReplacedCues(const ItemKey &key, std::string_view text)
+{
+    if (!text.starts_with(ReplacedHead)) {
+        return std::nullopt;
+    }
+    text.remove_prefix(ReplacedHead.size());
+    std::vector<CuePoint> cues;
+    while (!text.empty()) {
+        if (text.front() != ' ') {
+            return std::nullopt;
+        }
+        text.remove_prefix(1);
+        const std::size_t end = text.find(' ');
+        const std::string_view field = text.substr(0, end);
+        text = end == std::string_view::npos ? std::string_view() : text.substr(end);
+        const std::size_t dash = field.find('-', 1);
+        const auto position = wholeMsOf(field.substr(0, dash));
+        if (!position) {
+            return std::nullopt;
+        }
+        CuePoint cue;
+        if (key.kind == ItemKey::Kind::HotCue) {
+            cue.kind = CuePoint::Kind::Hot;
+            cue.hotCueNumber = key.pad;
+        }
+        cue.positionMs = static_cast<double>(*position);
+        if (dash != std::string_view::npos) {
+            const auto loopEnd = wholeMsOf(field.substr(dash + 1));
+            if (!loopEnd) {
+                return std::nullopt;
+            }
+            cue.isLoop = true;
+            cue.loopEndMs = static_cast<double>(*loopEnd);
+        }
+        cues.push_back(cue);
+    }
+    if (cues.empty()) {
+        return std::nullopt;
+    }
+    return cues;
+}
+
+// The same cues as a write and a read give them: places within a
+// millisecond, pads aside (the caller compares one pad).
+bool sameWrittenCues(const std::vector<CuePoint> &a, const std::vector<CuePoint> &b)
+{
+    if (a.size() != b.size()) {
+        return false;
+    }
+    std::vector<bool> used(b.size(), false);
+    for (const CuePoint &cue : a) {
+        bool found = false;
+        for (std::size_t i = 0; i < b.size() && !found; ++i) {
+            if (!used[i] && sameCuePlace(cue, b[i], 1.0)) {
+                used[i] = found = true;
+            }
+        }
+        if (!found) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// recordSeabassWrites' part for one track's cues (#560): each pad whose
+// cues the write changed, and each memory cue or loop it took out, marked
+// with what rekordbox had there, unless a mark already says it; a mark
+// whose cues the write puts back goes.
+void noteReplacedCues(RekordboxBaseline &record, const std::string &pathKey, const std::vector<BaselineCue> &before,
+                      const std::vector<CuePoint> &after)
+{
+    std::map<int, std::vector<CuePoint>> wasOnPad;
+    std::map<int, std::vector<CuePoint>> nowOnPad;
+    std::vector<CuePoint> wasMemory;
+    std::vector<CuePoint> nowMemory;
+    for (const BaselineCue &cue : before) {
+        if (cue.cue.kind == CuePoint::Kind::Hot) {
+            wasOnPad[cue.cue.hotCueNumber].push_back(cue.cue);
+        } else {
+            wasMemory.push_back(cue.cue);
+        }
+    }
+    for (const CuePoint &cue : after) {
+        if (cue.kind == CuePoint::Kind::Hot) {
+            nowOnPad[cue.hotCueNumber].push_back(cue);
+        } else {
+            nowMemory.push_back(cue);
+        }
+    }
+    std::set<int> pads;
+    for (const auto *map : {&wasOnPad, &nowOnPad}) {
+        for (const auto &[pad, _] : *map) {
+            pads.insert(pad);
+        }
+    }
+    for (const int pad : pads) {
+        const std::vector<CuePoint> &was = wasOnPad[pad];
+        const std::vector<CuePoint> &now = nowOnPad[pad];
+        if (sameWrittenCues(was, now)) {
+            continue;
+        }
+        CuePoint padCue;
+        padCue.kind = CuePoint::Kind::Hot;
+        padCue.hotCueNumber = pad;
+        const std::string key = cueItemKey(pathKey, padCue);
+        if (const auto replaced = replacedCues(record, key)) {
+            if (sameWrittenCues(*replaced, now)) {
+                record.declined.erase(seabassMarkKey(key));
+            }
+            continue;
+        }
+        if (!was.empty()) {
+            record.declined[seabassMarkKey(key)] = replacedCuesText(was);
+        }
+    }
+    for (const CuePoint &cue : wasMemory) {
+        const bool kept = std::any_of(nowMemory.begin(), nowMemory.end(),
+                                      [&](const CuePoint &now) { return sameCuePlace(now, cue, 1.0); });
+        const std::string mark = seabassMarkKey(cueItemKey(pathKey, cue));
+        if (!kept && !record.declined.contains(mark)) {
+            record.declined[mark] = replacedCuesText({cue});
+        }
+    }
+    for (const CuePoint &now : nowMemory) {
+        for (const CuePoint &cue : replacedMemoryCues(record, pathKey)) {
+            if (sameCuePlace(now, cue, 1.0)) {
+                record.declined.erase(seabassMarkKey(cueItemKey(pathKey, cue)));
+            }
+        }
+    }
+}
+
+}  // namespace
+
+std::string replacedCuesText(const std::vector<CuePoint> &cues)
+{
+    std::string out(ReplacedHead);
+    for (const CuePoint &cue : cues) {
+        out += ' ';
+        out += std::to_string(std::llround(cue.positionMs));
+        if (cue.isLoop) {
+            out += '-';
+            out += std::to_string(std::llround(cue.loopEndMs));
+        }
+    }
+    return out;
+}
+
+std::optional<std::vector<CuePoint>> replacedCues(const RekordboxBaseline &record, const std::string &cueItemKeyText)
+{
+    const auto item = parseItemKey(cueItemKeyText);
+    if (!item || !isCueKind(item->kind)) {
+        return std::nullopt;
+    }
+    const auto mark = record.declined.find(seabassMarkKey(cueItemKeyText));
+    if (mark == record.declined.end()) {
+        return std::nullopt;
+    }
+    return parseReplacedCues(*item, mark->second);
+}
+
+std::vector<CuePoint> replacedMemoryCues(const RekordboxBaseline &record, const std::string &pathKey)
+{
+    std::vector<CuePoint> out;
+    const std::string head = std::string(SeabassHead) + "cue:";
+    for (auto it = record.declined.lower_bound(head); it != record.declined.end() && it->first.starts_with(head);
+         ++it) {
+        const auto item = parseItemKey(it->first.substr(SeabassHead.size()));
+        if (!item || item->pathKey != pathKey
+            || (item->kind != ItemKey::Kind::MemoryCue && item->kind != ItemKey::Kind::MemoryLoop)) {
+            continue;
+        }
+        if (const auto cues = parseReplacedCues(*item, it->second)) {
+            out.insert(out.end(), cues->begin(), cues->end());
+        }
+    }
+    return out;
+}
+
 void settleItemOrigins(RekordboxBaseline &next, const RekordboxBaseline *previous,
                        const std::set<std::string> &applied, const std::set<std::string> &offered,
                        const std::map<std::string, std::set<std::string>> *engineMembers)
 {
     const bool previousKnows = knowsOrigins(previous);
     std::erase_if(next.declined, [](const auto &entry) { return isItemOriginKey(entry.first); });
+    // Seabass's cue marks (#560) go on, but not for a cue whose row the
+    // save applied: the DJ took a side there, and what the save writes over
+    // is marked anew (recordSeabassWrites).
+    if (previous) {
+        const std::string head = std::string(SeabassHead) + "cue:";
+        for (auto it = previous->declined.lower_bound(head);
+             it != previous->declined.end() && it->first.starts_with(head); ++it) {
+            const std::string cueKey = it->first.substr(SeabassHead.size());
+            const auto item = parseItemKey(cueKey);
+            if (item && isCueKind(item->kind) && !applied.contains(cueKey) && next.findTrack(item->pathKey)) {
+                next.declined.emplace(it->first, it->second);
+            }
+        }
+    }
     const auto markOf = [&](const std::string &key) {
         return previous && previous->declined.contains(seabassMarkKey(key));
     };
@@ -1139,6 +1354,9 @@ std::vector<std::string> recordSeabassWrites(RekordboxBaseline &baseline, const 
     for (const auto &write : writes) {
         const std::vector<std::size_t> &rows = baseline.trackRowsOf(write.pathKey);
         const bool found = !rows.empty();
+        if (found && write.cues) {
+            noteReplacedCues(baseline, write.pathKey, baseline.tracks[rows.front()].cues, *write.cues);
+        }
         for (const std::size_t i : rows) {
             BaselineTrack &row = baseline.tracks[i];
             if (write.cues) {

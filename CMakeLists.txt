@@ -10009,6 +10009,15 @@ add_test(NAME rekordbox_cue_writer_read_back_test COMMAND rekordbox_cue_writer_r
     ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
 set_tests_properties(rekordbox_cue_writer_read_back_test PROPERTIES LABELS "integration")
 
+# #560: a cue rekordbox's export brought back goes again when Sync writes
+# Engine's over it; never two cues on one pad, in PCOB or PCO2.
+add_executable(rekordbox_cue_drop_list_test tests/rekordbox_cue_drop_list_test.cpp)
+target_include_directories(rekordbox_cue_drop_list_test PRIVATE src tests)
+target_link_libraries(rekordbox_cue_drop_list_test PRIVATE seabass_core rekordbox_format kaitai_cpp_stl_runtime)
+add_test(NAME rekordbox_cue_drop_list_test COMMAND rekordbox_cue_drop_list_test
+    ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+set_tests_properties(rekordbox_cue_drop_list_test PROPERTIES LABELS "integration")
+
 # A cue before the start of the track is left out, not wrapped to a time
 # some 49 days in.
 add_executable(rekordbox_cue_writer_negative_position_test tests/rekordbox_cue_writer_negative_position_test.cpp)
