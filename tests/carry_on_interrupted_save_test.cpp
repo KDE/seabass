@@ -5723,8 +5723,8 @@ int main(int argc, char **argv)
             class CancelsFirst : public LineChange
             {
             public:
-                CancelsFirst(std::vector<std::string> files, LibraryEditSession *session)
-                    : LineChange(std::move(files), false), m_session(session)
+                CancelsFirst(std::vector<std::string> files, LibraryEditSession *session, std::atomic<bool> &cancelled)
+                    : LineChange(std::move(files), false), m_session(session), m_cancelled(cancelled)
                 {
                 }
                 // With the backup made, and nothing changed yet.
@@ -5732,18 +5732,21 @@ int main(int argc, char **argv)
                 {
                     if (QThread::currentThread() != m_session->thread()) {
                         QMetaObject::invokeMethod(m_session, [s = m_session] { s->cancelWrite(); }, Qt::BlockingQueuedConnection);
+                        m_cancelled = true;
                     }
                 }
 
             private:
                 LibraryEditSession *m_session;
+                std::atomic<bool> &m_cancelled;
             };
             for (const bool lost : {false, true}) {
                 const std::string name = lost ? "case 39e: " : "case 39e, all taken: ";
                 Stick stick(scratch / (lost ? "thirty-nine-e" : "thirty-nine-e-taken"));
                 LibraryEditSession *session = open(lost ? QStringLiteral("lib-39e") : QStringLiteral("lib-39e-taken"), stick);
-                loseWhen(stick, [lost] { return lost; });
-                const QVariantMap summary = saveLine(session, std::make_unique<CancelsFirst>(stick.files(), session));
+                std::atomic<bool> cancelled{false};
+                loseWhen(stick, [&cancelled, lost] { return lost && cancelled; });
+                const QVariantMap summary = saveLine(session, std::make_unique<CancelsFirst>(stick.files(), session, cancelled));
                 check(summary.value("cancelled").toBool() && stick.asBefore(), name + "cancelled, nothing written");
                 const auto records = infrastructure::backup::FilesystemBackupStore(session->stickBackupDir()).list().size();
                 check(records == (lost ? 1u : 0u) && session->canUndo() == lost && offered(session) == lost,
@@ -5772,14 +5775,15 @@ int main(int argc, char **argv)
             };
             for (const bool removes : {true, false}) {
                 const std::string name = removes ? "case 39f, removed for good: " : "case 39f, nothing backed up: ";
-                if (removes) {  // no room for a backup
-                    infrastructure::backup::spaceMeterForTesting() = [](const fs::path &, std::error_code &) {
-                        infrastructure::backup::SpaceFigures none;
-                        none.filesystemBytes = 0;
-                        return std::optional<infrastructure::backup::SpaceFigures>(none);
+                Stick stick(scratch / (removes ? "thirty-nine-f" : "thirty-nine-f-none"));
+                if (removes) {  // no room for a backup on the stick
+                    infrastructure::backup::spaceMeterForTesting() = [root = pathToUtf8(stick.root)](const fs::path &where,
+                                                                                                    std::error_code &) {
+                        infrastructure::backup::SpaceFigures figures;
+                        figures.filesystemBytes = pathToUtf8(where).rfind(root, 0) == 0 ? 0 : std::uint64_t{60} << 30;
+                        return std::optional<infrastructure::backup::SpaceFigures>(figures);
                     };
                 }
-                Stick stick(scratch / (removes ? "thirty-nine-f" : "thirty-nine-f-none"));
                 LibraryEditSession *session = open(removes ? QStringLiteral("lib-39f") : QStringLiteral("lib-39f-none"), stick);
                 loseWhen(stick, [&] { return stick.lines() == std::vector<int>{1, 1, 1}; });
                 std::unique_ptr<PendingChange> change;
