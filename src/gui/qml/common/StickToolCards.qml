@@ -730,7 +730,9 @@ Item {
                         return "Scanning existing backups...";
                     }
                     switch (root.adviceState) {
-                    case "outdated": return "Update the full stick backup: " + root.advice.detail + pending;
+                    // Not urged to update where that may lose the newer library.
+                    case "outdated": return root.advice.newerUnknown === true ? root.advice.detail + pending
+                        : "Update the full stick backup: " + root.advice.detail + pending;
                     case "current": return "Full stick backup is up to date" + pending;
                     default: return "Back up the whole stick into one file on this computer";
                     }

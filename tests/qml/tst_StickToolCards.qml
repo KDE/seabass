@@ -792,6 +792,8 @@ TestCase {
         return [
             {tag: "outdated", advice: {state: "outdated", detail: "The library has changed."},
              expected: "Update the full stick backup: The library has changed."},
+            {tag: "outdated, newer unknown", advice: {state: "outdated", newerUnknown: true, detail: "Seabass cannot tell which is newer."},
+             expected: "Seabass cannot tell which is newer."},
             {tag: "current", advice: {state: "current"}, expected: "Full stick backup is up to date"},
             {tag: "behind-backup", advice: {state: "behind-backup", detail: "The backup is newer than the stick."},
              expected: "Back up the whole stick into one file on this computer"},
@@ -805,6 +807,28 @@ TestCase {
         const advice = data.advice === null ? {} : {"/media/MAIN": makeAdvice(data.advice)};
         const cards = makeCards(makeStick({}), "backup", advice);
         compare(card(cards, "Full Stick Backup").cardSubtitle, data.expected);
+    }
+
+    // The longest of them, in the narrowest pane: read to its last word,
+    // inside its card.
+    function test_fullStickBackupLineFitsANarrowPane() {
+        const cards = makeCards(makeStick({}), "backup", {"/media/MAIN": makeAdvice({state: "outdated", newerUnknown: true,
+            cuesPending: true,
+            detail: "The library is not the one in its last backup, and Seabass cannot tell which is newer. Backing up can "
+                + "replace the one in the backup. To keep both, give the new backup a new name."})});
+        cards.columns = 1;
+        cards.width = 440;
+        waitForPolish(cards);
+        const full = card(cards, "Full Stick Backup");
+        const find = item => item.text === full.cardSubtitle ? item
+            : Array.from(item.children).reduce((found, child) => found || find(child), null);
+        const line = find(full.contentItem || full);
+        verify(line !== null);
+        compare(line.truncated, false);
+        verify(line.width >= line.implicitWidth || line.lineCount > 1);
+        verify(line.contentWidth <= line.width + 1, line.contentWidth + " in " + line.width);
+        tryVerify(() => line.mapToItem(full, 0, line.contentHeight).y <= full.height, 5000, "the card is tall enough");
+        saveScreenshot(cards, "stick-tools-newer-unknown-narrow");
     }
 
     // The verdict with "checking cues" beside it while the cue pass runs,

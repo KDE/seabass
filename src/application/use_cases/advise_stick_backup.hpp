@@ -119,6 +119,9 @@ struct StickBackupAdvice
     double trackOverlap = -1.0;  // from the fingerprint comparison, -1 when none was possible
     double cueOverlap = -1.0;
     std::string detail;  // one sentence for the stick list
+    // Outdated, and not known whether the stick or the backup has the newer
+    // library: an update of the backup may lose it, so none is urged.
+    bool newerUnknown = false;
 
     // No library on this stick, and a peer stick has one: the newest peer
     // library, to create a backup stick from.

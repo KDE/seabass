@@ -18,6 +18,8 @@
 //   the real reader: its first step knows its cues from the catalog, so
 //   no Cues step follows (no m.db opened read-write, no audio file
 //   probed over USB) and its advice stands on the first read.
+// - That it is not known whether the stick or its backup is newer reaches
+//   the pages as "newerUnknown": they do not urge an update then (#526).
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -27,12 +29,15 @@
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <vector>
 
+#include "application/use_cases/backup_stick.hpp"
 #include "domain/library_fingerprint.hpp"
 #include "domain/track.hpp"
 #include "gui/backup_advisor_controller.hpp"
@@ -51,10 +56,10 @@ using seabass::gui::FingerprintPass;
 namespace
 {
 
-LibraryFingerprint someLibrary(bool cuesKnown)
+LibraryFingerprint someLibrary(bool cuesKnown, int trackCount = 20)
 {
     std::vector<seabass::domain::Track> tracks;
-    for (int i = 0; i < 20; ++i) {
+    for (int i = 0; i < trackCount; ++i) {
         seabass::domain::Track track;
         track.title = "Title " + std::to_string(i);
         track.artist = "Artist";
@@ -302,6 +307,54 @@ void engineOnlyStickNeedsNoCuesStep(const fs::path &root, const fs::path &fixtur
     std::cout << "an Engine-only stick is fingerprinted from its catalog alone, no Cues step OK\n";
 }
 
+// Another library than the one in its backup, both written at the same time.
+void newerUnknownReachesThePages(const fs::path &root)
+{
+    const fs::path mount = root / "same_time";
+    const fs::path database = mount / "PIONEER" / "rekordbox" / "export.pdb";
+    const auto written = fs::file_time_type::clock::now() - std::chrono::hours(1);
+    const auto write = [&](char content) {
+        fs::create_directories(database.parent_path());
+        std::ofstream(database, std::ios::binary) << std::string(4096, content);
+        fs::last_write_time(database, written);
+    };
+    write('a');
+    seabass::application::BackupStickOptions options;
+    options.stickRoot = mount;
+    options.archivePath = root / "same_time_backups" / "SAME.zip";
+    options.stickLabel = "SAME";
+    options.stickIdentifier = "uuid-SAME";
+    options.readLibraryFingerprint = [] { return someLibrary(true).serialize(); };
+    fs::create_directories(options.archivePath.parent_path());
+    assert(seabass::application::BackupStick::execute(options).status
+           == seabass::application::BackupOutcomeStatus::Complete);
+
+    const QString mountPoint = QString::fromStdString(seabass::pathToUtf8(mount));
+    const auto advised = [&](int trackCount) {
+        BackupAdvisorController controller;
+        controller.setFingerprintReaderForTesting(
+            [trackCount](const QString &, const QString &, FingerprintPass pass, CancellationToken) {
+                return std::optional(someLibrary(pass == FingerprintPass::Cues, trackCount));
+            });
+        controller.setBackupDirectory(QString::fromStdString(seabass::pathToUtf8(options.archivePath.parent_path())));
+        controller.assess(QStringLiteral("SAME"), mountPoint, QString::fromStdString(seabass::pathToUtf8(mount / "PIONEER")),
+                          QString());
+        waitUntilIdle(controller);
+        return controller.advice().value(mountPoint).toMap();
+    };
+    QVariantMap advice = advised(20);
+    std::cout << "  as backed up: " << advice.value("state").toString().toStdString() << std::endl;
+    assert(advice.value("state").toString() == QStringLiteral("current"));
+    assert(advice.contains("newerUnknown") && !advice.value("newerUnknown").toBool());
+    write('b');
+    advice = advised(19);
+    std::cout << "  another one: " << advice.value("state").toString().toStdString() << ", "
+              << advice.value("detail").toString().toStdString() << std::endl;
+    assert(advice.value("state").toString() == QStringLiteral("outdated"));
+    assert(advice.value("newerUnknown").toBool());
+    std::cout << "not known which is newer: said to the pages as such OK\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -320,6 +373,8 @@ int main(int argc, char **argv)
     forgetWhileFactsQueuedOrRunning(root);
     forgetCancelsTheCuesStep(root);
     engineOnlyStickNeedsNoCuesStep(root, seabass::pathFromUtf8(argv[1]));
+
+    newerUnknownReachesThePages(root);
 
     seabass::gui::LibraryCatalogCache::instance().waitUntilPrefetchIdle();
     fs::remove_all(root);

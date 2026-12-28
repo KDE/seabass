@@ -435,6 +435,7 @@ void BackupAdvisorController::recomputeAdvice()
         map["trackOverlap"] = result.trackOverlap;
         map["cueOverlap"] = result.cueOverlap;
         map["detail"] = QString::fromStdString(result.detail);
+        map["newerUnknown"] = result.newerUnknown;
         map["cloneSource"] = sourceToVariant(result.cloneSource);
         QVariantList cloneSources;
         for (const auto &source : result.cloneSources) {

@@ -483,6 +483,16 @@ TestCase {
                 + "Restoring now replaces those changes; back the stick up first to keep them.");
         compare(findChild(page, "openConfirmButton").enabled, true, "a warning, not a block");
 
+        // Not urged to update a backup that may hold the newer library.
+        const unknown = makePage([makeDisk({})], {preview: preview},
+                                 {backupAdvisor: {advice: {"/media/STICK": {state: "outdated", newerUnknown: true,
+                                                                            detail: "Seabass cannot tell which is newer."}}}});
+        const unknownBanner = findChild(unknown, "changedSinceBackupBanner");
+        compare(unknownBanner.visible, true);
+        compare(unknownBanner.text, "The library on this stick is not the one in its last backup, and Seabass "
+                + "cannot tell which is newer. Restoring replaces the library on the stick. To keep both, first back the "
+                + "stick up under a new name.");
+
         const current = makePage([makeDisk({})], {preview: preview},
                                  {backupAdvisor: {advice: {"/media/STICK": {state: "current", detail: "Backup is up to date."}}}});
         compare(findChild(current, "changedSinceBackupBanner").visible, false, "backed up: nothing to warn of");

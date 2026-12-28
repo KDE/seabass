@@ -473,7 +473,9 @@ StickBackupAdvice adviseDiskBackup(const StickBackupAdviceInput &input, const St
         // Made after the stick's library was last written, and the times of
         // the library files do not say which of the two came later.
         advice.state = StickBackupAdvice::State::Outdated;
-        advice.detail = "The library is not the one in its last backup, and Seabass cannot tell which is newer.";
+        advice.newerUnknown = true;
+        advice.detail = "The library is not the one in its last backup, and Seabass cannot tell which is newer. "
+                        "Backing up can replace the one in the backup. To keep both, give the new backup a new name.";
     } else {
         advice.state = StickBackupAdvice::State::Outdated;
         advice.detail = candidate.similarity.verdict == FingerprintSimilarity::Verdict::SameCollectionDifferentState

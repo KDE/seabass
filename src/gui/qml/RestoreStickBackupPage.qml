@@ -1060,8 +1060,12 @@ Page {
                         objectName: "changedSinceBackupBanner"
                         visible: root.targetChangedSinceBackup
                         text: root.targetChangedSinceBackup
-                            ? "Update the full stick backup: " + root.targetAdvice.detail
-                              + " Restoring now replaces those changes; back the stick up first to keep them."
+                            ? (root.targetAdvice.newerUnknown === true
+                               ? "The library on this stick is not the one in its last backup, and Seabass cannot tell "
+                                 + "which is newer. Restoring replaces the library on the stick. To keep both, first "
+                                 + "back the stick up under a new name."
+                               : "Update the full stick backup: " + root.targetAdvice.detail
+                                 + " Restoring now replaces those changes; back the stick up first to keep them.")
                             : ""
                     }
                     GridLayout {

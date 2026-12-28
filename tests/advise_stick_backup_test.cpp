@@ -578,6 +578,7 @@ int main()
                   << toString(advice.state) << ", " << advice.detail << std::endl;
         assert(advice.state == StickBackupAdvice::State::Outdated);
         assert(advice.updateSource.kind == Kind::None);
+        assert(!advice.newerUnknown);
         assert(advice.detail.find(cuesDiffer ? "the cues differ" : "has changed since its last backup") != std::string::npos);
 
         // The same time to within what FAT keeps, or not known: no update
@@ -587,7 +588,10 @@ int main()
             advice = adviseStickBackup(input);
             assert(advice.state == StickBackupAdvice::State::Outdated);
             assert(advice.updateSource.kind == Kind::None);
-            assert(advice.detail == "The library is not the one in its last backup, and Seabass cannot tell which is newer.");
+            assert(advice.newerUnknown);
+            assert(advice.detail
+                   == "The library is not the one in its last backup, and Seabass cannot tell which is newer. "
+                      "Backing up can replace the one in the backup. To keep both, give the new backup a new name.");
         }
         input.backups[0].catalogModifiedAtUnix = 1403;
         assert(adviseStickBackup(input).state == StickBackupAdvice::State::BehindBackup);

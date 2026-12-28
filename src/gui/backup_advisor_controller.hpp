@@ -51,8 +51,8 @@ class BackupAdvisorController : public QObject
     QML_ELEMENT
     Q_PROPERTY(QString backupDirectory READ backupDirectory WRITE setBackupDirectory NOTIFY backupDirectoryChanged)
     // mountPoint -> {state, matchedBy, backupPath, backupLabel,
-    // backupCreatedAt, backupLacksCatalog, trackOverlap, cueOverlap, detail, cloneSource,
-    // cloneSources, updateSource, diverged, cuesPending}; see
+    // backupCreatedAt, backupLacksCatalog, trackOverlap, cueOverlap, detail,
+    // newerUnknown, cloneSource, cloneSources, updateSource, diverged, cuesPending}; see
     // StickBackupAdvice for the state and matchedBy values. cloneSource /
     // updateSource are maps {kind ("none" / "disk-backup" / "stick"),
     // label, mountPoint, backupPath, modifiedAt, enoughSpace, usedBytes,
