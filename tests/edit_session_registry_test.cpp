@@ -3421,6 +3421,50 @@ int main(int argc, char **argv)
             expect("the one ahead stays ahead", {"delete P", "make P", "b", "a"});
             session->discard();
         }
+
+        // Several at once: what follows goes behind all of them.
+        const auto again = [&](std::vector<std::unique_ptr<PendingChange>> changes) {
+            assert(session->stageAll(std::move(changes)));
+        };
+        {
+            stage(edit("y into G", "G"));
+            stage(edit("y out of P", "P", {QStringLiteral("test:y into G")}));
+            stage(gone("delete G", "G"));
+            std::vector<std::unique_ptr<PendingChange>> move;
+            move.push_back(edit("y into G", "G"));
+            move.push_back(edit("y out of P", "P", {QStringLiteral("test:y into G")}));
+            again(std::move(move));
+            expect("both halves, then the delete", {"y into G", "y out of P", "delete G"});
+            session->discard();
+        }
+        // One of them edits the playlist by the name another's rename gives it.
+        for (const bool turned : {false, true}) {
+            stage(edit("a", "P"));
+            stage(edit("b", "Q"));
+            stage(renamed("rename P", "P", "R"));
+            stage(edit("c", "R"));
+            stage(edit("d", "Q"));
+            stage(gone("delete R", "R"));
+            std::vector<std::unique_ptr<PendingChange>> two;
+            two.push_back(turned ? edit("c", "R") : edit("a", "P"));
+            two.push_back(turned ? edit("a", "P") : edit("c", "R"));
+            again(std::move(two));
+            expect("each behind the name it edits", {"b", "d", "a", "rename P", "c", "delete R"});
+            session->discard();
+        }
+        // The first goes with the second's rename, and stays behind its add.
+        {
+            stage(edit("x out of X", "X"));
+            stage(renamed("rename X", "X", "F"));
+            stage(edit("y into F", "F"));
+            stage(edit("y out of P", "P", {QStringLiteral("test:y into F")}));
+            std::vector<std::unique_ptr<PendingChange>> two;
+            two.push_back(edit("y out of P", "P", {QStringLiteral("test:y into F")}));
+            two.push_back(edit("x out of X", "X"));
+            again(std::move(two));
+            expect("a unit goes whole", {"x out of X", "rename X", "y into F", "y out of P"});
+            session->discard();
+        }
         registry.closeSession(id);
         fs::remove_all(stick);
         std::cout << "case 38 (#564: a playlist's delete stays behind its edits) OK" << std::endl;

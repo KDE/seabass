@@ -577,6 +577,77 @@ std::string spoken(const Held &held)
     return all;
 }
 
+// The first place at which a cancel would leave a change without what it
+// needs, by the staged changes alone, or "".
+std::string cancelUnsafe(const Stick &stick)
+{
+    const auto &changes = sessionOf(stick)->pendingChanges();
+    QStringList landedKeys;
+    for (std::size_t from = 1; from < changes.size(); ++from) {
+        landedKeys += changes[from - 1]->unitKeys();
+        const std::vector<bool> lands = changesACancelLetsLand(landedKeys, changes, from);
+        QStringList landed;
+        for (std::size_t i = 0; i < changes.size(); ++i) {
+            if (i < from || lands[i]) {
+                landed << changes[i]->id();
+            }
+        }
+        std::string why;
+        afterSave(stick, why, &landed);
+        if (!why.empty()) {
+            return "cancelled after " + std::to_string(from) + " of " + std::to_string(changes.size()) + ": " + why;
+        }
+    }
+    return {};
+}
+
+// `count` tracks moved from Q1 into an unsaved playlist, Q1 deleted, and
+// the new one renamed: the removals staged again, as that rename does it.
+// The milliseconds that batch took.
+double removalsStagedAgain(const Stick &stick, int count)
+{
+    using Batch = std::vector<std::shared_ptr<PendingChange>>;
+    LibraryEditSession *session = sessionOf(stick);
+    const QStringList everyLibrary{QStringLiteral("rekordbox"), QStringLiteral("onelibrary"), QStringLiteral("engine")};
+    const auto file = [&](int i) {
+        const std::string n = std::to_string(i);
+        return pathToUtf8(stick.root / "Contents" / ("Tone Artist " + n) / "Tone Album" / ("track " + n + ".mp3"));
+    };
+    const auto removals = [&](const std::string &into) {
+        Batch batch;
+        for (int i = 0; i < count; ++i) {
+            auto out = std::make_shared<RemoveFromPlaylistChange>(stick.pioneer, stick.engine, "Q1", file(i),
+                                                                  QStringLiteral("Tone"), everyLibrary);
+            out->moveWith(AddToPlaylistChange::idFor(into, file(i)), QString::fromStdString(into));
+            batch.push_back(std::move(out));
+        }
+        return batch;
+    };
+    Batch staged = removals("Fresh");
+    staged.push_back(std::make_shared<DeletePlaylistChange>(stick.pioneer, stick.engine, "Q1", everyLibrary));
+    staged.push_back(std::make_shared<CreatePlaylistChange>(stick.pioneer, stick.engine, "Fresher", everyLibrary));
+    QStringList order{CreatePlaylistChange::idFor("Fresher")};
+    for (int i = 0; i < count; ++i) {
+        staged.push_back(std::make_shared<AddToPlaylistChange>(stick.pioneer, stick.engine, "Fresher", file(i),
+                                                               QStringLiteral("Tone"), everyLibrary));
+        order << staged.back()->id();
+    }
+    check(session->stageAll(std::move(staged)), "13: staged");
+    Batch again = removals("Fresher");
+    for (const auto &change : again) {
+        order << change->id();
+    }
+    order << DeletePlaylistChange::idFor("Q1");
+    QElapsedTimer clock;
+    clock.start();
+    const bool accepted = session->stageAll(std::move(again));
+    const double took = static_cast<double>(clock.nsecsElapsed()) / 1e6;
+    check(accepted, "13: staged again");
+    check(session->pendingIds() == order, "13: the moves whole, and the delete behind them");
+    session->discard();
+    return took;
+}
+
 // `steps` steps drawn by `seed`, asked for as the page would; one the
 // controller refuses changes nothing. What went wrong and after which
 // steps, or "". Each playlist is known by the name it has when the step is
@@ -724,6 +795,9 @@ std::string randomSteps(const Stick &stick, unsigned seed, int steps, bool saved
         held = afterSave(stick, why);
         if (!why.empty()) {
             return wrong(why);
+        }
+        if (const std::string unsafe = cancelUnsafe(stick); !unsafe.empty()) {
+            return wrong(unsafe);
         }
         if (const std::string names = lost(held); !names.empty()) {
             return wrong("in no playlist after Save:" + names + " (" + spoken(held) + ")");
@@ -1905,6 +1979,26 @@ int main(int argc, char **argv)
               "12: failing seeds, to run again: SEABASS_BATCH_SEEDS=" + failing.join(QLatin1Char(',')).toStdString());
     }
     std::cout << "case 12 (steps at random) OK" << std::endl;
+
+    // 13. A large batch staged again does not hold up the window. The best
+    //     of three each; four times the tracks take about four times as
+    //     long, and sixteen times where each looks at all the others.
+    {
+        const Stick stick = makeStick(pdbFixtures, olFixture);
+        const auto best = [&stick](int count) {
+            double least = removalsStagedAgain(stick, count);
+            for (int run = 1; run < 3; ++run) {
+                least = std::min(least, removalsStagedAgain(stick, count));
+            }
+            return least;
+        };
+        const double few = best(500);
+        const double many = best(2000);
+        std::cout << "case 13: 500 moves staged again in " << few << " ms, 2000 in " << many << " ms" << std::endl;
+        check(many < 10000, "13: 2000 took more than 10 s");
+        check(many < 8 * few, "13: it grows faster than the number of tracks");
+    }
+    std::cout << "case 13 (a large batch staged again) OK" << std::endl;
 
     std::cout << "playlist_edit_batch_test OK, " << seedsRun << std::endl;
     return 0;
