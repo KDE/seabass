@@ -4301,7 +4301,7 @@ Page {
     // shows (and without a row's flags): the library's own row stands in.
     function toggleDetails(row) {
         if (root.showsDetailsOf(row)) {
-            root.trackPanelOpen = false;
+            root.closeDetails();
             return;
         }
         const full = row.unreadable === undefined && row.sourceId !== undefined ? root.libraryRow(row.sourceId) : row;
@@ -5775,6 +5775,13 @@ Page {
     // now shown.
     readonly property string listedLibrary: root.format + "\n" + root.currentPath()
     onListedLibraryChanged: {
+        // Already closed where the library was picked on this page. For
+        // paths the host changed it is too late to stay: text that cannot
+        // be staged is still known of (Save and closing the window refuse
+        // over it), and the next details opened show it.
+        if (root.trackPanelOpen) {
+            OpenEdits.commitAll();
+        }
         root.trackPanelOpen = false;
         root.matchingPanelOpen = false;
         root.anchorSourceId = "";
@@ -6090,7 +6097,13 @@ Page {
                     hasRekordbox: root.hasRekordbox
                     hasEngine: root.hasEngine
                     hasOneLibrary: root.hasOneLibrary
-                    onSourceRequested: (value) => root.format = value
+                    // Another library closes the details: not over text
+                    // that cannot be staged.
+                    onSourceRequested: (value) => {
+                        if (root.closeDetails()) {
+                            root.format = value;
+                        }
+                    }
                 }
             }
 

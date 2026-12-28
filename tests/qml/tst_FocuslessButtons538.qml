@@ -382,6 +382,65 @@ TestCase {
         compare(staged(env, data.kind, env.rows[0].filePath), "zz refused");
     }
 
+    // The page's other ways to close them: the row's arrow, the row menu's
+    // entry and another library. Refused first, then taken.
+    function test_otherWaysToCloseDetails_data() {
+        const rows = [];
+        for (const how of ["arrow", "menu", "library"]) {
+            for (const kind of kinds()) {
+                rows.push({tag: how + ", " + kind.tag, how: how, kind: kind.kind});
+            }
+        }
+        return rows;
+    }
+    function test_otherWaysToCloseDetails(data) {
+        const env = openPage(false);
+        const path = env.rows[0].filePath;
+        const close = () => {
+            waitForPolish(testCase.Window.window);
+            if (data.how === "arrow") {
+                mouseClick(findChild(rowFor(env, path), "trackRowDetailsButton"));
+            } else if (data.how === "menu") {
+                const menu = findChild(env.page, "trackMenu");
+                env.page.openTrackMenu(rowFor(env, path), env.page);
+                tryCompare(menu, "opened", true);
+                const item = findChild(env.page, "trackDetailsItem");
+                compare(item.text, "Close Track Details");
+                item.triggered();
+                menu.close();
+                tryCompare(menu, "visible", false);
+            } else {
+                findChild(env.page, "librarySourceToggle").sourceRequested("engine");
+            }
+        };
+        const editor = editorOf(env, data.kind);
+        const stages = editor.commitFn;
+        editor.commitFn = () => false;
+        editor.reasonFn = () => "The stick takes no such text.";
+        const field = typeInto(env, data.kind, "zz typed");
+        close();
+        const message = findChild(env.page, "playlistEditMessage");
+        tryCompare(message, "opened", true);
+        compare(message.title, "Track details stay open");
+        compare(env.page.trackPanelOpen, true);
+        compare(env.page.format, "rekordbox", "the library stays too");
+        compare(field.text, "zz typed");
+        compare(editor.editing, true);
+        message.close();
+        tryCompare(message, "visible", false);
+
+        editor.commitFn = stages;
+        close();
+        compare(env.page.trackPanelOpen, false);
+        compare(staged(env, data.kind, path), "zz typed", "staged for the track it was typed for");
+        if (data.how === "library") {
+            compare(env.page.format, "engine");
+            tryCompare(findChild(env.page, "scanController"), "busy", false, 120000);
+        } else {
+            verifyNextTrackIsClean(env, data.kind);
+        }
+    }
+
     // The details hidden with the text typed, by whatever way: Save and
     // closing the window still know of it.
     function test_hiddenDetailsSave_data() { return kinds(); }
