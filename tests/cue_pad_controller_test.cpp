@@ -1129,6 +1129,24 @@ void testRowsRefused()
         refused(format, row, "a cancelled read", cancel);
     }
 
+    // Its analysis path in export.pdb does not read (#569): no file to read
+    // the cues from, which is not a track without cues.
+    {
+        const fs::path pdb = pathFromUtf8(stick.pioneer().toStdString()) / "rekordbox" / "export.pdb";
+        const std::string whole = bytesOf(pdb);
+        std::string damaged = whole;
+        const auto at = damaged.find(device.analysisFile);
+        check(at != std::string::npos && at > 0 && damaged.find(device.analysisFile, at + 1) == std::string::npos,
+              "one row names the analysis file");
+        // A long text, shorter than its own header.
+        damaged.replace(at - 1, 3, std::string("\x40\x01\0", 3));
+        putBytes(pdb, damaged);
+        const Track unread = rowIn(listed(stick, Rekordbox), Lame);
+        check(unread.cuesDamaged && unread.analysisFile.empty(), "a whole read calls its cues damaged");
+        refused(Rekordbox, unread, "an analysis path that does not read");
+        putBytes(pdb, whole);
+    }
+
     // The analysis files of the track, first cut short and then gone.
     const fs::path dat = stick.root / pathFromUtf8(device.analysisFile.substr(1));
     std::size_t files = 0;

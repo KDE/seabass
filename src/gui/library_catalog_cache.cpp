@@ -498,6 +498,11 @@ void LibraryCatalogCache::readCuesAgain(const std::string &format, const std::st
     // The pass only sets what it finds, on rows that have no cues yet.
     std::vector<bool> hadNoFile;
     for (domain::Track &row : rows) {
+        // Its analysis path did not read (#508): the pass finds no file to
+        // read for it, and it would come back as a track without cues.
+        if (row.cuesDamaged && row.analysisFile.empty()) {
+            refuse(row, "where they are did not read");
+        }
         hadNoFile.push_back(row.cueFileMissing);
         row.cues.clear();
         row.cueLists = domain::Track::CueListsCheck::NotChecked;
