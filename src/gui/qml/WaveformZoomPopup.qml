@@ -381,7 +381,8 @@ SeabassDialog {
     // A drag by hand (and its glide) while the track plays is a seek:
     // once the waveform comes to rest by itself, the moment under the line
     // is where it plays on, and the view follows again. Paused, a drag only
-    // looks around, as the wheel and the touchpad always do. A glide
+    // looks around, as the wheel and the touchpad always do, and Play starts
+    // at the line (onAboutToPlay). A glide
     // stopped by anything else (a press, a seek, another track, follow,
     // zoom, closing) is not a resting place and seeks nothing.
     property bool draggedByHand: false
@@ -474,6 +475,15 @@ SeabassDialog {
                 // worked off by a slightly faster or slower clock.
                 root.clockRate = PlayheadClock.rateFor(error, root.clockRate);
             }
+        }
+        // Paused, the line is where Play starts, however the view got
+        // there and whatever pressed it (#544). Not while a side switch
+        // takes the player back to its own place (#397).
+        function onAboutToPlay() {
+            if (!root.showing || root.attached || root.durationMs <= 0 || root.pendingSideMs >= 0 || root.finishingSwitch) {
+                return;
+            }
+            root.controller.seek(Math.round(root.clampTime(root.manualMs)));
         }
         function onPlayingChanged() {
             root.resync(root.controller.position || 0);
@@ -686,6 +696,8 @@ SeabassDialog {
     property bool pendingSidePlays: false
     // finishSideSwitch()'s seek, until the player says it has landed.
     property bool sideSeekLanding: false
+    // While finishSideSwitch() has the player go on from its own place.
+    property bool finishingSwitch: false
     property real heldSpanMs: 0
     function dropSideSwitch() {
         root.pendingSideMs = -1;
@@ -771,7 +783,9 @@ SeabassDialog {
         root.sideSeekLanding = true;
         root.controller.seek(ms);
         if (plays) {
+            root.finishingSwitch = true;
             root.controller.play();
+            root.finishingSwitch = false;
         }
         root.resync(ms);
         root.attached = follow;

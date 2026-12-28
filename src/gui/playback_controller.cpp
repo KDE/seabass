@@ -2621,10 +2621,18 @@ void PlaybackController::play()
         return;
     }
     if (m_player) {
-        qCInfo(lcPlayback) << "play at" << m_player->position() << "in status" << m_player->mediaStatus();
-        m_folderWantsPlay = true;
-        m_startGuard->play();
+        startPlaying();
     }
+}
+
+void PlaybackController::startPlaying()
+{
+    if (!playing() && m_seekWhenLoadedMs < 0) {
+        emit aboutToPlay();
+    }
+    qCInfo(lcPlayback) << "play at" << m_player->position() << "in status" << m_player->mediaStatus();
+    m_folderWantsPlay = true;
+    m_startGuard->play();
 }
 
 void PlaybackController::pause()
@@ -2655,8 +2663,7 @@ void PlaybackController::togglePlay()
     if (playing() || m_playWhenExtracted) {
         pause();
     } else {
-        m_folderWantsPlay = true;
-        m_startGuard->play();
+        startPlaying();
     }
 }
 

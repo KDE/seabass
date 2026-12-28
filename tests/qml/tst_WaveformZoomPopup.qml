@@ -141,8 +141,21 @@ TestCase {
                 ++trackSerial;
                 trackChanged();
             }
-            function togglePlay() { calls.push("togglePlay"); playing = !playing; }
-            function play() { calls.push("play"); playing = true; }
+            signal aboutToPlay()
+            function togglePlay() {
+                if (!playing) {
+                    aboutToPlay();
+                }
+                calls.push("togglePlay");
+                playing = !playing;
+            }
+            function play() {
+                if (!playing) {
+                    aboutToPlay();
+                }
+                calls.push("play");
+                playing = true;
+            }
             function pause() { calls.push("pause"); playing = false; }
             function stop() { calls.push("stop"); playing = false; hasTrack = false; }
             function seek(ms) { calls.push("seek"); position = ms; seeked(ms); }
@@ -778,6 +791,108 @@ TestCase {
                + popup.centerMs + " at " + player.position);
         compare(time.text, shown(player.position));
         player.playing = false;
+    }
+
+    // Paused, Play starts at the line, however the view got there and
+    // whatever asks for it (#544).
+    function test_pausedPlayStartsAtTheLine_data() {
+        return [
+            {tag: "drag, button", move: "drag", press: "button"},
+            {tag: "drag, space", move: "drag", press: "space"},
+            {tag: "wheel, button", move: "wheel", press: "button"},
+            {tag: "touchpad, space", move: "touchpad", press: "space"},
+            {tag: "glide under way, button", move: "glide", press: "button"},
+            {tag: "wheel, media key's play", move: "wheel", press: "play"},
+        ];
+    }
+    function test_pausedPlayStartsAtTheLine(data) {
+        const player = makeFakePlayer({position: 60000});
+        createTemporaryObject(spaceComponent, testCase, {playbackController: player});
+        const popup = openLoaded(player);
+        const a = area(popup);
+        const flick = findChild(popup.contentItem, "zoomFlick");
+        if (data.move === "drag") {
+            mouseDrag(a, popup.lineX, a.height / 2, 200, 0);
+            tryVerify(() => !flick.moving, 5000, "it comes to rest");
+        } else if (data.move === "wheel") {
+            mouseWheel(a, a.width / 2, a.height / 2, 0, -240);
+        } else if (data.move === "touchpad") {
+            popup.scrollBy(-300);
+        } else {
+            popup.flingAt(-2500);
+            tryVerify(() => flick.moving && Math.abs(popup.centerMs - 60000) > 100 / popup.pxPerMs, 2000, "a glide");
+        }
+        compare(popup.attached, false, "away from the player");
+        compare(player.position, 60000, "which has not moved");
+        player.calls = [];
+        const line = popup.centerMs;
+        verify(Math.abs(line - 60000) > 100, "the line is elsewhere: " + line);
+        if (data.press === "button") {
+            mouseClick(findChild(popup.contentItem, "zoomPlayButton"));
+        } else if (data.press === "space") {
+            keyClick(Qt.Key_Space);
+        } else {
+            player.play();
+        }
+        compare(player.playing, true, "it plays");
+        compare(player.calls.length, 2, "moved, then started: " + player.calls);
+        compare(player.calls[0], "seek");
+        // A glide goes on until the press.
+        verify(Math.abs(player.position - line) <= (data.move === "glide" ? 5000 : 1),
+               "from the line: " + player.position + " for " + line);
+        verify(Math.abs(player.position - 60000) > 100, "not from the old place");
+        compare(popup.attached, true, "and is followed");
+        player.playing = false;
+    }
+
+    // Following, there is nothing to move; playing, the wheel only looks
+    // around, and a pause leaves the player where it is (#544).
+    function test_playSeeksNothingWhereItFollows() {
+        const player = makeFakePlayer({position: 60000});
+        const popup = openLoaded(player);
+        const a = area(popup);
+        player.togglePlay();
+        compare(player.calls.indexOf("seek"), -1, "following: " + player.calls);
+        mouseWheel(a, a.width / 2, a.height / 2, 0, -240);
+        compare(popup.attached, false, "looking around");
+        player.togglePlay();
+        compare(player.playing, false, "paused");
+        compare(player.calls.indexOf("seek"), -1, "nothing moved: " + player.calls);
+        // Closed, the popup has no say.
+        popup.close();
+        tryCompare(popup, "visible", false);
+        player.togglePlay();
+        compare(player.calls.indexOf("seek"), -1, "closed: " + player.calls);
+        player.playing = false;
+    }
+
+    // The real player: it starts at the line, and says nothing before.
+    function test_theRealPlayerStartsAtTheLine() {
+        const file = stickFixture.scratchDirectory() + "/play-at-the-line/track.wav";
+        verify(artworkFixture.writeBeatWav(file, 60, 120));
+        const player = createTemporaryObject(realPlayer, testCase);
+        player.load("rekordbox", "", "1", file, "Track", "", "", [], "", false);
+        const popup = openLoadedReal(player);
+        player.seek(10000);
+        tryVerify(() => player.position >= 9900 && player.position < 10100, 5000, "seeked");
+        popup.scrollBy(400);
+        const line = popup.manualMs;
+        verify(line > 11000, "the line is elsewhere: " + line);
+        const seen = [];
+        const note = () => { if (player.playing) seen.push(player.position); };
+        player.positionChanged.connect(note);
+        player.togglePlay();
+        tryVerify(() => player.playing && player.position > line + 200, 10000, "it plays past the line");
+        player.positionChanged.disconnect(note);
+        verify(seen.every(ms => ms >= line - 50), "never from the old place: " + seen);
+        player.stop();
+    }
+    function openLoadedReal(player) {
+        const popup = makePopup(player);
+        popup.openLoaded();
+        tryCompare(popup, "opened", true);
+        tryVerify(() => popup.lengthKnown && popup.pxPerMs > 0, 10000, "the length is known");
+        return popup;
     }
 
     // A glide of a drag stopped by something else is no resting place, and
@@ -2536,6 +2651,22 @@ TestCase {
         compare(popup.attached, false, "still held where it was scrolled to");
         compare(popup.manualMs, at, "at the same place in the view");
         player.stop();
+    }
+
+    // Scrolled away while it plays, then switched: it plays on from its own
+    // place, not from the line (#397, #544).
+    function test_aPlayingSwitchDoesNotGoToTheLine() {
+        const player = makeFakePlayer({position: 60000, playing: true});
+        const popup = openLoaded(player);
+        popup.sides = sidesFor(true);
+        popup.scrollBy(600);
+        verify(!popup.attached && Math.abs(popup.manualMs - 60000) > 1000, "looking elsewhere: " + popup.manualMs);
+        findChild(popup.contentItem, "zoomSideBox").activated(1);
+        compare(player.playing, false, "loaded paused");
+        tryCompare(player, "playing", true, 2000, "it plays on");
+        compare(popup.pendingSideMs, -1);
+        compare(player.position, 60000, "from where it was: " + player.calls);
+        player.playing = false;
     }
 
     // #397: closed while the other side's copy still loads, the player

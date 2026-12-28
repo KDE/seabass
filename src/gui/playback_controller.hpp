@@ -598,6 +598,11 @@ signals:
     void analysisRevisionChanged();
     void loadedAnalysisChanged();
     void liveLevelsChanged();
+    // Play was asked for, whichever way (a button, the space bar, a media
+    // key), and the player is about to start from where it is. Not while a
+    // seek waits for the track to load: that place counts. A seek made here
+    // is where it starts (#544).
+    void aboutToPlay();
     // The position jumped -- a seek, a skip -- rather than played on.
     void seeked(qint64 positionMs);
     void desktopMediaControlsChanged();
@@ -776,6 +781,8 @@ private:
     // A seek made while the file still loads: the player drops it, so it
     // is made again once the file has loaded (#397). -1 for none.
     qint64 m_seekWhenLoadedMs = -1;
+    // play() and togglePlay(), once there is something to start.
+    void startPlaying();
     void markDurationKnown();
     // Reads the loaded track's analysis (waveform, beats, the detail kept
     // for the popup) into the m_ members, on the playback timeline.
