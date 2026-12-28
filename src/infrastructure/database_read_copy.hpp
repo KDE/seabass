@@ -467,7 +467,11 @@ struct StickDatabaseStamp
         const bool opened = static_cast<bool>(in);
         std::string head(headBytes, '\0');
         in.read(head.data(), static_cast<std::streamsize>(headBytes));
-        out.headRead = opened && !in.bad() && !held;
+        // At least as many bytes as it had, up to headBytes: a refused read
+        // gives fewer and sets no bad bit with every stream (SharedReadStream
+        // on Windows ends it as the end of the file). More where it grew.
+        const auto expected = static_cast<std::streamsize>(std::min<std::uintmax_t>(headBytes, out.size));
+        out.headRead = opened && !in.bad() && !held && in.gcount() >= expected;
         if (!out.headRead) {
             return out;
         }
