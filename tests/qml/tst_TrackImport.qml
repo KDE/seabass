@@ -3925,6 +3925,52 @@ TestCase {
         compare(scan.importPathKeysComputed(), after, "taken back: no keys made");
     }
 
+    // Many tracks added to a playlist at once (#564): found by one index of
+    // the scan's files, not by a walk through the library for each, and
+    // shown in the order they were added.
+    function test_manyStagedAddsAreFoundByOneIndex() {
+        browseFixture.holdCues(3000, false, true);
+        browseFixture.releaseCues();
+        const page = createTemporaryObject(pageComponent, testCase, {
+            width: 1000, height: 660, stickLabel: "TESTSTICK",
+            rekordboxPath: "/nonexistent/TESTSTICK/PIONEER", enginePath: "/nonexistent/TESTSTICK/Engine Library",
+            playbackController: realPlayback, appSettingsController: realAppSettings});
+        verify(page !== null);
+        const scan = findChild(page, "scanController");
+        tryCompare(findChild(page, "trackListView"), "count", 3000, 30000);
+        tryVerify(() => !scan.busy && !scan.cuesPending, 30000);
+        const files = [];
+        for (let i = 2999; i >= 2500; --i) {
+            files.push("/nonexistent/HELD/Contents/held-" + (1000 + i) + ".mp3");
+        }
+        scan.filterByPlaylist("Nobody's Yet");
+        compare(scan.tracks.trackCount(), 0);
+        compare(scan.filePathIndexesMade(), 0, "nothing staged: no index");
+        const shown = () => {
+            const listed = [];
+            for (let i = 0; i < scan.tracks.trackCount(); ++i) {
+                listed.push(scan.tracks.trackAt(i).filePath);
+            }
+            return listed;
+        };
+        // One that no library lists shows nowhere, as before.
+        scan.setPendingEdits({"Nobody's Yet": files.concat(["/nonexistent/HELD/Contents/gone.mp3"])}, {});
+        compare(JSON.stringify(shown()), JSON.stringify(files), "all of them, in the order added");
+        verify(scan.tracks.trackAt(0).pendingAddition);
+        compare(scan.filePathIndexesMade(), 1);
+        scan.setPendingEdits({"Nobody's Yet": files.slice(0, 400)}, {});
+        compare(scan.tracks.trackCount(), 400);
+        compare(scan.filePathIndexesMade(), 1, "the same library: the same index");
+        // Another read of the stick is another library to look in.
+        page.rescan();
+        tryVerify(() => !scan.busy && !scan.cuesPending, 30000);
+        scan.filterByPlaylist("Nobody's Yet");
+        scan.setPendingEdits({"Nobody's Yet": files.slice(0, 300)}, {});
+        compare(JSON.stringify(shown()), JSON.stringify(files.slice(0, 300)));
+        verify(scan.filePathIndexesMade() >= 2, "made again");
+        scan.setPendingEdits({}, {});
+    }
+
     // The rows a save wrote, until the stick is read again: saved, not
     // new; nothing plays, opens, drags or edits them, the player's queue
     // included, and "All tracks" counts them. Read again, they are the
