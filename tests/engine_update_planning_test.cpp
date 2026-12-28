@@ -775,6 +775,27 @@ int main()
         std::cout << "the same loop on two Engine pads is held out OK\n";
     }
 
+    // #516 round 5 (review 4, S3): with no record, a track whose rekordbox
+    // answer Sync Cue Points withholds (it would put the loop on Engine
+    // twice) is held out here, and the row says what that answer would do,
+    // how to have it, and that Sync Cue Points offers Engine DJ's.
+    {
+        World w = cuePair({hot(1, 400), hotLoop(2, 120000, 122000)}, {hotLoop(1, 120000, 122000)});
+        const auto p = plan(w, std::nullopt);
+        const auto held = std::find_if(p.engineOwnKept.begin(), p.engineOwnKept.end(), [](const EngineOwnItem &kept) {
+            return kept.header.reason == EngineUpdateReason::LoopBesideHotCueHeldOut;
+        });
+        const std::string says = "The cue points of this track differ and are not synced here: rekordbox's cues cannot "
+                                 "be used, as Engine DJ would get the loop at 2:00.000 twice. To use them, delete or "
+                                 "move that loop in Browse Library, then Sync again. Sync Cue Points offers Engine DJ's.";
+        if (held == p.engineOwnKept.end() || held->header.reasonText != says) {
+            std::cerr << "FAILED a withheld answer is said: \""
+                      << (held == p.engineOwnKept.end() ? std::string("no row") : held->header.reasonText) << "\"\n";
+            return 1;
+        }
+        std::cout << "a withheld answer is said on the page OK\n";
+    }
+
     // #516 round 5 (review 4, M2): a track held out, then a save of the
     // page for something else, then the next visit. The save records the
     // track; the record's three-way merge must not write what Sync Cue
@@ -817,6 +838,18 @@ int main()
             return kept.header.reason == EngineUpdateReason::LoopBesideHotCueHeldOut;
         });
         expect(held, "the second visit holds the track out, said");
+        // Round 5 (review 4, N1 and S3): said as what the write would do.
+        for (const auto &[what, visit] : {std::pair<std::string, const EngineUpdateProposal *>{"first", &first},
+                                          std::pair<std::string, const EngineUpdateProposal *>{"second", &second}}) {
+            for (const EngineOwnItem &kept : visit->engineOwnKept) {
+                if (kept.header.reason == EngineUpdateReason::LoopBesideHotCueHeldOut) {
+                    expect(kept.header.reasonText.find("Engine DJ would get the loop at 2:00.000 twice. To use them, "
+                                                       "delete or move that loop in Browse Library, then Sync again.")
+                               != std::string::npos,
+                           "the " + what + " visit says the loop would be on Engine twice: " + kept.header.reasonText);
+                }
+            }
+        }
         assert(failed == 0);
         std::cout << "a held-out track stays held out after a save OK\n";
     }
