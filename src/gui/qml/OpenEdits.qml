@@ -32,18 +32,34 @@ QtObject {
     // must not go on.
     function commitAll() {
         let ok = true;
+        const reasons = [];
         for (const e of root.editors) {
             if (!e.commitOpenEdit()) {
                 ok = false;
+                if (e.refusalReason.length > 0 && !reasons.includes(e.refusalReason)) {
+                    reasons.push(e.refusalReason);
+                }
             }
         }
+        root.reason = reasons.join(" ");
         if (!OpenWaveform.finishTyping()) {
             ok = false;
         }
         return ok;
     }
-    // What a refused leave says: what happened, why, and what to do.
-    readonly property string refusal: "The text you typed was not kept, and nothing was closed. "
-        + "The field would not take it, for example because it is longer than the field allows. "
-        + "It is still in its field: correct it, or press Escape to drop it, then try again."
+    // Why the last commitAll() was refused, as the controller said it; empty
+    // when it was not refused or the refuser gave none (a hot cue name).
+    property string reason: ""
+    // What a refusal says: what happened, why, and what to do. Where the
+    // reason is not known it is a guess, said as one.
+    function refusalText(outcome) {
+        const why = root.reason.length > 0 ? root.reason
+            : "The field would not take it, for example because it is longer than the field allows.";
+        return "The text you typed was not kept, and nothing was " + outcome + ". " + why
+            + " It is still in its field: correct it, or press Escape to drop it, then try again.";
+    }
+    // For a refused close or leave.
+    readonly property string refusal: root.refusalText("closed")
+    // For a refused Save.
+    readonly property string saveRefusal: root.refusalText("saved")
 }

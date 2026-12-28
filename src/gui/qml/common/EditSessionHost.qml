@@ -721,8 +721,6 @@ Item {
         }
     }
 
-    // Undo Last Save after a cut-off run, over files it cannot match
-    // (#413). No writes nothing, and the offer stays.
     MessageDialog {
         id: openEditsRefusedDialog
         objectName: "openEditsRefusedDialog"
@@ -732,6 +730,8 @@ Item {
         showReject: false
         acceptText: "OK"
     }
+    // Undo Last Save after a cut-off run, over files it cannot match
+    // (#413). No writes nothing, and the offer stays.
     MessageDialog {
         id: undoQuestionDialog
         objectName: "undoQuestionDialog"

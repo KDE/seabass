@@ -39,8 +39,10 @@ Item {
     signal saveAsked()
     function save() {
         // Text typed and not yet staged goes in with this save (#538).
-        // Refused, nothing is saved: the text is still in its field.
+        // Refused, nothing is saved: the text is still in its field, and
+        // the person is told why.
         if (!OpenEdits.commitAll()) {
+            saveRefusedDialog.open();
             return;
         }
         if (root.asksFirst) {
@@ -48,6 +50,15 @@ Item {
             return;
         }
         root.saveNow();
+    }
+    MessageDialog {
+        id: saveRefusedDialog
+        objectName: "saveRefusedDialog"
+        severity: SeabassDialog.Warning
+        title: "Text not kept"
+        headline: OpenEdits.saveRefusal
+        showReject: false
+        acceptText: "OK"
     }
     function saveNow() {
         // Free Up Space beside another page's changes: this page's part

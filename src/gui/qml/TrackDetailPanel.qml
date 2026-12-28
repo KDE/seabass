@@ -703,6 +703,7 @@ Pane {
                                       enginePath: panel.enginePath})
                             commitFn: (text, target) => panel.trackEditController.setGenre(target.rekordboxPath,
                                 target.enginePath, target.filePath, target.title, target.original, text)
+                            reasonFn: () => panel.trackEditController.lastRefusal()
                             suggestFn: panel.genreEditable
                                 && typeof panel.trackEditController.genreSuggestions === "function"
                                 ? (typed) => panel.trackEditController.genreSuggestions(typed, 6) : null
@@ -954,6 +955,7 @@ Pane {
                           rekordboxPath: panel.rekordboxPath, enginePath: panel.enginePath})
                 commitFn: (text, target) => panel.trackEditController.setComment(target.rekordboxPath,
                     target.enginePath, target.filePath, target.title, target.original, text)
+                reasonFn: () => panel.trackEditController.lastRefusal()
             }
         }
         // What the edits say about this track, for every track that can be

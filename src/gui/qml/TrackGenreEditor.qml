@@ -39,6 +39,10 @@ Item {
     property var info: ({known: false, editable: false})
     // Stages `text` for `target`; returns whether it did.
     property var commitFn: null
+    // Why commitFn last refused, as the controller put it ("" when it did not
+    // or nobody knows); OpenEdits tells it to the person (#538).
+    property var reasonFn: null
+    property string refusalReason: ""
     // The stick's genres that go with `typed`, at most a few (a list of
     // strings); null offers none.
     property var suggestFn: null
@@ -90,8 +94,10 @@ Item {
         if (!root.editing) {
             return true;
         }
+        root.refusalReason = "";
         if (accept && root.differs && root.commitFn !== null) {
             if (!root.commitFn(field.text, root.editTarget)) {
+                root.refusalReason = root.reasonFn !== null ? root.reasonFn() : "";
                 return false;
             }
         }
@@ -111,8 +117,10 @@ Item {
         }
         return "";
     }
+    // Known to OpenEdits while it exists, so a save or a leave can stage it.
     Component.onCompleted: OpenEdits.add(root)
     Component.onDestruction: OpenEdits.remove(root)
+    // Before a save: staged if it can be; left open, with its text, if not.
     function commitOpenEdit() {
         return root.finish(true);
     }

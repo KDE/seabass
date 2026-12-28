@@ -39,6 +39,10 @@ Item {
     // Stages `text` for `target`; returns whether it did. The field stays
     // open with its text when it did not.
     property var commitFn: null
+    // Why commitFn last refused, as the controller put it ("" when it did not
+    // or nobody knows); OpenEdits tells it to the person (#538).
+    property var reasonFn: null
+    property string refusalReason: ""
 
     readonly property bool limitKnown: root.limit !== null && root.limit.known === true
     readonly property bool noRoom: root.limitKnown && root.limit.limited === true && root.limit.units === 0
@@ -84,10 +88,12 @@ Item {
         if (!root.editing) {
             return true;
         }
+        root.refusalReason = "";
         // Only what the user did: a field merely opened and left stages
         // nothing, whatever the widget made of the text it was handed.
         if (accept && root.differs && root.commitFn !== null) {
             if (!root.commitFn(field.text, root.editTarget)) {
+                root.refusalReason = root.reasonFn !== null ? root.reasonFn() : "";
                 return false;
             }
         }
@@ -107,9 +113,9 @@ Item {
         }
         return "";
     }
-    // Before a save: staged if it can be; left open, with its text, if not.
     Component.onCompleted: OpenEdits.add(root)
     Component.onDestruction: OpenEdits.remove(root)
+    // Before a save: staged if it can be; left open, with its text, if not.
     function commitOpenEdit() {
         return root.finish(true);
     }

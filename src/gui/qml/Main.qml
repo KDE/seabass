@@ -589,7 +589,6 @@ ApplicationWindow {
         onCloseRequested: window.close()
     }
 
-    // Closing while an import's tracks are copied in the background.
     MessageDialog {
         id: openEditsRefusedDialog
         objectName: "openEditsRefusedDialog"
@@ -599,6 +598,7 @@ ApplicationWindow {
         showReject: false
         acceptText: "OK"
     }
+    // Closing while an import's tracks are copied in the background.
     MessageDialog {
         id: copyCloseDialog
         objectName: "copyCloseDialog"
