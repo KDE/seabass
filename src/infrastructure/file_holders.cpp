@@ -17,6 +17,7 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/unreadable_for_testing.hpp"
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -349,6 +350,22 @@ bool openWithoutSharingRefused(const std::string &path)
     CloseHandle(h);
 #else
     (void)path;
+#endif
+    return false;
+}
+
+bool readRefusedForSharing(const std::string &path)
+{
+    if (unreadableForTesting(path)) {
+        return true;
+    }
+#if defined(_WIN32)
+    HANDLE h = CreateFileW(longPathSafe(pathFromUtf8(path)).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        return GetLastError() == ERROR_SHARING_VIOLATION;
+    }
+    CloseHandle(h);
 #endif
     return false;
 }

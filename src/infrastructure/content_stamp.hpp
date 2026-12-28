@@ -84,6 +84,7 @@ public:
         stamp.m_writtenSince = true;
         // By whoever wrote it: at either look, as it may have been let go of.
         stamp.m_held = (earlier.present && !earlier.headRead) || (is.present && !is.headRead);
+        stamp.m_heldUnshared = stamp.m_held;
         return stamp;
     }
     // Whether it was, so that a log looked at in between may be of either.
@@ -140,7 +141,9 @@ public:
         bool stillHidden = timeMayHideAWrite(now.modified);
         auto whole = undoWholeHashOfFile(file);
         if (!whole && fileIsHeldOpen(pathToUtf8(file))) {
-            m_unreadNow = true;
+            // With no sharing only where the open itself was refused for it:
+            // a read that failed otherwise says nothing of the sharing.
+            m_unreadNow = readRefusedForSharing(pathToUtf8(file));
             return Since::Held;
         }
         if (whole && stillHidden && !timeMayHideAWrite(now.modified)) {
@@ -156,6 +159,7 @@ public:
             // moment as a failed save left it.
             m_whole = whole;
             m_held = false;
+            m_heldUnshared = false;
         }
         if (!whole || !m_whole || !after.looked) {
             return Since::CannotTell;
@@ -170,12 +174,14 @@ public:
         return who == FileHolders::Answer::Others ? Since::Held : Since::Same;
     }
 
-    // Its content was asked for and could not be had: another program had it
-    // open with no sharing.
-    bool wasHeld() const { return m_held; }
-    // As last asked, Held since its content could not be read: another
-    // program has it with no sharing. Not where one that shares it only
-    // keeps its time from counting (#520).
+    // Its content was asked for and could not be had, the open refused for
+    // want of sharing: another program had it open with no sharing. Not
+    // where the read failed otherwise while one that shares it had it (#520).
+    bool wasHeld() const { return m_heldUnshared; }
+    // As last asked, Held since its content could not be read, the open
+    // refused for want of sharing: another program has it with no sharing.
+    // Not where one that shares it only keeps its time from counting, nor
+    // where the read failed otherwise (#520).
     bool heldUnreadNow() const { return m_unreadNow; }
 
     // The SHA-256 (hex) of all of it, where it was read.
@@ -192,6 +198,7 @@ private:
         }
         m_whole = undoWholeHashOfFile(file);
         m_held = !m_whole && fileIsHeldOpen(pathToUtf8(file));
+        m_heldUnshared = m_held && readRefusedForSharing(pathToUtf8(file));
         // Written while it was read: what was read is of neither state.
         if (m_whole && !StickDatabaseStamp::fileStamp(file, 100).sameAsFarAsRead(stamp)) {
             m_whole.reset();
@@ -200,7 +207,10 @@ private:
 
     bool m_writtenSince = false;
     bool m_hidden = false;
+    // Unread and held: its first content is taken once it is let go of.
     bool m_held = false;
+    // Of those, the read refused for want of sharing (wasHeld()).
+    bool m_heldUnshared = false;
     bool m_unreadNow = false;
     bool m_tellsAhead = false;
     std::optional<std::string> m_whole;
