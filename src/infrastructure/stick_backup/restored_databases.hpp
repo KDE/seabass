@@ -63,6 +63,10 @@ struct RestoredDatabase
     std::vector<std::string> files;
     std::string contentHash;  // hashDbSet() hex of the set when the restore finished
     std::string targetLabel;  // the label of the stick the restore wrote it for
+    // hashDbSet() hex of the database the backup was made of (#530): two can
+    // have the same archiveFingerprint. Empty when the backup does not know it
+    // (it was compacted since).
+    std::string archiveContent;
     bool operator==(const RestoredDatabase &) const = default;
 };
 
@@ -111,8 +115,17 @@ bool writeRestoredDatabases(const std::filesystem::path &stickRoot, const Restor
 std::string backupDatabaseOf(const RestoredDatabases &record, const std::string &path, const std::string &liveFingerprint);
 
 // Whether a database on a stick with `liveFingerprint` holds the backup
-// database recorded as `archiveFingerprint`, by backupDatabaseOf().
+// database recorded as `archiveFingerprint`, by backupDatabaseOf(). Where the
+// record speaks for it, the content the backup has (`archiveContent`, empty:
+// not known) has to be the one the record names too.
 bool holdsBackupDatabase(const RestoredDatabases &record, const std::string &path, const std::string &archiveFingerprint,
-                         const std::string &liveFingerprint);
+                         const std::string &liveFingerprint, const std::string &archiveContent);
+
+// The content of that database, as the record names it: empty when it does
+// not speak for the database with `liveFingerprint`, or does not know.
+std::string backupContentOf(const RestoredDatabases &record, const std::string &path, const std::string &liveFingerprint);
+
+// Whether two contents can be one and the same: equal, or one not known.
+bool canBeSameContent(const std::string &a, const std::string &b);
 
 }  // namespace seabass::infrastructure::stick_backup

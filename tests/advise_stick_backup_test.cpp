@@ -11,6 +11,7 @@
 #include <iostream>
 #include <string>
 #include <utility>
+#include <tuple>
 #include <vector>
 
 #include "application/use_cases/advise_stick_backup.hpp"
@@ -648,6 +649,21 @@ int main()
         assert(adviseStickBackup(input).state == StickBackupAdvice::State::Outdated);
         input.restoredDatabases = {{"PIONEER/rekordbox/export.pdb", {"db-/b/B.zip", "db-clone", {}}}};
         assert(adviseStickBackup(input).state == StickBackupAdvice::State::Current);
+
+        // The content decides between two backups of one fingerprint, where
+        // both sides know it (#530).
+        for (const auto &[noted, held, state] : std::vector<std::tuple<std::string, std::string, StickBackupAdvice::State>>{
+                 {"content", "content", StickBackupAdvice::State::Current},
+                 {"content", "other", StickBackupAdvice::State::Outdated},
+                 {"", "other", StickBackupAdvice::State::Current},
+                 {"content", "", StickBackupAdvice::State::Current}}) {
+            StickBackupAdviceInput two = input;
+            two.restoredDatabases = {{"PIONEER/rekordbox/export.pdb", {"db-/b/B.zip", "db-clone", {}, "clone", "CLONE", noted}}};
+            if (!held.empty()) {
+                two.backups[0].databaseContents = {{"PIONEER/rekordbox/export.pdb", held}};
+            }
+            assert(adviseStickBackup(two).state == state);
+        }
 
         // Its own backup, taken after: the fingerprint the clone has now, and
         // its content. Without both it is another database, or not known.

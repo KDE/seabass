@@ -29,12 +29,12 @@ namespace
 {
 
 // One line per database, then one per file the restore put beside it:
-//   database<TAB>path<TAB>archive fingerprint<TAB>written fingerprint<TAB>content hash<TAB>target label
+//   database<TAB>path<TAB>archive fingerprint<TAB>written fingerprint<TAB>content hash<TAB>target label<TAB>backup's content hash
 //   file<TAB>database path<TAB>file path
-// Version 1 had neither the content hash nor the label; a record of it is
-// read as no record (nothing before 1.0 is kept compatible), which only
-// ever makes a database read as changed.
-constexpr std::string_view Header = "seabass-restored-databases\t2";
+// Version 1 had neither the content hash nor the label, version 2 not the
+// backup's content hash (1.0 has no record at all). A record of either is read
+// as no record, which only ever makes a database read as changed.
+constexpr std::string_view Header = "seabass-restored-databases\t3";
 
 fs::path recordPath(const fs::path &stickRoot)
 {
@@ -177,8 +177,9 @@ RestoredDatabases readRestoredDatabases(const fs::path &stickRoot)
                 return {};
             }
         }
-        const bool database = fields.size() == 6 && fields[0] == "database" && isPlainRelativePath(fields[1])
-                              && !fields[2].empty() && !fields[3].empty() && isHexDigest(fields[4]);
+        const bool database = fields.size() == 7 && fields[0] == "database" && isPlainRelativePath(fields[1])
+                              && !fields[2].empty() && !fields[3].empty() && isHexDigest(fields[4])
+                              && (fields[6].empty() || isHexDigest(fields[6]));
         // A file is only ever one of the covers copied into the library
         // the database belongs to: under its Artwork folder, and nowhere
         // else. An exact restore keeps what the record lists, so a record
@@ -192,7 +193,7 @@ RestoredDatabases readRestoredDatabases(const fs::path &stickRoot)
         }
         if (database) {
             RestoredDatabase &restored = record[fields[1]];
-            restored = {fields[2], fields[3], {}, fields[4], fields[5]};
+            restored = {fields[2], fields[3], {}, fields[4], fields[5], fields[6]};
         } else {
             record[fields[1]].files.push_back(fields[2]);
         }
@@ -263,11 +264,11 @@ bool writeRestoredDatabases(const fs::path &stickRoot, const RestoredDatabases &
     out << Header << '\n';
     for (const auto &[database, restored] : record) {
         if (!fits(database) || !fits(restored.archiveFingerprint) || !fits(restored.writtenFingerprint)
-            || !fits(restored.contentHash) || !fits(restored.targetLabel)) {
+            || !fits(restored.contentHash) || !fits(restored.targetLabel) || !fits(restored.archiveContent)) {
             return false;
         }
         out << "database\t" << database << '\t' << restored.archiveFingerprint << '\t' << restored.writtenFingerprint
-            << '\t' << restored.contentHash << '\t' << restored.targetLabel << '\n';
+            << '\t' << restored.contentHash << '\t' << restored.targetLabel << '\t' << restored.archiveContent << '\n';
         for (const std::string &file : restored.files) {
             if (!fits(file)) {
                 return false;
@@ -282,9 +283,22 @@ bool writeRestoredDatabases(const fs::path &stickRoot, const RestoredDatabases &
 }
 
 bool holdsBackupDatabase(const RestoredDatabases &record, const std::string &path, const std::string &archiveFingerprint,
-                         const std::string &liveFingerprint)
+                         const std::string &liveFingerprint, const std::string &archiveContent)
 {
-    return backupDatabaseOf(record, path, liveFingerprint) == archiveFingerprint;
+    return backupDatabaseOf(record, path, liveFingerprint) == archiveFingerprint
+        && canBeSameContent(backupContentOf(record, path, liveFingerprint), archiveContent);
+}
+
+std::string backupContentOf(const RestoredDatabases &record, const std::string &path, const std::string &liveFingerprint)
+{
+    const auto restored = record.find(path);
+    return restored != record.end() && restored->second.writtenFingerprint == liveFingerprint ? restored->second.archiveContent
+                                                                                              : std::string();
+}
+
+bool canBeSameContent(const std::string &a, const std::string &b)
+{
+    return a.empty() || b.empty() || a == b;
 }
 
 std::string backupDatabaseOf(const RestoredDatabases &record, const std::string &path, const std::string &liveFingerprint)

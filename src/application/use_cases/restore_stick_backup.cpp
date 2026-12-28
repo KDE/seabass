@@ -851,6 +851,25 @@ std::map<std::size_t, std::string> respellings(const Zip64Reader &reader, const 
     return respelled;
 }
 
+// hashDbSet() hex of the database `main` as the stick had it, from the hashes
+// the manifest has of its files. Nothing when the backup holds only a part of
+// one, or a vacuum rewrote it since.
+std::optional<std::string> contentOnStick(const BackupManifest &manifest, const std::string &main)
+{
+    std::vector<std::pair<std::string, infrastructure::hashing::Sha256Digest>> members;
+    for (const char *suffix : {"", "-wal", "-journal"}) {
+        const ManifestRow *row = manifest.findRow(main + suffix);
+        if (row == nullptr) {
+            continue;
+        }
+        if (row->salvagedFromSize != 0 || row->stickSize != 0) {
+            return std::nullopt;
+        }
+        members.emplace_back(suffix, row->sha256);
+    }
+    return infrastructure::hashing::toHex(infrastructure::stick_backup::hashOfDbSet(members));
+}
+
 // Only when this restore makes the covers label-proof
 // (makesCoversLabelProof()) is a database the record says an earlier
 // restore of this backup made label-proof what this one would write; onto
@@ -964,18 +983,20 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
                     // target still has, and the record vouched for the
                     // content too (the fingerprint does not move on every
                     // write). A set written since is written again as before.
-                    // The record does not say more of the backup than its
-                    // fingerprint, and two databases can have the same one: a
-                    // source written once more, and a clone of it with its
-                    // covers. A restore gives the database the time it has in
-                    // the backup, so another time is another backup (#530).
+                    // Two databases can have the same fingerprint: a source
+                    // written once more, and a clone of it with its covers. So
+                    // the content has to be the one the record names. It is
+                    // not known of a backup that was compacted. A restore gives
+                    // the database the time it has in the backup, so another
+                    // time is another backup too (#530).
                     const auto recorded = restored.find(entry.name);
                     const bool sameTime = infrastructure::stick_backup::mtimeMatchesRecorded(entry.mtimeUnix, mtime)
                         || (row->second->stickSize != 0
                             && infrastructure::stick_backup::mtimeMatchesRecorded(row->second->stickMtimeUnix, mtime));
                     if (!planned.unchanged && live && sameTime && recorded != restored.end()
                         && infrastructure::stick_backup::holdsBackupDatabase(restored, entry.name, row->second->extra,
-                                                                             live->toHex())) {
+                                                                             live->toHex(),
+                                                                             contentOnStick(manifest, entry.name).value_or(""))) {
                         plan.setsAsRestored.insert(entry.name);
                         for (const std::string &file : recorded->second.files) {
                             plan.filesAsRestored.insert(normalizedPathKey(file));
@@ -2181,30 +2202,6 @@ bool lacksCatalog(const BackupManifest &manifest)
     const bool engine = has("Engine Library/Database2/m.db");
     return (!rekordbox && !engine) || (!rekordbox && has("PIONEER/rekordbox")) || (!pdb && has("PIONEER/rekordbox/exportExt.pdb"))
         || (!engine && has("Engine Library/Database2"));
-}
-
-}  // namespace
-
-namespace
-{
-
-// hashDbSet() hex of the database `main` as the stick had it, from the hashes
-// the manifest has of its files. Nothing when the backup holds only a part of
-// one, or a vacuum rewrote it since.
-std::optional<std::string> contentOnStick(const BackupManifest &manifest, const std::string &main)
-{
-    std::vector<std::pair<std::string, infrastructure::hashing::Sha256Digest>> members;
-    for (const char *suffix : {"", "-wal", "-journal"}) {
-        const ManifestRow *row = manifest.findRow(main + suffix);
-        if (row == nullptr) {
-            continue;
-        }
-        if (row->salvagedFromSize != 0 || row->stickSize != 0) {
-            return std::nullopt;
-        }
-        members.emplace_back(suffix, row->sha256);
-    }
-    return infrastructure::hashing::toHex(infrastructure::stick_backup::hashOfDbSet(members));
 }
 
 }  // namespace
@@ -4047,6 +4044,10 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                 restored.writtenFingerprint = ourFingerprint->toHex();
                 restored.contentHash = infrastructure::hashing::toHex(*ourContent);
                 restored.targetLabel = options.targetLabel;
+                // Left as it was: the content noted then is still the one.
+                restored.archiveContent = asEarlier && !earlier->second.archiveContent.empty()
+                    ? earlier->second.archiveContent
+                    : contentOnStick(*opened.manifest, engineMain->name).value_or("");
                 // The covers an earlier run copied, when this run found the
                 // database as that run left it and so copied none itself.
                 if (asEarlier) {

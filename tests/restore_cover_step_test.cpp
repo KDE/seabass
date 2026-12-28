@@ -553,7 +553,8 @@ void nothingToChange(Logs logs, bool vacuumed, const std::string &label)
         const auto described = RestoreStickBackup::describe(c.backup.archivePath);
         const auto live = stick_backup::fingerprintDbSet(c.main);
         require(live && described.databaseFingerprints.size() == 1, "one database in the backup");
-        expect(stick_backup::holdsBackupDatabase(record, Database, described.databaseFingerprints[0].second, live->toHex()),
+        expect(stick_backup::holdsBackupDatabase(record, Database, described.databaseFingerprints[0].second, live->toHex(),
+                                                 described.databaseContents.count(Database) != 0 ? described.databaseContents.at(Database) : ""),
                what + "after the " + which + " restore the stick holds the backup");
         // Onto its own stick a vacuumed database is written again, as ever.
         if (which != "first" && label != "STICK") {

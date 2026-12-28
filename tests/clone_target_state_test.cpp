@@ -802,6 +802,49 @@ int main()
         std::cout << "case 10 (a record with bytes that are not UTF-8: ignored, replaced) OK\n";
     }
 
+    // ---- The backup's own content in the record: as the backup has it, or not known; anything else is no record ----
+    {
+        Fixture f("recordcontent");
+        f.leaveFreePages();
+        assert(f.clone().status == CloneStickOutcome::Status::Cloned);
+        const std::string path = "Engine Library/Database2/m.db";
+        const auto noted = [&] {
+            const sb::RestoredDatabases record = sb::readRestoredDatabases(f.target);
+            assert(record.size() == 1);
+            return record.at(path).archiveContent;
+        };
+        const std::string content = RestoreStickBackup::describe(f.options.backup.archivePath).databaseContents.at(path);
+        assert(noted() == content && content != sb::readRestoredDatabases(f.target).at(path).contentHash);
+
+        const fs::path recordFile = f.target / seabass::pathFromUtf8(std::string(sb::RestoredDatabasesPath));
+        const std::string record = readFile(recordFile);
+        const auto with = [&](const std::string &old, const std::string &now) {
+            std::string changed = record;
+            const std::size_t at = changed.find(old);
+            assert(at != std::string::npos);
+            std::ofstream(recordFile, std::ios::binary | std::ios::trunc) << changed.replace(at, old.size(), now);
+            return sb::readRestoredDatabases(f.target).size();
+        };
+        assert(with("\t" + content, "\t") == 1 && noted().empty() && "not known");
+        assert(with("\t" + content, "\tnot a hash") == 0);
+        assert(with("\t" + content, "") == 0);
+        assert(with("databases\t3", "databases\t2") == 0 && "a record of before");
+        assert(with(record, record) == 1);
+
+        // The backup is compacted, and no longer knows it: the clone still
+        // holds it, and what was noted stays.
+        f.vacuum("SOURCE.zip");
+        assert(RestoreStickBackup::describe(f.options.backup.archivePath).databaseContents.empty());
+        f.expect(f.target, f.source, State::Current, Kind::None, false, "the clone, its backup compacted");
+        const CloneStickOutcome again = f.clone();
+        assert(again.status == CloneStickOutcome::Status::Cloned && again.restore.filesWritten == 0 && noted() == content);
+        // A clone made of the compacted one does not know it either.
+        const fs::path other = f.cloneOnto(f.source, "OTHER");
+        assert(sb::readRestoredDatabases(other).at(path).archiveContent.empty());
+        f.expect(f.target, other, State::Current, Kind::None, false, "two clones, one that does not know");
+        std::cout << "case 11 (the backup's content in the record) OK\n";
+    }
+
     std::cout << "All clone_target_state tests passed." << std::endl;
     return 0;
 }

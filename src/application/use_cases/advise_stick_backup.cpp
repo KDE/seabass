@@ -162,8 +162,11 @@ bool backupMatchesCopy(const std::map<std::string, std::string> &databaseFingerp
         databasesChecked = true;
         for (const auto &[path, hex] : backup.databaseFingerprints) {
             const auto live = databaseFingerprints.find(path);
+            const auto content = backup.databaseContents.find(path);
             if (live == databaseFingerprints.end()
-                || (!infrastructure::stick_backup::holdsBackupDatabase(restoredDatabases, path, hex, live->second)
+                || (!infrastructure::stick_backup::holdsBackupDatabase(
+                        restoredDatabases, path, hex, live->second,
+                        content == backup.databaseContents.end() ? std::string() : content->second)
                     && !holdsRestoredDatabase(restoredDatabases, path, live->second, hex, backup))) {
                 return false;
             }
@@ -300,7 +303,10 @@ bool sameDatabases(const std::map<std::string, std::string> &a, const RestoredDa
             return false;
         }
         if (infrastructure::stick_backup::backupDatabaseOf(aRestored, path, hex)
-            != infrastructure::stick_backup::backupDatabaseOf(bRestored, path, other->second)) {
+                != infrastructure::stick_backup::backupDatabaseOf(bRestored, path, other->second)
+            || !infrastructure::stick_backup::canBeSameContent(
+                infrastructure::stick_backup::backupContentOf(aRestored, path, hex),
+                infrastructure::stick_backup::backupContentOf(bRestored, path, other->second))) {
             return false;
         }
     }
