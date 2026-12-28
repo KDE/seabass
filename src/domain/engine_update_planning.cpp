@@ -4580,11 +4580,7 @@ private:
             kept.engine = e;
             kept.header = cueHeader(
                 items, false, false, EngineUpdateReason::LoopBesideHotCueHeldOut,
-                plan.reason == SyncPlan::Reason::LoopsHeldOut
-                    ? plan.reasonText
-                    : "The cue points of this track differ and are not synced here: one way to sync them would lose a "
-                      "loop. Sync Cue Points offers only the way that keeps every loop. "
-                        + syncCuePointsAdvice(engineName));
+                plan.reason == SyncPlan::Reason::LoopsHeldOut ? plan.reasonText : withheldHere(plan, r, e));
             out.engineOwnKept.push_back(std::move(kept));
             return;
         }
@@ -4661,11 +4657,16 @@ private:
             return;
         }
         const double tol = cueToleranceFor(r.bpm, e.bpm).ms;
+        // The first finding, in the DJ's words (round 4 of the review, N1).
+        std::string firstSaid;
         const auto fails = [&](const CueEdit &edit, const std::string &said) {
             const bool ontoEngine = edit.plan.direction == SyncPlan::Direction::ToB;
-            return !lastCheckProblem(ontoEngine ? r : e, ontoEngine ? e : r, edit.plan.cuesToApply, said,
-                                     edit.plan.cuesLeftOut, false, tol, tol)
-                        .empty();
+            const std::string problem = lastCheckProblem(ontoEngine ? r : e, ontoEngine ? e : r, edit.plan.cuesToApply,
+                                                         said, edit.plan.cuesLeftOut, false, tol, tol);
+            if (!problem.empty() && firstSaid.empty()) {
+                firstSaid = lastCheckSays(problem, ontoEngine ? r : e, ontoEngine ? e : r);
+            }
+            return !problem.empty();
         };
         bool failed = false;
         for (const auto *rows : {&out.cuesToEngine, &out.cuesToRekordbox}) {
@@ -4692,14 +4693,26 @@ private:
         out.cuesToRekordbox.resize(toRekordbox);
         out.conflicts.resize(conflicts);
         const SyncPlan plan = SyncPlanner::plan(SyncMatch{r, e}, {}, {});
-        const std::string engineName = catalogDisplayName("engine");
         holdOutTrackCues(key, r, e, &b,
                          plan.reason == SyncPlan::Reason::LoopsHeldOut
                              ? plan.reasonText
-                             : "This page cannot sync the cue points of this track without losing a loop or putting "
-                               "one on two pads, so it leaves them alone. "
-                                 + syncCuePointsAdvice(engineName),
+                             : "This page leaves the cue points of this track alone: syncing them, " + firstSaid,
                          true);
+    }
+
+    // A track whose answer Sync Cue Points withholds (`plan`, rekordbox as
+    // A): this page offers both ways or none, so it says what the way not
+    // offered would do, how to have it, and that Sync Cue Points offers
+    // the other (round 4 of the review, S3).
+    static std::string withheldHere(const SyncPlan &plan, const Track &r, const Track &e)
+    {
+        const std::string first = plan.lastCheck.substr(0, plan.lastCheck.find("; "));
+        const bool rekordboxWithheld = !plan.offersA;
+        const Track &source = rekordboxWithheld ? r : e;
+        const Track &target = rekordboxWithheld ? e : r;
+        return "The cue points of this track differ and are not synced here: " + catalogDisplayName(source.format)
+            + "'s cues cannot be used, as " + lastCheckSays(first, source, target) + " Sync Cue Points offers "
+            + catalogDisplayName(target.format) + "'s.";
     }
 
     void planTrackCuesMerged(const std::string &key, const Track &r, const Track &e, const BaselineTrack &b)
