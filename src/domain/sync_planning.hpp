@@ -122,6 +122,10 @@ struct SyncPlan
     SyncMatch match;
     Direction direction = Direction::None;
     std::vector<CuePoint> cuesToApply;  // the source side's cues, when direction != None
+    // cuesToApply once the DJ picked this plan's source over another one's
+    // (CrossSourceConflictDetector): the same cues, and the source's names
+    // and colours go over the target's (#549). Empty with nothing to apply.
+    std::vector<CuePoint> cuesIfPicked;
 
     // A choice for the DJ. direction is None and cuesToApply empty: a
     // caller that cannot ask writes nothing. The two lists are what each

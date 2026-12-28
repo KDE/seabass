@@ -96,10 +96,14 @@ CrossSourceConflictSplit CrossSourceConflictDetector::detect(const std::vector<S
         // Its own one stays in both sets (withStartCuesOf): no source's.
         const bool targetHasJunkCue = hasJunkCue(conflict.target.cues);
         conflict.sourceA = *a.source;
-        conflict.cuesFromA = planA.cuesToApply;
+        // A plan the planner did not make has no second list.
+        const auto picked = [](const SyncPlan &plan) {
+            return plan.cuesIfPicked.empty() ? plan.cuesToApply : plan.cuesIfPicked;
+        };
+        conflict.cuesFromA = picked(planA);
         conflict.sourceAHasJunkCue = hasJunkCue(conflict.cuesFromA) && !targetHasJunkCue;
         conflict.sourceB = *b.source;
-        conflict.cuesFromB = planB.cuesToApply;
+        conflict.cuesFromB = picked(planB);
         conflict.sourceBHasJunkCue = hasJunkCue(conflict.cuesFromB) && !targetHasJunkCue;
         conflict.reason = SyncPlan::Reason::SourcesDisagree;
         conflict.reasonText = sourcesDisagreeText(conflict.sourceA.format, conflict.sourceB.format,

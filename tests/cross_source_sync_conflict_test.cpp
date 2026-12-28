@@ -471,5 +471,44 @@ int main()
         std::cout << "case (the CLI's sync splits out two catalogs disagreeing about a third) OK\n";
     }
 
+    // #549: picking one of two sources brings its names and colours too,
+    // while each proposal by itself leaves the target's.
+    {
+        const auto now = std::chrono::system_clock::now();
+        const auto named = [](CuePoint cue, const std::string &name, const std::string &colour) {
+            cue.comment = name;
+            cue.color = colour;
+            return cue;
+        };
+        const std::string path = "/stick/Contents/song.mp3";
+        const Track engine = makeTrack("engine", "e1", path, {named(hot(1, 5000.0), "Mine", "#0000FF")});
+        const Track r = makeTrack("rekordbox", "r1", path, {named(hot(1, 5000.0), "Red", "#FF0000"), memory(20000.0)});
+        const Track o = makeTrack("onelibrary", "o1", path, {hot(1, 5000.0), memory(60000.0)});
+        const std::vector<SyncPlan> plans{SyncPlanner::plan(SyncMatch{r, engine}, now, now),
+                                          SyncPlanner::plan(SyncMatch{o, engine}, now, now)};
+        const auto pad1 = [](const std::vector<CuePoint> &cues) {
+            for (const CuePoint &cue : cues) {
+                if (cue.hotCueNumber == 1) {
+                    return cue.comment + "|" + cue.color;
+                }
+            }
+            return std::string("no cue");
+        };
+        const auto split = CrossSourceConflictDetector::detect(plans);
+        const bool ok = plans[0].direction == SyncPlan::Direction::ToB && pad1(plans[0].cuesToApply) == "Mine|#0000FF"
+            && split.conflicts.size() == 1 && pad1(split.conflicts[0].cuesFromA) == "Red|#FF0000"
+            && pad1(split.conflicts[0].cuesFromB) == "Mine|#0000FF";
+        if (!ok) {
+            std::cerr << "#549: direction " << static_cast<int>(plans[0].direction) << ", kind "
+                      << static_cast<int>(plans[0].kind) << ", choice " << plans[0].needsChoice << ", reason "
+                      << static_cast<int>(plans[0].reason) << ", " << pad1(plans[0].cuesToApply) << ", " << split.conflicts.size() << " conflict(s)\n";
+            for (const auto &conflict : split.conflicts) {
+                std::cerr << "  " << pad1(conflict.cuesFromA) << " / " << pad1(conflict.cuesFromB) << "\n";
+            }
+            return 1;
+        }
+        std::cout << "case (the picked source's names and colours, #549) OK\n";
+    }
+
     return 0;
 }

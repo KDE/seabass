@@ -2669,6 +2669,8 @@ void keepLabels(SyncPlan &plan)
                                    [&](const CuePoint &) { return LabelsBrought{answer, answer}; });
     };
     if (plan.direction != SyncPlan::Direction::None) {
+        plan.cuesIfPicked = plan.cuesToApply;
+        onto(plan.cuesIfPicked, plan.direction == SyncPlan::Direction::ToA, true);
         onto(plan.cuesToApply, plan.direction == SyncPlan::Direction::ToA, false);
     }
     onto(plan.cuesIfAWins, false, true);
