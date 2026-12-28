@@ -651,6 +651,67 @@ double removalsStagedAgain(const Stick &stick, int count)
     return took;
 }
 
+// An Engine library of `count` tracks, all of them in Q1.
+Stick makeLargeStick(int count)
+{
+    Stick stick;
+    stick.root = testing::scratchRoot() / ("seabass_playlist_edit_batch_test_large_" + std::to_string(count));
+    fs::remove_all(stick.root);
+    const fs::path library = stick.root / "Engine Library";
+    fs::create_directories(library);
+    stick.engine = pathToQString(library);
+    auto db = djinterop::engine::create_database(pathToUtf8(library));
+    auto q1 = db.create_root_playlist("Q1");
+    for (int i = 0; i < count; ++i) {
+        djinterop::track_snapshot s;
+        s.relative_path = "../Contents/Tone Artist/Tone Album/track " + std::to_string(i) + ".mp3";
+        q1.add_track_back(db.create_track(s));
+    }
+    return stick;
+}
+
+// All of Q1 moved into an unsaved playlist, Q1 deleted, and the new one
+// renamed. The milliseconds from asking for that rename until it is staged.
+double newPlaylistRenamed(const Stick &stick, int count)
+{
+    const QString fresh = QStringLiteral("Fresh");
+    const QString fresher = QStringLiteral("Fresher");
+    const QString q1 = QStringLiteral("Q1");
+    const std::string what = "13: the rename with " + std::to_string(count);
+    QVariantList tracks;
+    std::vector<std::string> files;
+    for (int i = 0; i < count; ++i) {
+        files.push_back(pathToUtf8(stick.root / "Contents" / "Tone Artist" / "Tone Album"
+                                   / ("track " + std::to_string(i) + ".mp3")));
+        tracks << QVariantMap{{QStringLiteral("filePath"), QString::fromStdString(files.back())},
+                              {QStringLiteral("title"), QStringLiteral("Tone")}};
+    }
+    PlaylistEditController edits;
+    waitStaged(edits, edits.createPlaylist({}, stick.engine, fresh), what + ": create");
+    waitStaged(edits, edits.addTracksToPlaylist({}, stick.engine, fresh, tracks, q1, {fresh}, {q1}), what + ": move");
+    waitStaged(edits, edits.deletePlaylist({}, stick.engine, q1, {q1}), what + ": delete");
+    QSignalSpy changed(&edits, &PlaylistEditController::pendingChanged);
+    QElapsedTimer clock;
+    clock.start();
+    waitStaged(edits, edits.renamePlaylist({}, stick.engine, fresh, fresher), what + ": rename");
+    const double took = static_cast<double>(clock.nsecsElapsed()) / 1e6;
+    check(changed.count() == 1, what + ": the page is told once");
+
+    auto *registry = EditSessionRegistry::instance();
+    LibraryEditSession *session = registry->sessionFor(registry->libraryIdForPath(stick.engine));
+    QStringList order{CreatePlaylistChange::idFor("Fresher")};
+    for (const std::string &file : files) {
+        order << AddToPlaylistChange::idFor("Fresher", file);
+    }
+    for (const std::string &file : files) {
+        order << RemoveFromPlaylistChange::idFor("Q1", file);
+    }
+    order << DeletePlaylistChange::idFor("Q1");
+    check(session->pendingIds() == order, what + ": the moves whole, and the delete behind them");
+    session->discard();
+    return took;
+}
+
 // `steps` steps drawn by `seed`, asked for as the page would; one the
 // controller refuses changes nothing. What went wrong and after which
 // steps, or "". Each playlist is known by the name it has when the step is
@@ -1987,19 +2048,23 @@ int main(int argc, char **argv)
     //     of three each; four times the tracks take about four times as
     //     long, and sixteen times where each looks at all the others.
     {
-        const Stick stick = makeStick(pdbFixtures, olFixture);
-        const auto best = [&stick](int count) {
-            double least = removalsStagedAgain(stick, count);
+        const auto best = [](const Stick &stick, int count, double (*took)(const Stick &, int)) {
+            double least = took(stick, count);
             for (int run = 1; run < 3; ++run) {
-                least = std::min(least, removalsStagedAgain(stick, count));
+                least = std::min(least, took(stick, count));
             }
             return least;
         };
-        const double few = best(500);
-        const double many = best(2000);
-        std::cout << "case 13: 500 moves staged again in " << few << " ms, 2000 in " << many << " ms" << std::endl;
-        check(many < 10000, "13: 2000 took more than 10 s");
-        check(many < 8 * few, "13: it grows faster than the number of tracks");
+        const auto measure = [](const std::string &what, double few, double many) {
+            std::cout << "case 13: " << what << ": 500 in " << few << " ms, 2000 in " << many << " ms" << std::endl;
+            check(many < 10000, "13: " + what + ": 2000 took more than 10 s");
+            check(many < 8 * few, "13: " + what + ": it grows faster than the number of tracks");
+        };
+        const Stick stick = makeStick(pdbFixtures, olFixture);
+        measure("moves staged again", best(stick, 500, removalsStagedAgain), best(stick, 2000, removalsStagedAgain));
+        // What the person waits for, the look at the stick with it.
+        measure("a new playlist renamed", best(makeLargeStick(500), 500, newPlaylistRenamed),
+                best(makeLargeStick(2000), 2000, newPlaylistRenamed));
     }
     std::cout << "case 13 (a large batch staged again) OK" << std::endl;
 
