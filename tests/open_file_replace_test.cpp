@@ -1523,6 +1523,43 @@ int main()
     check(theirsLeft >= 115, "they wrote m.db in most of them: " + std::to_string(theirsLeft));
     check(eitherLeft > 0 && eitherLeft <= 12, "a log that may be of either is rare: " + std::to_string(eitherLeft) + ", " + std::to_string(before) + " before the first look");
 #endif
+#if !defined(_WIN32)
+    // Both held, and in the save's wait for export.pdb they write m.db and let
+    // go between the wait's looks at it and at its log: the log may be of
+    // either, so it stays, and that is said (#523).
+    for (const char *suffix : {"-wal", "-journal"}) {
+        const std::string what = std::string("m.db written between the looks of the wait for export.pdb, ") + suffix;
+        const Stick stick("written_between_looks");
+        const fs::path log = pathFromUtf8(pathToUtf8(stick.db) + suffix);
+        std::recursive_mutex lock;
+        bool held = true;
+        bool waits = false;
+        const auto holds = [&](const std::string &path, bool asked) {
+            const std::lock_guard<std::recursive_mutex> guard(lock);
+            const fs::path file = pathFromUtf8(path);
+            waits = waits || (held && asked && file == stick.pdb);
+            if (held && waits && !asked && file == log) {
+                held = false;
+                write(stick.db, "theirs");
+            }
+            return held && (file == stick.db || file == stick.pdb);
+        };
+        const SaveLoopResult result = stick.save({change(stick.db, [&](SaveContext &) {
+            (void)writes(log, logBytes(log, "log after"));
+            (void)writes(stick.db, "db after");
+            infrastructure::fileIsOpenForTesting() = [&](const std::string &path) { return holds(path, true); };
+            infrastructure::fileIsUnreadableForTesting() = [&](const std::string &path) { return holds(path, false); };
+            (void)writes(stick.pdb, "pdb after");
+            return ChangeOutcome::failure("refused on purpose");
+        })});
+        infrastructure::fileIsOpenForTesting() = nullptr;
+        infrastructure::fileIsUnreadableForTesting() = nullptr;
+        check(!held, what + ": the wait looked at the log");
+        check(read(stick.db) == "theirs", what + ": m.db stays theirs");
+        check(fs::exists(log), what + ": and the log beside it: " + result.error.toStdString());
+        check(result.error.contains(QStringLiteral("may be an older one")), what + ": which may be ours, and that is said: " + result.error.toStdString());
+    }
+#endif
     // Both held, and the wait is for export.pdb: that m.db is theirs is known
     // before anything of it is put back, or in the save itself already. Our
     // log goes aside all the same.

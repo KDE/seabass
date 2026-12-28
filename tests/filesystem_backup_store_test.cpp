@@ -1127,6 +1127,29 @@ int main()
             assert(watcher.older == (theirLogToo ? std::vector<std::string>{} : std::vector<std::string>{pathToUtf8(log)}));
             assert(watcher.maybeOlder == (theirLogToo ? std::vector<std::string>{pathToUtf8(log)} : std::vector<std::string>{}));
         }
+        // Held as the undo first looks at it, written and let go of as it looks
+        // at the log: that may be of either (#523).
+        {
+            writeFile(db, "generation 1");
+            writeFile(log, "a log of generation 1");
+            const auto isHeld = [&](const std::string &file) {
+                if (holds && file == pathToUtf8(log)) {
+                    holds = false;
+                    writeFile(db, "theirs, generation 2");
+                }
+                return holds && file == pathToUtf8(db);
+            };
+            fileIsUnreadableForTesting() = isHeld;
+            fileIsOpenForTesting() = isHeld;
+            Watcher watcher;
+            LibraryWatch watch([] { return false; });
+            holds = true;
+            watch.look(pathToUtf8(db));
+            assert(!holds && "nobody looked at the log");
+            std::string why;
+            assert(watch.mayReplace(pathToUtf8(db), why) == MayReplace::Changed);
+            assert(watcher.older.empty() && watcher.maybeOlder == std::vector<std::string>{pathToUtf8(log)});
+        }
         fs::remove(log);
         std::cout << "case: a watched database held at the look says which log is older OK\n";
 
