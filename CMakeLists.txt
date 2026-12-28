@@ -7419,6 +7419,12 @@ endif()
         ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
     set_tests_properties(restore_rekordbox_record_test PROPERTIES LABELS "integration" TIMEOUT 900
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+    if(WIN32)
+        # Measured on a laptop: 507 s on NTFS, 1145 s on FAT32 and 1259 to
+        # 1409 s on exFAT with the processor at 95 %; 912 s on NTFS and
+        # 1980 s on FAT32 with it at 26 %.
+        set_tests_properties(restore_rekordbox_record_test PROPERTIES TIMEOUT 3600)
+    endif()
 
     # #368 S3: the genres a save hands its record writers, read back after
     # the commit (gui/edit/genres_after_commit.hpp).
