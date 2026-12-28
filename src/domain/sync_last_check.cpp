@@ -250,12 +250,15 @@ std::string lastCheckProblem(const Track &source, const Track &target, const std
     // the other side's pads and memory cues count apart. Twice is within
     // the fallback tolerance (60 ms, which holds the 52 ms an MP3 decoder
     // shifts by), not half a beat: two hot cues 100 ms apart on two pads
-    // are two cues (round 4 of the review, S1).
-    const double twiceMs = std::min(placeMs, CueFallbackToleranceMs);
+    // are two cues (round 4 of the review, S1). Loops within the pair's
+    // tolerance, as the hold-out before planning and the planner read
+    // them: two loops 100 ms apart are one loop twice (round 6, review 5's
+    // S1).
     for (const CuePoint &cue : after) {
         if (ontoEngine && !onPad(cue)) {
             continue;
         }
+        const double twiceMs = cue.isLoop ? placeMs : std::min(placeMs, CueFallbackToleranceMs);
         const int now = countAt(after, cue, twiceMs, ontoEngine, !ontoEngine);
         const int before = countAt(had, cue, twiceMs, ontoEngine, !ontoEngine);
         // Onto Engine, as often as the source holds it as one kind: a loop
