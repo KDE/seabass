@@ -10,6 +10,7 @@
 #include "onelibrary_rows_fixture.hpp"
 
 #include "engine_change_fixture.hpp"
+#include "fixture_copy.hpp"
 #include "application/path_key.hpp"
 #include "gui/edit/sticks_compared.hpp"
 #include "gui/library_catalog_cache.hpp"
@@ -285,6 +286,8 @@ void run(const fs::path &fixture)
               "every row's grid and waveforms are looked at: " + format);
     }
     const fs::path analysis = pathFromUtf8(now.main.root + analysisFile);
+    // Linked to the fixture, and so to the other stick's, until it has its own.
+    testing::ownAnalysisFile(analysis);
     const std::string asItWas = testing::fileBytes(analysis);
     const std::size_t beats = asItWas.find("PQTZ");
     require(beats != std::string::npos && asItWas.size() > beats + 32, "the song has a beat grid");
