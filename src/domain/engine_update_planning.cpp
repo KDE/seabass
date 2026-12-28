@@ -4517,14 +4517,14 @@ private:
     }
 
     // One row, never ticked, that holds a track's cues out, if Sync Cue
-    // Points has anything to do for it: `text`, or what Sync Cue Points
-    // says where it holds the track out itself. Every cue item of the
+    // Points has anything to do for it (or `evenIfQuiet`): `text`, or what
+    // Sync Cue Points says where it holds the track out itself. Every cue item of the
     // track, the record's own (`b`) among them, keeps its recorded value.
     void holdOutTrackCues(const std::string &key, const Track &r, const Track &e, const BaselineTrack *b,
-                          std::optional<std::string> text)
+                          std::optional<std::string> text, bool evenIfQuiet = false)
     {
         const SyncPlan plan = SyncPlanner::plan(SyncMatch{r, e}, {}, {});
-        if (!plan.needsChoice && plan.direction == SyncPlan::Direction::None) {
+        if (!evenIfQuiet && !plan.needsChoice && plan.direction == SyncPlan::Direction::None) {
             return;
         }
         if (!text) {
@@ -4644,7 +4644,65 @@ private:
     // set, which is translated back (translateCuesForEngine against
     // Engine's cues, so nothing shuffles pads) and written only when it
     // differs from what Engine has.
+    // The three-way merge (planTrackCuesMerged), its writes held to the
+    // last check of Sync Cue Points (#516 round 5, review 4's M2): a track
+    // Sync Cue Points held out was recorded at a save and then written
+    // here, the loop onto two pads. As there, only where Engine holds a
+    // loop; a write that fails holds the whole track out.
     void planTrackCues(const std::string &key, const Track &r, const Track &e, const BaselineTrack &b)
+    {
+        const std::size_t kept = out.engineOwnKept.size();
+        const std::size_t toEngine = out.cuesToEngine.size();
+        const std::size_t toRekordbox = out.cuesToRekordbox.size();
+        const std::size_t conflicts = out.conflicts.size();
+        planTrackCuesMerged(key, r, e, b);
+        const std::vector<CuePoint> real = withoutJunkCues(e.cues);
+        if (std::none_of(real.begin(), real.end(), [](const CuePoint &c) { return isHotCue(c) && c.isLoop; })) {
+            return;
+        }
+        const double tol = cueToleranceFor(r.bpm, e.bpm).ms;
+        const auto fails = [&](const CueEdit &edit, const std::string &said) {
+            const bool ontoEngine = edit.plan.direction == SyncPlan::Direction::ToB;
+            return !lastCheckProblem(ontoEngine ? r : e, ontoEngine ? e : r, edit.plan.cuesToApply, said,
+                                     edit.plan.cuesLeftOut, false, tol, tol)
+                        .empty();
+        };
+        bool failed = false;
+        for (const auto *rows : {&out.cuesToEngine, &out.cuesToRekordbox}) {
+            const std::size_t from = rows == &out.cuesToEngine ? toEngine : toRekordbox;
+            for (std::size_t i = from; i < rows->size(); ++i) {
+                failed = failed || fails((*rows)[i], (*rows)[i].header.reasonText + " " + (*rows)[i].plan.reasonText);
+            }
+        }
+        for (std::size_t i = conflicts; i < out.conflicts.size(); ++i) {
+            for (const auto *choice : {&out.conflicts[i].rekordboxChoice, &out.conflicts[i].engineChoice}) {
+                for (const EngineUpdateEdit &edit : *choice) {
+                    if (const auto *cueEdit = std::get_if<CueEdit>(&edit)) {
+                        failed = failed
+                            || fails(*cueEdit, out.conflicts[i].header.reasonText + " " + cueEdit->plan.reasonText);
+                    }
+                }
+            }
+        }
+        if (!failed) {
+            return;
+        }
+        out.engineOwnKept.resize(kept);
+        out.cuesToEngine.resize(toEngine);
+        out.cuesToRekordbox.resize(toRekordbox);
+        out.conflicts.resize(conflicts);
+        const SyncPlan plan = SyncPlanner::plan(SyncMatch{r, e}, {}, {});
+        const std::string engineName = catalogDisplayName("engine");
+        holdOutTrackCues(key, r, e, &b,
+                         plan.reason == SyncPlan::Reason::LoopsHeldOut
+                             ? plan.reasonText
+                             : "This page cannot sync the cue points of this track without losing a loop or putting "
+                               "one on two pads, so it leaves them alone. "
+                                 + syncCuePointsAdvice(engineName),
+                         true);
+    }
+
+    void planTrackCuesMerged(const std::string &key, const Track &r, const Track &e, const BaselineTrack &b)
     {
         const std::string engineName = catalogDisplayName("engine");
         const CueTolerance tolerance = cueToleranceFor(r.bpm, e.bpm);
@@ -5093,6 +5151,11 @@ private:
                 if (toEngine.size() > shown) {
                     text += "; and " + std::to_string(toEngine.size() - shown) + " more";
                 }
+                // Every item in full, for the last check (planTrackCues):
+                // the row says the first three and how many more.
+                for (const Pending &p : toEngine) {
+                    plan->reasonText += (plan->reasonText.empty() ? "" : "; ") + p.text;
+                }
                 CueEdit edit{cueHeader(itemsOf(toEngine), true, false,
                                        oneReason ? toEngine.front().reason : EngineUpdateReason::RekordboxChanged,
                                        text + since()),
@@ -5162,6 +5225,10 @@ private:
                     : "Keep these " + n + " cues in " + engineName + " and write the ones rekordbox lacks back "
                       "onto rekordbox";
             }
+            std::string allConflicting;  // in full, for the last check (planTrackCues)
+            for (const Pending &p : conflicting) {
+                allConflicting += (allConflicting.empty() ? "" : "; ") + p.text;
+            }
             auto hot = tHot;
             auto memory = tMem;
             for (const auto &resolve : rekordboxWay) {
@@ -5171,6 +5238,7 @@ private:
                 if (conflicting.front().reason == EngineUpdateReason::EngineMemoryOrHotCue) {
                     plan->reason = SyncPlan::Reason::EngineMemoryOrHotCue;
                 }
+                plan->reasonText = allConflicting;
                 conflict.rekordboxChoice.emplace_back(CueEdit{
                     cueHeader(itemsOf(conflicting), true, false, conflicting.front().reason, conflict.rekordboxSide),
                     std::move(*plan), key});
@@ -5178,9 +5246,11 @@ private:
             if (!unknownCues.empty()) {
                 std::vector<CuePoint> back = restoreCues;
                 back.insert(back.end(), unknownCues.begin(), unknownCues.end());
+                SyncPlan plan = ontoRekordbox(back);
+                plan.reasonText = allConflicting;
                 conflict.engineChoice.emplace_back(CueEdit{
                     cueHeader(itemsOf(conflicting), true, false, conflicting.front().reason, conflict.engineSide),
-                    ontoRekordbox(back), key});
+                    std::move(plan), key});
             }
             out.conflicts.push_back(std::move(conflict));
         }
