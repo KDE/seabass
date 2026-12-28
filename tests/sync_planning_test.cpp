@@ -719,6 +719,47 @@ void runReview5(bool engineIsA, const std::string &order)
               name, "the text names rekordbox's pads 2 and 5" + said(plan));
         std::cout << name << " done\n";
     }
+    // 4 (review 4, S1): the last check holds out no ordinary track.
+    // A hot loop and a memory loop with one start and two ends: Engine's
+    // import keeps the hot one (one loop per start), so the memory loop
+    // never arrives, and a new memory cue still goes over.
+    {
+        const std::string name = "r5-s1-hot-and-memory-loop-one-start" + order;
+        const Track x = side("rekordbox", {hot(1, 10000.0), loop(2, 120000.0, 122000.0), memoryLoop(120000.0, 124000.0),
+                                           memoryCue(180000.0)});
+        const Track e = side("engine", {hot(1, 10000.0), loop(2, 120000.0, 122000.0)});
+        const SyncPlan plan = planOf(x, e, engineIsA);
+        check(plan.reason != SyncPlan::Reason::LoopsHeldOut && !writesOntoE(plan, engineIsA).empty(), name,
+              "not held out, the memory cue goes onto Engine" + said(plan));
+        settlesAfterEveryAnswer(x, e, engineIsA, name, 1);
+        std::cout << name << " done\n";
+    }
+    // An uncertain pad and four pads Engine's answer takes off rekordbox:
+    // each is named, none hides behind "and 1 more".
+    {
+        const std::string name = "r5-s1-every-pad-that-goes-named" + order;
+        const Track x = side("rekordbox", {hot(1, 10000.0), memoryCue(180000.0), hot(3, 30000.0), hot(4, 40000.0),
+                                           hot(5, 50000.0), hot(6, 60000.0)});
+        const Track e = side("engine", {hot(1, 10000.0), loop(1, 120000.0, 122000.0), hot(3, 180000.0),
+                                        hot(4, 41000.0), hot(5, 51000.0), hot(6, 61000.0), hot(7, 70000.0)});
+        const SyncPlan plan = planOf(x, e, engineIsA);
+        check(plan.reason != SyncPlan::Reason::LoopsHeldOut && (!plan.needsChoice || (plan.offersA && plan.offersB)),
+              name, "neither held out nor an answer taken away" + said(plan));
+        check(!contains(plan.reasonText, " more go") && !contains(plan.reasonText, "more goes"), name,
+              "no pad hides behind \"more\"" + said(plan));
+        std::cout << name << " done\n";
+    }
+    // Two different hot cues 100 ms apart on two pads, one per side, at
+    // 128 BPM (half a beat is 234 ms): two cues, not one twice.
+    {
+        const std::string name = "r5-s1-two-hot-cues-close-together" + order;
+        const Track x = side("rekordbox", {hot(1, 10000.0), hot(3, 30000.0), memoryCue(180000.0)});
+        const Track e = side("engine", {hot(1, 10000.0), loop(1, 120000.0, 122000.0), hot(2, 30100.0)});
+        const SyncPlan plan = planOf(x, e, engineIsA);
+        check(plan.reason != SyncPlan::Reason::LoopsHeldOut && (!plan.needsChoice || (plan.offersA && plan.offersB)),
+              name, "neither held out nor an answer taken away" + said(plan));
+        std::cout << name << " done\n";
+    }
     // Both sides hold the same: nothing to do, so no row at all.
     {
         const std::string name = "r5-same-loop-on-two-pads-agreeing-is-quiet" + order;
