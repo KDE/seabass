@@ -23,6 +23,7 @@
 #include "gui/edit/save_context.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/engine/engine_library_layout.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/local/cue_origins_record.hpp"
@@ -164,7 +165,8 @@ struct WithoutTheirCues
 
 // Said once the save has committed: right where the DJ left the cues
 // unticked, and the only sign of it where something else kept them out.
-void noteWithoutTheirCues(SaveContext &ctx, const QString &id, const QString &track)
+// `stickRoot`: Sync Cue Points is named only where Engine is on the stick.
+void noteWithoutTheirCues(SaveContext &ctx, const QString &id, const QString &track, const std::string &stickRoot)
 {
     static const std::string key = "metadata-restore:analysis-without-its-cues";
     bool created = false;
@@ -176,7 +178,9 @@ void noteWithoutTheirCues(SaveContext &ctx, const QString &id, const QString &tr
     if (!created) {
         return;
     }
-    ctx.onAfterCommit([&ctx](const SaveContext::AfterCommit &after) {
+    std::error_code ec;
+    const bool engine = fs::exists(infrastructure::engine::engineMainDatabasePath(pathFromUtf8(stickRoot)), ec);
+    ctx.onAfterCommit([&ctx, engine](const SaveContext::AfterCommit &after) {
         const auto *notes = ctx.sharedForWholeSaveIfPresent<WithoutTheirCues>(key);
         if (!notes) {
             return;
@@ -197,10 +201,17 @@ void noteWithoutTheirCues(SaveContext &ctx, const QString &id, const QString &tr
             : QStringLiteral("The lost analysis files of %1 tracks were put back without the backup's cue points: they "
                              "were not part of this save. \"%2\" is one, the save log names the others.")
                   .arg(count).arg(first);
-        ctx.addSummaryNote(what
-                           + QStringLiteral(" The backup still has them. To put them back too, use Undo Last Save, open "
-                                            "Restore Metadata again and tick the cue points with the beat grid. If they "
-                                            "are not offered there, Sync Cue Points can copy the ones Engine has."));
+        // The page reads the stick again after a save and mostly offers them
+        // then. Undo Last Save takes back every track, so it comes last.
+        const QString again = count == 1
+            ? QStringLiteral(" The backup still has them. If the track is still listed in Restore Metadata, tick its cue "
+                             "points there and save again.")
+            : QStringLiteral(" The backup still has them. If the tracks are still listed in Restore Metadata, tick their "
+                             "cue points there and save again.");
+        const QString sync = engine ? QStringLiteral(" If not, Sync Cue Points can copy the ones Engine has.") : QString();
+        ctx.addSummaryNote(what + again + sync
+                           + QStringLiteral(" Otherwise use Undo Last Save, which takes back the whole save, open Restore "
+                                            "Metadata again and tick the cue points with the beat grid."));
     });
 }
 
@@ -755,7 +766,7 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
             done.push_back(std::to_string(files.size()) + " analysis file(s) put back"
                            + (withoutItsCues ? ", without the cue points the backup's .EXT has: no cues in this save" : ""));
             if (withoutItsCues) {
-                noteWithoutTheirCues(ctx, id(), subject());
+                noteWithoutTheirCues(ctx, id(), subject(), stickRoot);
             }
         }
         for (const std::string &path : keptAsTheyAre) {
