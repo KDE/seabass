@@ -267,6 +267,8 @@ if(MUSICANALYZE_TESTS)
     # Labelled slow, so a distribution's build can leave them out
     # (ctest -LE slow); the rest take seconds.
     set_tests_properties(musicanalyze_test musicanalyze_mix_test musicanalyze_cancel_test musicanalyze_handover_test PROPERTIES TIMEOUT 1200 LABELS slow)
+    # 417 to 794 s as a rule, past 1200 on a slow runner (2026-12-28).
+    set_tests_properties(musicanalyze_test PROPERTIES TIMEOUT 2400)
 endif()
 
 # The API documentation, from the public headers and the binary

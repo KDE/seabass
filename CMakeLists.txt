@@ -4816,6 +4816,8 @@ if(TARGET seabass_edit)
         target_link_libraries(pulled_save_sweep_rekordbox_test PRIVATE ${CMAKE_DL_LIBS})
     endif()
     add_test(NAME pulled_save_sweep_rekordbox_test COMMAND pulled_save_sweep_rekordbox_test)
+    # 257 s of CI's 300 on a slow runner (2026-12-28).
+    set_tests_properties(pulled_save_sweep_rekordbox_test PROPERTIES TIMEOUT 1200)
 
     add_executable(pulled_undo_sweep_test tests/pulled_undo_sweep_test.cpp)
     target_include_directories(pulled_undo_sweep_test PRIVATE src tests)
@@ -6878,6 +6880,9 @@ endif()
         # tests beside it (2026-11-21, processor at full speed): past the
         # rig's 900 s without anything failing.
         set_tests_properties(moved_file_change_test PROPERTIES TIMEOUT 2400)
+    else()
+        # 240 s of CI's 300 on a slow runner (2026-12-28).
+        set_tests_properties(moved_file_change_test PROPERTIES TIMEOUT 1200)
     endif()
 
     # #501: the libraries pointed at a moved file get the name the stick
@@ -7272,6 +7277,8 @@ endif()
         add_test(NAME align_playlist_states_test_${part} COMMAND align_playlist_change_test
             ${CMAKE_SOURCE_DIR}/tests/fixtures/pdb_playlist_tree ${CMAKE_SOURCE_DIR}/tests/fixtures/onelibrary_playlist_tree
             states ${part} 4)
+        # 253 to 280 s of CI's 300 on a slow runner (2026-12-28).
+        set_tests_properties(align_playlist_states_test_${part} PROPERTIES TIMEOUT 1200)
         add_test(NAME align_playlist_folders_test_${part} COMMAND align_playlist_change_test
             ${CMAKE_SOURCE_DIR}/tests/fixtures/pdb_playlist_tree ${CMAKE_SOURCE_DIR}/tests/fixtures/onelibrary_playlist_tree
             folders ${part} 4)
@@ -7738,6 +7745,9 @@ endif()
         # of its own, which ctest's --timeout does not override, so that a
         # slow machine is a slow test and not a failed one.
         set_tests_properties(mirror_failure_fails_the_change_test PROPERTIES TIMEOUT 2400)
+    else()
+        # 69 to 136 s as a rule, past CI's 300 on a slow runner (2026-12-28).
+        set_tests_properties(mirror_failure_fails_the_change_test PROPERTIES TIMEOUT 1200)
     endif()
 
     add_executable(playlist_titles_read_test tests/playlist_titles_read_test.cpp)
@@ -8745,6 +8755,8 @@ target_link_libraries(restore_over_old_log_test PRIVATE seabass_core_testing)
 target_include_directories(restore_over_old_log_test PRIVATE src tests)
 target_link_libraries(restore_over_old_log_test PRIVATE ZLIB::ZLIB SQLite::SQLite3 ${CMAKE_DL_LIBS})
 add_test(NAME restore_over_old_log_test COMMAND restore_over_old_log_test)
+# 156 to 245 s as a rule, past CI's 300 on a slow runner (2026-12-28).
+set_tests_properties(restore_over_old_log_test PROPERTIES TIMEOUT 1200)
 
 # #518: another program at the Engine library while a restore prepares its covers.
 add_executable(restore_cover_step_test tests/restore_cover_step_test.cpp)
