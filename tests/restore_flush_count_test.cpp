@@ -16,9 +16,12 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <string>
+#include <system_error>
+#include <vector>
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -261,6 +264,80 @@ int main()
         assert(fs::exists(f.target / "extra-not-in-the-backup.txt") && "nothing is removed as an extra after a failed flush");
         std::cout << "case flush-fails (a failed mid-run flush stops the restore before extras are removed) OK\n";
     }
+
+#if !defined(_WIN32)
+    // ---- The same for the last group, the only one of a small restore ----
+    {
+        Fixture f("last-flush-fails", 20, 10);
+        assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
+        const fs::path extra = f.target / "extra-not-in-the-backup.txt";
+        writeFile(extra, "only on the drive", 1'600'000'000);
+        RestoreOptions options = f.restore;
+        options.exact = true;
+        options.flushGroupFiles = 100'000;
+        const std::string prefix = seabass::pathToUtf8(f.target);
+        std::vector<bool> extraThere;  // at each flush of the target
+        bool fails = true;
+        std::function<void()> atFlush;
+        seabass::infrastructure::setFilesystemFlushForTests([&](const std::string &path, std::error_code &error) {
+            if (path.rfind(prefix, 0) != 0) {
+                return seabass::infrastructure::FilesystemFlush::Done;
+            }
+            extraThere.push_back(fs::exists(extra));
+            if (atFlush) {
+                atFlush();
+            }
+            if (fails) {
+                error = std::error_code(EIO, std::generic_category());
+                return seabass::infrastructure::FilesystemFlush::Failed;
+            }
+            return seabass::infrastructure::FilesystemFlush::Done;
+        });
+        const RestoreSummary lost = RestoreStickBackup::execute(options);
+        assert(!extraThere.empty() && lost.status != RestoreSummary::Status::Restored && !lost.driveRemoved);
+        assert(fs::exists(extra) && lost.extrasRemoved == 0 && "nothing is removed when the last files did not arrive");
+        assert(lost.writeErrors.size() == 1 && "said once");
+        assert(std::any_of(lost.warnings.begin(), lost.warnings.end(), [](const std::string &warning) {
+            return warning.find("were left in place, because not everything") != std::string::npos;
+        }));
+
+        // Cancelled while that flush runs: they stay too.
+        fails = false;
+        fs::remove_all(f.target / "PIONEER");
+        CancellationToken cancel;
+        options.cancel = cancel;
+        atFlush = [&cancel] { cancel.cancel(); };
+        const RestoreSummary cancelled = RestoreStickBackup::execute(options);
+        assert(cancelled.status == RestoreSummary::Status::Cancelled && cancelled.writeErrors.empty());
+        assert(fs::exists(extra) && cancelled.extrasRemoved == 0);
+        options.cancel = CancellationToken::none();
+        atFlush = {};
+
+        extraThere.clear();
+        fs::remove_all(f.target / "PIONEER");
+        const RestoreSummary whole = RestoreStickBackup::execute(options);
+        assert(whole.status == RestoreSummary::Status::Restored && whole.extrasRemoved == 1);
+        assert(extraThere.size() == 2 && extraThere[0] && !extraThere[1] && "the files first, then the removals");
+        assertSameTree(f.stick, f.target);
+
+        // The drive goes during that flush.
+        fs::remove_all(f.target / "PIONEER");
+        writeFile(extra, "only on the drive", 1'600'000'000);
+        fails = true;
+        extraThere.clear();
+        atFlush = [&f] { fs::remove_all(f.target); };
+        bool removing = false;
+        options.onProgress = [&removing](const RestoreProgress &p) {
+            removing = removing || p.phase == RestoreProgress::Phase::Removing;
+        };
+        const RestoreSummary gone = RestoreStickBackup::execute(options);
+        seabass::infrastructure::setFilesystemFlushForTests({});
+        assert(gone.status == RestoreSummary::Status::Failed && gone.driveRemoved && gone.extrasRemoved == 0);
+        assert(extraThere.size() == 1 && gone.message.find("not confirmed") != std::string::npos);
+        assert(!removing && "a stick that is gone is not tried for the removals");
+        std::cout << "case last-flush-fails (the last files are on the drive before extras are removed) OK\n";
+    }
+#endif
 
     // ---- The bar counts what reached the drive: it moves, never goes back, and is not full before the end ----
     {
