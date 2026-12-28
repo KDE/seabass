@@ -2337,6 +2337,50 @@ TestCase {
         rowStripHooks.clear();
     }
 
+    // The buttons at a row's end stay in it at every zoom, and do not push
+    // the rest of the row off its middle; a click at a button's edge is its
+    // own row's (#564).
+    function test_aRowsButtonsStayInTheirRow_data() {
+        return [{tag: "Compact", stop: 0}, {tag: "Small", stop: 1}, {tag: "Normal", stop: 2}, {tag: "Extra large", stop: 4}];
+    }
+    function test_aRowsButtonsStayInTheirRow(data) {
+        const t = makeZoomPage(6);
+        zoomTo(t, data.stop);
+        const row = trackRow(t, 1);
+        for (const name of ["trackRowMenuButton", "trackRowDetailsButton"]) {
+            const button = findChild(row, name);
+            const top = button.mapToItem(row, 0, 0).y;
+            verify(button.visible && button.height > 0, name + " is there");
+            verify(top >= 0 && top + button.height <= row.height,
+                   name + " is in its row of " + row.height + ": " + top + " to " + (top + button.height));
+        }
+        const centred = ["trackRowMenuButton", "trackRowDetailsButton", "rowCell_artwork", "rowCell_title", "rowCell_key",
+                         "rowCell_bpm", "rowCell_duration", "cueCountLabel"];
+        if (data.stop === 0) {
+            centred.push("rowTitle");
+        }
+        for (const name of centred) {
+            const cell = findChild(row, name);
+            verify(cell.visible, name + " is shown");
+            const middle = cell.mapToItem(row, 0, cell.height / 2).y;
+            verify(Math.abs(middle - row.height / 2) <= 1, name + " is centred: " + middle + " in " + row.height);
+        }
+        const arrow = findChild(row, "trackRowDetailsButton");
+        compare(arrow.width, t.page.detailsColumnWidth);
+        if (data.stop === 0) {
+            compare(arrow.height, row.height, "the whole height of a Compact row");
+        }
+        const panel = findChild(t.page, "trackDetailPanel");
+        for (const edge of ["top", "bottom"]) {
+            mouseClick(arrow, arrow.width / 2, edge === "top" ? 1 : arrow.height - 2);
+            compare(t.page.trackPanelOpen, true, "a click at its " + edge);
+            compare(panel.trackSourceId, row.sourceId, "opens its own row's details");
+            verify(t.page.closeDetails());
+            verify(waitForPolish(t.page));
+            waitForRendering(t.page);
+        }
+    }
+
     function test_zoomingOutAtTheEndStaysInsideTheList() {
         const t = makeZoomPage(60);
         zoomTo(t, 4);

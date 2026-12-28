@@ -5982,6 +5982,13 @@ Page {
     // that opens the track's details at the row's end.
     readonly property real actionsColumnWidth: Theme.iconSizeSmall
     readonly property real detailsColumnWidth: Theme.iconSizeSmall
+    // How high they are: as the style has them (`natural`), but no higher
+    // than the row, or the row's layout grows past the row and everything in
+    // it sits too low. At Compact the whole row, to be easy to hit.
+    function rowButtonHeight(natural) {
+        const row = Math.floor(root.rowHeight);
+        return root.rowSizeStop === 0 ? row : Math.min(natural, row);
+    }
 
     // One decimal place, but only when there actually is one, "128"
     // reads better than "128.0" for the (very common) case of a whole-
@@ -8114,6 +8121,7 @@ Page {
                             text: "Track actions"
                             iconName: "application-menu"
                             Layout.preferredWidth: root.actionsColumnWidth
+                            Layout.preferredHeight: root.rowButtonHeight(implicitHeight)
                             // By Tab on the current row only: the list is
                             // one stop, not one for every row in sight.
                             focusPolicy: trackDelegate.ListView.isCurrentItem ? Qt.TabFocus : Qt.NoFocus
@@ -8142,7 +8150,7 @@ Page {
                         // its own on every row.
                         Item {
                             Layout.preferredWidth: root.detailsColumnWidth
-                            implicitHeight: rowDetailsButton.implicitHeight
+                            Layout.preferredHeight: root.rowButtonHeight(rowDetailsButton.implicitHeight)
                             // Under the button, whose own background a style
                             // draws as it likes.
                             Rectangle {
