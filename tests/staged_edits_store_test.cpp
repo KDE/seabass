@@ -10,6 +10,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 
@@ -307,6 +308,43 @@ int main()
         assert(store.read(edits.libraryId, mount)->requests.size() == edits.requests.size());
         assert(store.write(next, mount) && !QFile::exists(store.pathFor(edits.libraryId)));
         std::cout << "case 12 (kept edits that cannot be read are left as they are) OK\n";
+    }
+
+    {
+        // #564: a removal says which playlist its track is moved to. One of
+        // a build before that reads as not known, never as only taken out.
+        StagedEdits edits = batch(mount);
+        edits.libraryId = QStringLiteral("moves-564");
+        StagedEditRequest moved = edits.requests[4];
+        moved.moveTo = QStringLiteral("Fresh Picks");
+        edits.requests = {edits.requests[1], moved, edits.requests[4]};
+        assert(store.write(edits, mount));
+        auto read = store.read(edits.libraryId, mount);
+        assert(read->requests[1].moveTo == QStringLiteral("Fresh Picks") && read->requests[1].moveKnown);
+        assert(read->requests[2].moveTo.isEmpty() && read->requests[2].moveKnown);
+        QFile file(store.pathFor(edits.libraryId));
+        const bool opened = file.open(QIODevice::ReadOnly);
+        assert(opened);
+        QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+        file.close();
+        QJsonArray list = root.value(QStringLiteral("edits")).toArray();
+        QJsonObject older = list.at(1).toObject();
+        assert(older.contains(QStringLiteral("moveTo")));
+        older.remove(QStringLiteral("moveTo"));
+        list.replace(1, older);
+        root.insert(QStringLiteral("edits"), list);
+        const bool reopened = file.open(QIODevice::WriteOnly | QIODevice::Truncate);
+        assert(reopened);
+        file.write(QJsonDocument(root).toJson());
+        file.close();
+        read = store.read(edits.libraryId, mount);
+        assert(read->requests.size() == 3);
+        assert(read->requests[0].moveKnown && !read->requests[1].moveKnown && read->requests[2].moveKnown);
+        // Written again it still says that it is not known.
+        assert(store.write(*read, mount));
+        assert(!store.read(edits.libraryId, mount)->requests[1].moveKnown);
+        store.remove(edits.libraryId);
+        std::cout << "case 13 (a removal says whether it is half of a move) OK\n";
     }
 
     fs::remove_all(scratch);

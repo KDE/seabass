@@ -120,15 +120,19 @@ bool StagedEditsStore::write(const StagedEdits &edits, const QString &mountPoint
     }
     QJsonArray list;
     for (const StagedEditRequest &r : edits.requests) {
-        list.append(QJsonObject{{QStringLiteral("kind"), r.kind},
-                                {QStringLiteral("playlist"), r.playlist},
-                                {QStringLiteral("file"), relativeTo(mountPoint, r.file)},
-                                {QStringLiteral("title"), r.title},
-                                {QStringLiteral("toIndex"), r.toIndex},
-                                {QStringLiteral("newName"), r.newName},
-                                {QStringLiteral("anyway"), r.anyway},
-                                {QStringLiteral("titles"), r.titles},
-                                {QStringLiteral("shown"), r.shown}});
+        QJsonObject o{{QStringLiteral("kind"), r.kind},
+                      {QStringLiteral("playlist"), r.playlist},
+                      {QStringLiteral("file"), relativeTo(mountPoint, r.file)},
+                      {QStringLiteral("title"), r.title},
+                      {QStringLiteral("toIndex"), r.toIndex},
+                      {QStringLiteral("newName"), r.newName},
+                      {QStringLiteral("anyway"), r.anyway},
+                      {QStringLiteral("titles"), r.titles},
+                      {QStringLiteral("shown"), r.shown}};
+        if (r.kind == QLatin1String("remove") && r.moveKnown) {
+            o.insert(QStringLiteral("moveTo"), r.moveTo);
+        }
+        list.append(o);
     }
     const QJsonObject root{{QStringLiteral("libraryId"), edits.libraryId},
                            {QStringLiteral("stickLabel"), edits.stickLabel},
@@ -193,6 +197,8 @@ std::optional<StagedEdits> StagedEditsStore::read(const QString &libraryId, cons
         r.anyway = o.value(QStringLiteral("anyway")).toBool();
         r.titles = o.value(QStringLiteral("titles")).toString();
         r.shown = o.value(QStringLiteral("shown")).toString();
+        r.moveTo = o.value(QStringLiteral("moveTo")).toString();
+        r.moveKnown = r.kind != QLatin1String("remove") || o.contains(QStringLiteral("moveTo"));
         if (!r.kind.isEmpty()) {
             edits.requests.push_back(r);
         }

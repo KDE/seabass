@@ -252,7 +252,9 @@ public:
     // the page, which answers addAnyway() or dropAddition(). `moveFrom`,
     // when given, is the playlist the track is moved out of (the drag
     // card's Move): its removal is staged with the add, after it, or not
-    // at all.
+    // at all. It leaves that playlist only in the libraries where the add
+    // goes in, so none loses the track; the question, or stagedWithNote,
+    // names the ones where it stays.
     Q_INVOKABLE bool addToPlaylist(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
                                    const QString &filePath, const QString &title, int toIndex = -1,
                                    const QString &moveFrom = QString(), const QStringList &titles = {},
@@ -276,6 +278,9 @@ public:
     // file it named.
     Q_INVOKABLE void addAnyway(const QString &playlist, const QString &filePath);
     Q_INVOKABLE void dropAddition(const QString &playlist, const QString &filePath);
+    // For the same question: where the track stays in the playlist it is
+    // moved from, and why, in words; "" when it stays nowhere.
+    Q_INVOKABLE QString stayingNote(const QString &playlist, const QString &filePath) const;
     // Every ask still waiting answered "Don't add" at once: the page is
     // being left (its "Open Sync"). waitingAdditionsDropped follows.
     Q_INVOKABLE void dropWaitingAdditions();
@@ -530,8 +535,9 @@ signals:
     // for), lacking (how many some library lacks), everywhere (how many
     // none does), nowhere (how many no library with the playlist has: never
     // added), missingLibraries, folderLibraries, addedLibraries (the ones
-    // with every lacking track), and alike (the lacking ones are lacking in
-    // the same libraries, so "in addedLibraries only" is so for each).
+    // with every lacking track), alike (the lacking ones are lacking in
+    // the same libraries, so "in addedLibraries only" is so for each), and
+    // stays (where moved tracks stay in their playlist, as stayingNote).
     void additionsNeedLibraries(const QVariantMap &question);
     // What planDeleteWithTracks found: playlist, libraries (display names
     // of the ones the playlist is deleted from), leftAlone (in words, the
@@ -737,6 +743,8 @@ private:
         // none of them.
         bool everywhere = false;
         bool nowhere = false;
+        // The libraries on the stick with a row for it.
+        QStringList withFile;
     };
     using PlaylistTracks = std::vector<PlaylistTrack>;
     static PlaylistTracks tracksOf(const QVariantList &tracks);
@@ -754,6 +762,8 @@ private:
         QString playlist;
         QStringList libraries;
         OnlyPlaylist only;
+        // The library shown as it was asked for (shownForEdit()).
+        QString shown;
     };
     // Nothing when the lookup says it cannot be done (the error says why).
     // `path`: the playlist's titles on the stick as it was looked up.
@@ -787,15 +797,24 @@ private:
         // the titles of moveFrom.
         OnlyPlaylist only;
         QStringList moveFromTitles;
-        // Several tracks moved: the removals from moveFrom, staged with the
-        // adds. One track's is looked up after its add is staged.
+        // Tracks moved: the removals from moveFrom, staged with the adds,
+        // each only in the libraries its add goes into (leavesIn()).
         std::optional<PendingRemoval> out;
+        // The page was asked, and the question said where they stay.
+        bool asked = false;
         // The library shown as it was asked for (shownForEdit()).
         QString shown;
     };
     // The library an edit asked for now is made in: the one shown, or for
     // a kept edit made again the one it was made in then.
     QString shownForEdit() const;
+    // Fills in `out` for a move, from what the lookup says of moveFrom
+    // (`path`: its titles on the stick). False when the move cannot be
+    // made; a kept one goes on as an add, its removals refused.
+    bool lookedOut(PendingAdd &add, const std::optional<domain::PlaylistPath> &path, const PlaylistWhereabouts &source);
+    // The libraries a moved track is taken out of moveFrom in.
+    static QStringList leavesIn(const PendingAdd &add, const PlaylistTrack &track);
+    static QString stayingText(const PendingAdd &add);
     // All of its tracks, or none (false).
     bool stageAdd(const PendingAdd &add);
     // Stages `add` as the lookup found its files, or asks the page first.
@@ -815,7 +834,7 @@ private:
                                 const QStringList &moveFromTitles);
     bool requestRemoval(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
                         const PlaylistTracks &tracks, const QStringList &titles);
-    // Why several tracks cannot move out of `moveFrom` into `playlist`, "".
+    // Why tracks cannot move out of `moveFrom` into `playlist`, "".
     QString moveOutRefusal(const QString &moveFrom, const QString &playlist) const;
     // Why nothing may be made or added where `playlist` is missing now, ""
     // when it may: a staged delete or rename of it, or the import's create.
@@ -1018,8 +1037,9 @@ private:
         Edit edit;
         StagedEditRequest request;
     };
+    // `moveTo`: the playlist it is moved to, "" when it is only taken out.
     StagedTrack removalOf(const QString &rekordboxPath, const QString &enginePath, const PendingRemoval &out,
-                          const PlaylistTrack &track, const QString &shown) const;
+                          const PlaylistTrack &track, const QString &moveTo) const;
     // All of them in this order, or none: one change of the session, one
     // pendingChanged() and so one kept copy.
     bool stageTracks(std::vector<StagedTrack> tracks);
@@ -1104,6 +1124,16 @@ private:
     void settleReplayCall();
     // Counts `edits` of the running call as refused, for its reason.
     void refuseKept(std::size_t edits);
+    // One of them, and the removal kept with it.
+    void refuseKeptEdit(const QString &why);
+    // Puts each kept removal that is half of a move with its add
+    // (m_replayOuts). One whose add cannot be told is left out, and said.
+    void joinKeptMoves();
+    // The removals that go with a kept add, by its playlist and file: made
+    // with it or not at all. And the running call's.
+    std::map<std::pair<QString, QString>, StagedEditRequest> m_replayOuts;
+    std::optional<StagedEditRequest> m_replayOut;
+    std::optional<StagedEditRequest> keptOutOf(const StagedEditRequest &add) const;
     // The edits of the running call, how many of them are refused so far,
     // and the first of them.
     std::vector<StagedEditRequest> m_replayCall;

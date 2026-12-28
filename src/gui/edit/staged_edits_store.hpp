@@ -64,6 +64,12 @@ struct StagedEditRequest
     // every library. Empty, as in batches kept before it was: each keeps
     // its own order.
     QString shown;
+    // For "remove": the playlist the track is moved to by an "add" kept
+    // beside it, empty when it is only taken out. A batch kept before this
+    // was does not say (moveKnown false): such a removal may be half of a
+    // move.
+    QString moveTo;
+    bool moveKnown = true;
 
     bool operator==(const StagedEditRequest &) const = default;
 };
