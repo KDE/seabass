@@ -160,7 +160,9 @@ public:
         if (*whole != *m_whole || !after.sameAsFarAsRead(now)) {
             return Since::Changed;
         }
-        m_hidden = stillHidden;
+        // Still by content while its time does not count: a write from here
+        // on, by the program that has it, may leave the time too.
+        m_hidden = stillHidden || !timeCounts;
         // The same so far: the program that has it may still write.
         return who == FileHolders::Answer::Others ? Since::Held : Since::Same;
     }
