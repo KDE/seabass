@@ -21,6 +21,7 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
+#include "infrastructure/stick_file_writer.hpp"
 #include "infrastructure/track_import/verified_file_copy.hpp"
 #include "scratch_path.hpp"
 
@@ -120,6 +121,21 @@ int main()
         assert((filesUnder(stick) == std::vector<std::string>{"Contents/Someone/An Album/song.mp3"}));
         assert(read(computer / "song.mp3") == bytes);
         std::cout << "case 1 (the file arrives whole, with its time, and nothing beside it) OK\n";
+    }
+
+    // 1b. A folder at the temporary name when the copy gets its own: the
+    //     song's name does not become that folder.
+    {
+        write(computer / "swapped.mp3", pattern(700));
+        seabass::infrastructure::beforePlacingWrittenFileForTesting = [](const fs::path &temp) {
+            fs::remove(temp);
+            fs::create_directory(temp);
+        };
+        const FileCopyResult result = copyFileVerified(computer / "swapped.mp3", stick / "Contents" / "swapped.mp3", {});
+        seabass::infrastructure::beforePlacingWrittenFileForTesting = nullptr;
+        assert(!result.copied && result.error.find("another program changed its temporary file") != std::string::npos);
+        assert(!fs::exists(stick / "Contents" / "swapped.mp3"));
+        std::cout << "case 1b (a folder at the temporary name does not become the song) OK\n";
     }
 
     // 2. A file that is there is never replaced, and is as it was.

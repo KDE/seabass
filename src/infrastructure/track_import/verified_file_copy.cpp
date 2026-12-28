@@ -258,8 +258,12 @@ FileCopyResult copy(const fs::path &source, const fs::path &destination, const F
         if (refusedPlace(destination)) {
             return fail(result.error);
         }
-        fs::rename(longPathSafe(temp), longPathSafe(destination), ec);
-        if (ec) {
+        switch (placeWrittenFile(longPathSafe(temp), longPathSafe(destination), size, ec)) {
+        case WrittenFilePlaced::Yes:
+            break;
+        case WrittenFilePlaced::NotOurs:
+            return fail("could not place " + name + ": another program changed its temporary file");
+        case WrittenFilePlaced::Refused:
             return fail("could not place " + name + ": " + ec.message());
         }
         // The file is in place from here, whatever the flush of its
