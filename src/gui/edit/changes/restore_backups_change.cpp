@@ -651,6 +651,10 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOrQuestion(SaveContext
     }
     // Before the question, and again after the yes: a stick that is failing or
     // half pulled out gives read errors too, and nothing is replaced on it.
+    // The backup is read whole for that, which takes a while on a big library.
+    if (!damaged.isEmpty()) {
+        ctx.status(QStringLiteral("Checking that the rest of the stick can be read"));
+    }
     if (!damaged.isEmpty()
         && !restOfStickReads(infrastructure::backup::FilesystemBackupStore(m_backups.front().backupDir.toStdString())
                                  .archiveFileOf(m_backups.front().id.toStdString()),

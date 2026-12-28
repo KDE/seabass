@@ -20,6 +20,7 @@
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <system_error>
@@ -1901,6 +1902,50 @@ int main()
         }
     }
     std::cout << "case 27 (an undo of many files says how far it is while it puts them back) OK\n";
+
+    // 28. A damaged file is asked about only once the rest of the stick is
+    //     read, the backup whole among it, which can take a while: that is
+    //     said (#527). After a cut-off save, and after one that finished,
+    //     where export.pdb reads as far as the fingerprint looks and only the
+    //     undo's own copy of it finds the damage.
+    for (const bool afterCutOff : {true, false}) {
+        const std::string what = std::string("case 28, ") + (afterCutOff ? "after a cut-off save" : "after a finished save");
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_rest_of_stick_said");
+        const SavedStick saved(scratch.path);
+        // A time that tells a write by now (#517), so nothing waits.
+        for (const fs::path &file : {saved.pdb, saved.anlz}) {
+            fs::last_write_time(file, fs::file_time_type::clock::now() - std::chrono::minutes(1));
+        }
+        seabass::gui::UndoFingerprints after;
+        for (const fs::path &file : {saved.pdb, saved.anlz}) {
+            after[application::normalizedPathKey(seabass::pathToUtf8(file))] = seabass::infrastructure::undoFingerprintOf(file);
+        }
+        auto change = std::make_shared<RestoreBackupsChange>(saved.backups, afterCutOff ? std::nullopt : std::optional(after),
+                                                             QStringLiteral("USB Stick T"));
+        if (afterCutOff) {
+            change->compareAfterCutOff({}, false);
+        }
+        seabass::infrastructure::readStopsAtForTesting() = [&](const std::string &path) -> std::optional<std::size_t> {
+            return pathFromUtf8(path) == saved.pdb ? std::optional<std::size_t>(3) : std::nullopt;
+        };
+        std::mutex saidLock;
+        QStringList said;
+        CancellationToken token;
+        SaveContext ctx(token, application::NullProgressReporter::instance(), [&](const QString &text) {
+            const std::lock_guard<std::mutex> lock(saidLock);
+            said << text;
+        }, seabass::gui::pathToQString(saved.pioneer), {});
+        const SaveLoopResult result = runSaveLoop({change}, ctx);
+        seabass::infrastructure::readStopsAtForTesting() = nullptr;
+        const QString status = QStringLiteral("Checking that the rest of the stick can be read");
+        if (result.undoAsk.empty() || !said.contains(status) || read(saved.pdb) != "pdb-after" || read(saved.anlz) != "anlz-after") {
+            std::cerr << "FAILED: " << what << ": asked about " << result.undoAsk.size() << ", said \""
+                      << said.join(QStringLiteral("\", \"")).toStdString() << "\": " << result.error.toStdString() << std::endl;
+            return 1;
+        }
+        std::cout << what << ": " << result.error.toStdString() << "\n";
+    }
+    std::cout << "case 28 (the rest of the stick is read before a damaged file is asked about: said) OK\n";
 
     std::cout << "restore_backups_change_test: all cases passed\n";
     return 0;
