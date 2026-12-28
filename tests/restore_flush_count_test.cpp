@@ -742,5 +742,65 @@ int main()
         std::cout << "case folder at the temporary name (the file stays, and it is said) OK\n";
     }
 
+    // ---- The stick is pulled right before a replaced file gets its name: no other program is blamed ----
+    {
+        Fixture f("goneattherename", 3, 3);
+        assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
+        const fs::path song = f.target / "Contents" / "one.mp3";
+        const std::string old = pseudoRandom(5'000, 97);
+        writeFile(song, old, 1'600'000'000);
+        fs::path away = f.target;
+        away += ".gone";
+        bool pulled = false;
+        seabass::infrastructure::beforePlacingWrittenFileForTesting = [&](const fs::path &temp) {
+            if (!pulled && seabass::pathToUtf8(temp.filename()).starts_with("one.mp3")) {
+                fs::rename(f.target, away);
+                pulled = true;
+            }
+        };
+        const RestoreSummary summary = RestoreStickBackup::execute(f.restore);
+        seabass::infrastructure::beforePlacingWrittenFileForTesting = nullptr;
+        assert(pulled && summary.status == RestoreSummary::Status::Failed && summary.driveRemoved);
+        for (const std::string &error : summary.writeErrors) {
+            std::cout << "pulled before the rename: " << error << "\n";
+            assert(error.find("another program") == std::string::npos);
+            assert(error.find("the restored copy was left") == std::string::npos);
+        }
+        std::error_code ec;
+        fs::remove_all(f.target, ec);
+        fs::rename(away, f.target);
+        assert(readFile(song) == old && "the older file is still there");
+        assert(RestoreStickBackup::execute(f.restore).status == RestoreSummary::Status::Restored);
+        assertSameTree(f.stick, f.target);
+
+        // Only the temporary file goes, the first time it is looked at and
+        // after a rename that failed: the older file stays either way.
+        for (const int goneAtLook : {1, 2}) {
+            fs::remove_all(song);
+            writeFile(song, old, 1'600'000'000);
+            int looks = 0;
+            seabass::infrastructure::beforePlacingWrittenFileForTesting = [&](const fs::path &temp) {
+                if (!seabass::pathToUtf8(temp.filename()).starts_with("one.mp3")) {
+                    return;
+                }
+                if (++looks == goneAtLook) {
+                    fs::remove(temp);
+                } else if (looks == 1) {
+                    fs::remove(song);
+                    fs::create_directory(song);  // refuses the first rename
+                }
+            };
+            const RestoreSummary gone = RestoreStickBackup::execute(f.restore);
+            seabass::infrastructure::beforePlacingWrittenFileForTesting = nullptr;
+            assert(looks >= goneAtLook && fs::exists(song));
+            assert(gone.status == RestoreSummary::Status::RestoredWithProblems && gone.writeErrors.size() == 1);
+            std::cout << "gone at look " << goneAtLook << ": " << gone.writeErrors[0] << "\n";
+            assert(gone.writeErrors[0].find("another program") == std::string::npos);
+            assert(gone.writeErrors[0].find("the restored copy was left") == std::string::npos);
+            assert(gone.writeErrors[0].find("the file on the drive was left as it was") != std::string::npos);
+        }
+        std::cout << "case gone at the rename (the reason is the system's, and the older file stays) OK\n";
+    }
+
     return 0;
 }

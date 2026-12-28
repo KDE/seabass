@@ -188,7 +188,11 @@ int main()
         // Another size; gone; a name that takes no file.
         write();
         assert(placeWrittenFile(temp, name, 12, error) == WrittenFilePlaced::NotOurs && !fs::exists(name));
-        assert(placeWrittenFile(root / "none.tmp", name, 0, error) == WrittenFilePlaced::NotOurs && !fs::exists(name));
+        // Gone is no other program's doing: a pulled stick looks like that.
+        assert(placeWrittenFile(root / "none.tmp", name, 0, error) == WrittenFilePlaced::Gone && !fs::exists(name));
+        assert(error == std::errc::no_such_file_or_directory);
+        assert(placeWrittenFile(root / "no folder" / "none.tmp", name, 0, error) == WrittenFilePlaced::Gone);
+        assert(error == std::errc::no_such_file_or_directory);
         fs::create_directories(name / "not empty");
         assert(placeWrittenFile(temp, name, 11, error) == WrittenFilePlaced::Refused && error);
         assert(readAll(temp) == "the new one" && fs::is_directory(name / "not empty"));

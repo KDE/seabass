@@ -137,6 +137,16 @@ int main()
         seabass::infrastructure::beforePlacingWrittenFileForTesting = nullptr;
         assert(!result.copied && result.error.find("another program changed its temporary file") != std::string::npos);
         assert(!fs::exists(stick / "Contents" / "swapped.mp3"));
+
+        // Gone, as when the stick is pulled: that is nobody's change.
+        fs::path swapped = stick / "Contents" / "swapped.mp3";
+        swapped += ImportTempSuffix;
+        fs::remove(swapped);
+        seabass::infrastructure::beforePlacingWrittenFileForTesting = [](const fs::path &temp) { fs::remove(temp); };
+        const FileCopyResult gone = copyFileVerified(computer / "swapped.mp3", stick / "Contents" / "swapped.mp3", {});
+        seabass::infrastructure::beforePlacingWrittenFileForTesting = nullptr;
+        assert(!gone.copied && !gone.error.empty() && gone.error.find("another program") == std::string::npos);
+        assert(!fs::exists(stick / "Contents" / "swapped.mp3"));
         std::cout << "case 1b (a folder at the temporary name does not become the song) OK\n";
     }
 
