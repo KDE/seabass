@@ -1055,6 +1055,18 @@ int main()
             std::cerr << "FAILED loops 100 ms apart: " << (held ? "held out" : "not held out") << "\n";
             return 1;
         }
+        // Round 7 (review 6, M1): two loops, not one twice. The text names
+        // both, pads and places, and gives no advice to delete either.
+        for (const EngineOwnItem &kept : p.engineOwnKept) {
+            const std::string &text = kept.header.reasonText;
+            const bool named = text.find("loops on pads 2 (2:00.000 to 2:02.000) and 4 (2:00.100 to 2:02.100) would be "
+                                         "too close together for Seabass to tell apart")
+                != std::string::npos;
+            if (!named || text.find("elete") != std::string::npos || text.find("twice") != std::string::npos) {
+                std::cerr << "FAILED loops 100 ms apart: said as \"" << text << "\"\n";
+                return 1;
+            }
+        }
         std::cout << "loops 100 ms apart are not written beside each other OK\n";
     }
 

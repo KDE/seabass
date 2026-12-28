@@ -766,6 +766,46 @@ void runReview5(bool engineIsA, const std::string &order)
               "no advice to delete, not called the same loop" + said(plan));
         std::cout << name << " done\n";
     }
+    // Round 7 (review 6, M1): one loop a side, half a beat on rekordbox's
+    // pad 2 and a quarter beat on Engine's pad 3, from one start (ends
+    // 117 ms apart at 128 BPM). rekordbox's answer would put both on
+    // Engine: it is withheld as two loops too close together for Seabass
+    // to tell apart, with pads and places, not as "the loop twice" with
+    // advice to delete one, which would lose a loop the DJ made. (Sync
+    // holds the track out only where both answers would; with one loop a
+    // side Engine DJ's answer replaces rekordbox's loop, so the Export
+    // page's test below reads the held-out text.)
+    {
+        const std::string name = "r7-m1-loops-too-close-withheld-answer (review 6's loops)" + order;
+        const SyncPlan plan =
+            planOf(side("rekordbox", {hot(1, 10000.0), loop(2, 120000.0, 120234.375), memoryCue(180000.0)}),
+                   side("engine", {hot(1, 10000.0), loop(3, 120000.0, 120117.1875)}), engineIsA);
+        const bool rekordboxOffered = engineIsA ? plan.offersB : plan.offersA;
+        check(plan.needsChoice && !rekordboxOffered && (engineIsA ? plan.offersA : plan.offersB), name,
+              "rekordbox's answer only is taken away" + said(plan));
+        const std::string says = "rekordbox's cues are not offered here: Engine DJ's loops on pads 2 (2:00.000 to "
+                                 "2:00.234) and 3 (2:00.000 to 2:00.117) would be too close together for Seabass to "
+                                 "tell apart.";
+        check(contains(plan.reasonText, says), name, "says \"" + says + "\"" + said(plan));
+        check(!contains(plan.reasonText, "elete") && !contains(plan.reasonText, "twice"), name,
+              "no advice to delete, not one loop twice" + said(plan));
+        std::cout << name << " done\n";
+    }
+    {
+        const std::string name = "r7-m1-loops-too-close-withheld-answer (loop 1 on Engine)" + order;
+        const SyncPlan plan = planOf(side("rekordbox", {hot(1, 400.0), loop(2, 120000.0, 120234.375)}),
+                                     side("engine", {loop(1, 120000.0, 120117.1875)}), engineIsA);
+        const bool rekordboxOffered = engineIsA ? plan.offersB : plan.offersA;
+        check(plan.needsChoice && !rekordboxOffered && (engineIsA ? plan.offersA : plan.offersB), name,
+              "rekordbox's answer only is taken away" + said(plan));
+        const std::string says = "rekordbox's cues are not offered here: Engine DJ's loops on pads 1 (2:00.000 to "
+                                 "2:00.117) and 2 (2:00.000 to 2:00.234) would be too close together for Seabass to "
+                                 "tell apart.";
+        check(contains(plan.reasonText, says), name, "says \"" + says + "\"" + said(plan));
+        check(!contains(plan.reasonText, "elete or move") && !contains(plan.reasonText, "twice"), name,
+              "no advice to delete, not one loop twice" + said(plan));
+        std::cout << name << " done\n";
+    }
     // Round 6 (review 5, S3): Engine holds a hot cue and a loop on pad 1,
     // and rekordbox has no pad free to move the loop to. The question
     // names the loop as Engine DJ's, with its place, not as "the loop on
@@ -991,6 +1031,32 @@ void runLastCheckRules()
         expectFails("r6-check-s1-loops-100-ms-apart-onto-rekordbox",
                     problem(e, r, {hot(1, 10000.0), loop(2, 120000.0, 122000.0), loop(4, 120100.0, 122100.0)}, ""),
                     "3:");
+        // Round 7 (review 6, M1): two loops 100 ms apart are two loops,
+        // not one twice: the text names both, pads and places, and gives
+        // no advice to delete or move either. Within 60 ms it stays one
+        // loop twice, with the advice.
+        for (const auto &[name, ontoEngine, says] : std::vector<std::tuple<std::string, bool, std::string>>{
+                 {"onto Engine", true,
+                  "Engine DJ's loops on pads 2 (2:00.000 to 2:02.000) and 4 (2:00.100 to 2:02.100) would be too close "
+                  "together for Seabass to tell apart."},
+                 {"onto rekordbox", false,
+                  "rekordbox's loops on pads 2 (2:00.000 to 2:02.000) and 4 (2:00.100 to 2:02.100) would be too close "
+                  "together for Seabass to tell apart."}}) {
+            const std::vector<CuePoint> written{hot(1, 10000.0), loop(2, 120000.0, 122000.0), loop(4, 120100.0, 122100.0)};
+            const std::string why = ontoEngine ? problem(r, e, written, "") : problem(e, r, written, "");
+            const std::string got = ontoEngine ? lastCheckSays(why, r, e) : lastCheckSays(why, e, r);
+            check(got == says, "r7-check-m1-loops-100-ms-apart-too-close (" + name + ")",
+                  "\"" + says + "\", got \"" + got + "\" (" + why + ")");
+        }
+        {
+            const Track e20 = side("engine", {hot(1, 10000.0), loop(4, 120020.0, 122010.0)});
+            const std::string why =
+                problem(r, e20, {hot(1, 10000.0), loop(2, 120000.0, 122000.0), loop(4, 120020.0, 122010.0)}, "");
+            const std::string says = "Engine DJ would get the loop at 2:00.000 twice. To use them, delete or move that "
+                                     "loop in Browse Library, then Sync again.";
+            const std::string got = lastCheckSays(why, r, e20);
+            check(got == says, "r7-check-m1-loops-20-ms-apart-twice", "\"" + says + "\", got \"" + got + "\"");
+        }
         const Track rh = side("rekordbox", {hot(1, 10000.0), hot(3, 30000.0)});
         const Track eh = side("engine", {hot(1, 10000.0), loop(1, 120000.0, 122000.0), hot(2, 30100.0)});
         expectPasses("r6-check-s1-hot-cues-100-ms-apart-stay-two",
