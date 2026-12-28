@@ -13,6 +13,7 @@ import SeabassGui
 // screen (StickListPage), "section" is every page reached via the back
 // chevron.
 Label {
+    textFormat: Text.PlainText
     id: root
     property string level: "section"  // "page" | "section" | "crumb"
 

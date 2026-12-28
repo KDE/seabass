@@ -111,6 +111,7 @@ Item {
     Repeater {
         model: root.extent.empty ? [] : [0, 1, 2, 3]
         delegate: Label {
+            textFormat: Text.PlainText
             required property int modelData
             objectName: "speedTick" + modelData
             readonly property real value: root.extent.top * modelData / 3
@@ -124,6 +125,7 @@ Item {
         }
     }
     Label {
+        textFormat: Text.PlainText
         objectName: "speedFirstDate"
         visible: !root.extent.empty
         x: root.leftMargin
@@ -133,6 +135,7 @@ Item {
         text: root.extent.empty ? "-" : root.dateText(new Date(root.extent.first).toISOString())
     }
     Label {
+        textFormat: Text.PlainText
         objectName: "speedLastDate"
         visible: !root.extent.empty && root.extent.last > root.extent.first
         x: root.width - root.rightMargin - width
@@ -142,6 +145,7 @@ Item {
         text: root.extent.empty ? "-" : root.dateText(new Date(root.extent.last).toISOString())
     }
     Label {
+        textFormat: Text.PlainText
         objectName: "speedEmpty"
         visible: root.extent.empty
         anchors.centerIn: parent

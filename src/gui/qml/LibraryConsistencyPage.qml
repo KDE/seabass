@@ -215,6 +215,7 @@ HealthCheckPage {
                 text: "Resolve Conflict"
             }
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 color: Theme.textMuted
@@ -226,10 +227,11 @@ HealthCheckPage {
                 Layout.alignment: Qt.AlignHCenter
                 spacing: 8
                 SeabassBusyIndicator { running: mergeController.busy; implicitWidth: 24; implicitHeight: 24 }
-                Label { text: mergeController.writing ? "Merging..." : "Comparing tracks..."; color: Theme.textMuted }
+                Label { textFormat: Text.PlainText; text: mergeController.writing ? "Merging..." : "Comparing tracks..."; color: Theme.textMuted }
             }
 
             Label {
+                textFormat: Text.PlainText
                 visible: mergeController.errorMessage.length > 0
                 text: mergeController.errorMessage
                 color: Theme.danger
@@ -237,6 +239,7 @@ HealthCheckPage {
                 Layout.fillWidth: true
             }
             Label {
+                textFormat: Text.PlainText
                 visible: mergeController.statusMessage.length > 0
                 text: mergeController.statusMessage
                 color: Theme.good
@@ -267,6 +270,7 @@ HealthCheckPage {
                             onToggled: mergeController.setIncluded(planRow.index, checked)
                         }
                         Label {
+                            textFormat: Text.PlainText
                             text: "Keeps: " + planRow.survivor.title + " - " + planRow.survivor.artist
                             font.bold: true
                             elide: Text.ElideRight
@@ -274,11 +278,13 @@ HealthCheckPage {
                         }
                     }
                     Label {
+                        textFormat: Text.PlainText
                         text: planRow.wastedBytesHuman + " freed"
                             + (planRow.newCueCount > 0 ? " - " + root.plural(planRow.newCueCount, "cue", "cues") + " merged onto the survivor" : "")
                         color: Theme.textMuted
                     }
                     Label {
+                        textFormat: Text.PlainText
                         visible: planRow.differs
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
@@ -337,12 +343,14 @@ HealthCheckPage {
         Layout.fillWidth: true
         spacing: Theme.rowSpacing
         Label {
+            textFormat: Text.PlainText
             objectName: "missingFilesSummary"
             text: issueListView.count === 0
                 ? "Every row on this stick has its file."
                 : "I found " + root.plural(issueListView.count, "row", "rows") + " with a missing file, across every catalog on this stick"
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "chooseCopyNote"
             visible: consistencyController?.chooseCount > 0
             text: root.plural(consistencyController?.chooseCount, "row needs", "rows need")
@@ -351,6 +359,7 @@ HealthCheckPage {
         }
         Item { Layout.fillWidth: true }
         Label {
+            textFormat: Text.PlainText
             objectName: "stagedIssuesNote"
             // This check's own staged work, not the page's total: the
             // note sat beside the repair buttons and counted staged
@@ -533,6 +542,7 @@ HealthCheckPage {
                         implicitWidth: formatLabelText.implicitWidth + 8
                         implicitHeight: formatLabelText.implicitHeight + 4
                         Label {
+                            textFormat: Text.PlainText
                             id: formatLabelText
                             anchors.centerIn: parent
                             text: root.formatLabel(issueDelegate.format)
@@ -542,6 +552,7 @@ HealthCheckPage {
                         }
                     }
                     Label {
+                        textFormat: Text.PlainText
                         id: issueTitle
                         objectName: "issueTitle"
                         // One issue can fold in several broken copies
@@ -632,6 +643,7 @@ HealthCheckPage {
                 // Why a repair is held back (#444), on the row itself:
                 // Repair All leaves it, so the badge alone would hide it.
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "heldBackReason"
                     visible: issueDelegate.kind === "held"
                     Layout.leftMargin: issueTitle.x
@@ -685,6 +697,7 @@ HealthCheckPage {
                     // empty list must never be shown as "in no
                     // playlist".
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "playlistImpactLabel"
                         Layout.fillWidth: true
                         visible: text.length > 0
@@ -699,6 +712,7 @@ HealthCheckPage {
 
                     // One choice covers the whole row, whatever it holds.
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "allGoToTheChosenLabel"
                         Layout.fillWidth: true
                         visible: issueDelegate.severalCopies && issueDelegate.missingFileCount > 1
@@ -753,6 +767,7 @@ HealthCheckPage {
                                             trackFrame.modelData.cues)
                                     }
                                     Label {
+                                        textFormat: Text.PlainText
                                         text: (trackFrame.isSurvivor ? "Kept copy: "
                                                 : (trackFrame.isHealthy ? "Possible copy: " : "Broken copy: "))
                                             + trackFrame.modelData.title + " - " + trackFrame.modelData.artist
@@ -787,6 +802,7 @@ HealthCheckPage {
                                 // Copies of one track carry one title: where
                                 // each file is tells them apart.
                                 Label {
+                                    textFormat: Text.PlainText
                                     objectName: "copyPathLabel"
                                     Layout.fillWidth: true
                                     visible: issueDelegate.severalCopies && text.length > 0

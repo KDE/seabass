@@ -553,6 +553,7 @@ Page {
                             columnSpacing: Theme.rowSpacing
                             rowSpacing: Theme.tightSpacing
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "differsSourceSide"
                                 Layout.fillWidth: true
                                 font.family: Theme.dataFamily
@@ -561,6 +562,7 @@ Page {
                                     + ", " + root.bpmText(differs.modelData.sourceBpm)
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "differsTargetSide"
                                 Layout.fillWidth: true
                                 font.family: Theme.dataFamily

@@ -358,6 +358,7 @@ Window {
         spacing: 8
 
         Text {
+            textFormat: Text.PlainText
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             elide: Text.ElideMiddle
@@ -368,6 +369,7 @@ Window {
             text: track.busy ? "Listening..." : track.title !== "" ? track.title : "Drop a music file on me"
         }
         Text {
+            textFormat: Text.PlainText
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             objectName: "metronomeSummary"
@@ -377,6 +379,7 @@ Window {
             text: track.busy ? track.title : track.error !== "" ? track.error : track.summary !== "" ? track.summary : "I jump on every beat Seabass finds"
         }
         Text {
+            textFormat: Text.PlainText
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             color: "#8b93a7"
@@ -499,6 +502,7 @@ Window {
             height: 48
 
             Text {
+                textFormat: Text.PlainText
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
                 color: "#e8ebf2"
@@ -507,6 +511,7 @@ Window {
                 text: root.clock(root.nowMs)
             }
             Text {
+                textFormat: Text.PlainText
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 color: "#8b93a7"
@@ -534,6 +539,7 @@ Window {
                         radius: 24
                         color: modelData.label === "" ? "#4fd1c5" : press.pressed ? "#343a4a" : "#232836"
                         Text {
+                            textFormat: Text.PlainText
                             anchors.centerIn: parent
                             color: "#e8ebf2"
                             font.pixelSize: 14

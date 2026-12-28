@@ -362,6 +362,7 @@ ComboBox {
                 source: rowRoot.entry && rowRoot.entry.thumbnail ? rowRoot.entry.thumbnail : ""
             }
             Label {
+                textFormat: Text.PlainText
                 id: rowName
                 objectName: "pickerRowName"
                 text: root.textAt(rowRoot.sourceIndex)
@@ -377,6 +378,7 @@ ComboBox {
                 ToolTip.text: rowName.text
             }
             Label {
+                textFormat: Text.PlainText
                 text: rowRoot.entry && rowRoot.entry.count !== undefined ? rowRoot.entry.count : ""
                 color: Qt.darker(Theme.textMuted, 1.3)
                 font.pointSize: Theme.fontSmall

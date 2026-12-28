@@ -365,6 +365,7 @@ Page {
                 spacing: Theme.tightSpacing
                 SeabassBusyIndicator { running: parent.visible; implicitWidth: Theme.scaled(24); implicitHeight: Theme.scaled(24) }
                 Label {
+                    textFormat: Text.PlainText
                     text: "Checking what has changed since the last backup"
                     color: Theme.text
                 }
@@ -586,8 +587,9 @@ Page {
                 columns: 2
                 columnSpacing: 12
                 rowSpacing: 4
-                Label { text: "Reclaims"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+                Label { textFormat: Text.PlainText; text: "Reclaims"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "compactReclaimsLabel"
                     font.family: Theme.dataFamily
                     // What compacting frees exactly, not the dead bytes: the
@@ -596,8 +598,9 @@ Page {
                         + Math.round((compactDialog.preflight.reclaimableBytes || 0)
                                      / Math.max(1, compactDialog.preflight.archiveBytes || 0) * 100) + "%)"
                 }
-                Label { visible: !compactDialog.preflightFailed; text: "Needs free space"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+                Label { textFormat: Text.PlainText; visible: !compactDialog.preflightFailed; text: "Needs free space"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "compactSpaceLabel"
                     visible: !compactDialog.preflightFailed
                     font.family: Theme.dataFamily
@@ -647,6 +650,7 @@ Page {
                 color: Theme.dangerBg
                 border.color: Theme.dangerBorder
                 Label {
+                    textFormat: Text.PlainText
                     id: blockedLabel
                     objectName: "blockedBanner"
                     anchors.fill: parent
@@ -675,6 +679,7 @@ Page {
                 text: "Backing up. Do not remove the stick until this finishes."
             }
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 visible: root.controller.errorMessage.length > 0
                 wrapMode: Text.WordWrap
@@ -687,6 +692,7 @@ Page {
                 visible: root.controller.canCarryOn === true
                 spacing: 8
                 Label {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     text: "The USB Stick is back and checked. Carry on reads it again and shows what the next "
@@ -708,21 +714,22 @@ Page {
                     columns: 2
                     columnSpacing: 16
                     rowSpacing: 6
-                    Label { text: "Last backup"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+                    Label { textFormat: Text.PlainText; text: "Last backup"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 8
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "lastBackupLabel"
                             text: root.hasBackup ? root.friendlyTimestamp(root.lastBackup.createdAt)
                                 : root.keptArchiveName.length > 0 ? "No backup under this name yet."
                                 : "No backup of this stick yet."
                             color: root.hasBackup ? Theme.text : Theme.textMuted
                         }
-                        Label { visible: root.hasBackup; text: "·"; color: Theme.textMuted }
-                        Label { visible: root.hasBackup; font.family: Theme.dataFamily; text: Theme.humanBytes(root.lastBackup.archiveBytes) }
-                        Label { visible: root.hasBackup; text: "·"; color: Theme.textMuted }
-                        Label { visible: root.hasBackup; font.family: Theme.dataFamily; text: (root.lastBackup.entries || 0) + " files" }
+                        Label { textFormat: Text.PlainText; visible: root.hasBackup; text: "·"; color: Theme.textMuted }
+                        Label { textFormat: Text.PlainText; visible: root.hasBackup; font.family: Theme.dataFamily; text: Theme.humanBytes(root.lastBackup.archiveBytes) }
+                        Label { textFormat: Text.PlainText; visible: root.hasBackup; text: "·"; color: Theme.textMuted }
+                        Label { textFormat: Text.PlainText; visible: root.hasBackup; font.family: Theme.dataFamily; text: (root.lastBackup.entries || 0) + " files" }
                         StatusBadge {
                             visible: root.hasBackup && root.statusBadge(root.lastBackup.status).label.length > 0
                             label: root.statusBadge(root.lastBackup.status).label
@@ -741,6 +748,7 @@ Page {
                     }
                     Item { visible: newBackupNotice.visible }
                     Label {
+                        textFormat: Text.PlainText
                         id: newBackupNotice
                         objectName: "newBackupNotice"
                         visible: root.keptArchiveName.length > 0
@@ -753,11 +761,12 @@ Page {
                             : "Back Up Now creates a new backup under this name. " + root.keptArchiveName
                                 + " stays as it is."
                     }
-                    Label { text: "Archive"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+                    Label { textFormat: Text.PlainText; text: "Archive"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 8
                         Label {
+                            textFormat: Text.PlainText
                             Layout.fillWidth: true
                             elide: Text.ElideMiddle
                             font.family: Theme.dataFamily
@@ -814,6 +823,7 @@ Page {
                             // stood in the middle of the section.
                             Item { Layout.fillWidth: true }
                             Label {
+                                textFormat: Text.PlainText
                                 visible: root.controller.backingUp !== true
                                 Layout.fillWidth: true
                                 wrapMode: Text.WordWrap
@@ -834,6 +844,7 @@ Page {
                                 Layout.topMargin: 4
                                 spacing: 8
                                 Label {
+                                    textFormat: Text.PlainText
                                     text: "Name"
                                     color: Theme.textMuted
                                 }
@@ -854,6 +865,7 @@ Page {
                                     onEditingFinished: root.controller.backupName = text
                                 }
                                 Label {
+                                    textFormat: Text.PlainText
                                     // Says what changing the name does,
                                     // before anybody finds out by
                                     // pressing Back Up Now: a second
@@ -892,6 +904,7 @@ Page {
                                 }
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 Layout.alignment: Qt.AlignRight
                                 visible: root.controller.busy !== true && root.blockedBy.length > 0
                                 color: Theme.textMuted
@@ -902,6 +915,7 @@ Page {
                     }
 
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "otherJobRefusalLabel"
                         visible: root.controller.busy !== true && root.otherJobRefusal.length > 0
                         Layout.fillWidth: true
@@ -911,6 +925,7 @@ Page {
                     }
 
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "updateRefusalLabel"
                         visible: root.controller.busy !== true && root.updateRefusal.length > 0
                         Layout.fillWidth: true
@@ -924,8 +939,9 @@ Page {
                         visible: root.controller.busy !== true && !root.controller.previewing && root.since.added !== undefined
                         Layout.fillWidth: true
                         spacing: 8
-                        Label { text: root.hasBackup ? "Since last backup" : "First backup"; color: Theme.textMuted }
+                        Label { textFormat: Text.PlainText; text: root.hasBackup ? "Since last backup" : "First backup"; color: Theme.textMuted }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "sinceLabel"
                             font.family: Theme.dataFamily
                             text: root.hasBackup
@@ -935,12 +951,14 @@ Page {
                         }
                         SeabassIcon { iconName: "go-next"; size: Theme.iconSizeSmall * 0.5; color: Theme.textMuted }
                         Label {
+                            textFormat: Text.PlainText
                             font.family: Theme.dataFamily
                             text: "about " + Theme.humanBytes(root.since.bytesToRead) + " to read"
                                 + (root.since.estimatedSeconds >= 0 ? ", " + Theme.humanDuration(root.since.estimatedSeconds) : "")
                         }
                     }
                     Label {
+                        textFormat: Text.PlainText
                         visible: root.controller.busy !== true && root.since.uniformShiftSeconds > 0
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
@@ -953,13 +971,15 @@ Page {
                         visible: root.controller.busy !== true && root.since.freeBytes !== undefined
                         spacing: 6
                         Label {
+                            textFormat: Text.PlainText
                             font.pointSize: Theme.fontSmall
                             color: root.since.enoughFreeSpace === false ? Theme.danger : Theme.textMuted
                             text: (root.since.enoughFreeSpace === false ? "Not enough free space on this computer: needs " : "Needs ")
                                 + Theme.humanBytes(root.since.bytesToRead) + " free"
                         }
-                        Label { text: "·"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+                        Label { textFormat: Text.PlainText; text: "·"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
                         Label {
+                            textFormat: Text.PlainText
                             font.pointSize: Theme.fontSmall
                             color: root.since.enoughFreeSpace === false ? Theme.danger : Theme.good
                             font.family: Theme.dataFamily
@@ -967,6 +987,7 @@ Page {
                         }
                     }
                     Label {
+                        textFormat: Text.PlainText
                         visible: root.controller.busy !== true && root.since.estimatedSeconds >= 0
                         color: Theme.textMuted
                         font.pointSize: Theme.fontSmall
@@ -1021,6 +1042,7 @@ Page {
                     }
 
                     Label {
+                        textFormat: Text.PlainText
                         visible: root.controller.busy !== true && root.controller.statusMessage.length > 0
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
@@ -1043,6 +1065,7 @@ Page {
                         Layout.fillWidth: true
                         spacing: 2
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "deadSpaceLabel"
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
@@ -1057,6 +1080,7 @@ Page {
                                 : "No wasted space."
                         }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "compactRefusalLabel"
                             visible: root.dead.deadBytes > 0 && root.compactRefusal.length > 0
                             Layout.fillWidth: true
@@ -1103,6 +1127,7 @@ Page {
                         Layout.fillWidth: true
                         spacing: 2
                         Label {
+                            textFormat: Text.PlainText
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
                             color: Theme.textMuted

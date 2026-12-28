@@ -194,6 +194,7 @@ Item {
                 Layout.alignment: Qt.AlignVCenter
             }
             Label {
+                textFormat: Text.PlainText
                 objectName: "saveButtonLabel"
                 text: root.label
                 font.family: Theme.titleFamily
@@ -202,6 +203,7 @@ Item {
                 color: root.canSave ? "#ffffff" : Theme.textMuted
             }
             Label {
+                textFormat: Text.PlainText
                 objectName: "saveLockedLabel"
                 visible: root.locked
                 text: root.lockedLabel
@@ -209,6 +211,7 @@ Item {
                 color: Theme.warnText
             }
             Label {
+                textFormat: Text.PlainText
                 objectName: "saveBlockedLabel"
                 visible: root.blocked
                 text: root.blockedText
@@ -223,6 +226,7 @@ Item {
                 implicitWidth: Math.max(badgeText.implicitWidth + 12, implicitHeight)
                 implicitHeight: badgeText.implicitHeight + 6
                 Label {
+                    textFormat: Text.PlainText
                     id: badgeText
                     anchors.centerIn: parent
                     text: root.pendingCount

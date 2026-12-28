@@ -672,18 +672,19 @@ Page {
             columns: 2
             columnSpacing: 12
             rowSpacing: 4
-            Label { text: "Drive"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
-            Label { font.family: Theme.dataFamily; text: root.selectedDisk ? root.selectedDisk.mountPoint + "  ·  " + Theme.humanBytes(root.selectedDisk.capacityBytes) : "" }
-            Label { text: "From"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+            Label { textFormat: Text.PlainText; text: "Drive"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+            Label { textFormat: Text.PlainText; font.family: Theme.dataFamily; text: root.selectedDisk ? root.selectedDisk.mountPoint + "  ·  " + Theme.humanBytes(root.selectedDisk.capacityBytes) : "" }
+            Label { textFormat: Text.PlainText; text: "From"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
             Label {
+                textFormat: Text.PlainText
                 objectName: "confirmArchiveLabel"
                 Layout.fillWidth: true
                 elide: Text.ElideMiddle
                 font.family: Theme.dataFamily
                 text: root.chosenArchiveText
             }
-            Label { text: "Mode"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
-            Label { text: root.exact ? "Exact restore" : "Overlay (keeps other files)" }
+            Label { textFormat: Text.PlainText; text: "Mode"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+            Label { textFormat: Text.PlainText; text: root.exact ? "Exact restore" : "Overlay (keeps other files)" }
         }
     }
 
@@ -707,6 +708,7 @@ Page {
             spacing: Theme.sectionSpacing
 
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 color: Theme.textMuted
@@ -714,6 +716,7 @@ Page {
                     + "night. Nothing is written until you confirm."
             }
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 visible: root.controller.errorMessage.length > 0
                 wrapMode: Text.WordWrap
@@ -721,6 +724,7 @@ Page {
                 text: root.controller.errorMessage
             }
             Label {
+                textFormat: Text.PlainText
                 objectName: "carryOnWaitingLabel"
                 Layout.fillWidth: true
                 visible: root.controller.waitingForStick === true
@@ -736,12 +740,14 @@ Page {
                     Layout.fillWidth: true
                     spacing: 2
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "carryOnText"
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         text: root.carryOnText
                     }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "carryOnSubject"
                         Layout.fillWidth: true
                         visible: text.length > 0
@@ -762,6 +768,7 @@ Page {
                 visible: root.showUnfinishedNote
                 spacing: 4
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "unfinishedNoteText"
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
@@ -775,6 +782,7 @@ Page {
                     visible: root.unfinishedRestore.found === true || root.unfinishedRestore.unknown === true
                     spacing: 8
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "leaveStickAsItIsText"
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
@@ -800,6 +808,7 @@ Page {
                     anchors.fill: parent
                     spacing: 4
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "knownBackupsLabel"
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
@@ -848,6 +857,7 @@ Page {
                                     Layout.leftMargin: backupRadio.indicator.width + backupRadio.spacing
                                     spacing: 2
                                     Label {
+                                        textFormat: Text.PlainText
                                         // The file is what is picked here; see
                                         // Theme.backupTitle.
                                         objectName: "backupRadioTitle"
@@ -855,6 +865,7 @@ Page {
                                         color: Theme.text
                                     }
                                     Label {
+                                        textFormat: Text.PlainText
                                         objectName: "backupRadioDetails"
                                         Layout.fillWidth: true
                                         elide: Text.ElideMiddle
@@ -886,7 +897,7 @@ Page {
                                     badgeColor: backupRadio.unreadable ? Theme.danger : root.statusColor(backupRadio.modelData.status)
                                     tooltipText: backupRadio.unreadable ? backupRadio.modelData.error : root.statusTip(backupRadio.modelData)
                                 }
-                                Label { font.family: Theme.dataFamily; color: Theme.textMuted; text: Theme.humanBytes(backupRadio.modelData.bytes) }
+                                Label { textFormat: Text.PlainText; font.family: Theme.dataFamily; color: Theme.textMuted; text: Theme.humanBytes(backupRadio.modelData.bytes) }
                             }
                         }
                     }
@@ -910,8 +921,9 @@ Page {
                                 Layout.fillWidth: true
                                 Layout.leftMargin: customRadio.indicator.width + customRadio.spacing
                                 spacing: 2
-                                Label { text: root.archiveReady ? root.chosenTitle : "Chosen file"; color: Theme.text }
+                                Label { textFormat: Text.PlainText; text: root.archiveReady ? root.chosenTitle : "Chosen file"; color: Theme.text }
                                 Label {
+                                    textFormat: Text.PlainText
                                     Layout.fillWidth: true
                                     elide: Text.ElideMiddle
                                     color: Theme.textMuted
@@ -935,7 +947,7 @@ Page {
                                 badgeColor: root.statusColor(root.info.status)
                                 tooltipText: root.archiveReady ? root.statusTip(root.info) : ""
                             }
-                            Label { visible: root.archiveReady; font.family: Theme.dataFamily; color: Theme.textMuted; text: Theme.humanBytes(root.info.bytes) }
+                            Label { textFormat: Text.PlainText; visible: root.archiveReady; font.family: Theme.dataFamily; color: Theme.textMuted; text: Theme.humanBytes(root.info.bytes) }
                         }
                     }
                     RowLayout {
@@ -959,6 +971,7 @@ Page {
                     anchors.fill: parent
                     spacing: 4
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         color: Theme.textMuted
@@ -968,6 +981,7 @@ Page {
                             : "No removable drives found. Plug one in and it will appear here."
                     }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "chosenDriveGoneLabel"
                         Layout.fillWidth: true
                         visible: root.chosenDriveGone
@@ -1001,8 +1015,9 @@ Page {
                                     Layout.fillWidth: true
                                     Layout.leftMargin: driveRadio.indicator.width + driveRadio.spacing
                                     spacing: 2
-                                    Label { text: driveRadio.modelData.label.length > 0 ? driveRadio.modelData.label : "(untitled)"; color: Theme.text }
+                                    Label { textFormat: Text.PlainText; text: driveRadio.modelData.label.length > 0 ? driveRadio.modelData.label : "(untitled)"; color: Theme.text }
                                     Label {
+                                        textFormat: Text.PlainText
                                         Layout.fillWidth: true
                                         elide: Text.ElideRight
                                         color: Theme.textMuted
@@ -1039,7 +1054,7 @@ Page {
                                     enabled: root.controller.busy !== true
                                     onClicked: if (root.controller.mount) root.controller.mount(driveRadio.modelData.devicePath)
                                 }
-                                Label { font.family: Theme.dataFamily; color: Theme.textMuted; text: Theme.humanBytes(driveRadio.modelData.capacityBytes) }
+                                Label { textFormat: Text.PlainText; font.family: Theme.dataFamily; color: Theme.textMuted; text: Theme.humanBytes(driveRadio.modelData.capacityBytes) }
                             }
                         }
                     }
@@ -1075,16 +1090,18 @@ Page {
                         rowSpacing: 6
                         // Which file, by name, where the decision is made:
                         // the list above can be scrolled out of view.
-                        Label { text: "From"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+                        Label { textFormat: Text.PlainText; text: "From"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "previewArchiveLabel"
                             Layout.fillWidth: true
                             elide: Text.ElideMiddle
                             font.family: Theme.dataFamily
                             text: root.chosenArchiveText
                         }
-                        Label { text: "Restore"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+                        Label { textFormat: Text.PlainText; text: "Restore"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "previewLabel"
                             font.family: Theme.dataFamily
                             text: root.preview.filesToWrite !== undefined
@@ -1095,19 +1112,22 @@ Page {
                                   + (root.preview.filesHeldBack > 0 ? ", " + root.preview.filesHeldBack + " held back" : "")
                                 : "Analyzing…"
                         }
-                        Label { text: "On the drive"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+                        Label { textFormat: Text.PlainText; text: "On the drive"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
                         Label {
+                            textFormat: Text.PlainText
                             font.family: Theme.dataFamily
                             text: root.plural(root.preview.extras || 0, "file or folder", "files or folders") + " not in the backup"
                                 + (root.removesExtras ? ", will be removed" : ", kept")
                         }
                         Label {
+                            textFormat: Text.PlainText
                             visible: freeSpaceLabel.visible
                             text: "Free space"
                             color: Theme.textMuted
                             font.pointSize: Theme.fontSmall
                         }
                         Label {
+                            textFormat: Text.PlainText
                             id: freeSpaceLabel
                             objectName: "freeSpaceLabel"
                             visible: root.preview.filesToWrite !== undefined
@@ -1121,6 +1141,7 @@ Page {
                     // Not a reason to stop: the figures already describe what
                     // will be restored -- the backup's last complete state.
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "rollbackNote"
                         visible: root.preview.rollsBackUnfinishedUpdate === true
                         Layout.fillWidth: true
@@ -1170,6 +1191,7 @@ Page {
                         onCheckedChanged: root.exact = checked
                     }
                     Label {
+                        textFormat: Text.PlainText
                         Layout.leftMargin: 28
                         color: Theme.textMuted
                         font.pointSize: Theme.fontSmall
@@ -1193,6 +1215,7 @@ Page {
                         onCheckedChanged: root.checkEveryFile = checked
                     }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "checkEveryFileHint"
                         Layout.leftMargin: 28
                         Layout.fillWidth: true
@@ -1207,6 +1230,7 @@ Page {
             }
 
             Label {
+                textFormat: Text.PlainText
                 objectName: "otherJobRefusalLabel"
                 visible: root.controller.busy !== true && root.otherJobRefusal.length > 0
                 Layout.fillWidth: true
@@ -1277,6 +1301,7 @@ Page {
         // Which backup this is, by its file, while it runs and in the
         // report after: the form that named it is covered.
         Label {
+            textFormat: Text.PlainText
             objectName: "overlayArchiveLabel"
             Layout.fillWidth: true
             elide: Text.ElideMiddle
@@ -1342,6 +1367,7 @@ Page {
 
 
         Label {
+            textFormat: Text.PlainText
             objectName: "restoreFailedLabel"
             Layout.fillWidth: true
             visible: root.failedWithoutReport
@@ -1354,6 +1380,7 @@ Page {
         // for the stick, and offers Carry On here once it is back, since
         // this report covers the form (#232).
         Label {
+            textFormat: Text.PlainText
             objectName: "overlayWaitingLabel"
             Layout.fillWidth: true
             visible: !root.restoring && root.controller.waitingForStick === true
@@ -1369,11 +1396,13 @@ Page {
                 Layout.fillWidth: true
                 spacing: 2
                 Label {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     text: root.carryOnText
                 }
                 Label {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     visible: text.length > 0
                     wrapMode: Text.WordWrap

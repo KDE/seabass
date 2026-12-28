@@ -210,11 +210,13 @@ Rectangle {
     signal playRequested()
 
     component DetailLabel: Label {
+        textFormat: Text.PlainText
         color: Theme.textMuted
         font.pointSize: Theme.fontTiny
         Layout.alignment: Qt.AlignTop | Qt.AlignLeft
     }
     component DetailValue: Label {
+        textFormat: Text.PlainText
         color: Theme.text
         font.pointSize: Theme.fontSmall
         wrapMode: Text.WordWrap
@@ -315,6 +317,7 @@ Rectangle {
                     Layout.fillWidth: true
                     spacing: Theme.rowSpacing
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "rowTitle"
                         // As wide as its words where something follows it on
                         // the line, eliding first when the line is short.
@@ -355,6 +358,7 @@ Rectangle {
                     }
                 }
                 Label {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: delegate.artist.length > 0 ? delegate.artist : delegate.relativePath
                     color: Theme.textMuted
@@ -371,6 +375,7 @@ Rectangle {
                     spacing: Theme.tightSpacing
                 }
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "rowNote"
                     Layout.fillWidth: true
                     visible: delegate.note.length > 0 || delegate.noteOnOneLine
@@ -394,6 +399,7 @@ Rectangle {
             }
 
             Label {
+                textFormat: Text.PlainText
                 visible: delegate.durationText.length > 0
                 text: delegate.durationText
                 color: Theme.textMuted
@@ -429,6 +435,7 @@ Rectangle {
             }
 
             Label {
+                textFormat: Text.PlainText
                 objectName: "commentMarker"
                 visible: delegate.comment.length > 0
                 text: "comment"
@@ -449,6 +456,7 @@ Rectangle {
         }
 
         Label {
+            textFormat: Text.PlainText
             objectName: "choiceNote"
             Layout.fillWidth: true
             Layout.leftMargin: delegate.contentInset

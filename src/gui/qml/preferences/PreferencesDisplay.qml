@@ -92,7 +92,7 @@ PreferencesCategory {
         RowLayout {
             Layout.leftMargin: root.settingIndent
             spacing: Theme.scaled(8)
-            Label { text: "Preview:"; color: Theme.textMuted }
+            Label { textFormat: Text.PlainText; text: "Preview:"; color: Theme.textMuted }
             KeyBadge {
                 keyName: "F#m"
                 notation: root.appSettingsController.keyNotation
@@ -131,6 +131,7 @@ PreferencesCategory {
             onToggled: root.appSettingsController.showPlayCount = checked
         }
         Label {
+            textFormat: Text.PlainText
             Layout.leftMargin: root.settingIndent
             Layout.fillWidth: true
             wrapMode: Text.WordWrap

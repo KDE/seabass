@@ -15,6 +15,7 @@ import SeabassGui
 // walkIncomplete, refusal}. A refused look shows its reason and no number:
 // a count would be a claim about the stick that the look declined to make.
 Label {
+    textFormat: Text.PlainText
     id: root
 
     // A count with its noun in English, singular or plural.

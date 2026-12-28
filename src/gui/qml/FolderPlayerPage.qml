@@ -427,6 +427,7 @@ Page {
                     visible: progressLabel.text.length > 0 || notesLabel.text.length > 0
                     spacing: Theme.tightSpacing
                     Label {
+                        textFormat: Text.PlainText
                         id: progressLabel
                         objectName: "progressLabel"
                         Layout.fillWidth: true
@@ -635,6 +636,7 @@ Page {
                                     color: Theme.textMuted
                                 }
                                 Label {
+                                    textFormat: Text.PlainText
                                     objectName: "rowTime"
                                     Layout.preferredWidth: root.timeWidth
                                     text: root.formatDuration(row.durationSeconds)

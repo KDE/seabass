@@ -299,6 +299,7 @@ Rectangle {
                             Layout.fillWidth: true
                             spacing: Theme.tightSpacing
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "stickPathLabel"
                                 text: root.mounted ? root.mountPoint : root.devicePath
                                 color: Theme.textMuted
@@ -323,6 +324,7 @@ Rectangle {
                                 Layout.fillWidth: true
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "stickCapacityLabel"
                                 visible: root.capacityBytes > 0
                                 text: Theme.humanBytes(root.capacityBytes)
@@ -394,6 +396,7 @@ Rectangle {
                                 badgeColor: Theme.good
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 id: unmountedLabel
                                 objectName: "unmountedLabel"
                                 visible: !root.mounted && !root.safeToUnplug
@@ -403,6 +406,7 @@ Rectangle {
                             // Said, not left as an empty line, for a
                             // mounted stick with no catalog on it.
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "noLibraryLabel"
                                 visible: root.mounted && !root.hasRekordbox
                                          && !root.hasEngine && !root.hasOneLibrary
@@ -502,6 +506,7 @@ Rectangle {
             // this text shortens into what they leave over, and is gone
             // when they leave nothing.
             Label {
+                textFormat: Text.PlainText
                 id: slowEjectLabel
                 objectName: "slowEjectLabel"
                 // What the name and the badges need, from implicit sizes
@@ -598,6 +603,7 @@ Rectangle {
         // (click the row to mount it) or that has no library on it: this
         // line says what there is to do instead.
         Label {
+            textFormat: Text.PlainText
             objectName: "noKnownLibraryLabel"
             Layout.fillWidth: true
             Layout.topMargin: Theme.tightSpacing

@@ -44,6 +44,7 @@ HealthCheckPage {
     }
 
     Label {
+        textFormat: Text.PlainText
         objectName: "movedFilesSummary"
         visible: root.checked || root.error.length > 0
         Layout.fillWidth: true
@@ -61,6 +62,7 @@ HealthCheckPage {
     }
 
     Label {
+        textFormat: Text.PlainText
         objectName: "movedFilesExplanation"
         visible: root.checked && root.findings.length > 0
         Layout.fillWidth: true
@@ -160,6 +162,7 @@ HealthCheckPage {
                     Layout.fillWidth: true
                     spacing: Theme.tightSpacing
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "title_" + findingRow.modelData.expectedPath
                         Layout.fillWidth: true
                         elide: Text.ElideRight
@@ -169,6 +172,7 @@ HealthCheckPage {
                             : root.shortPath(findingRow.modelData.expectedPath)
                     }
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         elide: Text.ElideMiddle
                         color: Theme.textMuted
@@ -176,6 +180,7 @@ HealthCheckPage {
                             + findingRow.modelData.libraries + " expect " + findingRow.modelData.expectedPath
                     }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "state_" + findingRow.modelData.expectedPath
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
@@ -229,6 +234,7 @@ HealthCheckPage {
                             visible: !findingRow.staged && root.experimentalFeaturesEnabled
                         }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "relinkRefusal_" + findingRow.modelData.expectedPath
                             visible: !findingRow.staged && root.experimentalFeaturesEnabled
                                 && findingRow.modelData.relinkRefusal.length > 0

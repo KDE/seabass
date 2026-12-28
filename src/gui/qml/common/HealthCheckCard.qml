@@ -111,6 +111,7 @@ Rectangle {
             spacing: Theme.rowSpacing
 
             Label {
+                textFormat: Text.PlainText
                 objectName: "checkTitle"
                 Layout.fillWidth: true
                 text: card.title
@@ -128,6 +129,7 @@ Rectangle {
                 visible: card.hasTally && !card.running
                 spacing: 3
                 Label {
+                    textFormat: Text.PlainText
                     anchors.baseline: parent.children[1].baseline
                     text: card.fixableCount
                     color: card.tallyColor
@@ -136,6 +138,7 @@ Rectangle {
                     font.weight: Font.DemiBold
                 }
                 Label {
+                    textFormat: Text.PlainText
                     id: tallyRest
                     text: "/ " + card.foundCount
                     color: Theme.textMuted
@@ -143,6 +146,7 @@ Rectangle {
                     font.pointSize: Theme.fontMedium
                 }
                 Label {
+                    textFormat: Text.PlainText
                     anchors.baseline: tallyRest.baseline
                     leftPadding: 4
                     text: "Seabass can fix"
@@ -170,6 +174,7 @@ Rectangle {
         }
 
         Label {
+            textFormat: Text.PlainText
             objectName: "checkSummary"
             Layout.row: 1
             Layout.column: 0
@@ -199,6 +204,7 @@ Rectangle {
         }
 
         Label {
+            textFormat: Text.PlainText
             objectName: "checkActionReason"
             Layout.row: 2
             Layout.column: 0

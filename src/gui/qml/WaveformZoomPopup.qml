@@ -924,6 +924,7 @@ SeabassDialog {
                 Layout.fillWidth: true
                 spacing: 0
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "zoomTitle"
                     Layout.fillWidth: true
                     text: root.trackTitle
@@ -933,6 +934,7 @@ SeabassDialog {
                     elide: Text.ElideRight
                 }
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "zoomArtist"
                     Layout.fillWidth: true
                     visible: text.length > 0
@@ -1416,6 +1418,7 @@ SeabassDialog {
                 Accessible.name: statusLabel.text
 
                 Label {
+                    textFormat: Text.PlainText
                     id: statusRoom
                     objectName: "cuePadStatusRoom"
                     visible: false

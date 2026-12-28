@@ -299,7 +299,7 @@ Page {
                 columns: 2
                 columnSpacing: 12
                 rowSpacing: 4
-                Label { text: "Drive"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+                Label { textFormat: Text.PlainText; text: "Drive"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
                 SelectableText {
                     Layout.fillWidth: true
                     wrapMode: TextEdit.WordWrap
@@ -307,7 +307,7 @@ Page {
                     text: root.selectedDisk ? (root.selectedDisk.wholeDiskPath + "  ·  "
                         + Math.round(root.selectedDisk.capacityBytes / (1000*1000*1000)) + " GB") : ""
                 }
-                Label { text: "Contains"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+                Label { textFormat: Text.PlainText; text: "Contains"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
                 SelectableText {
                     Layout.fillWidth: true
                     wrapMode: TextEdit.WordWrap
@@ -323,13 +323,14 @@ Page {
                         return entries && entries.length > 0 ? entries.join(", ") : "empty";
                     }
                 }
-                Label { text: "Format"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+                Label { textFormat: Text.PlainText; text: "Format"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
                 Label {
+                    textFormat: Text.PlainText
                     font.family: Theme.dataFamily
                     text: (root.selectedFilesystem === "fat32" ? "FAT32" : "exFAT") + " (MBR)"
                 }
-                Label { text: "New label"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
-                Label { font.family: Theme.dataFamily; text: confirmDialog.confirmTarget }
+                Label { textFormat: Text.PlainText; text: "New label"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+                Label { textFormat: Text.PlainText; font.family: Theme.dataFamily; text: confirmDialog.confirmTarget }
             }
 
             FixedDriveCheck {
@@ -363,6 +364,7 @@ Page {
             spacing: Theme.sectionSpacing
 
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 color: Theme.textMuted
@@ -371,6 +373,7 @@ Page {
             }
 
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 color: Theme.danger
@@ -378,6 +381,7 @@ Page {
                 text: controller.errorMessage
             }
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 color: Theme.good
@@ -393,6 +397,7 @@ Page {
                     spacing: 4
 
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         color: Theme.textMuted
@@ -467,10 +472,12 @@ Page {
                                     Layout.leftMargin: driveRadio.indicator.width + driveRadio.spacing
                                     spacing: 2
                                     Label {
+                                        textFormat: Text.PlainText
                                         text: driveRadio.modelData.label
                                         font.pointSize: Theme.fontNormal
                                     }
                                     Label {
+                                        textFormat: Text.PlainText
                                         objectName: "driveSubtitleLabel"
                                         Layout.fillWidth: true
                                         elide: Text.ElideRight
@@ -502,6 +509,7 @@ Page {
                                         : (driveRadio.modelData.hasNoFilesystem ? Theme.good : Theme.danger)
                                 }
                                 Label {
+                                    textFormat: Text.PlainText
                                     font.family: Theme.dataFamily
                                     color: Theme.textMuted
                                     text: Math.round(driveRadio.modelData.capacityBytes / (1000*1000*1000)) + " GB"
@@ -525,6 +533,7 @@ Page {
                     spacing: 4
 
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         color: Theme.textMuted
@@ -585,6 +594,7 @@ Page {
                         // completely alone by resizeContent(), so it
                         // can't be clobbered the same way.
                         contentItem: Label {
+                            textFormat: Text.PlainText
                             objectName: "fat32Label"
                             leftPadding: fat32Radio.indicator.width + fat32Radio.spacing
                             wrapMode: Text.WordWrap
@@ -594,6 +604,7 @@ Page {
                         }
                     }
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         Layout.maximumWidth: 560
                         Layout.leftMargin: 28
@@ -627,6 +638,7 @@ Page {
                         // See fat32Radio's own comment: leftPadding, not
                         // a manual x/width binding.
                         contentItem: Label {
+                            textFormat: Text.PlainText
                             objectName: "exfatLabel"
                             leftPadding: exfatRadio.indicator.width + exfatRadio.spacing
                             wrapMode: Text.WordWrap
@@ -636,6 +648,7 @@ Page {
                         }
                     }
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         Layout.maximumWidth: 560
                         Layout.leftMargin: 28
@@ -647,6 +660,7 @@ Page {
                     }
 
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         Layout.maximumWidth: 560
                         Layout.topMargin: 6
@@ -681,6 +695,7 @@ Page {
                         maximumLength: root.selectedFilesystem === "fat32" ? 11 : 15
                     }
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         Layout.maximumWidth: 320
                         wrapMode: Text.WordWrap

@@ -138,6 +138,7 @@ FocusScope {
             Layout.fillWidth: true
             spacing: Theme.tightSpacing
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 elide: Text.ElideRight
                 color: Theme.textMuted
@@ -146,6 +147,7 @@ FocusScope {
                                    + tile.offText(tile.point.offMs) : ""
             }
             Label {
+                textFormat: Text.PlainText
                 objectName: "tileZoomLabel"
                 text: "Zoom:"
                 color: Theme.textMuted
@@ -272,6 +274,7 @@ FocusScope {
         }
 
         Label {
+            textFormat: Text.PlainText
             objectName: "tileState"
             Layout.fillWidth: true
             elide: Text.ElideRight

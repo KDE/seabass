@@ -160,6 +160,7 @@ Page {
         spacing: Theme.rowSpacing
 
         Label {
+            textFormat: Text.PlainText
             objectName: "analysisFilesIntro"
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
@@ -211,12 +212,14 @@ Page {
                 value: root.busy ? root.controller?.scanCurrent ?? 0 : root.repairer?.progressFraction ?? 0
             }
             Label {
+                textFormat: Text.PlainText
                 visible: root.busy && (root.controller?.scanTotal ?? 0) > 0
                 color: Theme.textMuted
                 text: (root.controller?.scanCurrent ?? 0) + " of " + (root.controller?.scanTotal ?? 0) + " tracks"
             }
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "analysisFilesError"
             visible: text.length > 0
             Layout.fillWidth: true
@@ -228,6 +231,7 @@ Page {
             }
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "analysisFilesRepairNote"
             visible: text.length > 0
             Layout.fillWidth: true
@@ -244,6 +248,7 @@ Page {
             }
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "analysisFilesSummary"
             visible: root.checked && !root.busy && !root.outdated
             Layout.fillWidth: true
@@ -262,6 +267,7 @@ Page {
             }
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "analysisFilesMet"
             visible: root.met.length > 0 && !root.busy
             Layout.fillWidth: true
@@ -289,12 +295,14 @@ Page {
                 width: ListView.view.width
                 spacing: Theme.tightSpacing
                 Label {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     elide: Text.ElideRight
                     font.bold: true
                     text: trackRow.modelData.title
                 }
                 Label {
+                    textFormat: Text.PlainText
                     visible: trackRow.modelData.artist.length > 0
                     Layout.fillWidth: true
                     elide: Text.ElideRight
@@ -302,6 +310,7 @@ Page {
                     text: trackRow.modelData.artist
                 }
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "analysisFilesState_" + trackRow.index
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap

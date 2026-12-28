@@ -445,6 +445,7 @@ Frame {
                     // never covers the time.
                     Layout.rightMargin: closeButton.width
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "playerTitle"
                         text: face.title + (face.artist.length > 0 ? "  - " + face.artist : "")
                         font.bold: true
@@ -454,6 +455,7 @@ Frame {
                     // The tempo and key the DJ picks the next track by (#391);
                     // "-" where the track has none.
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "playerBpm"
                         text: face.bpm > 0 ? (Math.round(face.bpm * 10) / 10) + " BPM" : "-"
                         color: Theme.textMuted
@@ -467,6 +469,7 @@ Frame {
                     // a browsed backup's archive (#226). In this row, so
                     // the bar keeps its height.
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "extractingLabel"
                         visible: root.controller.extractingAudio === true && !face.isLeaving
                         text: "Extracting audio from the backup"
@@ -526,6 +529,7 @@ Frame {
                 }
 
                 Label {
+                    textFormat: Text.PlainText
                     visible: face.errorMessage.length > 0
                     text: face.errorMessage
                     color: Theme.danger
@@ -537,6 +541,7 @@ Frame {
                 // with this warning where a refusal would show (#226). Not
                 // while a player error is shown: the refusal says more.
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "damagedWarningLabel"
                     visible: face.damagedInBackup && face.errorMessage.length === 0
                     text: "This track is damaged in the backup. It may skip or stop early."

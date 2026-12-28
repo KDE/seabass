@@ -11,6 +11,7 @@ import SeabassGui
 // PageTitle, same (non-bold) family so it reads as part of the same
 // hierarchy. See docs/design/type-scale.html.
 Label {
+    textFormat: Text.PlainText
     font.family: Theme.titleFamily
     font.weight: Theme.titleWeight
     font.pointSize: Theme.subtitleSize

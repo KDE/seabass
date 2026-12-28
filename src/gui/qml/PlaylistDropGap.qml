@@ -228,6 +228,7 @@ Item {
                 Layout.fillWidth: true
                 spacing: 1
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "dropGapTitle"
                     text: gap.shownTrack ? gap.shownTrack.title : ""
                     font.bold: true
@@ -235,6 +236,7 @@ Item {
                     Layout.fillWidth: true
                 }
                 Label {
+                    textFormat: Text.PlainText
                     text: gap.shownTrack ? gap.shownTrack.artist : ""
                     color: Theme.textMuted
                     elide: Text.ElideRight
@@ -244,6 +246,7 @@ Item {
         }
 
         Label {
+            textFormat: Text.PlainText
             objectName: "dropGapLabel"
             anchors.centerIn: parent
             text: gap.shownAddsTrack ? qsTr("Add track here") : qsTr("Move track here")

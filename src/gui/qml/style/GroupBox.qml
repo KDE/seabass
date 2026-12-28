@@ -19,6 +19,7 @@ T.GroupBox {
     topPadding: Theme.cardPadding + (implicitLabelWidth > 0 ? implicitLabelHeight + spacing : 0)
 
     label: Text {
+        textFormat: Text.PlainText
         x: control.leftPadding
         width: control.availableWidth
         text: control.title

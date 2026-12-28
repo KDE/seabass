@@ -99,6 +99,7 @@ HealthCheckPage {
     }
 
     Label {
+        textFormat: Text.PlainText
         objectName: "playlistsNotChecked"
         Layout.fillWidth: true
         wrapMode: Text.WordWrap
@@ -108,6 +109,7 @@ HealthCheckPage {
     }
 
     Label {
+        textFormat: Text.PlainText
         objectName: "playlistsError"
         visible: root.error.length > 0
         Layout.fillWidth: true
@@ -117,6 +119,7 @@ HealthCheckPage {
     }
 
     Label {
+        textFormat: Text.PlainText
         objectName: "playlistsSummary"
         visible: root.checked
         Layout.fillWidth: true
@@ -140,6 +143,7 @@ HealthCheckPage {
         Layout.fillWidth: true
         spacing: Theme.rowSpacing
         Label {
+            textFormat: Text.PlainText
             objectName: "danglingSummary"
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
@@ -166,6 +170,7 @@ HealthCheckPage {
         Layout.fillWidth: true
         spacing: Theme.rowSpacing
         Label {
+            textFormat: Text.PlainText
             objectName: "unresolvedSummary"
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
@@ -218,6 +223,7 @@ HealthCheckPage {
                     spacing: Theme.tightSpacing
 
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         font.bold: true
@@ -226,6 +232,7 @@ HealthCheckPage {
                     Repeater {
                         model: playlistRow.modelData.sides
                         delegate: Label {
+                            textFormat: Text.PlainText
                             required property var modelData
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
@@ -236,6 +243,7 @@ HealthCheckPage {
                     // One playlist in different folders (#421): where each
                     // library has it. Nothing is chosen beforehand.
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "playlistMoved"
                         visible: playlistRow.places.length > 0
                         Layout.fillWidth: true
@@ -248,6 +256,7 @@ HealthCheckPage {
                     Repeater {
                         model: playlistRow.places
                         delegate: Label {
+                            textFormat: Text.PlainText
                             required property var modelData
                             objectName: "playlistPlace"
                             Layout.fillWidth: true
@@ -259,6 +268,7 @@ HealthCheckPage {
                     // Seabass cannot tell which playlist this is (#411):
                     // why, and what to do in Browse. Nothing to press.
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "playlistConflict"
                         visible: playlistRow.conflict.length > 0
                         Layout.fillWidth: true
@@ -269,6 +279,7 @@ HealthCheckPage {
                     // A conflict over its folder comes first: it can be
                     // deleted, not followed.
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "playlistHeldBy"
                         visible: playlistRow.heldBy.length > 0
                         Layout.fillWidth: true
@@ -279,6 +290,7 @@ HealthCheckPage {
                     // Two playlists of one spelling are one row (#324):
                     // why following leaves one of them alone.
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "anotherPlaylistNote"
                         visible: playlistRow.modelData.references.some((r) => (r.leavesAlone ?? []).length > 0)
                         Layout.fillWidth: true
@@ -290,6 +302,7 @@ HealthCheckPage {
                     // Two files whose names differ only in how an accent is
                     // stored, and a library that could mean either (#475).
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "unsureTracksNote"
                         readonly property int twoFiles: playlistRow.modelData.twoFiles ?? 0
                         // The rest, whose way out is in Library Health.
@@ -384,6 +397,7 @@ HealthCheckPage {
                             onClicked: consistencyController?.deletePlaylistEverywhere(playlistRow.modelData.name)
                         }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "stagedPlaylistNote"
                             visible: playlistRow.modelData.staged.length > 0
                             color: Theme.warnText

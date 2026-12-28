@@ -21,6 +21,7 @@ import SeabassGui
 // pendingDeletionsUnreadable,
 // probeAvailable, usable, refusal}.
 Label {
+    textFormat: Text.PlainText
     id: root
 
     // A count with its noun in English, singular or plural.

@@ -211,6 +211,7 @@ T.ComboBox {
         spacing: 4
 
         Label {
+            textFormat: Text.PlainText
             id: currentName
             objectName: "catalogName"
             leftPadding: 8
@@ -338,6 +339,7 @@ T.ComboBox {
         contentItem: RowLayout {
             spacing: 4
             Label {
+                textFormat: Text.PlainText
                 id: entryName
                 objectName: "entryName"
                 text: entryDelegate.modelData.label

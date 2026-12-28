@@ -222,14 +222,14 @@ Page {
             columns: 2
             columnSpacing: 12
             rowSpacing: 4
-            Label { text: "From"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
-            Label { Layout.fillWidth: true; elide: Text.ElideMiddle; font.family: Theme.dataFamily; text: root.sourceLabel + "  ·  " + root.controller.sourceRoot }
-            Label { text: "To"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
-            Label { Layout.fillWidth: true; elide: Text.ElideMiddle; font.family: Theme.dataFamily; text: root.targetName + "  ·  " + root.controller.targetRoot }
-            Label { text: "Via"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
-            Label { Layout.fillWidth: true; elide: Text.ElideMiddle; font.family: Theme.dataFamily; text: root.controller.archivePath }
-            Label { text: "Mode"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
-            Label { text: exactCheckBox.checked ? "Exact copy" : "Overlay (keeps other files)" }
+            Label { textFormat: Text.PlainText; text: "From"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+            Label { textFormat: Text.PlainText; Layout.fillWidth: true; elide: Text.ElideMiddle; font.family: Theme.dataFamily; text: root.sourceLabel + "  ·  " + root.controller.sourceRoot }
+            Label { textFormat: Text.PlainText; text: "To"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+            Label { textFormat: Text.PlainText; Layout.fillWidth: true; elide: Text.ElideMiddle; font.family: Theme.dataFamily; text: root.targetName + "  ·  " + root.controller.targetRoot }
+            Label { textFormat: Text.PlainText; text: "Via"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+            Label { textFormat: Text.PlainText; Layout.fillWidth: true; elide: Text.ElideMiddle; font.family: Theme.dataFamily; text: root.controller.archivePath }
+            Label { textFormat: Text.PlainText; text: "Mode"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+            Label { textFormat: Text.PlainText; text: exactCheckBox.checked ? "Exact copy" : "Overlay (keeps other files)" }
         }
     }
 
@@ -242,6 +242,7 @@ Page {
             spacing: Theme.sectionSpacing
 
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 color: Theme.textMuted
@@ -257,6 +258,7 @@ Page {
                 color: Theme.dangerBg
                 border.color: Theme.dangerBorder
                 Label {
+                    textFormat: Text.PlainText
                     id: blockedLabel
                     objectName: "blockedBanner"
                     anchors.fill: parent
@@ -275,6 +277,7 @@ Page {
                     : "Reading " + root.sourceLabel + ". Do not remove either stick until this finishes."
             }
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 visible: root.controller.errorMessage.length > 0 && root.result.status === undefined
                 wrapMode: Text.WordWrap
@@ -287,6 +290,7 @@ Page {
                 visible: root.controller.canCarryOn === true
                 spacing: 8
                 Label {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     text: "The USB Stick is back and checked. Carry on plans the copy again from what is on "
@@ -309,10 +313,11 @@ Page {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 2
-                        Label { text: "From"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+                        Label { textFormat: Text.PlainText; text: "From"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
                         Subtitle { text: root.sourceLabel; color: Theme.text }
-                        Label { Layout.fillWidth: true; elide: Text.ElideMiddle; font.family: Theme.dataFamily; font.pointSize: Theme.fontSmall; color: Theme.textMuted; text: root.controller.sourceRoot || "" }
+                        Label { textFormat: Text.PlainText; Layout.fillWidth: true; elide: Text.ElideMiddle; font.family: Theme.dataFamily; font.pointSize: Theme.fontSmall; color: Theme.textMuted; text: root.controller.sourceRoot || "" }
                         Label {
+                            textFormat: Text.PlainText
                             visible: root.preview.sourceBytes !== undefined
                             font.family: Theme.dataFamily
                             text: Theme.humanBytes(root.preview.sourceBytes || 0) + " on the stick"
@@ -322,10 +327,11 @@ Page {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 2
-                        Label { text: "To"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+                        Label { textFormat: Text.PlainText; text: "To"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
                         Subtitle { text: root.targetName; color: Theme.text }
-                        Label { Layout.fillWidth: true; elide: Text.ElideMiddle; font.family: Theme.dataFamily; font.pointSize: Theme.fontSmall; color: Theme.textMuted; text: root.controller.targetRoot || "" }
+                        Label { textFormat: Text.PlainText; Layout.fillWidth: true; elide: Text.ElideMiddle; font.family: Theme.dataFamily; font.pointSize: Theme.fontSmall; color: Theme.textMuted; text: root.controller.targetRoot || "" }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "targetStateLabel"
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
@@ -347,11 +353,12 @@ Page {
                     columns: 2
                     columnSpacing: 16
                     rowSpacing: 6
-                    Label { text: "1. Backup step"; color: Theme.textMuted; font.pointSize: Theme.fontSmall; Layout.alignment: Qt.AlignTop }
+                    Label { textFormat: Text.PlainText; text: "1. Backup step"; color: Theme.textMuted; font.pointSize: Theme.fontSmall; Layout.alignment: Qt.AlignTop }
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 2
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "backupStepLabel"
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
@@ -364,6 +371,7 @@ Page {
                                     : "First backup of " + root.sourceLabel + ": reads everything, " + Theme.humanBytes(root.preview.sourceBytes || 0) + ".")
                         }
                         Label {
+                            textFormat: Text.PlainText
                             Layout.fillWidth: true
                             elide: Text.ElideMiddle
                             font.family: Theme.dataFamily
@@ -373,11 +381,12 @@ Page {
                                 + (root.preview.enoughBackupSpace === false ? ": not enough" : "")
                         }
                     }
-                    Label { text: "2. Copy step"; color: Theme.textMuted; font.pointSize: Theme.fontSmall; Layout.alignment: Qt.AlignTop }
+                    Label { textFormat: Text.PlainText; text: "2. Copy step"; color: Theme.textMuted; font.pointSize: Theme.fontSmall; Layout.alignment: Qt.AlignTop }
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 2
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "copyStepLabel"
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
@@ -434,6 +443,7 @@ Page {
                                     color: Theme.good
                                 }
                                 Label {
+                                    textFormat: Text.PlainText
                                     id: stageText
                                     text: stageChip.modelData.text
                                     color: stageChip.current ? Theme.accent : (stageChip.done ? Theme.good : Theme.textMuted)
@@ -468,6 +478,7 @@ Page {
 
             // ---- Result ----
             Label {
+                textFormat: Text.PlainText
                 objectName: "backupOutcomeLabel"
                 Layout.fillWidth: true
                 visible: root.result.status !== undefined
@@ -478,6 +489,7 @@ Page {
                     : "Backup step: " + root.result.backupStatus + ", " + Theme.humanBytes(root.result.backupBytesRead || 0) + " read from " + root.sourceLabel + "."
             }
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 visible: root.result.status !== undefined && root.result.restoreStarted !== true
                 wrapMode: Text.WordWrap

@@ -865,6 +865,7 @@ Page {
             // The page's intro, in the muted body text every other page
             // opens with, not a heading.
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 color: Theme.textMuted
@@ -1171,6 +1172,7 @@ Page {
             // the same value HealthCheckCard insets its content by, so
             // the two cannot drift apart.
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 Layout.topMargin: 8
                 Layout.leftMargin: Theme.cardTextInset
@@ -1196,6 +1198,7 @@ Page {
             }
 
             Label {
+                textFormat: Text.PlainText
                 objectName: "errorLabel"
                 Layout.fillWidth: true
                 Layout.leftMargin: Theme.cardTextInset

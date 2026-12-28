@@ -10,6 +10,7 @@ import SeabassGui
 // tabular mono, never bold, so columns of numbers actually line up.
 // See docs/design/type-scale.html.
 Label {
+    textFormat: Text.PlainText
     // Monospace family already gives every digit the same width, so
     // columns of these line up without needing a tabular-figures
     // OpenType feature.

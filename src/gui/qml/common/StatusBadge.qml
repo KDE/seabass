@@ -51,6 +51,7 @@ Rectangle {
             color: badge.badgeColor
         }
         Label {
+            textFormat: Text.PlainText
             id: badgeLabel
             objectName: "badgeLabel"
             text: badge.label

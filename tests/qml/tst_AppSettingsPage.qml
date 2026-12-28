@@ -753,7 +753,7 @@ TestCase {
         const page = make(900, 700, "system", checker);
         const version = findChild(page, "currentVersionLabel");
         // A plain label: no link, no button, nothing that invites a click.
-        compare(version.textFormat, Text.AutoText);
+        compare(version.textFormat, Text.PlainText);
         verify(version.text.indexOf("<a ") < 0);
     }
 

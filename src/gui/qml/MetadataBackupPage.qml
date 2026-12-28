@@ -643,6 +643,7 @@ Page {
                     spacing: Theme.rowSpacing
 
                     Label {
+                        textFormat: Text.PlainText
                         text: "Show metadata from:"
                         color: Theme.textMuted
                         font.pointSize: Theme.fontNormal
@@ -694,6 +695,7 @@ Page {
                     }
 
                     Label {
+                        textFormat: Text.PlainText
                         visible: !controller.browsingStore
                         text: "Playlist:"
                         color: Theme.textMuted
@@ -781,6 +783,7 @@ Page {
 
                 // ---- what this source amounts to ----------------------------
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "sourceSummary"
                     Layout.fillWidth: true
                     visible: !controller.busy
@@ -858,6 +861,7 @@ Page {
                         }
                     }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "detailedWaveformsCost"
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
@@ -1260,6 +1264,7 @@ Page {
             spacing: Theme.rowSpacing
 
             Label {
+                textFormat: Text.PlainText
                 objectName: "stagingLine"
                 Layout.fillWidth: true
                 color: Theme.textMuted

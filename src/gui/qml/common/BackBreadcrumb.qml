@@ -225,6 +225,7 @@ RowLayout {
     }
 
     component EyebrowText: Label {
+        textFormat: Text.PlainText
         font.family: Theme.titleFamily
         font.weight: Font.Medium
         font.pointSize: Theme.fontSmall
@@ -268,6 +269,7 @@ RowLayout {
     }
 
     Text {
+        textFormat: Text.PlainText
         id: eyebrowProbe
         visible: false
         text: "M"

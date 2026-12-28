@@ -234,11 +234,13 @@ SeabassDialog {
                     }
                 }
                 Label {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     elide: Text.ElideRight
                     text: track.modelData.subject
                 }
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "restoreCueFigure"
                     color: Theme.textMuted
                     text: track.modelData.moves === 1 ? qsTr("1 cue point, up to %1 ms").arg(track.modelData.largestMoveMs)
@@ -246,6 +248,7 @@ SeabassDialog {
                 }
             }
             Label {
+                textFormat: Text.PlainText
                 objectName: "restoreCueCannotMove"
                 visible: track.cannotMove.length > 0
                 Layout.fillWidth: true
@@ -259,6 +262,7 @@ SeabassDialog {
             // What the switch off means (#453): the grid goes back all the
             // same, unchecked against the cue points.
             Label {
+                textFormat: Text.PlainText
                 objectName: "restoreCuesStayNote"
                 visible: track.cannotMove.length === 0 && !track.modelData.moveCues
                 Layout.fillWidth: true
@@ -292,6 +296,7 @@ SeabassDialog {
                     Layout.fillWidth: true
                     spacing: Theme.rowSpacing
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         elide: Text.ElideRight
                         text: overTrack.modelData.subject
@@ -304,6 +309,7 @@ SeabassDialog {
                     }
                 }
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "restoreGridOverCuesNote"
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap

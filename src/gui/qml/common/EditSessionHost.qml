@@ -475,6 +475,7 @@ Item {
             anchors.margins: Theme.rowSpacing
             spacing: Theme.rowSpacing
             Label {
+                textFormat: Text.PlainText
                 objectName: "interruptedSaveText"
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap

@@ -374,6 +374,7 @@ PanelPopup {
                     spacing: Theme.tightSpacing
 
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "summaryKicker"
                         visible: popup.folder
                         text: "FOLDER"
@@ -382,6 +383,7 @@ PanelPopup {
                         font.pointSize: Theme.fontSmall
                     }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "summaryTitle"
                         Layout.fillWidth: true
                         text: popup.title
@@ -392,12 +394,14 @@ PanelPopup {
                         elide: Text.ElideRight
                     }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "summaryCount"
                         text: popup.folder ? popup.folderSublabel
                             : popup.count === 1 ? "1 track" : popup.count + " tracks"
                         color: Theme.textMuted
                     }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "summaryDuration"
                         visible: (popup.summary.totalDurationSeconds || 0) > 0
                         text: popup.duration(popup.summary.totalDurationSeconds || 0)
@@ -431,6 +435,7 @@ PanelPopup {
                 rowSpacing: Theme.tightSpacing
 
                 Label {
+                    textFormat: Text.PlainText
                     Layout.alignment: Qt.AlignTop
                     visible: bpmHeat.visible
                     text: "BPM"
@@ -450,16 +455,19 @@ PanelPopup {
                 }
 
                 Label {
+                    textFormat: Text.PlainText
                     text: "Cue points"
                     color: Theme.textMuted
                 }
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "summaryCues"
                     text: (popup.summary.withCues || 0) + " with, " + (popup.summary.withoutCues || 0) + " without"
                     font.family: Theme.dataFamily
                 }
 
                 Label {
+                    textFormat: Text.PlainText
                     Layout.alignment: Qt.AlignTop
                     text: "Keys"
                     color: Theme.textMuted
@@ -500,12 +508,14 @@ PanelPopup {
                                     color: Theme.colorForKey(modelData.camelot)
                                 }
                                 Label {
+                                    textFormat: Text.PlainText
                                     objectName: "keyLegendKey"
                                     Layout.minimumWidth: Math.ceil(keyWidth.advanceWidth)
                                     text: popup.keyLabel(modelData)
                                     font.family: Theme.dataFamily
                                 }
                                 Label {
+                                    textFormat: Text.PlainText
                                     objectName: "keyLegendCount"
                                     text: modelData.count
                                     font.family: Theme.dataFamily
@@ -514,6 +524,7 @@ PanelPopup {
                             }
                         }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "keyLegendMore"
                             readonly property int more: popup.keys.length - popup.topKeys.length
                             // Answered below once the popup has expanded.
@@ -527,6 +538,7 @@ PanelPopup {
 
                 // ---- What the pointer coming in reveals ----
                 Label {
+                    textFormat: Text.PlainText
                     Layout.alignment: Qt.AlignTop
                     visible: allKeys.visible
                     text: "All keys"
@@ -553,10 +565,12 @@ PanelPopup {
                                 color: Theme.colorForKey(modelData.camelot)
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 text: popup.keyLabel(modelData)
                                 font.family: Theme.dataFamily
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 text: modelData.count
                                 font.family: Theme.dataFamily
                                 color: Theme.textMuted
@@ -566,11 +580,13 @@ PanelPopup {
                 }
 
                 Label {
+                    textFormat: Text.PlainText
                     visible: longestLabel.visible
                     text: "Longest"
                     color: Theme.textMuted
                 }
                 Label {
+                    textFormat: Text.PlainText
                     id: longestLabel
                     objectName: "longestTrack"
                     Layout.fillWidth: true
@@ -579,11 +595,13 @@ PanelPopup {
                     elide: Text.ElideRight
                 }
                 Label {
+                    textFormat: Text.PlainText
                     visible: shortestLabel.visible
                     text: "Shortest"
                     color: Theme.textMuted
                 }
                 Label {
+                    textFormat: Text.PlainText
                     id: shortestLabel
                     objectName: "shortestTrack"
                     Layout.fillWidth: true

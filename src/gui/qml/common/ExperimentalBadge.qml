@@ -20,6 +20,7 @@ Rectangle {
     implicitWidth: experimentalLabel.implicitWidth + 8
     implicitHeight: experimentalLabel.implicitHeight + 4
     Label {
+        textFormat: Text.PlainText
         id: experimentalLabel
         anchors.centerIn: parent
         text: "EXPERIMENTAL"

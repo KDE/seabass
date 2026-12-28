@@ -168,6 +168,7 @@ PanelPopup {
         spacing: Theme.rowSpacing
 
         Label {
+            textFormat: Text.PlainText
             objectName: "cuePadPanelTitle"
             Layout.fillWidth: true
             text: "Hot cue " + root.number
@@ -312,6 +313,7 @@ PanelPopup {
                     }
                     contentItem: Item {
                         Label {
+                            textFormat: Text.PlainText
                             id: defaultLabel
                             visible: choice.isDefault
                             anchors.centerIn: parent

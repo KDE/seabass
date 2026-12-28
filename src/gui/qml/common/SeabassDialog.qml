@@ -214,6 +214,7 @@ Dialog {
         }
     }
     header: Label {
+        textFormat: Text.PlainText
         text: root.title
         visible: text.length > 0
         color: Theme.text
@@ -882,6 +883,7 @@ Dialog {
                 border.color: Qt.rgba(root.severityColor.r, root.severityColor.g, root.severityColor.b, 0.45)
 
                 Label {
+                    textFormat: Text.PlainText
                     anchors.centerIn: parent
                     text: root.severityGlyph
                     color: root.severityColor

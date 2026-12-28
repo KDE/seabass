@@ -385,6 +385,7 @@ RowLayout {
         Keys.onReturnPressed: root.toggleSnap()
         Keys.onEnterPressed: root.toggleSnap()
         contentItem: Label {
+            textFormat: Text.PlainText
             text: snapButton.text
             font.bold: true
             horizontalAlignment: Text.AlignHCenter

@@ -237,6 +237,7 @@ Page {
                 Layout.fillWidth: true
                 spacing: Theme.rowSpacing
                 Label {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     color: Theme.textMuted
@@ -284,6 +285,7 @@ Page {
                     Row {
                         spacing: Theme.tightSpacing
                         Label {
+                            textFormat: Text.PlainText
                             width: Math.min(implicitWidth, Math.max(0, summaryRow.textRoom
                                 - duplicateInfo.width - parent.spacing))
                             height: Math.max(implicitHeight, duplicateInfo.height)
@@ -335,6 +337,7 @@ Page {
                         }
                     }
                     Label {
+                        textFormat: Text.PlainText
                         visible: plansListView.count > 0
                         width: Math.min(implicitWidth, summaryRow.textRoom)
                         height: Math.max(implicitHeight, duplicateInfo.height)
@@ -344,6 +347,7 @@ Page {
                         wrapMode: Text.WordWrap
                     }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "audioComparisonNote"
                         visible: duplicatesController.audioComparisonNote.length > 0
                         width: Math.min(implicitWidth, Theme.scaled(420), summaryRow.textRoom)
@@ -354,6 +358,7 @@ Page {
                         wrapMode: Text.WordWrap
                     }
                     Label {
+                        textFormat: Text.PlainText
                         visible: duplicatesController.stagedCount > 0
                         width: Math.min(implicitWidth, summaryRow.textRoom)
                         height: Math.max(implicitHeight, duplicateInfo.height)
@@ -395,6 +400,7 @@ Page {
         spacing: 8
 
         Label {
+            textFormat: Text.PlainText
             visible: duplicatesController.errorMessage.length > 0
             text: duplicatesController.errorMessage
             color: Theme.danger
@@ -402,6 +408,7 @@ Page {
             Layout.fillWidth: true
         }
         Label {
+            textFormat: Text.PlainText
             visible: duplicatesController.statusMessage.length > 0
             text: duplicatesController.statusMessage
             color: Theme.good
@@ -417,6 +424,7 @@ Page {
         // and Sync Cue Points (same cue copying, but between two catalogs
         // rather than within one).
         Label {
+            textFormat: Text.PlainText
             objectName: "duplicatesMessage"
             text: "Copies of the same track inside this one library. Pick which copy's cues are right and "
                 + "they are copied onto the other copies. Every copy stays in the catalog. Clean Up "
@@ -531,6 +539,7 @@ Page {
                             RowLayout {
                                 Layout.fillWidth: true
                                 Label {
+                                    textFormat: Text.PlainText
                                     text: delegateRoot.tracks.length > 0
                                         ? (delegateRoot.tracks[0].title + " - " + delegateRoot.tracks[0].artist)
                                         : delegateRoot.filename
@@ -591,6 +600,7 @@ Page {
                                 visible: delegateRoot.changedSinceChosen
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 text: delegateRoot.description
                                 color: Theme.textMuted
                                 Layout.fillWidth: true
@@ -599,6 +609,7 @@ Page {
                             // What lining the copies up measured: which copy
                             // starts how much later, or could not be lined up.
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "alignmentNote"
                                 visible: delegateRoot.alignmentNote.length > 0
                                 text: delegateRoot.alignmentNote
@@ -607,6 +618,7 @@ Page {
                                 wrapMode: Text.WordWrap
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 text: delegateRoot.wastedBytesDescription
                                 color: Theme.textMuted
                                 Layout.fillWidth: true
@@ -633,6 +645,7 @@ Page {
                         // of copies with nothing tying them together as one
                         // group.
                         Label {
+                            textFormat: Text.PlainText
                             Layout.fillWidth: true
                             text: (delegateRoot.tracks.length > 0
                                 ? delegateRoot.tracks[0].title + " - " + delegateRoot.tracks[0].artist

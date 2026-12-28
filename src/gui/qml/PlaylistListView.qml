@@ -1186,6 +1186,7 @@ ListView {
                 color: Theme.textMuted
             }
             Label {
+                textFormat: Text.PlainText
                 objectName: "playlistDropGhostName"
                 Layout.fillWidth: true
                 elide: Text.ElideRight
@@ -1206,6 +1207,7 @@ ListView {
         color: Theme.rowHover
         border.color: Theme.accent
         Label {
+            textFormat: Text.PlainText
             id: ghostLabel
             anchors.centerIn: parent
             text: root.dragRow !== null ? root.dragRow.name : ""
@@ -1490,6 +1492,7 @@ ListView {
                     color: Theme.textMuted
                 }
                 Label {
+                    textFormat: Text.PlainText
                     anchors.verticalCenter: parent.verticalCenter
                     text: qsTr("New Playlist...")
                     color: Theme.textMuted
@@ -1522,6 +1525,7 @@ ListView {
                     color: Theme.textMuted
                 }
                 Label {
+                    textFormat: Text.PlainText
                     anchors.verticalCenter: parent.verticalCenter
                     text: qsTr("New Folder...")
                     color: Theme.textMuted

@@ -48,6 +48,7 @@ HealthCheckPage {
     }
 
     Label {
+        textFormat: Text.PlainText
         objectName: "noPlaylistSummary"
         visible: root.checked
         Layout.fillWidth: true
@@ -59,6 +60,7 @@ HealthCheckPage {
     }
 
     Label {
+        textFormat: Text.PlainText
         objectName: "noPlaylistsOnStick"
         visible: root.checked && !root.hasPlaylists && root.tracks.length > 0
         Layout.fillWidth: true
@@ -69,6 +71,7 @@ HealthCheckPage {
     }
 
     Label {
+        textFormat: Text.PlainText
         objectName: "noPlaylistExplanation"
         visible: root.checked && root.hasPlaylists && root.tracks.length > 0
         Layout.fillWidth: true
@@ -146,6 +149,7 @@ HealthCheckPage {
                         Layout.fillWidth: true
                         spacing: 0
                         Label {
+                            textFormat: Text.PlainText
                             Layout.fillWidth: true
                             elide: Text.ElideRight
                             font.bold: true
@@ -153,6 +157,7 @@ HealthCheckPage {
                             text: trackRow.modelData.title.length > 0 ? trackRow.modelData.title : trackRow.modelData.filePath
                         }
                         Label {
+                            textFormat: Text.PlainText
                             Layout.fillWidth: true
                             elide: Text.ElideRight
                             color: Theme.textMuted

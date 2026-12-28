@@ -174,6 +174,7 @@ Page {
                         onToggled: root.engine = checked
                     }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "musicNote"
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
@@ -200,6 +201,7 @@ Page {
             }
 
             Label {
+                textFormat: Text.PlainText
                 objectName: "errorLabel"
                 visible: controller.errorMessage.length > 0
                 text: controller.errorMessage

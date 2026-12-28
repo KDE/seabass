@@ -93,6 +93,7 @@ Card {
             spacing: 8
 
             Label {
+                textFormat: Text.PlainText
                 text: root.track.title + " - " + root.track.artist
                 font.bold: true
                 elide: Text.ElideRight
@@ -106,6 +107,7 @@ Card {
                 implicitWidth: formatBadgeLabel.implicitWidth + 8
                 implicitHeight: formatBadgeLabel.implicitHeight + 4
                 Label {
+                    textFormat: Text.PlainText
                     id: formatBadgeLabel
                     anchors.centerIn: parent
                     text: root.formatLabelText
@@ -127,6 +129,7 @@ Card {
                 implicitWidth: statusBadgeLabel.implicitWidth + 10
                 implicitHeight: statusBadgeLabel.implicitHeight + 6
                 Label {
+                    textFormat: Text.PlainText
                     id: statusBadgeLabel
                     anchors.centerIn: parent
                     text: root.statusBadgeText
@@ -163,6 +166,7 @@ Card {
             }
         }
         Label {
+            textFormat: Text.PlainText
             visible: root.showPlaylists
             text: (root.track.playlists && root.track.playlists.length > 0)
                 ? "Playlists: " + root.track.playlists.join(", ")
@@ -205,6 +209,7 @@ Card {
             durationMs: root.track.durationMs
         }
         Label {
+            textFormat: Text.PlainText
             visible: root.hintText.length > 0
             Layout.fillWidth: true
             wrapMode: Text.WordWrap

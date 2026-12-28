@@ -30,6 +30,7 @@ PreferencesCategory {
         spacing: Theme.scaled(6)
         Subtitle { text: "Seabass data directory" }
         Label {
+            textFormat: Text.PlainText
             Layout.leftMargin: root.settingIndent
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
@@ -43,6 +44,7 @@ PreferencesCategory {
             Layout.fillWidth: true
             spacing: 8
             Label {
+                textFormat: Text.PlainText
                 objectName: "seabassHomeValue"
                 Layout.fillWidth: true
                 elide: Text.ElideMiddle
@@ -70,6 +72,7 @@ PreferencesCategory {
         spacing: Theme.scaled(6)
         Subtitle { text: "Full backups" }
         Label {
+            textFormat: Text.PlainText
             Layout.leftMargin: root.settingIndent
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
@@ -81,6 +84,7 @@ PreferencesCategory {
             Layout.fillWidth: true
             spacing: 8
             Label {
+                textFormat: Text.PlainText
                 objectName: "backupPathLabel"
                 Layout.fillWidth: true
                 elide: Text.ElideMiddle
@@ -115,6 +119,7 @@ PreferencesCategory {
 
         Subtitle { text: "Updates" }
         Label {
+            textFormat: Text.PlainText
             objectName: "currentVersionLabel"
             Layout.leftMargin: root.settingIndent
             Layout.fillWidth: true
@@ -152,6 +157,7 @@ PreferencesCategory {
                 + "Seabass makes no network request at all."
         }
         Label {
+            textFormat: Text.PlainText
             Layout.leftMargin: root.settingIndent
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
@@ -222,6 +228,7 @@ PreferencesCategory {
                 }
             }
             Label {
+                textFormat: Text.PlainText
                 objectName: "updateCheckResult"
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignVCenter

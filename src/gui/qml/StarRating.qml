@@ -28,6 +28,7 @@ RowLayout {
     Repeater {
         model: 5
         delegate: Label {
+            textFormat: Text.PlainText
             required property int index
             readonly property int starNumber: index + 1
             readonly property bool previewing: root.hoveredStar > 0

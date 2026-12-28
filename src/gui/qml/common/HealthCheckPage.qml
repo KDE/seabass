@@ -194,6 +194,7 @@ Page {
                     implicitHeight: Theme.iconSizeSmall
                 }
                 Label {
+                    textFormat: Text.PlainText
                     text: consistencyController?.scanningFormat.length > 0
                         ? "Scanning " + root.formatLabel(consistencyController?.scanningFormat) + "..."
                         : "Scanning..."
@@ -223,6 +224,7 @@ Page {
         spacing: Theme.rowSpacing
 
         Label {
+            textFormat: Text.PlainText
             objectName: "healthCheckError"
             visible: consistencyController?.errorMessage.length > 0
             text: consistencyController?.errorMessage ?? ""
@@ -231,6 +233,7 @@ Page {
             Layout.fillWidth: true
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "healthCheckStatus"
             visible: consistencyController?.statusMessage.length > 0
             text: consistencyController?.statusMessage ?? ""

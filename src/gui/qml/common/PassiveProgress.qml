@@ -272,6 +272,7 @@ Rectangle {
             Layout.fillWidth: true
             spacing: Theme.tightSpacing
             Label {
+                textFormat: Text.PlainText
                 id: summaryLabel
                 objectName: "passiveProgressSummary"
                 Layout.fillWidth: true
@@ -322,6 +323,7 @@ Rectangle {
                 }
             }
             Label {
+                textFormat: Text.PlainText
                 objectName: "passiveProgressToggle"
                 visible: !root.expanded && root.offersMore
                 text: qsTr("More")
@@ -439,6 +441,7 @@ Rectangle {
                             Layout.fillWidth: true
                             spacing: Theme.tightSpacing
                             Label {
+                                textFormat: Text.PlainText
                                 text: stepRow.modelData.state === "done" ? "✓" : stepRow.modelData.state === "now" ? "▸" : "·"
                                 font.pointSize: Theme.fontSmall
                                 color: stepRow.modelData.state === "later" ? Theme.textMuted : Theme.accent
@@ -450,6 +453,7 @@ Rectangle {
                                 horizontalAlignment: Text.AlignHCenter
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "passiveProgressStep"
                                 Layout.fillWidth: true
                                 text: stepRow.modelData.label
@@ -458,6 +462,7 @@ Rectangle {
                                 color: stepRow.modelData.state === "later" ? Theme.textMuted : Theme.text
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "passiveProgressStepCount"
                                 visible: text.length > 0
                                 text: stepRow.modelData.count ?? ""
@@ -477,6 +482,7 @@ Rectangle {
                 Repeater {
                     model: root.expanded ? root.activity : []
                     delegate: Label {
+                        textFormat: Text.PlainText
                         required property string modelData
                         objectName: "passiveProgressActivityLine"
                         Layout.fillWidth: true
@@ -487,6 +493,7 @@ Rectangle {
                     }
                 }
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "passiveProgressWaitingHeading"
                     visible: root.expanded && root.waiting.length > 0
                     Layout.fillWidth: true
@@ -503,6 +510,7 @@ Rectangle {
                         Layout.fillWidth: true
                         spacing: Theme.tightSpacing
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "passiveProgressWaitingLine"
                             Layout.fillWidth: true
                             text: waitingRow.modelData.text
@@ -531,6 +539,7 @@ Rectangle {
             Layout.fillWidth: true
             implicitHeight: activityMetrics.height
             Label {
+                textFormat: Text.PlainText
                 objectName: "passiveProgressDetail"
                 anchors.fill: parent
                 visible: root.expanded && root.detail.length > 0
@@ -549,6 +558,7 @@ Rectangle {
             Layout.alignment: Qt.AlignBottom
             spacing: Theme.rowSpacing
             Label {
+                textFormat: Text.PlainText
                 objectName: "passiveProgressNote"
                 Layout.fillWidth: true
                 text: root.note

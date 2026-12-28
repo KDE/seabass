@@ -11,6 +11,7 @@ import SeabassGui
 // icons are SVGs, which cannot go inside a string. The icon is one line
 // tall, and lines that wrap stay indented past it.
 Label {
+    textFormat: Text.PlainText
     id: root
     // A bundled Breeze icon's name (see SeabassIcon), or none.
     property string iconName: ""

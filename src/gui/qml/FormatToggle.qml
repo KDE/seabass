@@ -37,11 +37,13 @@ RowLayout {
         contentItem: RowLayout {
             spacing: 4
             Label {
+                textFormat: Text.PlainText
                 text: btn.glyph
                 font.family: Theme.symbolFamily
                 color: btn.checked ? Theme.text : btn.palette.buttonText
             }
             Label {
+                textFormat: Text.PlainText
                 text: btn.label
                 color: btn.checked ? Theme.text : btn.palette.buttonText
             }

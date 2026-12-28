@@ -162,6 +162,7 @@ Window {
         // in the middle of the ring says it the rest of the time; a DJ
         // reaching for the controls is asking, and gets the words too.
         Label {
+            textFormat: Text.PlainText
             objectName: "fullscreenTitle"
             z: 1
             anchors.horizontalCenter: parent.horizontalCenter

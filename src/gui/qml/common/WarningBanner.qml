@@ -36,6 +36,7 @@ Rectangle {
             Layout.alignment: Qt.AlignVCenter
         }
         Label {
+            textFormat: Text.PlainText
             id: label
             Layout.fillWidth: true
             wrapMode: Text.WordWrap

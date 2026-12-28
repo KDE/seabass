@@ -171,6 +171,7 @@ Page {
             spacing: Theme.sectionSpacing
 
             Label {
+                textFormat: Text.PlainText
                 objectName: "errorLabel"
                 visible: settingsController.errorMessage.length > 0
                 text: settingsController.errorMessage
@@ -182,6 +183,7 @@ Page {
             // longer has, or already holds), or why the page was not read
             // again (a stick that may be a different one).
             Label {
+                textFormat: Text.PlainText
                 objectName: "statusLabel"
                 visible: settingsController.statusMessage.length > 0
                 text: settingsController.statusMessage
@@ -190,6 +192,7 @@ Page {
                 Layout.fillWidth: true
             }
             Label {
+                textFormat: Text.PlainText
                 visible: settingsController.pendingCount > 0
                 text: root.plural(settingsController.pendingCount, "setting changed and not saved yet. Nothing is written ",
                                   "settings changed and not saved yet. Nothing is written ")
@@ -232,6 +235,7 @@ Page {
                             spacing: Theme.rowSpacing
 
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "settingLabel"
                                 text: fieldRow.modelData.label
                                 color: Theme.text
@@ -314,6 +318,7 @@ Page {
                                 implicitWidth: unsavedText.implicitWidth + 2 * Theme.tightSpacing
                                 implicitHeight: unsavedText.implicitHeight + Theme.tightSpacing
                                 Label {
+                                    textFormat: Text.PlainText
                                     id: unsavedText
                                     anchors.centerIn: parent
                                     text: "UNSAVED"
@@ -323,6 +328,7 @@ Page {
                                 }
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 visible: fieldRow.modelData.unsaved === true
                                 text: "was " + fieldRow.modelData.value
                                 color: Theme.textMuted

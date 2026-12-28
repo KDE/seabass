@@ -210,6 +210,7 @@ Page {
         spacing: Theme.tightSpacing
 
         Label {
+            textFormat: Text.PlainText
             objectName: "alignIntro"
             Layout.fillWidth: true
             Layout.topMargin: Theme.tightSpacing
@@ -225,6 +226,7 @@ Page {
             Layout.fillWidth: true
             spacing: Theme.rowSpacing
             Label {
+                textFormat: Text.PlainText
                 text: "Off the beat by up to"
                 color: Theme.textMuted
             }
@@ -243,6 +245,7 @@ Page {
                 Accessible.name: "How far off the beat, in milliseconds"
             }
             Label {
+                textFormat: Text.PlainText
                 objectName: "toleranceLabel"
                 text: root.controller.toleranceMs + " ms"
                 Layout.preferredWidth: Theme.scaled(56)
@@ -255,6 +258,7 @@ Page {
             spacing: Theme.rowSpacing
             visible: root.controller.checked
             Label {
+                textFormat: Text.PlainText
                 objectName: "alignSummary"
                 readonly property int hiddenTicked: root.controller.hiddenTickedCount ?? 0
                 Layout.fillWidth: true
@@ -291,6 +295,7 @@ Page {
         // What the last Align save did (#394), clean or not: gone with the
         // next tick, tolerance or playlist chosen.
         Label {
+            textFormat: Text.PlainText
             objectName: "alignSaveReport"
             Layout.fillWidth: true
             visible: root.controller.checked && text.length > 0
@@ -342,6 +347,7 @@ Page {
         // Select All has nothing to take, so the page says why and what
         // does put it right.
         Label {
+            textFormat: Text.PlainText
             objectName: "alignNothingTickable"
             Layout.fillWidth: true
             visible: root.controller.checked && !root.controller.busy && text.length > 0
@@ -379,6 +385,7 @@ Page {
         }
 
         Label {
+            textFormat: Text.PlainText
             objectName: "alignError"
             Layout.fillWidth: true
             visible: root.controller.errorMessage.length > 0
@@ -602,6 +609,7 @@ Page {
                                 Layout.fillWidth: true
                                 spacing: Theme.tightSpacing
                                 Label {
+                                    textFormat: Text.PlainText
                                     objectName: "rowTitle"
                                     text: alignRow.title
                                     elide: Text.ElideRight
@@ -628,6 +636,7 @@ Page {
                                 Item { Layout.fillWidth: true }
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "rowDetail"
                                 Layout.fillWidth: true
                                 text: alignRow.artist.length > 0 ? alignRow.artist + ": " + alignRow.detail : alignRow.detail
@@ -642,6 +651,7 @@ Page {
                             // Held back: why the tick is greyed, on the
                             // row itself (#393), as its tooltip says.
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "rowHeldReason"
                                 Layout.fillWidth: true
                                 visible: alignRow.sameOffset
@@ -659,6 +669,7 @@ Page {
                             }
                         }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "rowFormat"
                             text: root.formatLabel(alignRow.format)
                             color: Theme.textMuted

@@ -49,6 +49,7 @@ PageSection {
             onToggled: if (checked) root.chosen(2)
         }
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
             color: Theme.textMuted

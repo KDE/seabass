@@ -4,7 +4,6 @@
 
 import QtQuick
 import QtQuick.Templates as T
-import QtQuick.Controls.impl as Impl
 import SeabassGui
 
 T.MenuItem {
@@ -47,7 +46,7 @@ T.MenuItem {
         color: control.icon.color
     }
 
-    contentItem: Impl.IconLabel {
+    contentItem: PlainIconLabel {
         readonly property real arrowPadding: control.subMenu && control.arrow ? control.arrow.width + control.spacing : 0
         readonly property real indicatorPadding: control.checkable && control.indicator
             ? control.indicator.width + control.spacing : 0

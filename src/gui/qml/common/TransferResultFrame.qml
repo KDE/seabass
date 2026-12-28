@@ -77,7 +77,7 @@ Card {
         RowLayout {
             Layout.fillWidth: true
             // Theme's ink, not the style's palette: see PageTitle.
-            Label { font.bold: true; color: Theme.text; text: "Result" }
+            Label { textFormat: Text.PlainText; font.bold: true; color: Theme.text; text: "Result" }
             Item { Layout.fillWidth: true }
             Button {
                 objectName: "startOverButton"
@@ -94,6 +94,7 @@ Card {
             }
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "resultStatusLabel"
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
@@ -110,6 +111,7 @@ Card {
             text: resultFrame.errorMessage.length > 0 ? resultFrame.errorMessage : resultFrame.statusMessage
         }
         Label {
+            textFormat: Text.PlainText
             color: Theme.text
             font.family: Theme.dataFamily
             // "held back" appears only when there is something to hold
@@ -135,6 +137,7 @@ Card {
             Layout.fillWidth: true
             spacing: 8
             Label {
+                textFormat: Text.PlainText
                 objectName: "findingsNote"
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
@@ -149,6 +152,7 @@ Card {
             }
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "databaseCheckLabel"
             visible: resultFrame.result.databaseChecked === true && resultFrame.findingsShown
             Layout.fillWidth: true
@@ -168,6 +172,7 @@ Card {
             // the note and the button below it were cut off (round 8,
             // TESTRIG_2 restored onto A1). The full path is the tooltip.
             delegate: Label {
+                textFormat: Text.PlainText
                 required property string modelData
                 Layout.fillWidth: true
                 Layout.leftMargin: 16
@@ -183,6 +188,7 @@ Card {
             }
         }
         Label {
+            textFormat: Text.PlainText
             visible: resultFrame.findingsShown && resultFrame.missingTracks.length > 20
             Layout.leftMargin: 16
             color: Theme.textMuted
@@ -196,6 +202,7 @@ Card {
         // way out is Library Health, which finds a row whose file is
         // gone and offers the repair.
         Label {
+            textFormat: Text.PlainText
             visible: resultFrame.findingsShown && resultFrame.missingTracks.length > 0
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
@@ -220,6 +227,7 @@ Card {
             visible: resultFrame.problems.length > 0
             spacing: 8
             Label {
+                textFormat: Text.PlainText
                 objectName: "problemCountLabel"
                 color: Theme.conflictText
                 text: resultFrame.problems.length + (resultFrame.problems.length === 1 ? " problem" : " problems")
@@ -234,9 +242,10 @@ Card {
         Repeater {
             objectName: "problemList"
             model: resultFrame.showProblems ? resultFrame.problems.slice(0, 200) : []
-            delegate: Label { required property string modelData; Layout.fillWidth: true; wrapMode: Text.WordWrap; font.pointSize: Theme.fontSmall; color: Theme.conflictText; text: modelData }
+            delegate: Label { textFormat: Text.PlainText; required property string modelData; Layout.fillWidth: true; wrapMode: Text.WordWrap; font.pointSize: Theme.fontSmall; color: Theme.conflictText; text: modelData }
         }
         Label {
+            textFormat: Text.PlainText
             visible: resultFrame.showProblems && resultFrame.problems.length > 200
             color: Theme.textMuted
             font.pointSize: Theme.fontSmall

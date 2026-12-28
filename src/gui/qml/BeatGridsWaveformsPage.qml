@@ -378,6 +378,7 @@ Page {
 
                         // What this page does, in a few words.
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "introLabel"
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
@@ -604,6 +605,7 @@ Page {
                     // rather than a line of its own: one line, the whole of
                     // it on hover.
                     Label {
+                        textFormat: Text.PlainText
                         id: summaryLabel
                         objectName: "summaryLabel"
                         Layout.fillWidth: true
@@ -621,6 +623,7 @@ Page {
                     // How many playlists are ticked, which the closed combo
                     // cannot show.
                     Label {
+                        textFormat: Text.PlainText
                         id: tickedPlaylistsLabel
                         objectName: "tickedPlaylistsLabel"
                         visible: text.length > 0
@@ -648,6 +651,7 @@ Page {
                         // A note, not a control: it folds away with the
                         // explanation when the list is scrolled.
                         Label {
+                            textFormat: Text.PlainText
                             id: leftAloneLabel
                             objectName: "leftAloneLabel"
                             Layout.fillWidth: true
@@ -662,6 +666,7 @@ Page {
                         }
                     }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "stagedNote"
                         visible: root.staged
                         text: "staged, not saved yet"
@@ -689,6 +694,7 @@ Page {
                     // A note beside the two actions: it folds away with the
                     // explanation when the list is scrolled, the actions stay.
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "engineAnalysisLabel"
                         Layout.fillWidth: true
                         // Folded to nothing rather than hidden, so it keeps
@@ -734,6 +740,7 @@ Page {
         spacing: Theme.sectionSpacing
 
         Label {
+            textFormat: Text.PlainText
             objectName: "errorLabel"
             Layout.fillWidth: true
             visible: text.length > 0
@@ -742,6 +749,7 @@ Page {
             text: root.controller.errorMessage
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "engineTooOldLabel"
             Layout.fillWidth: true
             visible: root.controller.engineTooOld
@@ -751,6 +759,7 @@ Page {
                 + "Once Engine DJ has updated the library, they can be copied here."
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "readOnlyLabel"
             Layout.fillWidth: true
             visible: root.usable && root.stickReadOnly
@@ -760,6 +769,7 @@ Page {
                 + "Until then nothing can be copied onto it."
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "ledgerWarningLabel"
             Layout.fillWidth: true
             visible: text.length > 0
@@ -785,6 +795,7 @@ Page {
             }
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "nothingMatchedLabel"
             Layout.fillWidth: true
             visible: root.usable && root.controller.matchedCount === 0
@@ -792,6 +803,7 @@ Page {
             text: "No track is in both libraries, so there is nothing to copy."
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "noPlaylistsLabel"
             Layout.fillWidth: true
             visible: root.usable && root.controller.playlistNames.length === 0
@@ -837,6 +849,7 @@ Page {
         // back (#371): the rows say "Checking", and this says why and that
         // nothing needs doing. Only while something is held.
         Label {
+            textFormat: Text.PlainText
             objectName: "readsHeldLabel"
             Layout.fillWidth: true
             visible: root.usable && root.controller.readsHeld
@@ -861,6 +874,7 @@ Page {
                 Layout.alignment: Qt.AlignVCenter
             }
             Label {
+                textFormat: Text.PlainText
                 objectName: "repairProgressLabel"
                 Layout.fillWidth: true
                 elide: Text.ElideRight
@@ -1054,6 +1068,7 @@ Page {
                         readonly property real laneHeight: Math.round(Theme.scaled(56))
 
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "comparisonSummary"
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap
@@ -1061,6 +1076,7 @@ Page {
                             text: root.comparisonText(trackRow.matched, trackRow.rekordboxGrid, trackRow.engineSide)
                         }
                         Label {
+                            textFormat: Text.PlainText
                             Layout.fillWidth: true
                             text: "rekordbox" + root.gridFactsText(trackRow.rekordboxGrid)
                             color: Theme.textMuted
@@ -1138,6 +1154,7 @@ Page {
                             }
                         }
                         Label {
+                            textFormat: Text.PlainText
                             Layout.fillWidth: true
                             text: FormatLabels.label("engine") + root.gridFactsText(trackRow.engineSide)
                             color: Theme.textMuted
@@ -1195,6 +1212,7 @@ Page {
                 // reasons on hover. "Checking" while the preview is out.
                 titleItems: [
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "pendingLabel"
                         visible: trackRow.pending && trackRow.matched
                         text: "Checking"
@@ -1335,6 +1353,7 @@ Page {
                         }
                     },
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "bpmLabel"
                         visible: trackRow.model.bpm > 0
                         text: root.formatBpm(trackRow.model.bpm) + " BPM"

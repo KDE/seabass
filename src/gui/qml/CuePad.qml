@@ -115,6 +115,7 @@ AbstractButton {
     contentItem: Item {
         opacity: root.dimmed ? 0.45 : 1
         Label {
+            textFormat: Text.PlainText
             id: numberLabel
             objectName: "cuePadNumber"
             anchors.verticalCenter: parent.verticalCenter

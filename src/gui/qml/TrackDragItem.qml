@@ -417,6 +417,7 @@ Rectangle {
                 spacing: 1
                 Layout.preferredWidth: Theme.scaled(200)
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "dragTitle"
                     text: card.title
                     font.bold: true
@@ -424,6 +425,7 @@ Rectangle {
                     Layout.fillWidth: true
                 }
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "dragArtist"
                     text: card.artist
                     color: Theme.textMuted
@@ -436,16 +438,19 @@ Rectangle {
                 notation: card.keyNotation
             }
             Label {
+                textFormat: Text.PlainText
                 objectName: "dragBpm"
                 text: card.bpm > 0 ? card.formatBpm(card.bpm) : "-"
             }
             Label {
+                textFormat: Text.PlainText
                 objectName: "dragDuration"
                 text: card.formatDuration(card.durationSeconds)
             }
         }
 
         Label {
+            textFormat: Text.PlainText
             objectName: "dragHint"
             visible: card.dragging && card.hint.length > 0
             text: card.hint
@@ -455,6 +460,7 @@ Rectangle {
         }
 
         Label {
+            textFormat: Text.PlainText
             objectName: "dropAlreadyInLabel"
             visible: card.confirming && card.alreadyInTarget
             text: qsTr("Already in \"%1\"").arg(card.targetPlaylist)

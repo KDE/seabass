@@ -52,6 +52,7 @@ PreferencesCategory {
             }
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "analysisTempoRangeExplanation"
             Layout.leftMargin: root.settingIndent
             Layout.fillWidth: true

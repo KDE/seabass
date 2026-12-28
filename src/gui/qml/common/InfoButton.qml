@@ -127,6 +127,7 @@ ToolButton {
                 spacing: 8
 
                 Label {
+                    textFormat: Text.PlainText
                     text: root.explanationTitle
                     font.bold: true
                     font.pointSize: Theme.fontMedium
@@ -135,6 +136,7 @@ ToolButton {
                 }
                 // The summary, set apart so the eye lands on it first.
                 Label {
+                    textFormat: Text.PlainText
                     visible: root.summaryText.length > 0
                     text: root.summaryText
                     wrapMode: Text.WordWrap

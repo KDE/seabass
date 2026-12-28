@@ -272,6 +272,7 @@ Window {
         }
 
         Label {
+            textFormat: Text.PlainText
             anchors.centerIn: parent
             visible: list.count === 0 && (!root.folder || root.folderTracksLoaded)
             text: root.folder ? qsTr("No tracks under this folder") : qsTr("No tracks in this playlist")
@@ -335,6 +336,7 @@ Window {
                     columnSpacing: 8
                     rowSpacing: 1
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "playlistPopupTitle"
                         text: row.modelData.title
                         font.bold: root.rowSizeStop !== 0
@@ -348,6 +350,7 @@ Window {
                         Layout.maximumWidth: root.rowSizeStop === 0 ? Math.round(row.width * 0.5) : -1
                     }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "playlistPopupArtist"
                         text: row.modelData.artist
                         color: Theme.textMuted
@@ -360,10 +363,12 @@ Window {
                     notation: root.keyNotation
                 }
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "playlistPopupBpm"
                     text: row.modelData.bpm > 0 ? root.formatBpm(row.modelData.bpm) : "-"
                 }
                 Label {
+                    textFormat: Text.PlainText
                     text: root.formatDuration(row.modelData.durationSeconds)
                 }
             }

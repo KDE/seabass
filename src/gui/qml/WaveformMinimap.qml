@@ -156,6 +156,7 @@ Item {
                     height: Theme.scaled(12)
                     color: Theme.cueColor(mark.modelData)
                     Text {
+                        textFormat: Text.PlainText
                         anchors.centerIn: parent
                         text: mark.label
                         color: "#000"
@@ -195,6 +196,7 @@ Item {
         width: parent.width
         implicitHeight: playedLabel.implicitHeight
         Label {
+            textFormat: Text.PlainText
             id: playedLabel
             objectName: "minimapPlayedTime"
             text: root.playedText
@@ -202,6 +204,7 @@ Item {
             font.pixelSize: Theme.scaled(11)
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "minimapLeftTime"
             anchors.right: parent.right
             text: root.leftText

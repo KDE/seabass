@@ -179,12 +179,14 @@ Page {
                     spacing: 6
 
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         font.bold: true
                         text: "The zip holds your library's catalogs and analysis files. No music."
                     }
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         color: Theme.textMuted
@@ -195,6 +197,7 @@ Page {
                             + "catalogs still agree with each other."
                     }
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         color: Theme.textMuted
@@ -213,6 +216,7 @@ Page {
                 Layout.fillWidth: true
                 spacing: 8
                 Label {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     text: "Nothing is sent anywhere automatically; this only writes a single zip file "
@@ -241,6 +245,7 @@ Page {
                     spacing: 8
 
                     Label {
+                        textFormat: Text.PlainText
                         visible: root.candidateSticks.length === 0
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
@@ -252,7 +257,7 @@ Page {
                     RowLayout {
                         visible: root.candidateSticks.length > 1
                         spacing: 8
-                        Label { text: "Stick:" }
+                        Label { textFormat: Text.PlainText; text: "Stick:" }
                         ComboBox {
                             Layout.fillWidth: true
                             model: root.candidateSticks.map((s) => s.label)
@@ -263,6 +268,7 @@ Page {
                     }
 
                     Label {
+                        textFormat: Text.PlainText
                         visible: root.selectedStick !== null
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
@@ -282,6 +288,7 @@ Page {
                     anchors.fill: parent
                     spacing: 8
                     Label {
+                        textFormat: Text.PlainText
                         text: "Must not already exist and be non-empty. A zip file with this name is "
                             + "created next to it."
                         wrapMode: Text.WordWrap
@@ -345,7 +352,7 @@ Page {
                     anchors.fill: parent
                     spacing: 8
 
-                    Label { text: "Hardware you use:" }
+                    Label { textFormat: Text.PlainText; text: "Hardware you use:" }
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 10
@@ -379,7 +386,7 @@ Page {
                             }
                         }
                     }
-                    Label { text: "Other hardware (not listed above):" }
+                    Label { textFormat: Text.PlainText; text: "Other hardware (not listed above):" }
                     TextField {
                         Layout.fillWidth: true
                         placeholderText: "e.g. a controller or mixer not in the list"
@@ -387,8 +394,9 @@ Page {
                         onTextEdited: root.otherHardware = text
                     }
 
-                    Label { text: "Anything you'd like tested:" }
+                    Label { textFormat: Text.PlainText; text: "Anything you'd like tested:" }
                     TextArea {
+                        textFormat: TextArea.PlainText
                         id: notesField
                         Layout.fillWidth: true
                         Layout.preferredHeight: 60

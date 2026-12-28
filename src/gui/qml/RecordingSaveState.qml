@@ -13,6 +13,7 @@ import "RecordingSave.js" as RecordingSave
 // Recordings page and Browse's Own Recordings ask; "" when no save of it
 // was asked for in this session.
 Label {
+    textFormat: Text.PlainText
     id: root
     objectName: "keptLabel"
 

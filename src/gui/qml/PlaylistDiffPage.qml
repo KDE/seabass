@@ -184,6 +184,7 @@ Page {
                     width: parent.width
                     spacing: Theme.rowSpacing
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "labelA"
                         text: "A"
                         font.bold: true
@@ -217,6 +218,7 @@ Page {
                         onClicked: controller.swapPlaylists()
                     }
                     Label {
+                        textFormat: Text.PlainText
                         text: "B"
                         font.bold: true
                         font.family: Theme.dataFamily
@@ -297,6 +299,7 @@ Page {
                     spacing: Theme.tightSpacing
                     visible: controller.relatives.length > 0
                     Label {
+                        textFormat: Text.PlainText
                         text: "Overlaps with"
                         color: Theme.textMuted
                         height: Theme.compactControlHeight
@@ -326,6 +329,7 @@ Page {
                                 id: chipRow
                                 spacing: Theme.tightSpacing
                                 Label {
+                                    textFormat: Text.PlainText
                                     text: chip.modelData.glyph
                                     font.family: Theme.dataFamily
                                     font.bold: true
@@ -333,8 +337,8 @@ Page {
                                         : chip.modelData.relation === "subset" ? Theme.danger
                                         : chip.modelData.relation === "identical" ? Theme.accent : Theme.textMuted
                                 }
-                                Label { text: chip.modelData.label; elide: Text.ElideRight; Layout.maximumWidth: 260 }
-                                Label { text: chip.modelData.detail; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+                                Label { textFormat: Text.PlainText; text: chip.modelData.label; elide: Text.ElideRight; Layout.maximumWidth: 260 }
+                                Label { textFormat: Text.PlainText; text: chip.modelData.detail; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
                             }
                         }
                     }
@@ -346,38 +350,43 @@ Page {
                     Layout.fillWidth: true
                     spacing: Theme.rowSpacing
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "onlyACount"
                         text: "−" + controller.onlyACount
                         font.family: Theme.dataFamily
                         font.bold: true
                         color: Theme.danger
                     }
-                    Label { text: "only in A"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+                    Label { textFormat: Text.PlainText; text: "only in A"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "onlyBCount"
                         text: "+" + controller.onlyBCount
                         font.family: Theme.dataFamily
                         font.bold: true
                         color: Theme.good
                     }
-                    Label { text: "only in B"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+                    Label { textFormat: Text.PlainText; text: "only in B"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "movedCount"
                         text: controller.movedCount
                         font.family: Theme.dataFamily
                         font.bold: true
                         color: Theme.conflictText
                     }
-                    Label { text: "moved"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+                    Label { textFormat: Text.PlainText; text: "moved"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "sharedCount"
                         text: controller.sharedCount
                         font.family: Theme.dataFamily
                         font.bold: true
                         color: Theme.textMuted
                     }
-                    Label { text: "in both"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+                    Label { textFormat: Text.PlainText; text: "in both"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "verdict"
                         text: controller.errorMessage.length > 0 ? controller.errorMessage : controller.verdict
                         color: controller.errorMessage.length > 0 ? Theme.danger : Theme.text
@@ -502,6 +511,7 @@ Page {
 
                     // A fold: one line standing for the identical run.
                     Label {
+                        textFormat: Text.PlainText
                         visible: row.isFold
                         anchors.centerIn: parent
                         text: "⋯ " + row.foldCount + " identical tracks"
@@ -684,6 +694,7 @@ Page {
             spacing: Theme.tightSpacing
             visible: !cell.blank
             Label {
+                textFormat: Text.PlainText
                 Layout.preferredWidth: root.positionWidth
                 text: (cell.isOnly ? (cell.side === "A" ? "−" : "+") : cell.isMoved ? "↕" : " ") + " " + cell.position
                 font.family: Theme.dataFamily
@@ -692,17 +703,20 @@ Page {
                 horizontalAlignment: Text.AlignRight
             }
             Label {
+                textFormat: Text.PlainText
                 text: cell.artist
                 font.bold: true
                 elide: Text.ElideRight
                 Layout.maximumWidth: parent.width * 0.35
             }
             Label {
+                textFormat: Text.PlainText
                 text: cell.title
                 elide: Text.ElideRight
                 Layout.fillWidth: true
             }
             Label {
+                textFormat: Text.PlainText
                 visible: cell.isMoved
                 text: (cell.side === "A" ? "B" : "A") + " #" + cell.partnerPosition
                 font.family: Theme.dataFamily
@@ -710,6 +724,7 @@ Page {
                 color: Theme.conflictText
             }
             Label {
+                textFormat: Text.PlainText
                 Layout.preferredWidth: root.bpmWidth
                 text: cell.bpm > 0 ? Math.round(cell.bpm) : ""
                 font.family: Theme.dataFamily
@@ -718,6 +733,7 @@ Page {
                 horizontalAlignment: Text.AlignRight
             }
             Label {
+                textFormat: Text.PlainText
                 Layout.preferredWidth: root.keyWidth
                 text: cell.keyText
                 font.family: Theme.dataFamily
@@ -726,6 +742,7 @@ Page {
                 horizontalAlignment: Text.AlignHCenter
             }
             Label {
+                textFormat: Text.PlainText
                 Layout.preferredWidth: root.timeWidth
                 text: cell.durationSeconds > 0 ? Theme.trackTime(cell.durationSeconds * 1000) : ""
                 font.family: Theme.dataFamily
@@ -756,6 +773,7 @@ Page {
             spacing: Theme.tightSpacing
             Rectangle { width: 8; height: 8; radius: 4; color: head.accent }
             Label {
+                textFormat: Text.PlainText
                 text: head.title
                 font.bold: true
                 elide: Text.ElideRight
@@ -764,6 +782,7 @@ Page {
                 Layout.fillWidth: true
             }
             Label {
+                textFormat: Text.PlainText
                 id: catalogLabel
                 objectName: head.objectName + "Catalog"
                 visible: head.catalog.length > 0
@@ -774,6 +793,7 @@ Page {
                 Layout.fillWidth: true
             }
             Label {
+                textFormat: Text.PlainText
                 text: head.count + " tracks"
                 font.family: Theme.dataFamily
                 font.pointSize: Theme.tableHeaderSize

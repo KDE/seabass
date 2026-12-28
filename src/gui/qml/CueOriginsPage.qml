@@ -115,6 +115,7 @@ Page {
         spacing: Theme.tightSpacing
 
         Label {
+            textFormat: Text.PlainText
             objectName: "cueOriginsIntro"
             Layout.fillWidth: true
             Layout.topMargin: Theme.tightSpacing
@@ -130,6 +131,7 @@ Page {
             spacing: Theme.rowSpacing
             visible: root.controller.checked
             Label {
+                textFormat: Text.PlainText
                 objectName: "cueOriginsSummary"
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
@@ -186,6 +188,7 @@ Page {
         }
 
         Label {
+            textFormat: Text.PlainText
             objectName: "cueOriginsUnreadable"
             Layout.fillWidth: true
             visible: root.controller.checked && root.controller.unreadableRecords > 0
@@ -197,6 +200,7 @@ Page {
         }
 
         Label {
+            textFormat: Text.PlainText
             objectName: "cueOriginsError"
             Layout.fillWidth: true
             visible: root.controller.errorMessage.length > 0
@@ -337,6 +341,7 @@ Page {
                             Layout.fillWidth: true
                             spacing: 1
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "rowTitle"
                                 Layout.fillWidth: true
                                 text: trackRow.title
@@ -344,6 +349,7 @@ Page {
                                 elide: Text.ElideRight
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 Layout.fillWidth: true
                                 text: trackRow.artist
                                 color: Theme.textMuted
@@ -484,6 +490,7 @@ Page {
                                         border.color: Theme.textMuted
                                     }
                                     Label {
+                                        textFormat: Text.PlainText
                                         text: "to"
                                         color: Theme.textMuted
                                     }
@@ -497,6 +504,7 @@ Page {
                                     }
                                 }
                                 Label {
+                                    textFormat: Text.PlainText
                                     objectName: "cueHistory"
                                     Layout.fillWidth: true
                                     elide: Text.ElideRight

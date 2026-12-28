@@ -175,6 +175,7 @@ Page {
             visible: root.others.length > 0
             spacing: Theme.rowSpacing
             Label {
+                textFormat: Text.PlainText
                 text: "Backup stick"
             }
             ComboBox {
@@ -410,6 +411,7 @@ Page {
                             elide: line.kind === "note" ? Text.ElideNone : Text.ElideRight
                         }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "rowLibraries"
                             visible: text.length > 0
                             text: (line.libraries ?? []).map((format) => FormatLabels.label(format)).join(", ")
@@ -443,6 +445,7 @@ Page {
                         font.pointSize: Theme.fontSmall
                     }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "rowDeclined"
                         Layout.fillWidth: true
                         visible: line.declinedBefore === true

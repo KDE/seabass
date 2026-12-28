@@ -173,6 +173,7 @@ Page {
                     spacing: Theme.tightSpacing
                     StatValue { text: statTile.value; color: statTile.valueColor }
                     Label {
+                        textFormat: Text.PlainText
                         text: statTile.unit
                         visible: statTile.unit.length > 0
                         color: Theme.textMuted
@@ -182,6 +183,7 @@ Page {
                 }
                 TableHeaderLabel { label: statTile.label }
                 Label {
+                    textFormat: Text.PlainText
                     // Wrapping is what lets the columns be equal: an
                     // unwrapped note sets the column's minimum width to
                     // its own length.
@@ -195,6 +197,7 @@ Page {
             }
 
             Label {
+                textFormat: Text.PlainText
                 objectName: "errorMessage"
                 visible: controller.errorMessage.length > 0
                 text: controller.errorMessage
@@ -235,6 +238,7 @@ Page {
                         Layout.fillWidth: true
                         spacing: Theme.cardPadding
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "scoreValue"
                             text: root.hasResults ? controller.score.score : "n/a"
                             font.family: Theme.dataFamily
@@ -246,6 +250,7 @@ Page {
                             Layout.fillWidth: true
                             spacing: Theme.tightSpacing / 3
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "speedClass"
                                 text: root.hasResults ? controller.score.speedClass + " by today's standards" : "Not measured yet"
                                 font.family: Theme.titleFamily
@@ -253,6 +258,7 @@ Page {
                                 font.pointSize: Theme.fontLarge
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "setWaitText"
                                 Layout.fillWidth: true
                                 wrapMode: Text.WordWrap
@@ -260,6 +266,7 @@ Page {
                                 text: root.hasResults ? controller.score.setWaitText : ""
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "trendLine"
                                 Layout.fillWidth: true
                                 visible: root.hasResults && (controller.trend.summary || "").length > 0
@@ -300,6 +307,7 @@ Page {
                     }
 
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         color: Theme.textMuted
@@ -322,6 +330,7 @@ Page {
                                 : controller.measure(root.stickLabel, root.rekordboxPath, root.enginePath, root.mountPoint)
                         }
                         Label {
+                            textFormat: Text.PlainText
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
                             color: Theme.textMuted
@@ -400,6 +409,7 @@ Page {
                     }
 
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         color: Theme.textMuted
@@ -416,6 +426,7 @@ Page {
                                : " · no files on the stick; measured on throwaway files")
                     }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "tailLine"
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
@@ -447,6 +458,7 @@ Page {
                     spacing: Theme.rowSpacing
 
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         color: Theme.textMuted
@@ -496,8 +508,9 @@ Page {
                                         Layout.preferredWidth: root.advisoryGroupWidth
                                         Layout.maximumWidth: root.advisoryGroupWidth
                                         spacing: Theme.tightSpacing / 3
-                                        Label { text: advisoryRow.modelData.group; font.bold: true }
+                                        Label { textFormat: Text.PlainText; text: advisoryRow.modelData.group; font.bold: true }
                                         Label {
+                                            textFormat: Text.PlainText
                                             Layout.fillWidth: true
                                             text: advisoryRow.modelData.players
                                             color: Theme.textMuted
@@ -512,6 +525,7 @@ Page {
                                         badgeColor: root.verdictColor(advisoryRow.modelData.verdict)
                                     }
                                     Label {
+                                        textFormat: Text.PlainText
                                         Layout.fillWidth: true
                                         text: advisoryRow.modelData.summary
                                         wrapMode: Text.WordWrap
@@ -538,6 +552,7 @@ Page {
                     spacing: Theme.rowSpacing
 
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         color: Theme.textMuted
@@ -572,6 +587,7 @@ Page {
                             indeterminate: controller.wearBytesTotal === 0
                         }
                         Label {
+                            textFormat: Text.PlainText
                             visible: controller.wearBusy
                             color: Theme.textMuted
                             font.pointSize: Theme.fontSmall
@@ -581,6 +597,7 @@ Page {
                                 : "Counting files..."
                         }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "wearErrorMessage"
                             Layout.fillWidth: true
                             visible: controller.wearErrorMessage.length > 0
@@ -605,12 +622,14 @@ Page {
                             Layout.fillWidth: true
                             spacing: Theme.tightSpacing
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "wearSummary"
                                 Layout.fillWidth: true
                                 wrapMode: Text.WordWrap
                                 text: controller.wearAssessment.summary || ""
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 Layout.fillWidth: true
                                 wrapMode: Text.WordWrap
                                 color: Theme.textMuted
@@ -622,6 +641,7 @@ Page {
                             Repeater {
                                 model: (controller.wearCheck.unreadable || []).slice(0, 10)
                                 delegate: Label {
+                                    textFormat: Text.PlainText
                                     required property string modelData
                                     Layout.fillWidth: true
                                     elide: Text.ElideMiddle
@@ -633,6 +653,7 @@ Page {
                             Repeater {
                                 model: (controller.wearCheck.slow || []).slice(0, 10)
                                 delegate: Label {
+                                    textFormat: Text.PlainText
                                     required property var modelData
                                     Layout.fillWidth: true
                                     elide: Text.ElideMiddle
@@ -660,6 +681,7 @@ Page {
                     spacing: Theme.rowSpacing
 
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         color: Theme.textMuted
@@ -687,6 +709,7 @@ Page {
                             implicitHeight: 20
                         }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "writeErrorMessage"
                             Layout.fillWidth: true
                             visible: controller.writeErrorMessage.length > 0
@@ -735,6 +758,7 @@ Page {
                                 badgeColor: root.verdictColor(controller.writeEstimate.cueSaveVerdict)
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "cueSaveEstimate"
                                 Layout.fillWidth: true
                                 wrapMode: Text.WordWrap
@@ -751,6 +775,7 @@ Page {
                                 badgeColor: root.verdictColor(controller.writeEstimate.exportVerdict)
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "exportEstimate"
                                 Layout.fillWidth: true
                                 wrapMode: Text.WordWrap
@@ -760,6 +785,7 @@ Page {
                             }
                         }
                         Label {
+                            textFormat: Text.PlainText
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
                             color: Theme.textMuted

@@ -264,6 +264,7 @@ Page {
         spacing: Theme.sectionSpacing
 
         Label {
+            textFormat: Text.PlainText
             objectName: "introLabel"
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
@@ -273,6 +274,7 @@ Page {
                 + "and nothing is copied before they are deleted."
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "errorLabel"
             visible: root.controller.errorMessage.length > 0
             text: root.controller.errorMessage
@@ -286,6 +288,7 @@ Page {
             visible: root.controller.canCarryOn === true
             spacing: 8
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 text: "The USB Stick is back and checked. Carry on lists it again and ticks what is left of "
@@ -298,6 +301,7 @@ Page {
             }
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "unreadableLabel"
             visible: (root.controller.unreadableFolders || []).length > 0
             text: "Could not read all of: " + (root.controller.unreadableFolders || []).join(", ")
@@ -311,12 +315,14 @@ Page {
             Layout.fillWidth: true
             spacing: Theme.rowSpacing
             Label {
+                textFormat: Text.PlainText
                 objectName: "totalLabel"
                 text: root.totalLine
                 font.bold: true
             }
             Item { Layout.fillWidth: true }
             Label {
+                textFormat: Text.PlainText
                 objectName: "selectedLabel"
                 visible: root.recordingCount > 0
                 text: root.selectedCount + " selected (" + Theme.humanBytes(root.controller.selectedBytes) + ")"
@@ -502,6 +508,7 @@ Page {
                         Layout.fillWidth: true
                         spacing: 0
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "fileNameLabel"
                             Layout.fillWidth: true
                             text: row.fileName
@@ -509,6 +516,7 @@ Page {
                             font.bold: true
                         }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "detailsLabel"
                             Layout.fillWidth: true
                             text: row.details
@@ -536,6 +544,7 @@ Page {
                         onClicked: root.keepController.showInFolder(saveState.kept.flacPath)
                     }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "sizeLabel"
                         text: Theme.humanBytes(row.sizeBytes)
                         color: Theme.textMuted
@@ -582,6 +591,7 @@ Page {
         }
 
         Label {
+            textFormat: Text.PlainText
             objectName: "leftAloneLabel"
             visible: root.leftAloneLine.length > 0
             Layout.fillWidth: true
@@ -593,6 +603,7 @@ Page {
         // Another stick's recording is being saved: this stick's jobs wait
         // for it, one job at a time.
         Label {
+            textFormat: Text.PlainText
             objectName: "otherStickKeepLabel"
             Layout.fillWidth: true
             visible: root.keepRunsElsewhere && (root.keepOffered || root.keepWorking)

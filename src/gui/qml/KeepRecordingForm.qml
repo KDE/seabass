@@ -220,35 +220,35 @@ Item {
             columnSpacing: Theme.rowSpacing
             rowSpacing: Theme.tightSpacing
 
-            Label { text: qsTr("Artist") }
+            Label { textFormat: Text.PlainText; text: qsTr("Artist") }
             TextField {
                 id: artistField
                 objectName: "keepArtistField"
                 Layout.fillWidth: true
                 onAccepted: keepDialog.start()
             }
-            Label { text: qsTr("Track name") }
+            Label { textFormat: Text.PlainText; text: qsTr("Track name") }
             TextField {
                 id: titleField
                 objectName: "keepTitleField"
                 Layout.fillWidth: true
                 onAccepted: keepDialog.start()
             }
-            Label { text: qsTr("Album") }
+            Label { textFormat: Text.PlainText; text: qsTr("Album") }
             TextField {
                 id: albumField
                 objectName: "keepAlbumField"
                 Layout.fillWidth: true
                 onAccepted: keepDialog.start()
             }
-            Label { text: qsTr("Genre") }
+            Label { textFormat: Text.PlainText; text: qsTr("Genre") }
             TextField {
                 id: genreField
                 objectName: "keepGenreField"
                 Layout.fillWidth: true
                 onAccepted: keepDialog.start()
             }
-            Label { text: qsTr("Year") }
+            Label { textFormat: Text.PlainText; text: qsTr("Year") }
             TextField {
                 id: yearField
                 objectName: "keepYearField"
@@ -258,6 +258,7 @@ Item {
                 onAccepted: keepDialog.start()
             }
             Label {
+                textFormat: Text.PlainText
                 Layout.alignment: Qt.AlignTop
                 text: qsTr("Cover")
             }
@@ -323,7 +324,7 @@ Item {
                     }
                 }
             }
-            Label { text: qsTr("Folder") }
+            Label { textFormat: Text.PlainText; text: qsTr("Folder") }
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Theme.rowSpacing

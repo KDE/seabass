@@ -62,6 +62,7 @@ Rectangle {
             Layout.alignment: Qt.AlignVCenter
             spacing: Theme.tightSpacing
             Label {
+                textFormat: Text.PlainText
                 id: headline
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
@@ -69,6 +70,7 @@ Rectangle {
                 font.pointSize: Theme.fontMedium
             }
             Label {
+                textFormat: Text.PlainText
                 id: detailLabel
                 Layout.fillWidth: true
                 visible: text.length > 0

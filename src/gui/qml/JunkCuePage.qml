@@ -230,6 +230,7 @@ Page {
             }
             Item { Layout.fillWidth: true }
             Label {
+                textFormat: Text.PlainText
                 text: "Playlist:"
                 color: Theme.textMuted
             }
@@ -325,6 +326,7 @@ Page {
         spacing: 8
 
         Label {
+            textFormat: Text.PlainText
             visible: consistencyController.errorMessage.length > 0
             text: consistencyController.errorMessage
             color: Theme.danger
@@ -332,6 +334,7 @@ Page {
             Layout.fillWidth: true
         }
         Label {
+            textFormat: Text.PlainText
             visible: consistencyController.statusMessage.length > 0
             text: consistencyController.statusMessage
             color: Theme.good
@@ -364,6 +367,7 @@ Page {
                 anchors.margins: 10
                 spacing: 12
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "junkCueSummary"
                     // The scope belongs beside the count. Narrowed to a
                     // playlist, this page answers a different question
@@ -595,6 +599,7 @@ Page {
                             Layout.fillWidth: true
                             spacing: 6
                             Label {
+                                textFormat: Text.PlainText
                                 text: junkDelegate.title
                                 font.bold: true
                                 elide: Text.ElideRight
@@ -611,6 +616,7 @@ Page {
                                 implicitWidth: streamingLabel.implicitWidth + 8
                                 implicitHeight: streamingLabel.implicitHeight + 4
                                 Label {
+                                    textFormat: Text.PlainText
                                     id: streamingLabel
                                     anchors.centerIn: parent
                                     text: junkDelegate.streamingSource
@@ -621,6 +627,7 @@ Page {
                             }
                         }
                         Label {
+                            textFormat: Text.PlainText
                             text: junkDelegate.artist
                             color: Theme.textMuted
                             elide: Text.ElideRight
@@ -636,12 +643,14 @@ Page {
                         Layout.preferredWidth: Theme.scaled(50)
                     }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "rowCell_bpm"
                         opacity: junkDelegate.firstOfTrack ? 1 : 0
                         text: root.formatBpm(junkDelegate.track.bpm || 0)
                         Layout.preferredWidth: 50
                     }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "rowCell_duration"
                         opacity: junkDelegate.firstOfTrack ? 1 : 0
                         text: root.formatDuration(junkDelegate.track.durationMs || 0)
@@ -668,6 +677,7 @@ Page {
                         Layout.maximumWidth: Theme.scaled(220)
                         spacing: 0
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "junkCueWhich"
                             text: junkDelegate.cueLabel + " at " + root.formatCuePosition(junkDelegate.positionMs)
                             elide: Text.ElideRight
@@ -675,6 +685,7 @@ Page {
                             font.pointSize: Theme.fontSmall
                         }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "junkCueReason"
                             visible: junkDelegate.reason.length > 0
                             text: junkDelegate.reason
@@ -694,6 +705,7 @@ Page {
                         implicitWidth: junkFormatLabelText.implicitWidth + 8
                         implicitHeight: junkFormatLabelText.implicitHeight + 4
                         Label {
+                            textFormat: Text.PlainText
                             id: junkFormatLabelText
                             anchors.centerIn: parent
                             text: root.formatLabel(junkDelegate.format)
@@ -722,6 +734,7 @@ Page {
         }
 
         Label {
+            textFormat: Text.PlainText
             Layout.alignment: Qt.AlignHCenter
             Layout.topMargin: 24
             Layout.bottomMargin: 12

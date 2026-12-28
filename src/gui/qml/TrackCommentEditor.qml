@@ -128,6 +128,7 @@ Item {
         anchors.right: parent.right
         spacing: Theme.tightSpacing
         Label {
+            textFormat: Text.PlainText
             id: shownText
             objectName: "commentText"
             Layout.fillWidth: true
@@ -248,6 +249,7 @@ Item {
     // "58 of 64", only within ten of the limit: most comments never come
     // close, and a counter on every edit would weigh the pane down.
     Label {
+        textFormat: Text.PlainText
         id: counter
         objectName: "commentCounter"
         visible: root.editing && root.editLimit !== null && root.editLimit.limited === true

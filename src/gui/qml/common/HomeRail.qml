@@ -300,6 +300,7 @@ FocusScope {
             }
 
             Label {
+                textFormat: Text.PlainText
                 objectName: "railNoSticks"
                 visible: stickRepeater.count === 0
                 // Its own width in the compact form (undefined resets it to
@@ -609,6 +610,7 @@ FocusScope {
                 Layout.alignment: Qt.AlignVCenter
             }
             Label {
+                textFormat: Text.PlainText
                 id: name
                 objectName: "railText"
                 text: entry.text

@@ -214,6 +214,7 @@ Rectangle {
             }
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "playlistRowName"
             text: root.label.length > 0 ? root.label : root.name
             Layout.fillWidth: true
@@ -224,6 +225,7 @@ Rectangle {
             color: root.pendingDelete || root.pendingNew || root.pendingRename || root.pendingMove ? Theme.textMuted : Theme.text
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "playlistRowCount"
             visible: root.showsCount
             text: root.pendingNew ? (root.countChange > 0 ? qsTr("new (%1)").arg(root.countChange) : qsTr("new"))

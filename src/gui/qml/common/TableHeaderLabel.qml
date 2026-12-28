@@ -15,6 +15,7 @@ import SeabassGui
 // already inherits `text` from Label silently shadows it instead of
 // promoting it, leaving the real label blank.
 Label {
+    textFormat: Text.PlainText
     id: root
     required property string label
 

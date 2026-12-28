@@ -31,6 +31,7 @@ HealthCheckPage {
     }
 
     Label {
+        textFormat: Text.PlainText
         objectName: "accentNamesSummary"
         Layout.fillWidth: true
         wrapMode: Text.WordWrap
@@ -111,6 +112,7 @@ HealthCheckPage {
                     Layout.fillWidth: true
                     spacing: Theme.tightSpacing
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         elide: Text.ElideRight
                         font.bold: true
@@ -118,6 +120,7 @@ HealthCheckPage {
                             : root.shortPath(nameRow.modelData.expectedPath)
                     }
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         elide: Text.ElideMiddle
                         color: Theme.textMuted
@@ -125,6 +128,7 @@ HealthCheckPage {
                             + nameRow.modelData.libraries + " · " + nameRow.modelData.expectedPath
                     }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "state_" + nameRow.modelData.expectedPath
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap

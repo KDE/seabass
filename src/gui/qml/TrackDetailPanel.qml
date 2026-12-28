@@ -530,6 +530,7 @@ Pane {
             Layout.margins: 8
             spacing: 8
             Label {
+                textFormat: Text.PlainText
                 text: "Track"
                 font.family: Theme.titleFamily
                 font.weight: Font.Bold
@@ -611,6 +612,7 @@ Pane {
             ColumnLayout {
                 spacing: 1
                 Label {
+                    textFormat: Text.PlainText
                     text: panel.trackTitle
                     font.bold: true
                     font.pointSize: Theme.fontMedium
@@ -618,6 +620,7 @@ Pane {
                     elide: Text.ElideRight
                 }
                 Label {
+                    textFormat: Text.PlainText
                     text: panel.trackArtist
                     color: Theme.textMuted
                     Layout.fillWidth: true
@@ -627,6 +630,7 @@ Pane {
                 // album is part of how a record is named, not a
                 // measurement of it.
                 Label {
+                    textFormat: Text.PlainText
                     visible: panel.trackAlbum.length > 0
                     text: panel.trackAlbum
                     color: Theme.textMuted
@@ -647,6 +651,7 @@ Pane {
                     // at, not prose, and at body size six rows of it shouted
                     // over the track's own title.
                     component FactLabel: Label {
+                        textFormat: Text.PlainText
                         color: Theme.textMuted
                         font.pointSize: Theme.fontSmall
                         horizontalAlignment: Text.AlignRight
@@ -655,6 +660,7 @@ Pane {
                     // Numbers in the tabular face, so the column of them
                     // lines up digit for digit.
                     component FactValue: Label {
+                        textFormat: Text.PlainText
                         font.family: Theme.dataFamily
                         font.pointSize: Theme.fontSmall
                         Layout.alignment: Qt.AlignVCenter
@@ -742,6 +748,7 @@ Pane {
                         spacing: 3
                         Layout.alignment: Qt.AlignVCenter
                         Label {
+                            textFormat: Text.PlainText
                             text: panel.trackBitrate
                             font.family: Theme.dataFamily
                             font.pointSize: Theme.fontSmall
@@ -750,6 +757,7 @@ Pane {
                         // is being compared between two copies of a track,
                         // the unit is the same every time.
                         Label {
+                            textFormat: Text.PlainText
                             text: "kbps"
                             color: Theme.textMuted
                             font.pointSize: Theme.fontSmall
@@ -877,6 +885,7 @@ Pane {
                     Behavior on opacity { NumberAnimation { duration: 120 } }
 
                     Label {
+                        textFormat: Text.PlainText
                         anchors.centerIn: parent
                         text: "\u25b6"
                         color: "white"
@@ -905,6 +914,7 @@ Pane {
             signal undo()
             spacing: 0
             Label {
+                textFormat: Text.PlainText
                 text: "Unsaved"
                 color: Theme.warnText
                 font.pointSize: Theme.fontSmall
@@ -925,7 +935,7 @@ Pane {
             spacing: 2
             RowLayout {
                 spacing: Theme.tightSpacing
-                Label { text: "Comment"; color: Theme.textMuted }
+                Label { textFormat: Text.PlainText; text: "Comment"; color: Theme.textMuted }
                 PendingMark {
                     objectName: "commentPendingMark"
                     visible: panel.commentPending
@@ -969,6 +979,7 @@ Pane {
             spacing: 2
             // Why this track's rating and comment cannot be changed here.
             Label {
+                textFormat: Text.PlainText
                 objectName: "trackEditRefusal"
                 visible: panel.canEditTrack && panel.commentLimit.refusal.length > 0
                     && (panel.commentLimit.known === true || panel.commentLimit.failed === true)
@@ -982,6 +993,7 @@ Pane {
             // A genre Seabass cannot read (#370): why, and what to do. Not
             // "no genre", and not offered for editing.
             Label {
+                textFormat: Text.PlainText
                 objectName: "genreUnreadableNote"
                 visible: panel.genreEditable && panel.commentLimit.known === true
                     && panel.commentLimit.genreReadable === false
@@ -1000,6 +1012,7 @@ Pane {
                 onClicked: panel.trackEditController.invalidate()
             }
             Label {
+                textFormat: Text.PlainText
                 objectName: "trackEditError"
                 visible: panel.trackEditController !== null && panel.trackEditController.errorMessage.length > 0
                 text: panel.trackEditController !== null ? panel.trackEditController.errorMessage : ""
@@ -1010,6 +1023,7 @@ Pane {
         }
 
         Label {
+            textFormat: Text.PlainText
             visible: panel.trackStreamingSource.length > 0
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
@@ -1019,6 +1033,7 @@ Pane {
         }
 
         Label {
+            textFormat: Text.PlainText
             objectName: "trackDamagedAudioNote"
             visible: text.length > 0
             Layout.fillWidth: true
@@ -1161,6 +1176,7 @@ Pane {
         }
 
         Label {
+            textFormat: Text.PlainText
             visible: panel.addCueEnabled && panel.pendingPositionMs < 0
                 && panel.trackStreamingSource.length === 0
             text: "Click the waveform above to add a cue there, or drag to add a loop."
@@ -1182,6 +1198,7 @@ Pane {
                 Layout.fillWidth: true
                 spacing: 8
                 Label {
+                    textFormat: Text.PlainText
                     font.bold: true
                     text: panel.pendingLoopEndMs >= 0
                         ? "Add loop " + panel.formatDuration(panel.pendingPositionMs / 1000)
@@ -1192,7 +1209,7 @@ Pane {
                 // Loops always occupy a hot slot -- same
                 // constraint the hardware itself has, no
                 // memory-loop equivalent exists to offer here.
-                Label { text: "Kind:"; visible: panel.pendingLoopEndMs < 0 }
+                Label { textFormat: Text.PlainText; text: "Kind:"; visible: panel.pendingLoopEndMs < 0 }
                 ComboBox {
                     id: cueKindCombo
                     model: ["Hot", "Memory"]
@@ -1200,6 +1217,7 @@ Pane {
                     visible: panel.pendingLoopEndMs < 0
                 }
                 Label {
+                    textFormat: Text.PlainText
                     text: "Slot:"
                     visible: panel.pendingLoopEndMs >= 0 || cueKindCombo.currentIndex === 0
                 }
@@ -1217,6 +1235,7 @@ Pane {
                 placeholderText: "Comment (optional)"
             }
             Label {
+                textFormat: Text.PlainText
                 // AddCueController refuses this too (belt and
                 // suspenders), but saying so up front skips a
                 // pointless rescan-then-fail round trip -- see
@@ -1230,6 +1249,7 @@ Pane {
                 Layout.fillWidth: true
             }
             Label {
+                textFormat: Text.PlainText
                 visible: addCueController.errorMessage.length > 0
                 text: addCueController.errorMessage
                 color: Theme.danger
@@ -1237,6 +1257,7 @@ Pane {
                 Layout.fillWidth: true
             }
             Label {
+                textFormat: Text.PlainText
                 visible: addCueController.statusMessage.length > 0
                 text: addCueController.statusMessage
                 color: Theme.good
@@ -1253,6 +1274,7 @@ Pane {
                     implicitHeight: 20
                 }
                 Label {
+                    textFormat: Text.PlainText
                     visible: addCueController.busy
                     text: "Adding..."
                     color: Theme.textMuted
@@ -1292,6 +1314,7 @@ Pane {
             Layout.fillWidth: true
             spacing: 4
             Label {
+                textFormat: Text.PlainText
                 objectName: "unsavedCuesTitle"
                 visible: panel.pendingCues.length + panel.pendingPads.length > 0
                 text: "Unsaved on this track"
@@ -1307,6 +1330,7 @@ Pane {
                     Layout.fillWidth: true
                     spacing: 8
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         elide: Text.ElideRight
                         color: Theme.text
@@ -1362,12 +1386,14 @@ Pane {
 
 
         Label {
+            textFormat: Text.PlainText
             text: "Playlists"
             font.bold: true
             color: Theme.textMuted
             font.pointSize: Theme.fontSmall
         }
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
             text: panel.trackPlaylistNames.length > 0
@@ -1440,6 +1466,7 @@ Pane {
                             }
                         }
                         Label {
+                            textFormat: Text.PlainText
                             text: artistTrackRow.modelData.title
                             Layout.fillWidth: true
                             elide: Text.ElideRight
@@ -1451,6 +1478,7 @@ Pane {
                         }
                         // m:ss, to the second, like the track's own length.
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "artistTrackDuration"
                             visible: artistTrackRow.modelData.durationSeconds > 0
                             text: panel.formatDuration(artistTrackRow.modelData.durationSeconds)
@@ -1462,6 +1490,7 @@ Pane {
             }
 
             Label {
+                textFormat: Text.PlainText
                 objectName: "artistTracksMore"
                 readonly property int more: panel.artistTrackCount - panel.artistTracks.length
                 visible: more > 0

@@ -11,6 +11,7 @@ import SeabassGui
 // not ticked. One wording for every page. The page sets `visible` from the
 // row's changedSinceChosen, and gives it its width.
 Label {
+    textFormat: Text.PlainText
     id: note
     objectName: "changedSinceChosenNote"
 

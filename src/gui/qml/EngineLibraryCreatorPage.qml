@@ -164,6 +164,7 @@ Page {
                     anchors.fill: parent
                     spacing: 4
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "includedText"
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
@@ -172,6 +173,7 @@ Page {
                             + "memory cue of a track becomes its cue point."
                     }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "includedNote"
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
@@ -199,6 +201,7 @@ Page {
             }
 
             Label {
+                textFormat: Text.PlainText
                 visible: controller.errorMessage.length > 0
                 text: controller.errorMessage
                 color: Theme.danger
@@ -206,6 +209,7 @@ Page {
                 Layout.fillWidth: true
             }
             Label {
+                textFormat: Text.PlainText
                 visible: controller.statusMessage.length > 0
                 text: controller.statusMessage
                 color: Theme.good
@@ -221,6 +225,7 @@ Page {
                 visible: controller.canCarryOn === true && controller.carryOnRemoves.length === 0
                 spacing: 8
                 Label {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     text: "The USB Stick is back and checked. Carry On shows what the stopped copy left on it; "
@@ -238,6 +243,7 @@ Page {
                 visible: controller.canCarryOn === true && controller.carryOnRemoves.length > 0
                 spacing: 8
                 Label {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     text: "The stopped copy left these on the USB Stick. OK removes them, and only them, then "
@@ -246,6 +252,7 @@ Page {
                 Repeater {
                     model: controller.carryOnRemoves
                     delegate: Label {
+                        textFormat: Text.PlainText
                         required property string modelData
                         Layout.fillWidth: true
                         elide: Text.ElideMiddle

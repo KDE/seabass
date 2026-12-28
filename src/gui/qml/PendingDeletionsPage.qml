@@ -184,6 +184,7 @@ Page {
         spacing: 8
 
         Label {
+            textFormat: Text.PlainText
             objectName: "errorLabel"
             visible: text.length > 0
             text: root.cleanupController.errorMessage.length > 0 ? root.cleanupController.errorMessage
@@ -197,6 +198,7 @@ Page {
             Layout.fillWidth: true
             spacing: 12
             Label {
+                textFormat: Text.PlainText
                 objectName: "freeUpSpaceIntro"
                 text: "Tick what to remove, then press Free Up Space. Nothing is removed before that."
                 color: Theme.textMuted
@@ -229,18 +231,21 @@ Page {
             Layout.fillWidth: true
             spacing: 12
             Label {
+                textFormat: Text.PlainText
                 objectName: "pendingCountLabel"
                 text: root.plural(pendingListView.count, "file from earlier cleanups is orphaned but still on disk",
                                   "files from earlier cleanups are orphaned but still on disk")
                 font.bold: true
             }
             Label {
+                textFormat: Text.PlainText
                 visible: pendingListView.count > 0
                 text: "(" + root.cleanupController.totalPendingBytesHuman + " total)"
                 color: Theme.textMuted
             }
             Item { Layout.fillWidth: true }
             Label {
+                textFormat: Text.PlainText
                 objectName: "pendingSelectedLabel"
                 visible: root.cleanupController.pendingDeletionsIncludedCount > 0
                 text: root.cleanupController.pendingDeletionsIncludedCount + " selected ("
@@ -298,12 +303,14 @@ Page {
                                                              : "Delete this file when you press Free Up Space"
                     }
                     Label {
+                        textFormat: Text.PlainText
                         text: pendingDelegate.title.length > 0 || pendingDelegate.artist.length > 0
                             ? root.shown(pendingDelegate.title) + ", " + root.shown(pendingDelegate.artist) : "-"
                         elide: Text.ElideRight
                         Layout.preferredWidth: 260
                     }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "pendingPathLabel"
                         text: pendingDelegate.needed ? root.neededText : root.shown(pendingDelegate.filePath)
                         elide: Text.ElideMiddle
@@ -313,12 +320,14 @@ Page {
                     // Which catalog's cleanup orphaned it; the save
                     // checks every catalog regardless.
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "orphanedByLabel"
                         text: pendingDelegate.format === "engine" ? "Engine cleanup" : "rekordbox cleanup"
                         color: Theme.textMuted
                         Layout.preferredWidth: 120
                     }
                     Label {
+                        textFormat: Text.PlainText
                         text: root.shown(pendingDelegate.sizeHuman)
                         color: Theme.textMuted
                         Layout.preferredWidth: 70
@@ -341,12 +350,14 @@ Page {
             Layout.topMargin: 8
             spacing: 12
             Label {
+                textFormat: Text.PlainText
                 objectName: "staleBackupCountLabel"
                 text: root.plural(root.cleanupController.staleBackupCount, "backup from earlier saves is no longer needed",
                                   "backups from earlier saves are no longer needed")
                 font.bold: true
             }
             Label {
+                textFormat: Text.PlainText
                 visible: root.cleanupController.staleBackupCount > 0
                 text: "(" + root.cleanupController.staleBackupBytesHuman + " total)"
                 color: Theme.textMuted
@@ -354,6 +365,7 @@ Page {
             Item { Layout.fillWidth: true }
         }
         Label {
+            textFormat: Text.PlainText
             text: "Seabass backs up the files it is about to change before every save. Only the latest save "
                 + "can be undone from inside Seabass, so earlier backups only take space. Backups you asked "
                 + "for yourself are not listed here."
@@ -404,17 +416,20 @@ Page {
                                                             : "Delete this backup when you press Free Up Space"
                     }
                     Label {
+                        textFormat: Text.PlainText
                         text: root.shown(backupDelegate.modelData.when)
                         elide: Text.ElideRight
                         Layout.preferredWidth: 260
                     }
                     Label {
+                        textFormat: Text.PlainText
                         text: backupDelegate.needed ? root.neededText : root.shown(backupDelegate.modelData.label)
                         elide: Text.ElideMiddle
                         color: backupDelegate.needed ? Theme.warnText : Theme.textMuted
                         Layout.fillWidth: true
                     }
                     Label {
+                        textFormat: Text.PlainText
                         text: root.shown(backupDelegate.modelData.sizeHuman)
                         color: Theme.textMuted
                         Layout.preferredWidth: 70

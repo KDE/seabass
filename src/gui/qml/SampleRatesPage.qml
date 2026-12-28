@@ -22,6 +22,7 @@ HealthCheckPage {
     checkTitle: "Sample Rates"
 
     Label {
+        textFormat: Text.PlainText
         objectName: "sampleRateSummary"
         Layout.fillWidth: true
         wrapMode: Text.WordWrap
@@ -60,6 +61,7 @@ HealthCheckPage {
                 : consistencyController?.fillSampleRates()
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "stagedSampleRatesNote"
             visible: consistencyController?.sampleRateFillStaged ?? false
             text: "staged, not saved yet"

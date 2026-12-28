@@ -164,6 +164,7 @@ Item {
     }
 
     Label {
+        textFormat: Text.PlainText
         id: oldLabel
         objectName: "cueStripOldLabel"
         text: qsTr("old")
@@ -173,6 +174,7 @@ Item {
         x: root.sideAway(root.oldCueMs, root.newCueMs, width)
     }
     Label {
+        textFormat: Text.PlainText
         id: newLabel
         objectName: "cueStripNewLabel"
         text: qsTr("new")
@@ -183,6 +185,7 @@ Item {
         x: root.sideAway(root.newCueMs, root.oldCueMs, width)
     }
     Label {
+        textFormat: Text.PlainText
         id: oldEndLabel
         objectName: "cueStripOldEndLabel"
         visible: root.oldEndShown
@@ -193,6 +196,7 @@ Item {
         x: root.sideAway(root.oldEndMs, root.newEndMs, width)
     }
     Label {
+        textFormat: Text.PlainText
         id: newEndLabel
         objectName: "cueStripNewEndLabel"
         visible: root.newEndShown

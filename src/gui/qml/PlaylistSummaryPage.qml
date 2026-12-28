@@ -201,6 +201,7 @@ Item {
                     Layout.fillWidth: true
                     spacing: Theme.tightSpacing / 2
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "summaryPageKicker"
                         text: page.folder ? qsTr("FOLDER") : qsTr("PLAYLIST")
                         color: Theme.accent
@@ -208,6 +209,7 @@ Item {
                         font.pointSize: Theme.fontSmall
                     }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "summaryPageTitle"
                         Layout.fillWidth: true
                         text: page.title
@@ -217,6 +219,7 @@ Item {
                         elide: Text.ElideRight
                     }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "summaryPageLine"
                         Layout.fillWidth: true
                         text: page.lineText
@@ -245,6 +248,7 @@ Item {
             }
 
             Label {
+                textFormat: Text.PlainText
                 objectName: "summaryPlayNote"
                 Layout.fillWidth: true
                 Layout.topMargin: Theme.rowSpacing
@@ -255,6 +259,7 @@ Item {
             }
 
             Label {
+                textFormat: Text.PlainText
                 objectName: "summaryPageEmpty"
                 Layout.fillWidth: true
                 Layout.topMargin: Theme.sectionSpacing
@@ -300,6 +305,7 @@ Item {
                 visible: coverRow.visible
                 spacing: Theme.tightSpacing / 2
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "middleTitle"
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignHCenter
@@ -312,6 +318,7 @@ Item {
                     transform: Translate { y: page.nameShift }
                 }
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "middleArtist"
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignHCenter
@@ -342,6 +349,7 @@ Item {
                         anchors.fill: parent
                         spacing: Theme.rowSpacing
                         Label {
+                            textFormat: Text.PlainText
                             text: qsTr("BPM")
                             color: Theme.textMuted
                             font.bold: true
@@ -358,6 +366,7 @@ Item {
                             hoverPosition: bpmHover.point.position
                         }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "summaryBpmNone"
                             visible: !bpmStrip.visible
                             text: qsTr("No track has a tempo yet.")
@@ -376,12 +385,14 @@ Item {
                         anchors.fill: parent
                         spacing: Theme.rowSpacing
                         Label {
+                            textFormat: Text.PlainText
                             text: qsTr("KEYS")
                             color: Theme.textMuted
                             font.bold: true
                             font.pointSize: Theme.fontSmall
                         }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "summaryKeysNone"
                             visible: page.keys.length === 0
                             text: qsTr("No track has a key yet.")
@@ -417,6 +428,7 @@ Item {
                                             color: keyEntry.modelData.camelot.length > 0
                                                 ? Theme.colorForKey(keyEntry.modelData.camelot) : Theme.groupBackground
                                             Label {
+                                                textFormat: Text.PlainText
                                                 id: keyText
                                                 anchors.centerIn: parent
                                                 text: parent.text
@@ -426,6 +438,7 @@ Item {
                                             }
                                         }
                                         Label {
+                                            textFormat: Text.PlainText
                                             objectName: "summaryKeyCount" + keyEntry.index
                                             text: String(keyEntry.modelData.count)
                                             font.family: Theme.dataFamily
@@ -433,6 +446,7 @@ Item {
                                     }
                                 }
                                 Label {
+                                    textFormat: Text.PlainText
                                     objectName: "summaryKeysMore"
                                     readonly property int more: page.keys.length - page.topKeys.length
                                     visible: more > 0
@@ -455,12 +469,14 @@ Item {
                         anchors.fill: parent
                         spacing: Theme.rowSpacing
                         Label {
+                            textFormat: Text.PlainText
                             text: qsTr("CUE POINTS")
                             color: Theme.textMuted
                             font.bold: true
                             font.pointSize: Theme.fontSmall
                         }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "summaryCuesLine"
                             text: qsTr("%1 with, %2 without").arg(page.withCues).arg(page.withoutCues)
                             font.family: Theme.dataFamily
@@ -483,6 +499,7 @@ Item {
                             }
                         }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "summaryCuesShare"
                             Layout.fillWidth: true
                             text: qsTr("%1% of the tracks have cue points").arg(page.preparedOfHundred)

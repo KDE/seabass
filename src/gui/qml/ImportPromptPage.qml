@@ -17,6 +17,7 @@ HealthCheckPage {
     checkTitle: "The Player's Import Prompt"
 
     Label {
+        textFormat: Text.PlainText
         objectName: "importPromptSummary"
         Layout.fillWidth: true
         wrapMode: Text.WordWrap
@@ -52,6 +53,7 @@ HealthCheckPage {
                 : consistencyController?.markRekordboxImported()
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "stagedImportMarkNote"
             visible: consistencyController?.importMarkStaged ?? false
             text: "staged, not saved yet"

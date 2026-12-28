@@ -217,6 +217,7 @@ Page {
         spacing: Theme.sectionSpacing
 
         Label {
+            textFormat: Text.PlainText
             objectName: "pageIntro"
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
@@ -238,6 +239,7 @@ Page {
             spacing: Theme.rowSpacing
 
             Label {
+                textFormat: Text.PlainText
                 text: "Restore metadata from:"
                 color: Theme.textMuted
                 font.pointSize: Theme.fontNormal
@@ -269,6 +271,7 @@ Page {
             }
 
             Label {
+                textFormat: Text.PlainText
                 text: "Playlist:"
                 color: Theme.textMuted
                 font.pointSize: Theme.fontNormal
@@ -339,6 +342,7 @@ Page {
             spacing: Theme.tightSpacing
 
             Label {
+                textFormat: Text.PlainText
                 objectName: "matchSummary"
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
@@ -427,6 +431,7 @@ Page {
                     }
                 }
                 Label {
+                    textFormat: Text.PlainText
                     visible: analysisStickPicker.visible
                     text: "from:"
                     color: Theme.textMuted
@@ -452,6 +457,7 @@ Page {
                 }
             }
             Label {
+                textFormat: Text.PlainText
                 objectName: "analysesHelp"
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
@@ -683,6 +689,7 @@ Page {
 
                 detailItems: [
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "gridOverCuesLabel"
                         width: parent ? parent.width : implicitWidth
                         visible: proposalRow.leftOverCues

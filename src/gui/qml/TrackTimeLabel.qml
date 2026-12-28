@@ -91,6 +91,7 @@ AbstractButton {
     ToolTip.text: root.remaining ? "Show the time played" : "Show the time left"
 
     contentItem: Label {
+        textFormat: Text.PlainText
         objectName: "trackTimeText"
         text: root.shownText
         color: root.hovered || root.visualFocus ? Theme.text : Theme.textMuted

@@ -296,6 +296,7 @@ PanelPopup {
             Layout.preferredHeight: root.infoRowHeight
             spacing: 12
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 Layout.preferredWidth: 1
                 Layout.alignment: Qt.AlignTop
@@ -308,6 +309,7 @@ PanelPopup {
                     : "Showing how every key relates to " + root.wedgeLabel(root.originNumber, root.originIsMinor) + "."
             }
             Label {
+                textFormat: Text.PlainText
                 id: hoverInfoLabel
                 objectName: "wheelHoverInfo"
                 Layout.fillWidth: true
@@ -337,6 +339,7 @@ PanelPopup {
                 id: infoProbes
                 model: root.legendEntries
                 delegate: Text {
+                    textFormat: Text.PlainText
                     required property var modelData
                     width: hoverInfoLabel.width
                     wrapMode: Text.WordWrap
@@ -480,6 +483,7 @@ PanelPopup {
                     strokeW: 3
                 }
                 Label {
+                    textFormat: Text.PlainText
                     x: Theme.snap(wheel.cx + segment.midR * Math.cos(segment.centreRad) - width / 2)
                     y: Theme.snap(wheel.cy + segment.midR * Math.sin(segment.centreRad) - height / 2)
                     text: root.wedgeLabel(segment.number, segment.minor)
@@ -652,6 +656,7 @@ PanelPopup {
                         Behavior on scale { SpringAnimation { spring: 4.5; damping: 0.22; epsilon: 0.01 } }
                     }
                     Label {
+                        textFormat: Text.PlainText
                         text: legendItem.modelData.label
                         font.pointSize: Theme.fontTiny
                         color: legendHover.hovered ? Theme.text : Theme.textMuted

@@ -24,6 +24,7 @@ HealthCheckPage {
         && !consistencyController?.stickReadOnly
 
     Label {
+        textFormat: Text.PlainText
         objectName: "cueTableSummary"
         visible: root.checked
         Layout.fillWidth: true
@@ -35,6 +36,7 @@ HealthCheckPage {
     }
 
     Label {
+        textFormat: Text.PlainText
         objectName: "cueTableExplanation"
         visible: root.checked && root.rows.length > 0
         Layout.fillWidth: true
@@ -46,6 +48,7 @@ HealthCheckPage {
     }
 
     Label {
+        textFormat: Text.PlainText
         objectName: "cueTableLeftAlone"
         visible: root.checked && root.leftAloneCount > 0
         Layout.fillWidth: true
@@ -103,12 +106,14 @@ HealthCheckPage {
                         Layout.fillWidth: true
                         spacing: 0
                         Label {
+                            textFormat: Text.PlainText
                             Layout.fillWidth: true
                             elide: Text.ElideRight
                             font.bold: true
                             text: tableRow.modelData.title.length > 0 ? tableRow.modelData.title : tableRow.modelData.filePath
                         }
                         Label {
+                            textFormat: Text.PlainText
                             Layout.fillWidth: true
                             elide: Text.ElideMiddle
                             color: Theme.textMuted
@@ -116,12 +121,14 @@ HealthCheckPage {
                                 + tableRow.modelData.filePath
                         }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "extra_" + tableRow.modelData.contentId
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
                             text: "Only in the table: " + tableRow.modelData.extra
                         }
                         Label {
+                            textFormat: Text.PlainText
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
                             color: Theme.textMuted

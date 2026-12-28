@@ -139,6 +139,7 @@ Page {
                 onBesideWidthChanged: flow.relayout()
 
                 component FlowLabel: Label {
+                    textFormat: Text.PlainText
                     id: flowLabel
                     wrapMode: Text.WordWrap
                     width: parent ? parent.width : 0
@@ -327,6 +328,7 @@ Page {
             }
 
             Label {
+                textFormat: Text.PlainText
                 objectName: "supportThanks"
                 text: "Thank you."
                 font.pointSize: Theme.baseFontPointSize * 1.1

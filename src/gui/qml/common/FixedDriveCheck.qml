@@ -23,6 +23,7 @@ ColumnLayout {
     spacing: 6
 
     Label {
+        textFormat: Text.PlainText
         objectName: "fixedDriveExplanation"
         Layout.fillWidth: true
         wrapMode: Text.WordWrap

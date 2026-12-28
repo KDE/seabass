@@ -455,6 +455,7 @@ Item {
         // A group with nothing to offer this stick says so, under the
         // heading the pane shows, rather than leaving a blank.
         Label {
+            textFormat: Text.PlainText
             objectName: "nothingHereLabel"
             Layout.fillWidth: true
             // On the pane's one text edge, with the cards' text and the

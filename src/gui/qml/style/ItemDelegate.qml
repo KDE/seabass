@@ -4,7 +4,6 @@
 
 import QtQuick
 import QtQuick.Templates as T
-import QtQuick.Controls.impl as Impl
 import SeabassGui
 
 T.ItemDelegate {
@@ -22,7 +21,7 @@ T.ItemDelegate {
     icon.height: Theme.iconSizeSmall * 0.6
     icon.color: control.enabled ? Theme.text : Theme.textMuted
 
-    contentItem: Impl.IconLabel {
+    contentItem: PlainIconLabel {
         spacing: control.spacing
         mirrored: control.mirrored
         display: control.display

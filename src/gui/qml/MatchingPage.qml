@@ -484,12 +484,14 @@ ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 1
                         Label {
+                            textFormat: Text.PlainText
                             text: root.anchorTitle
                             font.bold: true
                             elide: Text.ElideRight
                             Layout.fillWidth: true
                         }
                         Label {
+                            textFormat: Text.PlainText
                             visible: root.anchorArtist.length > 0
                             text: root.anchorArtist
                             color: Theme.textMuted
@@ -499,6 +501,7 @@ ColumnLayout {
                         }
                     }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "anchorTempo"
                         text: root.formatBpm(root.anchorBpm)
                         font.family: Theme.dataFamily
@@ -515,6 +518,7 @@ ColumnLayout {
                     }
                 }
                 Label {
+                    textFormat: Text.PlainText
                     visible: !root.hasAnchor
                     text: "Pick a track in Browse to find tracks that match it in key and tempo."
                     color: Theme.textMuted
@@ -549,6 +553,7 @@ ColumnLayout {
             Layout.fillWidth: true
             spacing: 8
             Label {
+                textFormat: Text.PlainText
                 text: "This Playlist:"
                 color: Theme.textMuted
                 font.pointSize: Theme.fontSmall
@@ -753,6 +758,7 @@ ColumnLayout {
                         border.color: modeButton.checked ? modeButton.modelData.color : Theme.borderSubtle
                     }
                     contentItem: Label {
+                        textFormat: Text.PlainText
                         text: modeButton.text
                         color: modeButton.checked ? modeButton.modelData.color : Theme.textMuted
                         font.bold: modeButton.checked
@@ -821,6 +827,7 @@ ColumnLayout {
                             color: Theme.warnText
                         }
                         Label {
+                            textFormat: Text.PlainText
                             text: listenButton.text
                             color: Theme.text
                             elide: Text.ElideRight
@@ -854,6 +861,7 @@ ColumnLayout {
                 }
             }
             Label {
+                textFormat: Text.PlainText
                 text: "Rating:"
                 color: Theme.textMuted
                 font.pointSize: Theme.fontSmall
@@ -875,7 +883,7 @@ ColumnLayout {
         RowLayout {
             Layout.fillWidth: true
             spacing: 10
-            Label { text: "BPM Range"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
+            Label { textFormat: Text.PlainText; text: "BPM Range"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 2
@@ -912,6 +920,7 @@ ColumnLayout {
                 }
             }
             Label {
+                textFormat: Text.PlainText
                 text: root.bpmIgnored ? "Ignore" : "± " + root.bpmSteps[root.bpmStepIndex] + "%"
                 font.family: Theme.dataFamily
                 Layout.preferredWidth: 44
@@ -933,6 +942,7 @@ ColumnLayout {
                 spacing: Theme.rowSpacing
                 visible: root.grooveOrderOffered
                 Label {
+                    textFormat: Text.PlainText
                     text: "Sort:"
                     color: Theme.textMuted
                     font.pointSize: Theme.fontSmall
@@ -957,6 +967,7 @@ ColumnLayout {
             }
 
             Label {
+                textFormat: Text.PlainText
                 objectName: "listenUnavailable"
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
@@ -1089,12 +1100,14 @@ ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 1
                     Label {
+                        textFormat: Text.PlainText
                         text: candidateDelegate.modelData.title
                         font.bold: true
                         elide: Text.ElideRight
                         Layout.fillWidth: true
                     }
                     Label {
+                        textFormat: Text.PlainText
                         text: candidateDelegate.modelData.artist
                             + (candidateDelegate.modelData.keyRelation.length > 0
                                 ? "  ·  " + candidateDelegate.modelData.keyRelation : "")
@@ -1106,6 +1119,7 @@ ColumnLayout {
                 // Experimental: how far its kick is from the anchor's, while
                 // the kick filter is on.
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "kickMark"
                     readonly property var diffMs: candidateDelegate.modelData.kickDiffMs
                     visible: root.mixFitShown && root.kicksAlike && diffMs !== undefined && diffMs !== null
@@ -1149,6 +1163,7 @@ ColumnLayout {
                 // No groove score, and why (too little above the kick and
                 // bass to compare): said in place of the mark.
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "grooveNoneMark"
                     readonly property string words: candidateDelegate.modelData.grooveWords ?? ""
                     visible: root.mixFitShown && root.shownMixOrder === "groove"
@@ -1163,6 +1178,7 @@ ColumnLayout {
                     HoverHandler { id: grooveNoneHover }
                 }
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "candidateTempo"
                     text: root.formatBpm(candidateDelegate.modelData.bpm)
                     font.family: Theme.dataFamily
@@ -1274,6 +1290,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 2
                     Label {
+                        textFormat: Text.PlainText
                         text: candidateInfoPopup.infoTitle
                         font.bold: true
                         font.pointSize: Theme.fontMedium
@@ -1281,6 +1298,7 @@ ColumnLayout {
                         Layout.fillWidth: true
                     }
                     Label {
+                        textFormat: Text.PlainText
                         text: candidateInfoPopup.infoArtist
                         color: Theme.textMuted
                         elide: Text.ElideRight
@@ -1294,12 +1312,14 @@ ColumnLayout {
                             additionalText: candidateInfoPopup.infoKeyRelation
                         }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "candidateInfoTempo"
                             text: root.formatBpm(candidateInfoPopup.infoBpm) + (candidateInfoPopup.infoBpm > 0 ? " BPM" : "")
                             font.family: Theme.dataFamily
                             color: Theme.textMuted
                         }
                         Label {
+                            textFormat: Text.PlainText
                             visible: candidateInfoPopup.infoKeyRelation.length > 0
                             objectName: "candidateInfoRelation"
                             text: "· " + candidateInfoPopup.infoKeyRelation
@@ -1311,24 +1331,27 @@ ColumnLayout {
 
             RowLayout {
                 spacing: 8
-                Label { text: "Rating:"; color: Theme.textMuted }
+                Label { textFormat: Text.PlainText; text: "Rating:"; color: Theme.textMuted }
                 StarRating {
                     value: candidateInfoPopup.infoRating > 0 ? candidateInfoPopup.infoRating : 0
                     editable: false
                 }
             }
             Label {
+                textFormat: Text.PlainText
                 text: "Duration: " + root.formatDuration(candidateInfoPopup.infoDurationSeconds)
                 color: Theme.textMuted
             }
 
             Label {
+                textFormat: Text.PlainText
                 text: "Playlists"
                 font.bold: true
                 color: Theme.textMuted
                 font.pointSize: Theme.fontSmall
             }
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 text: candidateInfoPopup.infoPlaylistNames.length > 0

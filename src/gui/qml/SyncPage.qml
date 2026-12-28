@@ -424,6 +424,7 @@ Page {
                 badgeColor: card.dimmed ? Theme.textMuted : Theme.accent
             }
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 text: card.cueText
@@ -619,6 +620,7 @@ Page {
         Repeater {
             model: leftOutDialog.tracks
             delegate: Label {
+                textFormat: Text.PlainText
                 required property var modelData
                 Layout.fillWidth: true
                 text: modelData.title + (modelData.artist.length > 0 ? ", " + modelData.artist : "")
@@ -657,6 +659,7 @@ Page {
             Layout.fillWidth: true
             spacing: Theme.rowSpacing
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 color: Theme.textMuted
@@ -735,6 +738,7 @@ Page {
                     tooltipText: root.plural(syncController.oneLibraryTrackCount, "OneLibrary track") + " in scope"
                 }
                 Label {
+                    textFormat: Text.PlainText
                     height: parent.children[0].implicitHeight
                     verticalAlignment: Text.AlignVCenter
                     color: Theme.textMuted
@@ -789,6 +793,7 @@ Page {
                 Layout.minimumWidth: 0
                 spacing: Theme.tightSpacing
                 Label {
+                    textFormat: Text.PlainText
                     text: "Playlist:"
                     color: Theme.textMuted
                 }
@@ -863,6 +868,7 @@ Page {
                 Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
                 spacing: Theme.rowSpacing
                 Label {
+                    textFormat: Text.PlainText
                     visible: syncController.stagedCount + syncController.cueOffsetStagedCount > 0
                     text: (syncController.stagedCount + syncController.cueOffsetStagedCount) + " staged, not saved yet"
                     color: Theme.warnText
@@ -895,6 +901,7 @@ Page {
         }
 
         Label {
+            textFormat: Text.PlainText
             visible: syncController.errorMessage.length > 0
             text: syncController.errorMessage
             color: Theme.danger
@@ -902,6 +909,7 @@ Page {
             Layout.fillWidth: true
         }
         Label {
+            textFormat: Text.PlainText
             visible: syncController.statusMessage.length > 0
             text: syncController.statusMessage
             color: Theme.good
@@ -939,6 +947,7 @@ Page {
                     : syncController.markRekordboxImported()
             }
             Label {
+                textFormat: Text.PlainText
                 visible: syncController.importMarkStaged
                 text: "staged, not saved yet"
                 color: Theme.warnText
@@ -1062,12 +1071,14 @@ Page {
                         text: sectionHeader.decisions ? "Needs a decision" : "Ready to sync"
                     }
                     Label {
+                        textFormat: Text.PlainText
                         Layout.alignment: Qt.AlignBaseline
                         text: sectionHeader.decisions ? syncController.visibleConflictCount : syncController.visiblePlanCount
                         font.family: Theme.dataFamily
                         color: Theme.textMuted
                     }
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         Layout.alignment: Qt.AlignBaseline
                         horizontalAlignment: Text.AlignRight
@@ -1154,6 +1165,7 @@ Page {
                             implicitWidth: root.directionMarkWidth
                             implicitHeight: Theme.snap(Theme.iconSizeSmall * 0.5)
                             Label {
+                                textFormat: Text.PlainText
                                 anchors.centerIn: parent
                                 visible: row.needsDecision
                                 text: "vs"
@@ -1174,6 +1186,7 @@ Page {
                         }
                     },
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "cueSummaryColumn"
                         visible: root.wide
                         Layout.preferredWidth: root.cueColumnWidth
@@ -1257,6 +1270,7 @@ Page {
                                 Layout.fillWidth: true
                                 spacing: Theme.sectionSpacing
                                 Label {
+                                    textFormat: Text.PlainText
                                     text: row.filename
                                     font.family: Theme.dataFamily
                                     font.pointSize: Theme.fontSmall
@@ -1265,6 +1279,7 @@ Page {
                                     elide: Text.ElideMiddle
                                 }
                                 Label {
+                                    textFormat: Text.PlainText
                                     visible: text.length > 0
                                     text: root.formatDuration(row.shown.durationMs)
                                     font.family: Theme.dataFamily
@@ -1272,6 +1287,7 @@ Page {
                                     color: Theme.textMuted
                                 }
                                 Label {
+                                    textFormat: Text.PlainText
                                     visible: row.shown.bpm > 0
                                     text: Math.round(row.shown.bpm * 10) / 10 + " BPM"
                                     font.family: Theme.dataFamily
@@ -1279,6 +1295,7 @@ Page {
                                     color: Theme.textMuted
                                 }
                                 Label {
+                                    textFormat: Text.PlainText
                                     visible: row.shown.key.length > 0
                                     text: row.shown.key
                                     font.family: Theme.dataFamily
@@ -1350,6 +1367,7 @@ Page {
                             }
 
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "panelSentence"
                                 Layout.fillWidth: true
                                 wrapMode: Text.WordWrap

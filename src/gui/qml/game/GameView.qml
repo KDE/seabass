@@ -1562,6 +1562,7 @@ FocusScope {
         Repeater {
             model: root.hudTimers
             delegate: Text {
+                textFormat: Text.PlainText
                 required property var modelData
                 color: "#ffd84a"
                 font.pointSize: Theme.fontSmall
@@ -1587,6 +1588,7 @@ FocusScope {
         color: "#99051827"
         border.color: "#7f97ab"
         Text {
+            textFormat: Text.PlainText
             id: muteLabel
             anchors.centerIn: parent
             color: "#eef4f7"
@@ -1614,6 +1616,7 @@ FocusScope {
             scale: root.mode === "help" ? Math.min(1, (parent.height - Theme.rowSpacing) / Math.max(1, implicitHeight)) : 1
 
             Text {
+                textFormat: Text.PlainText
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 color: "#eef4f7"
@@ -1636,6 +1639,7 @@ FocusScope {
                 })[root.mode] || ""
             }
             Text {
+                textFormat: Text.PlainText
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 color: "#c3d3de"
@@ -1678,6 +1682,7 @@ FocusScope {
                     color: root.selected === index ? "#cc3c5367" : "#8804121e"
                     border.color: root.selected === index ? "#ffcf4a" : "#5d7790"
                     Text {
+                        textFormat: Text.PlainText
                         anchors.centerIn: parent
                         color: "#eef4f7"
                         font.pointSize: Theme.fontLarge
@@ -1710,6 +1715,7 @@ FocusScope {
                         border.color: "#ffcf4a"
                     }
                     Text {
+                        textFormat: Text.PlainText
                         anchors.centerIn: parent
                         color: "#eef4f7"
                         font.pointSize: Theme.fontLarge
@@ -1745,6 +1751,7 @@ FocusScope {
                         color: "#ffcf4a"
                     }
                     Text {
+                        textFormat: Text.PlainText
                         anchors.centerIn: parent
                         color: "#eef4f7"
                         font.pointSize: Theme.fontLarge
@@ -1801,6 +1808,7 @@ FocusScope {
                             // Keycaps right-aligned in a fixed column, the action beside them.
                             readonly property real capsWidth: width * 0.5
                             Text {
+                                textFormat: Text.PlainText
                                 width: parent.width
                                 color: "#ffcf4a"
                                 font.pointSize: Theme.fontLarge
@@ -1831,6 +1839,7 @@ FocusScope {
                                                     border.width: 2
                                                     border.color: "#eef4f7"
                                                     Text {
+                                                        textFormat: Text.PlainText
                                                         id: capLabel
                                                         anchors.centerIn: parent
                                                         color: "#eef4f7"
@@ -1843,6 +1852,7 @@ FocusScope {
                                         }
                                     }
                                     Text {
+                                        textFormat: Text.PlainText
                                         anchors.verticalCenter: parent.verticalCenter
                                         width: helpColumn.width - helpColumn.capsWidth - Theme.rowSpacing
                                         color: "#ffffff"
@@ -1856,6 +1866,7 @@ FocusScope {
                                 }
                             }
                             Text {
+                                textFormat: Text.PlainText
                                 visible: text !== ""
                                 width: parent.width
                                 topPadding: Theme.tightSpacing
@@ -1898,6 +1909,7 @@ FocusScope {
                         width: parent.width
                         spacing: 1
                         Text {
+                            textFormat: Text.PlainText
                             width: parent.width
                             color: "#ffcf4a"
                             font.pointSize: Theme.fontNormal
@@ -1905,6 +1917,7 @@ FocusScope {
                             text: modelData.head
                         }
                         Text {
+                            textFormat: Text.PlainText
                             width: parent.width
                             color: "#eef4f7"
                             font.pointSize: Theme.fontSmall
@@ -1915,6 +1928,7 @@ FocusScope {
                 }
             }
             Text {
+                textFormat: Text.PlainText
                 visible: root.mode === "help"
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
@@ -1947,6 +1961,7 @@ FocusScope {
                 }
             }
             Text {
+                textFormat: Text.PlainText
                 visible: root.mode === "entry"
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
@@ -1958,6 +1973,7 @@ FocusScope {
             Repeater {
                 model: root.mode === "scores" ? store.highScores : []
                 delegate: Text {
+                    textFormat: Text.PlainText
                     required property var modelData
                     required property int index
                     width: parent.width
@@ -1967,6 +1983,7 @@ FocusScope {
                 }
             }
             Text {
+                textFormat: Text.PlainText
                 visible: root.mode === "scores" && store.highScores.length === 0
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
@@ -1975,6 +1992,7 @@ FocusScope {
                 text: qsTr("No scores yet")
             }
             Text {
+                textFormat: Text.PlainText
                 visible: root.mode === "scores" || root.mode === "over" || root.mode === "won"
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter

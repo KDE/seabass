@@ -122,18 +122,21 @@ ColumnLayout {
         Layout.topMargin: 8
         spacing: 12
         Label {
+            textFormat: Text.PlainText
             objectName: "keptAnalysisCountLabel"
             text: keptController.totalCount === 1 ? qsTr("Original analyses kept for 1 track")
                 : qsTr("Original analyses kept for %n tracks", "", keptController.totalCount)
             font.bold: true
         }
         Label {
+            textFormat: Text.PlainText
             visible: keptController.totalCount > 0
             text: "(" + qsTr("%1 total").arg(keptController.totalBytesHuman) + ")"
             color: Theme.textMuted
         }
         Item { Layout.fillWidth: true }
         Label {
+            textFormat: Text.PlainText
             objectName: "keptAnalysisSelectedLabel"
             visible: keptController.includedCount > 0
             text: qsTr("%1 selected (%2)").arg(keptController.includedCount).arg(keptController.includedBytesHuman)
@@ -141,6 +144,7 @@ ColumnLayout {
         }
     }
     Label {
+        textFormat: Text.PlainText
         visible: keptController.totalCount > 0
         text: qsTr("Before Seabass analyses a track again, it keeps the beat grid, waveforms and tempo rekordbox or "
                    + "the player made, so that \"Restore original analysis\" can put them back. Removing them deletes "
@@ -153,6 +157,7 @@ ColumnLayout {
         Layout.fillWidth: true
     }
     Label {
+        textFormat: Text.PlainText
         visible: keptController.errorMessage.length > 0
         text: keptController.errorMessage
         color: Theme.danger
@@ -160,6 +165,7 @@ ColumnLayout {
         Layout.fillWidth: true
     }
     Label {
+        textFormat: Text.PlainText
         objectName: "keptAnalysisUncheckedLabel"
         visible: keptController.uncheckedNote.length > 0
         text: keptController.uncheckedNote
@@ -195,11 +201,13 @@ ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 2
                 Label {
+                    textFormat: Text.PlainText
                     text: section.groupText(groupRow.modelData)
                     elide: Text.ElideRight
                     Layout.fillWidth: true
                 }
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "keptAnalysisNeededLabel"
                     visible: groupRow.needed > 0
                     text: groupRow.allNeeded
@@ -216,6 +224,7 @@ ColumnLayout {
                 }
             }
             Label {
+                textFormat: Text.PlainText
                 Layout.alignment: Qt.AlignTop
                 text: groupRow.modelData.sizeHuman
                 color: Theme.textMuted

@@ -27,6 +27,12 @@ Page {
     // The edit-lock registry (EditSessionRegistry singleton; a fake in
     // tests): which libraries another instance is editing right now.
     property var editRegistry: typeof EditSessionRegistry !== "undefined" ? EditSessionRegistry : null
+    // A text that goes into StyledText: what the update check read from the
+    // website is data, not markup (#533).
+    function markupSafe(text) {
+        return String(text).split("&").join("&amp;").split("<").join("&lt;").split(">").join("&gt;").split("\"").join("&quot;");
+    }
+
     function refreshLocks() {
         if (root.editRegistry !== null && root.editRegistry !== undefined) {
             root.editRegistry.refreshLocks();
@@ -556,6 +562,7 @@ Page {
                 // the only other place the lockup appears: the Kelp
                 // palette's text, and its accent lightened.
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "brandName"
                     text: "Seabass"
                     font.family: Theme.titleFamily
@@ -565,6 +572,7 @@ Page {
                     Layout.alignment: Qt.AlignBaseline
                 }
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "brandSlogan"
                     text: "Your DJ Toolbox"
                     font.family: Theme.titleFamily
@@ -611,7 +619,7 @@ Page {
             border.color: alarming ? Theme.dangerBorder : Theme.good
 
             readonly property string linkText:
-                "<a href=\"" + (root.updateChecker !== null ? root.updateChecker.downloadPage : "") + "\">vizzzion.org/seabass</a>"
+                "<a href=\"" + root.markupSafe(root.updateChecker !== null ? root.updateChecker.downloadPage : "") + "\">vizzzion.org/seabass</a>"
 
             ColumnLayout {
                 id: bannerColumn
@@ -624,6 +632,7 @@ Page {
                     spacing: Theme.tightSpacing
 
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "updateBannerTitle"
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
@@ -680,7 +689,7 @@ Page {
                     // is the only place that says what to get instead.
                     text: root.updateChecker === null ? ""
                         : updateBanner.newer && updateBanner.alarming
-                            ? "Download Seabass " + root.updateChecker.latestVersion + " from "
+                            ? "Download Seabass " + root.markupSafe(root.updateChecker.latestVersion) + " from "
                               + updateBanner.linkText + "."
                         : updateBanner.newer
                             ? "Download the new version from " + updateBanner.linkText + "."
@@ -717,6 +726,7 @@ Page {
                 spacing: Theme.tightSpacing
 
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "askUpdatesTitle"
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
@@ -726,6 +736,7 @@ Page {
                     text: "Check for new versions of Seabass once in a while?"
                 }
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "askUpdatesText"
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
@@ -756,6 +767,7 @@ Page {
             }
         }
         Label {
+            textFormat: Text.PlainText
             visible: root.mediaController.errorMessage.length > 0
             text: root.mediaController.errorMessage
             color: Theme.danger
@@ -972,6 +984,7 @@ Page {
                             size: Theme.iconSizeLarge * 1.5
                         }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "noStickTitle"
                             Layout.fillWidth: true
                             horizontalAlignment: Text.AlignHCenter
@@ -982,6 +995,7 @@ Page {
                             font.bold: true
                         }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "noStickHint"
                             Layout.fillWidth: true
                             horizontalAlignment: Text.AlignHCenter
@@ -1115,6 +1129,7 @@ Page {
         Layout.topMargin: Theme.tightSpacing
         spacing: Theme.rowSpacing
         Label {
+            textFormat: Text.PlainText
             objectName: "groupHeadingName"
             text: heading.groupName
             font.family: Theme.titleFamily
@@ -1124,6 +1139,7 @@ Page {
             Layout.alignment: Qt.AlignBaseline
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "groupHeadingDescription"
             text: heading.groupDescription
             color: Theme.textMuted

@@ -125,6 +125,7 @@ Button {
                 Layout.fillWidth: true
                 spacing: 6
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "cardTitleLabel"
                     text: card.cardTitle
                     font.family: Theme.titleFamily
@@ -144,6 +145,7 @@ Button {
                     implicitWidth: experimentalBadgeText.implicitWidth + 8
                     implicitHeight: experimentalBadgeText.implicitHeight + 4
                     Label {
+                        textFormat: Text.PlainText
                         id: experimentalBadgeText
                         anchors.centerIn: parent
                         text: "EXPERIMENTAL"
@@ -161,6 +163,7 @@ Button {
                     implicitWidth: readOnlyBadgeText.implicitWidth + 8
                     implicitHeight: readOnlyBadgeText.implicitHeight + 4
                     Label {
+                        textFormat: Text.PlainText
                         id: readOnlyBadgeText
                         anchors.centerIn: parent
                         text: "READ ONLY"
@@ -177,6 +180,7 @@ Button {
                     implicitWidth: deprecatedBadgeText.implicitWidth + 8
                     implicitHeight: deprecatedBadgeText.implicitHeight + 4
                     Label {
+                        textFormat: Text.PlainText
                         id: deprecatedBadgeText
                         anchors.centerIn: parent
                         text: "DEPRECATED"
@@ -207,6 +211,7 @@ Button {
                     Layout.alignment: Qt.AlignTop
                 }
                 Label {
+                    textFormat: Text.PlainText
                     id: subtitleLabel
                     text: card.cardSubtitle
                     color: card.enabled && !card.readOnly ? Theme.textMuted : Qt.darker(Theme.textMuted, 1.6)

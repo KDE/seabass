@@ -84,6 +84,7 @@ ColumnLayout {
     Repeater {
         model: section.track !== null ? section.track.lines : []
         delegate: Label {
+            textFormat: Text.PlainText
             id: line
             required property var modelData
             objectName: "cueOriginsLine"

@@ -61,6 +61,7 @@ Item {
         contentItem: ColumnLayout {
             spacing: Theme.sectionSpacing
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 visible: root.title.length > 0
                 wrapMode: Text.WordWrap

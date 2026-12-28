@@ -54,6 +54,7 @@ Item {
     readonly property color keyColor: Theme.colorForKey(root.keyName)
 
     Label {
+        textFormat: Text.PlainText
         objectName: "keyFallback"
         anchors.centerIn: parent
         visible: root.keyName.length === 0 || root.camelot.length === 0
@@ -80,6 +81,7 @@ Item {
         color: keyHover.containsMouse ? Qt.lighter(root.keyColor, 1.2) : root.keyColor
 
         Label {
+            textFormat: Text.PlainText
             anchors.centerIn: parent
             text: root.badgeLabel
             font.bold: true

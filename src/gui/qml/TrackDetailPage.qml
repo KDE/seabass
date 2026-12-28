@@ -178,6 +178,7 @@ Page {
                     Layout.fillWidth: true
                 }
                 Label {
+                    textFormat: Text.PlainText
                     text: root.track ? root.track.artist : ""
                     color: Theme.textMuted
                 }
@@ -188,16 +189,19 @@ Page {
                         notation: root.appSettingsController.keyNotation
                     }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "trackPageTempo"
                         // Without a tempo a "-", and no unit after it.
                         text: root.track ? root.formatBpm(root.track.bpm) + (root.track.bpm > 0 ? " BPM" : "") : ""
                     }
                     Label {
+                        textFormat: Text.PlainText
                         text: root.track ? root.formatDuration(root.track.durationSeconds) : ""
                         color: Theme.textMuted
                     }
                 }
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "trackPageDamagedAudioNote"
                     visible: text.length > 0
                     Layout.fillWidth: true
@@ -312,6 +316,7 @@ Page {
                             notation: root.appSettingsController.keyNotation
                         }
                         Label {
+                            textFormat: Text.PlainText
                             Layout.fillWidth: true
                             elide: Text.ElideRight
                             text: panel.neighborTrack
@@ -319,6 +324,7 @@ Page {
                         }
                     }
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         visible: panel.relation && panel.relation.label.length > 0
@@ -327,6 +333,7 @@ Page {
                         font.bold: true
                     }
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         visible: panel.bpmDiff.length > 0
                         text: panel.bpmDiff
@@ -336,6 +343,7 @@ Page {
                 }
 
                 Label {
+                    textFormat: Text.PlainText
                     anchors.centerIn: parent
                     visible: panel.neighborTrack === null
                     text: "(nothing this side)"

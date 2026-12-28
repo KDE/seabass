@@ -133,6 +133,7 @@ Page {
                         Layout.minimumWidth: 0
                         spacing: 2
                         Label {
+                            textFormat: Text.PlainText
                             text: "Seabass"
                             Layout.fillWidth: true
                             elide: Text.ElideRight
@@ -141,6 +142,7 @@ Page {
                             font.pointSize: Theme.titleLarge
                         }
                         Label {
+                            textFormat: Text.PlainText
                             text: "Your DJ toolbox"
                             Layout.fillWidth: true
                             elide: Text.ElideRight
@@ -171,6 +173,7 @@ Page {
                             spacing: 2
                             Layout.topMargin: 10
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "aboutVersion"
                                 text: "Version " + root.versionNumber
                                 Layout.fillWidth: true
@@ -179,6 +182,7 @@ Page {
                                 font.weight: Font.DemiBold
                             }
                             TextEdit {
+                                textFormat: TextEdit.PlainText
                                 objectName: "aboutBuild"
                                 text: root.buildLine
                                 visible: text.length > 0
@@ -217,6 +221,7 @@ Page {
                         fillMode: Image.PreserveAspectFit
                     }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "aboutMascotCredit"
                         text: "Mascot by Nuno Pinheiro"
                         color: Theme.textMuted
@@ -236,6 +241,7 @@ Page {
                 color: Theme.borderSubtle
             }
             Label {
+                textFormat: Text.PlainText
                 objectName: "aboutIntro"
                 text: qsTr("Confidently move between Pioneer and Denon DJ ecosystems. Seabass works on the "
                     + "library that is already on your USB stick, keeping the %1 and "
@@ -253,6 +259,7 @@ Page {
                 Layout.fillWidth: true
                 Subtitle { text: "Why it exists" }
                 Label {
+                    textFormat: Text.PlainText
                     text: "I created Seabass to make it easier to switch between Denon and Pioneer hardware. "
                         + "A DJ's library (usually on a USB stick) is their most precious asset, and we need "
                         + "better tools to maintain it, fix it and to make sure we don't lose it."
@@ -262,6 +269,7 @@ Page {
                     Layout.fillWidth: true
                 }
                 Label {
+                    textFormat: Text.PlainText
                     text: "Seabass empowers you, it doesn't baby you. It gives you powerful tools and it is "
                         + "designed to work transparently. While its tools allow you to also shoot yourself in "
                         + "the foot, it does its best to guide you in avoiding it, and if things go south, it "
@@ -272,6 +280,7 @@ Page {
                     Layout.fillWidth: true
                 }
                 Label {
+                    textFormat: Text.PlainText
                     text: "Finally, I think quality software should be available to everyone. Therefore I made "
                         + "Seabass Free Software. No spying, nothing phoning home (unless you tell it to!), "
                         + "no ads, just a modest encouragement to support its development. Whatever you may "
@@ -350,6 +359,7 @@ Page {
             }
 
             Label {
+                textFormat: Text.PlainText
                 text: "Free software, under the GPL. No ads, no subscriptions, nothing phoning home "
                     + "(unless you tell it to!). Built by Sebastian Kügler and friends."
                 wrapMode: Text.WordWrap
@@ -381,6 +391,7 @@ Page {
             }
 
             Label {
+                textFormat: Text.PlainText
                 text: qsTr("%1 is a trademark of AlphaTheta Corporation. "
                     + "%2 is a trademark of "
                     + "inMusic Brands, Inc. TIDAL is a trademark of TIDAL Music AS. Seabass is an "

@@ -141,7 +141,7 @@ ColumnLayout {
                 : report.unitsDone + " / " + report.unitsTotal
                     + (report.unitName.length > 0 ? " " + report.unitName : "")
         }
-        Label { visible: report.hasUnits && report.hasBytes; text: "·"; color: Theme.textMuted }
+        Label { textFormat: Text.PlainText; visible: report.hasUnits && report.hasBytes; text: "·"; color: Theme.textMuted }
         SelectableText {
             objectName: "bytesLabel"
             Layout.fillWidth: false
@@ -151,7 +151,7 @@ ColumnLayout {
             font.family: Theme.dataFamily
             text: Theme.humanBytes(report.bytesDone) + " of " + Theme.humanBytes(report.bytesTotal)
         }
-        Label { visible: report.bytesPerSecond > 0; text: "·"; color: Theme.textMuted }
+        Label { textFormat: Text.PlainText; visible: report.bytesPerSecond > 0; text: "·"; color: Theme.textMuted }
         SelectableText {
             objectName: "rateLabel"
             Layout.fillWidth: false

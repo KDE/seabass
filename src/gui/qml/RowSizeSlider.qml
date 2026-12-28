@@ -24,6 +24,7 @@ RowLayout {
     spacing: Theme.tightSpacing
 
     Label {
+        textFormat: Text.PlainText
         id: zoomLabel
         objectName: "rowZoomLabel"
         visible: root.labelShown

@@ -834,6 +834,7 @@ Page {
         enabled: false
         height: visible ? implicitHeight : 0
         contentItem: Label {
+            textFormat: Text.PlainText
             text: copyingNote.stillTakes.length > 0 ? root.copyRefusal + " " + copyingNote.stillTakes : root.copyRefusal
             wrapMode: Text.WordWrap
             color: Theme.textMuted
@@ -1356,6 +1357,7 @@ Page {
                 objectName: "importNotImportedList"
                 model: importResultDialog.notImported
                 delegate: Label {
+                    textFormat: Text.PlainText
                     required property var modelData
                     width: ListView.view.width
                     wrapMode: Text.WordWrap
@@ -1365,6 +1367,7 @@ Page {
             }
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "importPlaylistsLeftAside"
             visible: importResultDialog.leftAside.length > 0
             Layout.fillWidth: true
@@ -1372,6 +1375,7 @@ Page {
             text: importResultDialog.leftAside
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "importPlaylistsNotMade"
             visible: importResultDialog.playlistsNotMade.length > 0
             Layout.fillWidth: true
@@ -1410,6 +1414,7 @@ Page {
                 objectName: "importEntriesLeftOutList"
                 model: importResultDialog.entriesLeftOut
                 delegate: Label {
+                    textFormat: Text.PlainText
                     required property var modelData
                     width: ListView.view.width
                     wrapMode: Text.WordWrap
@@ -1451,6 +1456,7 @@ Page {
                 objectName: "importDamagedList"
                 model: importResultDialog.damagedTracks
                 delegate: Label {
+                    textFormat: Text.PlainText
                     required property var modelData
                     width: ListView.view.width
                     wrapMode: Text.WordWrap
@@ -1467,6 +1473,7 @@ Page {
         readonly property bool againMayHelp: unanalysedTracks.some(track => track.againMayHelp === true)
         property bool showUnanalysed: false
         Label {
+            textFormat: Text.PlainText
             objectName: "importUnanalysedNote"
             visible: (importResultDialog.outcome.unanalysedNote ?? "").length > 0
             Layout.fillWidth: true
@@ -1504,6 +1511,7 @@ Page {
                 objectName: "importUnanalysedList"
                 model: importResultDialog.unanalysedTracks
                 delegate: Label {
+                    textFormat: Text.PlainText
                     required property var modelData
                     width: ListView.view.width
                     wrapMode: Text.WordWrap
@@ -1682,6 +1690,7 @@ Page {
                 objectName: "reanalysisLeftAloneList"
                 model: reanalysisResultDialog.leftAloneTracks
                 delegate: Label {
+                    textFormat: Text.PlainText
                     required property var modelData
                     width: ListView.view.width
                     wrapMode: Text.WordWrap
@@ -1749,6 +1758,7 @@ Page {
                 objectName: "reanalysisDamagedList"
                 model: reanalysisResultDialog.damagedTracks
                 delegate: Label {
+                    textFormat: Text.PlainText
                     required property var modelData
                     width: ListView.view.width
                     wrapMode: Text.WordWrap
@@ -1942,6 +1952,7 @@ Page {
             Layout.fillWidth: true
             spacing: Theme.rowSpacing
             Label {
+                textFormat: Text.PlainText
                 objectName: "cueReviewThresholdLabel"
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
@@ -2058,6 +2069,7 @@ Page {
                         }
                     }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "cueReviewTrackTitle"
                         Layout.fillWidth: true
                         elide: Text.ElideRight
@@ -2066,6 +2078,7 @@ Page {
                     }
                 }
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "cueReviewTrackShift"
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
@@ -2124,11 +2137,13 @@ Page {
                                 color: visible ? reviewRow.modelData.color : "transparent"
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "cueReviewRowLabel"
                                 text: reviewRow.modelData.label
                                     + ((reviewRow.modelData.name ?? "").length > 0 ? ", " + reviewRow.modelData.name : "")
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "cueReviewRowTimes"
                                 Layout.fillWidth: true
                                 elide: Text.ElideRight
@@ -2149,6 +2164,7 @@ Page {
                     }
                 }
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "cueReviewOffBeat"
                     visible: (reviewTrack.modelData.offBeat ?? 0) > 0
                     Layout.fillWidth: true
@@ -2160,6 +2176,7 @@ Page {
                 }
                 // Cue points only Engine holds that cannot follow (#260).
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "cueReviewEngineStays"
                     readonly property var stays: reviewTrack.modelData.engineStays ?? []
                     visible: stays.length > 0
@@ -2189,6 +2206,7 @@ Page {
                 // The tracks by the size of their moves, not by their
                 // switches: each switch says what its track will do.
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "cueReviewAskedHeading"
                     visible: cueReviewDialog.thresholdMs > 0 && cueReviewDialog.askedTracks.length > 0
                     Layout.fillWidth: true
@@ -2228,6 +2246,7 @@ Page {
                                 color: Theme.textMuted
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 Layout.fillWidth: true
                                 wrapMode: Text.WordWrap
                                 font.bold: true
@@ -2247,12 +2266,14 @@ Page {
                     Layout.fillWidth: true
                     spacing: Theme.tightSpacing
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "cueReviewTooDifferentHeading"
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         text: qsTr("On these tracks the grid changed too much to carry cue points; they stay where they are.")
                     }
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "cueReviewTooDifferentList"
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
@@ -4997,6 +5018,7 @@ Page {
         border.color: Theme.accent
         border.width: 1
         Label {
+            textFormat: Text.PlainText
             id: dropNoteLabel
             objectName: "dropNoteLabel"
             anchors.centerIn: parent
@@ -6006,6 +6028,7 @@ Page {
                 }
                 Item { Layout.fillWidth: true }
                 Label {
+                    textFormat: Text.PlainText
                     id: sortByLabel
                     objectName: "sortByLabel"
                     text: "Sort by"
@@ -6075,6 +6098,7 @@ Page {
                         border.width: 1
                     }
                     contentItem: Label {
+                        textFormat: Text.PlainText
                         text: sortCombo.displayText
                         color: Theme.text
                         verticalAlignment: Text.AlignVCenter
@@ -6120,6 +6144,7 @@ Page {
                                    : (sortEntry.hovered ? Theme.rowHover : Theme.surface)
                         }
                         contentItem: Label {
+                            textFormat: Text.PlainText
                             text: sortEntry.modelData.text
                             color: Theme.text
                             verticalAlignment: Text.AlignVCenter
@@ -6761,6 +6786,7 @@ Page {
                     border.color: Theme.border
                     border.width: 1
                     Label {
+                        textFormat: Text.PlainText
                         id: badgeLabel
                         objectName: "folderReadOnlyBadgeText"
                         anchors.centerIn: parent
@@ -6841,6 +6867,7 @@ Page {
                 // stay where the rows have them. Says why the Cues column
                 // below is empty for now; the list itself is usable.
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "cuesPendingNote"
                     visible: scanController.cuesPending && root.browseTier >= 2
                     text: "Reading cues..."
@@ -7273,6 +7300,7 @@ Page {
                                 Layout.maximumWidth: root.rowSizeStop === 0 && titleCell.titleCap >= 0 ? titleCell.titleCap : -1
                                 spacing: 6
                                 Label {
+                                    textFormat: Text.PlainText
                                     objectName: "rowTitle"
                                     text: title
                                     font.bold: root.rowSizeStop !== 0
@@ -7305,6 +7333,7 @@ Page {
                                 // list marks a playlist staged to be made.
                                 // Saved, and not yet read: said in a word.
                                 Label {
+                                    textFormat: Text.PlainText
                                     objectName: "awaitingReadLabel"
                                     visible: trackDelegate.awaitingRead
                                     text: qsTr("saved, reading the stick again")
@@ -7321,6 +7350,7 @@ Page {
                                     implicitWidth: pendingImportLabel.implicitWidth + 8
                                     implicitHeight: pendingImportLabel.implicitHeight + 4
                                     Label {
+                                        textFormat: Text.PlainText
                                         id: pendingImportLabel
                                         anchors.centerIn: parent
                                         text: qsTr("new")
@@ -7341,6 +7371,7 @@ Page {
                                     implicitWidth: recordingBadgeLabel.implicitWidth + 8
                                     implicitHeight: recordingBadgeLabel.implicitHeight + 4
                                     Label {
+                                        textFormat: Text.PlainText
                                         id: recordingBadgeLabel
                                         anchors.centerIn: parent
                                         text: trackDelegate.recordingInLibraryAs.length > 0
@@ -7358,6 +7389,7 @@ Page {
                                     implicitWidth: streamingLabel.implicitWidth + 8
                                     implicitHeight: streamingLabel.implicitHeight + 4
                                     Label {
+                                        textFormat: Text.PlainText
                                         id: streamingLabel
                                         anchors.centerIn: parent
                                         text: trackDelegate.streamingSource
@@ -7374,6 +7406,7 @@ Page {
                                 Layout.fillWidth: true
                                 spacing: Theme.rowSpacing
                                 Label {
+                                    textFormat: Text.PlainText
                                     objectName: "rowSubtitle"
                                     text: trackDelegate.recording ? root.recordingDetails(trackDelegate) : artist
                                     color: Theme.textMuted
@@ -7521,6 +7554,7 @@ Page {
                                                 Repeater {
                                                     model: 5
                                                     delegate: Label {
+                                                        textFormat: Text.PlainText
                                                         required property int index
                                                         readonly property int starNumber: index + 1
                                                         readonly property bool previewing: rowStars.hoveredStar > 0
@@ -7607,6 +7641,7 @@ Page {
                                     }
                                 }
                                 Label {
+                                    textFormat: Text.PlainText
                                     id: metaText
                                     objectName: "rowMetaText"
                                     Layout.fillWidth: true
@@ -7716,6 +7751,7 @@ Page {
                             Layout.preferredWidth: root.keyColumnWidth
                         }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "rowCell_bpm"
                             visible: root.browseTier >= 2
                             text: root.formatBpm(bpm)
@@ -7724,6 +7760,7 @@ Page {
                         // A folder's list: the first playlist the track is in,
                         // and how many more.
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "rowCell_folderPlaylist"
                             visible: root.playlistColumnShown && root.browseTier >= 2
                             text: folderPlaylist
@@ -7732,6 +7769,7 @@ Page {
                             Layout.preferredWidth: root.folderColumnWidth
                         }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "rowCell_duration"
                             visible: root.browseTier >= 2
                             text: root.formatDuration(durationSeconds)
@@ -7740,6 +7778,7 @@ Page {
                         // Empty while the cue pass runs, rather than a 0
                         // that would read as "this track has no cues".
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "cueCountLabel"
                             visible: root.browseTier >= 2
                             text: scanController.cuesPending || trackDelegate.recording ? "" : cueCount
@@ -7760,6 +7799,7 @@ Page {
                             }
                         }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "rowCell_plays"
                             visible: root.browseTier >= 2 && root.showPlayCount
                             text: trackDelegate.recording ? "" : playCount >= 0 ? playCount : "-"
@@ -7982,6 +8022,7 @@ Page {
                     spacing: 8
 
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         text: "Merge “" + mergePickerPopup.trackATitle + " - " + mergePickerPopup.trackAArtist + "” with:"
@@ -8012,12 +8053,14 @@ Page {
                             contentItem: ColumnLayout {
                                 spacing: 1
                                 Label {
+                                    textFormat: Text.PlainText
                                     text: modelData.title + " - " + modelData.artist
                                     font.bold: true
                                     elide: Text.ElideRight
                                     Layout.fillWidth: true
                                 }
                                 Label {
+                                    textFormat: Text.PlainText
                                     text: modelData.filePath
                                     color: Theme.textMuted
                                     elide: Text.ElideMiddle
@@ -8034,12 +8077,14 @@ Page {
                         }
 
                         Label {
+                            textFormat: Text.PlainText
                             anchors.centerIn: parent
                             visible: mergeSearchField.text.length === 0
                             text: "Type to search for the track to merge with."
                             color: Theme.textMuted
                         }
                         Label {
+                            textFormat: Text.PlainText
                             anchors.centerIn: parent
                             visible: mergeSearchField.text.length > 0 && mergeCandidatesList.count === 0
                             text: "No matches."
@@ -8089,6 +8134,7 @@ Page {
                         text: "Merge Tracks"
                     }
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         color: Theme.textMuted
@@ -8100,10 +8146,11 @@ Page {
                         Layout.alignment: Qt.AlignHCenter
                         spacing: 8
                         SeabassBusyIndicator { running: mergeController.busy; implicitWidth: 24; implicitHeight: 24 }
-                        Label { text: mergeController.writing ? "Merging..." : "Comparing tracks..."; color: Theme.textMuted }
+                        Label { textFormat: Text.PlainText; text: mergeController.writing ? "Merging..." : "Comparing tracks..."; color: Theme.textMuted }
                     }
 
                     Label {
+                        textFormat: Text.PlainText
                         visible: mergeController.errorMessage.length > 0
                         text: mergeController.errorMessage
                         color: Theme.danger
@@ -8111,6 +8158,7 @@ Page {
                         Layout.fillWidth: true
                     }
                     Label {
+                        textFormat: Text.PlainText
                         visible: mergeController.statusMessage.length > 0
                         text: mergeController.statusMessage
                         color: Theme.good
@@ -8150,6 +8198,7 @@ Page {
                                     onToggled: mergeController.setIncluded(planRow.index, checked)
                                 }
                                 Label {
+                                    textFormat: Text.PlainText
                                     text: "Keeps: " + planRow.survivor.title + " - " + planRow.survivor.artist
                                     font.bold: true
                                     elide: Text.ElideRight
@@ -8157,11 +8206,13 @@ Page {
                                 }
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 text: planRow.wastedBytesHuman + " freed"
                                     + (planRow.newCueCount > 0 ? " - " + root.plural(planRow.newCueCount, "cue", "cues") + " merged onto the survivor" : "")
                                 color: Theme.textMuted
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 Layout.fillWidth: true
                                 wrapMode: Text.WordWrap
                                 text: "Cues: the kept copy keeps its own, and the removed copy's others are added to it, except a hot cue whose slot is taken or a memory cue within half a second of one it has. "
@@ -8172,6 +8223,7 @@ Page {
                                 font.pointSize: Theme.fontSmall
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 visible: planRow.differs
                                 wrapMode: Text.WordWrap
                                 Layout.fillWidth: true

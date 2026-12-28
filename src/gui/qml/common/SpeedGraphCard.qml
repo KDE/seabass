@@ -56,6 +56,7 @@ ColumnLayout {
         Layout.fillWidth: true
         spacing: Theme.rowSpacing
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             objectName: "speedLatest"
             color: Theme.textMuted
@@ -84,6 +85,7 @@ ColumnLayout {
     }
 
     Label {
+        textFormat: Text.PlainText
         objectName: "speedSentence"
         Layout.fillWidth: true
         visible: (root.series.sentence || "").length > 0
@@ -105,11 +107,12 @@ ColumnLayout {
         Layout.fillWidth: true
         spacing: Theme.rowSpacing
         visible: root.lines.length > 0
-        Label { objectName: "speedLegendReads"; text: "\u25CF Reads"; color: graph.colourOfKind(false); font.pointSize: Theme.fontSmall }
-        Label { objectName: "speedLegendWrites"; text: "\u25A0 Writes"; color: graph.colourOfKind(true); font.pointSize: Theme.fontSmall }
+        Label { textFormat: Text.PlainText; objectName: "speedLegendReads"; text: "\u25CF Reads"; color: graph.colourOfKind(false); font.pointSize: Theme.fontSmall }
+        Label { textFormat: Text.PlainText; objectName: "speedLegendWrites"; text: "\u25A0 Writes"; color: graph.colourOfKind(true); font.pointSize: Theme.fontSmall }
         Repeater {
             model: root.ports.length > 1 && root.series.scope === "all" ? root.ports : []
             delegate: Label {
+                textFormat: Text.PlainText
                 required property string modelData
                 required property int index
                 text: ["\u2500\u2500\u2500", "\u2504\u2504\u2504", "\u00B7 \u00B7 \u00B7", "\u2500 \u00B7 \u2500"][index % 4] + " Port " + modelData
@@ -120,6 +123,7 @@ ColumnLayout {
     }
 
     Label {
+        textFormat: Text.PlainText
         objectName: "speedNotEnough"
         Layout.fillWidth: true
         visible: root.lines.length > 0 && root.series.enoughForTrend !== true

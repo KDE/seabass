@@ -253,6 +253,7 @@ Page {
         spacing: 8
 
         Label {
+            textFormat: Text.PlainText
             objectName: "errorLabel"
             visible: text.length > 0
             text: root.controller.errorMessage || ""
@@ -261,6 +262,7 @@ Page {
             Layout.fillWidth: true
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "statusLabel"
             visible: text.length > 0
             text: root.controller.statusMessage || ""
@@ -269,6 +271,7 @@ Page {
             Layout.fillWidth: true
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "summaryLabel"
             text: root.countKnown
                 ? backupsList.count + (backupsList.count === 1 ? " backup, " : " backups, ")
@@ -325,6 +328,7 @@ Page {
                         RowLayout {
                             spacing: 8
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "backupTitle"
                                 // The file is what is being picked, so it is the
                                 // title: two backups of one stick (or a copy
@@ -343,6 +347,7 @@ Page {
                             // The stick it came from, when that is not
                             // already what the file is called.
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "backupStickLabel"
                                 visible: backupRow.readable && backupRow.modelData.label.length > 0
                                          && backupRow.modelData.label !== Theme.backupTitle(backupRow.modelData.fileName)
@@ -352,6 +357,7 @@ Page {
                                 Layout.maximumWidth: rowContent.width * 0.3
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "backupName"
                                 visible: backupRow.readable
                                          && backupRow.modelData.name !== undefined
@@ -362,6 +368,7 @@ Page {
                                 Layout.maximumWidth: rowContent.width * 0.3
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "currentStickBadge"
                                 visible: backupRow.modelData.isCurrentStick
                                 text: "This stick"
@@ -369,6 +376,7 @@ Page {
                                 font.pointSize: Theme.fontSmall
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 visible: backupRow.open
                                 text: "Open on Home"
                                 color: Theme.textMuted
@@ -376,6 +384,7 @@ Page {
                             }
                         }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "backupDetails"
                             visible: backupRow.readable
                             text: root.details(backupRow.modelData)
@@ -387,6 +396,7 @@ Page {
                             ToolTip.text: root.exactDate(backupRow.modelData.createdAt) + "\n" + backupRow.modelData.archivePath
                         }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "backupEmergencyCopy"
                             visible: backupRow.readable && backupRow.modelData.sourceReadOnly === true
                             text: "Emergency copy: read off this stick while its filesystem was damaged. "
@@ -396,6 +406,7 @@ Page {
                             Layout.fillWidth: true
                         }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "backupStatus"
                             visible: backupRow.readable && backupRow.modelData.status !== "complete"
                             readonly property bool libraryWhole: backupRow.modelData.status === "update-unfinished"
@@ -409,6 +420,7 @@ Page {
                         // write-protected backup (the release rig's
                         // references) or one reached through a link.
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "backupVacuumRefusal"
                             visible: backupRow.readable && (backupRow.modelData.vacuumRefusal || "").length > 0
                                      && (backupRow.modelData.deleteRefusal || "").length === 0
@@ -421,6 +433,7 @@ Page {
                         // link, is not deleted from here. Names vacuuming
                         // as well when that is refused too.
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "backupDeleteRefusal"
                             visible: text.length > 0
                             text: backupRow.modelData.deleteRefusal || ""
@@ -429,6 +442,7 @@ Page {
                             Layout.fillWidth: true
                         }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "backupError"
                             visible: !backupRow.readable
                             // A newer Seabass's backup is whole: its own

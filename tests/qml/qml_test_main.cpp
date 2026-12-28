@@ -4233,6 +4233,14 @@ public:
     // ("Techno", "techno", " TECHNO ") and gives each another artist.
     bool m_genreVariants = false;
     Q_INVOKABLE void holdGenreVariants() { m_genreVariants = true; }
+    // The next holdCues: its first track is titled `title` and by `artist`
+    // as given, markup and all (#533).
+    QString m_firstTitle, m_firstArtist;
+    Q_INVOKABLE void holdFirstNamed(const QString &title, const QString &artist)
+    {
+        m_firstTitle = title;
+        m_firstArtist = artist;
+    }
     // The next holdCues: its first n rows name an artist, album or key
     // export.pdb could not read (Track::namesUnread, #506).
     int m_namesUnread = 0;
@@ -4273,6 +4281,8 @@ public:
         const bool manyArtists = std::exchange(m_manyArtists, false);
         const bool genreVariants = std::exchange(m_genreVariants, false);
         const int namesUnread = std::exchange(m_namesUnread, 0);
+        const std::string firstTitle = std::exchange(m_firstTitle, QString()).toStdString();
+        const std::string firstArtist = std::exchange(m_firstArtist, QString()).toStdString();
         const seabass::domain::CatalogDamage damage = std::exchange(m_damage, {});
         const std::string present = artwork == QLatin1String("none")
             ? std::string() : (artwork.isEmpty() ? presentArtwork() : artwork).toStdString();
@@ -4286,7 +4296,7 @@ public:
         const std::string extra = extraPlaylist.toStdString();
         const std::string files = filesRoot.isEmpty() ? std::string("/nonexistent/HELD/Contents")
                                                       : filesRoot.toStdString();
-        auto stage = [gate, trackCount, reversedPlaylist, withFiles, manyArtists, genreVariants, namesUnread, damage, present, missing, distinct, extra, files](seabass::gui::LibraryCatalogCache::Detail detail,
+        auto stage = [gate, trackCount, reversedPlaylist, withFiles, manyArtists, genreVariants, namesUnread, firstTitle, firstArtist, damage, present, missing, distinct, extra, files](seabass::gui::LibraryCatalogCache::Detail detail,
                                                           const std::string &format, const std::string &,
                                                           std::vector<seabass::domain::Track> &tracks,
                                                           seabass::gui::LibraryCatalogCache::StageNotes &notes,
@@ -4313,6 +4323,10 @@ public:
                         static const char *const by[] = {"Zed", "Abe", "Mia"};
                         track.genre = spelled[(i / 3) % 3];
                         track.artist = by[(i / 3) % 3];
+                    }
+                    if (i == 0 && !firstTitle.empty()) {
+                        track.title = firstTitle;
+                        track.artist = firstArtist;
                     }
                     if (i < namesUnread) {
                         track.artist.clear();

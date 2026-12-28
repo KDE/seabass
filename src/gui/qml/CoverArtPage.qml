@@ -122,6 +122,7 @@ Page {
         spacing: 12
 
         Label {
+            textFormat: Text.PlainText
             objectName: "coverArtHeadline"
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
@@ -152,6 +153,7 @@ Page {
         }
 
         Label {
+            textFormat: Text.PlainText
             objectName: "coverArtExplanation"
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
@@ -291,6 +293,7 @@ Page {
                 onClicked: consistencyController?.embedPlayerOnlyArtwork()
             }
             Label {
+                textFormat: Text.PlainText
                 objectName: "coverArtStagedNote"
                 visible: consistencyController?.artworkRepairStaged ?? false
                 color: Theme.warnText
@@ -300,6 +303,7 @@ Page {
         }
 
         Label {
+            textFormat: Text.PlainText
             objectName: "coverArtNothingToDo"
             Layout.fillWidth: true
             wrapMode: Text.WordWrap

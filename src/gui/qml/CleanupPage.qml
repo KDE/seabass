@@ -240,6 +240,7 @@ Page {
                         Layout.fillWidth: true
                         spacing: 8
                         Label {
+                            textFormat: Text.PlainText
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
                             color: Theme.textMuted
@@ -363,6 +364,7 @@ Page {
                             onClicked: unusedFilesDialog.open()
                         }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "unusedFilesStagedLabel"
                             visible: cleanupController.unusedFilesStaged
                             Layout.fillWidth: true
@@ -504,6 +506,7 @@ Page {
                 // What the scan found, in one line that gives way first.
                 // The whole of it is on hover once it has had to.
                 Label {
+                    textFormat: Text.PlainText
                     id: countsLabel
                     objectName: "countsLabel"
                     text: root.plural(plansListView.count, "duplicate group", "duplicate groups")
@@ -519,6 +522,7 @@ Page {
                     ToolTip.text: text
                 }
                 Label {
+                    textFormat: Text.PlainText
                     id: stagedLabel
                     visible: cleanupController.stagedCount > 0
                     text: cleanupController.stagedCount + " staged, not saved yet"
@@ -647,6 +651,7 @@ Page {
             model: cleanupController.unusedFilesList
             ScrollBar.vertical: ScrollBar {}
             delegate: Label {
+                textFormat: Text.PlainText
                 required property var modelData
                 width: ListView.view.width
                 elide: Text.ElideMiddle
@@ -707,6 +712,7 @@ Page {
         }
 
         Label {
+            textFormat: Text.PlainText
             visible: cleanupController.errorMessage.length > 0
             text: cleanupController.errorMessage
             color: Theme.danger
@@ -714,6 +720,7 @@ Page {
             Layout.fillWidth: true
         }
         Label {
+            textFormat: Text.PlainText
             visible: cleanupController.statusMessage.length > 0
             text: cleanupController.statusMessage
             color: Theme.good
@@ -723,6 +730,7 @@ Page {
         // The clean-up running in the background (#387): the page stays free
         // to leave, and says why nothing more can be staged meanwhile.
         Label {
+            textFormat: Text.PlainText
             objectName: "backgroundRunningNote"
             visible: !!editHost.session && editHost.session.writingPassively === true
             text: "Seabass is cleaning up duplicates on this stick. Do not remove the stick until it is done. "
@@ -735,6 +743,7 @@ Page {
         // Muted, not green: it is a note on how the answer was reached,
         // not a success.
         Label {
+            textFormat: Text.PlainText
             objectName: "audioComparisonNote"
             visible: cleanupController.audioComparisonNote.length > 0
             text: cleanupController.audioComparisonNote
@@ -884,12 +893,14 @@ Page {
                                     onClicked: cleanupController.unstage(delegateRoot.index)
                                 }
                                 Label {
+                                    textFormat: Text.PlainText
                                     text: "Keeps: " + delegateRoot.survivor.title + " - " + delegateRoot.survivor.artist
                                     font.bold: true
                                     elide: Text.ElideRight
                                     Layout.preferredWidth: 320
                                 }
                                 Label {
+                                    textFormat: Text.PlainText
                                     text: "(removes " + delegateRoot.toRemove.length + " cop"
                                         + (delegateRoot.toRemove.length === 1 ? "y" : "ies") + ")"
                                     color: Theme.textMuted
@@ -996,6 +1007,7 @@ Page {
                             // apart -- and the reason says whether the copies
                             // really differ or a tie was broken.
                             Label {
+                                textFormat: Text.PlainText
                                 visible: delegateRoot.survivorReason.length > 0
                                 text: delegateRoot.survivorReason
                                 color: Theme.textMuted
@@ -1005,6 +1017,7 @@ Page {
                             // Why a group whose copies mix formats starts
                             // unticked, in a sentence of its own.
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "mixedFormatsNote"
                                 visible: delegateRoot.mixedFormatsNote.length > 0
                                 text: delegateRoot.mixedFormatsNote
@@ -1016,6 +1029,7 @@ Page {
                             // copy that starts later or earlier than the
                             // one kept, or could not be lined up with it.
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "alignmentNote"
                                 visible: delegateRoot.alignmentNote.length > 0
                                 text: delegateRoot.alignmentNote
@@ -1032,6 +1046,7 @@ Page {
                                 Repeater {
                                     model: [delegateRoot.survivor].concat(delegateRoot.toRemove)
                                     delegate: Label {
+                                        textFormat: Text.PlainText
                                         required property var modelData
                                         required property int index
                                         // Same three outcomes as the cards'
@@ -1049,6 +1064,7 @@ Page {
                                 Repeater {
                                     model: [delegateRoot.survivor].concat(delegateRoot.toRemove)
                                     delegate: Label {
+                                        textFormat: Text.PlainText
                                         required property var modelData
                                         required property int index
                                         text: modelData.shownPath.length > 0 ? modelData.shownPath : "(file not found)"
@@ -1066,6 +1082,7 @@ Page {
                                 Repeater {
                                     model: [delegateRoot.survivor].concat(delegateRoot.toRemove)
                                     delegate: Label {
+                                        textFormat: Text.PlainText
                                         required property var modelData
                                         required property int index
                                         // A removed copy's own reason
@@ -1090,6 +1107,7 @@ Page {
                                 }
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 text: delegateRoot.wastedBytesHuman + " freed"
                                     + (delegateRoot.newCueCount > 0 ? "; " + root.plural(delegateRoot.newCueCount, "cue", "cues") + " merged onto the survivor" : "")
                                 color: Theme.textMuted

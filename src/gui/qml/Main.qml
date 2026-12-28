@@ -1095,6 +1095,7 @@ ApplicationWindow {
             radius: Theme.cornerRadius
             color: Theme.surface
             Label {
+                textFormat: Text.PlainText
                 id: dropHintLabel
                 anchors.centerIn: parent
                 text: "Drop to open or play"

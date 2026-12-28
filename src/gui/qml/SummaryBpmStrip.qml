@@ -56,6 +56,7 @@ ColumnLayout {
     RowLayout {
         spacing: Theme.tightSpacing
         Label {
+            textFormat: Text.PlainText
             objectName: "bpmMinLabel"
             text: Theme.formatBpm(heat.summary.bpmMin || 0)
             font.family: Theme.dataFamily
@@ -123,6 +124,7 @@ ColumnLayout {
                 border.color: Theme.border
                 border.width: 1
                 Label {
+                    textFormat: Text.PlainText
                     id: hoverText
                     anchors.centerIn: parent
                     text: parent.text
@@ -132,6 +134,7 @@ ColumnLayout {
             }
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "bpmMaxLabel"
             visible: !heat.oneValue
             text: Theme.formatBpm(heat.summary.bpmMax || 0)
@@ -140,6 +143,7 @@ ColumnLayout {
         }
     }
     Label {
+        textFormat: Text.PlainText
         objectName: "bpmPeakLabel"
         visible: heat.bins.length > 1
         text: qsTr("Most at %1").arg(heat.binLabel(heat.summary.bpmPeak || 0))

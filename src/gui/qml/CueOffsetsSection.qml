@@ -48,6 +48,7 @@ Rectangle {
                 Layout.alignment: Qt.AlignVCenter
             }
             Label {
+                textFormat: Text.PlainText
                 objectName: "cueOffsetsSummary"
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
@@ -59,6 +60,7 @@ Rectangle {
                 }
             }
             Label {
+                textFormat: Text.PlainText
                 visible: root.controller.cueOffsetStagedCount > 0
                 text: root.controller.cueOffsetStagedCount + " staged, not saved yet"
                 color: Theme.warnText
@@ -114,12 +116,14 @@ Rectangle {
                     Layout.fillWidth: true
                     spacing: Theme.rowSpacing
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         elide: Text.ElideRight
                         font.bold: true
                         text: offsetRow.artist.length > 0 ? offsetRow.title + ", " + offsetRow.artist : offsetRow.title
                     }
                     Label {
+                        textFormat: Text.PlainText
                         visible: offsetRow.stagedSide.length > 0
                         text: "staged"
                         color: Theme.warnText
@@ -167,6 +171,7 @@ Rectangle {
                     }
                 }
                 Label {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     color: Theme.textMuted
@@ -174,6 +179,7 @@ Rectangle {
                     text: offsetRow.reason
                 }
                 Label {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     color: Theme.textMuted

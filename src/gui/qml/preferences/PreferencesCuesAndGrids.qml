@@ -32,6 +32,7 @@ PreferencesCategory {
             Layout.fillWidth: true
             spacing: 8 * Theme.iconScale
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 Layout.maximumWidth: Math.ceil(implicitWidth)
                 wrapMode: Text.WordWrap
@@ -54,6 +55,7 @@ PreferencesCategory {
                 onValueModified: root.appSettingsController.exactMatchSeconds = value
             }
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 Layout.maximumWidth: Math.ceil(implicitWidth)
                 wrapMode: Text.WordWrap
@@ -93,6 +95,7 @@ PreferencesCategory {
             Layout.fillWidth: true
             spacing: 8 * Theme.iconScale
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 Layout.maximumWidth: Math.ceil(implicitWidth)
                 wrapMode: Text.WordWrap
@@ -113,6 +116,7 @@ PreferencesCategory {
                 onValueModified: root.appSettingsController.compareAudioSeconds = value
             }
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 Layout.maximumWidth: Math.ceil(implicitWidth)
                 wrapMode: Text.WordWrap
@@ -147,6 +151,7 @@ PreferencesCategory {
             }
         }
         Label {
+            textFormat: Text.PlainText
             // Said on the page, not only in the help popup: a
             // build with no decoder cannot do this at all, and a
             // number that quietly does nothing is worse than an
@@ -263,6 +268,7 @@ PreferencesCategory {
             onToggled: root.appSettingsController.copyWaveformsOnSync = checked
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "syncAnalysisExplanation"
             Layout.leftMargin: root.settingIndent
             Layout.fillWidth: true

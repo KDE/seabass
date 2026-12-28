@@ -148,6 +148,7 @@ SeabassDialog {
                         // Why it cannot be ticked, or what of it is left out: one
                         // line under its name, on the box's text.
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "playlistImportRowNote"
                             Layout.fillWidth: true
                             Layout.leftMargin: Theme.rowSpacing * 3
@@ -189,6 +190,7 @@ SeabassDialog {
                             visible: row.ticked && row.guessed > 0
                             spacing: Theme.rowSpacing
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "playlistImportGuessed"
                                 Layout.fillWidth: true
                                 wrapMode: Text.WordWrap
@@ -205,6 +207,7 @@ SeabassDialog {
                             }
                         }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "playlistImportGuessedFiles"
                             Layout.fillWidth: true
                             Layout.leftMargin: Theme.rowSpacing * 3
@@ -222,6 +225,7 @@ SeabassDialog {
                             visible: row.ticked && row.clash && !row.alreadyOnStick
                             spacing: Theme.tightSpacing
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "playlistImportClashText"
                                 Layout.fillWidth: true
                                 wrapMode: Text.WordWrap
@@ -270,6 +274,7 @@ SeabassDialog {
 
         // Why Import with Playlists waits.
         Label {
+            textFormat: Text.PlainText
             objectName: "playlistImportWaits"
             Layout.fillWidth: true
             visible: dialog.asking > 0

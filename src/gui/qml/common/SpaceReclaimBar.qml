@@ -86,6 +86,7 @@ Item {
             spacing: 12
 
             Text {
+                textFormat: Text.PlainText
                 objectName: "reclaimFigure"
                 text: root.human(root.reclaimBytes > 0 ? root.reclaimBytes : root.reclaimableBytes)
                 font.pixelSize: root.towards(30, 13)
@@ -93,6 +94,7 @@ Item {
                 color: Theme.good
             }
             Text {
+                textFormat: Text.PlainText
                 objectName: "reclaimCaption"
                 Layout.fillWidth: true
                 // One line once it starts to fold: the slim card has room
@@ -228,6 +230,7 @@ Item {
                             border.width: 1
                         }
                         Text {
+                            textFormat: Text.PlainText
                             text: modelData.label + " " + modelData.value
                             font.pixelSize: 12
                             color: Theme.textMuted

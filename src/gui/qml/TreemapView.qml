@@ -122,6 +122,7 @@ Item {
                 color: Qt.rgba(0, 0, 0, 0.55)
 
                 Label {
+                    textFormat: Text.PlainText
                     id: labelText
                     anchors.centerIn: parent
                     width: parent.width - 4
@@ -136,6 +137,7 @@ Item {
     }
 
     Label {
+        textFormat: Text.PlainText
         anchors.centerIn: parent
         visible: root._rects.length === 0
         text: "Nothing to show yet."

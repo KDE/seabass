@@ -100,6 +100,7 @@ RowLayout {
     // the label kept its natural width when the row lost room (the Undo
     // button appearing on Sync at 1100 px) and ran under the buttons.
     Label {
+        textFormat: Text.PlainText
         objectName: "listSummary"
         Layout.fillWidth: true
         Layout.minimumWidth: 0

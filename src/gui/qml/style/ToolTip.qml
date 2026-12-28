@@ -47,6 +47,7 @@ T.ToolTip {
     exit: Transition { NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; easing.type: Easing.InQuad; duration: 120 } }
 
     contentItem: Text {
+        textFormat: Text.PlainText
         width: control.availableWidth
         text: control.text
         font: control.font

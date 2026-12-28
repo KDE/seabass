@@ -49,6 +49,7 @@ HealthCheckPage {
         Layout.fillWidth: true
         spacing: Theme.rowSpacing
         Label {
+            textFormat: Text.PlainText
             objectName: "cuesAtZeroSummary"
             // Two checks feed this list now: a cue at the very
             // start of a track, and one of a crowd of hot cues in
@@ -61,6 +62,7 @@ HealthCheckPage {
         }
         Item { Layout.fillWidth: true }
         Label {
+            textFormat: Text.PlainText
             objectName: "stagedJunkCuesNote"
             visible: consistencyController?.stagedJunkCueCount > 0
             text: consistencyController?.stagedJunkCueCount + " staged, not saved yet"
@@ -150,6 +152,7 @@ HealthCheckPage {
             // inside two seconds, and every row here is an
             // offer to delete somebody's cue.
             Label {
+                textFormat: Text.PlainText
                 objectName: "junkCueReason"
                 visible: junkDelegate.reason.length > 0
                 text: junkDelegate.reason

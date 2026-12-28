@@ -108,6 +108,7 @@ ColumnLayout {
                     required property var modelData
                     spacing: heatmap.gap
                     Label {
+                        textFormat: Text.PlainText
                         width: heatmap.labelWidth
                         height: heatmap.cellHeight
                         verticalAlignment: Text.AlignVCenter
@@ -142,6 +143,7 @@ ColumnLayout {
             Repeater {
                 model: heatmap.columns
                 delegate: Label {
+                    textFormat: Text.PlainText
                     required property int modelData
                     required property int index
                     visible: modelData % 10 === 0
@@ -152,7 +154,7 @@ ColumnLayout {
                     text: modelData
                 }
             }
-            Label { id: axisMetrics; visible: false; font.pointSize: Theme.fontSmall; text: "0" }
+            Label { textFormat: Text.PlainText; id: axisMetrics; visible: false; font.pointSize: Theme.fontSmall; text: "0" }
         }
 
         // One hover for the whole grid: a MouseArea per cell is hundreds
@@ -186,7 +188,7 @@ ColumnLayout {
         objectName: "bpmKeyLegend"
         Layout.leftMargin: heatmap.labelWidth + heatmap.gap
         spacing: 8
-        Label { text: "1"; font.pointSize: Theme.fontSmall; font.family: Theme.dataFamily; color: Theme.textMuted }
+        Label { textFormat: Text.PlainText; text: "1"; font.pointSize: Theme.fontSmall; font.family: Theme.dataFamily; color: Theme.textMuted }
         Rectangle {
             implicitWidth: Theme.scaled(120)
             implicitHeight: heatmap.cellHeight
@@ -198,6 +200,7 @@ ColumnLayout {
             }
         }
         Label {
+            textFormat: Text.PlainText
             text: heatmap.tracks(heatmap.maxCount) + " in one cell"
             font.pointSize: Theme.fontSmall
             font.family: Theme.dataFamily

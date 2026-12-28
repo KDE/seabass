@@ -143,6 +143,7 @@ Page {
             spacing: Theme.sectionSpacing
 
             Label {
+                textFormat: Text.PlainText
                 visible: controller.errorMessage.length > 0
                 text: controller.errorMessage
                 color: Theme.danger
@@ -164,6 +165,7 @@ Page {
                         Layout.fillWidth: true
                         spacing: 12
                         Label {
+                            textFormat: Text.PlainText
                             text: controller.filesystemInfo.displayName || "Unknown"
                             font.bold: true
                             font.pointSize: Theme.fontLarge
@@ -175,6 +177,7 @@ Page {
                             implicitWidth: recLabel.implicitWidth + 12
                             implicitHeight: recLabel.implicitHeight + 6
                             Label {
+                                textFormat: Text.PlainText
                                 id: recLabel
                                 anchors.centerIn: parent
                                 text: controller.filesystemInfo.recommendedForDjHardware
@@ -186,16 +189,19 @@ Page {
                         }
                         Item { Layout.fillWidth: true }
                         Label {
+                            textFormat: Text.PlainText
                             text: controller.filesystemInfo.usbSpeedLabel || "USB speed unknown"
                             color: Theme.textMuted
                         }
                     }
 
                     Label {
+                        textFormat: Text.PlainText
                         text: "Max file size: " + (controller.filesystemInfo.maxFileSize || "Unknown")
                         color: Theme.textMuted
                     }
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         text: controller.filesystemInfo.hardwareNotes || ""
@@ -223,6 +229,7 @@ Page {
                             }
                         }
                         Label {
+                            textFormat: Text.PlainText
                             text: root.humanBytes(controller.filesystemInfo.totalBytes - controller.filesystemInfo.freeBytes)
                                 + " used of " + root.humanBytes(controller.filesystemInfo.totalBytes)
                             color: Theme.textMuted
@@ -374,6 +381,7 @@ Page {
 
                                     Subtitle { text: "Cue points" }
                                     Label {
+                                        textFormat: Text.PlainText
                                         Layout.fillWidth: true
                                         wrapMode: Text.WordWrap
                                         text: "Any hot cue, memory cue or loop counts. Local tracks only."
@@ -395,19 +403,21 @@ Page {
                                             color: Theme.accent
                                         }
                                         Label {
+                                            textFormat: Text.PlainText
                                             objectName: "withCuesCount"
                                             Layout.alignment: Qt.AlignRight
                                             text: cueCoverageBlock.withCues
                                             font.family: Theme.dataFamily
                                         }
                                         Label {
+                                            textFormat: Text.PlainText
                                             objectName: "withCuesPercent"
                                             Layout.alignment: Qt.AlignRight
                                             text: cueCoverageBlock.percent(cueCoverageBlock.withCues)
                                             font.family: Theme.dataFamily
                                             color: Theme.textMuted
                                         }
-                                        Label { text: "with cues" }
+                                        Label { textFormat: Text.PlainText; text: "with cues" }
 
                                         Rectangle {
                                             implicitWidth: Theme.chartSwatchSize
@@ -416,19 +426,21 @@ Page {
                                             color: Theme.textMuted
                                         }
                                         Label {
+                                            textFormat: Text.PlainText
                                             objectName: "withoutCuesCount"
                                             Layout.alignment: Qt.AlignRight
                                             text: cueCoverageBlock.withoutCues
                                             font.family: Theme.dataFamily
                                         }
                                         Label {
+                                            textFormat: Text.PlainText
                                             objectName: "withoutCuesPercent"
                                             Layout.alignment: Qt.AlignRight
                                             text: cueCoverageBlock.percent(cueCoverageBlock.withoutCues)
                                             font.family: Theme.dataFamily
                                             color: Theme.textMuted
                                         }
-                                        Label { text: "without cues" }
+                                        Label { textFormat: Text.PlainText; text: "without cues" }
                                     }
                                 }
                             }
@@ -437,10 +449,11 @@ Page {
                         RowLayout {
                             visible: Object.keys(root.statsForSource(root.currentSource).streamingTracksByService || {}).length > 0
                             spacing: 8
-                            Label { text: "Streaming services:"; color: Theme.textMuted }
+                            Label { textFormat: Text.PlainText; text: "Streaming services:"; color: Theme.textMuted }
                             Repeater {
                                 model: Object.keys(root.statsForSource(root.currentSource).streamingTracksByService || {})
                                 delegate: Label {
+                                    textFormat: Text.PlainText
                                     required property string modelData
                                     text: modelData + " (" + root.statsForSource(root.currentSource)
                                         .streamingTracksByService[modelData] + ")"
@@ -495,6 +508,7 @@ Page {
                                     Layout.fillWidth: true
                                     spacing: 8
                                     Label {
+                                        textFormat: Text.PlainText
                                         visible: !distSection.isKeySection
                                         text: barRow.modelData.label
                                         Layout.preferredWidth: 90
@@ -520,7 +534,7 @@ Page {
                                             color: distSection.barColor(barRow.index)
                                         }
                                     }
-                                    Label { text: barRow.modelData.count; Layout.preferredWidth: 36; horizontalAlignment: Text.AlignRight }
+                                    Label { textFormat: Text.PlainText; text: barRow.modelData.count; Layout.preferredWidth: 36; horizontalAlignment: Text.AlignRight }
                                 }
                             }
                         }
@@ -606,11 +620,13 @@ Page {
                             onClicked: root.treemapStack = root.treemapStack.slice(0, root.treemapStack.length - 1)
                         }
                         Label {
+                            textFormat: Text.PlainText
                             text: root.currentTreemapNode ? root.currentTreemapNode.label : ""
                             font.bold: true
                         }
                         Item { Layout.fillWidth: true }
                         Label {
+                            textFormat: Text.PlainText
                             text: controller.diskUsage.usedBytes !== undefined
                                 ? (root.humanBytes(controller.diskUsage.usedBytes) + " used, "
                                     + root.humanBytes(controller.diskUsage.freeBytes) + " free")

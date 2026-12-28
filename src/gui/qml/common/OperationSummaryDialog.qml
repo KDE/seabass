@@ -294,6 +294,7 @@ SeabassDialog {
                    dialog.notes, dialog.info].filter(part => part.length > 0).join("\n")
         }
         Label {
+            textFormat: Text.PlainText
             id: logLink
             objectName: "openLogLink"
             visible: dialog.pointsAtLog

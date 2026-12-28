@@ -147,6 +147,7 @@ Item {
         anchors.right: parent.right
         spacing: Theme.tightSpacing
         Label {
+            textFormat: Text.PlainText
             id: shownText
             objectName: "genreText"
             Layout.fillWidth: true
@@ -212,6 +213,7 @@ Item {
         }
         // "250 of 255", near the cap and past it, where it turns red.
         Label {
+            textFormat: Text.PlainText
             objectName: "genreCounter"
             // The text as the cap counts it: cleaned of blanks at the ends.
             visible: root.maxLength - field.text.trim().length <= 10

@@ -474,6 +474,7 @@ Page {
 
                     // What this page is for, in his words: the first line.
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "explanationLabel"
                         Layout.fillWidth: true
                         visible: root.controller.analyzed
@@ -507,6 +508,7 @@ Page {
                     }
 
                     Label {
+                        textFormat: Text.PlainText
                         id: introLabel
                         objectName: "introLabel"
                         Layout.fillWidth: true
@@ -538,6 +540,7 @@ Page {
                                 }
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "legendText"
                                 Layout.fillWidth: true
                                 Layout.leftMargin: Theme.tightSpacing
@@ -662,6 +665,7 @@ Page {
                 spacing: Theme.rowSpacing
                 visible: root.controller.analyzed && root.controller.canRememberExport
                 Label {
+                    textFormat: Text.PlainText
                     objectName: "rememberExportText"
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
@@ -680,6 +684,7 @@ Page {
 
             // Where the bar would be, when there is nothing for it.
             Label {
+                textFormat: Text.PlainText
                 objectName: "overviewNothing"
                 Layout.fillWidth: true
                 visible: root.controller.analyzed && root.overviewTotal === 0
@@ -772,6 +777,7 @@ Page {
                                     border.width: 1
                                 }
                                 Label {
+                                    textFormat: Text.PlainText
                                     objectName: "overviewLegendText"
                                     // The category said in counts of tracks and
                                 // playlists (the controller's legendTexts).
@@ -810,6 +816,7 @@ Page {
         spacing: Theme.sectionSpacing
 
         Label {
+            textFormat: Text.PlainText
             objectName: "errorLabel"
             visible: text.length > 0
             text: root.controller.errorMessage
@@ -818,6 +825,7 @@ Page {
             Layout.fillWidth: true
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "statusLabel"
             visible: text.length > 0
             text: root.controller.statusMessage
@@ -980,6 +988,7 @@ Page {
                             }
                         }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "sectionCount"
                             Layout.alignment: Qt.AlignBaseline
                             Layout.leftMargin: Theme.tightSpacing
@@ -1001,6 +1010,7 @@ Page {
                                 + "An answer's edits are selected in their own sections and staged with the rest."
                         }
                         Label {
+                            textFormat: Text.PlainText
                             objectName: "sectionNote"
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
@@ -1084,6 +1094,7 @@ Page {
                     // One line over the conflicts; the help says what the
                     // two sides mean.
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "conflictExplanation"
                         visible: sectionHeader.conflicts
                         Layout.fillWidth: true
@@ -1362,6 +1373,7 @@ Page {
                                         onClicked: root.controller.resolveConflict(row.modelRow, false)
                                     }
                                     Label {
+                                        textFormat: Text.PlainText
                                         objectName: "chosenSideLabel"
                                         visible: row.resolvedSide.length > 0
                                         Layout.leftMargin: Theme.rowSpacing
@@ -1440,6 +1452,7 @@ Page {
                                                     badgeColor: strip.modelData.written ? Theme.textMuted : Theme.accent
                                                 }
                                                 Label {
+                                                    textFormat: Text.PlainText
                                                     objectName: "cueStripText"
                                                     Layout.fillWidth: true
                                                     Layout.minimumWidth: 0
