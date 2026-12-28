@@ -732,6 +732,23 @@ public:
     QString olderLogsBeside() const;
     // The same where the log may be that program's own, so it was left there.
     QString maybeOlderLogsBeside() const;
+    // At the end of a save that landed (#514): the databases of this save
+    // another program changed while one of its waits looked
+    // (changedByOthers()), each with Seabass's own log moved away from it as
+    // a rollback does (setAsideMixedSidecars()); one that may be theirs stays
+    // (maybeOlderLogsBeside()), one that would not move is in
+    // olderLogsBeside(). Closes the writers first. In WAL mode the last
+    // connection to close plays its -wal into the database, also one moved
+    // aside, whose file it still has open: a connection of its own that
+    // never checkpoints keeps the database shared until the logs are aside,
+    // so the writers' closing leaves the database as that program wrote it.
+    // Looks at nothing anew: what the waits saw is what it acts on.
+    struct ChangedByOthers
+    {
+        std::vector<std::string> databases;
+        std::vector<std::string> setAside;  // the .seabass-stale files made
+    };
+    ChangedByOthers setAsideLogsOfLibrariesChangedByOthers();
 
     // Sees what other programs change during the waits of this save; the
     // save loop has one from start to end.
@@ -1284,6 +1301,8 @@ private:
     // database itself could not go back (m_leftWhole): its sidecars were
     // left alone then, and are its own. True when it was one of those.
     bool setAsideMixedSidecars(const std::string &dbPath, const std::set<std::string> &notPutBack);
+    // The databases this save protected: the .db of each of its checkpoints.
+    std::set<std::string> databasesOfSave() const;
     // With `damaged`, a file that is damaged on the stick is added to it
     // rather than refused.
     void protectFiles(const std::vector<std::string> &files, std::vector<std::string> *damaged = nullptr);

@@ -68,6 +68,11 @@ struct UndoFingerprint
     // before it wrote it (#413). Never readable, so always CannotTell, and
     // no later write of Seabass's proves it.
     bool unknownSince = false;
+    // Changed by another program while the save that wrote it waited
+    // (#514), and marked changedSince as well: the person was told so, and
+    // that Undo Last Save takes that program's work with it, so the undo
+    // asks before it does rather than refuses.
+    bool changedDuringSave = false;
     std::filesystem::file_time_type modified{};
     std::string content;
     // Ends: the hash of the whole file, kept from the copy; empty when the

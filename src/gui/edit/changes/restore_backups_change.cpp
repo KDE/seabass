@@ -855,6 +855,9 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveCont
     if (librariesOnly) {
         std::erase_if(files, [](const std::string &file) { return !infrastructure::isLibraryFile(file); });
     }
+    // Whether every changed one was written by another program while the
+    // save waited (#514).
+    bool duringSave = true;
     QElapsedTimer sinceSaid;
     sinceSaid.start();
     for (std::size_t i = 0; i < files.size(); ++i) {
@@ -880,6 +883,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveCont
         case infrastructure::UndoFingerprintVerdict::Changed:
             changed << whatTheFileIs(file, stickRoot);
             log.push_back("changed " + file);
+            duringSave = duringSave && known != m_after->end() && known->second.changedDuringSave;
             break;
         case infrastructure::UndoFingerprintVerdict::CannotTell:
             cannotTell << whatTheFileIs(file, stickRoot);
@@ -917,8 +921,10 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveCont
     }
     // Nothing but files that do not read: a damaged one is asked about, as
     // after a cut-off save, since no program that is closed makes it read
-    // again (#519).
-    if (changed.isEmpty() && cannotTell.isEmpty()) {
+    // again (#519). Nor files the save knew another program had changed: the
+    // person was told that Undo Last Save takes that program's work with it,
+    // and is asked before it does (#514).
+    if (cannotTell.isEmpty() && (changed.isEmpty() || duringSave)) {
         return refusalOrQuestion(ctx, librariesOnly);
     }
     std::string joined;

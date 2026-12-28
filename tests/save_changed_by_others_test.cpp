@@ -46,8 +46,10 @@
 #include "gui/qt_path.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/sqlite_hold_shared.hpp"
 #include "infrastructure/undo_fingerprint.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
+#include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass;
@@ -199,14 +201,17 @@ private:
 
 // Another program that has export.pdb and m.db to itself from Seabass's
 // first ask about them, writes `bytes` into m.db in place 300 ms later
-// (when there are any), and lets go of both after 800 ms.
+// (when there are any), and lets go of both after 800 ms. `log`: it has
+// that to itself as well, and does not write it.
 class OtherProgram
 {
 public:
-    OtherProgram(fs::path pdb, fs::path db, std::string bytes) : m_pdb(std::move(pdb)), m_db(std::move(db))
+    OtherProgram(fs::path pdb, fs::path db, std::string bytes, fs::path log = {})
+        : m_pdb(std::move(pdb)), m_db(std::move(db)), m_log(std::move(log))
     {
         const auto answer = [this](const std::string &path) {
-            const bool held = m_open && (pathFromUtf8(path) == m_pdb || pathFromUtf8(path) == m_db);
+            const fs::path file = pathFromUtf8(path);
+            const bool held = m_open && (file == m_pdb || file == m_db || (!m_log.empty() && file == m_log));
             m_asked = m_asked || held;
             return held;
         };
@@ -239,6 +244,7 @@ public:
 private:
     fs::path m_pdb;
     fs::path m_db;
+    fs::path m_log;
     std::atomic<bool> m_open{true};
     std::atomic<bool> m_asked{false};
     std::atomic<bool> m_stop{false};
@@ -262,11 +268,10 @@ bool closeAfterTheirWrite(const fs::path &dir, const std::string &mode, bool asi
     const fs::path journal = pathFromUtf8(pathToUtf8(db) + "-journal");
     const bool walThere = fs::exists(wal) && fs::file_size(wal) > 0;
     writeInPlace(db, theirs);
-    sqlite3 *guard = nullptr;
+    std::optional<infrastructure::SqliteHoldShared> guard;
     if (guarded && walThere) {
-        guard = open(db, SQLITE_OPEN_READONLY);
-        sqlite3_db_config(guard, SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, 1, nullptr);
-        (void)ask(guard, "SELECT count(*) FROM sqlite_master;");
+        guard.emplace(pathToUtf8(db));
+        check(guard->error().empty(), mode + ": the guard holds m.db: " + guard->error());
     }
     const auto aside = [&] {
         for (const fs::path &log : {wal, journal, pathFromUtf8(pathToUtf8(db) + "-shm")}) {
@@ -283,7 +288,7 @@ bool closeAfterTheirWrite(const fs::path &dir, const std::string &mode, bool asi
     if (!asideFirst) {
         aside();
     }
-    sqlite3_close(guard);
+    guard.reset();
     const bool stillTheirs = read(db) == theirs;
     const std::string seen = seenByTheNextProgram(db, Title);
     std::cout << "info  " << mode << (asideFirst ? ", log aside, then close" : ", close, then log aside")
@@ -329,7 +334,12 @@ UndoFingerprints keptForUndo(const SaveLoopResult &result)
     UndoFingerprints kept;
     for (const std::string &file : result.recordFiles) {
         const std::string key = application::normalizedPathKey(file);
-        if (result.changedBeforeWriting.contains(key)) {
+        if (result.changedDuringSave.contains(key)) {
+            infrastructure::UndoFingerprint marked = infrastructure::undoFingerprintUnknown();
+            marked.changedSince = true;
+            marked.changedDuringSave = true;
+            kept.insert_or_assign(key, marked);
+        } else if (result.changedBeforeWriting.contains(key)) {
             infrastructure::UndoFingerprint marked = infrastructure::undoFingerprintUnknown();
             marked.changedSince = true;
             kept.insert_or_assign(key, marked);
@@ -348,6 +358,7 @@ UndoFingerprints keptForUndo(const SaveLoopResult &result)
 
 int main()
 {
+    seabass::tests::assumeNothingElseRunning();
     // 1. Closing our connection after their write. In WAL mode the last
     //    connection to close plays its -wal into m.db, in either order: the
     //    file it has open is moved, not taken from it. In rollback mode a
@@ -371,9 +382,15 @@ int main()
 
     // 2. The save.
     for (const std::string mode : {"wal", "delete"}) {
-        for (const bool theyWrite : {true, false}) {
-            const std::string what = mode + (theyWrite ? ", m.db written while the save waited" : ", nobody else writes m.db");
-            const Stick stick("save_" + mode + (theyWrite ? "_theirs" : "_alone"), mode);
+        for (const auto &[theyWrite, logHeld] : {std::pair{true, false}, std::pair{false, false}, std::pair{true, true}}) {
+            // 2. A log they had to themselves as well may be theirs: it stays
+            //    where it is, and that is said, as after a rollback.
+            if (logHeld && mode != "wal") {
+                continue;
+            }
+            const std::string what = mode + (theyWrite ? ", m.db written while the save waited" : ", nobody else writes m.db")
+                                     + (logHeld ? ", m.db-wal held by them too" : "");
+            const Stick stick("save_" + mode + (theyWrite ? "_theirs" : "_alone") + (logHeld ? "_log" : ""), mode);
             const std::string theirs = theyWrite ? theirBytes(stick.db) : std::string();
             std::unique_ptr<OtherProgram> other;
             bool walHadOurs = false;
@@ -391,7 +408,8 @@ int main()
                     return wrote ? ChangeOutcome::success() : ChangeOutcome::failure("m.db not written");
                 }),
                 std::make_shared<ScriptedChange>("pdb", "rekordbox", pathToUtf8(stick.pdb), [&](SaveContext &) {
-                    other = std::make_unique<OtherProgram>(stick.pdb, stick.db, theirs);
+                    other = std::make_unique<OtherProgram>(stick.pdb, stick.db, theirs,
+                                                           logHeld ? pathFromUtf8(pathToUtf8(stick.db) + "-wal") : fs::path());
                     return infrastructure::writeFileDurablyAtomic(pathToUtf8(stick.pdb), "pdb after")
                         ? ChangeOutcome::success()
                         : ChangeOutcome::failure("export.pdb not written");
@@ -421,6 +439,14 @@ int main()
                 "back the library from before this save, but also removes what the other program wrote.");
             check(said.contains(expected), what + ": the save says so: " + said.toStdString());
             check(read(stick.db) == theirs, what + ": m.db is as the other program left it");
+            if (logHeld) {
+                check(fs::exists(wal) && fs::file_size(wal) > 0 && !fs::exists(stale), what + ": the log stays beside it");
+                check(said.contains(QStringLiteral(
+                          "The log beside the Engine library may be an older one, so the next program that opens it may "
+                          "call it damaged.")),
+                      what + ": and that is said: " + said.toStdString());
+                continue;
+            }
             check(seenByTheNextProgram(stick.db, Title) == "theirs", what + ": and the next program to open it finds their write");
             const bool logBeside = (fs::exists(wal) && fs::file_size(wal) > 0) || fs::exists(journal);
             check(!logBeside, what + ": no log of ours is left beside it");
@@ -449,6 +475,7 @@ int main()
             const SaveLoopResult undone = stick.save({std::make_shared<RestoreBackupsChange>(result.backups, kept)});
             check(!undone.error.isEmpty() && undone.undoAsk.contains(key),
                   what + ": Undo Last Save asks about m.db first: " + undone.error.toStdString());
+            std::cout << "info  " << what << ", Undo Last Save asks: " << undone.error.toStdString() << "\n";
             check(read(stick.db) == theirs, what + ": and leaves it as it is until then");
         }
     }

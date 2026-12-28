@@ -723,6 +723,7 @@ add_library(seabass_core STATIC
     src/infrastructure/paths/seabass_paths.cpp
     src/infrastructure/work_counters.cpp
     src/infrastructure/sqlite_settle_copy.cpp
+    src/infrastructure/sqlite_hold_shared.cpp
     src/infrastructure/settle_for_put_back.cpp
     src/infrastructure/utc_timestamp.cpp
     src/infrastructure/anonymization_byte_sweep.cpp
@@ -1009,6 +1010,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/stick_backup/stick_tree_walker.cpp
     src/infrastructure/work_counters.cpp
     src/infrastructure/sqlite_settle_copy.cpp
+    src/infrastructure/sqlite_hold_shared.cpp
     src/infrastructure/settle_for_put_back.cpp
     src/infrastructure/engine/engine_analysis_state.cpp
     src/infrastructure/onelibrary/onelibrary_cue_writer.cpp

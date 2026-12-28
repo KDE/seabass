@@ -2192,6 +2192,16 @@ void LibraryEditSession::onSaveFinished()
                 if (cutOffSave) {
                     cutOffSave->fingerprints.insert_or_assign(key, marked);
                 }
+            } else if (result.changedDuringSave.contains(key)) {
+                // Another program wrote it while this save waited (#514):
+                // nothing vouches for it, and Undo Last Save asks first.
+                infrastructure::UndoFingerprint marked = infrastructure::undoFingerprintUnknown();
+                marked.changedSince = true;
+                marked.changedDuringSave = true;
+                m_undoFingerprints.insert_or_assign(key, marked);
+                if (cutOffSave) {
+                    cutOffSave->fingerprints.insert_or_assign(key, marked);
+                }
             } else if (result.unknownBeforeWriting.contains(key)
                        || (had != m_undoFingerprints.end() && had->second.unknownSince)) {
                 // Could not be read or told about before this save wrote

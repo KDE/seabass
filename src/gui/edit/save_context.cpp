@@ -8,6 +8,7 @@
 #include "gui/edit/changes/restore_backups_change.hpp"
 #include "gui/edit/stick_full.hpp"
 #include <QStandardPaths>
+#include "infrastructure/sqlite_hold_shared.hpp"
 #include "infrastructure/backup/interrupted_save.hpp"
 #include "infrastructure/backup/save_room.hpp"
 
@@ -3659,19 +3660,7 @@ std::optional<QString> SaveContext::rollBackSave()
     // together with its sidecars, as they were before the save, and folding
     // would rewrite the .db from what was already beside it. Only a database
     // with part of its set put back is dealt with, the same way.
-    std::set<std::string> databases;
-    for (const Checkpoint &checkpoint : m_saveCheckpoints) {
-        std::string path = checkpoint.original;
-        for (const std::string suffix : {"-wal", "-journal"}) {
-            if (path.size() > suffix.size() && path.compare(path.size() - suffix.size(), suffix.size(), suffix) == 0) {
-                path.resize(path.size() - suffix.size());
-            }
-        }
-        if (pathFromUtf8(path).extension() == ".db") {
-            databases.insert(path);
-        }
-    }
-    for (const std::string &database : databases) {
+    for (const std::string &database : databasesOfSave()) {
         if (mayWrite) {
             setAsideMixedSidecars(database, notPutBack);
         }
@@ -3696,6 +3685,76 @@ std::optional<QString> SaveContext::rollBackSave()
     m_saveProtected.clear();
     m_saveCheckpointDir.reset();
     return firstError;
+}
+
+std::set<std::string> SaveContext::databasesOfSave() const
+{
+    std::set<std::string> databases;
+    for (const Checkpoint &checkpoint : m_saveCheckpoints) {
+        std::string path = checkpoint.original;
+        for (const std::string suffix : {"-wal", "-journal"}) {
+            if (path.size() > suffix.size() && path.compare(path.size() - suffix.size(), suffix.size(), suffix) == 0) {
+                path.resize(path.size() - suffix.size());
+            }
+        }
+        if (pathFromUtf8(path).extension() == ".db") {
+            databases.insert(path);
+        }
+    }
+    return databases;
+}
+
+SaveContext::ChangedByOthers SaveContext::setAsideLogsOfLibrariesChangedByOthers()
+{
+    ChangedByOthers changed;
+    joinUndoCopyQuietly();
+    if (m_waitWatch) {
+        m_waitWatch->settle();
+    }
+    for (const std::string &database : databasesOfSave()) {
+        if (changedByOthers(database)) {
+            changed.databases.push_back(database);
+        }
+    }
+    if (changed.databases.empty()) {
+        return changed;  // the writers close at the end, as ever
+    }
+    // A -wal with frames in it: a connection of the save's may still have
+    // them to checkpoint as it closes, into the other program's database.
+    // SQLite checkpoints on close only under an exclusive lock, which it
+    // does not get while another connection has the database shared: one
+    // is kept open here until the logs are aside. Read-only, and it never
+    // checkpoints itself. Not for a database in rollback mode: there a
+    // reader would roll a -journal back into it, and a connection that
+    // closes with nothing open writes nothing.
+    std::vector<std::unique_ptr<infrastructure::SqliteHoldShared>> holds;
+    for (const std::string &database : changed.databases) {
+        if (!infrastructure::sidecarHasContent(pathFromUtf8(database + "-wal"))) {
+            continue;
+        }
+        holds.push_back(std::make_unique<infrastructure::SqliteHoldShared>(database));
+        if (!holds.back()->error().empty() && hasStick()) {
+            log().record("save: could not hold " + pathToUtf8(pathFromUtf8(database).filename())
+                         + " while the writers closed: " + holds.back()->error());
+        }
+    }
+    closeWriters();
+    const std::size_t before = m_setAsideThisSave.size();
+    if (settled()) {
+        for (const std::string &database : changed.databases) {
+            setAsideMixedSidecars(database, {});
+        }
+    }
+    holds.clear();
+    changed.setAside.assign(m_setAsideThisSave.begin() + static_cast<std::ptrdiff_t>(before), m_setAsideThisSave.end());
+    if (hasStick()) {
+        for (const std::string &database : changed.databases) {
+            log().record("save: " + pathToUtf8(pathFromUtf8(database).filename())
+                         + " was changed by another program while this save waited; the save stands, and this "
+                           "save's own log is not left beside it");
+        }
+    }
+    return changed;
 }
 
 void SaveContext::onThisChangeEnd(std::function<void(bool)> hook)

@@ -1009,6 +1009,14 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         // the same removals twice.
         result.warning = *finish.warning;
     }
+    // Another program wrote a library while this save waited (#514): what
+    // the save reads back below is not the save's to vouch for.
+    bool othersWroteALibrary = false;
+    if (!ctx.saveFailed() && !finish.error && result.error.isEmpty()) {
+        for (const std::string &file : ctx.recordFiles()) {
+            othersWroteALibrary = othersWroteALibrary || (file.ends_with(".db") && ctx.changedByOthers(file));
+        }
+    }
     if (levelImport && importWarning.isEmpty() && !ctx.saveFailed()) {
         importWarning = settleImportLevel(ctx);
     }
@@ -1050,7 +1058,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             std::string stickRoot;
             std::vector<std::string> genresWritten;
             bool writtenKnown = false;  // every change has said what it wrote
-            const auto readBackFailed = [&](const std::string &why) {
+            const auto readBackFailed = [&](const std::string &why, bool say = true) {
                 // Nothing agreed, every written file asked about rather than
                 // restored; changed as far as it is known, and when it is
                 // not, the record moves all the same.
@@ -1067,6 +1075,9 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                     ctx.log().record("save: genres not read back: " + why);
                 } catch (const std::exception &) {
                     // the warning below still says it
+                }
+                if (!say) {
+                    return;
                 }
                 afterCommitWarnings << QStringLiteral("The genres of this save could not be read back (%1). The next "
                                                       "Sync after %2 Export asks about them rather than restores them.")
@@ -1105,7 +1116,12 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                 const bool needed = ctx.rekordboxPath().isEmpty()
                     ? !genresWritten.empty() || sync
                     : !genresWritten.empty() || sync || !current || !baselineAtStart.inStep;
-                if (!nothingRun && !undo && (recordThere || sync) && needed) {
+                if (!nothingRun && !undo && (recordThere || sync) && needed && othersWroteALibrary) {
+                    // Read now, a library holds the other program's work, and
+                    // may show it through Seabass's own log: nothing it says
+                    // is carried. What happened is said once, below.
+                    readBackFailed("another program changed a library during this save", false);
+                } else if (!nothingRun && !undo && (recordThere || sync) && needed) {
                     save_activity::stage(QStringLiteral("loop: reading the genres back"));
                     ctx.status(QStringLiteral("Reading the genres back from the stick"));
                     const GenreLibraries libraries = readGenreLibraries(stickRoot, ctx.rekordboxPath().toStdString(),
@@ -1140,6 +1156,49 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             if (!ledger.isEmpty()) {
                 ctx.log().record("save: " + ledger.toStdString());
                 afterCommitWarnings << ledger;
+            }
+        }
+    }
+    // Another program wrote a library while this save waited (#514). The save
+    // stands, but that library may not hold all of it, and Seabass's own log
+    // must not stay beside the other program's database. After the hooks
+    // above, which need what the save shares until its writers close; while
+    // they read, the save's own connections are open, so nothing of theirs
+    // closing plays the log in. Nothing of the save vouches for that library
+    // afterwards (the genres above, the fingerprints below).
+    std::vector<std::string> changedByOthers;
+    if (!ctx.saveFailed() && !finish.error && result.error.isEmpty()) {
+        const SaveContext::ChangedByOthers changed = ctx.setAsideLogsOfLibrariesChangedByOthers();
+        changedByOthers = changed.databases;
+        if (!changed.databases.empty()) {
+            bool plural = false;
+            const QString which = namedOnStick(changed.databases, ctx.stickRoot(), &plural);
+            QString warning = QStringLiteral("Another program changed %1 during this save, so some of these changes may "
+                                             "be missing there. Close %2 and %3, then check %4 in Library Health. Undo "
+                                             "Last Save brings back %4 from before this save, but also removes what the "
+                                             "other program wrote.")
+                                  .arg(which, productName(domain::product_names::kRekordbox),
+                                       productName(domain::product_names::kEngineDj),
+                                       plural ? QStringLiteral("the libraries") : QStringLiteral("the library"));
+            // Rare: the log would not move, or may be the other program's own.
+            if (const QString beside = ctx.olderLogsBeside(); !beside.isEmpty()) {
+                warning += QStringLiteral(" Seabass could not move its own log away from %1, so the next program that "
+                                          "opens it may call it damaged.")
+                               .arg(beside);
+            } else if (const QString maybe = ctx.maybeOlderLogsBeside(); !maybe.isEmpty()) {
+                warning += QStringLiteral(" The log beside %1 may be an older one, so the next program that opens it "
+                                          "may call it damaged.")
+                               .arg(maybe);
+            }
+            result.warning = result.warning.isEmpty() ? warning : result.warning + QStringLiteral("; ") + warning;
+            if (!changed.setAside.empty()) {
+                QStringList names;
+                for (const std::string &file : changed.setAside) {
+                    names << QString::fromStdString(pathToUtf8(pathFromUtf8(file).filename()));
+                }
+                ctx.addSummaryNote(QStringLiteral("Seabass kept its own change log of %1 aside as %2, so that nothing "
+                                                  "plays it into what the other program wrote.")
+                                       .arg(which, names.join(QStringLiteral(", "))));
             }
         }
     }
@@ -1309,6 +1368,14 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     result.recordFiles = ctx.recordFiles();
     result.putBackTimes = ctx.putBackTimes();
     result.changedBeforeWriting = ctx.changedBeforeWriting();
+    // A library another program wrote during the save is not the save's to
+    // vouch for (#514): Undo Last Save asks before it puts its backup back
+    // over that program's work.
+    for (const std::string &database : changedByOthers) {
+        for (const char *suffix : {"", "-wal", "-journal"}) {
+            result.changedDuringSave.insert(application::normalizedPathKey(database + suffix));
+        }
+    }
     result.unknownBeforeWriting = ctx.unknownBeforeWriting();
     result.cutOffWrites = ctx.cutOffWrites();
     if (ctx.keepsWrittenTimes()) {
