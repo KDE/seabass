@@ -71,6 +71,31 @@ bool hasOn(const std::vector<CuePoint> &cues, int pad, bool isLoop)
                        [&](const CuePoint &c) { return onPad(c) && c.hotCueNumber == pad && c.isLoop == isLoop; });
 }
 
+// The four kinds a rule counts apart: a hot cue, a hot loop, a memory cue
+// (on Engine its cue point) and a memory loop.
+int kindOf(const CuePoint &cue)
+{
+    return (cue.kind == CuePoint::Kind::Hot ? 0 : 2) + (cue.isLoop ? 1 : 0);
+}
+
+int countOfKind(const std::vector<CuePoint> &cues, const CuePoint &cue, double withinMs)
+{
+    return static_cast<int>(std::count_if(cues.begin(), cues.end(), [&](const CuePoint &c) {
+        return kindOf(c) == kindOf(cue) && atPlace(c, cue, withinMs);
+    }));
+}
+
+// A text names a place only as itself: "0:10.000" is not in "10:10.000".
+bool namesPlace(const std::string &text, const std::string &at)
+{
+    for (std::size_t i = text.find(at); i != std::string::npos; i = text.find(at, i + 1)) {
+        if (i == 0 || !std::isdigit(static_cast<unsigned char>(text[i - 1]))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // m:ss.mmm, the way every text spells a place.
 std::string place(double ms)
 {
@@ -187,8 +212,7 @@ std::string lastCheckProblem(const Track &source, const Track &target, const std
     const bool morePads = question && said.find(" more pad") != std::string::npos;
     const auto saysSo = [&](const CuePoint &cue) {
         // A loop whose length a question is about is named by its end.
-        if (said.find(place(cue.positionMs)) != std::string::npos
-            || (cue.isLoop && said.find(place(cue.loopEndMs)) != std::string::npos)) {
+        if (namesPlace(said, place(cue.positionMs)) || (cue.isLoop && namesPlace(said, place(cue.loopEndMs)))) {
             return true;
         }
         if (!onPad(cue)) {
@@ -230,17 +254,37 @@ std::string lastCheckProblem(const Track &source, const Track &target, const std
         }
         const int now = countAt(after, cue, placeMs, ontoEngine, !ontoEngine);
         const int before = countAt(had, cue, placeMs, ontoEngine, !ontoEngine);
-        const int there = ontoEngine ? countAt(from, cue, placeMs, false, false) : countAt(from, cue, placeMs, true, false);
+        // Onto Engine, as often as the source holds it as one kind: a loop
+        // rekordbox holds as a hot loop and as a memory loop is one loop
+        // (Engine's import gives that memory loop no slot of its own).
+        int there = countAt(from, cue, placeMs, true, false);
+        if (ontoEngine) {
+            there = 0;
+            for (const CuePoint &own : from) {
+                if (atPlace(own, cue, placeMs)) {
+                    there = std::max(there, countOfKind(from, own, placeMs));
+                }
+            }
+        }
         if (now > std::max({1, before, there})) {
             return "3: " + std::string(cue.isLoop ? "the loop" : "the cue") + " at " + place(cue.positionMs)
                 + " would be there " + std::to_string(now) + " times";
         }
     }
-    // 4. What the target had stays, or is named.
+    // 4. What the target had stays, one for one and of its kind, or is
+    // named: a cue on a pad stays on that pad, a memory cue (Engine's cue
+    // point) as often at its place.
     for (const CuePoint &cue : had) {
-        if (!holdsAt(after, cue, toleranceMs) && !saysSo(cue)) {
-            return "4: " + std::string(cue.isLoop ? "the loop" : "the cue") + " at " + place(cue.positionMs)
-                + " would go unsaid";
+        const bool stays = onPad(cue) ? std::any_of(after.begin(), after.end(),
+                                                    [&](const CuePoint &c) {
+                                                        return onPad(c) && c.hotCueNumber == cue.hotCueNumber
+                                                            && kindOf(c) == kindOf(cue) && atPlace(c, cue, toleranceMs);
+                                                    })
+                                      : countOfKind(after, cue, toleranceMs) >= countOfKind(had, cue, toleranceMs);
+        if (!stays && !saysSo(cue)) {
+            return "4: " + std::string(cue.isLoop ? "the loop" : "the cue")
+                + (onPad(cue) ? " on pad " + std::to_string(cue.hotCueNumber) : std::string()) + " at "
+                + place(cue.positionMs) + " would go unsaid";
         }
     }
     // 5. What the source holds on its pads, and its memory loops, arrives,
