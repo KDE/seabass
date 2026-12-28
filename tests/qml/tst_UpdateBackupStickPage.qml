@@ -411,7 +411,7 @@ TestCase {
         controllerFixture.setStickStrongIdAt(backup, "CCCC-3333");
         tryCompare(controller, "busy", false, 120000);
         compare(controller.compared, false);
-        compare(controller.errorMessage, "The stick at " + backup + " was removed while it was being read. Compare again.");
+        compare(slashed(controller.errorMessage), "The stick at " + slashed(backup) + " was removed while it was being read. Compare again.");
 
         // The same two without a note to go by: it asks.
         mouseClick(part(page, "compareAgainButton"));
