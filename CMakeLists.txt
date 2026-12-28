@@ -3639,6 +3639,15 @@ add_test(NAME sync_planning_test COMMAND sync_planning_test)
 # Every small no-tempo shape settles and loses nothing (#267), on its own.
 add_test(NAME sync_planning_enumeration_test COMMAND sync_planning_test --enumerate)
 
+# A loop and a hot cue on one pad (#516): every small shape on two or three
+# pads, every answer applied and planned again, settles and makes no pair.
+add_executable(sync_loop_pad_table_test
+    tests/sync_loop_pad_table_test.cpp
+)
+target_link_libraries(sync_loop_pad_table_test PRIVATE seabass_core_testing)
+target_include_directories(sync_loop_pad_table_test PRIVATE src)
+add_test(NAME sync_loop_pad_table_test COMMAND sync_loop_pad_table_test)
+
 # Sync after Rekordbox Export's planner: the three-way merge of baseline,
 # rekordbox and Engine for tracks, playlists, membership and metadata.
 add_executable(engine_update_planning_test

@@ -2239,10 +2239,20 @@ SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
                                                     && hotCueOn(scannedE.cues, cue.hotCueNumber);
                                             }),
                              engineWins.end());
+            // The other side's answer, where the plan was no question
+            // before: Engine as it is, without the hot cues on those pads.
+            // Nothing else changes on Engine (its memory cues' pads, its
+            // cue point, its own hot cues stay).
             std::vector<CuePoint> otherWins = ontoE;
             if (!wasChoice || otherWins.empty()) {
-                otherWins = withoutJunkCues(scannedX.cues);
-                mapLoopsBackOntoEngine(otherWins, loopPads);
+                otherWins = withoutJunkCues(scannedE.cues);
+                otherWins.erase(std::remove_if(otherWins.begin(), otherWins.end(),
+                                               [&](const CuePoint &cue) {
+                                                   return cue.kind == CuePoint::Kind::Hot && !cue.isLoop
+                                                       && std::find(noRoom.begin(), noRoom.end(), cue.hotCueNumber)
+                                                       != noRoom.end();
+                                               }),
+                                otherWins.end());
                 otherWins = onto(aIsEngine, std::move(otherWins));
             }
             const std::string pads = padList(noRoom);
