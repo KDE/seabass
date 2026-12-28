@@ -444,9 +444,16 @@ struct StickSourceMoment
     // is pressed, the save itself before each read of the libraries there,
     // a track's Engine row included).
     PendingChange::SourceStick stick;
-    // The playlist gets tracks the target has already too: it is not left
-    // empty when every import is left out.
+    // The playlist gets tracks the target has already too, each with its
+    // entry staged: it is not left empty when every import is left out. Of
+    // what the staging put in, never of the rows alone: a track the target
+    // has that the staging left out puts nothing into it (#513).
     bool othersOnTarget = false;
+    // The playlist the tracks go into, as the target names it, and whether
+    // the export makes it in some library: what the save names when every
+    // import is left out.
+    std::string playlist;
+    bool makesPlaylist = false;
     // As ImportTarget has them, for a track read again.
     CoverReader pictureReader;
     CoverReader coverReader;

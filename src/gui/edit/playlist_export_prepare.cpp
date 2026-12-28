@@ -1834,7 +1834,6 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         entry.verdict = domain::ImportVerdict::AlreadyOnStick;
         entry.existingPath = row.targetFile;
         entry.inLibrary = true;
-        moment->othersOnTarget = true;
         orderedPlan.entries.push_back(std::move(entry));
     }
 
@@ -1942,6 +1941,12 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         prepared.staging = {};
         return prepared;
     }
+    // B's tracks keep the playlist from being empty only where the staging
+    // put their entries in: one it left out (in no library, not in every
+    // one, in the playlist in some) puts nothing there (#513).
+    moment->othersOnTarget = !prepared.staging.addedToPlaylist.empty();
+    moment->playlist = playlist->path;
+    moment->makesPlaylist = !prepared.staging.createdIn.isEmpty();
     // What the staging left out says why on its row; a track in the
     // playlist on B already is there, which is what was asked.
     for (const LeftOut &left : prepared.staging.leftOut) {

@@ -1436,10 +1436,20 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                 return ChangeOutcome::failure(stickSourceUnreadable(pathToUtf8(pathFromUtf8(file).filename()) + " is not there"));
             }
         }
-        // Every one of them: no save that leaves an empty playlist. The
-        // loop takes back what it wrote so far, and all stays staged.
+        // Every one of them, and no track of the target's going in: no save
+        // that leaves an empty playlist (#513). The loop takes back what it
+        // wrote so far, and all stays staged.
         SourceNow &now = sourceNow(ctx, *moment);
         if (++now.leftOut == now.imports && !moment->othersOnTarget) {
+            const QString playlist = QString::fromStdString(moment->playlist);
+            if (moment->makesPlaylist && !playlist.isEmpty()) {
+                return ChangeOutcome::failure(
+                    QStringLiteral("Nothing was exported, and the playlist \"%1\" was not made, as it would be empty: "
+                                   "none of the tracks can be copied from the stick they come from. %2, for one, "
+                                   "because %3. Check that stick, then discard these changes and export the playlist "
+                                   "again.")
+                        .arg(playlist, subject(), why));
+            }
             return ChangeOutcome::failure(
                 QStringLiteral("Nothing was exported, as none of the tracks can be copied from the stick they come "
                                "from: %1, for one, because %2. Check that stick, then discard these changes and export "
