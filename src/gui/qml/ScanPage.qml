@@ -7975,6 +7975,7 @@ Page {
                                 objectName: "rowCueLane"
                                 Layout.fillWidth: true
                                 Layout.fillHeight: root.rowSizeStop === 4
+                                Layout.bottomMargin: root.rowSizeStop === 4 ? 2 : 0 // clear of the playing row's frame
                                 Layout.preferredHeight: Theme.scaled(6)
                                 Layout.minimumHeight: Theme.scaled(6)
                                 visible: opacity > 0
