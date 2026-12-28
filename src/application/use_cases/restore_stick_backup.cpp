@@ -3301,6 +3301,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         if (!std::exchange(flushFailed, true)) {
             summary.writeErrors.push_back(std::move(flushError));
         }
+        noteTargetWriteFailed(0);
         if (!fs::is_directory(options.targetRoot, ec)) {
             // The drive went before the last files reached it: that is the drive being gone, not a restore with problems.
             ec.clear();
@@ -3312,14 +3313,25 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     };
     // Before an exact restore removes what the backup does not hold, the last
     // files have to be on the drive, as those of every group before them are.
-    if (options.exact && !extras.empty() && summary.writeErrors.empty() && summary.rejected.empty()
-        && written.size() > flushedFiles) {
+    // Also when this run wrote none: a run stopped before its flush leaves
+    // files that read well from the computer's memory and are not on the
+    // drive yet. Not on Windows, which has no flush of a whole drive for a
+    // normal user: only the files this run wrote are flushed there, and
+    // opening every file of the backup to flush it would take too long.
+    if (options.exact && !extras.empty() && summary.writeErrors.empty() && summary.rejected.empty()) {
+        progress.currentFile.clear();
+        report(RestoreProgress::Phase::Writing);
         if (!flushTheRest()) {
             return summary;
         }
         // It can take a while, and a cancel meanwhile keeps them.
         if (options.cancel.cancelled()) {
-            return stoppedByCancel();
+            stoppedByCancel();
+            summary.message += ". Files that are not in the backup were left in place.";
+            return summary;
+        }
+        if (!flushFailed) {
+            wrote(bytesPassed);
         }
     }
 
