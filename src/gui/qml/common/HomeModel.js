@@ -44,6 +44,17 @@ function computerEntries() {
     ];
 }
 
+// What there is on the home, and the one place that says so: everything, or
+// what somebody needs to whom Seabass is just a music player (#553).
+// sticks: the rail's sticks, and the page's part about the chosen one.
+// groups: the keys of the tool groups. backupsMenu: "Backups and folders" in
+// the window's header row. computer: the keys of the entries for this computer.
+function homeShows(justPlayer) {
+    return justPlayer
+        ? {sticks: false, groups: [], backupsMenu: false, computer: ["playFolder"]}
+        : {sticks: true, groups: groupKeys(), backupsMenu: true, computer: computerEntries().map((entry) => entry.key)};
+}
+
 // The stick model, whichever shape it comes in: MediaController's
 // DetectedStickListModel or a ListModel (count and get(i)), or a plain
 // array of stick objects in the tests (length and indexes).

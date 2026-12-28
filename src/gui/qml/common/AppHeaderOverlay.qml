@@ -30,6 +30,9 @@ Item {
     readonly property string place: root.page && root.page.appHeaderPlace !== undefined ? root.page.appHeaderPlace : ""
     property int iconSize: Math.round(Theme.scaled(22))
 
+    // Whether the home has its menu at all (HomeModel.homeShows).
+    property bool offersBackupsMenu: true
+
     signal browseFullBackupRequested()
     signal openFolderRequested()
     signal aboutRequested()
@@ -111,7 +114,7 @@ Item {
         // whose subject is the sticks. Home only.
         EntranceSlot {
             id: menuSlot
-            visible: root.place === "home" || menuSlot.vanishing
+            visible: root.offersBackupsMenu && (root.place === "home" || menuSlot.vanishing)
             IconToolButton {
                 id: homeMenuButton
                 objectName: "homeMenuButton"

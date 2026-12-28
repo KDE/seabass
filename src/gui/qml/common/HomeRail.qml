@@ -37,6 +37,9 @@ FocusScope {
     property string selectedStickKey: ""
     // "explore", "sync", "backup" or "maintain".
     property string selectedGroup: "explore"
+    // Just a music player (HomeModel.homeShows): no sticks and no tools.
+    property bool justPlayer: false
+    readonly property var shows: HomeModel.homeShows(root.justPlayer)
     // A narrow window: a grid of chips rather than a column.
     property bool compact: false
     // The chip grid's columns: two when two chips as wide as the widest
@@ -73,8 +76,8 @@ FocusScope {
     signal computerActivated(string key)
 
     // The tool groups, shared with the page (HomeModel.js).
-    readonly property var groups: HomeModel.groups()
-    readonly property var computerEntries: HomeModel.computerEntries()
+    readonly property var groups: HomeModel.groups().filter((group) => root.shows.groups.indexOf(group.key) >= 0)
+    readonly property var computerEntries: HomeModel.computerEntries().filter((entry) => root.shows.computer.indexOf(entry.key) >= 0)
 
     implicitWidth: Theme.homeRailWidth
     implicitHeight: flow.implicitHeight
@@ -201,6 +204,7 @@ FocusScope {
 
             TableHeaderLabel {
                 objectName: "railSticksLabel"
+                visible: root.shows.sticks
                 label: "USB Sticks"
                 width: flow.width
                 leftPadding: Theme.crumbTextInset
@@ -209,7 +213,7 @@ FocusScope {
 
             Repeater {
                 id: stickRepeater
-                model: root.sticks !== null && root.sticks !== undefined ? root.sticks : []
+                model: root.shows.sticks && root.sticks !== null && root.sticks !== undefined ? root.sticks : []
 
                 delegate: RailEntry {
                     id: stickEntry
@@ -302,7 +306,7 @@ FocusScope {
             Label {
                 textFormat: Text.PlainText
                 objectName: "railNoSticks"
-                visible: stickRepeater.count === 0
+                visible: root.shows.sticks && stickRepeater.count === 0
                 // Its own width in the compact form (undefined resets it to
                 // the text's); binding it to implicitWidth instead loops, as
                 // an elided Text re-measures itself when its width is set.
@@ -319,6 +323,7 @@ FocusScope {
 
             TableHeaderLabel {
                 objectName: "railToolsLabel"
+                visible: root.groups.length > 0
                 label: "Tools"
                 width: flow.width
                 leftPadding: Theme.crumbTextInset
@@ -353,7 +358,7 @@ FocusScope {
                 label: "This computer"
                 width: flow.width
                 leftPadding: Theme.crumbTextInset
-                topPadding: Theme.sectionSpacing
+                topPadding: root.shows.sticks ? Theme.sectionSpacing : 0
                 bottomPadding: Theme.tightSpacing
             }
 
@@ -499,7 +504,7 @@ FocusScope {
     SectionKeys {
         id: toolKeys
         objectName: "railToolKeys"
-        activeFocusOnTab: true
+        activeFocusOnTab: root.groups.length > 0
         columns: root.chipColumns
         count: root.groups.length
         onFocusEntered: cursor = Math.max(0, root.groupIndex(root.selectedGroup))

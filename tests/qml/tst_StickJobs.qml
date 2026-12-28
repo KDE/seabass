@@ -1035,4 +1035,30 @@ TestCase {
         tryVerify(() => stackView.depth === 1 && !stackView.busy, 5000, "back to the stick list");
         controllerFixture.releaseStickJob(stick);
     }
+
+    // "Just a music player" ticked while a backup runs (#553): it goes on,
+    // and its bar stays on the start page that shows no stick any more.
+    function test_justAPlayerKeepsARunningJobInSight() {
+        const win = makeWindow();
+        const stackView = findChild(win, "stackView");
+        const home = stackView.get(0);
+        const settings = home.appSettingsController;
+        const opened = openBackupPage(win, "JOBP");
+        startHeldBackup(opened.page);
+        try {
+            settings.justPlayer = true;
+            stackView.pop(null, StackView.Immediate);
+            compare(findChild(home, "stickToolCards").visible, false);
+            const bar = findChild(win, "backgroundSaveBar");
+            const row = () => Array.from(bar.children).find(
+                (child) => child.objectName === "stickJobRow" && child.job === opened.controller);
+            tryVerify(() => bar.visible && row() !== undefined && row().visible, 5000, "the backup is on the bar");
+            compare(opened.controller.backingUp, true, "and runs on");
+        } finally {
+            settings.justPlayer = false;
+        }
+        controllerFixture.holdBackupRuns(false);
+        tryCompare(StickJobs, "running", false, 30000);
+        compare(opened.controller.errorMessage, "");
+    }
 }

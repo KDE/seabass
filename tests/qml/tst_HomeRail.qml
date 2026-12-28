@@ -646,4 +646,30 @@ TestCase {
         rail.sticks = more;
         verify(findChild(rail, "railStick:/media/FOURTH").opacity < 1);
     }
+
+    // Just a music player (#553): this computer's entry alone, and the rest
+    // back when that ends.
+    function test_justAPlayerHasThisComputerAlone() {
+        for (const compact of [false, true]) {
+            const rail = makeFrame(threeSticks(), {compact: compact}).rail;
+            const gone = ["railSticksLabel", "railToolsLabel", "railStick:/media/MAIN", "railGroup:explore",
+                          "railGroup:sync", "railGroup:backup", "railGroup:maintain"];
+            rail.justPlayer = true;
+            waitForRendering(rail);
+            for (const name of gone.concat(["railNoSticks"])) {
+                const item = findChild(rail, name);
+                verify(item === null || !item.visible, name + " is not shown");
+            }
+            compare(findChild(rail, "railComputer:playFolder").visible, true);
+            compare(findChild(rail, "railComputerLabel").y, 0, "no gap where the rest was");
+            compare(findChild(rail, "railToolKeys").activeFocusOnTab, false);
+            compare(findChild(rail, "railStickKeys").activeFocusOnTab, false);
+
+            rail.justPlayer = false;
+            waitForRendering(rail);
+            for (const name of gone) {
+                compare(findChild(rail, name).visible, true, name + " is back");
+            }
+        }
+    }
 }

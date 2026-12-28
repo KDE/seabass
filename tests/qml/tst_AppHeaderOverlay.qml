@@ -263,4 +263,16 @@ TestCase {
         verify(about.mapToItem(about.parent.parent, 0, 0).y < 0, "still gone up");
         compare(about.parent.opacity, 0);
     }
+
+    // Just a music player (#553): no "Backups and folders" on the home.
+    function test_noBackupsMenuWhenItIsNotOffered() {
+        const h = createTemporaryObject(harness, testCase);
+        h.overlay.offersBackupsMenu = false;
+        h.stack.push(homeLike, {}, StackView.Immediate);
+        tryCompare(h.overlay, "entranceRunning", false, 5000);
+        compare(findChild(h.overlay, "homeMenuButton").visible, false);
+        compare(findChild(h.overlay, "aboutButton").visible, true);
+        h.overlay.offersBackupsMenu = true;
+        compare(findChild(h.overlay, "homeMenuButton").visible, true);
+    }
 }

@@ -10,6 +10,7 @@ import QtQuick.Layouts
 import SeabassGui
 import "common/StackLeave.js" as StackLeave
 import "common/SaveSummary.js" as SaveSummary
+import "common/HomeModel.js" as HomeModel
 
 ApplicationWindow {
     id: window
@@ -1244,6 +1245,7 @@ ApplicationWindow {
     AppHeaderOverlay {
         id: appHeader
         objectName: "appHeader"
+        offersBackupsMenu: HomeModel.homeShows(appSettingsCtrl.justPlayer).backupsMenu
         stackView: stackView
         // The stack is inside the column, so not a sibling to anchor to;
         // it is the column's first item and the column fills the window,

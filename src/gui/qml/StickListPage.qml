@@ -124,7 +124,11 @@ Page {
     // removes, dataChanged), a ListModel, or a plain array of stick
     // objects in the tests: every row is read through HomeModel, which
     // the rail reads them through too.
-    readonly property var sticksModel: root.mediaController.sticks !== undefined ? root.mediaController.sticks : null
+    // Just a music player (#553): as if no stick were there.
+    readonly property bool justPlayer: root.appSettingsController.justPlayer === true
+    readonly property var shows: HomeModel.homeShows(root.justPlayer)
+    readonly property var sticksModel: root.shows.sticks && root.mediaController.sticks !== undefined
+        ? root.mediaController.sticks : null
     // The roles the pane reads, copied out of the model into a plain
     // object: a get(i) result does not follow later changes, so the page
     // takes a fresh copy of a row whenever the model says it changed, and
@@ -813,6 +817,7 @@ Page {
                 // The model itself, handed over once: the rail's own
                 // Repeater follows its inserts and removes.
                 sticks: root.sticksModel
+                justPlayer: root.justPlayer
                 selectedStickKey: root.selectedStickKey
                 selectedGroup: root.selectedGroup
                 compact: root.compact
@@ -981,7 +986,7 @@ Page {
                     // same, and what can be done on this computer alone.
                     GroupHeading {
                         objectName: "noStickHeading"
-                        visible: root.selectedRow === null
+                        visible: root.selectedRow === null && !root.justPlayer
                         groupName: root.selectedGroupInfo.name
                         groupDescription: root.selectedGroupInfo.description
                         textInset: root.paneTextInset
@@ -991,7 +996,7 @@ Page {
                     // icon at size, and what to do about it underneath.
                     ColumnLayout {
                         objectName: "noStickNothingHere"
-                        visible: root.selectedRow === null && root.selectedGroup !== "backup"
+                        visible: root.selectedRow === null && root.selectedGroup !== "backup" && !root.justPlayer
                         Layout.fillWidth: true
                         Layout.topMargin: Theme.sectionSpacing * 3
                         spacing: Theme.sectionSpacing
@@ -1044,6 +1049,7 @@ Page {
                         objectName: "noStickBackupTools"
                         Layout.fillWidth: true
                         visible: root.removableStickCount === 0 && root.selectedGroup === "backup"
+                            && !root.justPlayer
                         spacing: Theme.tightSpacing
 
                         // Only beside an opened folder's own cards, where
@@ -1113,14 +1119,15 @@ Page {
                     // centred message it is centred, under the backup cards
                     // it is one more of them.
                     Repeater {
-                        model: root.selectedRow === null ? HomeModel.computerEntries() : []
+                        model: root.selectedRow !== null ? []
+                            : HomeModel.computerEntries().filter((entry) => root.shows.computer.indexOf(entry.key) >= 0)
                         delegate: ActionCard {
                             required property var modelData
                             objectName: modelData.key + "Card"
                             large: true
                             Layout.fillWidth: false
                             Layout.preferredWidth: computerGrid.cellWidth
-                            Layout.alignment: root.selectedGroup === "backup" ? Qt.AlignLeft : Qt.AlignHCenter
+                            Layout.alignment: root.justPlayer || root.selectedGroup === "backup" ? Qt.AlignLeft : Qt.AlignHCenter
                             cardTitle: modelData.name
                             cardSubtitle: modelData.description
                             cardIcon: modelData.icon

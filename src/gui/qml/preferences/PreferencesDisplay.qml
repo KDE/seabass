@@ -12,7 +12,28 @@ PreferencesCategory {
     id: root
     key: "display"
     title: PreferencesCategories.display
-    settings: ["useSystemTheme", "keyNotation", "hideStreamingTracks", "showPlayCount", "showMyTags", "deleteKeyAction"]
+    settings: ["justPlayer", "useSystemTheme", "keyNotation", "hideStreamingTracks", "showPlayCount", "showMyTags", "deleteKeyAction"]
+
+    ColumnLayout {
+        spacing: Theme.scaled(6)
+        Subtitle { text: "Start screen" }
+        SeabassCheckBox {
+            objectName: "justPlayerCheck"
+            Layout.leftMargin: root.settingIndent
+            text: "Just a music player"
+            checked: root.appSettingsController.justPlayer
+            onToggled: root.appSettingsController.justPlayer = checked
+        }
+        Label {
+            textFormat: Text.PlainText
+            objectName: "justPlayerNote"
+            Layout.leftMargin: root.settingIndent
+            Layout.fillWidth: true
+            wrapMode: Text.WordWrap
+            color: Theme.textMuted
+            text: "Hides Sync, Backup and the other tools for DJ sticks. Seabass offers them again when you plug one in."
+        }
+    }
 
     // Not offered for now: "Match System Theme" is broken (the
     // Material palette it switches to does not carry the app's own

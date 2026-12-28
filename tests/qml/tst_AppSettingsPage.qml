@@ -866,6 +866,7 @@ TestCase {
     // that shows it. A control that is left out of its category, or a key
     // the page forgets to ask about on Escape, fails here.
     readonly property var everySetting: [
+        {key: "justPlayer", category: "display", control: "justPlayerCheck", box: true},
         {key: "useSystemTheme", category: "display", control: "themeSetting", hidden: true},
         {key: "keyNotation", category: "display", control: "keyNotationCamelot"},
         {key: "hideStreamingTracks", category: "display", control: "hideStreamingTracksCheck", box: true},

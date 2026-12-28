@@ -102,6 +102,7 @@ AppSettingsController::AppSettingsController(QObject *parent)
     infrastructure::paths::setLocalRootOverride(pathFromQString(m_seabassHomeDirectory));
     m_lastPlaylistName = m_settings.value("lastPlaylistName", "").toString();
     m_lastMusicFolder = m_settings.value("lastMusicFolder").toString();
+    m_justPlayer = m_settings.value("justPlayer", false).toBool();
     // Checked as setHomeGroup checks it: a settings file edited by hand
     // or written by another build can hold anything, and every reader of
     // homeGroup may rely on it being one of the groups.
@@ -473,6 +474,16 @@ void AppSettingsController::setLastMusicFolder(const QString &value)
     m_lastMusicFolder = value;
     m_settings.setValue("lastMusicFolder", value);
     emit lastMusicFolderChanged();
+}
+
+void AppSettingsController::setJustPlayer(bool value)
+{
+    if (m_justPlayer == value) {
+        return;
+    }
+    m_justPlayer = value;
+    m_settings.setValue("justPlayer", value);
+    emit justPlayerChanged();
 }
 
 const QStringList &AppSettingsController::homeGroupKeys()

@@ -1877,4 +1877,39 @@ TestCase {
         verify(close === null || !close.visible, "no close button on the withdrawn warning");
     }
 
+    // Just a music player (#553): one card, whatever is plugged in, and no
+    // stick is looked at for its backups. All back when that ends.
+    Component {
+        id: playerSettingsComponent
+        QtObject {
+            property bool justPlayer: false
+            property string firstSteps: "done"
+            property string musicFolder: "/home/dj/Music"
+            property string lastMusicFolder: ""
+            property string homeGroup: "backup"
+            property bool experimentalFeaturesEnabled: true
+            property string stickBackupDirectory: "/nonexistent/seabass-test-backups"
+            function toLocalFileUrl(p) { return "file://" + p; }
+            function localPathFromUrl(u) { return u.replace(/^file:\/\//, ""); }
+        }
+    }
+    function test_justAPlayer() {
+        const settings = createTemporaryObject(playerSettingsComponent, testCase, {justPlayer: true});
+        const page = makePage([makeStick({})], {}, {appSettingsController: settings});
+        for (const name of ["noStickHeading", "noStickNothingHere", "noStickBackupTools", "railSticksLabel", "railToolsLabel"]) {
+            compare(findByName(page, name).visible, false, name);
+        }
+        compare(findRowObject(page, "/media/MAIN", "stickHeader"), null);
+        const card = findByName(page, "playFolderCard");
+        compare(card.visible, true);
+        compare(page.backupAdvisor.calls.filter((call) => call.startsWith("assess:")).length, 0);
+        saveScreenshot(page, "just-a-player");
+
+        settings.justPlayer = false;
+        waitForRendering(page);
+        compare(page.selectedStickKey, "/media/MAIN");
+        compare(findByName(page, "stickHeader").visible, true);
+        compare(findByName(page, "railGroup:backup").visible, true);
+        compare(page.backupAdvisor.calls.filter((call) => call === "assess:/media/MAIN").length, 1);
+    }
 }
