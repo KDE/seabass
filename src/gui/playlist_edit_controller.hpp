@@ -574,6 +574,9 @@ signals:
     // person may have expected it to reach (a folder of the playlist's
     // name): `message` says which, and why, for the page to show.
     void stagedWithNote(const QString &message);
+    // Staged moves were taken back with something else (the playlist they
+    // go to deleted, a save cancelled): `message` says the tracks stay.
+    void movesTakenBack(const QString &message);
     // A new playlist, folder or name is staged beside one the stick or this
     // session has already that differs from it only in capitals (#512):
     // `message` says which, why it matters and what to do, for the page to
@@ -683,6 +686,10 @@ private:
     // since moved on from (a refused move takes a folder staged for it back
     // there).
     void unstageIn(LibraryEditSession *session, const QString &changeId);
+    // Takes back every staged move into `playlist`, which is to be deleted:
+    // the tracks stay where they are. Says so in a sentence, "" when there
+    // was none. The caller tells the page what is staged now.
+    QString takeBackMovesInto(const QString &playlist);
     // Drops from m_newPlaylists every name whose create is no longer
     // staged, and from m_additions, m_removals and m_moves every change
     // that is not.
@@ -854,7 +861,7 @@ private:
     bool requestRemoval(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
                         const PlaylistTracks &tracks, const QStringList &titles);
     // Why tracks cannot move out of `moveFrom` into `playlist`, "".
-    QString moveOutRefusal(const QString &moveFrom, const QString &playlist) const;
+    QString moveOutRefusal(const QString &moveFrom, const QString &playlist, std::size_t tracks) const;
     // Why nothing may be made or added where `playlist` is missing now, ""
     // when it may: a staged delete or rename of it, or the import's create.
     QString whereMissingRefusal(const QString &playlist) const;
@@ -1061,9 +1068,16 @@ private:
     // `moveTo`: the playlist it is moved to, "" when it is only taken out.
     StagedTrack removalOf(const QString &rekordboxPath, const QString &enginePath, const PendingRemoval &out,
                           const PlaylistTrack &track, const QString &moveTo) const;
+    // The edit's change for `playlist`, a removal tied to the add of the
+    // move it is half of (`request`).
+    static std::unique_ptr<PendingChange> changeOf(const Edit &edit, const StagedEditRequest &request,
+                                                   const QString &playlist);
     // All of them in this order, or none: one change of the session, one
-    // pendingChanged() and so one kept copy.
+    // pendingChanged() and so one kept copy. The removals that belong to an
+    // add staged again are staged again behind it.
     bool stageTracks(std::vector<StagedTrack> tracks);
+    // The track was added to the playlist it is taken out of since.
+    bool addedSince(const Edit &removal) const;
     // Reaches the library shown (any, when the page has not said which).
     bool reachesShown(const Edit &edit) const;
     // Every rename staged: its change id, the name Browse lists the

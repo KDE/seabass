@@ -741,6 +741,9 @@ Page {
         function onStagedWithNote(message) {
             playlistEditMessage.show(message, false, qsTr("Not in every library"));
         }
+        function onMovesTakenBack(message) {
+            playlistEditMessage.show(message, false, qsTr("Not moved"));
+        }
         // Staged beside one that differs only in capitals (#512).
         function onStagedBesideLookAlike(message) {
             playlistEditMessage.show(message, false, qsTr("One like it already"));
@@ -7090,7 +7093,9 @@ Page {
                             && root.playlistEditController.isPlaylistEdited(name))
                         || root.trackImportController.trackCountChange(name) > 0
                     // "All tracks" grows by the new tracks it lists.
+                    // Read for the binding: the count is the shown library's.
                     trackCountChange: name => (("trackCountChange" in root.playlistEditController)
+                            && root.playlistEditController.libraryShown !== null
                             ? root.playlistEditController.trackCountChange(name) : 0)
                         + (name.length === 0 ? scanController.importNewTrackCount
                                              : root.trackImportController.trackCountChange(name))
