@@ -145,6 +145,24 @@ bool ends(Holder &holder)
     return ended;
 }
 
+// Whether a holder counting N opens or renames is still at it: running, not
+// done (`done` not there yet), and within `until`. One that died without
+// writing `done`, or that hangs, ends the loop that waits for it; past
+// `until` it is stopped.
+bool stillCounting(Holder &holder, const fs::path &done, std::chrono::steady_clock::time_point until)
+{
+    std::error_code ec;
+    if (!holder.started || fs::exists(done, ec) || WaitForSingleObject(holder.process.hProcess, 0) != WAIT_TIMEOUT) {
+        return false;
+    }
+    if (std::chrono::steady_clock::now() > until) {
+        TerminateProcess(holder.process.hProcess, 1);
+        return false;
+    }
+    return true;
+}
+constexpr std::chrono::minutes CountingLimit{5};
+
 // mayReplace asked 20 times, 100 ms apart.
 struct Answers {
     int yes = 0;
@@ -338,7 +356,8 @@ void openQuestions(const fs::path &root, const fs::path &binary)
         }
         Holder renamer = startHolder(binary, {pathToUtf8(pdb), renames, "rollback", "rename", "1200"});
         questions = 0;
-        while (renamer.started && !fs::exists(pathFromUtf8(renames + ".failed"), ec)) {
+        const auto until = std::chrono::steady_clock::now() + CountingLimit;
+        while (stillCounting(renamer, pathFromUtf8(renames + ".failed"), until)) {
             if (asking) {
                 (void)whoHasOpen(pathToUtf8(pdb));
                 ++questions;
@@ -349,7 +368,7 @@ void openQuestions(const fs::path &root, const fs::path &binary)
         ends(renamer);
         std::string refused;
         std::ifstream(pathFromUtf8(renames + ".failed")) >> refused;
-        return refused.empty() ? std::string("no count") : refused;
+        return refused.empty() ? std::string("no count (it ended, or was stopped after five minutes)") : refused;
     };
     int none = 0;
     int questions = 0;
@@ -375,7 +394,8 @@ void reopenAndTiming(const fs::path &root, const fs::path &binary)
     // d. Nobody refused while asked without a pause.
     Holder holder = startHolder(binary, {file, stop, "wal", "reopen", "1200"});
     int asked = 0;
-    while (holder.started && !fs::exists(pathFromUtf8(stop + ".failed"), ec)) {
+    const auto until = std::chrono::steady_clock::now() + CountingLimit;
+    while (stillCounting(holder, pathFromUtf8(stop + ".failed"), until)) {
         (void)whoHasOpen(file);
         (void)whoHasOpen(file + "-wal");
         ++asked;
@@ -384,7 +404,7 @@ void reopenAndTiming(const fs::path &root, const fs::path &binary)
     std::string refused;
     std::ifstream(pathFromUtf8(stop + ".failed")) >> refused;
     record("wal", "d-reopens-not-refused", refused == "0" ? "PASS" : "FAIL",
-           refused.empty() ? "the holder gave no count" : refused + " of 1200 opens refused, " + std::to_string(asked) + " questions meanwhile");
+           refused.empty() ? "the holder gave no count (it ended, or was stopped after five minutes)" : refused + " of 1200 opens refused, " + std::to_string(asked) + " questions meanwhile");
 
     // e. How long a question takes, held and not.
     const fs::path anlz = root / "PIONEER" / "USBANLZ" / "P000" / "0000" / "ANLZ0000.DAT";
