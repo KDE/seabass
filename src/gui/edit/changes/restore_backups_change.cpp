@@ -1605,6 +1605,39 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
             ctx.log().record("undo: " + file + " read again when it was replaced, and a copy of it was kept");
         }
     }
+    // One that read when it was copied aside and stopped reading while the
+    // files went back: the undo went on over it (#540). Stopping would not
+    // have spared it: the rollback puts the copy made a moment before over
+    // it as well, and writes every file undone so far again, on a stick that
+    // is failing. Said apart from the ones damaged from the start.
+    std::set<std::string> atFirst;
+    for (const std::string &file : uncopiedAtFirst) {
+        atFirst.insert(application::normalizedPathKey(file));
+    }
+    std::vector<std::string> wentBad;
+    for (auto file = uncopied.begin(); file != uncopied.end();) {
+        if (atFirst.contains(application::normalizedPathKey(*file))) {
+            ++file;
+            continue;
+        }
+        ctx.log().record("undo: " + *file + " stopped reading while the undo put files back; no copy was kept of it");
+        wentBad.push_back(*file);
+        file = uncopied.erase(file);
+    }
+    if (!wentBad.empty()) {
+        bool plural = false;
+        const QString names = namedOnStick(wentBad, stickRootOfBackups(), &plural);
+        // A file the save added is removed, not put back, so the note says
+        // what is true of both. With analysis files kept as that save made
+        // them (the note above), not everything is as it was.
+        ctx.addSummaryNote(
+            (plural ? QStringLiteral("Seabass couldn't read %1 any more while undoing, so it couldn't keep copies of them.")
+                    : QStringLiteral("Seabass couldn't read %1 any more while undoing, so it couldn't keep a copy of it."))
+                .arg(names)
+            + (kept == 0 ? QStringLiteral(" The undo went on, and everything is as it was before that save.")
+                         : QStringLiteral(" The undo went on."))
+            + QStringLiteral(" The stick may be failing: copy your music off it and use another one."));
+    }
     if (!uncopied.empty()) {
         constexpr std::size_t MostNamed = 5;
         QStringList names;

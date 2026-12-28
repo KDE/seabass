@@ -1805,7 +1805,8 @@ int main()
     // 26. After a cut-off save, export.pdb stops reading when the undo makes
     //     its own copy of it, the newer backup being back already: not
     //     replaced, and the newer one's file goes back too. Any other undo
-    //     goes on over it, as before (#295).
+    //     goes on over it, as before (#295), and says it stopped reading on
+    //     the way (#540).
     for (const bool afterCutOff : {true, false}) {
         const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_damaged_at_the_copy");
         const SavedStick saved(scratch.path);
@@ -1838,7 +1839,8 @@ int main()
                 && result.error.contains(QStringLiteral("Seabass can't read the rekordbox library any more. Nothing it had "
                                                         "restored was kept. Press Undo Last Save again"))
             : result.error.isEmpty() && read(saved.pdb) == "pdb-before" && read(saved.anlz) == "anlz-before"
-                && result.notes.join(QLatin1Char(' ')).contains(QStringLiteral("One file was damaged on the stick (export.pdb)"));
+                && result.notes.join(QLatin1Char(' ')).contains(QStringLiteral("Seabass couldn't read the rekordbox library any "
+                                                                               "more while undoing"));
         if (!right) {
             std::cerr << "FAILED: a file damaged at the undo's own copy of it, " << (afterCutOff ? "" : "not ")
                       << "after a cut-off save: \"" << read(saved.pdb) << "\" \"" << read(saved.anlz) << "\" "
@@ -1955,9 +1957,9 @@ int main()
     //     stick that went.
     {
         const QString wentBad = QStringLiteral(
-            "Seabass couldn't read the rekordbox library any more while undoing, so it put back the copy from before "
-            "that save and couldn't keep the one it replaced. The stick may be failing: copy your music off it and use "
-            "another one.");
+            "Seabass couldn't read the rekordbox library any more while undoing, so it couldn't keep a copy of it. The "
+            "undo went on, and everything is as it was before that save. The stick may be failing: copy your music off "
+            "it and use another one.");
         // On FAT the time of a file just written can't tell a write yet (#517).
         const auto aMinuteAgo = [](const std::vector<fs::path> &files) {
             for (const fs::path &file : files) {
@@ -2049,12 +2051,46 @@ int main()
             const SaveLoopResult result = runUndo(saved.pioneer, backups);
             seabass::infrastructure::readStopsAtForTesting() = nullptr;
             const QString notes = notesOf(result);
-            const QString once = QStringLiteral("Seabass couldn't read the Engine library any more while undoing, so it put back "
-                                                "the copy from before that save");
+            const QString once = QStringLiteral("Seabass couldn't read the Engine library any more while undoing, so it couldn't "
+                                                "keep a copy of it.");
             if (!result.error.isEmpty() || read(db) != "db-before" || notes.count(once) != 1 || notes.contains(QStringLiteral("m.db-wal"))
                 || notes.contains(QStringLiteral("damaged on the stick"))) {
                 std::cerr << "FAILED: case 29, a database with its log: \"" << read(db) << "\" error: " << result.error.toStdString()
                           << " notes: " << notes.toStdString() << std::endl;
+                return 1;
+            }
+        }
+
+        // A file the save added, which the undo removes: nothing is put back
+        // in its place, and the note doesn't say that anything was. An
+        // analysis file is named as the library it belongs to.
+        {
+            const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_went_bad_added");
+            const SavedStick saved(scratch.path);
+            const fs::path backupDir = scratch.path / "Seabass" / "backups";
+            const fs::path added = saved.pioneer / "USBANLZ" / "P009" / "ANLZ0000.2EX";
+            FilesystemBackupStore store(seabass::pathToUtf8(backupDir));
+            const std::string madeRecord = store.backup({}, "analyse-again").id;
+            store.recordAbsent(madeRecord, {seabass::pathToUtf8(added)});
+            write(added, "added-after");
+            aMinuteAgo({saved.pdb, saved.anlz, added});
+            // The added file's record second, after the analysis file's.
+            const std::vector<UndoableBackup> backups = {{seabass::gui::pathToQString(backupDir), QString::fromStdString(madeRecord)},
+                                                         saved.backups.back()};
+            seabass::infrastructure::readStopsAtForTesting() = [&](const std::string &path) -> std::optional<std::size_t> {
+                const bool bad = pathFromUtf8(path) == added && read(saved.anlz) == "anlz-before";
+                return bad ? std::optional<std::size_t>(3) : std::nullopt;
+            };
+            const SaveLoopResult result = runUndo(saved.pioneer, backups);
+            seabass::infrastructure::readStopsAtForTesting() = nullptr;
+            const QString notes = notesOf(result);
+            const QString expected = QStringLiteral(
+                "Seabass couldn't read the rekordbox library any more while undoing, so it couldn't keep a copy of it. The undo "
+                "went on, and everything is as it was before that save.");
+            if (!result.error.isEmpty() || fs::exists(added) || read(saved.anlz) != "anlz-before" || !notes.contains(expected)
+                || notes.contains(QStringLiteral("put back")) || notes.contains(QStringLiteral("damaged on the stick"))) {
+                std::cerr << "FAILED: case 29, a file the save added: there " << fs::exists(added) << " error: "
+                          << result.error.toStdString() << " notes: " << notes.toStdString() << std::endl;
                 return 1;
             }
         }
