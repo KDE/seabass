@@ -1245,10 +1245,14 @@ void testPairs()
         check(lists && lists->newer && lists->newer->isLoop && lists->older && lists->older->isLoop,
               format.toStdString() + ": the loop on pad 2 for newer and older players");
     }
-    const auto track = djinterop::engine::load_database(stick.engine().toStdString())
-                           .track_by_id(rowOf(stick, Engine, Lame).id.toLongLong());
-    const auto loops = track->loops();
-    check(loops.size() >= 2 && !loops[0] && loops[1], "Engine's loop is on pad 2");
+    {
+        // Closed again before the next save: on Windows a save waits for
+        // whoever has Engine's database open.
+        const auto track = djinterop::engine::load_database(stick.engine().toStdString())
+                               .track_by_id(rowOf(stick, Engine, Lame).id.toLongLong());
+        const auto loops = track->loops();
+        check(loops.size() >= 2 && !loops[0] && loops[1], "Engine's loop is on pad 2");
+    }
 
     // Every other pad taken somewhere: nothing to move to.
     std::vector<CuePoint> full{hot(1, 7000, "Drop"), loop};
