@@ -11,6 +11,7 @@
 #include <QSet>
 #include <QString>
 #include <QStringList>
+#include <QVariantList>
 #include <QVariantMap>
 
 #include <cstdint>
@@ -19,6 +20,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <utility>
 #include <vector>
@@ -144,6 +146,11 @@ public:
                                                        const QString &title, int toIndex = -1,
                                                        const QString &moveFrom = QString(),
                                                        const QStringList &moveFromTitles = {});
+    // The same for several tracks, as addTracksToPlaylist takes them.
+    Q_INVOKABLE bool addTracksToPlaylistMakingItWhereMissing(const QString &rekordboxPath, const QString &enginePath,
+                                                             const QString &playlist, const QVariantList &tracks,
+                                                             const QString &moveFrom = QString(),
+                                                             const QStringList &moveFromTitles = {});
     Q_INVOKABLE void dropNewPlaylist(const QString &name);
     Q_INVOKABLE bool isNewPlaylistStaged(const QString &name) const;
     // Staged by createPlaylistWhereMissing while some library has it.
@@ -227,6 +234,11 @@ public:
     // that read the same, the edit is refused (#324).
     Q_INVOKABLE bool removeFromPlaylist(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
                                         const QString &filePath, const QString &title, const QStringList &titles = {});
+    // The same for several tracks ({filePath, title} each): one look at the
+    // stick, and staged together or not at all (#564).
+    Q_INVOKABLE bool removeTracksFromPlaylist(const QString &rekordboxPath, const QString &enginePath,
+                                              const QString &playlist, const QVariantList &tracks,
+                                              const QStringList &titles = {});
     // The file at the end of `playlist` in every library on the stick
     // that has it (or will: one staged to be created), or at `toIndex`
     // (from 0, its place after the add) when one is given: one change
@@ -245,6 +257,21 @@ public:
                                    const QString &filePath, const QString &title, int toIndex = -1,
                                    const QString &moveFrom = QString(), const QStringList &titles = {},
                                    const QStringList &moveFromTitles = {});
+    // The same for several tracks ({filePath, title} each), at the end of
+    // `playlist` in this order (#564): one look at the stick, and staged
+    // together or not at all, with their removals from `moveFrom`. One
+    // question (additionsNeedLibraries) for all that some library lacks.
+    Q_INVOKABLE bool addTracksToPlaylist(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
+                                         const QVariantList &tracks, const QString &moveFrom = QString(),
+                                         const QStringList &titles = {}, const QStringList &moveFromTitles = {});
+    // The page's answers to additionsNeedLibraries, by the `ask` it named:
+    // all that some library with the playlist has, only those that every
+    // one has, or none.
+    Q_INVOKABLE void addAllAnyway(int ask);
+    Q_INVOKABLE void addOnlyThoseEverywhere(int ask);
+    Q_INVOKABLE void dropAdditions(int ask);
+    // For tests: how many looks at the stick's playlists were started.
+    Q_INVOKABLE int lookupsStarted() const { return m_lookupsStarted; }
     // The page's answers to additionNeedsLibraries, by the playlist and
     // file it named.
     Q_INVOKABLE void addAnyway(const QString &playlist, const QString &filePath);
@@ -498,6 +525,14 @@ signals:
     void additionNeedsLibraries(const QString &playlist, const QString &filePath, const QString &title,
                                 const QStringList &missingLibraries, int toIndex, const QStringList &addedLibraries,
                                 const QStringList &folderLibraries);
+    // The same for several tracks asked for at once, one question for them
+    // all: `ask` (for the answers), playlist, tracks (how many were asked
+    // for), lacking (how many some library lacks), everywhere (how many
+    // none does), nowhere (how many no library with the playlist has: never
+    // added), missingLibraries, folderLibraries, addedLibraries (the ones
+    // with every lacking track), and alike (the lacking ones are lacking in
+    // the same libraries, so "in addedLibraries only" is so for each).
+    void additionsNeedLibraries(const QVariantMap &question);
     // What planDeleteWithTracks found: playlist, libraries (display names
     // of the ones the playlist is deleted from), leftAlone (in words, the
     // ones it stays in, or ""), going and staying (tracks that
@@ -524,8 +559,8 @@ signals:
     // show. Never sent for a name that is the same with its accents stored
     // another way: that one is refused, as the same spelling is.
     void stagedBesideLookAlike(const QString &message);
-    // The asks additionNeedsLibraries made are void: the session was
-    // discarded, the stick changed, or dropWaitingAdditions. The page
+    // The asks additionNeedsLibraries and additionsNeedLibraries made are
+    // void: the session was discarded, the stick changed, or dropWaitingAdditions. The page
     // drops what it still has queued, and an answer to one does nothing.
     void waitingAdditionsDropped();
     // keepLeftOverEdits is done: `kept` of `total` edits are staged again,
@@ -541,7 +576,12 @@ private:
     // Queues a lookup of `playlist` on the stick; `then` runs on the GUI
     // thread with what it found, unless a save is writing by then.
     void lookUp(const QString &rekordboxPath, const QString &enginePath, const std::string &playlist,
-                std::function<void(const PlaylistWhereabouts &)> then, const std::string &file = {});
+                std::function<void(const PlaylistWhereabouts &)> then);
+    // The same, with the rows of `files` (PlaylistWhereabouts::files), and
+    // where `also` is when it is given: the playlist they move out of.
+    void lookUpWithFiles(const QString &rekordboxPath, const QString &enginePath, const std::string &playlist,
+                         const std::string &also, std::vector<std::string> files,
+                         std::function<void(const PlaylistWhereabouts &, const PlaylistWhereabouts &)> then);
     // The same, with the playlist's tracks read from every library on the
     // stick as well (PlaylistWhereabouts::tracks).
     void lookUpWithTracks(const QString &rekordboxPath, const QString &enginePath, const std::string &playlist,
@@ -651,7 +691,8 @@ private:
     static QString joinedForKeeping(const std::optional<domain::PlaylistPath> &path);
     // An edit of `playlist` was staged that leaves these libraries alone,
     // where it is another playlist of the same spelling (#324).
-    void sayOthersStay(const QString &playlist, const QStringList &others);
+    // `staged`: how many edits of it were staged just now.
+    void sayOthersStay(const QString &playlist, const QStringList &others, std::size_t staged);
     struct Rename;
     // The staged rename stickPathOf maps `shown` through, or none.
     const Rename *renameGiving(const QString &shown) const;
@@ -684,19 +725,50 @@ private:
     QStringList newFolderHolds(const QString &path, QStringList *moved = nullptr) const;
     // A staged new playlist renamed in place (see renamePlaylist).
     void renameNewPlaylist(const QString &playlist, const QString &renamed);
+    // One track of an add or a removal.
+    struct PlaylistTrack
+    {
+        QString filePath;
+        QString title;
+        int toIndex = -1;
+        // Confirmed past "Not in every library" (addAnyway, or kept so).
+        bool anyway = false;
+        // Found by the lookup: in every library the playlist is in, or in
+        // none of them.
+        bool everywhere = false;
+        bool nowhere = false;
+    };
+    using PlaylistTracks = std::vector<PlaylistTrack>;
+    static PlaylistTracks tracksOf(const QVariantList &tracks);
+    static std::vector<std::string> filesOf(const PlaylistTracks &tracks);
+    // `tracks` without those `refusal` has a reason against. Asked for by
+    // the page, one such refuses them all: the reason is the error, with
+    // "none is <done>" for several, and nothing is returned. Kept ones made
+    // again are refused one by one, as they would be on their own; nothing
+    // is returned when none is left.
+    std::optional<PlaylistTracks> withoutRefused(PlaylistTracks tracks, const QString &done,
+                                                 const std::function<QString(const PlaylistTrack &)> &refusal);
+    // Taking tracks out of a playlist, with what its lookup found.
+    struct PendingRemoval
+    {
+        QString playlist;
+        QStringList libraries;
+        OnlyPlaylist only;
+    };
+    // Nothing when the lookup says it cannot be done (the error says why).
+    // `path`: the playlist's titles on the stick as it was looked up.
+    std::optional<PendingRemoval> removalFrom(const QString &playlist, const QStringList &titles,
+                                              const std::optional<domain::PlaylistPath> &path,
+                                              const PlaylistWhereabouts &where);
     // An add as asked for, with the libraries its lookup found.
     struct PendingAdd
     {
         QString rekordboxPath;
         QString enginePath;
         QString playlist;
-        QString filePath;
-        QString title;
-        int toIndex = -1;
+        PlaylistTracks tracks;
         QString moveFrom;
         QStringList libraries;
-        // Confirmed past "Not in every library" (addAnyway, or kept so).
-        bool anyway = false;
         // Asked through addToPlaylistMakingItWhereMissing: the libraries
         // the playlist is made in first (none when it needs no making or
         // its create is staged), and those that had it.
@@ -715,26 +787,36 @@ private:
         // the titles of moveFrom.
         OnlyPlaylist only;
         QStringList moveFromTitles;
+        // Several tracks moved: the removals from moveFrom, staged with the
+        // adds. One track's is looked up after its add is staged.
+        std::optional<PendingRemoval> out;
         // The library shown as it was asked for (shownForEdit()).
         QString shown;
     };
     // The library an edit asked for now is made in: the one shown, or for
     // a kept edit made again the one it was made in then.
     QString shownForEdit() const;
-    void stageAdd(const PendingAdd &add);
+    // All of its tracks, or none (false).
+    bool stageAdd(const PendingAdd &add);
+    // Stages `add` as the lookup found its files, or asks the page first.
+    void stageOrAsk(PendingAdd add, const PlaylistWhereabouts &where, const QStringList &folders);
     // Keeps `add` waiting and asks the page, unless the same playlist and
-    // file are waiting already.
-    void askAbout(const PendingAdd &add, const QStringList &missing, const QStringList &reached,
-                  const QStringList &folders);
-    // addToPlaylist, with the page's answer to additionNeedsLibraries
-    // given in advance when `anyway` (a kept add, see keepLeftOverEdits).
+    // file are waiting already. `lacking`: the libraries without each track.
+    void askAbout(const PendingAdd &add, const std::vector<QStringList> &lacking, const QStringList &folders);
+    // addToPlaylist for one track or several, with the page's answer to
+    // additionNeedsLibraries given in advance for a track with `anyway` (a
+    // kept add, see keepLeftOverEdits).
     bool requestAdd(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
-                    const QString &filePath, const QString &title, int toIndex, const QString &moveFrom, bool anyway,
-                    const QStringList &titles, const QStringList &moveFromTitles);
-    // addToPlaylistMakingItWhereMissing, `anyway` as for requestAdd.
+                    const PlaylistTracks &tracks, const QString &moveFrom, const QStringList &titles,
+                    const QStringList &moveFromTitles);
+    // addToPlaylistMakingItWhereMissing for the same.
     bool requestAddWhereMissing(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
-                                const QString &filePath, const QString &title, int toIndex, const QString &moveFrom,
-                                bool anyway, const QStringList &moveFromTitles);
+                                const PlaylistTracks &tracks, const QString &moveFrom,
+                                const QStringList &moveFromTitles);
+    bool requestRemoval(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
+                        const PlaylistTracks &tracks, const QStringList &titles);
+    // Why several tracks cannot move out of `moveFrom` into `playlist`, "".
+    QString moveOutRefusal(const QString &moveFrom, const QString &playlist) const;
     // Why nothing may be made or added where `playlist` is missing now, ""
     // when it may: a staged delete or rename of it, or the import's create.
     QString whereMissingRefusal(const QString &playlist) const;
@@ -758,6 +840,13 @@ private:
     // file as a pair: packed into one string with "|", a playlist "X|Y"
     // made "X" look still needed (#329).
     std::map<std::pair<QString, QString>, PendingAdd> m_waitingAdds;
+    // The same for several tracks at once, by the number the page was asked
+    // with.
+    std::map<int, PendingAdd> m_waitingBatches;
+    int m_lastAsk = 0;
+    std::size_t asksWaiting() const { return m_waitingAdds.size() + m_waitingBatches.size(); }
+    // Stages the batch answered for, less the tracks `leaveOut` takes.
+    void answerBatch(int ask, const std::function<bool(const PlaylistTrack &)> &leaveOut);
 
     QPointer<LibraryEditSession> m_session;
     struct Lookup
@@ -766,7 +855,7 @@ private:
         QString enginePath;
         std::string playlist;
         std::string also;  // empty: one path
-        std::string file;  // asked of the first path (PlaylistWhereabouts::withFile)
+        std::vector<std::string> files;  // asked of the first path (PlaylistWhereabouts::files)
         std::function<void(const PlaylistWhereabouts &, const PlaylistWhereabouts &)> then;
         bool withTracks = false;  // read the first path's tracks too (PlaylistWhereabouts::tracks)
         // With the tracks or the reach: which playlist, when its titles are
@@ -782,6 +871,7 @@ private:
         QString trackToDelete;  // not empty: read what deleting this file comes to instead
     };
     std::deque<Lookup> m_lookups;
+    int m_lookupsStarted = 0;
     QFutureWatcher<std::pair<PlaylistWhereabouts, PlaylistWhereabouts>> m_lookupWatcher;
     bool m_busy = false;
     // The running save's applied changes: how many of each kind, and the
@@ -921,6 +1011,18 @@ private:
     // The same for every removal and every move staged.
     std::vector<Edit> m_removals;
     std::vector<Edit> m_moves;
+    // An add or a removal ready to stage, with the call it is kept as.
+    struct StagedTrack
+    {
+        bool add = false;
+        Edit edit;
+        StagedEditRequest request;
+    };
+    StagedTrack removalOf(const QString &rekordboxPath, const QString &enginePath, const PendingRemoval &out,
+                          const PlaylistTrack &track, const QString &shown) const;
+    // All of them in this order, or none: one change of the session, one
+    // pendingChanged() and so one kept copy.
+    bool stageTracks(std::vector<StagedTrack> tracks);
     // Every rename staged: its change id, the name Browse lists the
     // playlist by, the new path, and the path on the stick: `from`, unless
     // another playlist has that path (domain::PlaylistNames).
@@ -976,7 +1078,9 @@ private:
     QString m_snapshotLibraryId;
 
     // keepLeftOverEdits: the calls still to make, one at a time (each
-    // waits for its lookup), and what became of those made.
+    // waits for its lookup), and what became of those made. Adds to one
+    // playlist that follow each other are one call, and so are removals:
+    // one look at the stick for all of them.
     std::deque<StagedEditRequest> m_replay;
     QString m_replayRekordboxPath;
     QString m_replayEnginePath;
@@ -997,7 +1101,14 @@ private:
     bool m_replayNothingNeeded = false;
     bool issue(const StagedEditRequest &request);
     void replayNext();
-    void settleReplayCall(const StagedEditRequest &request);
+    void settleReplayCall();
+    // Counts `edits` of the running call as refused, for its reason.
+    void refuseKept(std::size_t edits);
+    // The edits of the running call, how many of them are refused so far,
+    // and the first of them.
+    std::vector<StagedEditRequest> m_replayCall;
+    std::size_t m_replayCallRefused = 0;
+    PlaylistTracks keptTracks() const;
     StagedEditRequest m_replayCurrent;
 };
 

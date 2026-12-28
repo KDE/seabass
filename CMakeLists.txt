@@ -7325,6 +7325,25 @@ endif()
         LABELS integration
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
 
+    add_executable(playlist_edit_batch_test
+        src/gui/playlist_edit_controller.hpp
+        src/gui/playlist_edit_controller.cpp
+        src/gui/edit/track_delete_plan.cpp
+        src/gui/stick_catalogs.cpp
+        tests/playlist_edit_batch_test.cpp
+    )
+    target_include_directories(playlist_edit_batch_test PRIVATE src tests)
+    target_link_libraries(playlist_edit_batch_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+        seabass_taglib DjInterop ZLIB::ZLIB SQLite::SQLite3 Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Test)
+    if(NOT WIN32)
+        target_link_libraries(playlist_edit_batch_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    add_test(NAME playlist_edit_batch_test COMMAND playlist_edit_batch_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/pdb_playlist_tree ${CMAKE_SOURCE_DIR}/tests/fixtures/onelibrary_playlist_tree)
+    set_tests_properties(playlist_edit_batch_test PROPERTIES
+        LABELS integration
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+
     add_executable(align_playlist_change_test tests/align_playlist_change_test.cpp)
     target_include_directories(align_playlist_change_test PRIVATE src tests)
     target_link_libraries(align_playlist_change_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop SQLite::SQLite3)

@@ -2794,8 +2794,12 @@ std::string capitalsOnlyWords(const PlaylistWhereabouts &where, const std::strin
                           "only the capitals differ, so a player lists the two side by side.", whatToDo);
 }
 
-PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QString &enginePath, const std::string &playlist,
-                                        const std::string &filePath)
+namespace
+{
+
+// Everything playlistWhereabouts() says but the rows of a file.
+PlaylistWhereabouts whereaboutsOfPlaylist(const QString &pioneerRoot, const QString &enginePath,
+                                          const std::string &playlist)
 {
     PlaylistWhereabouts where;
     const auto note = [&](const char *library, int count, bool folder, bool holding) {
@@ -2914,23 +2918,56 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
             }
         }
     }
-    if (!filePath.empty()) {
-        infrastructure::paths::AskWhoseRow ask;
+    return where;
+}
+
+// Fills in PlaylistWhereabouts::files for each of `files`.
+void lookForFiles(PlaylistWhereabouts &where, const std::string &pioneer, const std::string &engine,
+                  const std::vector<std::string> &files)
+{
+    // Each library opened at the first file, and kept for the others.
+    std::optional<infrastructure::rekordbox::PdbRowWriter> pdb;
+    std::optional<infrastructure::onelibrary::OneLibraryCueWriter> oneLibrary;
+    std::optional<infrastructure::engine::EngineTrackFileIndex> engineFiles;
+    // Not asked again for every file once it would not open.
+    QStringList notOpened;
+    infrastructure::paths::AskWhoseRow ask;
+    for (const std::string &file : files) {
+        if (where.files.contains(file)) {
+            continue;
+        }
+        // Each file by itself: only the folders listed are kept.
+        ask.ofTwoTracks.clear();
+        ask.libraryNotRead = false;
+        PlaylistWhereabouts::FileRows rows;
         const auto look = [&](const QString &library) {
             bool has = false;
+            bool opened = false;
             ask.unsure = false;
+            if (notOpened.contains(library)) {
+                ask.libraryNotRead = true;
+                return;
+            }
             try {
                 if (library == QLatin1String("rekordbox")) {
-                    has = !infrastructure::rekordbox::PdbRowWriter(exportPdbOf(pioneer))
-                               .trackIdsForFile(pioneer, filePath, &ask)
-                               .empty();
+                    if (!pdb) {
+                        pdb.emplace(exportPdbOf(pioneer));
+                    }
+                    opened = true;
+                    has = !pdb->trackIdsForFile(pioneer, file, &ask).empty();
                 } else if (library == QLatin1String("onelibrary")) {
-                    has = !infrastructure::onelibrary::OneLibraryCueWriter(pioneer).contentIdsForFile(filePath, ask).empty();
+                    if (!oneLibrary) {
+                        oneLibrary.emplace(pioneer);
+                    }
+                    opened = true;
+                    has = !oneLibrary->contentIdsForFile(file, ask).empty();
                 } else if (library == QLatin1String("engine")) {
+                    if (!engineFiles) {
+                        engineFiles.emplace(engine, engine, infrastructure::ReadFor::Reading);
+                    }
+                    opened = true;
                     infrastructure::engine::EngineTrackFileIndex::Spellings spellings;
-                    has = !infrastructure::engine::EngineTrackFileIndex(engine, engine, infrastructure::ReadFor::Reading)
-                               .idsForFile(filePath, spellings, &ask)
-                               .empty();
+                    has = !engineFiles->idsForFile(file, spellings, &ask).empty();
                 }
             } catch (const infrastructure::onelibrary::OneLibraryRowMissing &) {
                 // No row: not one the add would reach.
@@ -2938,11 +2975,14 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
                 // Nor is a library that will not read, but it may list two
                 // tracks the others do not show.
                 ask.libraryNotRead = true;
+                if (!opened) {
+                    notOpened << library;
+                }
             }
             if (has) {
-                where.withFile << library;
+                rows.withFile << library;
             } else if (ask.unsure) {
-                where.fileNotTold << library;
+                rows.fileNotTold << library;
             }
         };
         std::for_each(where.onStick.begin(), where.onStick.end(), look);
@@ -2950,11 +2990,34 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
             // Two tracks in one library, or one that may list two: asked
             // again, now that the others' rows are looked at with that
             // known (#479).
-            where.withFile.clear();
-            where.fileNotTold.clear();
+            rows = {};
             std::for_each(where.onStick.begin(), where.onStick.end(), look);
         }
+        where.files.emplace(file, std::move(rows));
     }
+}
+
+}  // namespace
+
+PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QString &enginePath, const std::string &playlist,
+                                        const std::string &filePath)
+{
+    PlaylistWhereabouts where = whereaboutsOfPlaylist(pioneerRoot, enginePath, playlist);
+    if (!filePath.empty()) {
+        lookForFiles(where, pioneerRoot.toStdString(), enginePath.toStdString(), {filePath});
+        PlaylistWhereabouts::FileRows &rows = where.files.at(filePath);
+        where.withFile = std::move(rows.withFile);
+        where.fileNotTold = std::move(rows.fileNotTold);
+        where.files.clear();
+    }
+    return where;
+}
+
+PlaylistWhereabouts playlistWhereaboutsOfFiles(const QString &pioneerRoot, const QString &enginePath,
+                                               const std::string &playlist, const std::vector<std::string> &files)
+{
+    PlaylistWhereabouts where = whereaboutsOfPlaylist(pioneerRoot, enginePath, playlist);
+    lookForFiles(where, pioneerRoot.toStdString(), enginePath.toStdString(), files);
     return where;
 }
 

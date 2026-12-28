@@ -1,0 +1,521 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// #564: several tracks added to a playlist, taken out of one or moved to
+// another at once, on a stick with the same playlists in all three
+// libraries (as playlist_edit_changes_test makes it: Q1 with a01..a05, the
+// folder F1 with F1A holding b01 and c01). One look at the stick for all of
+// them, all staged or none, saved as the same edits one by one are.
+
+#include <QGuiApplication>
+#include <QSignalSpy>
+#include <QTest>
+
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <iterator>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include <djinterop/djinterop.hpp>
+
+#include "application/ports/cancellation_token.hpp"
+#include "application/ports/progress_reporter.hpp"
+#include "domain/playlist_sync.hpp"
+#include "gui/edit/changes/playlist_edit_changes.hpp"
+#include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/library_edit_session.hpp"
+#include "gui/edit/save_context.hpp"
+#include "gui/edit/save_loop.hpp"
+#include "gui/playlist_edit_controller.hpp"
+#include "gui/qt_path.hpp"
+#include "infrastructure/engine/engine_track_rows.hpp"
+#include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "nothing_else_running.hpp"
+#include "scratch_path.hpp"
+
+using namespace seabass;
+using namespace seabass::gui;
+namespace fs = std::filesystem;
+
+namespace
+{
+
+void check(bool ok, const std::string &what)
+{
+    if (!ok) {
+        std::cerr << "FAILED: " << what << std::endl;
+        std::exit(1);
+    }
+}
+
+const std::map<std::string, std::string> Files{
+    {"a01", "Tone Artist 01/Tone Album 01/a01.mp3"}, {"a02", "Tone Artist 02/Tone Album 02/a02.mp3"},
+    {"a03", "Tone Artist 03/Tone Album 03/a03.mp3"}, {"a04", "Tone Artist 04/Tone Album 04/a04.mp3"},
+    {"a05", "Tone Artist 05/Tone Album 01/a05.mp3"}, {"b01", "Nouvel Artiste/Nouvel Album/b01.mp3"},
+    {"c01", "Tone Artist 01/Tone Album 01/c01.mp3"}, {"gone", "Nobody/Nothing/gone.mp3"}};
+
+using Names = std::vector<std::string>;
+
+struct Stick
+{
+    fs::path root;
+    QString pioneer;
+    QString engine;
+    std::map<std::string, std::int64_t> engineId;
+
+    std::string file(const std::string &name) const { return pathToUtf8(root / "Contents" / Files.at(name)); }
+    QVariantList tracks(const Names &names) const
+    {
+        QVariantList list;
+        for (const std::string &name : names) {
+            list << QVariantMap{{QStringLiteral("filePath"), QString::fromStdString(file(name))},
+                                {QStringLiteral("title"), QString::fromStdString("Tone " + name)}};
+        }
+        return list;
+    }
+};
+
+Stick makeStick(const fs::path &pdbFixtures, const fs::path &olFixture)
+{
+    // Each its own folder, so that nothing kept of one is taken for another's.
+    static int made = 0;
+    Stick stick;
+    stick.root = testing::scratchRoot() / ("seabass_playlist_edit_batch_test_" + std::to_string(++made));
+    fs::remove_all(stick.root);
+    const fs::path pioneer = stick.root / "PIONEER";
+    const fs::path library = stick.root / "Engine Library";
+    fs::create_directories(pioneer / "rekordbox");
+    fs::copy_file(pdbFixtures / "3-folder.pdb", pioneer / "rekordbox" / "export.pdb");
+    for (const char *name : {"exportLibrary.db", "exportLibrary.db-wal"}) {
+        fs::copy_file(olFixture / "0-base" / "PIONEER" / "rekordbox" / name, pioneer / "rekordbox" / name);
+    }
+    stick.pioneer = pathToQString(pioneer);
+    stick.engine = pathToQString(library);
+    {
+        infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
+        w.createPlaylist("", "Q1", false);
+        for (const char *name : {"a01", "a02", "a03", "a04", "a05"}) {
+            w.addToPlaylist("Q1", stick.file(name));
+        }
+        w.createPlaylist("", "F1", true);
+        w.createPlaylist("F1", "F1A", false);
+        w.addToPlaylist("F1/F1A", stick.file("b01"));
+        w.addToPlaylist("F1/F1A", stick.file("c01"));
+    }
+    auto db = djinterop::engine::create_database(pathToUtf8(library));
+    auto q1 = db.create_root_playlist("Q1");
+    auto f1 = db.create_root_playlist("F1");
+    auto f1a = f1.create_sub_playlist("F1A");
+    for (const char *name : {"a01", "a02", "a03", "a04", "a05", "b01", "c01"}) {
+        djinterop::track_snapshot s;
+        s.relative_path = "../Contents/" + Files.at(name);
+        auto t = db.create_track(s);
+        stick.engineId[name] = t.id();
+        (name[0] == 'a' ? q1 : f1a).add_track_back(t);
+    }
+    return stick;
+}
+
+std::string joined(const Names &names)
+{
+    std::string all;
+    for (const std::string &name : names) {
+        all += (all.empty() ? "" : " ") + name;
+    }
+    return all;
+}
+
+// The playlist's tracks in order, as each library has them. `leaf` is the
+// one of that name in the fixture's export.pdb.
+void checkHolds(const Stick &stick, const std::string &path, const std::string &leaf, const Names &rekordbox,
+                const Names &engine, const std::string &what)
+{
+    {
+        const infrastructure::rekordbox::PdbRowWriter rows(
+            pathToUtf8(pathFromQString(stick.pioneer) / "rekordbox" / "export.pdb"));
+        Names held;
+        for (const auto &node : rows.playlistTree()) {
+            if (node.name != leaf) {
+                continue;
+            }
+            for (const std::uint32_t id : rows.playlistTrackIds(node.id)) {
+                for (const auto &[name, relative] : Files) {
+                    const auto ids = rows.trackIdsWithFilePath("/Contents/" + relative);
+                    if (!ids.empty() && ids.front() == id) {
+                        held.push_back(name);
+                    }
+                }
+            }
+        }
+        check(held == rekordbox, what + ": rekordbox's " + path + " holds " + joined(held));
+    }
+    {
+        infrastructure::onelibrary::OneLibraryCueWriter w(stick.pioneer.toStdString());
+        Names held;
+        for (const auto &[content, sequence] : w.playlistContent(path)) {
+            for (const auto &[name, relative] : Files) {
+                if (name != "gone" && w.contentIdsForFile(stick.file(name)).front() == content) {
+                    held.push_back(name);
+                }
+            }
+        }
+        check(held == rekordbox, what + ": OneLibrary's " + path + " holds " + joined(held));
+    }
+    {
+        auto db = djinterop::engine::load_database(stick.engine.toStdString());
+        std::optional<djinterop::playlist> list;
+        if (path == "Q1") {
+            list = db.root_playlist_by_name("Q1");
+        } else {
+            list = db.root_playlist_by_name("F1")->sub_playlist_by_name("F1A");
+        }
+        Names held;
+        for (const auto &track : list->tracks()) {
+            for (const auto &[name, id] : stick.engineId) {
+                if (id == track.id()) {
+                    held.push_back(name);
+                }
+            }
+        }
+        check(held == engine, what + ": Engine's " + path + " holds " + joined(held));
+    }
+}
+
+// As a track that rekordbox exported and Engine has not been synced to.
+void takeOutOfEngine(const Stick &stick, const std::string &name)
+{
+    std::string error;
+    const int rows = infrastructure::engine::removeEngineTrackRows(
+        pathToUtf8(pathFromQString(stick.engine) / "Database2" / "m.db"), {stick.engineId.at(name)}, &error);
+    check(rows == 1, name + " out of Engine: " + error);
+}
+
+LibraryEditSession *sessionOf(const Stick &stick)
+{
+    auto *registry = EditSessionRegistry::instance();
+    return registry->sessionFor(registry->libraryIdForPath(stick.pioneer));
+}
+
+void wait(PlaylistEditController &controller, const std::string &what)
+{
+    check(QTest::qWaitFor([&]() { return !controller.busy(); }, 120000), what + ": the lookup ends");
+}
+
+void waitStaged(PlaylistEditController &controller, bool accepted, const std::string &what)
+{
+    check(accepted, what + ": " + controller.errorMessage().toStdString());
+    wait(controller, what);
+    check(controller.errorMessage().isEmpty(), what + ": " + controller.errorMessage().toStdString());
+}
+
+QStringList added(const Stick &stick, const std::string &playlist, const Names &names)
+{
+    QStringList ids;
+    for (const std::string &name : names) {
+        ids << AddToPlaylistChange::idFor(playlist, stick.file(name));
+    }
+    return ids;
+}
+
+QStringList removed(const Stick &stick, const std::string &playlist, const Names &names)
+{
+    QStringList ids;
+    for (const std::string &name : names) {
+        ids << RemoveFromPlaylistChange::idFor(playlist, stick.file(name));
+    }
+    return ids;
+}
+
+void checkPending(const Stick &stick, const QStringList &ids, const std::string &what)
+{
+    check(sessionOf(stick)->pendingIds() == ids,
+          what + ": staged is " + sessionOf(stick)->pendingIds().join(QStringLiteral(", ")).toStdString());
+}
+
+// What is staged, through the real save loop.
+void save(const Stick &stick, const std::string &what)
+{
+    {
+        const application::CancellationToken token;
+        SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, stick.engine);
+        const SaveLoopResult result = runSaveLoop(sessionOf(stick)->pendingChanges(), ctx);
+        check(result.error.isEmpty(), what + ": the save: " + result.error.toStdString());
+    }
+    sessionOf(stick)->discard();
+}
+
+std::string bytesOf(const fs::path &file)
+{
+    std::ifstream in(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    seabass::tests::assumeNothingElseRunning();
+    QGuiApplication app(argc, argv);
+    if (argc < 3) {
+        std::cerr << "usage: playlist_edit_batch_test <pdb_playlist_tree dir> <onelibrary_playlist_tree dir>\n";
+        return 2;
+    }
+    const fs::path pdbFixtures = pathFromUtf8(argv[1]);
+    const fs::path olFixture = pathFromUtf8(argv[2]);
+    const QString inFolder = QStringLiteral("F1/F1A");
+    const QStringList inFolderTitles{QStringLiteral("F1"), QStringLiteral("F1A")};
+    const QString q1 = QStringLiteral("Q1");
+    const QStringList q1Titles{q1};
+
+    // 1. Added, some taken out, some added again: one look each, one change
+    //    of what is staged each, and saved in the order shown.
+    {
+        const Stick stick = makeStick(pdbFixtures, olFixture);
+        PlaylistEditController edits;
+        const int before = edits.lookupsStarted();
+        QSignalSpy changed(&edits, &PlaylistEditController::pendingChanged);
+        waitStaged(edits,
+                   edits.addTracksToPlaylist(stick.pioneer, stick.engine, inFolder,
+                                             stick.tracks({"a03", "a01", "a02", "a01"}), {}, inFolderTitles),
+                   "1: add");
+        check(edits.lookupsStarted() == before + 1, "1: one look at the stick for all of them");
+        check(changed.count() == 1, "1: one change, so one kept copy");
+        checkPending(stick, added(stick, "F1/F1A", {"a03", "a01", "a02"}), "1: a file twice is added once");
+        waitStaged(edits,
+                   edits.removeTracksFromPlaylist(stick.pioneer, stick.engine, inFolder, stick.tracks({"b01"}),
+                                                  inFolderTitles),
+                   "1: remove");
+        waitStaged(edits,
+                   edits.addTracksToPlaylist(stick.pioneer, stick.engine, inFolder, stick.tracks({"a03", "a04"}), {},
+                                             inFolderTitles),
+                   "1: add again");
+        checkPending(stick,
+                     added(stick, "F1/F1A", {"a01", "a02"}) + removed(stick, "F1/F1A", {"b01"})
+                         + added(stick, "F1/F1A", {"a03", "a04"}),
+                     "1: the one added again goes last");
+        check(edits.pendingAdditions().value(inFolder).toStringList().size() == 4, "1: the page lists four");
+        save(stick, "1");
+        const Names held{"c01", "a01", "a02", "a03", "a04"};
+        checkHolds(stick, "F1/F1A", "F1A", held, held, "1");
+    }
+    std::cout << "case 1 (add, remove and add again, saved in the order shown) OK" << std::endl;
+
+    // 2. The same edits one by one and at once write the same.
+    {
+        std::string bytes[2];
+        for (const bool batch : {false, true}) {
+            const Stick stick = makeStick(pdbFixtures, olFixture);
+            PlaylistEditController edits;
+            const Names adds{"a05", "a02", "a04", "a01", "a03"};
+            const Names outs{"a04", "a02"};
+            if (batch) {
+                waitStaged(edits,
+                           edits.addTracksToPlaylist(stick.pioneer, stick.engine, inFolder, stick.tracks(adds), {},
+                                                     inFolderTitles),
+                           "2: add");
+                waitStaged(edits,
+                           edits.removeTracksFromPlaylist(stick.pioneer, stick.engine, q1, stick.tracks(outs), q1Titles),
+                           "2: remove");
+                check(edits.lookupsStarted() == 2, "2: two looks");
+            } else {
+                for (const std::string &name : adds) {
+                    waitStaged(edits,
+                               edits.addToPlaylist(stick.pioneer, stick.engine, inFolder,
+                                                   QString::fromStdString(stick.file(name)),
+                                                   QString::fromStdString("Tone " + name), -1, {}, inFolderTitles),
+                               "2: add one");
+                }
+                for (const std::string &name : outs) {
+                    waitStaged(edits,
+                               edits.removeFromPlaylist(stick.pioneer, stick.engine, q1,
+                                                        QString::fromStdString(stick.file(name)),
+                                                        QString::fromStdString("Tone " + name), q1Titles),
+                               "2: remove one");
+                }
+            }
+            checkPending(stick, added(stick, "F1/F1A", adds) + removed(stick, "Q1", outs), "2: staged alike");
+            save(stick, "2");
+            const Names held{"b01", "c01", "a05", "a02", "a04", "a01", "a03"};
+            checkHolds(stick, "F1/F1A", "F1A", held, held, "2");
+            checkHolds(stick, "Q1", "Q1", {"a01", "a03", "a05"}, {"a01", "a03", "a05"}, "2");
+            bytes[batch ? 1 : 0] = bytesOf(pathFromQString(stick.pioneer) / "rekordbox" / "export.pdb");
+        }
+        check(!bytes[0].empty() && bytes[0] == bytes[1], "2: export.pdb is the same to the byte");
+    }
+    std::cout << "case 2 (the same as one by one) OK" << std::endl;
+
+    // 3. One that cannot go refuses them all, and the reason says so.
+    {
+        const Stick stick = makeStick(pdbFixtures, olFixture);
+        PlaylistEditController edits;
+        QVariantList tracks = stick.tracks({"a01", "a02"});
+        tracks << QVariantMap{{QStringLiteral("title"), QStringLiteral("Streamed")}};
+        check(!edits.addTracksToPlaylist(stick.pioneer, stick.engine, inFolder, tracks, {}, inFolderTitles),
+              "3: refused");
+        check(edits.errorMessage().contains(QStringLiteral("\"Streamed\" has no file"))
+                  && edits.errorMessage().endsWith(QStringLiteral("So none of the 3 tracks is added.")),
+              "3: " + edits.errorMessage().toStdString());
+        check(edits.addTracksToPlaylist(stick.pioneer, stick.engine, QStringLiteral("Nope"), stick.tracks({"a01", "a02"}),
+                                        {}, {QStringLiteral("Nope")}),
+              "3: looked up");
+        wait(edits, "3");
+        check(edits.errorMessage().contains(QStringLiteral("No library on the stick has a playlist \"Nope\"")),
+              "3: " + edits.errorMessage().toStdString());
+        // The playlist moved out of is not there: no half of the move.
+        check(edits.addTracksToPlaylist(stick.pioneer, stick.engine, inFolder, stick.tracks({"a01", "a02"}),
+                                        QStringLiteral("Nope"), inFolderTitles, {QStringLiteral("Nope")}),
+              "3: looked up, the move");
+        wait(edits, "3: the move");
+        check(!edits.errorMessage().isEmpty(), "3: the move is refused");
+        check(!edits.addTracksToPlaylist(stick.pioneer, stick.engine, q1, stick.tracks({"a01", "a02"}), q1, q1Titles,
+                                         q1Titles),
+              "3: from a playlist into itself");
+        checkPending(stick, {}, "3: nothing staged");
+    }
+    std::cout << "case 3 (all or none) OK" << std::endl;
+
+    // 4. Moved, where Engine lacks one of them: asked once, and only what
+    //    is added is taken out.
+    {
+        const Stick stick = makeStick(pdbFixtures, olFixture);
+        takeOutOfEngine(stick, "a04");
+        PlaylistEditController edits;
+        QSignalSpy asked(&edits, &PlaylistEditController::additionsNeedLibraries);
+        QSignalSpy askedOne(&edits, &PlaylistEditController::additionNeedsLibraries);
+        QSignalSpy dropped(&edits, &PlaylistEditController::waitingAdditionsDropped);
+        const auto move = [&](const Names &names) {
+            const int before = edits.lookupsStarted();
+            waitStaged(edits,
+                       edits.addTracksToPlaylist(stick.pioneer, stick.engine, inFolder, stick.tracks(names), q1,
+                                                 inFolderTitles, q1Titles),
+                       "4: move");
+            check(edits.lookupsStarted() == before + 1, "4: one look for both playlists");
+            check(asked.count() == 1 && askedOne.isEmpty(), "4: one question");
+            checkPending(stick, {}, "4: nothing staged while the page asks");
+            return asked.takeFirst().at(0).toMap();
+        };
+        QVariantMap question = move({"a03", "a04", "a05"});
+        const auto number = [&question](const char *what) { return question.value(QLatin1String(what)).toInt(); };
+        check(question.value(QStringLiteral("playlist")).toString() == inFolder && number("tracks") == 3
+                  && number("lacking") == 1 && number("everywhere") == 2 && number("nowhere") == 0
+                  && question.value(QStringLiteral("alike")).toBool(),
+              "4: the counts asked with");
+        check(question.value(QStringLiteral("missingLibraries")).toStringList().size() == 1
+                  && question.value(QStringLiteral("addedLibraries")).toStringList()
+                         == QStringList{QStringLiteral("rekordbox"), QStringLiteral("OneLibrary")},
+              "4: the libraries asked with");
+        edits.dropAdditions(number("ask"));
+        edits.addAllAnyway(number("ask"));
+        checkPending(stick, {}, "4: answered \"Don't add\", and only once");
+
+        // An edit beside it, so that there is something to discard.
+        question = move({"a03", "a04"});
+        waitStaged(edits,
+                   edits.removeTracksFromPlaylist(stick.pioneer, stick.engine, q1, stick.tracks({"a01"}), q1Titles),
+                   "4: another edit");
+        sessionOf(stick)->discard();
+        check(dropped.count() == 1, "4: a discard drops the question");
+        edits.addAllAnyway(number("ask"));
+        checkPending(stick, {}, "4: and an answer after it does nothing");
+
+        question = move({"a03", "a04", "a05"});
+        edits.addAllAnyway(number("ask"));
+        checkPending(stick,
+                     added(stick, "F1/F1A", {"a03", "a04", "a05"}) + removed(stick, "Q1", {"a03", "a04", "a05"}),
+                     "4: all of them, the adds first");
+        sessionOf(stick)->discard();
+
+        // One that no library has is never taken out either.
+        question = move({"a03", "gone", "a04"});
+        check(number("nowhere") == 1 && number("lacking") == 2
+                  && !question.value(QStringLiteral("alike")).toBool(),
+              "4: one is nowhere");
+        edits.addAllAnyway(number("ask"));
+        checkPending(stick, added(stick, "F1/F1A", {"a03", "a04"}) + removed(stick, "Q1", {"a03", "a04"}),
+                     "4: all but the one that is nowhere");
+        sessionOf(stick)->discard();
+
+        question = move({"a03", "a04", "a05"});
+        edits.addOnlyThoseEverywhere(number("ask"));
+        checkPending(stick, added(stick, "F1/F1A", {"a03", "a05"}) + removed(stick, "Q1", {"a03", "a05"}),
+                     "4: only those in every library");
+        save(stick, "4");
+        const Names held{"b01", "c01", "a03", "a05"};
+        checkHolds(stick, "F1/F1A", "F1A", held, held, "4");
+        checkHolds(stick, "Q1", "Q1", {"a01", "a02", "a04"}, {"a01", "a02"}, "4: a04 stays where it was");
+    }
+    std::cout << "case 4 (a move, and the one question) OK" << std::endl;
+
+    // 5. Kept over a crash: the same again, with one look for the adds and
+    //    one for the removals.
+    for (const std::string now : {"as it was", "a track gone from Engine", "the playlist gone"}) {
+        const std::string what = "5, " + now;
+        const Stick stick = makeStick(pdbFixtures, olFixture);
+        const QStringList adds = added(stick, "F1/F1A", {"a03", "a01", "a02"});
+        const QStringList outs = removed(stick, "Q1", {"a04", "a05"});
+        {
+            PlaylistEditController edits;
+            waitStaged(edits,
+                       edits.addTracksToPlaylist(stick.pioneer, stick.engine, inFolder,
+                                                 stick.tracks({"a03", "a01", "a02"}), {}, inFolderTitles),
+                       what + ": add");
+            waitStaged(edits,
+                       edits.removeTracksFromPlaylist(stick.pioneer, stick.engine, q1, stick.tracks({"a04", "a05"}),
+                                                      q1Titles),
+                       what + ": remove");
+            checkPending(stick, adds + outs, what + ": staged");
+        }
+        // The controller went first, as in a crash: what it kept stays.
+        sessionOf(stick)->discard();
+        if (now == "a track gone from Engine") {
+            takeOutOfEngine(stick, "a01");
+        } else if (now == "the playlist gone") {
+            const auto path = domain::PlaylistPath::of({"F1", "F1A"});
+            auto change = std::make_unique<DeletePlaylistChange>(
+                stick.pioneer, stick.engine, path->shown(),
+                QStringList{QStringLiteral("rekordbox"), QStringLiteral("onelibrary"), QStringLiteral("engine")});
+            change->onlyOf(path);
+            check(sessionOf(stick)->stage(std::move(change)), what + ": the delete");
+            save(stick, what + ": the delete");
+        }
+        PlaylistEditController edits;
+        check(edits.leftOverEdits(stick.pioneer, stick.engine).value(QStringLiteral("count")).toInt() == 5,
+              what + ": five kept");
+        QSignalSpy kept(&edits, &PlaylistEditController::leftOverEditsKept);
+        QSignalSpy asked(&edits, &PlaylistEditController::additionNeedsLibraries);
+        check(edits.keepLeftOverEdits(stick.pioneer, stick.engine), what + ": kept again");
+        check(QTest::qWaitFor([&]() { return kept.count() > 0; }, 120000), what + ": it ends");
+        check(edits.lookupsStarted() == 2, what + ": two looks for five edits");
+        const int count = kept.first().at(0).toInt();
+        const QStringList refusals = kept.first().at(2).toStringList();
+        if (now == "as it was") {
+            check(count == 5 && refusals.isEmpty() && asked.isEmpty(), what + ": all five");
+            checkPending(stick, adds + outs, what + ": the same batch");
+        } else if (now == "a track gone from Engine") {
+            check(count == 5 && refusals.isEmpty() && asked.count() == 1, what + ": one is asked about");
+            checkPending(stick, added(stick, "F1/F1A", {"a03", "a02"}) + outs, what + ": the others are staged");
+        } else {
+            check(count == 2 && refusals.size() == 3, what + ": the three adds are refused, each counted");
+            check(edits.errorMessage().startsWith(QStringLiteral("3 of 5 edits could not be kept"))
+                      && edits.errorMessage().count(QStringLiteral("No library on the stick")) == 1,
+                  what + ": the reason once: " + edits.errorMessage().toStdString());
+            checkPending(stick, outs, what + ": the removals are staged");
+        }
+        sessionOf(stick)->discard();
+    }
+    std::cout << "case 5 (kept over a crash) OK" << std::endl;
+
+    std::cout << "playlist_edit_batch_test OK" << std::endl;
+    return 0;
+}

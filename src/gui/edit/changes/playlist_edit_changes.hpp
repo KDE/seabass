@@ -112,6 +112,14 @@ struct PlaylistWhereabouts
     // the same name (#479): not "no row", so an add is refused with the
     // reason (rowNotToldWhy()), never asked about as one of the others.
     QStringList fileNotTold;
+    // Asked with several files (playlistWhereaboutsOfFiles): the same two
+    // answers for each, by the file as it was asked.
+    struct FileRows
+    {
+        QStringList withFile;
+        QStringList fileNotTold;
+    };
+    std::map<std::string, FileRows> files;
     // Set by the asker that read them (see PlaylistTracksRead); null from
     // playlistWhereabouts() itself.
     std::shared_ptr<const PlaylistTracksRead> tracks;
@@ -164,6 +172,10 @@ struct PlaylistWhereabouts
 };
 PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QString &enginePath, const std::string &playlist,
                                         const std::string &filePath = {});
+// The same for many files, each library's rows read once for all of them
+// (PlaylistWhereabouts::files; `withFile` and `fileNotTold` stay empty).
+PlaylistWhereabouts playlistWhereaboutsOfFiles(const QString &pioneerRoot, const QString &enginePath,
+                                               const std::string &playlist, const std::vector<std::string> &files);
 
 // The words every place says about a look-alike of the name asked for
 // (#512, PlaylistWhereabouts::lookAlikes), so New Playlist, Rename, the
