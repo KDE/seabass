@@ -1445,18 +1445,60 @@ TestCase {
         tryCompare(leftOut, "visible", false, 2000);
     }
 
+    // #516 round 5 (review 4, N4): a loop question with one Replace button
+    // taken away explains only the button it shows, and Keep Both.
+    function test_aWithheldReplaceIsNotExplained() {
+        const page = openPage(1100, 720);
+        const controller = findChild(page, "syncController");
+        verify(syncPageFixture.fillWithLoopPads(controller, true), "the fixture did not take");
+        waitForRendering(page);
+        const list = listOf(page);
+        compare(list.count, 4, "three decisions and one ready track");
+        let row = null;
+        for (let i = 0; i < list.count; ++i) {
+            list.positionViewAtIndex(i, ListView.Beginning);
+            waitForRendering(page);
+            const item = list.itemAtIndex(i);
+            if (item !== null && findChild(item, "rowTitle").text === "Halbe Wahl") {
+                row = item;
+                break;
+            }
+        }
+        verify(row !== null, "the row whose rekordbox answer is withheld is there");
+        row.expanded = true;
+        waitForRendering(page);
+        const buttons = collect(row, "useTheseCuesButton").filter(b => b.visible && b.text.length > 0);
+        compare(buttons.length, 1, "one Replace button");
+        compare(buttons[0].text, "Replace the Loop on Pad 3");
+        const sentence = findChild(row, "panelSentence").text;
+        verify(sentence.indexOf("Replace Engine DJ's Loop 1") < 0, "the withheld button is not explained: " + sentence);
+        verify(sentence.endsWith("rekordbox's cues are not offered here: Engine DJ's loop 1 would move to pad 3. To use "
+                                 + "them, delete or move that loop in Browse Library, then Sync again.\n\nReplace the "
+                                 + "Loop on Pad 3 gives the loop in DeviceLibrary the place of Engine DJ's. Keep Both "
+                                 + "gives Engine DJ the loop on DeviceLibrary's pad as well, and the next Sync puts "
+                                 + "Engine DJ's own loop on a free pad in DeviceLibrary. Nothing is written until Save."),
+               "the panel explains the button it shows and Keep Both: " + sentence);
+        verify(sentence.indexOf("--") < 0 && sentence.indexOf("\u2014") < 0, "no dashes: " + sentence);
+        if (screenshotDir) {
+            list.positionViewAtIndex(list.count - 1, ListView.End);
+            waitForRendering(page);
+            wait(100);
+            grabImage(page).save(screenshotDir + "/516-s2-r5-withheld-replace.png");
+        }
+    }
+
     // #516 round 3: what the planner says reaches the rows: which loop
-    // each answer overwrites, the question before a loop question kept,
-    // the lower of two equally near pads, a move inside a question, the
-    // loop taken off rekordbox with no pad free, and what is true where
-    // rekordbox's pad is empty.
+    // each answer overwrites, a move inside a question, the loop taken off
+    // rekordbox with no pad free, and what is true where rekordbox's pad
+    // is empty. Round 5: one loop on two pads is held out and said, and
+    // an answer not offered says what it would do and how to have it.
     function test_loopTextsSayWhatEachAnswerDoes() {
         const page = openPage(1100, 900);
         const controller = findChild(page, "syncController");
         verify(syncPageFixture.fillWithLoopTexts(controller), "the fixture did not take");
         waitForRendering(page);
         const list = listOf(page);
-        compare(list.count, 5, "four decisions and one ready track");
+        compare(list.count, 8, "seven decisions and one ready track");
         const notes = {};
         for (let i = 0; i < list.count; ++i) {
             list.positionViewAtIndex(i, ListView.Contain);
@@ -1471,8 +1513,16 @@ TestCase {
             verify(notes[title] !== undefined, "a row for " + title + " in " + JSON.stringify(Object.keys(notes)));
             verify(notes[title].indexOf(part) >= 0, title + " says \"" + part + "\": " + notes[title]);
         };
-        has("Zwei Schleifen", "keep pad 3, the lower of the two equally near, and take the loop on pad 6 off rekordbox");
-        has("Zwei Schleifen", "rekordbox's cues put it on Engine DJ as well. Pad 2: ");
+        has("Zwei Schleifen", "rekordbox has the same loop on pads 3 and 6. Delete one of them in rekordbox, export "
+            + "the track again, then Sync again");
+        has("Zweimal auf Engine", "Engine DJ has the same loop on pads 1 and 4. Delete one of them in Browse Library, "
+            + "then Sync again");
+        has("Doppelt", "rekordbox's cues are not offered here: Engine DJ would get the loop at 2:00.000 twice. To use "
+            + "them, delete or move that loop in Browse Library, then Sync again.");
+        has("Kein Platz frei", "Engine DJ's cues put the hot cue there and take the loop off rekordbox, so it stays on "
+            + "Engine DJ only. Or clear a pad in Browse Library, then Sync again. rekordbox's cues are not offered "
+            + "here: Engine DJ's loop on pad 2 at 2:00.000 would go. To use them, delete or move that loop in Browse "
+            + "Library, then Sync again.");
         has("Verglichen", "They may be two loops: Engine DJ's cues put its loop on pad 3 in rekordbox, over the loop "
             + "there; rekordbox's cues put the pad 3 loop on Engine DJ as its loop 1, over Engine DJ's");
         has("Kein Platz", "Engine DJ's cues put the hot cue there and take the loop off rekordbox, so it stays on "
@@ -1493,11 +1543,18 @@ TestCase {
             waitForRendering(page);
             const sentence = findChild(row, "panelSentence").text;
             verify(sentence.startsWith(notes[title]), title + " opens with its reason: " + sentence);
+            // Round 5: with rekordbox's answer taken away, only Engine's
+            // side is said to be staged.
+            if (title === "Doppelt" || title === "Kein Platz frei") {
+                verify(sentence.endsWith("\n\nEngine DJ's cues are staged onto the other copy, replacing its own. "
+                                         + "Nothing is written until Save."),
+                       title + " says only the side it offers is staged: " + sentence);
+            }
             if (title === "Verglichen" && screenshotDir) {
                 list.positionViewAtIndex(i, ListView.Beginning);
                 waitForRendering(page);
                 wait(100);
-                grabImage(page).save(screenshotDir + "/516-s2-r4b-panel-long.png");
+                grabImage(page).save(screenshotDir + "/516-s2-r5-panel-long.png");
             }
             row.expanded = false;
             waitForRendering(page);
@@ -1509,9 +1566,10 @@ TestCase {
             list.positionViewAtBeginning();
             waitForRendering(page);
             wait(100);
-            grabImage(page).save(screenshotDir + "/516-s2-r4b-rows.png");
-            const names = {"Zwei Schleifen": "unsure", "Verglichen": "compared", "Kein Platz": "no-room",
-                           "Verschoben": "moved"};
+            grabImage(page).save(screenshotDir + "/516-s2-r5-rows.png");
+            const names = {"Zwei Schleifen": "same-loop-rekordbox", "Zweimal auf Engine": "same-loop-engine",
+                           "Verglichen": "compared", "Kein Platz": "no-room", "Verschoben": "moved",
+                           "Doppelt": "withheld-twice", "Kein Platz frei": "withheld-lost"};
             for (let i = 0; i < list.count; ++i) {
                 list.positionViewAtIndex(i, ListView.Beginning);
                 waitForRendering(page);
@@ -1525,7 +1583,7 @@ TestCase {
                 list.positionViewAtIndex(i, ListView.Beginning);
                 waitForRendering(page);
                 wait(100);
-                grabImage(page).save(screenshotDir + "/516-s2-r4b-" + name + ".png");
+                grabImage(page).save(screenshotDir + "/516-s2-r5-" + name + ".png");
                 row.expanded = false;
                 waitForRendering(page);
             }

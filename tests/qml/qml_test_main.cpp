@@ -6346,8 +6346,9 @@ public:
     // between Engine's loop and the loop on pad 3 with its own buttons and
     // Keep Both, and the same choice with no free pad ("Keep the Pad 3
     // Loop"). The counted lines are set by the test
-    // (setPadCountsForTesting).
-    Q_INVOKABLE bool fillWithLoopPads(QObject *controller)
+    // (setPadCountsForTesting). `withheld` adds a third choice whose
+    // rekordbox answer is not offered (round 5).
+    Q_INVOKABLE bool fillWithLoopPads(QObject *controller, bool withheld = false)
     {
         auto *sync = qobject_cast<seabass::gui::SyncController *>(controller);
         if (sync == nullptr) {
@@ -6427,16 +6428,29 @@ public:
         conflicts.push_back(loopChoice("52", "Sisters", {hot(1, 1.0), loop(3, 5.1, 9.0)},
                                        {hot(1, 1.0), loop(1, 20.0, 22.0)}, true));
         conflicts.push_back(loopChoice("53", "Bloom", fullAndPad3Loop, fullAndLoop, false));
+        if (withheld) {
+            // Round 4 of the review, N4: the same choice with rekordbox's
+            // answer taken away by the last check.
+            CrossSourceSyncConflict one = loopChoice("54", "Halbe Wahl", {hot(1, 1.0), loop(3, 5.1, 9.0)},
+                                                     {hot(1, 1.0), loop(1, 20.0, 22.0)}, true);
+            one.offersA = false;
+            one.cuesFromA.clear();
+            one.reasonText += ". rekordbox's cues are not offered here: Engine DJ's loop 1 would move to pad 3. To use "
+                              "them, delete or move that loop in Browse Library, then Sync again.";
+            conflicts.push_back(std::move(one));
+        }
         sync->plansModel()->setAnalysis({moved}, std::move(conflicts));
         return true;
     }
 
     // #516 round 3: the planner's own words, for the texts that round
-    // changed. Four choices (two of rekordbox's loops equally near Engine's
-    // one, beside another pad that differs; Engine's loop compared with
-    // rekordbox's pad 3 loop beside another difference; no pad free for the
-    // loop beside Engine's hot cue; a question whose Engine answer moves a
-    // loop) and one ready row whose rekordbox pad 1 is empty.
+    // changed. Choices (Engine's loop compared with rekordbox's pad 3 loop
+    // beside another difference; no pad free for the loop beside Engine's
+    // hot cue; a question whose Engine answer moves a loop), one ready row
+    // whose rekordbox pad 1 is empty, and since round 5: one loop on two
+    // rekordbox pads and on two Engine pads (held out), and two questions
+    // whose rekordbox answer is not offered (a loop twice; a loop lost
+    // with no pad free).
     Q_INVOKABLE bool fillWithLoopTexts(QObject *controller)
     {
         auto *sync = qobject_cast<seabass::gui::SyncController *>(controller);
@@ -6480,6 +6494,12 @@ public:
         std::vector<CuePoint> engineFull = full;
         engineFull.push_back(hot(1, 1.0));
         engineFull.push_back(loop(1, 2.268, 2.721));
+        std::vector<CuePoint> noRoomRekordbox{loop(1, 120.0, 122.0)};
+        std::vector<CuePoint> noRoomEngine{hot(1, 10.0), loop(1, 150.0, 152.0), loop(2, 120.0, 122.0)};
+        for (int pad = 3; pad <= 8; ++pad) {
+            noRoomRekordbox.push_back(hot(pad, pad * 10.0));
+            noRoomEngine.push_back(hot(pad, pad * 10.0));
+        }
         struct Shape
         {
             std::string title;
@@ -6494,6 +6514,13 @@ public:
             {"Kein Platz", rekordboxFull, engineFull},
             {"Verschoben", {loop(1, 120.0, 122.0)}, {hot(1, 10.0), loop(1, 150.0, 152.0)}},
             {"Leeres Pad", {hot(2, 5.0)}, {hot(1, 1.0), loop(1, 2.268, 2.721), hot(2, 5.0)}},
+            // Round 5: an answer not offered says why (a loop twice; a
+            // loop lost with no pad free), and one loop on two Engine pads
+            // is held out before planning.
+            {"Doppelt", {hot(1, 0.4), loop(2, 120.0, 122.0)}, {loop(1, 120.0, 122.0)}},
+            {"Kein Platz frei", noRoomRekordbox, noRoomEngine},
+            {"Zweimal auf Engine", {loop(2, 120.0, 122.0), hot(5, 200.0)},
+             {hot(1, 10.0), loop(1, 120.0, 122.0), loop(4, 120.0, 122.0)}},
         };
         std::vector<SyncPlan> plans;
         int id = 61;
