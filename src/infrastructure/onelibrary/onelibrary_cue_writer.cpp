@@ -5242,6 +5242,59 @@ int OneLibraryCueWriter::setTrackPath(const std::string &filePath, const std::st
     return static_cast<int>(contentIds.size());
 }
 
+int OneLibraryCueWriter::setAnalysisPathOfTrack(const std::string &filePath, const std::string &analyzePath,
+                                                const std::string &newAnalyzePath)
+{
+    checkNotStale();
+    SqlCipherDb &db = writeConnection();
+    if (!hasAnalysisPathColumn(db)) {
+        return 0;
+    }
+    const std::string contentPath = toContentPath(m_stickRoot, filePath);
+    const std::string wanted = application::normalizedPathKey(analyzePath);
+    std::vector<int64_t> contentIds;
+    for (int64_t contentId : contentIdsOfFile(db, contentPath)) {
+        for (const std::string &named : analysisFilesOf(db, {contentId}, true)) {
+            if (application::normalizedPathKey(named) == wanted) {
+                contentIds.push_back(contentId);
+                break;
+            }
+        }
+    }
+    if (contentIds.empty()) {
+        return 0;
+    }
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+        for (int64_t contentId : contentIds) {
+            SqlCipherStatement set(db, "UPDATE content SET analysisDataFilePath = ? WHERE content_id = ?");
+            set.bindText(1, newAnalyzePath);
+            set.bindInt64(2, contentId);
+            set.run();
+        }
+        db.exec("COMMIT;");
+    } catch (...) {
+        try {
+            db.exec("ROLLBACK;");
+        } catch (...) {
+        }
+        throw;
+    }
+    (void)runReadBack([&] {
+        for (int64_t contentId : contentIds) {
+            ReadBackStatement verify(readBackConnection(), "SELECT analysisDataFilePath FROM content WHERE content_id = ?");
+            verify.bindInt64(1, contentId);
+            verify.step();
+            if (verify.columnIsNull(0) || verify.columnText(0) != newAnalyzePath) {
+                throw std::runtime_error("onelibrary: post-write verification failed, the new analysis path did not land for "
+                                         + contentPath);
+            }
+        }
+    });
+    refreshStalenessBaseline();
+    return static_cast<int>(contentIds.size());
+}
+
 void OneLibraryCueWriter::propagateMissingFieldsForPath(const std::string &donorFilePath,
                                                           const std::string &targetFilePath, bool copyBpm,
                                                           bool copyKey, bool copyArtwork)

@@ -1749,6 +1749,10 @@ if(SEABASS_GUI AND Qt6_FOUND)
         src/gui/edit/changes/engine_membership_change.cpp
         src/gui/edit/changes/playlist_edit_changes.cpp
         src/gui/edit/changes/delete_tracks_change.cpp
+        src/gui/edit/changes/analysis_folder_move.cpp
+        src/gui/edit/changes/analysis_folder_move.hpp
+        src/gui/edit/changes/fix_analysis_folder_change.cpp
+        src/gui/edit/changes/fix_analysis_folder_change.hpp
         src/gui/edit/changes/moved_file_changes.cpp
         src/gui/edit/changes/remove_import_leftover_change.hpp
         src/gui/edit/changes/remove_import_leftover_change.cpp
@@ -7544,6 +7548,14 @@ endif()
     target_include_directories(scratch_database_vfs_test PRIVATE src tests)
     target_link_libraries(scratch_database_vfs_test PRIVATE seabass_edit Qt6::Core SQLite::SQLite3)
     add_test(NAME scratch_database_vfs_test COMMAND scratch_database_vfs_test)
+
+    add_executable(analysis_folder_move_test tests/analysis_folder_move_test.cpp)
+    target_include_directories(analysis_folder_move_test PRIVATE src tests)
+    target_link_libraries(analysis_folder_move_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop SQLite::SQLite3)
+    add_test(NAME analysis_folder_move_test COMMAND analysis_folder_move_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+    set_tests_properties(analysis_folder_move_test PROPERTIES LABELS "integration"
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 
     add_executable(import_track_change_test tests/import_track_change_test.cpp)
     target_include_directories(import_track_change_test PRIVATE src tests)

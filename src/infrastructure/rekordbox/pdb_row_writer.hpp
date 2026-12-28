@@ -240,6 +240,16 @@ public:
     bool setTrackFilePath(uint32_t trackId, const std::string &filename, const std::string &filePath,
                           std::string *refusal);
 
+    // Points the row at other analysis files (#551): analyze_path
+    // overwritten in place, exactly or not at all, as setTrackFilePath()
+    // writes a path. Every analysis path a Seabass or rekordbox export
+    // writes, "/PIONEER/USBANLZ/Pxxx/xxxxxxxx/ANLZnnnn.DAT", has one
+    // length, so a move between folders always fits. Refused, with
+    // *refusal saying why and nothing written, for a value that is not
+    // plain ASCII or not exactly as long as the field. Returns false, and
+    // no refusal, when no track with this id exists.
+    bool setTrackAnalyzePath(uint32_t trackId, const std::string &analyzePath, std::string *refusal);
+
     // How long a comment the row can take (#105, #108), in UTF-16 code
     // units: one per character, two for a character outside the Basic
     // Multilingual Plane (most emoji). setTrackComment() rebuilds the row
@@ -816,6 +826,13 @@ public:
     // The same as whole sentences for the DJ: "Could not write export.pdb
     // for X. Why, and what to do." `forWhat` empty: without the "for X".
     std::string notWrittenText(const std::string &forWhat = {}) const;
+    // Whether the file as it was read reads back whole with Seabass's own
+    // parser, as commit() checks before it writes: a change that writes
+    // other files before its rows asks this first, so a library commit()
+    // would refuse (a damaged page, #568) costs it nothing. False sets
+    // commitRefusal() and notWrittenText() as a refused commit() does.
+    // Meant before any edit.
+    bool readsBackAsItCame();
 
     // Closes one edit of a writer that several edits share, as a save's
     // changes share one (sharedPdbRows()): does to the pages written since

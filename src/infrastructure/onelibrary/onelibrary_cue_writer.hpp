@@ -694,6 +694,15 @@ public:
     // failure; read back before it is trusted, like the annotation above.
     // Returns how many rows were pointed.
     int setTrackPath(const std::string &filePath, const std::string &newFilePath);
+    // Points the content rows of `filePath` (absolute, on the stick) that
+    // name `analyzePath` at `newAnalyzePath` instead (#551): the track's
+    // analysis moved to the folder its path gives. Compared by
+    // application::normalizedPathKey(). Other rows of the file, naming
+    // other analysis files, are left alone. One transaction, read back
+    // before it is trusted. Returns how many rows were pointed: none for a
+    // database without the column, or where no such row is there.
+    int setAnalysisPathOfTrack(const std::string &filePath, const std::string &analyzePath,
+                               const std::string &newAnalyzePath);
 
     // One track to add to the library (the track import): a file that
     // is on the stick already and that no content row names.

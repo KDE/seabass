@@ -1,0 +1,117 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#pragma once
+
+#include "domain/track.hpp"
+
+#include <QString>
+
+#include <cstdint>
+
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace seabass::gui
+{
+
+class SaveContext;
+
+// A track's analysis files moved to the folder its path gives (#551): the
+// folder a player computes from the path (rekordbox::anlzFolderFor()) and
+// looks in, where a track relinked to another path, or written by Seabass
+// before #550, does not have them. Shared by Relink (Moved files) and
+// Library Health's "Analysis in the wrong folder".
+//
+// The order keeps every row naming files that are there at every moment
+// (a pulled stick included): the new files are written and flushed first,
+// then the rows are pointed at them (the caller), and the old files go
+// only after the save's commit, and only where no row of either library
+// still names them.
+
+// What the folder the analysis belongs in holds, as far as a move needs to
+// know: where the set goes, and what is already there.
+struct AnalysisFolderPlace
+{
+    enum class Kind {
+        // No file of this track there: the set goes to `targetDat`, the
+        // first free number by the #550 rule.
+        Free,
+        // A player's own file for this track at `targetDat` (#550):
+        // replaced, the cues it holds (`theirCues`) carried into the set.
+        PlayerFile,
+        // A whole set of this same track at `targetDat` that no row names,
+        // with the cues the moving set has: replaced, with a backup.
+        SameCopy,
+        // Such a set with other cues, or cues that could not be read: both
+        // left as they are, unless the DJ chooses the analysis the library
+        // names (AnalysisMoveChoice::UseNamed); then it replaces that set,
+        // which is backed up and named in the save's summary.
+        Conflict,
+        // A player's file for this track whose cues cannot go beside the
+        // moving set's without losing some (the same pad or place, a list
+        // that does not decode, a grid of its own and cues): left, and
+        // nothing moves.
+        PlayerFileKept,
+        // The folder, or the moving set, could not be read to the end.
+        CannotTell,
+        // The path cannot be written into analysis files.
+        NoFolder,
+        // The moving set's .DAT is not there.
+        NothingToMove,
+    };
+    Kind kind = Kind::CannotTell;
+    std::string targetDat;  // "/PIONEER/USBANLZ/Pxxx/xxxxxxxx/ANLZnnnn.DAT", where the set goes
+    std::optional<std::vector<domain::CuePoint>> ourCues;  // the moving set's; nothing when they cannot be read
+    std::optional<std::vector<domain::CuePoint>> theirCues;  // what is at targetDat, PlayerFile/SameCopy/Conflict/PlayerFileKept
+    std::string why;  // one plain clause for the log, and the page for the kinds that do not move
+};
+
+// Where the analysis set `oldDat` names goes for the track at `trackPath`
+// ("/Contents/..."), on the stick at `stickRoot`. `rowNames` says whether a
+// row of either library names an analysis path (any spelling of it): a
+// file a row names is that row's. Reads the folder and the files in it;
+// writes nothing.
+AnalysisFolderPlace placeForAnalysis(const std::string &stickRoot, const std::string &trackPath, const std::string &oldDat,
+                                     const std::function<bool(const std::string &)> &rowNames);
+
+// Whether `analyzePath` is in the folder `trackPath` gives (case does not
+// count). False for a path that cannot be held in analysis files.
+bool analysisInItsFolder(const std::string &analyzePath, const std::string &trackPath);
+
+// Whether a row of export.pdb or exportLibrary.db on the stick whose
+// PIONEER folder is `pioneerRoot` names an analysis path, as they are now
+// on the stick, by application::normalizedPathKey(). A library that is
+// there and cannot be read names every path. Reads both once.
+std::function<bool(const std::string &)> libraryRowsNaming(const std::string &pioneerRoot);
+
+enum class AnalysisMoveChoice { LeaveConflict, UseNamed };
+
+// Writes the set `oldDat` names as `place.targetDat`, naming `trackPath`,
+// with what it replaces backed up and every new file noted for Undo, each
+// written durably before this returns. Carries a player's cues in. Returns
+// false, writing nothing, for a place that does not move (Conflict unless
+// `choice` is UseNamed, PlayerFileKept, CannotTell, NoFolder,
+// NothingToMove); throws on a failure while writing (the save goes back).
+// The rows are the caller's to point, then queueOldAnalysisRemoval().
+bool writeAnalysisAtPlace(SaveContext &ctx, const std::string &label, const std::string &stickRoot,
+                          const std::string &trackPath, const std::string &oldDat, const AnalysisFolderPlace &place,
+                          AnalysisMoveChoice choice = AnalysisMoveChoice::LeaveConflict);
+
+// The old set `oldDat` names, backed up now, removed after the save's
+// commit (when change `changeId` landed) unless a row of export.pdb or
+// exportLibrary.db then still names it: a duplicate row, or another track
+// an old import gave the same files. Never at the cost of the save: a file
+// that cannot be removed stays, said in the log.
+void queueOldAnalysisRemoval(SaveContext &ctx, const std::string &label, const std::string &stickRoot,
+                             const std::string &oldDat, const QString &changeId);
+
+// The bytes every new file of a move adds to the stick, for the room
+// check before a save: the moving set's files' sizes. 0 where they cannot
+// be measured.
+std::uintmax_t analysisSetBytes(const std::string &stickRoot, const std::string &oldDat);
+
+}  // namespace seabass::gui

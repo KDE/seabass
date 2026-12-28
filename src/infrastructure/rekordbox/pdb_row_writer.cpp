@@ -128,6 +128,7 @@ constexpr int TrackStringIndexIsrc = 0;
 constexpr int TrackStringIndexTexter = 1;
 constexpr int TrackStringIndexMessage = 5;
 constexpr int TrackStringIndexMixName = 12;
+constexpr int TrackStringIndexAnalyzePath = 14;
 constexpr int TrackStringIndexComment = 16;
 constexpr int TrackStringIndexTitle = 17;
 constexpr int TrackStringIndexFilename = 19;
@@ -1438,6 +1439,39 @@ bool PdbRowWriter::setTrackFilePath(uint32_t trackId, const std::string &filenam
     }
     overwriteTrackStringIfUsed(m_buffer, found->rowBodyOffset, TrackStringIndexFilename, filename);
     overwriteTrackStringIfUsed(m_buffer, found->rowBodyOffset, TrackStringIndexFilePath, filePath);
+    m_editedPageIndices.insert(found->pageIndex);
+    return true;
+}
+
+bool PdbRowWriter::setTrackAnalyzePath(uint32_t trackId, const std::string &analyzePath, std::string *refusal)
+{
+    dropIndex(Pdb::PAGE_TYPE_TRACKS);
+    const auto refuse = [&](const std::string &why) {
+        if (refusal != nullptr) {
+            *refusal = why;
+        }
+        return false;
+    };
+    auto found = findRow(m_buffer, Pdb::PAGE_TYPE_TRACKS, [&](kaitai::kstruct *body) {
+        auto *t = dynamic_cast<Pdb::track_row_t *>(body);
+        return t != nullptr && t->id() == trackId;
+    });
+    if (!found) {
+        return false;
+    }
+    if (!isPlainAscii(analyzePath)) {
+        return refuse("export.pdb takes only plain ASCII in a track's analysis path, and this one is not");
+    }
+    const auto capacity = trackStringCapacity(m_buffer, found->rowBodyOffset, TrackStringIndexAnalyzePath);
+    if (!capacity) {
+        return refuse("this track's analysis path in export.pdb cannot be written in place");
+    }
+    // Exactly the length the field holds, as setTrackFilePath() writes a
+    // path: padded, it would name another file.
+    if (analyzePath.size() != *capacity) {
+        return refuse(trackPathLengthRefusal("analysis path", analyzePath.size(), *capacity));
+    }
+    overwriteTrackStringIfUsed(m_buffer, found->rowBodyOffset, TrackStringIndexAnalyzePath, analyzePath);
     m_editedPageIndices.insert(found->pageIndex);
     return true;
 }
@@ -5247,6 +5281,18 @@ std::string PdbRowWriter::notWrittenText(const std::string &forWhat) const
         text += '.';
     }
     return text;
+}
+
+bool PdbRowWriter::readsBackAsItCame()
+{
+    m_commitRefusal.clear();
+    if (std::string cameDamaged; !reparsesCleanly(m_buffer, m_format == Format::ExportExt, cameDamaged)) {
+        m_commitRefusal = !cameDamaged.empty()
+            ? cameDamaged
+            : "export.pdb does not read back with Seabass's own parser, so nothing is written into it";
+        return false;
+    }
+    return true;
 }
 
 bool PdbRowWriter::commit()
