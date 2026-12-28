@@ -157,9 +157,9 @@ bool holdsRestoredDatabase(const RestoredDatabases &restoredDatabases, const std
         return content->second == restored->second.contentHash;
     }
     // Its hash on the stick is not known (a vacuum rewrote it). The equal
-    // fingerprint counts then for a backup of a stick with this one's name,
-    // and never for the source's: a restore keeps a record only where the
-    // names differ.
+    // fingerprint counts then for a backup of a stick with this one's name. The
+    // source had another name when the clone was made (else there is no
+    // record); one that has got this name since is taken for it here.
     return infrastructure::engine::sameStickLabel(backup.stickLabel, restored->second.targetLabel);
 }
 

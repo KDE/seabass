@@ -28,7 +28,9 @@
 #include <iterator>
 #include <optional>
 #include <set>
+#include <system_error>
 #include <unordered_map>
+#include <utility>
 
 #include "application/use_cases/fill_file_sizes.hpp"
 #include "infrastructure/durable_file_write.hpp"
@@ -517,60 +519,17 @@ std::string stickLabelForArtwork(const std::string &stickRoot)
 
 namespace
 {
-int relabelLinks(const std::string &databaseFile, Links which, const std::string &label, const std::string &newLabel,
-                 std::string *error);
-}
-
-int relabelImportedArtworkLinks(const std::string &databaseFile, const std::string &oldLabel,
-                                const std::string &newLabel, std::string *error)
+// In the transaction `handle` is in. -1 with *error set.
+int relabelLinksIn(sqlite3 *handle, Links which, const std::string &label, const std::string &newLabel, std::string *error)
 {
-    if (!isMountableLabel(oldLabel) || !isMountableLabel(newLabel)) {
-        *error = "a cover link can only be renamed from one stick name to another, not from \"" + oldLabel
-                 + "\" to \"" + newLabel + "\"";
-        return -1;
-    }
-    return relabelLinks(databaseFile, Links::To, oldLabel, newLabel, error);
-}
-
-int relabelImportedArtworkLinksOfOtherSticks(const std::string &databaseFile, const std::string &newLabel,
-                                             std::string *error)
-{
-    if (!isMountableLabel(newLabel)) {
-        *error = "a cover link can only be renamed to a stick's name, not to \"" + newLabel + "\"";
-        return -1;
-    }
-    return relabelLinks(databaseFile, Links::NotTo, newLabel, newLabel, error);
-}
-
-namespace
-{
-int relabelLinks(const std::string &databaseFile, Links which, const std::string &label, const std::string &newLabel,
-                 std::string *error)
-{
-    sqlite3 *handle = openExisting(databaseFile, SQLITE_OPEN_READWRITE, error);
-    if (handle == nullptr) {
-        return -1;
-    }
-    const auto fail = [&](const std::string &what) {
-        *error = what + ": " + sqlite3_errmsg(handle);
-        sqlite3_exec(handle, "ROLLBACK;", nullptr, nullptr, nullptr);
-        sqlite3_close(handle);
-        return -1;
-    };
-    // IMMEDIATE: the rows are read and written under one write lock, so
-    // nothing commits between the list and the rewrite.
-    if (sqlite3_exec(handle, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr) != SQLITE_OK) {
-        return fail("could not begin renaming the cover links");
-    }
     std::vector<LinkRow> rows;
     if (!linksTo(handle, which, label, rows, error)) {
-        sqlite3_exec(handle, "ROLLBACK;", nullptr, nullptr, nullptr);
-        sqlite3_close(handle);
         return -1;
     }
     sqlite3_stmt *update = nullptr;
     if (sqlite3_prepare_v2(handle, "UPDATE AlbumArt SET hash = ? WHERE id = ?;", -1, &update, nullptr) != SQLITE_OK) {
-        return fail("could not rename the cover links");
+        *error = std::string("could not rename the cover links: ") + sqlite3_errmsg(handle);
+        return -1;
     }
     int renamed = 0;
     for (const LinkRow &row : rows) {
@@ -591,16 +550,40 @@ int relabelLinks(const std::string &databaseFile, Links which, const std::string
         if (sqlite3_step(update) != SQLITE_DONE) {
             // The reason is read before the statement goes: finalize
             // resets the handle's error to its own result.
-            const std::string why = sqlite3_errmsg(handle);
+            *error = std::string("could not rename a cover link: ") + sqlite3_errmsg(handle);
             sqlite3_finalize(update);
-            *error = "could not rename a cover link: " + why;
-            sqlite3_exec(handle, "ROLLBACK;", nullptr, nullptr, nullptr);
-            sqlite3_close(handle);
             return -1;
         }
         ++renamed;
     }
     sqlite3_finalize(update);
+    return renamed;
+}
+
+int relabelLinks(const std::string &databaseFile, Links which, const std::string &label, const std::string &newLabel,
+                 std::string *error)
+{
+    sqlite3 *handle = openExisting(databaseFile, SQLITE_OPEN_READWRITE, error);
+    if (handle == nullptr) {
+        return -1;
+    }
+    const auto fail = [&](const std::string &what) {
+        *error = what + ": " + sqlite3_errmsg(handle);
+        sqlite3_exec(handle, "ROLLBACK;", nullptr, nullptr, nullptr);
+        sqlite3_close(handle);
+        return -1;
+    };
+    // IMMEDIATE: the rows are read and written under one write lock, so
+    // nothing commits between the list and the rewrite.
+    if (sqlite3_exec(handle, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr) != SQLITE_OK) {
+        return fail("could not begin renaming the cover links");
+    }
+    const int renamed = relabelLinksIn(handle, which, label, newLabel, error);
+    if (renamed < 0) {
+        sqlite3_exec(handle, "ROLLBACK;", nullptr, nullptr, nullptr);
+        sqlite3_close(handle);
+        return -1;
+    }
     if (sqlite3_exec(handle, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK) {
         return fail("could not commit the renamed cover links");
     }
@@ -608,6 +591,17 @@ int relabelLinks(const std::string &databaseFile, Links which, const std::string
     return renamed;
 }
 }  // namespace
+
+int relabelImportedArtworkLinks(const std::string &databaseFile, const std::string &oldLabel,
+                                const std::string &newLabel, std::string *error)
+{
+    if (!isMountableLabel(oldLabel) || !isMountableLabel(newLabel)) {
+        *error = "a cover link can only be renamed from one stick name to another, not from \"" + oldLabel
+                 + "\" to \"" + newLabel + "\"";
+        return -1;
+    }
+    return relabelLinks(databaseFile, Links::To, oldLabel, newLabel, error);
+}
 
 int countImportedArtworkLinks(const std::string &databaseFile, const std::string &label, std::string *error)
 {
@@ -1268,7 +1262,7 @@ ArtworkRepair repairArtwork(const std::string &engineLibraryPath, const std::vec
                             const std::function<void(const std::string &)> &beforeWrite,
                             const std::string &databaseFileOverride,
                             const ArtworkSourceReader &readOtherSource, const LeftArtworkRows &leftRows,
-                            infrastructure::DeferredDurableWrites *deferredImages)
+                            infrastructure::DeferredDurableWrites *deferredImages, const AroundArtworkRepair *around)
 {
     ArtworkRepair result;
     const fs::path db = databaseFileOverride.empty() ? databaseFile(engineLibraryPath) : pathFromUtf8(databaseFileOverride);
@@ -1288,13 +1282,16 @@ ArtworkRepair repairArtwork(const std::string &engineLibraryPath, const std::vec
     // save) comes back as "database is locked" at once and fails the whole
     // save, rather than waiting the moment out.
     sqlite3_busy_timeout(handle, 5000);
-    std::error_code ec;
-    fs::create_directories(artwork, ec);
+    if (around != nullptr) {
+        // Until this call has written: closing would otherwise take another
+        // program's -wal into the database and away.
+        sqlite3_db_config(handle, SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, 1, nullptr);
+    }
     // Checked, like the COMMIT below: without a transaction every INSERT
     // and UPDATE autocommits, ROLLBACK does nothing, and a repair that
     // fails halfway leaves rows behind while reporting that it wrote
     // none -- the opposite of what this function promises.
-    if (sqlite3_exec(handle, "BEGIN;", nullptr, nullptr, nullptr) != SQLITE_OK) {
+    if (sqlite3_exec(handle, around != nullptr ? "BEGIN IMMEDIATE;" : "BEGIN;", nullptr, nullptr, nullptr) != SQLITE_OK) {
         result.error = std::string("could not begin the art repair: ") + sqlite3_errmsg(handle);
         sqlite3_close(handle);
         return result;
@@ -1307,6 +1304,16 @@ ArtworkRepair repairArtwork(const std::string &engineLibraryPath, const std::vec
         result.repaired = 0;
         return result;
     };
+
+    if (around != nullptr) {
+        if (const std::string why = around->begun(handle); !why.empty()) {
+            return fail(why);
+        }
+    }
+    std::error_code ec;
+    if (!entries.empty()) {
+        fs::create_directories(artwork, ec);
+    }
 
     // A check of the database that cannot be read: the entry is given up,
     // counted with its reason, and nothing is written for it.
@@ -1785,8 +1792,17 @@ ArtworkRepair repairArtwork(const std::string &engineLibraryPath, const std::vec
         return fail(std::string("could not set aside a file before writing it: ") + e.what());
     }
 
+    if (around != nullptr) {
+        if (const std::string why = around->beforeCommit(handle); !why.empty()) {
+            return fail(why);
+        }
+    }
     if (sqlite3_exec(handle, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK) {
         return fail(std::string("could not commit the art repair: ") + sqlite3_errmsg(handle));
+    }
+    if (around != nullptr) {
+        sqlite3_db_config(handle, SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, 0, nullptr);
+        around->committed(handle);
     }
     sqlite3_close(handle);
     // The rows naming these are gone for good now, so the files go too. One
@@ -1844,12 +1860,72 @@ bool tracksOnLinksOfOtherSticks(sqlite3 *handle, const std::string &label,
 
 }  // namespace
 
+namespace
+{
+
+// PRAGMA data_version: another number once another connection committed.
+std::int64_t dataVersion(sqlite3 *handle)
+{
+    std::int64_t version = -1;
+    sqlite3_stmt *stmt = nullptr;
+    if (sqlite3_prepare_v2(handle, "PRAGMA data_version;", -1, &stmt, nullptr) == SQLITE_OK && sqlite3_step(stmt) == SQLITE_ROW) {
+        version = sqlite3_column_int64(stmt, 0);
+    }
+    sqlite3_finalize(stmt);
+    return version;
+}
+
+// What the set holds now, when no other connection has committed since
+// `version`.
+std::optional<stick_backup::DbSetContents> contentsSince(sqlite3 *handle, const std::string &db, std::int64_t version)
+{
+    std::optional<stick_backup::DbSetContents> contents = stick_backup::readDbSetContents(pathFromUtf8(db), handle);
+    if (version < 0 || dataVersion(handle) != version) {
+        contents.reset();
+    }
+    return contents;
+}
+
+}  // namespace
+
 LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPath, const std::string &newLabel,
-                                             std::uint64_t freeBytes, std::uint64_t marginBytes)
+                                             std::uint64_t freeBytes, std::uint64_t marginBytes,
+                                             const std::optional<stick_backup::DbSetContents> &expected)
 {
     LabelProofArtwork result;
     const std::string db = pathToUtf8(databaseFile(engineLibraryPath));
     const std::string stickRoot = pathToUtf8(pathFromUtf8(engineLibraryPath).parent_path());
+
+    std::optional<stick_backup::DbSetContents> wanted = expected;
+    if (wanted && wanted->journal) {
+        // The library's own -journal: whoever opens the database plays it
+        // back, which changes the main file and takes the log away. Done
+        // here first, so that what it leaves is what is looked for below.
+        if (stick_backup::readDbSetContents(pathFromUtf8(db)) != wanted) {
+            result.notAsExpected = true;
+            return result;
+        }
+        sqlite3 *handle = openExisting(db, SQLITE_OPEN_READWRITE, &result.error);
+        if (handle == nullptr) {
+            return result;
+        }
+        std::vector<std::pair<std::int64_t, std::string>> unused;
+        const bool read = tracksOnLinksOfOtherSticks(handle, newLabel, unused, &result.error);
+        if (read) {
+            const std::int64_t version = dataVersion(handle);
+            sqlite3_wal_checkpoint_v2(handle, nullptr, SQLITE_CHECKPOINT_TRUNCATE, nullptr, nullptr);
+            result.written = contentsSince(handle, db, version);
+        }
+        sqlite3_close(handle);
+        if (!read) {
+            return result;
+        }
+        if (!result.written) {
+            result.notAsExpected = true;
+            return result;
+        }
+        wanted = result.written;
+    }
 
     std::vector<std::pair<std::int64_t, std::string>> linked;
     {
@@ -1894,51 +1970,68 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
         entries.clear();
     }
 
-    if (coverLinksHookForTesting) {
-        coverLinksHookForTesting(db, CoverLinksStep::Checked);
-    }
-    if (!entries.empty()) {
-        const ArtworkRepair repair = repairArtwork(engineLibraryPath, entries);
-        if (!repair.error.empty()) {
-            result.error = "could not copy the covers into the Engine library: " + repair.error;
-            return result;
+    // The copies and the rename in one transaction: nothing of another
+    // program's comes between them.
+    int left = 0;
+    std::int64_t version = -1;
+    AroundArtworkRepair around;
+    around.begun = [&](sqlite3 *handle) -> std::string {
+        if (wanted && stick_backup::readDbSetContents(pathFromUtf8(db), handle) != wanted) {
+            result.notAsExpected = true;
+            return "the library was written by another program";
         }
-        result.copied = repair.repaired;
-        result.artworkFiles = repair.artworkFiles;
-    }
-
-    // Whatever still points at a link to another stick's name, counted
-    // before the rename that follows it.
-    std::vector<std::pair<std::int64_t, std::string>> left;
-    {
-        sqlite3 *handle = openExisting(db, SQLITE_OPEN_READONLY, &result.error);
-        if (handle == nullptr) {
-            return result;
+        if (coverLinksHookForTesting) {
+            coverLinksHookForTesting(db, CoverLinksStep::Checked);
         }
-        const bool read = tracksOnLinksOfOtherSticks(handle, newLabel, left, &result.error);
-        sqlite3_close(handle);
-        if (!read) {
-            return result;
+        return {};
+    };
+    around.beforeCommit = [&](sqlite3 *handle) -> std::string {
+        // Whatever still points at a link to another stick's name, counted
+        // before the rename that follows it.
+        std::string error;
+        std::vector<std::pair<std::int64_t, std::string>> still;
+        if (!tracksOnLinksOfOtherSticks(handle, newLabel, still, &error)) {
+            return error;
         }
-    }
-    if (newLabel.empty()) {
-        // A stick without a name: there is nothing to rename a link to,
-        // and what a player mounts such a stick as is not known here.
-        result.left = static_cast<int>(left.size());
+        left = static_cast<int>(still.size());
+        // A stick without a name: there is nothing to rename a link to, and
+        // what a player mounts such a stick as is not known here. On any
+        // other every link row, also the ones no track points at any more:
+        // a library that names no other stick anywhere.
+        if (!newLabel.empty()) {
+            if (!isMountableLabel(newLabel)) {
+                return "a cover link can only be renamed to a stick's name, not to \"" + newLabel + "\"";
+            }
+            if (coverLinksHookForTesting) {
+                coverLinksHookForTesting(db, CoverLinksStep::BeforeRename);
+            }
+            if (relabelLinksIn(handle, Links::NotTo, newLabel, newLabel, &error) < 0) {
+                return error;
+            }
+        }
+        version = dataVersion(handle);
+        return {};
+    };
+    around.committed = [&](sqlite3 *handle) {
+        if (coverLinksHookForTesting) {
+            coverLinksHookForTesting(db, CoverLinksStep::Committed);
+        }
+        // A -wal goes into the database now, as closing would do it anyway:
+        // what is read next is then what stays.
+        sqlite3_wal_checkpoint_v2(handle, nullptr, SQLITE_CHECKPOINT_TRUNCATE, nullptr, nullptr);
+        result.written = contentsSince(handle, db, version);
+    };
+    const ArtworkRepair repair = repairArtwork(engineLibraryPath, entries, {}, {}, {}, {}, nullptr, &around);
+    if (result.notAsExpected) {
         return result;
     }
-    // Every link row, also the ones no track points at any more: a
-    // library that names no other stick anywhere.
-    if (coverLinksHookForTesting) {
-        coverLinksHookForTesting(db, CoverLinksStep::BeforeRename);
-    }
-    if (relabelImportedArtworkLinksOfOtherSticks(db, newLabel, &result.error) < 0) {
+    if (!repair.error.empty()) {
+        result.error = "could not prepare the covers in the Engine library: " + repair.error;
         return result;
     }
-    if (coverLinksHookForTesting) {
-        coverLinksHookForTesting(db, CoverLinksStep::Committed);
-    }
-    result.renamed = static_cast<int>(left.size());
+    result.copied = repair.repaired;
+    result.artworkFiles = repair.artworkFiles;
+    (newLabel.empty() ? result.left : result.renamed) = left;
     return result;
 }
 

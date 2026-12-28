@@ -9,12 +9,15 @@
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/log_bytes.hpp"
 
+#include <sqlite3.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <fstream>
 #include <span>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -330,6 +333,67 @@ hashing::Sha256Digest hashOfDbSet(const std::vector<std::pair<std::string, hashi
         set.update(std::as_bytes(std::span<const std::uint8_t>(bytes.data(), bytes.size())));
     }
     return set.finish();
+}
+
+namespace
+{
+
+// The main file of the database `handle` has open, read through the handle's
+// own file.
+std::optional<hashing::Sha256Digest> hashThrough(sqlite3 *handle)
+{
+    sqlite3_file *file = nullptr;
+    sqlite3_int64 size = 0;
+    if (sqlite3_file_control(handle, "main", SQLITE_FCNTL_FILE_POINTER, &file) != SQLITE_OK || file == nullptr
+        || file->pMethods == nullptr || file->pMethods->xFileSize(file, &size) != SQLITE_OK) {
+        return std::nullopt;
+    }
+    hashing::Sha256 hasher;
+    std::vector<char> buffer(1u << 20);
+    for (sqlite3_int64 at = 0; at < size;) {
+        const int length = static_cast<int>(std::min<sqlite3_int64>(size - at, static_cast<sqlite3_int64>(buffer.size())));
+        if (file->pMethods->xRead(file, buffer.data(), length, at) != SQLITE_OK) {
+            return std::nullopt;
+        }
+        hasher.update(std::as_bytes(std::span<const char>(buffer.data(), static_cast<std::size_t>(length))));
+        at += length;
+    }
+    return hasher.finish();
+}
+
+}  // namespace
+
+std::optional<DbSetContents> readDbSetContents(const fs::path &mainDb, sqlite3 *openedHere)
+{
+    const std::optional<hashing::Sha256Digest> main = openedHere != nullptr ? hashThrough(openedHere) : hashFile(mainDb);
+    if (!main) {
+        return std::nullopt;
+    }
+    DbSetContents contents;
+    contents.main = *main;
+    for (const auto &[suffix, digest] : {std::pair{"-wal", &contents.wal}, std::pair{"-journal", &contents.journal}}) {
+        fs::path log = mainDb;
+        log += suffix;
+        std::error_code ec;
+        if (!sidecarIsThere(log, ec)) {
+            if (!absenceIsCertain(ec)) {
+                return std::nullopt;
+            }
+            continue;
+        }
+        const std::uintmax_t size = fs::file_size(log, ec);
+        if (ec) {
+            return std::nullopt;
+        }
+        if (size == 0) {
+            continue;
+        }
+        *digest = hashFile(log);
+        if (!*digest) {
+            return std::nullopt;
+        }
+    }
+    return contents;
 }
 
 DbSetCapture captureDbSet(const fs::path &stickRoot, const std::string &relativeMainDb, ArchiveUpdater &updater, int retries,

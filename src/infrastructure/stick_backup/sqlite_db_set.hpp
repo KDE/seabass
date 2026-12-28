@@ -15,6 +15,8 @@
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/stick_backup/archive_updater.hpp"
 
+struct sqlite3;
+
 namespace seabass::infrastructure::stick_backup
 {
 
@@ -90,6 +92,24 @@ std::optional<hashing::Sha256Digest> hashDbSet(const std::filesystem::path &main
 // hashDbSet() of a set whose members' own SHA-256 are known already, as a
 // backup's manifest knows them: suffix and hash, in dbSetMembers() order.
 hashing::Sha256Digest hashOfDbSet(const std::vector<std::pair<std::string, hashing::Sha256Digest>> &members);
+
+// What a database set holds, member by member: the main file, and each log
+// that is there with something in it (an empty one has nothing to play).
+struct DbSetContents
+{
+    hashing::Sha256Digest main{};
+    std::optional<hashing::Sha256Digest> wal;
+    std::optional<hashing::Sha256Digest> journal;
+    bool operator==(const DbSetContents &) const = default;
+};
+
+// The set's contents as they are on disk now, every byte read; nullopt when
+// a member cannot be told or read to its end. `openedHere`, a connection of
+// this process to that database, is what the main file is then read
+// through: closing any other handle on it would drop the locks the
+// connection holds (POSIX drops a process's locks on a file with the first
+// handle it closes), so another program could write under them.
+std::optional<DbSetContents> readDbSetContents(const std::filesystem::path &mainDb, sqlite3 *openedHere = nullptr);
 
 // SQLite's byte-range locks sit at offset 0x40000000; on Windows a raw
 // read of that page fails while a connection holds a lock. Rather than

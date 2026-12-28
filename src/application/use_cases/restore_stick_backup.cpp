@@ -1340,10 +1340,10 @@ using infrastructure::backup::availableBytes;
 // if the rename fails they are put back. A sidecar left aside that cannot
 // be removed afterwards goes into `warnings`. `logsKeptAside` is set when
 // they were left there because the drive did not confirm the new file.
-// A non-empty `logMark` (the temporary name of the set's own log, which
+// Each of `logMarks` (the temporary names of the set's own logs, which
 // the backup has) is made, if not there yet, and flushed right before the
-// rename: until the log is written, it marks the database as standing
-// without it (#481). `markMade` says this run made it. `keptAsides` gets
+// rename: until that log is written, it marks the database as standing
+// without it (#481, #518). `marksMade` gets the ones this run made. `keptAsides` gets
 // the logs kept aside and named in the error when the database could not be
 // placed (#511): the sweep does not name them again. `placedMain`, for
 // the backup's own log of a database this run placed, is that database as
@@ -1354,7 +1354,8 @@ using infrastructure::backup::availableBytes;
 std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, const ManifestRow *row,
                        const fs::path &destination, std::size_t chunkSize,
                        const std::function<void(std::uint64_t)> &progress, bool replaceSidecars = false, std::vector<std::string> *warnings = nullptr,
-                       bool *logsKeptAside = nullptr, const fs::path &logMark = {}, bool *markMade = nullptr,
+                       bool *logsKeptAside = nullptr, const std::vector<fs::path> &logMarks = {},
+                       std::vector<fs::path> *marksMade = nullptr,
                        std::vector<fs::path> *keptAsides = nullptr, const PlacedMain *placedMain = nullptr,
                        bool *keptApart = nullptr)
 {
@@ -1747,7 +1748,7 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
                 return refuse("the drive did not confirm that the files beside it were moved aside (" + flushEc.message() + ")");
             }
         }
-        if (!logMark.empty()) {
+        for (const fs::path &logMark : logMarks) {
             // An older one, a restore before this one left, stays as it is.
             std::error_code markEc;
             if (!fs::exists(fs::symlink_status(longPathSafe(logMark), markEc))) {
@@ -1755,8 +1756,8 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
                 if (!fs::exists(fs::symlink_status(longPathSafe(logMark), markEc))) {
                     return refuse("what it stands without until its log is written could not be noted");
                 }
-                if (markMade != nullptr) {
-                    *markMade = true;
+                if (marksMade != nullptr) {
+                    marksMade->push_back(logMark);
                 }
             }
             if (!infrastructure::fsyncDirectoryContaining(pathToUtf8(logMark), &markEc)) {
@@ -1841,8 +1842,8 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
             }
             return result + advice(!kept.empty());
         }
-        if (markMade != nullptr) {
-            *markMade = false;  // the database is placed: the mark is needed now
+        if (marksMade != nullptr) {
+            marksMade->clear();  // the database is placed: the marks are needed now
         }
         // The new main file is on the drive before the old log goes: pulled
         // in between, the drive could otherwise hold the old one with its
@@ -3156,20 +3157,19 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             wrote(bytesPassed - std::min(bytesPassed, unflushedBytes) + bytes);
             report(RestoreProgress::Phase::Writing);
         };
-        // Until the set's own log is written, a file under the name the log
-        // is written through marks the placed database as without it: a
-        // restore stopped in between leaves that mark, and the next backup
-        // knows the database stands without its log (#481). writeEntry()
-        // makes it right before placing the database; writing the log takes
+        // Until each of the set's own logs is written, a file under the name
+        // that log is written through marks the placed database as without
+        // it: a restore stopped in between leaves that mark, and the next
+        // backup knows the database stands without a log (#481). writeEntry()
+        // makes them right before placing the database; writing a log takes
         // its name over.
-        fs::path logMark;
-        bool markMade = false;
+        std::vector<fs::path> logMarks;
+        std::vector<fs::path> marksMade;
         if (replaceSidecars) {
             for (const PlannedEntry &member : plan.files) {
                 if (member.databaseMember && member.setMainPath == file.name && member.name != file.name) {
-                    logMark = options.targetRoot / member.relative;
-                    logMark += std::string(TempSuffix);
-                    break;
+                    logMarks.push_back(options.targetRoot / member.relative);
+                    logMarks.back() += std::string(TempSuffix);
                 }
             }
         }
@@ -3179,7 +3179,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         bool logKeptApart = false;
         std::string error = file.databaseMember
                                 ? writeEntry(*opened.reader, file, row, destination, options.chunkSize, wroteSoFar,
-                                             replaceSidecars, &summary.warnings, &logsKeptAside, logMark, &markMade,
+                                             replaceSidecars, &summary.warnings, &logsKeptAside, logMarks, &marksMade,
                                              &keptAsides, placedMain, &logKeptApart)
                                 : writeInPlace(*opened.reader, file, row, destination, options.chunkSize, wroteSoFar,
                                                &keptTemps);
@@ -3198,14 +3198,16 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                     mainsNotWritten.insert(file.name);
                 }
             }
-            std::error_code markEc;
-            if (markMade) {
-                // The old set is as it was: nothing to mark.
-                std::string markFailure;
-                infrastructure::removeEntry(logMark, markFailure);
-            } else if (replaceSidecars && !logMark.empty() && fs::exists(fs::symlink_status(longPathSafe(logMark), markEc))) {
-                // An earlier restore's: its database still stands without the log.
-                keptTemps.push_back(normalizedPathKey(pathToGenericUtf8(logMark)));
+            for (const fs::path &logMark : logMarks) {
+                std::error_code markEc;
+                if (std::find(marksMade.begin(), marksMade.end(), logMark) != marksMade.end()) {
+                    // The old set is as it was: nothing to mark.
+                    std::string markFailure;
+                    infrastructure::removeEntry(logMark, markFailure);
+                } else if (fs::exists(fs::symlink_status(longPathSafe(logMark), markEc))) {
+                    // An earlier restore's: its database still stands without the log.
+                    keptTemps.push_back(normalizedPathKey(pathToGenericUtf8(logMark)));
+                }
             }
             if (file.databaseMember && !replaceSidecars && mainsPlaced.count(file.setMainPath) != 0) {
                 // The database went in and its log did not: writing the log
@@ -3719,6 +3721,35 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     if (restoreCoverStepHookForTesting) {
         restoreCoverStepHookForTesting(targetDatabase, CoverStep::Before);
     }
+    // What the database and its logs have to hold for this step to write
+    // into it, or note it as the restore's work (#518): another program may
+    // have written it since. The backup's contents, for one this run placed
+    // or found unchanged. For one an earlier restore left, what it holds
+    // now, if the record still vouches for that.
+    std::optional<DbSetContents> asItShouldStand;
+    if (engineMain != nullptr && !engineSetNotPlaced) {
+        if (plan.setsAsRestored.count(engineMain->name) != 0) {
+            const std::optional<DbSetContents> now = readDbSetContents(targetDatabase);
+            const auto earlier = plan.restoredRecord.find(engineMain->name);
+            const bool vouched = now && earlier != plan.restoredRecord.end()
+                && infrastructure::stick_backup::recordVouchesFor(options.targetRoot, options.targetLabel, engineMain->name,
+                                                                  earlier->second);
+            // Otherwise contents no database has: nothing is written into it.
+            asItShouldStand = vouched ? *now : DbSetContents{};
+        } else if (const auto row = rowsByPath.find(engineMain->name); row != rowsByPath.end()) {
+            asItShouldStand = DbSetContents{row->second->sha256, std::nullopt, std::nullopt};
+            for (const auto &[suffix, log] : {std::pair{"-wal", &asItShouldStand->wal}, std::pair{"-journal", &asItShouldStand->journal}}) {
+                const auto logRow = rowsByPath.find(engineMain->name + suffix);
+                if (logRow != rowsByPath.end() && logRow->second->size != 0) {
+                    *log = logRow->second->sha256;
+                }
+            }
+        }
+    }
+    // The database as this step's own last write left it, once its time is
+    // the backup's: what may be noted as the restore's work.
+    std::optional<DbSetFingerprint> ourFingerprint;
+    std::optional<infrastructure::hashing::Sha256Digest> ourContent;
     if (makesCoversLabelProof(options, *opened.manifest) && !engineSetNotPlaced
         && fs::is_regular_file(longPathSafe(targetDatabase), ec)) {
         // Still writing, as far as the steps a page shows go: a write,
@@ -3726,44 +3757,79 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         report(RestoreProgress::Phase::Writing);
         const engine::LabelProofArtwork proof = engine::makeArtworkLinksLabelProof(
             seabass::pathToUtf8(targetDatabase.parent_path().parent_path()), options.targetLabel,
-            freeBytesAtTarget().value_or(0), options.freeSpaceMarginBytes);  // 0: unknown, not checked there
+            freeBytesAtTarget().value_or(0), options.freeSpaceMarginBytes,  // 0: unknown, not checked there
+            asItShouldStand);
         if (restoreCoverStepHookForTesting) {
             restoreCoverStepHookForTesting(targetDatabase, CoverStep::After);
         }
-        if (!proof.error.empty() || proof.linkedTracks > 0) {
-            // The covers went into it, or some of them before the step failed.
-            std::erase(summary.librariesKept, domain::product_names::kEngineDjLibrary);
+        // A log of the backup's that this step took into the database, which
+        // SQLite wrote to the drive by then, is not there to be flushed.
+        for (const char *suffix : {"-wal", "-journal"}) {
+            fs::path log = targetDatabase;
+            log += suffix;
+            if (!infrastructure::stick_backup::databaseLogMayBeThere(log)) {
+                written.erase(std::remove_if(written.begin() + static_cast<std::ptrdiff_t>(flushedFiles), written.end(),
+                                             [&](const std::string &file) {
+                                                 return seabass::pathFromUtf8(file).lexically_normal() == log.lexically_normal();
+                                             }),
+                              written.end());
+            }
         }
-        if (!proof.error.empty()) {
+        const auto stillAsWeLeftIt = [&] {
+            return proof.written && readDbSetContents(targetDatabase) == proof.written;
+        };
+        if (proof.notAsExpected) {
+            coverStepFailed = true;
+            summary.warnings.push_back(
+                "Some covers may not show on players. The " + std::string(domain::product_names::kEngineDjLibrary)
+                + " was written after it was restored, by another program perhaps, so Seabass left it as it is. Close "
+                  "other programs that use the stick, then restore again. That puts back the library from the backup; "
+                  "the changes the other program made are lost.");
+        } else if (!proof.error.empty()) {
             // Not recorded below: the next run writes the database again
             // and tries again, rather than taking this for its result.
             coverStepFailed = true;
             summary.warnings.push_back("the " + std::string(domain::product_names::kEngineDjLibrary) + "'s covers still depend on another drive's name: "
                                        + proof.error);
-        } else if (proof.linkedTracks > 0) {
+        }
+        if (coverStepFailed) {
+            std::erase(summary.librariesKept, domain::product_names::kEngineDjLibrary);
+        }
+        if (proof.error.empty() && !proof.notAsExpected && engineMain != nullptr && stillAsWeLeftIt()) {
             // The database keeps the backup's mtime, as everything a
             // restore writes does: the stick list calls the copy with the
             // later catalog the newer library, and a few rewritten cover
             // rows must not make the target look newer than its source
-            // and offer to copy it back over it.
-            if (engineMain != nullptr) {
-                fs::last_write_time(longPathSafe(targetDatabase),
-                                    fromUnixSeconds(opened.reader->entries()[engineMain->index].mtimeUnix), ec);
+            // and offer to copy it back over it. Never the time of a
+            // database another program has written since: that would make
+            // its newer library look as old as the backup.
+            fs::last_write_time(longPathSafe(targetDatabase),
+                                fromUnixSeconds(opened.reader->entries()[engineMain->index].mtimeUnix), ec);
+            ec.clear();
+            ourContent = infrastructure::stick_backup::hashDbSet(targetDatabase);
+            ourFingerprint = fingerprintDbSet(longPathSafe(targetDatabase));
+            if (!ourContent || !ourFingerprint || !stillAsWeLeftIt()) {
+                // Written just as its time was set back.
+                ourContent.reset();
+                ourFingerprint.reset();
+                fs::last_write_time(longPathSafe(targetDatabase), fs::file_time_type::clock::now(), ec);
                 ec.clear();
+            } else {
+                // What the restore itself made of the database: not a player's.
+                const std::string relative = pathToGenericUtf8(targetDatabase.lexically_relative(options.targetRoot));
+                for (RestoreFileStamp &stamp : summary.libraryStamps) {
+                    if (stamp.database && stamp.relative == relative) {
+                        stamp.finishedFingerprint = ourFingerprint->toHex();
+                    }
+                }
             }
+        }
+        if (proof.error.empty() && !proof.notAsExpected && proof.linkedTracks > 0) {
             for (const std::string &file : proof.artworkFiles) {
                 coverFiles.push_back(
                     seabass::pathToGenericUtf8(seabass::pathFromUtf8(file).lexically_relative(options.targetRoot)));
             }
-            // What the restore itself made of the database: not a player's.
-            if (const std::optional<DbSetFingerprint> finished = fingerprintDbSet(longPathSafe(targetDatabase))) {
-                const std::string relative = pathToGenericUtf8(targetDatabase.lexically_relative(options.targetRoot));
-                for (RestoreFileStamp &stamp : summary.libraryStamps) {
-                    if (stamp.database && stamp.relative == relative) {
-                        stamp.finishedFingerprint = finished->toHex();
-                    }
-                }
-            }
+            std::erase(summary.librariesKept, domain::product_names::kEngineDjLibrary);  // the covers went into it
             summary.coversCopied = proof.copied;
             summary.coverLinksRenamed = proof.renamed;
             summary.coverLinksLeft = proof.left;
@@ -3809,21 +3875,27 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         ec.clear();
         infrastructure::stick_backup::RestoredDatabases record;
         if (engineMain != nullptr && setsNotPlaced.count(engineMain->setMainPath) == 0 && !coverStepFailed) {
+            // Only what this run knows to be a restore's work: what its own
+            // last write left, or what an earlier restore did, still there
+            // as its record says. Anything else that is not the backup's any
+            // more, another program wrote (#518).
             const auto row = rowsByPath.find(engineMain->name);
-            const std::optional<DbSetFingerprint> live = fingerprintDbSet(targetDatabase);
-            const std::optional<infrastructure::hashing::Sha256Digest> content =
-                infrastructure::stick_backup::hashDbSet(targetDatabase);
-            if (row != rowsByPath.end() && !row->second->extra.empty() && live && content
-                && live->toHex() != row->second->extra) {
+            const auto earlier = before.find(engineMain->name);
+            const bool asEarlier = plan.setsAsRestored.count(engineMain->name) != 0 && earlier != before.end();
+            const bool ours = ourFingerprint && ourContent;
+            const bool vouched = !ours && asEarlier
+                && infrastructure::stick_backup::recordVouchesFor(options.targetRoot, options.targetLabel, engineMain->name,
+                                                                  earlier->second);
+            if (row != rowsByPath.end() && !row->second->extra.empty()
+                && (vouched || (ours && ourFingerprint->toHex() != row->second->extra))) {
                 infrastructure::stick_backup::RestoredDatabase &restored = record[engineMain->name];
                 restored.archiveFingerprint = row->second->extra;
-                restored.writtenFingerprint = live->toHex();
-                restored.contentHash = infrastructure::hashing::toHex(*content);
+                restored.writtenFingerprint = ours ? ourFingerprint->toHex() : earlier->second.writtenFingerprint;
+                restored.contentHash = ours ? infrastructure::hashing::toHex(*ourContent) : earlier->second.contentHash;
                 restored.targetLabel = options.targetLabel;
                 // The covers an earlier run copied, when this run found the
                 // database as that run left it and so copied none itself.
-                const auto earlier = before.find(engineMain->name);
-                if (plan.setsAsRestored.count(engineMain->name) != 0 && earlier != before.end()) {
+                if (asEarlier) {
                     for (const std::string &file : earlier->second.files) {
                         std::error_code exists;
                         if (fs::is_regular_file(longPathSafe(options.targetRoot / seabass::pathFromUtf8(file)), exists)) {

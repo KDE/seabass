@@ -17,6 +17,7 @@
 #include "application/ports/progress_reporter.hpp"
 #include "domain/track.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/stick_backup/sqlite_db_set.hpp"
 
 struct sqlite3;
 struct sqlite3_blob;
@@ -295,13 +296,6 @@ std::string stickLabelForArtwork(const std::string &stickRoot);
 int relabelImportedArtworkLinks(const std::string &databaseFile, const std::string &oldLabel,
                                 const std::string &newLabel, std::string *error);
 
-// The same rename for every link that names any stick but `newLabel`:
-// a library carried from stick to stick may hold links to a name that is
-// neither the stick it was last on nor this one (TESTSHARK held 1469
-// links to WHALESHARK2; cloned on, they would name neither stick).
-int relabelImportedArtworkLinksOfOtherSticks(const std::string &databaseFile, const std::string &newLabel,
-                                             std::string *error);
-
 // What making a library's player links label-proof did.
 struct LabelProofArtwork
 {
@@ -324,9 +318,14 @@ struct LabelProofArtwork
     // in (ArtworkRepair::artworkFiles): part of the library from now on,
     // though no backup of the source holds them.
     std::vector<std::string> artworkFiles;
-    // Set when the database could not be read or written. A failed copy
-    // is rolled back whole; a failed rename after a copy that landed
-    // leaves the copied covers in place.
+    // The library was not `expected` any more: another program wrote it.
+    // Nothing was written into it.
+    bool notAsExpected = false;
+    // The database and its logs as this call's own last write left them;
+    // empty when it wrote nothing, or another program wrote right after it.
+    std::optional<stick_backup::DbSetContents> written;
+    // Set when the database could not be read or written: nothing was
+    // written into it then. Image files copied before may stay.
     std::string error;
 };
 
@@ -338,16 +337,27 @@ struct LabelProofArtwork
 // those tracks are handed to the repair; no other row is looked at. What
 // cannot be copied, and every link when the images need more than
 // `freeBytes` less `marginBytes` (0 free means unknown, which never
-// refuses), is renamed to `newLabel` by
-// relabelImportedArtworkLinksOfOtherSticks(), so a player finds it on
-// this stick for as long as it keeps that name. Two transactions on the
-// library's own m.db, the copy first.
+// refuses), is renamed to `newLabel`, so a player finds it on this stick
+// for as long as it keeps that name. Every other name is meant, not only
+// the backup's: a library carried from stick to stick may hold links to a
+// name that is neither the stick it was last on nor this one (TESTSHARK
+// held 1469 links to WHALESHARK2; cloned on, they would name neither
+// stick). One transaction on the
+// library's own m.db.
+//
+// `expected`: what the database and its logs have to hold for anything to be
+// written (#518). Looked at under the write lock, so no other program can
+// write between the look and the write. One gap stays: a -journal is played
+// back by the first program that opens the database, before any lock of
+// ours, so such a set is looked at right before it is opened. Without
+// `expected` nothing is looked at.
 //
 // `newLabel` empty is a stick without a name: every link is to another
 // name, the copy is made all the same, and what cannot be copied stays
 // as it was and is counted in `left`.
 LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPath, const std::string &newLabel,
-                                             std::uint64_t freeBytes, std::uint64_t marginBytes);
+                                             std::uint64_t freeBytes, std::uint64_t marginBytes,
+                                             const std::optional<stick_backup::DbSetContents> &expected = std::nullopt);
 
 // Test hook: called with the m.db while makeArtworkLinksLabelProof() writes
 // it (#518): once it is known to be the one expected, right before the links
@@ -506,11 +516,24 @@ ArtworkBytes artworkBytesOnStick(const std::vector<domain::Track> &tracks, const
 // scratch copy goes onto the stick: no row on the stick ever names an
 // image that is not there whole. Null: each image is written durably
 // here, before the row that names it, as a database on the stick needs.
+//
+// `around`: what a caller does in the same transaction. The write lock is
+// then taken at its start.
+struct AroundArtworkRepair
+{
+    // With the lock held and nothing written yet, and after the repair's
+    // last write. An error text gives everything up.
+    std::function<std::string(sqlite3 *)> begun;
+    std::function<std::string(sqlite3 *)> beforeCommit;
+    // Once it is committed, the connection still open.
+    std::function<void(sqlite3 *)> committed;
+};
 ArtworkRepair repairArtwork(const std::string &engineLibraryPath, const std::vector<ArtworkEntry> &entries,
                             const std::function<void(const std::string &)> &beforeWrite,
                             const std::string &databaseFile, const ArtworkSourceReader &readOtherSource,
                             const LeftArtworkRows &leftRows,
-                            infrastructure::DeferredDurableWrites *deferredImages = nullptr);
+                            infrastructure::DeferredDurableWrites *deferredImages = nullptr,
+                            const AroundArtworkRepair *around = nullptr);
 ArtworkRepair repairArtwork(const std::string &engineLibraryPath, const std::vector<ArtworkEntry> &entries,
                             const std::function<void(const std::string &)> &beforeWrite = {},
                             const std::string &databaseFile = {},

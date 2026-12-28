@@ -451,7 +451,7 @@ int main()
         std::cout << "case 3g (another database with the clone's fingerprint is not the clone's) OK\n";
     }
 
-    // ---- The covers fail after some of them went in: not called a library left as it was ----
+    // ---- The covers fail after some of them went in: none stay, and it is not called a library left ----
     {
         Fixture f("halfway");
         Fixture::execute(Fixture::mdb(f.source), "CREATE TRIGGER no_rename BEFORE UPDATE OF hash ON AlbumArt "
@@ -463,7 +463,7 @@ int main()
         f.options.targetLabel = "TARGET";
         const CloneStickOutcome outcome = f.clone();
         assert(outcome.status == CloneStickOutcome::Status::ClonedWithProblems);
-        assert(outcome.restore.filesWritten == 0 && readFile(Fixture::mdb(f.target)) != before);
+        assert(outcome.restore.filesWritten == 0 && readFile(Fixture::mdb(f.target)) == before);
         const std::string sentence = libraryKeptSentence(outcome.restore);
         std::cout << "covers failed halfway: " << sentence << "\n";
         assert(sentence == "Already on the drive from this backup, so not written: DeviceLibrary.");
