@@ -217,7 +217,7 @@ TestCase {
         row.expanded = true;
         waitForRendering(page);
         compare(findChild(row, "panelSentence").text,
-                "Pad 2: Engine DJ 2:20.000, rekordbox 2:12.000. Whichever side you pick is staged onto the other "
+                "Pad 2: Engine DJ 2:20.000, rekordbox 2:12.000.\n\nWhichever side you pick is staged onto the other "
                 + "copy, replacing its cues. Nothing is written until Save.");
         if (screenshotDir) {
             wait(100);
@@ -1362,6 +1362,7 @@ TestCase {
         const readyNote = findChild(list.itemAtIndex(2), "rowNote");
         verify(readyNote !== null && readyNote.visible, "the ready row says where the loop goes");
         compare(readyNote.text, "Pad 1 loop goes onto pad 3 in rekordbox: pad 1 holds a hot cue there.");
+        const readyNoteText = readyNote.text;
 
         const choice = list.itemAtIndex(0);
         compare(findChild(choice, "rowNote").text,
@@ -1386,12 +1387,14 @@ TestCase {
         const keepPad3 = collect(full, "keepBothButton");
         compare(keepPad3.length, 1);
         compare(keepPad3[0].text, "Keep the Pad 3 Loop");
+        // Read now: the row may leave the view below, and its delegate with it.
+        const keepPad3Text = keepPad3[0].text;
 
         compare(findChild(full, "panelSentence").text,
                 "Engine DJ's loop 1 (0:20.000 to 0:22.000) and the loop on pad 3 in rekordbox (0:05.100 to 0:09."
                 + "000) differ. They may be one loop that was changed, or two loops; pad 1 in rekordbox holds a ho"
                 + "t cue, so Engine DJ's loop cannot go there, and every other pad holds a cue point, so keeping b"
-                + "oth leaves Engine DJ's loop off rekordbox. Replace Engine DJ's Loop 1 gives Engine DJ's loop th"
+                + "oth leaves Engine DJ's loop off rekordbox.\n\nReplace Engine DJ's Loop 1 gives Engine DJ's loop th"
                 + "e place of the loop in DeviceLibrary; Replace the Loop on Pad 3 gives the loop in DeviceLibrary"
                 + " the place of Engine DJ's. Keep the Pad 3 Loop gives Engine DJ the loop on DeviceLibrary's pad "
                 + "as well, and Engine DJ's own loop stays off DeviceLibrary. Nothing is written until Save.",
@@ -1409,7 +1412,7 @@ TestCase {
                 + "Separate them in the pad's menu in Browse Library.");
         compare(leftOut.text, "2 tracks have a loop of Engine DJ that found no free pad in rekordbox or OneLibrary, so it was not "
                 + "copied. Clear a pad in Browse Library, then Sync again.");
-        for (const text of [pairs.text, leftOut.text, readyNote.text, keepPad3[0].text]) {
+        for (const text of [pairs.text, leftOut.text, readyNoteText, keepPad3Text]) {
             verify(text.indexOf("--") < 0 && text.indexOf("\u2014") < 0, "no dashes: " + text);
         }
         if (screenshotDir) {
@@ -1494,7 +1497,7 @@ TestCase {
                 list.positionViewAtIndex(i, ListView.Beginning);
                 waitForRendering(page);
                 wait(100);
-                grabImage(page).save(screenshotDir + "/516-s2-r4-panel-long.png");
+                grabImage(page).save(screenshotDir + "/516-s2-r4b-panel-long.png");
             }
             row.expanded = false;
             waitForRendering(page);
@@ -1506,7 +1509,7 @@ TestCase {
             list.positionViewAtBeginning();
             waitForRendering(page);
             wait(100);
-            grabImage(page).save(screenshotDir + "/516-s2-r3-rows.png");
+            grabImage(page).save(screenshotDir + "/516-s2-r4b-rows.png");
             const names = {"Zwei Schleifen": "unsure", "Verglichen": "compared", "Kein Platz": "no-room",
                            "Verschoben": "moved"};
             for (let i = 0; i < list.count; ++i) {
@@ -1522,7 +1525,7 @@ TestCase {
                 list.positionViewAtIndex(i, ListView.Beginning);
                 waitForRendering(page);
                 wait(100);
-                grabImage(page).save(screenshotDir + "/516-s2-r3-" + name + ".png");
+                grabImage(page).save(screenshotDir + "/516-s2-r4b-" + name + ".png");
                 row.expanded = false;
                 waitForRendering(page);
             }

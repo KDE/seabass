@@ -230,11 +230,19 @@ Page {
 
     // The sentence under a row's waveforms: what staging or picking does,
     // in the numbers the row already showed.
+    // A question's reason, then what picking does, as two paragraphs.
+    function reasonThen(reason, rest) {
+        if (reason.length === 0) {
+            return rest;
+        }
+        return reason + (reason.endsWith(".") || reason.endsWith("?") ? "" : ".") + "\n\n" + rest;
+    }
+
     function panelSentence(row) {
         if (row.needsDecision) {
             // #516: held out, nothing to pick; the reason says what to do.
             if (row.offers[0] !== true && row.offers[1] !== true && row.keepBothLabel.length === 0) {
-                return row.reason + (row.reason.endsWith(".") ? "" : ".") + " Nothing is written for this track.";
+                return root.reasonThen(row.reason, "Nothing is written for this track.");
             }
             // #516: Engine's loop and a loop on another pad; the reason in
             // full (the row's line may be cut), and what each way out does.
@@ -248,21 +256,19 @@ Page {
                         + "own loop stays off " + other + ". ";
                 const engineLabel = row.optionLabels.find(l => l.startsWith("Replace Engine")) || "";
                 const ownLabel = row.optionLabels.find(l => l.length > 0 && !l.startsWith("Replace Engine")) || "";
-                return row.reason + ". " + engineLabel + " gives Engine DJ's loop the place of the loop in " + other
-                    + "; " + ownLabel + " gives the loop in " + other + " the place of Engine DJ's. " + both
-                    + "Nothing is written until Save.";
+                return root.reasonThen(row.reason, engineLabel + " gives Engine DJ's loop the place of the loop in "
+                    + other + "; " + ownLabel + " gives the loop in " + other + " the place of Engine DJ's. " + both
+                    + "Nothing is written until Save.");
             }
             // The reason in full first, as above: the row's line may be cut.
-            const reason = row.reason.length > 0 ? row.reason + (row.reason.endsWith(".") || row.reason.endsWith("?")
-                                                                  ? " " : ". ") : "";
             if (row.samePair) {
-                return reason + "Whichever side you pick is staged onto the other copy, replacing its cues. "
-                    + "Nothing is written until Save.";
+                return root.reasonThen(row.reason, "Whichever side you pick is staged onto the other copy, replacing "
+                    + "its cues. Nothing is written until Save.");
             }
-            return reason + root.formatLabel(row.targetFormat) + " needs cues, but "
+            return root.reasonThen(row.reason, root.formatLabel(row.targetFormat) + " needs cues, but "
                 + root.formatLabel(row.tracks[0].side) + " and " + root.formatLabel(row.tracks[1].side)
                 + " disagree. The side you pick is staged onto " + root.formatLabel(row.targetFormat)
-                + ". Nothing is written until Save.";
+                + ". Nothing is written until Save.");
         }
         if (row.analysisOnly) {
             return "The cues are already in step. " + row.analysis + ". Nothing is written until Save.";
