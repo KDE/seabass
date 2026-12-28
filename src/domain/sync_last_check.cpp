@@ -436,14 +436,28 @@ namespace
 {
 
 // Takes the sentences about an answer that is not offered off a question:
-// "If rekordbox wins, ..." and "Choosing rekordbox also replaces ...".
+// "If rekordbox wins, ...", "Choosing rekordbox also replaces ...",
+// "rekordbox's cues put ...", and the clause "; rekordbox's cues take ..."
+// after what the other answer does.
 void dropSentencesAbout(std::string &text, const std::string &side)
 {
-    for (const std::string &head : {"If " + side + " wins, ", "Choosing " + side + " also "}) {
+    const auto sentenceEnd = [&](std::size_t from) {
+        const std::size_t end = text.find(". ", from);
+        return end == std::string::npos ? text.size() : end;
+    };
+    for (const std::string &head : {"If " + side + " wins, ", "Choosing " + side + " also ", side + "'s cues "}) {
         for (std::size_t at = text.find(head); at != std::string::npos; at = text.find(head, at)) {
-            std::size_t end = text.find(". ", at);
-            end = end == std::string::npos ? text.size() : end + 2;
-            text.erase(at, end - at);
+            if (at >= 2 && text.compare(at - 2, 2, "; ") == 0) {
+                // A clause: the sentence keeps its start and its period.
+                text.erase(at - 2, sentenceEnd(at) - (at - 2));
+                continue;
+            }
+            if (at != 0 && (at < 2 || (text.compare(at - 2, 2, ". ") != 0 && text.compare(at - 2, 2, "? ") != 0))) {
+                ++at;
+                continue;
+            }
+            const std::size_t end = sentenceEnd(at);
+            text.erase(at, std::min(text.size(), end + 2) - at);
         }
     }
     while (!text.empty() && text.back() == ' ') {
