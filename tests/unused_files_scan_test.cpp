@@ -21,6 +21,10 @@
 
 #include "fixture_copy.hpp"
 #include "infrastructure/cleanup/unused_files_scan.hpp"
+#include "infrastructure/rekordbox/anlz_cue_codec.hpp"
+#include "infrastructure/rekordbox/anlz_file.hpp"
+#include "infrastructure/rekordbox/anlz_legacy_cue_codec.hpp"
+#include "infrastructure/rekordbox/big_endian.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "scratch_path.hpp"
@@ -452,6 +456,43 @@ int main(int argc, char **argv)
         const UnusedFilesScan scan = scanOf(labelled);
         check(scan.usable, "a stick under a folder named PIONEER is read: " + scan.refusal);
         check(names(scan) == baseline, "and lists what any other stick with these libraries does");
+    }
+    // An analysis file no row names that holds cues a player saved for a
+    // track still on the stick (#550): kept off the list while the track
+    // is there, with a note; a leftover of a deleted track, or one without
+    // cues, is listed like any other.
+    {
+        const fs::path withPlayer = fresh("player-cues");
+        seabass::infrastructure::rekordbox::AnlzFile file = seabass::infrastructure::rekordbox::AnlzFile::readRaw(seabass::pathToUtf8(
+            fixture.parent_path() / "player_anlz_stubs" / "P076" / "0001FF6E" / "ANLZ0000.DAT"));
+        const std::string empty = file.toBytes();
+        for (auto &section : file.sections) {
+            if (section.fourcc == 0x50434F42 && seabass::infrastructure::rekordbox::readU32BE(section.rawBytes, 12)
+                                                    == seabass::infrastructure::rekordbox::CueListTypeHot) {
+                seabass::infrastructure::rekordbox::LegacyCueEntry entry;
+                entry.hotCueNumber = 1;
+                entry.timeMs = 4000;
+                section.rawBytes = seabass::infrastructure::rekordbox::AnlzLegacyCueCodec::encodeCues(
+                    {entry}, seabass::infrastructure::rekordbox::CueListTypeHot);
+            }
+        }
+        const std::string cued = file.toBytes();
+        const fs::path usbanlz = withPlayer / "PIONEER" / "USBANLZ";
+        put(usbanlz / "P076" / "0001FF6E" / "ANLZ0000.DAT", cued);
+        put(usbanlz / "P076" / "0001FF6E" / "ANLZ0001.DAT", empty);
+        const std::string cuedName = "PIONEER/USBANLZ/P076/0001FF6E/ANLZ0000.DAT";
+        const std::string emptyName = "PIONEER/USBANLZ/P076/0001FF6E/ANLZ0001.DAT";
+        const UnusedFilesScan gone = scanOf(withPlayer);
+        check(names(gone).count(cuedName) == 1, "its track not on the stick: a leftover, listed");
+        put(withPlayer / "Contents" / "Seabass Test" / "Invented Artist" / "Stub One.mp3", "the track");
+        const UnusedFilesScan there = scanOf(withPlayer);
+        check(names(there).count(cuedName) == 0, "its track on the stick: the player's cues are not offered for removal");
+        check(names(there).count(emptyName) == 1, "the same track's file without cues is listed");
+        bool said = false;
+        for (const std::string &note : there.notes) {
+            said = said || note.find("cue points a player saved") != std::string::npos;
+        }
+        check(said, "and the scan says why one is not listed");
     }
     // The stems.
     check(referenceStem("/PIONEER/USBANLZ/P039/000237A3/ANLZ0000.DAT") == "/pioneer/usbanlz/p039/000237a3/anlz0000", "a stem");
