@@ -120,7 +120,6 @@ AppSettingsController::AppSettingsController(QObject *parent)
     }
     infrastructure::paths::setLocalRootOverride(pathFromQString(m_seabassHomeDirectory));
     m_lastPlaylistName = m_settings.value("lastPlaylistName", "").toString();
-    m_lastMusicFolder = m_settings.value("lastMusicFolder").toString();
     m_justPlayer = m_settings.value("justPlayer", false).toBool();
     m_firstSteps = m_settings.value("firstSteps", hadSettings ? QStringLiteral("done") : QStringLiteral("new")).toString();
     if (!firstStepKeys().contains(m_firstSteps)) {
@@ -491,16 +490,6 @@ void AppSettingsController::setLastPlaylistName(const QString &value)
     m_lastPlaylistName = value;
     m_settings.setValue("lastPlaylistName", value);
     emit lastPlaylistNameChanged();
-}
-
-void AppSettingsController::setLastMusicFolder(const QString &value)
-{
-    if (m_lastMusicFolder == value) {
-        return;
-    }
-    m_lastMusicFolder = value;
-    m_settings.setValue("lastMusicFolder", value);
-    emit lastMusicFolderChanged();
 }
 
 void AppSettingsController::setJustPlayer(bool value)

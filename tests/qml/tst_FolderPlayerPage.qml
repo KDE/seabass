@@ -306,7 +306,7 @@ TestCase {
         const state = findChild(page, "noMusicState");
         tryCompare(state, "visible", true, 10000);
         compare(state.text, "No music in this folder");
-        compare(state.actionText, "Choose Another Folder");
+        compare(state.actionText, "Open Music Folder…");
         compare(findChild(page, "cannotOpenState").visible, false);
         compare(findChild(page, "searchField").visible, false);
         saveScreenshot(page, "folder-player-empty");
@@ -336,18 +336,44 @@ TestCase {
         verify(player.waveform.some(column => column.low === 1 || column.mid === 1 || column.high === 1), "to its loudest");
     }
 
-    // Remembered once it had music; a folder without any, or one that is
-    // gone, does not take its place.
-    function test_theLastFolderIsRemembered() {
-        settings.lastMusicFolder = "";
-        const page = makeListedPage();
-        compare(settings.lastMusicFolder, testCase.folder);
-        page.openAnotherFolder(stickFixture.scratchDirectory());
-        tryVerify(() => page.controller.listed, 10000);
-        compare(settings.lastMusicFolder, testCase.folder, "an empty folder");
+    // Each folder opened here is told to the list on the home (#553), there
+    // or not; dropped files are not. What plays is told with where from.
+    function test_theHomesListIsTold() {
+        const media = {opened: [], openMusicFolder: function(path) {
+            this.opened.push(path);
+            return path === testCase.folder + "/link" ? testCase.folder : path;
+        }};
+        const page = createTemporaryObject(pageComponent, testCase, {folderPath: testCase.folder + "/link",
+                                                                     mediaController: media});
+        const told = () => page.mediaController.opened.join();
+        compare(page.folderPath, testCase.folder, "a folder open under another name goes on under that one");
+        compare(page.controller.folderPath, testCase.folder);
+        compare(told(), testCase.folder + "/link");
+        tryVerify(() => page.controller.listed && !page.controller.readingTags, 10000);
+        const key = "musicFolder:" + testCase.folder;
+        const from = createTemporaryObject(spyComponent, testCase, {target: page, signalName: "playsFrom"});
+        rowFor(page, "alpha.wav").play();
+        compare(from.signalArguments[from.count - 1][0], key);
+        const closing = createTemporaryObject(spyComponent, testCase, {target: page, signalName: "closeRequested"});
+        const button = findChild(page, "closeMusicButton");
+        compare(button.text, "Close Music Folder");
+        mouseClick(button);
+        compare(closing.count, 1);
+        compare(closing.signalArguments[0][0], key);
+        compare(player.hasTrack, true, "the window stops it, not the page");
+
+        from.clear();
         page.openAnotherFolder(testCase.folder + "/gone");
-        tryVerify(() => page.controller.errorMessage.length > 0, 10000);
-        compare(settings.lastMusicFolder, testCase.folder, "a folder that is gone");
+        compare(told(), testCase.folder + "/link," + testCase.folder + "/gone");
+        compare(from.count, 0, "opened, not played");
+        page.openDropped([testCase.folder + "/bravo.wav", testCase.folder + "/alpha.wav"], 0);
+        tryCompare(player, "title", "bravo.wav", 10000);
+        compare(from.signalArguments[from.count - 1][0], "droppedMusic");
+        compare(button.text, "Close Dropped Music");
+        compare(page.mediaController.opened.length, 2);
+        page.openDropped([testCase.folder + "/inside"], 0);
+        tryCompare(page, "folderPath", testCase.folder + "/inside", 10000);
+        compare(page.mediaController.opened[2], testCase.folder + "/inside", "a folder dropped alone opens as one");
     }
 
     // Dropped files play at once, in the order they were dropped; a folder
@@ -355,11 +381,9 @@ TestCase {
     function test_droppedFilesPlay() {
         const page = createTemporaryObject(pageComponent, testCase, {folderPath: "",
             droppedPaths: [testCase.folder + "/bravo.wav", testCase.folder + "/alpha.wav"]});
-        settings.lastMusicFolder = "/before";
         tryCompare(player, "title", "bravo.wav", 10000);
         compare(titles(page).join(), "bravo.wav,alpha.wav");
         compare(findChild(page, "folderPathLabel").text, "Dropped Music");
-        compare(settings.lastMusicFolder, "/before", "dropped files are no folder to come back to");
         compare(player.hasPrevious, false);
         compare(player.hasNext, true);
         saveScreenshot(page, "folder-player-dropped");

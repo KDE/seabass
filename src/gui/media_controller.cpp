@@ -13,6 +13,7 @@
 #include "application/path_key.hpp"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QSettings>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -687,7 +688,7 @@ MediaController::MediaController(QObject *parent) : QObject(parent)
     m_stampTimer.setInterval(CatalogStampIntervalMs);
     connect(&m_stampTimer, &QTimer::timeout, this, &MediaController::checkCatalogStamps);
 
-    loadOpenedFolder();
+    loadOpenedFolders();
     // The first list: asked on a thread of its own, and given a moment to answer so a list that comes at
     // once is not shown empty; a stick that does not answer holds the window up for that moment and no
     // longer (#285).
@@ -1218,7 +1219,7 @@ void MediaController::detectAfterFolderChange()
             found.sticks.push_back(stick);
         }
     }
-    addOpenedFolder(found, m_openedFolder);
+    addOpenedFolder(found, openedLibrary());
     // Not the drives' answer: "listing" ends with the walk's answer, not with a folder.
     applyDetected(std::move(found), false);
     detectInBackground();
@@ -1228,7 +1229,7 @@ void MediaController::detectNow()
 {
     // What was asked before is out of date once this is in place.
     m_detected.dropOlder();
-    applyDetected(gather(m_openedFolder));
+    applyDetected(gather(openedLibrary()));
 }
 
 // What the refresh after a plug-in or a pull is: the drives are asked on a thread of their own, and the
@@ -1236,7 +1237,8 @@ void MediaController::detectNow()
 // hangs does not stop the next).
 void MediaController::detectInBackground()
 {
-    m_detected.ask([folder = m_openedFolder]() { return gather(folder); });
+    m_detected.ask([folder = openedLibrary()]() { return gather(folder); });
+    askForMusicFolders();  // a drive that came or went may hold one
 }
 
 void MediaController::onDetectFailed()
@@ -1252,7 +1254,8 @@ void MediaController::onDetected(Detected &&found)
     // A folder opened or closed while the drives were asked: this answer is of the folder before it, and
     // the drives are asked again with the folder now (not with the work that made this answer, which holds
     // the old one).
-    const std::optional<std::string> now = m_openedFolder ? std::optional<std::string>(m_openedFolder->mountPoint) : std::nullopt;
+    const std::optional<application::DetectedStick> library = openedLibrary();
+    const std::optional<std::string> now = library ? std::optional<std::string>(library->mountPoint) : std::nullopt;
     if (found.openedFolder != now) {
         detectInBackground();
         return;
@@ -1268,8 +1271,8 @@ void MediaController::applyDetected(Detected found, bool answersTheDrives)
     }
     std::vector<application::DetectedStick> sticks = std::move(found.sticks);
     const bool folderListed = found.folderListed;
-    if (m_openedFolder && folderListed != m_openedFolderListed) {
-        announceOpenedFolder(*m_openedFolder, folderListed);
+    if (const auto library = openedLibrary(); library && folderListed != m_openedFolderListed) {
+        announceOpenedFolder(*library, folderListed);
     }
     m_openedFolderListed = folderListed;
     // A stick with no identity at all (no serial, no UUID, no label) is
@@ -1441,15 +1444,15 @@ QString MediaController::openFolder(const QString &path, const QString &label)
 
     // One folder at a time. The one it replaces leaves the list the way a
     // pulled stick does, so a session still holding it hears about it.
-    if (m_openedFolder && m_openedFolder->mountPoint != canonical) {
+    if (const auto before = openedLibrary(); before && before->mountPoint != canonical) {
         if (m_openedFolderListed) {
-            announceOpenedFolder(*m_openedFolder, false);
+            announceOpenedFolder(*before, false);
         }
-        releaseBrowsedBackup(m_openedFolder->mountPoint);
+        releaseBrowsedBackup(before->mountPoint);
         m_openedFolderListed = false;
     }
-    m_openedFolder = std::move(folder);
-    saveOpenedFolder();
+    setOpenedLibrary(std::move(folder));
+    saveOpenedFolders();
     detectAfterFolderChange();
     return {};
 }
@@ -1494,7 +1497,8 @@ void MediaController::closeFolder(const QString &path)
     // Compared as paths: the folder is kept by its native canonical path
     // and a page hands back the forward-slash one, so on Windows the
     // strings never matched and Close Folder did nothing.
-    if (!m_openedFolder || !application::samePath(m_openedFolder->mountPoint, localPathFromUrl(path).toStdString())) {
+    const auto library = openedLibrary();
+    if (!library || !application::samePath(library->mountPoint, localPathFromUrl(path).toStdString())) {
         return;
     }
     // Unsaved edits are the page's business, not this controller's: the
@@ -1503,11 +1507,11 @@ void MediaController::closeFolder(const QString &path)
     // Depending on EditSessionRegistry from here would invert the one
     // direction that already exists (the registry watches this controller).
     // A task waiting to write the folder ends: it is not coming back.
-    StickEvents::instance().announceLibraryClosed(qtPathFromUtf8(m_openedFolder->mountPoint));
-    releaseBrowsedBackup(m_openedFolder->mountPoint);
-    m_openedFolder.reset();
+    StickEvents::instance().announceLibraryClosed(qtPathFromUtf8(library->mountPoint));
+    releaseBrowsedBackup(library->mountPoint);
+    setOpenedLibrary(std::nullopt);
     m_openedFolderListed = false;
-    saveOpenedFolder();
+    saveOpenedFolders();
     detectAfterFolderChange();
 }
 
@@ -1545,43 +1549,261 @@ void MediaController::releaseBrowsedBackup(const std::string &folderPath)
     }
 }
 
-void MediaController::loadOpenedFolder()
+std::optional<application::DetectedStick> MediaController::openedLibrary() const
 {
-    // ("seabass", "seabass") explicitly, never the default constructor:
-    // this app sets no organizationName/applicationName, so a default-
-    // constructed QSettings resolves to a different (empty-organization)
-    // store than every other setting here, and the opened folder would
-    // silently fail to persist. Same construction as main.cpp and
-    // AppSettingsController.
-    QSettings settings = openSeabassSettings();
-    const QString path = settings.value(QStringLiteral("openedFolder/path")).toString();
-    if (path.isEmpty()) {
-        return;
+    for (const OpenedFolder &opened : m_openedFolders) {
+        if (opened.kind == FolderKind::Library) {
+            return opened.folder;
+        }
     }
+    return std::nullopt;
+}
+
+void MediaController::setOpenedLibrary(std::optional<application::DetectedStick> folder)
+{
+    std::erase_if(m_openedFolders, [](const OpenedFolder &opened) { return opened.kind == FolderKind::Library; });
+    if (folder) {
+        m_openedFolders.push_back({FolderKind::Library, std::move(*folder), true, {}});
+    }
+}
+
+application::DetectedStick MediaController::folderFor(const std::string &path, const QString &label)
+{
     application::DetectedStick folder;
-    folder.mountPoint = path.toStdString();
+    folder.mountPoint = path;
     folder.mounted = true;
     folder.isFolder = true;
     // The label matters because a browsed backup's directory is named
     // after a hash; its label is the stick the backup came from.
-    folder.label = folderLabelFor(pathFromUtf8(folder.mountPoint),
-                                  settings.value(QStringLiteral("openedFolder/label")).toString());
+    folder.label = folderLabelFor(pathFromUtf8(path), label);
     folder.identity.label = folder.label;
-    folder.identity.explicitLibraryId = folderLibraryId(folder.mountPoint);
-    // Not scanned or existence-checked here: detect() does that, and a
-    // folder on a share that is slow or absent at startup must not hold
-    // up construction.
-    m_openedFolder = std::move(folder);
+    folder.identity.explicitLibraryId = folderLibraryId(path);
+    return folder;
 }
 
-void MediaController::saveOpenedFolder()
+namespace
 {
-    QSettings settings = openSeabassSettings();  // see loadOpenedFolder()
-    settings.remove(QStringLiteral("openedFolder"));
-    if (m_openedFolder) {
-        settings.setValue(QStringLiteral("openedFolder/path"), QString::fromStdString(m_openedFolder->mountPoint));
-        settings.setValue(QStringLiteral("openedFolder/label"), QString::fromStdString(m_openedFolder->label));
+
+const QString FoldersKey = QStringLiteral("openedFolders");
+const QString MusicKind = QStringLiteral("music");
+const QString LibraryKind = QStringLiteral("library");
+
+std::function<bool(const std::string &)> &folderIsThereForTesting()
+{
+    static std::function<bool(const std::string &)> isThere;
+    return isThere;
+}
+
+// As the person wrote it, without what makes one folder look like two.
+QString musicFolderPath(const QString &path)
+{
+    const QString local = localPathFromUrl(path);
+    return local.isEmpty() ? QString() : QDir::cleanPath(local);
+}
+
+}  // namespace
+
+namespace
+{
+
+// Where a folder really is, or nothing when it is not there.
+std::optional<std::string> realFolder(const std::string &path)
+{
+    std::error_code ec;
+    const std::filesystem::path real = std::filesystem::canonical(pathFromUtf8(path), ec);
+    if (ec || !std::filesystem::is_directory(real, ec) || ec) {
+        return std::nullopt;
     }
+    return pathToUtf8(real);
+}
+
+}  // namespace
+
+void MediaController::setFolderIsThereForTesting(std::function<bool(const std::string &path)> isThere)
+{
+    folderIsThereForTesting() = std::move(isThere);
+}
+
+bool MediaController::sameMusicFolder(const QString &a, const QString &b)
+{
+    const QString first = musicFolderPath(a);
+    const QString second = musicFolderPath(b);
+    return !first.isEmpty() && !second.isEmpty() && application::samePath(first.toStdString(), second.toStdString());
+}
+
+QVariantList MediaController::musicFolders() const
+{
+    std::map<QString, int> named;
+    for (const OpenedFolder &opened : m_openedFolders) {
+        if (opened.kind == FolderKind::Music) {
+            ++named[QString::fromStdString(opened.folder.label).toCaseFolded()];
+        }
+    }
+    QVariantList folders;
+    for (const OpenedFolder &opened : m_openedFolders) {
+        if (opened.kind != FolderKind::Music) {
+            continue;
+        }
+        const QString name = QString::fromStdString(opened.folder.label);
+        const std::filesystem::path parent = pathFromUtf8(opened.folder.mountPoint).parent_path();
+        const bool twin = named[name.toCaseFolded()] > 1;
+        folders << QVariantMap{{QStringLiteral("path"), qtPathFromUtf8(opened.folder.mountPoint)},
+                               {QStringLiteral("name"), name},
+                               {QStringLiteral("detail"), twin ? QString::fromStdString(folderLabelFor(parent, {})) : QString()},
+                               {QStringLiteral("there"), opened.there}};
+    }
+    return folders;
+}
+
+QString MediaController::openMusicFolder(const QString &path)
+{
+    const QString wanted = musicFolderPath(path);
+    if (wanted.isEmpty()) {
+        return {};
+    }
+    const std::string folder = wanted.toStdString();
+    const auto find = [this](auto same) {
+        return std::find_if(m_openedFolders.begin(), m_openedFolders.end(), [&](const OpenedFolder &opened) {
+            return opened.kind == FolderKind::Music && same(opened);
+        });
+    };
+    auto known = find([&](const OpenedFolder &opened) { return application::samePath(opened.folder.mountPoint, folder); });
+    std::string real;
+    if (known == m_openedFolders.end()) {
+        // A folder just chosen, so it answers: one that is listed already
+        // is not asked here.
+        real = realFolder(folder).value_or(std::string());
+        known = find([&](const OpenedFolder &opened) { return application::samePath(opened.real, real); });
+    }
+    if (known == m_openedFolders.end()) {
+        m_openedFolders.push_back({FolderKind::Music, folderFor(folder, {}), true, real});
+        known = std::prev(m_openedFolders.end());
+        saveOpenedFolders();
+        emit musicFoldersChanged();
+    }
+    askForMusicFolders();
+    return qtPathFromUtf8(known->folder.mountPoint);
+}
+
+void MediaController::closeMusicFolder(const QString &path)
+{
+    const std::string folder = musicFolderPath(path).toStdString();
+    const auto closed = std::erase_if(m_openedFolders, [&](const OpenedFolder &opened) {
+        return opened.kind == FolderKind::Music && application::samePath(opened.folder.mountPoint, folder);
+    });
+    if (closed > 0) {
+        saveOpenedFolders();
+        emit musicFoldersChanged();
+    }
+}
+
+void MediaController::askForMusicFolders()
+{
+    for (const OpenedFolder &opened : m_openedFolders) {
+        if (opened.kind != FolderKind::Music) {
+            continue;
+        }
+        const std::string path = opened.folder.mountPoint;
+        auto &asks = m_folderAsks[path];
+        if (!asks) {
+            asks = std::make_unique<LatestAnswer<FolderAnswer>>(
+                this, AskKind::Folders, [this, path](FolderAnswer &&real) { onFolderAnswer(path, real); });
+        }
+        // Never on this thread: a network drive that does not answer takes
+        // its time, and neither the window nor closing it waits for that.
+        asks->ask([path, forTesting = folderIsThereForTesting()]() -> FolderAnswer {
+            if (forTesting) {
+                return forTesting(path) ? FolderAnswer(path) : std::nullopt;
+            }
+            return realFolder(path);
+        });
+    }
+}
+
+void MediaController::onFolderAnswer(const std::string &path, const FolderAnswer &real)
+{
+    for (OpenedFolder &opened : m_openedFolders) {
+        if (opened.kind != FolderKind::Music || opened.folder.mountPoint != path) {
+            continue;
+        }
+        if (real) {
+            opened.real = *real;
+        }
+        if (opened.there != real.has_value()) {
+            opened.there = real.has_value();
+            emit musicFoldersChanged();
+        }
+        return;
+    }
+}
+
+void MediaController::loadOpenedFolders()
+{
+    // openSeabassSettings, never a default-constructed QSettings: this app
+    // sets no organizationName/applicationName, so that would be a
+    // different store than every other setting here, and the opened folders
+    // would silently fail to persist.
+    // Nothing is scanned or existence-checked here: that is asked on
+    // threads of their own, and a folder on a share that is slow or absent
+    // at startup must not hold up construction.
+    QSettings settings = openSeabassSettings();
+    const int count = settings.beginReadArray(FoldersKey);
+    for (int i = 0; i < count; ++i) {
+        settings.setArrayIndex(i);
+        const QString path = settings.value(QStringLiteral("path")).toString();
+        const QString kind = settings.value(QStringLiteral("kind")).toString();
+        if (path.isEmpty() || (kind != MusicKind && kind != LibraryKind)) {
+            continue;  // a kind of a newer Seabass
+        }
+        application::DetectedStick folder =
+            folderFor(path.toStdString(), settings.value(QStringLiteral("label")).toString());
+        if (kind == LibraryKind) {
+            setOpenedLibrary(std::move(folder));
+        } else {
+            m_openedFolders.push_back({FolderKind::Music, std::move(folder), true, {}});
+        }
+    }
+    settings.endArray();
+
+    // What was kept before there was a list: the one folder with a library,
+    // which Seabass 1.0 still writes, and the last folder with music.
+    const QString library = settings.value(QStringLiteral("openedFolder/path")).toString();
+    if (!library.isEmpty()) {
+        setOpenedLibrary(folderFor(library.toStdString(), settings.value(QStringLiteral("openedFolder/label")).toString()));
+    }
+    const QString music = musicFolderPath(settings.value(QStringLiteral("lastMusicFolder")).toString());
+    if (!music.isEmpty()
+        && std::none_of(m_openedFolders.begin(), m_openedFolders.end(), [&](const OpenedFolder &opened) {
+               return opened.kind == FolderKind::Music
+                   && application::samePath(opened.folder.mountPoint, music.toStdString());
+           })) {
+        m_openedFolders.push_back({FolderKind::Music, folderFor(music.toStdString(), {}), true, {}});
+    }
+    if (!library.isEmpty() || !music.isEmpty()) {
+        saveOpenedFolders();
+    }
+}
+
+void MediaController::saveOpenedFolders()
+{
+    QSettings settings = openSeabassSettings();  // see loadOpenedFolders()
+    const int before = settings.beginReadArray(FoldersKey);
+    settings.endArray();
+    settings.beginWriteArray(FoldersKey, static_cast<int>(m_openedFolders.size()));
+    for (std::size_t i = 0; i < m_openedFolders.size(); ++i) {
+        const OpenedFolder &opened = m_openedFolders[i];
+        settings.setArrayIndex(static_cast<int>(i));
+        settings.setValue(QStringLiteral("kind"), opened.kind == FolderKind::Music ? MusicKind : LibraryKind);
+        settings.setValue(QStringLiteral("path"), QString::fromStdString(opened.folder.mountPoint));
+        settings.setValue(QStringLiteral("label"), QString::fromStdString(opened.folder.label));
+    }
+    settings.endArray();
+    for (int i = static_cast<int>(m_openedFolders.size()); i < before; ++i) {
+        settings.remove(FoldersKey + QLatin1Char('/') + QString::number(i + 1));
+    }
+    // Only now, with the list written, what it replaces.
+    settings.remove(QStringLiteral("openedFolder"));
+    settings.remove(QStringLiteral("lastMusicFolder"));
 }
 
 QString MediaController::libraryIdForMountPoint(const QString &mountPoint) const

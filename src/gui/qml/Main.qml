@@ -1001,11 +1001,27 @@ ApplicationWindow {
         return Array.from(urls).map(url => url.toString()).filter(url => url.startsWith("file:"))
             .map(url => appSettingsCtrl.localPathFromUrl(url)).filter(path => path.length > 0);
     }
-    // The last music dropped that was listed, to come back to until another
-    // folder is opened or Seabass is closed (#545).
+    // The last music dropped that was listed, to come back to until it is
+    // closed, other music is dropped or Seabass is closed (#545).
     property var droppedMusic: ({paths: [], addresses: 0})
-    function forgetDroppedMusic() {
-        window.droppedMusic = {paths: [], addresses: 0};
+    // The open music (HomeModel.musicEntries' key) that what plays was
+    // started from. Not told from the file: a playlist of a folder may name
+    // songs from elsewhere.
+    property string musicPlaysFrom: ""
+    // Off the home's list; nothing is deleted. Its music stops with it, as a
+    // stick's does when it is ejected; any other music plays on.
+    function closeMusic(key) {
+        const folder = HomeModel.folderOfKey(key);
+        const from = HomeModel.folderOfKey(window.musicPlaysFrom);
+        const playsIt = folder.length > 0 ? mediaCtrl.sameMusicFolder(folder, from) : window.musicPlaysFrom === key;
+        if (playsIt && playbackCtrl.hasTrack && playbackCtrl.currentFormat === "folder") {
+            playbackCtrl.stop();
+        }
+        if (folder.length > 0) {
+            mediaCtrl.closeMusicFolder(folder);
+        } else {
+            window.droppedMusic = {paths: [], addresses: 0};
+        }
     }
     function playDropped(urls) {
         const paths = window.localPathsOf(urls);
@@ -1292,10 +1308,8 @@ ApplicationWindow {
                 rekordboxPath: rekordboxPath,
                 enginePath: enginePath,
             })
-            onPlayFolderRequested: (folderPath) => {
-                window.forgetDroppedMusic();
-                stackView.push(folderPlayerPageComponent, {folderPath: folderPath});
-            }
+            onPlayFolderRequested: (folderPath) => stackView.push(folderPlayerPageComponent, {folderPath: folderPath})
+            onCloseMusicRequested: (key) => window.closeMusic(key)
             hasDroppedMusic: window.droppedMusic.paths.length > 0
             onDroppedMusicRequested: stackView.push(folderPlayerPageComponent, {folderPath: "",
                 droppedPaths: window.droppedMusic.paths, droppedAddresses: window.droppedMusic.addresses, droppedAgain: true})
@@ -1446,7 +1460,12 @@ ApplicationWindow {
             onFolderPathChanged: window.checkCurrentPageStick()
             onDroppedPathsChanged: window.checkCurrentPageStick()
             onDroppedMusicListed: (paths, addresses) => window.droppedMusic = {paths: paths, addresses: addresses}
-            onAnotherFolderOpened: window.forgetDroppedMusic()
+            onPlaysFrom: (key) => window.musicPlaysFrom = key
+            onCloseRequested: (key) => {
+                stackView.pop(null);
+                window.closeMusic(key);
+            }
+            mediaController: mediaCtrl
             stickOffers: stickOffers
             playbackController: playbackCtrl
             appSettingsController: appSettingsCtrl

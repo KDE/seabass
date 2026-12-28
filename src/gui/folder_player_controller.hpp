@@ -138,7 +138,7 @@ private:
     QHash<QString, int> m_trackOf;      // by path
 };
 
-// Play Music From a Folder (#458): lists the audio files of one folder of
+// A music folder (#458): lists the audio files of one folder of
 // this computer and reads their tags, for the player. Read only, without
 // exception: nothing in the folder is written, moved or made, so neither
 // MetadataCache nor DurationCache (they keep a file in the folder they

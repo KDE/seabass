@@ -93,8 +93,6 @@ class AppSettingsController : public QObject
                    seabassHomeDirectoryChanged)
     Q_PROPERTY(QString lastPlaylistName READ lastPlaylistName WRITE setLastPlaylistName NOTIFY
                    lastPlaylistNameChanged)
-    // The folder Play Music From a Folder listed last, empty for none yet.
-    Q_PROPERTY(QString lastMusicFolder READ lastMusicFolder WRITE setLastMusicFolder NOTIFY lastMusicFolderChanged)
     // Seabass is just a music player here (#553): what the home then shows
     // is HomeModel.js's homeShows().
     Q_PROPERTY(bool justPlayer READ justPlayer WRITE setJustPlayer NOTIFY justPlayerChanged)
@@ -286,8 +284,6 @@ public:
     // playlist on the stick currently being browsed.
     QString lastPlaylistName() const { return m_lastPlaylistName; }
     void setLastPlaylistName(const QString &value);
-    QString lastMusicFolder() const { return m_lastMusicFolder; }
-    void setLastMusicFolder(const QString &value);
     bool justPlayer() const { return m_justPlayer; }
     void setJustPlayer(bool value);
     QString firstSteps() const { return m_firstSteps; }
@@ -341,7 +337,6 @@ signals:
     void stickBackupDirectoryChanged();
     void seabassHomeDirectoryChanged();
     void lastPlaylistNameChanged();
-    void lastMusicFolderChanged();
     void justPlayerChanged();
     void firstStepsChanged();
     void homeGroupChanged();
@@ -383,7 +378,6 @@ private:
     QString m_stickBackupDirectory;
     QString m_seabassHomeDirectory;
     QString m_lastPlaylistName;
-    QString m_lastMusicFolder;
     bool m_justPlayer = false;
     QString m_firstSteps;
     QString m_homeGroup;

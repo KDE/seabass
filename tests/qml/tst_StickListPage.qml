@@ -891,10 +891,10 @@ TestCase {
         compare(findByName(page, "stickHeader").mediaController.calls.indexOf("unmount:/dev/sdb1") >= 0, true);
     }
 
-    // Play Music From a Folder (#458): the rail's entry with a stick and
+    // Open Music Folder (#458): the rail's entry with a stick and
     // without, and a card while there is none. Either opens the dialog for
     // the folder, and what is chosen there goes out as a path.
-    function test_playMusicFromAFolder() {
+    function test_openMusicFolder() {
         const withStick = makePage([makeStick({})], {});
         compare(findByName(withStick, "railComputer:playFolder").visible, true);
         compare(findByName(withStick, "playFolderCard"), null, "no card beside a stick's own");
@@ -906,7 +906,7 @@ TestCase {
             const card = findByName(page, "playFolderCard");
             verify(card !== null, group);
             compare(card.visible, true, group);
-            compare(card.cardTitle, "Play Music From a Folder");
+            compare(card.cardTitle, "Open Music Folder…");
             compare(card.cardSubtitle, "Listen to the music on this computer. Nothing in the folder is changed.");
             const pane = findByName(page, "homePane");
             const x = card.mapToItem(pane, 0, 0).x;
@@ -921,22 +921,94 @@ TestCase {
         compare(spy.signalArguments[0][0], "/nonexistent/MUSIC");
         compare(page.mediaController.calls.length, 0, "no library is opened for it");
 
-        // The folder of last time opens at once, there or not: its page says.
-        const again = makePage([], {});
-        again.appSettingsController.lastMusicFolder = "/nonexistent/LAST";
-        spy.target = again;
-        spy.clear();
-        again.activateComputerEntry("playFolder");
+        // Always the folder chooser, with folders open too: they have rows.
+        compare(page.musicFolderChooser, dialog);
+        let asked = 0;
+        page.musicFolderChooser = {open: () => ++asked};
+        page.hasDroppedMusic = true;
+        waitForRendering(page);
+        mouseClick(findByName(page, "railComputer:playFolder"), 20, 5);
+        compare(asked, 1);
         compare(spy.count, 1);
-        compare(spy.signalArguments[0][0], "/nonexistent/LAST");
-        compare(findChild(again, "musicFolderDialog").visible, false);
+    }
 
-        // Music dropped since then comes first (#545).
-        const dropped = createTemporaryObject(spyComponent, testCase, {target: again, signalName: "droppedMusicRequested"});
-        again.hasDroppedMusic = true;
-        again.activateComputerEntry("playFolder");
-        compare(dropped.count, 1);
-        compare(spy.count, 1, "not the folder");
+    // The folders that are open (#553) are in the rail, there or not, with
+    // the dropped music (#545) while there is some; none is a stick.
+    function test_openMusicFoldersInTheRail() {
+        const folders = [{path: "/home/dj/Music", name: "Music", detail: "", there: true},
+                         {path: "/nonexistent/Sets", name: "Sets", detail: "", there: false}];
+        const media = (sticks) => ({sticks: sticks, musicFolders: folders, errorMessage: "", busy: false,
+            busyDevicePath: "", calls: []});
+        for (const sticks of [[makeStick({})], []]) {
+            const page = makePage(sticks, {}, {mediaController: media(sticks)});
+            const spies = {};
+            for (const name of ["playFolderRequested", "droppedMusicRequested", "closeMusicRequested"]) {
+                spies[name] = createTemporaryObject(spyComponent, testCase, {target: page, signalName: name});
+            }
+            compare(page.rows.length, sticks.length);
+            compare(findByName(page, "railComputer:droppedMusic"), null);
+            mouseClick(findByName(page, "railComputer:musicFolder:/nonexistent/Sets"), 20, 5);
+            compare(spies.playFolderRequested.count, 1);
+            compare(spies.playFolderRequested.signalArguments[0][0], "/nonexistent/Sets", "its page says that it is gone");
+            page.hasDroppedMusic = true;
+            waitForRendering(page);
+            mouseClick(findByName(page, "railComputer:droppedMusic"), 20, 5);
+            compare(spies.droppedMusicRequested.count, 1);
+            const entry = findByName(page, "railComputer:musicFolder:/home/dj/Music");
+            mouseMove(entry, 20, 5);
+            mouseClick(findChild(entry, "railClose"));
+            compare(spies.closeMusicRequested.count, 1);
+            compare(spies.closeMusicRequested.signalArguments[0][0], "musicFolder:/home/dj/Music");
+            compare(spies.playFolderRequested.count, 1);
+            page.hasDroppedMusic = false;
+            mouseMove(page, page.width - 2, page.height - 2);
+            waitForRendering(page);
+            saveScreenshot(page, "stick-list-music-folders" + (sticks.length > 0 ? "" : "-no-stick"));
+        }
+        const player = makePage([makeStick({})], {}, {mediaController: media([makeStick({})]),
+            appSettingsController: createTemporaryObject(playerSettingsComponent, testCase, {justPlayer: true})});
+        compare(findByName(player, "railComputer:musicFolder:/home/dj/Music").visible, true);
+        compare(findByName(player, "railComputer:playFolder").visible, true);
+        saveScreenshot(player, "stick-list-music-folders-just-player");
+    }
+
+    // A dozen of them push nothing out of reach: the rail scrolls.
+    function test_manyMusicFolders(data) {
+        const folders = [];
+        for (let i = 0; i < 12; ++i) {
+            folders.push({path: "/home/dj/" + i, name: i + " The music of a year with quite a long name", detail: "",
+                          there: true});
+        }
+        const sticks = [makeStick({})];
+        const page = makePage(sticks, {}, {width: data.width, height: 600, mediaController: {sticks: sticks,
+            musicFolders: folders, errorMessage: "", busy: false, busyDevicePath: "", calls: []}});
+        const view = findByName(page, "homeRailView");
+        verify(view.contentHeight > view.height, "more than fits");
+        verify(findByName(page, "homePane").height > Theme.headerBackButtonSize, "and room for the rest");
+        const inView = (name) => {
+            const entry = findByName(page, name);
+            const top = entry.mapToItem(view, 0, 0).y;
+            return top >= -0.5 && top + entry.height <= view.height + 0.5;
+        };
+        for (let i = 0; i < 80 && !inView("railComputer:playFolder"); ++i) {
+            mouseWheel(view, view.width / 2, view.height / 2, 0, -120);
+            wait(20);
+        }
+        verify(inView("railComputer:playFolder"), "Open Music Folder is reached");
+        const dialog = findChild(page, "musicFolderDialog");
+        verify(dialog !== null);
+        for (let i = 0; i < 80 && !inView("railStick:/media/MAIN"); ++i) {
+            mouseWheel(view, view.width / 2, view.height / 2, 0, 120);
+            wait(20);
+        }
+        verify(inView("railStick:/media/MAIN"), "and so is the stick");
+        const keys = findByName(page, "railComputerKeys");
+        keys.forceActiveFocus();
+        keys.cursor = 12;
+        verify(inView("railComputer:playFolder"), "by keyboard too");
+    }
+    function test_manyMusicFolders_data() {
+        return [{tag: "beside the pane", width: 980}, {tag: "above it", width: 560}];
     }
 
     function test_generalBackupsBlockRequestsWithNoStick() {
@@ -1885,7 +1957,6 @@ TestCase {
             property bool justPlayer: false
             property string firstSteps: "done"
             property string musicFolder: "/home/dj/Music"
-            property string lastMusicFolder: ""
             property string homeGroup: "backup"
             property bool experimentalFeaturesEnabled: true
             property string stickBackupDirectory: "/nonexistent/seabass-test-backups"

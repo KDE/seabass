@@ -74,10 +74,16 @@ FocusScope {
     // One of the entries for this computer: a thing to do, not a group to
     // select, so it is never drawn as selected.
     signal computerActivated(string key)
+    // The cross of one of `musicEntries`.
+    signal computerCloseRequested(string key)
+    // The folders with music and the dropped music that are open
+    // (HomeModel.musicEntries): above this computer's own entries.
+    property var musicEntries: []
 
     // The tool groups, shared with the page (HomeModel.js).
     readonly property var groups: HomeModel.groups().filter((group) => root.shows.groups.indexOf(group.key) >= 0)
-    readonly property var computerEntries: HomeModel.computerEntries().filter((entry) => root.shows.computer.indexOf(entry.key) >= 0)
+    readonly property var computerEntries: root.musicEntries.concat(
+        HomeModel.computerEntries().filter((entry) => root.shows.computer.indexOf(entry.key) >= 0))
 
     implicitWidth: Theme.homeRailWidth
     implicitHeight: flow.implicitHeight
@@ -384,7 +390,14 @@ FocusScope {
                     // The sticks' size: at the tools' the name is a hair too
                     // long for the column.
                     fontSize: Theme.fontSmall
-                    verticalPadding: Theme.crumbTextInset
+                    // The open ones stand as close as the sticks do; chips
+                    // beside each other are all as high.
+                    verticalPadding: closable && !root.compact ? Theme.tightSpacing : Theme.crumbTextInset
+                    faded: modelData.there === false
+                    tip: modelData.tip ?? ""
+                    closeText: modelData.closeText ?? ""
+                    onCloseRequested: root.computerCloseRequested(computerEntry.modelData.key)
+                    closeHasCursor: computerCloseKey.activeFocus && computerKeys.cursor === index
                     hasCursor: computerKeys.activeFocus && computerKeys.cursor === index
                     onCursorArrived: root.show(computerEntry)
                     onActivated: root.computerActivated(computerEntry.modelData.key)
@@ -519,6 +532,29 @@ FocusScope {
         onActivate: (index) => root.computerActivated(root.computerEntries[index].key)
     }
 
+    // The next tab stop after the entry the cursor is on: its cross.
+    Item {
+        id: computerCloseKey
+        objectName: "railComputerCloseKey"
+        readonly property var entry: root.computerEntries[computerKeys.cursor] ?? null
+        readonly property string closeText: computerCloseKey.entry?.closeText ?? ""
+        activeFocusOnTab: computerCloseKey.closeText.length > 0
+        function close() {
+            const key = computerCloseKey.entry.key;
+            // First: the entry, and with it this stop, may be gone after.
+            computerKeys.forceActiveFocus();
+            root.computerCloseRequested(key);
+        }
+        Accessible.role: Accessible.Button
+        Accessible.name: computerCloseKey.closeText.length > 0
+            ? computerCloseKey.closeText + ": " + computerCloseKey.entry.name : ""
+        Accessible.focusable: computerCloseKey.activeFocusOnTab
+        Accessible.onPressAction: computerCloseKey.close()
+        Keys.onReturnPressed: computerCloseKey.close()
+        Keys.onEnterPressed: computerCloseKey.close()
+        Keys.onSpacePressed: computerCloseKey.close()
+    }
+
     // ---- one entry --------------------------------------------------
     //
     // A pill, full width in the column and as wide as its grid column in
@@ -546,6 +582,15 @@ FocusScope {
         property real columnWidth: 0
         // A stick that can be ejected from its row: see railEject.
         property bool ejectable: false
+        // What its cross is called; an entry without one has no cross.
+        property string closeText: ""
+        readonly property bool closable: entry.closeText.length > 0
+        property bool closeHasCursor: false
+        // Listed, but not there right now.
+        property bool faded: false
+        property string tip: ""
+        readonly property real glyphWidth: Math.round(name.fontInfo.pixelSize * 1.6)
+        signal closeRequested()
         signal activated()
         signal ejectRequested()
         signal cursorArrived()
@@ -556,7 +601,7 @@ FocusScope {
         }
 
         width: entry.columnWidth
-        implicitWidth: content.implicitWidth + 2 * Theme.crumbTextInset
+        implicitWidth: content.implicitWidth + 2 * Theme.crumbTextInset + (entry.closable ? entry.glyphWidth : 0)
         implicitHeight: content.implicitHeight + 2 * entry.verticalPadding
 
         Accessible.role: Accessible.Button
@@ -590,10 +635,11 @@ FocusScope {
         RowLayout {
             id: content
             x: Theme.crumbTextInset
-            // Room kept for the eject glyph on every row that can show
+            opacity: entry.faded ? 0.5 : 1
+            // Room kept for the eject glyph or the cross on every row that can show
             // it, hovered or not, so a name does not re-elide as the
             // pointer passes.
-            width: entry.width - 2 * Theme.crumbTextInset - (entry.ejectable ? railEject.width : 0)
+            width: entry.width - 2 * Theme.crumbTextInset - (entry.ejectable || entry.closable ? entry.glyphWidth : 0)
             anchors.verticalCenter: parent.verticalCenter
             spacing: entry.isStick ? Theme.tightSpacing : Theme.rowSpacing
 
@@ -652,6 +698,8 @@ FocusScope {
             hoverEnabled: entry.interactive
             cursorShape: Qt.PointingHandCursor
             onClicked: entry.activated()
+            ToolTip.visible: containsMouse && entry.tip.length > 0 && !closeArea.containsMouse
+            ToolTip.text: entry.tip
         }
 
         // Eject, from the row: there only while the pointer is on the row,
@@ -664,7 +712,7 @@ FocusScope {
             anchors.right: parent.right
             anchors.rightMargin: Theme.tightSpacing
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.round(name.fontInfo.pixelSize * 1.6)
+            width: entry.glyphWidth
             height: width
             SeabassIcon {
                 anchors.centerIn: parent
@@ -680,6 +728,47 @@ FocusScope {
                 onClicked: entry.ejectRequested()
                 ToolTip.visible: containsMouse
                 ToolTip.text: "Eject " + entry.text
+            }
+        }
+
+        // Its cross, where a stick has its eject glyph; also while the
+        // keyboard is on the entry or on the cross itself.
+        Item {
+            id: railClose
+            objectName: "railClose"
+            visible: entry.closable
+                && (pointer.containsMouse || closeArea.containsMouse || entry.hasCursor || entry.closeHasCursor)
+            anchors.right: parent.right
+            anchors.rightMargin: Theme.tightSpacing
+            anchors.verticalCenter: parent.verticalCenter
+            width: entry.glyphWidth
+            height: width
+            Accessible.role: Accessible.Button
+            Accessible.name: entry.closeText + ": " + entry.text
+            Accessible.onPressAction: entry.closeRequested()
+            SeabassIcon {
+                anchors.centerIn: parent
+                iconName: "window-close"
+                size: Math.round(name.fontInfo.pixelSize * 1.2)
+                color: closeArea.containsMouse || entry.closeHasCursor ? Theme.text : Theme.textMuted
+            }
+            Rectangle {
+                objectName: "railCloseCursor"
+                anchors.fill: parent
+                visible: entry.closeHasCursor
+                radius: Theme.cornerRadius
+                color: "transparent"
+                border.width: 2
+                border.color: Theme.accent
+            }
+            MouseArea {
+                id: closeArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: entry.closeRequested()
+                ToolTip.visible: containsMouse || entry.closeHasCursor
+                ToolTip.text: entry.closeText + " (nothing is deleted)"
             }
         }
     }

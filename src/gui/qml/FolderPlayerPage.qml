@@ -7,8 +7,9 @@ import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
 import SeabassGui
+import "common/HomeModel.js" as HomeModel
 
-// Play Music From a Folder (#458): the audio files of a folder of this
+// A music folder (#458): the audio files of a folder of this
 // computer, and of the folders inside it, to listen to. No library and no
 // stick, so nothing here offers cue points, ratings or a track's details,
 // and nothing in the folder is changed.
@@ -25,10 +26,17 @@ Page {
     property bool droppedAgain: false
     // It has music, so the window opens this page with it again.
     signal droppedMusicListed(var paths, int addresses)
-    signal anotherFolderOpened()
     // The window takes what is dropped on it while this page is in front.
     readonly property bool takesDroppedMusic: true
     required property var playbackController
+    // Keeps the folders that are open, for the home's list.
+    property var mediaController: null
+    // What this page lists, by its key there.
+    readonly property string entryKey: root.controller.dropped ? HomeModel.droppedKey()
+        : HomeModel.folderKey(root.controller.folderPath)
+    // What plays from now on was started here.
+    signal playsFrom(string key)
+    signal closeRequested(string key)
     // The window's, for what it has to say about a stick (#553).
     property var stickOffers: null
     // For the folder dialog's paths.
@@ -80,6 +88,13 @@ Page {
     readonly property bool counts: root.controller.listed && !root.controller.readingPlaylist
         && root.controller.tagsWanted > 0
 
+    // As its entry is called: the last part of its path, or all of it where
+    // there is none ("/").
+    readonly property string folderName: {
+        const parts = root.controller.folderPath.split("/");  // path-ok: a folder of files
+        return parts.filter((part) => part.length > 0).pop() ?? root.controller.folderPath;
+    }
+
     function formatDuration(seconds) {
         if (!(seconds > 0)) {
             return "-";
@@ -114,6 +129,7 @@ Page {
     function offerQueue() {
         root.playbackController.setQueue(root.controller.tracks, root.playerFormat, "");
         root.followed = true;
+        root.playsFrom(root.entryKey);
     }
     function keepList() {
         root.followed = false;
@@ -192,7 +208,7 @@ Page {
     FolderDialog {
         id: anotherFolderDialog
         objectName: "anotherFolderDialog"
-        title: "Choose a folder with music"
+        title: "Open Music Folder"
         currentFolder: root.controller.dialogFolder.length > 0
             ? root.appSettingsController.toLocalFileUrl(root.controller.dialogFolder) : ""
         onAccepted: root.openAnotherFolder(
@@ -204,7 +220,6 @@ Page {
         root.droppedPaths = [];
         root.droppedAddresses = 0;
         root.folderPath = path;
-        root.anotherFolderOpened();
         root.openFolder();
     }
     function openDropped(paths, addresses) {
@@ -240,11 +255,9 @@ Page {
                                                    row.artist, row.artworkPath);
             }
         }
-        // The next start offers the folder again, if it had music.
         function onProgressChanged() {
             if (root.controller.listed && !root.controller.dropped
                     && (root.controller.fileCount > 0 || root.controller.playlists.length > 0)) {
-                root.appSettingsController.lastMusicFolder = root.controller.folderPath;
                 if (root.appSettingsController.firstSteps === "new") {
                     root.appSettingsController.firstSteps = "ask";
                 }
@@ -255,6 +268,12 @@ Page {
     // window says so, and takes this page away.
     function openFolder() {
         if (EditSessionRegistry.readRefusal(root.folderPath, "leave").length === 0) {
+            // It gets its entry in the home's list, there or not; one that
+            // is open under another name goes on under that one.
+            const listed = root.folderPath.length > 0 ? root.mediaController?.openMusicFolder(root.folderPath) ?? "" : "";
+            if (listed.length > 0) {
+                root.folderPath = listed;
+            }
             root.controller.openFolder(root.folderPath);
         } else {
             root.controller.stop();
@@ -286,15 +305,23 @@ Page {
 
             BackBreadcrumb {
                 stack: root.StackView.view
-                title: "Play Music From a Folder"
+                title: root.controller.dropped ? "Dropped Music" : root.folderName
                 onHomeRequested: root.StackView.view.pop(null)
                 onBackRequested: root.StackView.view.pop()
             }
             Item { Layout.fillWidth: true }
             Button {
                 objectName: "anotherFolderButton"
-                text: "Choose Another Folder"
+                text: "Open Music Folder…"
                 onClicked: anotherFolderDialog.open()
+            }
+            Button {
+                objectName: "closeMusicButton"
+                text: root.controller.dropped ? "Close Dropped Music" : "Close Music Folder"
+                onClicked: root.closeRequested(root.entryKey)
+                HoverHandler { id: closeMusicHover }
+                ToolTip.visible: closeMusicHover.hovered
+                ToolTip.text: "Takes it off the list on the start screen. Nothing is deleted."
             }
         }
     }
@@ -721,7 +748,7 @@ Page {
                         visible: root.controller.errorMessage.length > 0
                         iconName: "folder"
                         text: root.controller.errorMessage
-                        actionText: "Choose Another Folder"
+                        actionText: "Open Music Folder…"
                         onActionTriggered: anotherFolderDialog.open()
                     }
                     EmptyState {
@@ -732,7 +759,7 @@ Page {
                         iconName: "folder"
                         text: "No music in this folder"
                         detail: "There are no audio files in it, nor in the folders inside it. Choose the folder your music is in."
-                        actionText: "Choose Another Folder"
+                        actionText: "Open Music Folder…"
                         onActionTriggered: anotherFolderDialog.open()
                     }
                     EmptyState {

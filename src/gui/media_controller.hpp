@@ -14,6 +14,7 @@
 #include <QObject>
 #include <QQmlEngine>
 #include <QTimer>
+#include <QVariantList>
 
 #include <filesystem>
 #include <functional>
@@ -299,6 +300,10 @@ class MediaController : public QObject
     // True until the drives have been asked once and answered, so a list that is empty only because the
     // first walk is still out (a stick that does not answer, #285) is not shown as "No USB stick".
     Q_PROPERTY(bool listing READ listing NOTIFY listingChanged)
+    // The music folders opened (openMusicFolder), in the order they were:
+    // {path, name, detail, there}. `detail` is the folder they are in,
+    // where two have the same name.
+    Q_PROPERTY(QVariantList musicFolders READ musicFolders NOTIFY musicFoldersChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QString busyDevicePath READ busyDevicePath NOTIFY busyChanged)
@@ -428,6 +433,23 @@ public:
     // check lives in StickListPage.qml, which holds the edit registry.
     Q_INVOKABLE void closeFolder(const QString &path);
 
+    // Open Music Folder (#553): a folder with music in it to listen to,
+    // kept in the list until it is closed, over a restart too. Several can
+    // be open. It needs no library and is no row of `sticks`, so nothing
+    // that works on a stick or a library sees it. One that is open already
+    // is only looked at again, whether it is there. Returns the path it is
+    // listed by, which for a link to one that is open is that one's.
+    Q_INVOKABLE QString openMusicFolder(const QString &path);
+    // Takes it off the list; nothing on disk is touched.
+    Q_INVOKABLE void closeMusicFolder(const QString &path);
+    // Whether both name the same music folder.
+    Q_INVOKABLE static bool sameMusicFolder(const QString &a, const QString &b);
+    QVariantList musicFolders() const;
+    // Asks again whether each is there, on a thread of its own.
+    void askForMusicFolders();
+    // Test seam: asked in place of the disk.
+    static void setFolderIsThereForTesting(std::function<bool(const std::string &path)> isThere);
+
     // Opens a full stick backup for browsing, without unpacking it: the
     // catalogs are extracted into a cache directory (about 1% of the
     // archive's metadata; see OpenStickBackup), the analysis files stay
@@ -514,6 +536,7 @@ public:
 
 signals:
     void listingChanged();
+    void musicFoldersChanged();
     void errorMessageChanged();
     void busyChanged();
     void ejectHeldChanged();
@@ -616,10 +639,10 @@ public:
     std::set<std::string> m_watched;
     bool m_listing = true;
 
-    // The opened folder survives a restart: nothing re-detects it, so
-    // forgetting it on quit would mean opening a backup again every time.
-    void loadOpenedFolder();
-    void saveOpenedFolder();
+    // The opened folders survive a restart: nothing re-detects them, so
+    // forgetting one on quit would mean opening a backup again every time.
+    void loadOpenedFolders();
+    void saveOpenedFolders();
     // stickRemoved/stickReturned for the opened folder's row, so an edit
     // session holding it hears about it the way it would for a stick.
     void announceOpenedFolder(const application::DetectedStick &folder, bool listed);
@@ -643,10 +666,31 @@ public:
     // Every CatalogStampInterval while a stick with both catalogs is
     // listed: two stats per stick on the GUI thread, no catalog read.
     QTimer m_stampTimer;
-    // One folder at most: a local copy of a library, looked into now and
-    // then. Kept apart from the model because detect() rebuilds that from
-    // the locator, and no locator produces this row.
-    std::optional<application::DetectedStick> m_openedFolder;
+    // Every folder opened, by what it was opened as. At most one of them is
+    // a library: a local copy of one, looked into now and then. Kept apart
+    // from the model because detect() rebuilds that from the locator, and no
+    // locator produces this row.
+    enum class FolderKind
+    {
+        Library,  // or a browsed backup, which the folder itself says
+        Music,
+    };
+    struct OpenedFolder
+    {
+        FolderKind kind = FolderKind::Library;
+        application::DetectedStick folder;
+        bool there = true;  // a music folder, as last asked
+        std::string real;   // and where it really is, past any link; empty until asked
+    };
+    std::vector<OpenedFolder> m_openedFolders;
+    std::optional<application::DetectedStick> openedLibrary() const;
+    void setOpenedLibrary(std::optional<application::DetectedStick> folder);
+    static application::DetectedStick folderFor(const std::string &path, const QString &label);
+    // Where a music folder really is, nothing for one that is not there. By
+    // path, so one on a drive that does not answer holds up no other.
+    using FolderAnswer = std::optional<std::string>;
+    std::map<std::string, std::unique_ptr<LatestAnswer<FolderAnswer>>> m_folderAsks;
+    void onFolderAnswer(const std::string &path, const FolderAnswer &real);
     // Whether the last detect() listed it, so leaving and coming back are
     // each announced once.
     bool m_openedFolderListed = false;

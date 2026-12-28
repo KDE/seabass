@@ -360,7 +360,7 @@ int main(int argc, char **argv)
             // "seabass"): on Windows the two-argument constructor ignores
             // setDefaultFormat() and would read the real registry.
             QSettings settings = seabass::gui::openSeabassSettings();
-            assert(settings.value(QStringLiteral("openedFolder/path")).toString().toStdString() == pathToUtf8(share)
+            assert(settings.value(QStringLiteral("openedFolders/1/path")).toString().toStdString() == pathToUtf8(share)
                    && "an unreachable folder must be kept, not forgotten");
         }
         makeStickShapedFolder(share, true, false);

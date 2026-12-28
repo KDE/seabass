@@ -104,19 +104,18 @@ Page {
     }
     // What the rail's section for this computer and its card do.
     function activateComputerEntry(key) {
-        if (key === "playFolder" && root.hasDroppedMusic) {
+        const folder = HomeModel.folderOfKey(key);
+        if (folder.length > 0) {
+            root.playFolderRequested(folder);  // gone or not: its page says so
+        } else if (key === HomeModel.droppedKey()) {
             root.droppedMusicRequested();
         } else if (key === "playFolder") {
-            // The last one again, with "Choose Another Folder" on its page,
-            // which also says so when the folder is gone.
-            const last = root.appSettingsController.lastMusicFolder ?? "";
-            if (last.length > 0) {
-                root.playFolderRequested(last);
-            } else {
-                musicFolderDialog.open();
-            }
+            root.musicFolderChooser.open();
         }
     }
+
+    // A test puts its own in its place: the real one is the desktop's.
+    property var musicFolderChooser: musicFolderDialog
 
     // ---- the stick model, read as plain rows ---------------------------
     //
@@ -408,13 +407,13 @@ Page {
             }
         }
     }
-    // Play Music From a Folder (#458): any folder of this computer, for its
+    // Open Music Folder (#458): any folder of this computer, for its
     // audio files alone. Not MediaController::openFolder, which opens a
     // library.
     FolderDialog {
         id: musicFolderDialog
         objectName: "musicFolderDialog"
-        title: "Choose a folder with music"
+        title: "Open Music Folder"
         onAccepted: root.playPickedFolder(selectedFolder.toString())
     }
     // Browsing a full stick backup without unpacking it: only the
@@ -487,8 +486,11 @@ Page {
     }
     signal browseRequested(string stickLabel, string rekordboxPath, string enginePath)
     signal playFolderRequested(string folderPath)
-    // Music was dropped earlier: the folder player opens with it again (#545).
+    // Music was dropped earlier: a row of its own leads back to it (#545).
     property bool hasDroppedMusic: false
+    // The cross of an open music folder or of the dropped music
+    // (HomeModel.musicEntries' key).
+    signal closeMusicRequested(string key)
     signal droppedMusicRequested()
     signal playlistDiffRequested(string stickLabel, string rekordboxPath, string enginePath)
     // Every full stick backup on this computer. From a stick's Backup
@@ -854,6 +856,8 @@ Page {
                 }
                 onGroupActivated: (group) => root.selectGroup(group)
                 onComputerActivated: (key) => root.activateComputerEntry(key)
+                musicEntries: HomeModel.musicEntries(root.mediaController.musicFolders, root.hasDroppedMusic)
+                onComputerCloseRequested: (key) => root.closeMusicRequested(key)
             }
 
             Flickable {

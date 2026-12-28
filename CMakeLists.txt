@@ -6692,6 +6692,11 @@ endif()
     target_include_directories(open_folder_test PRIVATE src)
     target_link_libraries(open_folder_test PRIVATE seabass_gui_media_testing seabass_catalog_cache_testing seabass_core Qt6::Core Qt6::Concurrent Qt6::Qml)
     add_test(NAME open_folder_test COMMAND open_folder_test)
+    # The folders with music that are open (#553): kept, closed, told to be there or not.
+    add_executable(music_folders_test tests/music_folders_test.cpp)
+    target_include_directories(music_folders_test PRIVATE src tests)
+    target_link_libraries(music_folders_test PRIVATE seabass_gui_media_testing seabass_catalog_cache_testing seabass_core Qt6::Core Qt6::Concurrent Qt6::Qml)
+    add_test(NAME music_folders_test COMMAND music_folders_test)
 
     # #285: a stick that does not answer does not stop the window. A stand-in for the drives' walk and
     # for a catalog's stat blocks until the test lets go; the GUI thread's timer must go on ticking.
@@ -6723,7 +6728,7 @@ endif()
     # locator finds nothing here, as in every other test that runs the
     # real MediaController. The opened-folder rows are the controller's
     # own and still appear.
-    set_tests_properties(open_folder_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
+    set_tests_properties(open_folder_test music_folders_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 
     # The stick card badge of Sync after Rekordbox Export: the model's
     # engineUpdate and syncNeeded roles through the real MediaController

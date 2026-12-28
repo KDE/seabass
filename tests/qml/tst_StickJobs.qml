@@ -893,7 +893,7 @@ TestCase {
         EditSessionRegistry.mediaController.closeFolder(stick);
     }
 
-    // Play Music From a Folder with its folder on the stick (#458), also one
+    // A music folder on the stick (#458), also one
     // chosen on the page itself: it goes, and nothing is read meanwhile.
     function test_p_aRestoreClosesAFolderOnItsStick() {
         const win = makeWindow();
@@ -954,8 +954,8 @@ TestCase {
         area.Window.window.playDropped(urls);
     }
 
-    // Dropped music is there again when the page is opened from home, until
-    // another folder is opened (#545).
+    // Dropped music has a row on the home to come back to it, until it is
+    // closed (#545); other folders come and go beside it.
     function test_q_droppedMusicIsComeBackTo() {
         const win = makeWindow();
         const stackView = findChild(win, "stackView");
@@ -977,7 +977,7 @@ TestCase {
         page.droppedMusicListed(paths, 1);  // as when there is music in it
         stackView.pop(null, StackView.Immediate);
         compare(home.hasDroppedMusic, true);
-        home.activateComputerEntry("playFolder");
+        home.activateComputerEntry("droppedMusic");
         page = opened();
         compare(page.folderPath, "");
         compare(page.droppedPaths.join(), paths.join());
@@ -985,15 +985,73 @@ TestCase {
         compare(page.droppedAgain, true, "and it starts nothing");
 
         page.openAnotherFolder(stick + "/PIONEER");
-        compare(home.hasDroppedMusic, false, "another folder takes its place");
+        compare(home.hasDroppedMusic, true, "another folder is another row");
         stackView.pop(null, StackView.Immediate);
 
-        win.droppedMusic = {paths: paths, addresses: 0};
         home.playPickedFolder(url);
         page = opened();
         compare(page.folderPath, stick + "/PIONEER");
-        compare(home.hasDroppedMusic, false, "so does one opened from home");
-        stackView.pop(null, StackView.Immediate);
+        compare(home.hasDroppedMusic, true);
+        page.closeRequested("droppedMusic");
+        tryVerify(() => stackView.depth === 1 && !stackView.busy, 5000, "closed from a page: back home");
+        compare(home.hasDroppedMusic, false);
+        win.closeMusic("musicFolder:" + stick + "/PIONEER");
+    }
+
+    // Closing a music folder (#553) stops its music, also a song of its
+    // playlists that lies elsewhere, and no other.
+    function test_q_closingAMusicFolder() {
+        const win = makeWindow();
+        const stackView = findChild(win, "stackView");
+        const home = stackView.get(0);
+        const media = EditSessionRegistry.mediaController;
+        const stick = controllerFixture.jobStick("JOBCLOSEMUSIC");
+        const first = controllerFixture.jobStick("JOBMUSICONE") + "/PIONEER";
+        const second = controllerFixture.jobStick("JOBMUSICTWO") + "/PIONEER";
+        const listed = () => media.musicFolders.map((folder) => folder.path);
+        for (const folder of [first, second]) {
+            home.playPickedFolder("file://" + (folder.startsWith("/") ? "" : "/") + folder);
+            tryVerify(() => stackView.depth === 2 && !stackView.busy, 5000);
+            stackView.pop(null, StackView.Immediate);
+        }
+        verify(listed().indexOf(first) >= 0 && listed().indexOf(second) >= 0, "both have a row: " + listed());
+
+        const song = stick + "/elsewhere.wav";
+        verify(artworkFixture.writeNoiseWav(song, 20, 0, 5));
+        const player = windowPlayer(win);
+        const play = (from) => {
+            player.load("folder", "", song, song, "Elsewhere", "", "", [], "");
+            win.musicPlaysFrom = from;
+            compare(player.hasTrack, true);
+        };
+        play("musicFolder:" + second);
+        win.closeMusic("musicFolder:" + first);
+        compare(player.hasTrack, true, "the other folder's music plays on");
+        compare(listed().indexOf(first), -1);
+        verify(listed().indexOf(second) >= 0);
+        win.closeMusic("musicFolder:" + second + "/");
+        compare(player.hasTrack, false, "its own stops");
+        compare(listed().indexOf(second), -1);
+
+        play("droppedMusic");
+        home.playPickedFolder("file://" + (first.startsWith("/") ? "" : "/") + first);
+        tryVerify(() => stackView.depth === 2 && !stackView.busy, 5000);
+        stackView.currentItem.closeRequested("musicFolder:" + first);
+        tryVerify(() => stackView.depth === 1 && !stackView.busy, 5000, "back home");
+        compare(listed().indexOf(first), -1);
+        compare(player.hasTrack, true);
+        win.closeMusic("droppedMusic");
+        compare(player.hasTrack, false);
+
+        // A track of a stick that was played after it is not the folder's.
+        win.musicPlaysFrom = "droppedMusic";
+        player.load("engine", "", "1", song, "Elsewhere", "", "", [], "");
+        win.closeMusic("droppedMusic");
+        compare(player.hasTrack, true);
+        player.stop();
+        for (const root of [stick, first.replace("/PIONEER", ""), second.replace("/PIONEER", "")]) {
+            media.closeFolder(root);
+        }
     }
 
     // Not behind a dialog, which keeps the mouse and the keys from the page

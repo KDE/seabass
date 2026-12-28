@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
-// Play Music From a Folder (#458): what is listed of a folder, and how it
+// A music folder (#458): what is listed of a folder, and how it
 // is read, searched and sorted. Real files where the file system or TagLib
 // decides, made-up ones where only the order of events does.
 

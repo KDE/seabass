@@ -24,20 +24,22 @@
 namespace seabass::gui
 {
 
-// The pools the asks of a stick run in (#285), one per kind of ask, two threads each: a stick that does not
-// answer holds its thread for as long as it likes, and must neither take the threads of the other kinds
-// nor all of its own. The process must not wait for a hung one at its end, so the pools are never
-// destroyed, and the global pool (which Qt waits on at exit) is not used.
+// The pools the asks of a stick run in (#285), one per kind of ask, two threads each (more for the music
+// folders, each of which is an ask of its own): a stick that does not answer holds its thread for as long
+// as it likes, and must neither take the threads of the other kinds nor all of its own. The process must
+// not wait for a hung one at its end, so the pools are never destroyed, and the global pool (which Qt
+// waits on at exit) is not used.
 enum class AskKind
 {
     Drives,   // the main stick list
     Stamps,   // the catalogs' stamps
     Pages,    // the drive lists of the restore and format pages
+    Folders,  // whether the music folders are there: one may be on a network drive that does not answer
 };
 
 inline QThreadPool *stickAskPool(AskKind kind)
 {
-    static QThreadPool *pools[3] = {nullptr, nullptr, nullptr};
+    static QThreadPool *pools[4] = {nullptr, nullptr, nullptr, nullptr};
     static std::once_flag once;
     std::call_once(once, [] {
         for (QThreadPool *&pool : pools) {
@@ -45,6 +47,7 @@ inline QThreadPool *stickAskPool(AskKind kind)
             pool->setMaxThreadCount(2);
             pool->setExpiryTimeout(5000);
         }
+        pools[static_cast<int>(AskKind::Folders)]->setMaxThreadCount(16);
     });
     return pools[static_cast<int>(kind)];
 }

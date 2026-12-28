@@ -294,7 +294,7 @@ TestCase {
         compare(rail.selectedGroup, "explore");
     }
 
-    // Play Music From a Folder needs neither a stick nor a library (#458):
+    // Open Music Folder needs neither a stick nor a library (#458):
     // on the rail with a stick and without, in the column and as a chip,
     // its name whole. It is a thing to do, so it is never "selected".
     function test_thisComputersEntryIsThereWithAndWithoutAStick() {
@@ -309,7 +309,7 @@ TestCase {
                 const row = findChild(rail, "railComputer:playFolder");
                 verify(row !== null, what);
                 compare(row.visible, true, what);
-                compare(text(row).text, "Play Music From a Folder");
+                compare(text(row).text, "Open Music Folder…");
                 compare(text(row).truncated, false, what + ": the name is not cut");
                 verify(row.x + row.width <= rail.width, what + ": inside the rail");
                 verify(row.y > findChild(rail, "railGroup:maintain").y, what + ": below the tools");
@@ -645,6 +645,109 @@ TestCase {
         more.push(makeStick({label: "FOURTH", mountPoint: "/media/FOURTH", devicePath: "/dev/sdf1"}));
         rail.sticks = more;
         verify(findChild(rail, "railStick:/media/FOURTH").opacity < 1);
+    }
+
+    function musicFolder(path, over) {
+        return Object.assign({path: path, name: path.split("/").pop(), detail: "", there: true}, over || {});
+    }
+
+    // Each open music folder has a row above "Open Music Folder…" (#553):
+    // a click opens it, its cross closes it and nothing else.
+    function test_openMusicFoldersHaveARowEach() {
+        const lengthy = "/home/dj/A very long name of a folder with all the music of the last ten years in it, what came after, and all that was there before those ten years began";
+        const entries = HomeModel.musicEntries([musicFolder("/home/dj/Music", {detail: "dj"}),
+            musicFolder("/media/dj/USB disk/Music", {detail: "USB disk", there: false}), musicFolder(lengthy)], true);
+        for (const compact of [false, true]) {
+            const what = compact ? "chips: " : "column: ";
+            const frame = makeFrame(threeSticks(), {compact: compact, musicEntries: entries});
+            frame.width = compact ? 640 : 2 * Theme.pageMargin + Theme.homeRailWidth;
+            waitForRendering(frame);
+            const rail = frame.rail;
+            const names = ["railComputerLabel", "railComputer:musicFolder:/home/dj/Music",
+                "railComputer:musicFolder:/media/dj/USB disk/Music", "railComputer:musicFolder:" + lengthy,
+                "railComputer:droppedMusic", "railComputer:playFolder"];
+            let before = null;
+            for (const name of names) {
+                const item = findChild(rail, name);
+                verify(item !== null && item.visible, what + name);
+                verify(item.x + item.width <= rail.width + 0.5, what + name + " is inside the rail");
+                if (before !== null) {
+                    verify(item.y > before.y || item.x > before.x, what + name + " is after the one before");
+                }
+                before = item;
+            }
+            const here = findChild(rail, names[1]);
+            const gone = findChild(rail, names[2]);
+            compare(here.height === findChild(rail, "railComputer:playFolder").height, compact, what + "heights");
+            compare(text(here).text, "Music (dj)");
+            compare(text(gone).text, "Music (USB disk)");
+            compare(text(findChild(rail, names[3])).truncated, true, what + "a long name is cut");
+            compare(text(findChild(rail, names[4])).text, "Dropped Music");
+            compare(here.tip, "/home/dj/Music");
+            compare(gone.tip, "/media/dj/USB disk/Music\nThis folder is not there right now. It may have been moved, "
+                    + "or its drive may not be connected.");
+            verify(text(gone).parent.opacity < 1, "it is greyed");
+            compare(text(here).parent.opacity, 1);
+            for (const name of names.slice(1, 5)) {
+                verify(findChild(rail, name).closable, name);
+            }
+            compare(findChild(rail, "railComputer:playFolder").closable, false);
+
+            const opened = createTemporaryObject(spyComponent, testCase, {target: rail, signalName: "computerActivated"});
+            const closed = createTemporaryObject(spyComponent, testCase,
+                {target: rail, signalName: "computerCloseRequested"});
+            mouseClick(gone, 20, gone.height / 2);
+            compare(opened.count, 1);
+            compare(HomeModel.folderOfKey(opened.signalArguments[0][0]), "/media/dj/USB disk/Music");
+            compare(closed.count, 0);
+            const cross = findChild(here, "railClose");
+            mouseMove(rail, 1, 1);
+            tryCompare(cross, "visible", false);
+            mouseMove(here, 20, here.height / 2);
+            tryCompare(cross, "visible", true);
+            const texts = text(here);
+            verify(texts.mapToItem(here, texts.width, 0).x <= cross.x + 1, what + "the name ends before the cross");
+            mouseClick(cross);
+            compare(opened.count, 1, "the cross does not open it");
+            compare(closed.count, 1);
+            compare(closed.signalArguments[0][0], HomeModel.folderKey("/home/dj/Music"));
+            compare(cross.Accessible.name, "Close Music Folder: Music (dj)");
+            saveScreenshot(frame, "home-rail-music-folders" + (compact ? "-chips" : ""));
+        }
+        compare(HomeModel.folderOfKey("droppedMusic"), "");
+        compare(HomeModel.folderOfKey("playFolder"), "");
+        compare(HomeModel.musicEntries(undefined, false).length, 0);
+    }
+
+    // Tab goes on from an open folder to its cross.
+    function test_theCrossByKeyboard() {
+        const frame = makeFrame(threeSticks(), {musicEntries: HomeModel.musicEntries(
+            [musicFolder("/a"), musicFolder("/b")], false)});
+        const rail = frame.rail;
+        const keys = findChild(rail, "railComputerKeys");
+        const closeKey = findChild(rail, "railComputerCloseKey");
+        const closed = createTemporaryObject(spyComponent, testCase,
+            {target: rail, signalName: "computerCloseRequested"});
+        const opened = createTemporaryObject(spyComponent, testCase, {target: rail, signalName: "computerActivated"});
+        keys.forceActiveFocus();
+        keyClick(Qt.Key_Down);
+        const cross = findChild(findChild(rail, "railComputer:musicFolder:/b"), "railClose");
+        compare(cross.visible, true, "seen on the entry the cursor is on");
+        compare(findChild(cross, "railCloseCursor").visible, false);
+        keyClick(Qt.Key_Tab);
+        compare(closeKey.activeFocus, true);
+        compare(closeKey.Accessible.name, "Close Music Folder: b");
+        compare(findChild(cross, "railCloseCursor").visible, true);
+        keyClick(Qt.Key_Return);
+        compare(closed.count, 1);
+        compare(closed.signalArguments[0][0], HomeModel.folderKey("/b"));
+        compare(opened.count, 0);
+        compare(keys.activeFocus, true, "the keyboard stays in the list");
+        rail.musicEntries = HomeModel.musicEntries([musicFolder("/a")], false);
+        keys.cursor = 1;  // Open Music Folder…, which has no cross
+        compare(closeKey.activeFocusOnTab, false);
+        keyClick(Qt.Key_Space);
+        compare(opened.signalArguments[0][0], "playFolder");
     }
 
     // Just a music player (#553): this computer's entry alone, and the rest

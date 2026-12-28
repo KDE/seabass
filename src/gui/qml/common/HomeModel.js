@@ -38,10 +38,39 @@ function group(key) {
 // one place that says so, to move it by.
 function computerEntries() {
     return [
-        {key: "playFolder", name: "Play Music From a Folder",
+        {key: "playFolder", name: "Open Music Folder…",
          description: "Listen to the music on this computer. Nothing in the folder is changed.",
          icon: "folder-open"},
     ];
+}
+
+// The rows of the music that is open, above the entries: `folders` are
+// MediaController's musicFolders, `dropped` whether there is dropped music
+// to come back to.
+const folderKeyStart = "musicFolder:";
+function folderKey(path) {
+    return folderKeyStart + path;
+}
+function droppedKey() {
+    return "droppedMusic";
+}
+function musicEntries(folders, dropped) {
+    const entries = Array.from(folders || []).map((folder) => ({
+        key: folderKey(folder.path),
+        name: folder.detail.length > 0 ? folder.name + " (" + folder.detail + ")" : folder.name,
+        tip: folder.there ? folder.path
+            : folder.path + "\nThis folder is not there right now. It may have been moved, or its drive may not be connected.",
+        icon: "folder",
+        there: folder.there,
+        closeText: "Close Music Folder",
+    }));
+    return dropped ? entries.concat([{key: droppedKey(), name: "Dropped Music", tip: "The music dropped on Seabass last",
+                                      icon: "folder", there: true, closeText: "Close Dropped Music"}])
+        : entries;
+}
+// The folder of an entry; empty for one that is none.
+function folderOfKey(key) {
+    return key.startsWith(folderKeyStart) ? key.slice(folderKeyStart.length) : "";
 }
 
 // What there is on the home, and the one place that says so: everything, or
@@ -49,6 +78,7 @@ function computerEntries() {
 // sticks: the rail's sticks, and the page's part about the chosen one.
 // groups: the keys of the tool groups. backupsMenu: "Backups and folders" in
 // the window's header row. computer: the keys of the entries for this computer.
+// The rows of open music are there either way.
 function homeShows(justPlayer) {
     return justPlayer
         ? {sticks: false, groups: [], backupsMenu: false, computer: ["playFolder"]}
