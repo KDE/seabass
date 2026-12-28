@@ -85,15 +85,16 @@ std::atomic<bool> pulled{false};
 void pulledMidSave(const fs::path &fixture, bool carryOn)
 {
     const std::string name = carryOn ? "carried on" : "undone";
-    // The fixture's stick, moved into a folder that can be pulled.
+    // The fixture's stick, put into a folder that can be pulled.
     testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_in_place_pulled/stick");
     testing::levelImportCounter(stick);
     fs::path root = testing::scratchRoot() / "import_in_place_pulled" / (carryOn ? "carry-on" : "undo");
     const std::string made = testing::makePullable(root);
     check(made.empty(), name + ": the stick can be pulled " + made);
-    for (const auto &entry : fs::directory_iterator(stick.root)) {
-        fs::rename(entry.path(), root / entry.path().filename());
-    }
+    // Copied, not renamed: that folder can be on another disk
+    // (SEABASS_TEST_STICKS_IN).
+    fs::copy(stick.root, root, fs::copy_options::recursive);
+    fs::remove_all(stick.root);
     stick.root = root;
     stick.pioneer = root / "PIONEER";
     stick.engine = root / "Engine Library";
@@ -203,8 +204,15 @@ int main(int argc, char **argv)
     testing::sandboxSeabassHome(scratch / "home");
     testing::sandboxSettings(scratch / "config");
     QCoreApplication app(argc, argv);
-    pulledMidSave(pathFromUtf8(argv[1]), true);
-    pulledMidSave(pathFromUtf8(argv[1]), false);
+    for (const bool carryOn : {true, false}) {
+        try {
+            pulledMidSave(pathFromUtf8(argv[1]), carryOn);
+        } catch (const std::exception &e) {
+            // Said, and red: without this the process ended with no word.
+            infrastructure::setDurableStepFailureForTests({});
+            check(false, std::string(carryOn ? "carried on" : "undone") + ": ended by an exception: " + e.what());
+        }
+    }
     testing::removeWithSticks(scratch);
     return failures == 0 ? 0 : 1;
 }
