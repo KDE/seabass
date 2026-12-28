@@ -29,6 +29,7 @@
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/qt_path.hpp"
+#include "gui/unfinished_save_check.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/backup/interrupted_save.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -108,6 +109,28 @@ int main(int argc, char **argv)
     seabass::testing::sandboxSeabassHome(scratch / "home");
     seabass::testing::sandboxSettings(scratch / "config");
     QCoreApplication app(argc, argv);
+
+    // ---- 0. the look at the note alone, for the start page (#553): no session, nothing written ---------
+    {
+        Stick stick(scratch / "STICK-look");
+        const std::string root = pathToUtf8(stick.root);
+        const fs::path note = seabass::infrastructure::backup::interruptedSaveNote(pathToUtf8(stick.backups));
+        assert(UnfinishedSaveCheck::stateOf(root).isEmpty() && "no note");
+        assert(seabass::infrastructure::backup::noteSaveInProgress(pathToUtf8(stick.backups), {"gone"}));
+        assert(UnfinishedSaveCheck::stateOf(root).isEmpty() && "nothing left to put back");
+        assert(seabass::infrastructure::backup::noteSaveInProgress(pathToUtf8(stick.backups), {"gone", stick.first}));
+        assert(UnfinishedSaveCheck::stateOf(root) == "unfinished");
+        UnfinishedSaveCheck check;
+        QSignalSpy looked(&check, &UnfinishedSaveCheck::looked);
+        check.look(pathToQString(stick.root));
+        assert(looked.wait(seabass::tests::HangLimitMs));
+        assert(looked.takeFirst().at(1).toString() == "unfinished");
+        assert(fs::exists(note) && "only looked at");
+        write(note, "no end of line");
+        assert(UnfinishedSaveCheck::stateOf(root) == "unknown" && "a note that cannot be read is not none");
+        assert(UnfinishedSaveCheck::stateOf(pathToUtf8(scratch / "no-such-stick")).isEmpty());
+        assert(!fs::exists(scratch / "no-such-stick"));
+    }
 
     // ---- 1. two records and a note: Undo is offered, and puts the files back -------------------------
     {

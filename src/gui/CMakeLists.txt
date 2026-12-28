@@ -114,6 +114,8 @@ set(SEABASS_GUI_QML_FILES
     qml/common/StackLeave.js
     qml/common/HomeRail.qml
     qml/common/AskStrip.qml
+    qml/common/StickOffers.qml
+    qml/common/StickOfferStrip.qml
     qml/common/HeartIcon.qml
     qml/common/SeabassIcon.qml
     qml/common/IconToolButton.qml
@@ -402,6 +404,8 @@ set(SEABASS_GUI_SOURCES
     playlist_diff_controller.cpp
     backup_update_controller.hpp
     backup_update_controller.cpp
+    unfinished_save_check.hpp
+    unfinished_save_check.cpp
     folder_player_controller.hpp
     folder_player_controller.cpp
     stick_performance_controller.hpp

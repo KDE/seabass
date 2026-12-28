@@ -1238,6 +1238,16 @@ ApplicationWindow {
         backupDirectory: appSettingsCtrl.stickBackupDirectory
     }
 
+    // What a plugged-in stick has to be said about while its tools are hidden.
+    StickOffers {
+        id: stickOffers
+        objectName: "stickOffers"
+        sticks: mediaCtrl.sticks
+        appSettingsController: appSettingsCtrl
+        editRegistry: EditSessionRegistry
+        onToolsShown: window.sayDone("You can hide them again in Preferences, Display.")
+    }
+
     // The window's own header row: the home's menu, About, Preferences
     // and Support, laid over the page stack so it stays still while pages
     // slide. From the home a button pushes its page; from one of those
@@ -1276,6 +1286,7 @@ ApplicationWindow {
             playbackController: playbackCtrl
             appSettingsController: appSettingsCtrl
             backupAdvisor: backupAdvisorCtrl
+            stickOffers: stickOffers
             onBrowseRequested: (stickLabel, rekordboxPath, enginePath) => stackView.push(scanPageComponent, {
                 stickLabel: stickLabel,
                 rekordboxPath: rekordboxPath,
@@ -1436,6 +1447,7 @@ ApplicationWindow {
             onDroppedPathsChanged: window.checkCurrentPageStick()
             onDroppedMusicListed: (paths, addresses) => window.droppedMusic = {paths: paths, addresses: addresses}
             onAnotherFolderOpened: window.forgetDroppedMusic()
+            stickOffers: stickOffers
             playbackController: playbackCtrl
             appSettingsController: appSettingsCtrl
         }

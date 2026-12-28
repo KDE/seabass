@@ -124,9 +124,11 @@ Page {
     // removes, dataChanged), a ListModel, or a plain array of stick
     // objects in the tests: every row is read through HomeModel, which
     // the rail reads them through too.
-    // Just a music player (#553): as if no stick were there.
+    // Just a music player (#553): as if no stick were there. The window's
+    // StickOffers says what has to be said about one.
     readonly property bool justPlayer: root.appSettingsController.justPlayer === true
     readonly property var shows: HomeModel.homeShows(root.justPlayer)
+    property var stickOffers: null
     readonly property var sticksModel: root.shows.sticks && root.mediaController.sticks !== undefined
         ? root.mediaController.sticks : null
     // The roles the pane reads, copied out of the model into a plain
@@ -802,6 +804,11 @@ Page {
             color: Theme.danger
             wrapMode: Text.WordWrap
             Layout.fillWidth: true
+        }
+
+        StickOfferStrip {
+            Layout.fillWidth: true
+            offers: root.stickOffers
         }
 
         // The rail beside the pane: which stick and which kind of tool

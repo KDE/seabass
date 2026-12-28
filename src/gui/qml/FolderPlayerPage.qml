@@ -29,6 +29,8 @@ Page {
     // The window takes what is dropped on it while this page is in front.
     readonly property bool takesDroppedMusic: true
     required property var playbackController
+    // The window's, for what it has to say about a stick (#553).
+    property var stickOffers: null
     // For the folder dialog's paths.
     required property var appSettingsController
 
@@ -335,6 +337,10 @@ Page {
             onAccepted: root.appSettingsController.justPlayer = true  // which ends it too
             onDeclined: root.appSettingsController.firstSteps = "done"
             onClosed: root.appSettingsController.firstSteps = "done"
+        }
+        StickOfferStrip {
+            Layout.fillWidth: true
+            offers: root.stickOffers
         }
 
         Label {

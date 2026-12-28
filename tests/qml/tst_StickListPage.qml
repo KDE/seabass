@@ -1893,6 +1893,7 @@ TestCase {
             function localPathFromUrl(u) { return u.replace(/^file:\/\//, ""); }
         }
     }
+    Component { id: offersComponent; StickOffers {} }
     function test_justAPlayer() {
         const settings = createTemporaryObject(playerSettingsComponent, testCase, {justPlayer: true});
         const page = makePage([makeStick({})], {}, {appSettingsController: settings});
@@ -1905,7 +1906,17 @@ TestCase {
         compare(page.backupAdvisor.calls.filter((call) => call.startsWith("assess:")).length, 0);
         saveScreenshot(page, "just-a-player");
 
-        settings.justPlayer = false;
+        const offers = createTemporaryObject(offersComponent, testCase, {sticks: [makeStick({})],
+            appSettingsController: settings,
+            editRegistry: {anyWriting: false, lockedByOther: [], refreshLocks: () => {}, unfinishedRestoresRevision: 0, unfinishedRestoreAt: () => ({})}});
+        page.stickOffers = offers;
+        waitForRendering(page);
+        const strip = findByName(page, "stickOfferStrip");
+        compare(strip.visible, true);
+        verify(strip.mapToItem(card, 0, strip.height).y <= 0, "above the card, over nothing");
+        saveScreenshot(page, "just-a-player-dj-stick");
+        mouseClick(findByName(page, "askStripAccept"));
+        compare(settings.justPlayer, false);
         waitForRendering(page);
         compare(page.selectedStickKey, "/media/MAIN");
         compare(findByName(page, "stickHeader").visible, true);
