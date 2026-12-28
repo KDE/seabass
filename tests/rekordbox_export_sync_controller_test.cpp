@@ -4341,7 +4341,12 @@ void testOneLibraryRatingSinceRead(const fs::path &fixture, RatingSince since)
         assert(false && "Offered ends before Save");
         break;
     case RatingSince::PdbFails:
-        assert(error.contains(QStringLiteral("could not be written into export.pdb")));
+        {
+            const QString said = QStringLiteral("Could not write export.pdb for the restored rating of \"%1\". ").arg(title);
+            const qsizetype at = error.indexOf(said);
+            assert(at >= 0 && "which file and which track");
+            assert(error.mid(at + said.size()).trimmed().size() > 10 && "and why");
+        }
         {
             // OneLibrary took the rating before export.pdb refused it: the
             // save's log on the stick says so.
