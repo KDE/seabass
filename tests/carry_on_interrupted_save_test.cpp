@@ -4707,6 +4707,7 @@ int main(int argc, char **argv)
             session->stage(std::make_unique<HalfChange>(QStringLiteral("test:35s"), false, db, stick.files(), false, false));
             session->save();
             check(finishOne(finished).value("error").toString().isEmpty() && session->canUndo(), what + ": saved");
+            const fs::file_time_type savedTime = fs::last_write_time(db);
             const QString damaged = QStringLiteral(
                 "Seabass can't read the Engine library any more. It is damaged. Seabass can replace it from the backup, but "
                 "can't keep a copy of what is there now.");
@@ -4723,8 +4724,11 @@ int main(int argc, char **argv)
             if (part == "log") {
                 write(log, std::string(4096, 'w'));
             } else {
+                // From the save's own time, not from now: 7 s back from now was
+                // that same time where the undo had waited before it asked.
                 write(db, read(db));
-                fs::last_write_time(db, fs::last_write_time(db) - std::chrono::seconds(7));
+                fs::last_write_time(db, savedTime - std::chrono::minutes(1));
+                check(fs::last_write_time(db) != savedTime, what + ": the other write has a time of its own");
             }
             const std::string there = read(bad);
             const testing::ReadStops stops(damage(bad));
