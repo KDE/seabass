@@ -17,6 +17,7 @@
 #include "gui/async_request.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "application/use_cases/clone_stick.hpp"
+#include "domain/transfer_estimate.hpp"
 #include "gui/edit/direct_write_hold.hpp"
 #include "gui/edit/pulled_task_rerun.hpp"
 #include "infrastructure/system/stick_hardware_info.hpp"
@@ -64,6 +65,7 @@ class CloneStickController : public QObject
     Q_PROPERTY(qlonglong bytesTotal READ bytesTotal NOTIFY progressChanged)
     Q_PROPERTY(double bytesPerSecond READ bytesPerSecond NOTIFY progressChanged)
     Q_PROPERTY(int etaSeconds READ etaSeconds NOTIFY progressChanged)  // -1: unknown yet
+    Q_PROPERTY(bool waiting READ waiting NOTIFY progressChanged)  // nothing moved for a whole window
     Q_PROPERTY(QString currentFile READ currentFile NOTIFY progressChanged)
     // The last run's report: status, message, backupStatus, backupSkipped,
     // backupBytesRead, restoreStarted, and -- when the restore step ran --
@@ -107,6 +109,7 @@ public:
     qlonglong bytesTotal() const { return m_bytesTotal; }
     double bytesPerSecond() const { return m_bytesPerSecond; }
     int etaSeconds() const { return m_etaSeconds; }
+    bool waiting() const { return m_waiting; }
     QString currentFile() const { return m_currentFile; }
     QVariantMap result() const { return m_result; }
     QString errorMessage() const { return m_errorMessage; }
@@ -213,9 +216,8 @@ private:
     double m_bytesPerSecond = 0.0;
     int m_etaSeconds = -1;
     QElapsedTimer m_progressClock;
-    qint64 m_stageStartMs = 0;
-    qint64 m_lastProgressMs = 0;
-    qlonglong m_lastProgressBytes = 0;
+    seabass::domain::TransferEstimate m_estimate;
+    bool m_waiting = false;
     QString m_currentFile;
     QVariantMap m_result;
     QString m_errorMessage;

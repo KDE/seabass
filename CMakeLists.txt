@@ -3955,6 +3955,12 @@ target_include_directories(advise_stick_backup_test PRIVATE src)
 target_link_libraries(advise_stick_backup_test PRIVATE seabass_core)
 add_test(NAME advise_stick_backup_test COMMAND advise_stick_backup_test)
 
+add_executable(transfer_estimate_test
+    tests/transfer_estimate_test.cpp
+)
+target_include_directories(transfer_estimate_test PRIVATE src)
+add_test(NAME transfer_estimate_test COMMAND transfer_estimate_test)
+
 add_executable(fuzzy_matcher_test
     src/domain/fuzzy_matcher.cpp
     tests/fuzzy_matcher_test.cpp

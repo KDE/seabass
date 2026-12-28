@@ -19,6 +19,7 @@
 #include "application/ports/cancellation_token.hpp"
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/compact_stick_backup.hpp"
+#include "domain/transfer_estimate.hpp"
 #include "gui/edit/direct_write_hold.hpp"
 #include "gui/edit/pulled_task_rerun.hpp"
 #include "infrastructure/system/stick_hardware_info.hpp"
@@ -66,6 +67,7 @@ class StickBackupController : public QObject
     Q_PROPERTY(qlonglong bytesTotal READ bytesTotal NOTIFY progressChanged)
     Q_PROPERTY(double bytesPerSecond READ bytesPerSecond NOTIFY progressChanged)
     Q_PROPERTY(int etaSeconds READ etaSeconds NOTIFY progressChanged)
+    Q_PROPERTY(bool waiting READ waiting NOTIFY progressChanged)  // nothing moved for a whole window
     Q_PROPERTY(QString currentFile READ currentFile NOTIFY progressChanged)
     // What the page shows when idle (all QVariantMaps so a test can fake
     // them as plain objects): the previous backup, the pending changes,
@@ -146,6 +148,7 @@ public:
     qlonglong bytesTotal() const { return m_bytesTotal; }
     double bytesPerSecond() const { return m_bytesPerSecond; }
     int etaSeconds() const { return m_etaSeconds; }
+    bool waiting() const { return m_waiting; }
     QString currentFile() const { return m_currentFile; }
     QVariantMap lastBackup() const { return m_lastBackup; }
     QVariantMap sinceLastBackup() const { return m_sinceLastBackup; }
@@ -273,7 +276,8 @@ private:
     void setErrorMessage(const QString &message);
     void setStatusMessage(const QString &message);
     void applyProgress(const application::BackupProgress &progress);
-    void applySimpleProgress(const QString &phase, qlonglong bytesDone, qlonglong bytesTotal);
+    void applySimpleProgress(const QString &phase, qlonglong bytesDone, qlonglong bytesTotal, qlonglong filesDone = 0,
+                             qlonglong filesLeft = 0);
     void resetProgress();
     void refreshPreview(bool restart);
     void onPreviewFinished(const std::shared_ptr<PreviewResult> &result, const QString &thrown);
@@ -369,8 +373,8 @@ private:
     int m_etaSeconds = -1;
     QString m_currentFile;
     QElapsedTimer m_progressClock;
-    qint64 m_lastProgressMs = 0;
-    qlonglong m_lastProgressBytes = 0;
+    seabass::domain::TransferEstimate m_estimate{seabass::domain::TransferEstimate::readCostPerFile};
+    bool m_waiting = false;
     QVariantMap m_lastBackup;
     QVariantMap m_sinceLastBackup;
     QVariantMap m_deadSpace;

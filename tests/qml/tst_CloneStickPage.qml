@@ -57,6 +57,7 @@ TestCase {
             bytesTotal: 0,
             bytesPerSecond: 0,
             etaSeconds: -1,
+            waiting: false,
             currentFile: "",
             result: {},
             errorMessage: "",

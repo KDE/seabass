@@ -617,29 +617,30 @@ void RestoreStickBackupController::applyProgress(const RestoreProgress &progress
     m_bytesDone = static_cast<qlonglong>(progress.bytesDone);
     m_bytesTotal = static_cast<qlonglong>(progress.bytesTotal);
     m_currentFile = QString::fromStdString(progress.currentFile);
-    // Same sampling as StickBackupController: a one-second window for the
-    // rate, no ETA before five seconds in (too jumpy until then). The rate
-    // is taken over the bytes this phase moved, not over bytesDone: on a
-    // restore run again onto a half-restored drive bytesDone starts at
-    // what was already there, and the first window would count all of it
-    // as written in that one second.
+    // The speed and the time left come from one TransferEstimate (see
+    // domain/transfer_estimate.hpp). It works on what this phase moved,
+    // not on bytesDone: on a restore run again onto a half-restored
+    // drive bytesDone starts at what was already there.
     const qint64 now = m_progressClock.elapsed();
-    const qlonglong bytesThisRun = static_cast<qlonglong>(progress.bytesMoved);
     if (phaseChanged) {
         // Reading the drive says nothing about how fast it is written.
-        m_bytesPerSecond = 0;
-        m_lastProgressMs = now;
-        m_lastProgressBytes = bytesThisRun;
-    } else if (now - m_lastProgressMs >= 1000) {
-        const double seconds = static_cast<double>(now - m_lastProgressMs) / 1000.0;
-        m_bytesPerSecond = static_cast<double>(bytesThisRun - m_lastProgressBytes) / seconds;
-        m_lastProgressMs = now;
-        m_lastProgressBytes = bytesThisRun;
+        m_estimate.restart(now, static_cast<qint64>(progress.bytesMoved), static_cast<qint64>(progress.filesDone));
     }
-    m_etaSeconds = (phaseHasBytes(progress.phase) && m_bytesPerSecond > 0 && progress.bytesLeft.value_or(0) > 0
-                    && now > 5000)
-                       ? static_cast<int>(static_cast<double>(*progress.bytesLeft) / m_bytesPerSecond)
-                       : -1;
+    if (phaseHasBytes(progress.phase) && progress.bytesLeft.has_value()) {
+        // Only the writing phase knows the files still to write; while
+        // comparing, filesDone counts what is already there.
+        const bool writing = progress.phase == RestoreProgress::Phase::Writing;
+        const qint64 filesLeft = writing ? static_cast<qint64>(progress.filesTotal - progress.filesDone) : 0;
+        m_estimate.update(now, static_cast<qint64>(progress.bytesMoved), static_cast<qint64>(*progress.bytesLeft),
+                          static_cast<qint64>(progress.filesDone), filesLeft);
+        m_bytesPerSecond = m_estimate.bytesPerSecond();
+        m_etaSeconds = m_estimate.etaSeconds();
+        m_waiting = m_estimate.waiting();
+    } else {
+        m_bytesPerSecond = 0;
+        m_etaSeconds = -1;
+        m_waiting = false;
+    }
     emit progressChanged();
 }
 
@@ -819,9 +820,9 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     m_filesDone = m_filesTotal = m_bytesDone = m_bytesTotal = 0;
     m_bytesPerSecond = 0.0;
     m_etaSeconds = -1;
+    m_waiting = false;
     m_progressClock.start();
-    m_lastProgressMs = 0;
-    m_lastProgressBytes = 0;
+    m_estimate.restart(0, 0);
     m_currentFile.clear();
     emit progressChanged();
     m_cancel = application::CancellationToken();

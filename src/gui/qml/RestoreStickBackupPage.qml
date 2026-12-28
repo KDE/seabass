@@ -1336,6 +1336,7 @@ Page {
             bytesTotal: root.controller.bytesTotal
             bytesPerSecond: root.controller.bytesPerSecond
             etaSeconds: root.controller.etaSeconds
+            waiting: root.controller.waiting
             currentFile: root.controller.currentFile
             cancelButtonObjectName: "cancelRestoreButton"
             onCancelRequested: root.controller.cancel()

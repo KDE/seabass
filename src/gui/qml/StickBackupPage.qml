@@ -1025,6 +1025,7 @@ Page {
                         bytesTotal: root.controller.bytesTotal
                         bytesPerSecond: root.controller.bytesPerSecond
                         etaSeconds: root.controller.etaSeconds
+                        waiting: root.controller.waiting
                         currentItem: root.controller.currentFile
                         cancellable: true
                         onCancelRequested: root.controller.cancel()

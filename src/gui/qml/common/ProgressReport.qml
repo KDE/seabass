@@ -51,6 +51,28 @@ ColumnLayout {
     property double bytesTotal: 0
     property double bytesPerSecond: 0
     property int etaSeconds: -1
+    // True when nothing at all has moved for a whole window: the label says
+    // so instead of showing a time.
+    property bool waiting: false
+
+    // The time left, worded coarsely: the controllers already round and hold
+    // it steady, and a guess to the second would promise more than we know.
+    function etaText(seconds, isWaiting) {
+        if (isWaiting)
+            return "Waiting for the stick"
+        if (seconds < 0)
+            return ""
+        if (seconds < 10)
+            return "a few seconds remaining"
+        if (seconds < 120)
+            return "about " + (Math.round(seconds / 10) * 10) + " seconds remaining"
+        const minutes = seconds / 60
+        if (minutes < 10) {
+            const halves = Math.round(minutes * 2) / 2
+            return "about " + (halves % 1 === 0 ? halves : halves.toFixed(1)) + " minutes remaining"
+        }
+        return "about " + Math.round(minutes) + " minutes remaining"
+    }
 
     // The one item being worked on, if naming it helps.
     property string currentItem: ""
@@ -127,7 +149,7 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         spacing: 8
-        visible: report.hasUnits || report.hasBytes || report.bytesPerSecond > 0 || report.etaSeconds >= 0
+        visible: report.hasUnits || report.hasBytes || report.bytesPerSecond > 0 || report.etaSeconds >= 0 || report.waiting
 
         SelectableText {
             objectName: "unitsLabel"
@@ -166,9 +188,9 @@ ColumnLayout {
             objectName: "etaLabel"
             Layout.fillWidth: false
             wrapMode: TextEdit.NoWrap
-            visible: report.etaSeconds >= 0
+            visible: report.etaSeconds >= 0 || report.waiting
             color: Theme.textMuted
-            text: Theme.humanDuration(report.etaSeconds) + " remaining"
+            text: report.etaText(report.etaSeconds, report.waiting)
         }
     }
 

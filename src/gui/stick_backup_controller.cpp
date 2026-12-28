@@ -25,6 +25,7 @@
 #include <QUrl>
 #include <QtConcurrent/QtConcurrentRun>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <optional>
@@ -646,27 +647,24 @@ void StickBackupController::resetProgress()
     m_bytesPerSecond = 0.0;
     m_etaSeconds = -1;
     m_currentFile.clear();
+    m_waiting = false;
     m_progressClock.start();
-    m_lastProgressMs = 0;
-    m_lastProgressBytes = 0;
+    m_estimate.restart(0, 0);
     emit progressChanged();
 }
 
-void StickBackupController::applySimpleProgress(const QString &phase, qlonglong bytesDone, qlonglong bytesTotal)
+void StickBackupController::applySimpleProgress(const QString &phase, qlonglong bytesDone, qlonglong bytesTotal,
+                                               qlonglong filesDone, qlonglong filesLeft)
 {
     m_phase = phase;
     m_bytesDone = bytesDone;
     m_bytesTotal = bytesTotal;
-    qint64 now = m_progressClock.elapsed();
-    if (now - m_lastProgressMs >= 1000) {
-        double seconds = static_cast<double>(now - m_lastProgressMs) / 1000.0;
-        m_bytesPerSecond = static_cast<double>(bytesDone - m_lastProgressBytes) / seconds;
-        m_lastProgressMs = now;
-        m_lastProgressBytes = bytesDone;
-    }
-    m_etaSeconds = (m_bytesPerSecond > 0 && bytesTotal > bytesDone && now > 5000)
-                       ? static_cast<int>(static_cast<double>(bytesTotal - bytesDone) / m_bytesPerSecond)
-                       : -1;
+    // Speed and time left come from one TransferEstimate. A backup reads,
+    // so a small file costs little: the estimate starts at the read cost.
+    m_estimate.update(m_progressClock.elapsed(), bytesDone, std::max<qlonglong>(0, bytesTotal - bytesDone), filesDone, filesLeft);
+    m_bytesPerSecond = m_estimate.bytesPerSecond();
+    m_etaSeconds = m_estimate.etaSeconds();
+    m_waiting = m_estimate.waiting();
     emit progressChanged();
 }
 
@@ -675,8 +673,13 @@ void StickBackupController::applyProgress(const BackupProgress &progress)
     m_filesDone = static_cast<qlonglong>(progress.filesDone);
     m_filesTotal = static_cast<qlonglong>(progress.filesTotal);
     m_currentFile = QString::fromStdString(progress.currentFile);
+    // filesDone and filesTotal count the files that bytesTotal counts
+    // (the planned reads and the database sets), so they can say how many
+    // are still to come. Only the reading phases know that.
+    const bool reading = progress.phase == BackupProgress::Phase::Reading || progress.phase == BackupProgress::Phase::Database;
     applySimpleProgress(phaseName(progress.phase), static_cast<qlonglong>(progress.bytesDone),
-                        static_cast<qlonglong>(progress.bytesTotal));
+                        static_cast<qlonglong>(progress.bytesTotal), static_cast<qlonglong>(progress.filesDone),
+                        reading ? static_cast<qlonglong>(progress.filesTotal) - static_cast<qlonglong>(progress.filesDone) : 0);
 }
 
 bool StickBackupController::archiveOnStick() const

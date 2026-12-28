@@ -31,6 +31,7 @@ Card {
     property double bytesTotal: 0
     property double bytesPerSecond: 0
     property int etaSeconds: -1
+    property bool waiting: false
     property string currentFile: ""
     property string cancelButtonObjectName: "cancelButton"
     property bool cancelEnabled: true
@@ -49,6 +50,7 @@ Card {
         bytesTotal: frame.bytesTotal
         bytesPerSecond: frame.bytesPerSecond
         etaSeconds: frame.etaSeconds
+        waiting: frame.waiting
         currentItem: frame.currentFile
         cancellable: true
         cancelEnabled: frame.cancelEnabled

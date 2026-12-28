@@ -26,6 +26,7 @@
 #include "application/ports/removable_media_locator.hpp"
 #include "application/ports/removable_media_monitor.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
+#include "domain/transfer_estimate.hpp"
 #include "gui/edit/direct_write_hold.hpp"
 #include "gui/edit/pulled_task_rerun.hpp"
 #include "gui/edit/unfinished_restores.hpp"
@@ -67,6 +68,7 @@ class RestoreStickBackupController : public QObject
     Q_PROPERTY(qlonglong bytesTotal READ bytesTotal NOTIFY progressChanged)
     Q_PROPERTY(double bytesPerSecond READ bytesPerSecond NOTIFY progressChanged)
     Q_PROPERTY(int etaSeconds READ etaSeconds NOTIFY progressChanged)  // -1: unknown yet
+    Q_PROPERTY(bool waiting READ waiting NOTIFY progressChanged)  // nothing moved for a whole window
     Q_PROPERTY(QString currentFile READ currentFile NOTIFY progressChanged)
     Q_PROPERTY(QVariantMap result READ result NOTIFY resultChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
@@ -141,6 +143,7 @@ public:
     qlonglong bytesTotal() const { return m_bytesTotal; }
     double bytesPerSecond() const { return m_bytesPerSecond; }
     int etaSeconds() const { return m_etaSeconds; }
+    bool waiting() const { return m_waiting; }
     QString currentFile() const { return m_currentFile; }
     QVariantMap result() const { return m_result; }
     QString errorMessage() const { return m_errorMessage; }
@@ -318,8 +321,8 @@ private:
     double m_bytesPerSecond = 0.0;
     int m_etaSeconds = -1;
     QElapsedTimer m_progressClock;
-    qint64 m_lastProgressMs = 0;
-    qlonglong m_lastProgressBytes = 0;
+    seabass::domain::TransferEstimate m_estimate;
+    bool m_waiting = false;
     QString m_currentFile;
     QString m_errorMessage;
     QString m_statusMessage;

@@ -12,6 +12,7 @@
 #include <QPointer>
 #include <QtConcurrent/QtConcurrentRun>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 
@@ -304,10 +305,9 @@ void CloneStickController::resetProgress()
     m_filesDone = m_filesTotal = m_bytesDone = m_bytesTotal = 0;
     m_bytesPerSecond = 0.0;
     m_etaSeconds = -1;
+    m_waiting = false;
     m_progressClock.start();
-    m_stageStartMs = 0;
-    m_lastProgressMs = 0;
-    m_lastProgressBytes = 0;
+    m_estimate.restart(0, 0);
     m_currentFile.clear();
     emit progressChanged();
 }
@@ -319,9 +319,9 @@ void CloneStickController::applyProgress(const CloneProgress &progress)
     if (stage != m_stage) {
         // A new stage is a new transfer: its own rate window and ETA.
         m_stage = stage;
-        m_stageStartMs = now;
-        m_lastProgressMs = now;
-        m_lastProgressBytes = 0;
+        m_estimate = seabass::domain::TransferEstimate(stage == QLatin1String("backup") ? seabass::domain::TransferEstimate::readCostPerFile
+                                                                                         : seabass::domain::TransferEstimate::restoreCostPerFile);
+        m_estimate.restart(now, 0);
         m_bytesPerSecond = 0.0;
     }
     bool determinate = false;
@@ -358,23 +358,24 @@ void CloneStickController::applyProgress(const CloneProgress &progress)
         moved = static_cast<qlonglong>(r.bytesMoved);
         left = static_cast<qlonglong>(r.bytesLeft.value_or(0));
     }
-    // Same sampling as the backup and restore controllers: a one-second
-    // window for the rate, no ETA before five seconds into the stage.
-    const qlonglong bytesThisStage = moved;
+    // One TransferEstimate per stage (the same class the backup and restore
+    // controllers use): a smoothed rate, a cost per file, and a time left
+    // that changes rarely. The files counted are the ones bytesTotal counts.
     if (phaseChanged) {
         // Reading the target says nothing about how fast it is written.
-        m_bytesPerSecond = 0;
-        m_lastProgressMs = now;
-        m_lastProgressBytes = bytesThisStage;
-    } else if (now - m_lastProgressMs >= 1000) {
-        const double seconds = static_cast<double>(now - m_lastProgressMs) / 1000.0;
-        m_bytesPerSecond = static_cast<double>(bytesThisStage - m_lastProgressBytes) / seconds;
-        m_lastProgressMs = now;
-        m_lastProgressBytes = bytesThisStage;
+        m_estimate.restart(now, moved, m_filesDone);
     }
-    m_etaSeconds = (determinate && m_bytesPerSecond > 0 && left > 0 && now - m_stageStartMs > 5000)
-                       ? static_cast<int>(static_cast<double>(left) / m_bytesPerSecond)
-                       : -1;
+    if (determinate) {
+        const bool writing = progress.stage == CloneProgress::Stage::Backup || progress.restore.phase == RestoreProgress::Phase::Writing;
+        m_estimate.update(now, moved, std::max<qlonglong>(0, left), m_filesDone, writing ? std::max<qlonglong>(0, m_filesTotal - m_filesDone) : 0);
+        m_bytesPerSecond = m_estimate.bytesPerSecond();
+        m_etaSeconds = m_estimate.etaSeconds();
+        m_waiting = m_estimate.waiting();
+    } else {
+        m_bytesPerSecond = 0.0;
+        m_etaSeconds = -1;
+        m_waiting = false;
+    }
     emit progressChanged();
 }
 
