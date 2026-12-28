@@ -1264,19 +1264,28 @@ void emptiedJournalHeldForAMoment(const Kind &kind)
 // sharing (a bad block, a byte range lock, a file that shrinks): still a
 // program that shares it.
 enum class ReadFails { Never, WhileHeld, AfterTheLook };
-void sharedHolderKeepsItsLog(const Kind &kind, ReadFails readFails)
+// `suffix`: "-wal", or "-journal" for a hot one, copied in the middle of a
+// transaction that has written.
+void sharedHolderKeepsItsLog(const Kind &kind, ReadFails readFails, const std::string &suffix = "-wal")
 {
     using namespace seabass::infrastructure;
+    const bool hot = suffix == "-journal";
     Case c(kind);
     const fs::path db = c.root / "work" / "shared.db";
-    const fs::path log = fs::path(db).concat("-wal");
+    const fs::path log = fs::path(db).concat(suffix);
     {
         const fs::path work = c.root / "work" / "open.db";
         const auto open = kind.open(work);
-        open->query("PRAGMA journal_mode = WAL;");
-        open->query("PRAGMA wal_autocheckpoint = 0;");
-        fill(*open, "in the log", 50);
-        for (const char *part : {"", "-wal"}) {
+        if (hot) {
+            fill(*open, "a track", 500);
+            open->exec("PRAGMA synchronous = OFF; PRAGMA cache_size = 5;");
+            open->exec("BEGIN; UPDATE t SET name = 'unfinished ' || id, filler = hex(zeroblob(160));");
+        } else {
+            open->query("PRAGMA journal_mode = WAL;");
+            open->query("PRAGMA wal_autocheckpoint = 0;");
+            fill(*open, "in the log", 50);
+        }
+        for (const std::string part : {std::string(), suffix}) {
             fs::copy_file(fs::path(work).concat(part), fs::path(db).concat(part));
         }
     }
@@ -1313,7 +1322,7 @@ void sharedHolderKeepsItsLog(const Kind &kind, ReadFails readFails)
     const PutBackPrepared prepared = settleForPutBack(putBack, failure, stillSame);
     whoHasOpenForTesting() = nullptr;
     readStopsAtForTesting() = nullptr;
-    const std::string what = kind.name + ", shared by another program that writes it and lets go"
+    const std::string what = kind.name + (hot ? ", a hot -journal" : "") + ", shared by another program that writes it and lets go"
                              + (readFails == ReadFails::WhileHeld      ? ", its read failing meanwhile"
                                 : readFails == ReadFails::AfterTheLook ? ", its read failing after the first look"
                                                                        : "")
@@ -1335,6 +1344,7 @@ int main()
     for (const ReadFails readFails : {ReadFails::Never, ReadFails::WhileHeld, ReadFails::AfterTheLook}) {
         sharedHolderKeepsItsLog(kinds[0], readFails);
     }
+    sharedHolderKeepsItsLog(kinds[0], ReadFails::Never, "-journal");
     for (const Kind &kind : kinds) {
         settledOnlyWithAYes(kind);
         for (const How how : {How::Restore, How::Exact, How::Clone}) {
