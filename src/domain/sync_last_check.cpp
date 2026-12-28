@@ -539,6 +539,19 @@ void applyLastCheck(SyncPlan &plan)
     plan.lastCheck = why;
 }
 
+namespace
+{
+
+// `cues` holds `loop` on its own pad, at its place.
+bool holdsOnPad(const std::vector<CuePoint> &cues, const CuePoint &loop, double withinMs)
+{
+    return std::any_of(cues.begin(), cues.end(), [&](const CuePoint &c) {
+        return onPad(c) && c.isLoop && c.hotCueNumber == loop.hotCueNumber && atPlace(c, loop, withinMs);
+    });
+}
+
+}  // namespace
+
 std::vector<std::vector<int>> sameLoopOnPads(const Track &track, const Track &other, double withinMs)
 {
     std::vector<CuePoint> loops;
@@ -589,7 +602,15 @@ std::vector<std::vector<int>> sameLoopOnPads(const Track &track, const Track &ot
                 pads.push_back(loops[j].hotCueNumber);
             }
         }
-        if (pads.size() > 1) {
+        // Held by `other` pad for pad, the same loop on the same pads, it
+        // is one way to read and nothing to place: it is left to plan.
+        const bool padForPad = std::all_of(pads.begin(), pads.end(), [&](int pad) {
+            return std::any_of(loops.begin(), loops.end(), [&](const CuePoint &mine) {
+                return group[&mine - loops.data()] == static_cast<int>(i) && mine.hotCueNumber == pad
+                    && holdsOnPad(counted(other.cues), mine, withinMs);
+            });
+        });
+        if (pads.size() > 1 && !padForPad) {
             out.push_back(std::move(pads));
         }
     }
@@ -616,8 +637,11 @@ std::string sameLoopHoldOut(const Track &engine, const Track &other, double with
     if (const auto pads = sameLoopOnPads(engine, other, withinMs); !pads.empty()) {
         return say(engine, pads, " in Browse Library, then Sync again");
     }
-    if (const auto pads = sameLoopOnPads(other, engine, withinMs); !pads.empty()) {
-        return say(other, pads, " in rekordbox, export the track again, then Sync again");
+    const bool engineHasLoop = std::any_of(engine.cues.begin(), engine.cues.end(), [](const CuePoint &c) {
+        return onPad(c) && c.isLoop && !isJunkCue(c);
+    });
+    if (const auto pads = sameLoopOnPads(other, engine, withinMs); !pads.empty() && engineHasLoop) {
+        return say(other, pads, " in " + catalogDisplayName(other.format) + ", export the track again, then Sync again");
     }
     return {};
 }

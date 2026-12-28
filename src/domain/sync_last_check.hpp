@@ -62,7 +62,8 @@ void holdOutTrack(SyncPlan &plan, const std::string &text, const std::string &wh
 // loops whose start and end are within `withinMs`, or both within that of
 // one loop of `other`, as either could be that one. The pads of each such
 // loop, lowest first; empty for none. Loops the preference ignores (in the
-// first second) do not count.
+// first second) do not count, nor a loop `other` holds on the same pads,
+// pad for pad.
 std::vector<std::vector<int>> sameLoopOnPads(const Track &track, const Track &other, double withinMs);
 
 // Why a track of Engine DJ and another catalog is held out before it is
