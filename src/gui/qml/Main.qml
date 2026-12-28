@@ -1000,6 +1000,12 @@ ApplicationWindow {
         return Array.from(urls).map(url => url.toString()).filter(url => url.startsWith("file:"))
             .map(url => appSettingsCtrl.localPathFromUrl(url)).filter(path => path.length > 0);
     }
+    // The last music dropped that was listed, to come back to until another
+    // folder is opened or Seabass is closed (#545).
+    property var droppedMusic: ({paths: [], addresses: 0})
+    function forgetDroppedMusic() {
+        window.droppedMusic = {paths: [], addresses: 0};
+    }
     function playDropped(urls) {
         const paths = window.localPathsOf(urls);
         const addresses = urls.length - paths.length;
@@ -1273,7 +1279,13 @@ ApplicationWindow {
                 rekordboxPath: rekordboxPath,
                 enginePath: enginePath,
             })
-            onPlayFolderRequested: (folderPath) => stackView.push(folderPlayerPageComponent, {folderPath: folderPath})
+            onPlayFolderRequested: (folderPath) => {
+                window.forgetDroppedMusic();
+                stackView.push(folderPlayerPageComponent, {folderPath: folderPath});
+            }
+            hasDroppedMusic: window.droppedMusic.paths.length > 0
+            onDroppedMusicRequested: stackView.push(folderPlayerPageComponent, {folderPath: "",
+                droppedPaths: window.droppedMusic.paths, droppedAddresses: window.droppedMusic.addresses, droppedAgain: true})
             onPlaylistDiffRequested: (stickLabel, rekordboxPath, enginePath) => stackView.push(playlistDiffPageComponent, {
                 stickLabel: stickLabel,
                 rekordboxPath: rekordboxPath,
@@ -1420,6 +1432,8 @@ ApplicationWindow {
             // restore is replacing.
             onFolderPathChanged: window.checkCurrentPageStick()
             onDroppedPathsChanged: window.checkCurrentPageStick()
+            onDroppedMusicListed: (paths, addresses) => window.droppedMusic = {paths: paths, addresses: addresses}
+            onAnotherFolderOpened: window.forgetDroppedMusic()
             playbackController: playbackCtrl
             appSettingsController: appSettingsCtrl
         }

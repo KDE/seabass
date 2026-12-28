@@ -306,6 +306,45 @@ TestCase {
         compare(player.title, "charlie.wav", "a folder opens, and the music goes on");
     }
 
+    // The page left and opened with the dropped music again: it is listed as
+    // it was, and the music goes on, from where it is and in that list (#545).
+    function test_droppedMusicIsListedAgain() {
+        const paths = [testCase.folder + "/bravo.wav", testCase.folder + "/alpha.wav", testCase.folder + "/inside/charlie.wav"];
+        const first = createTemporaryObject(pageComponent, testCase, {folderPath: ""});
+        const spy = createTemporaryObject(spyComponent, testCase, {target: first, signalName: "droppedMusicListed"});
+        first.openDropped(paths, 1);
+        tryCompare(player, "title", "bravo.wav", 10000);
+        compare(spy.count, 1, "the window is told");
+        compare(spy.signalArguments[0][0].join(), paths.join());
+        compare(spy.signalArguments[0][1], 1);
+        rowFor(first, "alpha.wav").play();
+        tryVerify(() => player.position > 300, 10000);
+        first.destroy();
+        wait(50);
+        const at = player.position;
+        const serial = player.trackSerial;
+
+        const again = createTemporaryObject(pageComponent, testCase, {folderPath: "", droppedPaths: paths,
+            droppedAddresses: 1, droppedAgain: true});
+        tryVerify(() => again.controller.listed && !again.controller.readingTags, 10000);
+        wait(100);
+        compare(findChild(again, "folderPathLabel").text, "Dropped Music");
+        compare(titles(again).join(), "bravo.wav,alpha.wav,charlie.wav");
+        compare(player.trackSerial, serial, "nothing is started");
+        verify(player.playing && player.position >= at, "it plays on");
+        compare(player.hasPrevious, true);
+        player.next();
+        compare(player.title, "charlie.wav", "in the order they were dropped");
+
+        // More dropped on it plays at once, as ever.
+        again.openDropped([testCase.folder + "/bravo.wav"], 0);
+        tryCompare(player, "title", "bravo.wav", 10000);
+    }
+    Component {
+        id: spyComponent
+        SignalSpy {}
+    }
+
     // Nobody picked the first by hand: one that will not play is stepped over.
     function test_droppedFilesPlayFromTheFirstThatDoes() {
         const place = stickFixture.scratchDirectory();

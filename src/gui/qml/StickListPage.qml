@@ -104,7 +104,9 @@ Page {
     }
     // What the rail's section for this computer and its card do.
     function activateComputerEntry(key) {
-        if (key === "playFolder") {
+        if (key === "playFolder" && root.hasDroppedMusic) {
+            root.droppedMusicRequested();
+        } else if (key === "playFolder") {
             // The last one again, with "Choose Another Folder" on its page,
             // which also says so when the folder is gone.
             const last = root.appSettingsController.lastMusicFolder ?? "";
@@ -472,6 +474,9 @@ Page {
     }
     signal browseRequested(string stickLabel, string rekordboxPath, string enginePath)
     signal playFolderRequested(string folderPath)
+    // Music was dropped earlier: the folder player opens with it again (#545).
+    property bool hasDroppedMusic: false
+    signal droppedMusicRequested()
     signal playlistDiffRequested(string stickLabel, string rekordboxPath, string enginePath)
     // Every full stick backup on this computer. From a stick's Backup
     // group, with its label and the backup the advisor matched to it

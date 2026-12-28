@@ -20,6 +20,12 @@ Page {
     property var droppedPaths: []
     // Web and network addresses dropped with them, which are only counted.
     property int droppedAddresses: 0
+    // Dropped earlier and listed again, now that the page is opened anew:
+    // what plays goes on, and nothing is started (#545).
+    property bool droppedAgain: false
+    // It has music, so the window opens this page with it again.
+    signal droppedMusicListed(var paths, int addresses)
+    signal anotherFolderOpened()
     // The window takes what is dropped on it while this page is in front.
     readonly property bool takesDroppedMusic: true
     required property var playbackController
@@ -189,6 +195,7 @@ Page {
         root.droppedPaths = [];
         root.droppedAddresses = 0;
         root.folderPath = path;
+        root.anotherFolderOpened();
         root.openFolder();
     }
     function openDropped(paths, addresses) {
@@ -196,6 +203,7 @@ Page {
         root.leaveList();
         root.droppedPaths = paths;
         root.droppedAddresses = addresses;
+        root.droppedAgain = false;
         root.folderPath = "";
         root.listDropped();
     }
@@ -211,6 +219,10 @@ Page {
         function onDroppedFolder(folderPath) { root.openAnotherFolder(folderPath); }
         // Dropped to be heard: the first of them that will play does.
         function onDroppedListed() {
+            root.droppedMusicListed(root.droppedPaths, root.droppedAddresses);
+            if (root.droppedAgain) {
+                return;
+            }
             trackList.forceLayout();
             const row = trackList.itemAtIndex(0);
             if (row) {

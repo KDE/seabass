@@ -954,6 +954,48 @@ TestCase {
         area.Window.window.playDropped(urls);
     }
 
+    // Dropped music is there again when the page is opened from home, until
+    // another folder is opened (#545).
+    function test_q_droppedMusicIsComeBackTo() {
+        const win = makeWindow();
+        const stackView = findChild(win, "stackView");
+        const home = stackView.get(0);
+        const stick = controllerFixture.jobStick("JOBDROPAGAIN");
+        const url = "file://" + (stick.startsWith("/") ? "" : "/") + stick + "/PIONEER";
+        const opened = () => {
+            tryVerify(() => stackView.depth === 2 && !stackView.busy, 5000);
+            return stackView.currentItem;
+        };
+        compare(home.hasDroppedMusic, false);
+        window_drop(findChild(win, "musicDropArea"), [url + "/a.mp3", url + "/b.mp3", "https://example.org/a.mp3"]);
+        let page = opened();
+        const paths = page.droppedPaths;
+        compare(paths.length, 2);
+        tryVerify(() => page.controller.errorMessage.length > 0, 5000, "neither is there");
+        compare(home.hasDroppedMusic, false, "nothing to come back to");
+
+        page.droppedMusicListed(paths, 1);  // as when there is music in it
+        stackView.pop(null, StackView.Immediate);
+        compare(home.hasDroppedMusic, true);
+        home.activateComputerEntry("playFolder");
+        page = opened();
+        compare(page.folderPath, "");
+        compare(page.droppedPaths.join(), paths.join());
+        compare(page.droppedAddresses, 1);
+        compare(page.droppedAgain, true, "and it starts nothing");
+
+        page.openAnotherFolder(stick + "/PIONEER");
+        compare(home.hasDroppedMusic, false, "another folder takes its place");
+        stackView.pop(null, StackView.Immediate);
+
+        win.droppedMusic = {paths: paths, addresses: 0};
+        home.playPickedFolder(url);
+        page = opened();
+        compare(page.folderPath, stick + "/PIONEER");
+        compare(home.hasDroppedMusic, false, "so does one opened from home");
+        stackView.pop(null, StackView.Immediate);
+    }
+
     // Not behind a dialog, which keeps the mouse and the keys from the page
     // but not a drag.
     function test_r_nothingIsDroppedBehindADialog() {

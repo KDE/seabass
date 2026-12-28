@@ -930,6 +930,13 @@ TestCase {
         compare(spy.count, 1);
         compare(spy.signalArguments[0][0], "/nonexistent/LAST");
         compare(findChild(again, "musicFolderDialog").visible, false);
+
+        // Music dropped since then comes first (#545).
+        const dropped = createTemporaryObject(spyComponent, testCase, {target: again, signalName: "droppedMusicRequested"});
+        again.hasDroppedMusic = true;
+        again.activateComputerEntry("playFolder");
+        compare(dropped.count, 1);
+        compare(spy.count, 1, "not the folder");
     }
 
     function test_generalBackupsBlockRequestsWithNoStick() {
