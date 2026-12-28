@@ -2358,7 +2358,8 @@ RenameReach renameReach(const QString &pioneerRoot, const QString &enginePath, c
     return reach;
 }
 
-std::uint32_t pdbMakeFolders(infrastructure::rekordbox::PdbRowWriter &rows, const std::vector<std::string> &titles)
+std::uint32_t pdbMakeFolders(infrastructure::rekordbox::PdbRowWriter &rows, const std::vector<std::string> &titles,
+                             bool onlyLook)
 {
     std::uint32_t parentId = 0;
     for (std::size_t i = 0; i + 1 < titles.size(); ++i) {
@@ -2371,6 +2372,9 @@ std::uint32_t pdbMakeFolders(infrastructure::rekordbox::PdbRowWriter &rows, cons
         }
         if (here.size() > 1) {
             throw std::runtime_error("rekordbox has more than one \"" + path + "\" where a folder would go");
+        }
+        if (here.empty() && onlyLook) {
+            return 0;  // nor is any folder below it there
         }
         if (here.empty()) {
             parentId = rows.createPlaylist(parentId, titles[i], true, std::nullopt, /*titleMayHoldSlash=*/true);
@@ -3158,7 +3162,7 @@ namespace
 // The folder a playlist of `titles` goes into in OneLibrary, its id, 0 for
 // the top level, as pdbMakeFolders() does for export.pdb.
 std::int64_t oneLibraryMakeFolders(infrastructure::onelibrary::OneLibraryCueWriter &writer,
-                                   const std::vector<std::string> &titles)
+                                   const std::vector<std::string> &titles, bool onlyLook = false)
 {
     // Each folder above it that OneLibrary lacks, from the top
     // level down; one that is there but is a playlist refuses.
@@ -3174,6 +3178,9 @@ std::int64_t oneLibraryMakeFolders(infrastructure::onelibrary::OneLibraryCueWrit
             std::vector<std::string>(titles.begin(), titles.begin() + static_cast<std::ptrdiff_t>(i + 1)));
         if (here.size() > 1) {
             throw std::runtime_error("OneLibrary has more than one \"" + path + "\" where a folder would go");
+        }
+        if (here.empty() && onlyLook) {
+            return 0;  // nor is any folder below it there
         }
         if (here.empty()) {
             parent = writer.createPlaylistUnder(parent, titles[i], true);
@@ -3209,6 +3216,7 @@ QStringList createPlaylistByTitlesIn(SaveContext &ctx, const QString &pioneerRoo
             throw twice("rekordbox");
         }
         if (there.empty() && onlyLook) {
+            (void)pdbMakeFolders(rows, titles, /*onlyLook=*/true);
             created << QStringLiteral("rekordbox");
         } else if (there.empty()) {
             rows.createPlaylist(pdbMakeFolders(rows, titles), titles.back(), false, std::nullopt,
@@ -3227,6 +3235,7 @@ QStringList createPlaylistByTitlesIn(SaveContext &ctx, const QString &pioneerRoo
             throw twice("OneLibrary");
         }
         if (there.empty() && onlyLook) {
+            (void)oneLibraryMakeFolders(writer, titles, /*onlyLook=*/true);
             created << QStringLiteral("onelibrary");
         } else if (there.empty()) {
             const std::int64_t parent = oneLibraryMakeFolders(writer, titles);
@@ -3242,6 +3251,8 @@ QStringList createPlaylistByTitlesIn(SaveContext &ctx, const QString &pioneerRoo
             throw twice(productName(domain::product_names::kEngineDj).toUtf8().constData());
         }
         if (there.empty() && onlyLook) {
+            // No look at the folders: m.db holds a title once in a folder,
+            // and a playlist there takes others below it.
             created << QStringLiteral("engine");
         } else if (there.empty()) {
             createEnginePlaylistMarkingFolders(ctx, enginePath.toStdString(), session.writeRoot(), titles,

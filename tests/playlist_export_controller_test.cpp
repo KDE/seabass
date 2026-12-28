@@ -28,6 +28,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <map>
@@ -945,7 +946,65 @@ int main(int argc, char **argv)
         stagedAgain(unknown);
         require(saved().isEmpty() && rowOn(b, onB), "12e: a stick never known for certain goes on");
         EditSessionRegistry::setStickIdentityProbeForTesting({});
+
+        // 13. (#528) Cancelled when the playlist an import makes is all
+        //     that had its turn: it waits with its track, nothing is kept
+        //     of that save, and the save before it can still be undone.
+        LibraryEditSession *onB2 = registry->sessionFor(registry->libraryIdForPath(b.pioneerPath()));
+        require(onB2 != nullptr && onB2->pendingCount() == 0, "13: B has nothing staged");
+        const auto savedB = [&](const std::function<void()> &start) {
+            QVariantMap summary;
+            bool ended = false;
+            const auto connection = QObject::connect(onB2, &LibraryEditSession::saveFinished, [&](const QVariantMap &s) {
+                summary = s;
+                ended = true;
+            });
+            start();
+            require(waitUntil([&] { return ended && !onB2->writing(); }), "13: the save ends");
+            QObject::disconnect(connection);
+            require(summary.value(QStringLiteral("error")).toString().isEmpty(),
+                    "13: no error: " + summary.value(QStringLiteral("error")).toString().toStdString());
+        };
+        const auto has = [&](const char *name) { return !playlistWhereabouts(b.pioneerPath(), QString(), name).having.isEmpty(); };
+        const std::string backupsOfB = infrastructure::backup::backupDirForStickRoot(pathToUtf8(b.root));
+        const auto recordsOnB = [&] {
+            std::set<std::string> names;
+            for (const auto &entry : fs::directory_iterator(pathFromUtf8(backupsOfB))) {
+                names.insert(pathToUtf8(entry.path().filename()));
+            }
+            return names;
+        };
+        require(onB2->stage(std::make_unique<CreatePlaylistChange>(b.pioneerPath(), QString(), "Made Before", rekordboxOnes)),
+                "13: a playlist by hand");
+        savedB([&] { onB2->save(); });
+        require(has("Made Before") && onB2->canUndo(), "13: saved, and can be undone");
+        auto create = std::make_unique<CreatePlaylistChange>(b.pioneerPath(), QString(), "Never Reached", rekordboxOnes);
+        create->stageForImport();
+        const QString createId = create->id();
+        auto add = std::make_unique<AddToPlaylistChange>(b.pioneerPath(), QString(), "Never Reached", onB, QString(), rekordboxOnes);
+        add->stageForImport();
+        require(onB2->stage(std::move(create)) && onB2->stage(std::move(add)), "13: a playlist with a track");
+        const auto recordsBefore = recordsOnB();
+        bool pressed = false;
+        setChangeAppliedHookForTesting([&](const QString &id, SaveContext &ctx) {
+            if (id == createId) {
+                application::CancellationToken press = ctx.cancel();
+                press.cancel();
+                pressed = true;
+            }
+        });
+        savedB([&] { onB2->save(); });
+        setChangeAppliedHookForTesting({});
+        require(pressed && onB2->pendingCount() == 2 && !has("Never Reached"), "13: both still wait, nothing made");
+        require(recordsOnB() == recordsBefore, "13: no backup of it is left");
+        require(infrastructure::backup::interruptedSaveRecords(backupsOfB).empty() && !onB2->interruptedSave(),
+                "13: and no note of a save in progress");
+        require(onB2->canUndo(), "13: the save before it is still offered for undo");
+        onB2->discard();
+        savedB([&] { onB2->undoLastSave(); });
+        require(!has("Made Before"), "13: and that undo is of that save");
     }
+    std::cout << "case 13 (a cancel at an import's playlist keeps nothing, and the undo before it) OK\n";
     std::cout << "case 10 (Save All with an edit of A and an export from it: one moment of A) OK\n";
     std::cout << "case 11 (another stick where A was: refused; a track left out: counted and named) OK\n";
     std::cout << "case 12 (the stick asked for again while the save runs) OK\n";

@@ -1237,7 +1237,9 @@ BackupTarget pioneerTracksChildrenBackup(const QString &pioneerRoot, const char 
 // id, 0 for the top level. Each folder is found by its parent and its own
 // title (which may hold a "/"). Throws when a node on the way is a
 // playlist, or when a folder holds that title twice.
-std::uint32_t pdbMakeFolders(infrastructure::rekordbox::PdbRowWriter &rows, const std::vector<std::string> &titles);
+// onlyLook: makes none, and only refuses.
+std::uint32_t pdbMakeFolders(infrastructure::rekordbox::PdbRowWriter &rows, const std::vector<std::string> &titles,
+                             bool onlyLook = false);
 
 // Moves a run of files already in a playlist to one place, in the order
 // given, in every library on the stick named: what a batch of imported
