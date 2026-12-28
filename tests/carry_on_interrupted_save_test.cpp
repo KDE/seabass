@@ -4752,6 +4752,132 @@ int main(int argc, char **argv)
             check(error.isEmpty() && rowsOf(db) == "before " && stick.asBefore(), what + ": yes: undone: " + error.toStdString());
             std::cout << what << " (written since a finished save: said) done\n";
         }
+        // 35t. As 35r, with m.db damaged only past its first page, its size and
+        //      time as the save left them: the first page and the time say
+        //      nothing changed, and only the copy the undo makes before it
+        //      writes finds the damage (#527). Asked all the same, once: a yes is
+        //      not asked again at the second look, yet a library written after
+        //      the yes still stops the undo there, which is then no longer
+        //      offered. A stick that does not read
+        //      elsewhere, or whose backup does not, refuses. A damaged analysis
+        //      file is asked about as that, not as a library.
+        for (const std::string part : {"asked", "the stick", "the backup", "written after the yes", "analysis"}) {
+            const std::string what = "case 35t, " + part;
+            Stick stick(scratch / ("thirty-five-t-" + part.substr(0, 6)));
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-35t-") + QString::fromStdString(part), stick);
+            const fs::path db = stick.engine / "Database2" / "m.db";
+            // Pages past the first, for damage that leaves the first one whole.
+            check(runSql(db, "PRAGMA journal_mode=DELETE; CREATE TABLE t (x TEXT); INSERT INTO t VALUES ('before'); "
+                             "CREATE TABLE pad (b BLOB); INSERT INTO pad VALUES (zeroblob(16384))"),
+                  what + ": a database made");
+            const fs::path pdb = stick.pioneer / "rekordbox" / "export.pdb";
+            write(pdb, std::string(8192, 'p'));
+            const fs::path analysis = stick.pioneer / "USBANLZ" / "P001" / "00000001" / "ANLZ0000.DAT";
+            std::vector<std::string> texts = stick.files();
+            if (part == "written after the yes") {
+                texts.push_back(pathToUtf8(pdb));  // a library of the save's, compared at the second look
+            }
+            if (part == "analysis") {
+                write(analysis, "analysis\n");
+                texts.push_back(pathToUtf8(analysis));
+            }
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            pulled = false;
+            session->stage(std::make_unique<HalfChange>(QStringLiteral("test:35t"), false, db, texts, false, false));
+            session->save();
+            check(finishOne(finished).value("error").toString().isEmpty() && !session->interruptedSave() && session->canUndo(),
+                  what + ": saved");
+            const std::string saved = read(db);
+            const std::string savedPdb = read(pdb);
+            const std::string savedAnalysis = part == "analysis" ? read(analysis) : std::string();
+            // The page size, from the header, big-endian at offset 16.
+            const std::size_t pageSize = saved.size() > 18
+                ? (static_cast<std::size_t>(static_cast<unsigned char>(saved[16])) << 8) | static_cast<unsigned char>(saved[17])
+                : 0;
+            check(pageSize >= 512 && saved.size() > 3 * pageSize, what + ": m.db has pages past the first ("
+                      + std::to_string(saved.size()) + " bytes, pages of " + std::to_string(pageSize) + ")");
+            // m.db reads as far as its second page while it holds what the save
+            // left; the analysis file not at all. `also` does not read either.
+            fs::path also;
+            if (part == "the stick") {
+                also = pdb;
+            }
+            std::atomic<bool> armed{false};
+            std::atomic<bool> wrote{false};
+            const testing::ReadStops stops([&](const fs::path &asked) -> std::optional<std::size_t> {
+                std::error_code ec;
+                if (part == "analysis") {
+                    return fs::equivalent(asked, analysis, ec) && read(analysis) == savedAnalysis ? std::optional<std::size_t>(3)
+                                                                                                    : std::nullopt;
+                }
+                if (fs::equivalent(asked, db, ec) && read(db) == saved) {
+                    return 2 * pageSize;
+                }
+                const bool archive = asked.filename() == "backup.zip";
+                if ((!also.empty() && fs::equivalent(asked, also, ec)) || (part == "the backup" && archive)) {
+                    return 3;
+                }
+                // After the yes, as the rest of the stick is read: rekordbox
+                // saves to export.pdb (#491).
+                if (archive && armed && !wrote.exchange(true)) {
+                    write(pdb, savedPdb + "rekordbox saved\n");
+                }
+                return std::nullopt;
+            });
+            const QVariantMap first = undo(session);
+            const QString question = first.value("undoQuestion").toString();
+            const QString error = first.value("error").toString();
+            check(read(db) == saved && stick.lines() == std::vector<int>{1, 1, 1}
+                      && (part != "analysis" || read(analysis) == savedAnalysis),
+                  what + ": nothing is written before a yes");
+            if (part == "the stick" || part == "the backup") {
+                check(question.isEmpty() && error.contains(StickFails) && session->canUndo(),
+                      what + ": refused: " + question.toStdString() + " / " + error.toStdString());
+                std::cout << what << " (damaged past its first page, the stick does not read elsewhere: refused) done\n";
+                continue;
+            }
+            const QString damaged = part == "analysis"
+                ? QStringLiteral("Seabass can't read an analysis file any more. It is damaged. Seabass can replace it from the "
+                                 "backup, but can't keep a copy of what is there now.")
+                : QStringLiteral("Seabass can't read the Engine library any more. It is damaged. Seabass can replace it from "
+                                 "the backup, but can't keep a copy of what is there now.");
+            check(question == damaged + LosesSince, what + ": the question: " + question.toStdString() + " / " + error.toStdString());
+            std::cout << what << ": asked: " << question.toStdString() << "\n";
+            if (question.isEmpty() || !session->canUndo()) {
+                check(false, what + ": no question to say yes to, the rest is not tried");
+                continue;
+            }
+            if (part == "asked") {
+                session->declineUndoQuestion();
+                session->undoLastSaveOverAsked();
+                check(!session->writing() && session->canUndo() && read(db) == saved, what + ": a no writes nothing");
+                const QString again = undo(session).value("undoQuestion").toString();
+                check(again == damaged + LosesSince, what + ": asked again: " + again.toStdString());
+            }
+            armed = part == "written after the yes";
+            finished.clear();
+            session->undoLastSaveOverAsked();
+            const QVariantMap undone = finishOne(finished);
+            const QString after = undone.value("error").toString();
+            if (part == "written after the yes") {
+                check(wrote && undone.value("undoQuestion").toString().isEmpty()
+                          && after.contains(QStringLiteral("the rekordbox library on USB Stick S5 has changed since that save"))
+                          && read(db) == saved && read(pdb) == savedPdb + "rekordbox saved\n" && !session->canUndo(),
+                      what + ": stopped at the second look, nothing written, no longer offered: " + undone.value("undoQuestion").toString().toStdString()
+                          + " / " + after.toStdString());
+                std::cout << what << " (a library written after the yes: stopped) done\n";
+                continue;
+            }
+            check(undone.value("undoQuestion").toString().isEmpty() && after.isEmpty() && rowsOf(db) == "before "
+                      && stick.asBefore() && (part != "analysis" || read(analysis) == "analysis\n") && !session->canUndo(),
+                  what + ": yes: undone, not asked again: " + undone.value("undoQuestion").toString().toStdString() + " / "
+                      + after.toStdString());
+            check(undone.value("notes").toString().contains(part == "analysis"
+                                                                ? QStringLiteral("One file was damaged on the stick (ANLZ0000.DAT)")
+                                                                : QStringLiteral("One file was damaged on the stick (m.db)")),
+                  what + ": and says so: " + undone.value("notes").toString().toStdString());
+            std::cout << what << " (damaged past its first page after a finished save: asked, then replaced) done\n";
+        }
         // 35b. Another file does not read either, a catalog or the backup
         //      itself: the stick, not the file. Nothing asked, nothing
         //      written. The same when that shows only after the yes.

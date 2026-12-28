@@ -131,7 +131,8 @@ private:
     // logs beside them alone, for the second look after the copying.
     std::optional<ChangeOutcome> refusalOverNewerWork(SaveContext &ctx, bool librariesOnly = false) const;
     // The same after a cut-off run (compareAfterCutOff()), and after a finished
-    // save when files do not read (#519). A file that is
+    // save when files do not read (#519) or could not be copied aside before
+    // the undo writes (#527). A file that is
     // damaged, not held open, and that the undo replaces or removes is asked
     // about too, as long as the rest of the stick reads (#428). Of a library that does not
     // read only its time can tell a write after the yes, so while it can't

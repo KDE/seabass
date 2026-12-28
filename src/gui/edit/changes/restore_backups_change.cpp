@@ -1259,8 +1259,10 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
 
     // Damaged, so not copied: one the person has not said yes to, a song
     // known by its ends say, is asked about now; the rest are read once more.
-    // Nothing is written yet (#428).
-    if (m_cutOffMode && !uncopied.empty()) {
+    // Nothing is written yet (#428). After a finished save too: a database's
+    // first page and its time, which the check before went by, can read as
+    // the save left them over damage further in (#527).
+    if ((m_cutOffMode || m_after) && !uncopied.empty()) {
         for (const std::string &file : uncopied) {
             m_uncopied.insert(application::normalizedPathKey(file));
         }
