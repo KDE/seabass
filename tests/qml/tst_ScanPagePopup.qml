@@ -2046,12 +2046,19 @@ TestCase {
     // menu on a right click or a press and hold, and its cover still plays.
     function test_aDraggableRowStillClicks() {
         const t = makeDragPage();
+        // Room for a row beside the open details: with the sidebar too, this
+        // page leaves it hardly more than its cover and its buttons.
+        t.page.playlistSidebarOpen = false;
+        verify(waitForPolish(t.page));
         const row = trackRow(t, 2);
         const at = grabPoint(row);
         openRowDetails(row);
         compare(t.page.trackPanelOpen, true, "the arrow opens the details pane");
         compare(findChild(t.page, "trackDetailPanel").trackSourceId, "3");
         compare(t.card.visible, false, "and drags nothing");
+        verify(waitForPolish(t.page));
+        const buttons = findChild(row, "trackRowMenuButton").mapToItem(row, 0, 0).x;
+        verify(at.x < buttons, "pressed on the row, not on its buttons: " + at.x + ", they begin at " + buttons);
         const menu = findChild(t.page, "trackMenu");
         mouseClick(row, at.x, at.y, Qt.RightButton);
         tryCompare(menu, "opened", true);
