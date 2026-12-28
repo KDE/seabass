@@ -12,6 +12,7 @@
 #include <sqlite3.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -19,6 +20,7 @@
 #include <functional>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -32,6 +34,7 @@
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "application/use_cases/vacuum_stick_backup.hpp"
 #include "domain/product_names.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/engine_artwork.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/restored_databases.hpp"
@@ -659,6 +662,40 @@ void pulledBetweenTwoLogs()
 
 }  // namespace
 
+#if !defined(_WIN32)
+// A restore whose last flush fails notes nothing on the stick: the record
+// would vouch for a library that perhaps did not arrive (#532). One that is
+// there goes, and none is made until the stick was unplugged.
+void aFlushThatFailsLeavesNoRecord()
+{
+    Case c("flush_fails");
+    const auto noted = [&c] { return stick_backup::readRestoredDatabases(c.target).count(Database) == 1; };
+    const auto restore = [&c](std::optional<EarlierFailedFlush> earlier, bool fails) {
+        RestoreOptions options;
+        options.archivePath = c.backup.archivePath;
+        options.targetRoot = c.target;
+        options.targetLabel = "OTHER";
+        options.targetIsStick = true;
+        options.earlierFailedFlush = earlier;
+        if (fails) {
+            seabass::infrastructure::setFilesystemFlushForTests([](const std::string &, std::error_code &error) {
+                error = std::error_code(EIO, std::generic_category());
+                return seabass::infrastructure::FilesystemFlush::Failed;
+            });
+        }
+        const RestoreSummary summary = RestoreStickBackup::execute(options);
+        seabass::infrastructure::setFilesystemFlushForTests({});
+        return summary;
+    };
+    expect(restore({}, true).flushFailed && !noted(), "the last flush fails: nothing is noted");
+    restore(EarlierFailedFlush{}, false);
+    expect(!noted(), "nor by the next restore, the stick not unplugged");
+    expect(restore(EarlierFailedFlush{true, false}, false).status == RestoreSummary::Status::Restored && noted(),
+           "unplugged since: noted");
+    expect(restore({}, true).flushFailed && !noted(), "an earlier restore's record goes when it fails");
+}
+#endif
+
 int main(int argc, char **argv)
 {
     if (argc == 3 && std::string(argv[1]) == "--write") {
@@ -688,6 +725,7 @@ int main(int argc, char **argv)
         // It only reads: the covers are begun, and stopped as they are committed.
         lockedByAnotherProgram("for reading", "BEGIN; SELECT * FROM AlbumArt;");
 #if !defined(_WIN32)
+        aFlushThatFailsLeavesNoRecord();
         notReadAgain(Logs::None, false);
         notReadAgain(Logs::Journal, false);
         notReadAgain(Logs::None, true);

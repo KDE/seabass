@@ -19,6 +19,7 @@
 #include "application/use_cases/format_usb_stick.hpp"
 #include "domain/usb_filesystem.hpp"
 #include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/failed_flushes.hpp"
 #include "gui/edit/unfinished_restores.hpp"
 #include "gui/write_guard.hpp"
 #include "infrastructure/media/media_factory.hpp"
@@ -481,6 +482,7 @@ void FormatUsbController::onFormatFinished()
     // Nothing of the half-restored library is left to finish (#232).
     for (const QString &strongId : formatted) {
         UnfinishedRestoreStore().remove(strongId);
+        FailedFlushStore().remove(strongId);
     }
     setStatusMessage(QStringLiteral("Drive formatted successfully."));
     emit actionFeedback(QStringLiteral("Your USB stick has been formatted. All the data that once was on it is now gone, gone, gone with the wind..."), false);

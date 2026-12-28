@@ -47,6 +47,9 @@ struct CloneStickOptions
     // Overlay (default): files on the target that are not in the source
     // stay. Exact: they are removed after the copy.
     bool exact = false;
+    // Of the target; see RestoreOptions.
+    std::optional<EarlierFailedFlush> earlierFailedFlush;
+    std::function<void()> onFlushFailed;
     CancellationToken cancel = CancellationToken::none();
     std::function<void(const CloneProgress &)> onProgress;
     RestoredLibraryCheck libraryCheck;

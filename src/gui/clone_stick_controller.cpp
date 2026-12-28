@@ -21,6 +21,7 @@
 #include "gui/stick_backup_paths.hpp"
 #include "gui/edit/archive_location.hpp"
 #include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/failed_flushes.hpp"
 #include "gui/edit/unfinished_restores.hpp"
 #include "gui/future_result.hpp"
 #include "gui/stick_events.hpp"
@@ -515,6 +516,9 @@ void CloneStickController::start(bool exact)
     options.backup.conflictingProcessProbe = [] { return infrastructure::system::isConflictingDjSoftwareRunning(); };
     options.libraryCheck = withSchemaWording(infrastructure::engine::checkRestoredEngineLibrary);
     options.targetLabel = m_targetLabel.toStdString();
+    const QString flushKey = FailedFlushStore::keyFor(m_targetIdAtRead, m_targetRoot);
+    options.earlierFailedFlush = FailedFlushStore().find(flushKey);
+    options.onFlushFailed = [flushKey, place = m_targetRoot] { FailedFlushStore().noteFailed(flushKey, place); };
     QPointer<CloneStickController> self(this);
     auto lastPost = std::make_shared<std::chrono::steady_clock::time_point>();
     options.onProgress = [self, lastPost](const CloneProgress &progress) {
@@ -636,8 +640,11 @@ void CloneStickController::onRunFinished()
         }
         // The target now holds the whole source: a restore that did not
         // finish on it is nothing left to finish (#232).
-        if (result->refusal.isEmpty() && status == Status::Cloned && !m_targetIdAtRead.isEmpty()) {
-            UnfinishedRestoreStore().remove(m_targetIdAtRead);
+        if (result->refusal.isEmpty() && status == Status::Cloned) {
+            if (!m_targetIdAtRead.isEmpty()) {
+                UnfinishedRestoreStore().remove(m_targetIdAtRead);
+            }
+            FailedFlushStore().remove(FailedFlushStore::keyFor(m_targetIdAtRead, m_targetRoot));
         }
     } else {
         m_writeHold.release();
@@ -715,7 +722,8 @@ void CloneStickController::onRunFinished()
     QString notesAfter;
     if (o.restoreStarted) {
         for (const std::string &sentence :
-             {application::libraryKeptSentence(o.restore), application::repairedSentence(o.restore), application::spellingSentence(o.restore), application::coverLinksSentence(o.restore)}) {
+             {o.status == CloneStickOutcome::Status::ClonedWithProblems ? application::failedFlushSentence(o.restore) : std::string(),
+              application::libraryKeptSentence(o.restore), application::repairedSentence(o.restore), application::spellingSentence(o.restore), application::coverLinksSentence(o.restore)}) {
             if (!sentence.empty()) {
                 notesAfter += QLatin1Char(' ') + QString::fromStdString(sentence);
             }

@@ -367,6 +367,103 @@ int main()
         std::cout << "case last-flush-fails (the last files are on the drive before extras are removed) OK\n";
     }
 
+    // ---- A flush that failed is told at once, and what a later restore makes of it (#532) ----
+    for (const bool inTheMiddle : {true, false}) {
+        Fixture f(inTheMiddle ? "told-group" : "told-last", 20, 10);
+        assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
+        const fs::path extra = f.target / "extra-not-in-the-backup.txt";
+        writeFile(extra, "only on the drive", 1'600'000'000);
+        const fs::path leftover = f.target / "Contents" / seabass::pathFromUtf8("half.mp3" + std::string(RestoreTempSuffix));
+        RestoreOptions options = f.restore;
+        options.targetIsStick = true;
+        options.exact = true;
+        options.flushGroupFiles = inTheMiddle ? 5 : 100'000;
+        int told = 0;
+        options.onFlushFailed = [&told] { ++told; };
+        const std::string prefix = seabass::pathToUtf8(f.target);
+        bool fails = true;
+        bool pulled = false;
+        seabass::infrastructure::setFilesystemFlushForTests([&](const std::string &path, std::error_code &error) {
+            if (!fails || path.rfind(prefix, 0) != 0) {
+                return seabass::infrastructure::FilesystemFlush::Done;
+            }
+            if (pulled) {
+                fs::remove_all(f.target);
+            }
+            error = std::error_code(EIO, std::generic_category());
+            return seabass::infrastructure::FilesystemFlush::Failed;
+        });
+        const auto has = [](const RestoreSummary &summary, const char *text) {
+            return failedFlushSentence(summary).find(text) != std::string::npos;
+        };
+        const RestoreSummary lost = RestoreStickBackup::execute(options);
+        assert(told > 0 && lost.flushFailed && !lost.flushFailedAgain && has(lost, "Unplug it"));
+        assert((lost.status == RestoreSummary::Status::Failed) == inTheMiddle);
+        assert(!inTheMiddle || lost.message.find("Unplug it") != std::string::npos);
+
+        // Again at once: nothing goes, whatever reads well, and the restore
+        // is not told as done, exact or not.
+        fails = false;
+        told = 0;
+        options.flushGroupFiles = 100'000;
+        options.earlierFailedFlush = EarlierFailedFlush{};
+        writeFile(leftover, "half", 1'600'000'000);
+        for (const bool exact : {true, false}) {
+            options.exact = exact;
+            const RestoreSummary again = RestoreStickBackup::execute(options);
+            assert(again.status == RestoreSummary::Status::RestoredWithProblems && again.writeErrors.empty() && told == 0);
+            assert(again.flushFailedEarlier && !again.flushFailed && has(again, "Unplug it"));
+            assert(fs::exists(extra) && again.extrasRemoved == 0 && fs::exists(leftover) && "nothing at all is removed");
+        }
+
+        // Unplugged since. A file can have arrived with its size and time
+        // but not its content: it is found and written again.
+        const fs::path track = [&f] {
+            for (const auto &entry : fs::recursive_directory_iterator(f.target / "PIONEER")) {
+                if (entry.is_regular_file() && entry.file_size() > 0) {
+                    return entry.path();
+                }
+            }
+            return fs::path();
+        }();
+        assert(!track.empty());
+        const auto time = fs::last_write_time(track);
+        writeFile(track, std::string(fs::file_size(track), '#'), 0);
+        fs::last_write_time(track, time);
+        options.exact = true;
+        options.earlierFailedFlush = EarlierFailedFlush{true, false};
+        const RestoreSummary done = RestoreStickBackup::execute(options);
+        assert(done.status == RestoreSummary::Status::Restored && done.filesRepaired == 1 && done.extrasRemoved == 1);
+        assert(failedFlushSentence(done).empty() && !fs::exists(leftover));
+        assertSameTree(f.stick, f.target);
+
+        // It fails again after that: another stick, not unplugging for ever.
+        fails = true;
+        fs::remove_all(f.target / "PIONEER");
+        for (const auto &earlier : {EarlierFailedFlush{true, false}, EarlierFailedFlush{false, true}}) {
+            options.earlierFailedFlush = earlier;
+            const RestoreSummary failing = RestoreStickBackup::execute(options);
+            assert(failing.flushFailed && failing.flushFailedAgain && has(failing, "use another one") && !has(failing, "Unplug it"));
+        }
+
+        // A folder is not unplugged.
+        options.earlierFailedFlush.reset();
+        options.targetIsStick = false;
+        fs::remove_all(f.target / "PIONEER");
+        const RestoreSummary folder = RestoreStickBackup::execute(options);
+        assert(folder.flushFailed && !has(folder, "Unplug") && has(folder, "another drive"));
+
+        // The drive goes: that is no lost write, and nothing is told.
+        options.targetIsStick = true;
+        fs::remove_all(f.target / "PIONEER");
+        told = 0;
+        pulled = true;
+        const RestoreSummary gone = RestoreStickBackup::execute(options);
+        seabass::infrastructure::setFilesystemFlushForTests({});
+        assert(gone.driveRemoved && told == 0 && !gone.flushFailed);
+        std::cout << "case " << (inTheMiddle ? "told-group" : "told-last") << " (told, and nothing removed until it was unplugged) OK\n";
+    }
+
     // ---- Files are closed later, by other threads (#524): each flush waits for all of them, a database set's
     // never go that way, and what lands has the backup's bytes, name and time, over an older file too ----
     {

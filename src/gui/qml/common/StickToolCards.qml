@@ -397,6 +397,12 @@ Item {
         return reg.unfinishedRestoreAt(root.mountPoint) || ({});
     }
     readonly property bool restoreNotFinished: root.unfinishedRestore.found === true
+    // A restore or a copy whose last files did not all arrive (#532): what
+    // is read of the stick until it is unplugged says nothing about it.
+    readonly property string notAllTakenText: root.unfinishedRestore.notAllTaken !== true ? ""
+        : root.unfinishedRestore.notAllTakenAgain === true
+          ? "This USB Stick again did not take everything written to it. It is probably failing: use another one"
+          : "This USB Stick did not take everything written to it. Unplug it and plug it in again"
     function jobReason(action) {
         const reg = root.editRegistry;
         if (!root.hasRow || reg === null || reg === undefined || typeof reg.jobRefusal !== "function") {
@@ -730,6 +736,9 @@ Item {
                     if (root.scanningBackups) {
                         return "Scanning existing backups...";
                     }
+                    if (root.notAllTakenText.length > 0) {
+                        return root.notAllTakenText;
+                    }
                     switch (root.adviceState) {
                     // Not urged to update where that may lose the newer library.
                     case "outdated": return root.advice.newerUnknown === true ? root.advice.detail + pending
@@ -796,7 +805,8 @@ Item {
                 readOnlyReason: !root.hasKnownLibrary && root.stickNotWritable ? root.writeBlockNote : root.lockNote
                 readOnlyMarked: root.lockedByOther || root.stickReadOnly
                 onReadOnlyClicked: root.explainWriteBlock()
-                cardSubtitle: root.restoreNotFinished
+                cardSubtitle: root.notAllTakenText.length > 0 ? root.notAllTakenText
+                    : root.restoreNotFinished
                     ? "Restore not finished: restore " + root.unfinishedRestore.backupName + " again to finish it"
                     : root.hasKnownLibrary
                     ? (root.currentArchivePath.length > 0

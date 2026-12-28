@@ -1717,6 +1717,8 @@ if(SEABASS_GUI AND Qt6_FOUND)
         src/gui/edit/staged_edits_store.cpp
         src/gui/edit/unfinished_restores.hpp
         src/gui/edit/unfinished_restores.cpp
+        src/gui/edit/failed_flushes.hpp
+        src/gui/edit/failed_flushes.cpp
         src/gui/sleep_inhibitor.hpp
         src/gui/sleep_inhibitor.cpp
         src/gui/edit/format_write_session.hpp
@@ -5244,6 +5246,12 @@ if(TARGET seabass_edit)
     target_include_directories(unfinished_restores_test PRIVATE src)
     target_link_libraries(unfinished_restores_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core)
     add_test(NAME unfinished_restores_test COMMAND unfinished_restores_test)
+
+    # The sticks that did not take everything written to them (#532).
+    add_executable(failed_flushes_test tests/failed_flushes_test.cpp)
+    target_include_directories(failed_flushes_test PRIVATE src)
+    target_link_libraries(failed_flushes_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core)
+    add_test(NAME failed_flushes_test COMMAND failed_flushes_test)
 
     # The backup advisor's forget() against a step queued, running, or
     # waiting on the cue pass, through its fingerprint reader seam.

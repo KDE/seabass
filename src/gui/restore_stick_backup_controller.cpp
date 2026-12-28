@@ -26,6 +26,7 @@
 
 #include "gui/stick_backup_paths.hpp"
 #include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/failed_flushes.hpp"
 #include "gui/edit/stick_trouble_notes.hpp"
 #include "gui/drive_walk.hpp"
 #include "gui/future_result.hpp"
@@ -920,7 +921,8 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     };
     // Awake for the whole restore: see SleepInhibitor.
     auto keepAwake = SleepInhibitor::hold(QStringLiteral("Restoring a stick backup"));
-    m_restoreWatcher.setFuture(QtConcurrent::run([keepAwake, options]() {
+    const QString flushKey = FailedFlushStore::keyFor(m_lastTargetIdentity, targetRoot);
+    m_restoreWatcher.setFuture(QtConcurrent::run([keepAwake, options, flushKey, targetRoot]() {
         auto result = std::make_shared<RestoreResult>();
         result->refusal = refuseIfDjSoftwareRunning();
         if (!result->refusal.isEmpty()) {
@@ -935,7 +937,15 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
             : std::nullopt;
         RestoreOptions run = options;
         run.readErrorsSeen = readErrorsNoted(stick);
+        const FailedFlushStore flushes;
+        if (options.targetIsStick) {
+            run.earlierFailedFlush = flushes.find(flushKey);
+            run.onFlushFailed = [&flushes, &flushKey, &targetRoot] { flushes.noteFailed(flushKey, targetRoot); };
+        }
         result->summary = RestoreStickBackup::execute(run);
+        if (recordEndingFor(result->summary).kind == RecordEnding::Kind::Complete && run.earlierFailedFlush) {
+            flushes.remove(flushKey);
+        }
         if (result->summary.filesUnreadable > 0 || result->summary.filesRepaired > 0
             || result->summary.filesFoundBadNotWritten > 0) {
             noteStickTrouble(stick, domain::StickTroubleNote::Event::ReadError);
@@ -1309,14 +1319,18 @@ RestoreStickBackupController::recordEndingFor(const RestoreSummary &s)
     // finding of the library check, a file the backup holds only in part,
     // one it refuses to place) do not make it half restored, and restoring
     // again would not change them.
-    const bool everyFileThere = s.writeErrors.empty() && !s.archiveReadFailed && s.databasesNotConfirmed == 0;
+    const bool everyFileThere = s.writeErrors.empty() && !s.archiveReadFailed && s.databasesNotConfirmed == 0
+                                && !s.flushFailedEarlier;
     switch (s.status) {
     case RestoreSummary::Status::Restored:
         return {RecordEnding::Kind::Complete, 0};
     case RestoreSummary::Status::RestoredWithProblems:
         return everyFileThere ? RecordEnding{RecordEnding::Kind::Complete, 0}
                               : RecordEnding{RecordEnding::Kind::EndedWithProblems,
-                                             static_cast<qint64>(s.writeErrors.size() + s.databasesNotConfirmed)};
+                                             // Of a flush that failed nobody knows how many files it lost.
+                                             s.flushFailed || s.flushFailedEarlier
+                                                 ? 0
+                                                 : static_cast<qint64>(s.writeErrors.size() + s.databasesNotConfirmed)};
     case RestoreSummary::Status::Cancelled:
     case RestoreSummary::Status::Failed:
         break;
@@ -1395,7 +1409,9 @@ QVariantMap RestoreStickBackupController::unfinishedRestoreFor(const QString &ta
     }
     const UnfinishedRestore &r = found.restore;
     const QFileInfo archive(r.archivePath);
+    const auto flush = FailedFlushStore().find(FailedFlushStore::keyFor(id, targetRoot));
     return {{QStringLiteral("found"), true},
+            {QStringLiteral("notAllTaken"), flush && !flush->unplugged},
             {QStringLiteral("backupName"), r.backupName},
             {QStringLiteral("archivePath"), r.archivePath},
             {QStringLiteral("archiveFound"), archive.exists()},
@@ -1427,6 +1443,9 @@ namespace {
 // got there (the problems were of another kind).
 QString unfinishedSentence(const RestoreSummary &s)
 {
+    if (const std::string advice = application::failedFlushSentence(s); !advice.empty()) {
+        return QLatin1Char(' ') + QString::fromStdString(advice);
+    }
     const std::size_t missed = s.writeErrors.size();
     if (missed == 0 && !s.archiveReadFailed) {
         return {};

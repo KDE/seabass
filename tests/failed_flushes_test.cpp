@@ -1,0 +1,123 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// FailedFlushStore (#532): a note stands until its stick is seen gone, over
+// a restart of Seabass too; a failure after that is told as the second; and
+// a note that cannot be written holds for this run. And what a stick's card
+// asks: EditSessionRegistry answers by the mount point.
+
+#include <QCoreApplication>
+#include <QFile>
+
+#include <filesystem>
+#include <iostream>
+
+#include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/failed_flushes.hpp"
+#include "gui/stick_events.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "nothing_else_running.hpp"
+#include "scratch_path.hpp"
+
+using seabass::gui::EditSessionRegistry;
+using seabass::gui::FailedFlushStore;
+namespace fs = std::filesystem;
+
+namespace
+{
+int failures = 0;
+
+void check(bool ok, const char *what)
+{
+    std::cout << (ok ? "ok: " : "FAILED: ") << what << std::endl;
+    failures += ok ? 0 : 1;
+}
+
+enum class Is { Unknown, Standing, StandingAgain, Unplugged };
+
+Is state(const FailedFlushStore &store, const QString &key)
+{
+    const auto flush = store.find(key);
+    return !flush ? Is::Unknown : flush->unplugged ? Is::Unplugged : flush->again ? Is::StandingAgain : Is::Standing;
+}
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    seabass::tests::assumeNothingElseRunning();
+    QCoreApplication app(argc, argv);
+    const fs::path scratch = seabass::testing::scratchRoot() / "failed-flushes";
+    fs::remove_all(scratch);
+    seabass::testing::sandboxSeabassHome(scratch / "home");
+    const QString path = QString::fromStdString(seabass::pathToGenericUtf8(scratch / "sub" / "failed-flushes.json"));
+    const FailedFlushStore store(path);
+    const QString a = QStringLiteral("hw:A");
+    const QString placeA = QStringLiteral("/media/A");
+    const QString placeB = QStringLiteral("/media/B");
+    const QString nameless = FailedFlushStore::keyFor({}, placeB);
+    check(FailedFlushStore::keyFor(a, placeA) == a && nameless != placeB, "the key is the stick's identity, else its place");
+
+    store.stickGone(placeA);
+    store.remove(a);
+    check(state(store, a) == Is::Unknown && !QFile::exists(path), "nothing noted: nothing written");
+
+    store.noteFailed(a, placeA);
+    store.noteFailed(a, placeA);
+    check(state(store, a) == Is::Standing, "a failed flush, and the next one of the same restore");
+    check(state(FailedFlushStore(path), a) == Is::Standing, "Seabass started again: it stands");
+    store.stickGone(placeB);
+    check(state(store, a) == Is::Standing, "another stick gone: it stands");
+    store.stickGone(placeA);
+    check(state(store, a) == Is::Unplugged, "the stick gone");
+    store.noteFailed(a, placeB);
+    check(state(store, a) == Is::StandingAgain, "failed again after that");
+    store.stickGone(placeB);
+    store.noteFailed(a, placeA);
+    check(state(store, a) == Is::StandingAgain, "and again");
+
+    // As Seabass starts.
+    store.noteFailed(nameless, placeB);
+    store.sticksAtStart({{placeA, a}, {placeB, nameless}});
+    check(state(store, a) == Is::StandingAgain && state(store, nameless) == Is::Standing, "both still there: both stand");
+    store.sticksAtStart({{placeA, QStringLiteral("hw:C")}, {placeB, nameless}});
+    check(state(store, a) == Is::Unplugged && state(store, nameless) == Is::Standing, "another stick at the place of one");
+    store.stickGone(placeB);
+    check(state(store, nameless) == Is::Unknown, "a stick without an identity: its note goes with it");
+    store.remove(a);
+    check(state(store, a) == Is::Unknown, "removed");
+
+    // A folder in the way: the file can be neither read nor written.
+    QFile::remove(path);
+    fs::create_directories(scratch / "sub" / "failed-flushes.json" / "in the way");
+    store.noteFailed(a, placeA);
+    check(state(FailedFlushStore(path), a) == Is::Standing, "cannot be written: this run knows it all the same");
+    store.stickGone(placeA);
+    check(state(store, a) == Is::Unplugged, "and that the stick went");
+    store.remove(a);
+    check(state(store, a) == Is::Unknown, "and that it is over");
+
+    // What the stick's card asks.
+    EditSessionRegistry *registry = EditSessionRegistry::instance();
+    EditSessionRegistry::setStickIdentityProbeForTesting([&](const QString &root) {
+        return root == placeA ? EditSessionRegistry::ProbedIdentity{a, true} : EditSessionRegistry::ProbedIdentity{};
+    });
+    const auto said = [&](const QString &place, const char *what) {
+        return registry->unfinishedRestoreAt(place).value(QLatin1String(what)).toBool();
+    };
+    const int before = registry->unfinishedRestoresRevision();
+    FailedFlushStore().noteFailed(a, placeA);
+    FailedFlushStore().noteFailed(nameless, placeB);
+    check(registry->unfinishedRestoresRevision() > before, "a card reads it again");
+    check(said(placeA, "notAllTaken") && !said(placeA, "notAllTakenAgain") && said(placeB, "notAllTaken"), "told by the place");
+    seabass::gui::StickEvents::instance().announceStickGone(placeA);
+    check(!said(placeA, "notAllTaken") && said(placeB, "notAllTaken"), "not once the stick went");
+    FailedFlushStore().noteFailed(a, placeA);
+    check(said(placeA, "notAllTaken") && said(placeA, "notAllTakenAgain"), "the second time is told as that");
+    EditSessionRegistry::setStickIdentityProbeForTesting({});
+
+    std::error_code ec;
+    fs::remove_all(scratch, ec);
+    std::cout << (failures == 0 ? "failed_flushes_test: ok\n" : "failed_flushes_test: FAILED\n");
+    return failures == 0 ? 0 : 1;
+}

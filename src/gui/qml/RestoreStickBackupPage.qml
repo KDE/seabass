@@ -231,6 +231,10 @@ Page {
         } else {
             text += "That backup is chosen below: restore it again to finish.";
         }
+        if (r.notAllTaken === true) {
+            // Until then the computer's memory answers for it (#532).
+            text += " Unplug the stick and plug it in again first.";
+        }
         return text;
     }
     // The drive the backup of its unfinished restore was chosen for, once, so a backup the user

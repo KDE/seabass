@@ -554,6 +554,27 @@ TestCase {
         compare(restore.cardSubtitleIcon, "");
     }
 
+    // A stick that did not take everything (#532): not "up to date", nor to
+    // be restored again at once.
+    function test_cardsSayAStickDidNotTakeEverything_data() {
+        return [{tag: "first", again: false, says: "This USB Stick did not take everything written to it. Unplug it and plug it in again"},
+                {tag: "again", again: true, says: "This USB Stick again did not take everything written to it. It is probably failing: use another one"}];
+    }
+    function test_cardsSayAStickDidNotTakeEverything(data) {
+        const registry = createTemporaryObject(unfinishedRegistryComponent, testCase);
+        registry.unfinished = {"/media/MAIN": {found: true, backupName: "MAIN 2026-12-20", notAllTaken: true,
+                                               notAllTakenAgain: data.again}};
+        const cards = makeCards(makeStick({}), "backup", {"/media/MAIN": makeAdvice({state: "current"})}, {editRegistry: registry});
+        const backup = card(cards, "Full Stick Backup");
+        const restore = card(cards, "Restore Backup");
+        compare(backup.cardSubtitle, data.says);
+        compare(restore.cardSubtitle, data.says);
+        registry.unfinished = {"/media/MAIN": {found: true, backupName: "MAIN 2026-12-20"}};
+        registry.unfinishedRestoresRevision += 1;
+        tryCompare(backup, "cardSubtitle", "Full stick backup is up to date");
+        tryVerify(() => restore.cardSubtitle.indexOf("Restore not finished") === 0, 2000, restore.cardSubtitle);
+    }
+
     function test_aLoneCardKeepsItsColumnWidth() {
         const two = makeCards(makeStick({}), "explore", {});
         const columnWidth = shownCards(two)[0].width;

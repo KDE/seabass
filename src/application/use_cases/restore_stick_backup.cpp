@@ -862,7 +862,8 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
 {
     RestorePlan plan;
     const fs::path &targetRoot = options.targetRoot;
-    plan.restoredRecord = makesCoversLabelProof(options, manifest)
+    // Nor after a flush that failed (#532): the database is written again.
+    plan.restoredRecord = makesCoversLabelProof(options, manifest) && !options.earlierFailedFlush
                               ? infrastructure::stick_backup::vouchedRestoredDatabases(targetRoot, options.targetLabel)
                               : infrastructure::stick_backup::RestoredDatabases{};
     const infrastructure::stick_backup::RestoredDatabases &restored = plan.restoredRecord;
@@ -2106,6 +2107,23 @@ std::string spellingSentence(const RestoreSummary &summary)
                        "nothing to do.";
 }
 
+std::string failedFlushSentence(const RestoreSummary &summary)
+{
+    if (!summary.flushFailed && !summary.flushFailedEarlier) {
+        return {};
+    }
+    if (!summary.targetIsStick) {
+        return "This drive did not take everything written to it, so some files may be missing or damaged. Restore to "
+               "another drive.";
+    }
+    if (summary.flushFailedAgain) {
+        return "This USB Stick did not take everything written to it, again after it was unplugged and plugged in. It is "
+               "probably failing: use another one.";
+    }
+    return "This USB Stick did not take everything written to it, so some files may be missing or damaged. Unplug it, plug "
+           "it in again, then start again.";
+}
+
 std::string repairedSentence(const RestoreSummary &summary)
 {
     std::string said;
@@ -2714,7 +2732,8 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     // Only with a reason to doubt the drive (#407): otherwise a file with
     // the backup's size and mtime is the backup's, and is not read. Its
     // part of the bar is the same either way: read, or done from the start.
-    const bool checkUnchanged = options.checkEveryFile || options.readErrorsSeen || plan.targetStatFailed;
+    const bool checkUnchanged = options.checkEveryFile || options.readErrorsSeen || plan.targetStatFailed
+                                || (options.earlierFailedFlush && options.earlierFailedFlush->unplugged);
     bar.toRead = plan.totalBytes - plan.bytesToWrite;
     const bool writesAfter = plan.bytesToWrite > 0;
     const bool comparedAll = !checkUnchanged || compareContent(
@@ -2765,6 +2784,17 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             summary.warnings.push_back("Nothing was removed from the drive, because " + reason
                                        + ", so Seabass cannot tell which files are extra.");
         }
+        extras.clear();
+        undecidedOnTarget.clear();
+    }
+    summary.targetIsStick = options.targetIsStick;
+    summary.flushFailedEarlier = options.earlierFailedFlush && !options.earlierFailedFlush->unplugged;
+    summary.flushFailedAgain = summary.flushFailedEarlier && options.earlierFailedFlush->again;
+    if (summary.flushFailedEarlier) {
+        // Every file reads well from the computer's memory, and the flush
+        // that lost some of them has been reported (#532).
+        summary.warnings.push_back(std::string("not everything an earlier restore or copy wrote reached this USB Stick")
+                                   + (extras.empty() ? "" : ", so nothing was removed from it"));
         extras.clear();
         undecidedOnTarget.clear();
     }
@@ -3108,12 +3138,28 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                                              : std::string())
                           + " Reconnect it and restore again to continue where this left off.";
     };
+    // Told at once: a crash after it must not lose it.
+    const auto noteFlushFailed = [&] {
+        std::error_code thereEc;
+        if (!fs::is_directory(longPathSafe(options.targetRoot), thereEc)) {
+            return;  // gone, and nothing of it is in the computer's memory any more
+        }
+        summary.flushFailed = true;
+        summary.flushFailedAgain = options.earlierFailedFlush
+                                   && (options.earlierFailedFlush->unplugged || options.earlierFailedFlush->again);
+        if (options.onFlushFailed) {
+            options.onFlushFailed();
+        }
+    };
     const auto stoppedByCancel = [&]() -> RestoreSummary & {
         reporter.finish();
         summary.status = RestoreSummary::Status::Cancelled;
         summary.message = summary.writeErrors.empty()
                               ? "cancelled; files already restored are complete, nothing half-written was left behind"
                               : "cancelled; the files already restored could not all be written out to the drive";
+        if (const std::string advice = failedFlushSentence(summary); !advice.empty()) {
+            summary.message += ". " + advice;
+        }
         return summary;
     };
     for (const PlannedEntry &file : plan.files) {
@@ -3123,6 +3169,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         setUnderWay = file.databaseMember ? file.setMainPath : std::string();
         if (!sameSet && options.cancel.cancelled()) {
             if (std::string flushError = flushWritten(); !flushError.empty()) {
+                noteFlushFailed();
                 summary.writeErrors.push_back(std::move(flushError));
             }
             return stoppedByCancel();
@@ -3346,6 +3393,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                 // system reports a failed write once per file handle, so the
                 // flush at the end would not see it again.)
                 reporter.finish();
+                noteFlushFailed();
                 summary.writeErrors.push_back("the restored files could not all be written out to the drive: " + groupError);
                 noteTargetWriteFailed(0);
                 if (!fs::is_directory(options.targetRoot, ec)) {
@@ -3353,8 +3401,8 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                     driveGone(written.size() - flushedFiles);
                 } else {
                     summary.status = RestoreSummary::Status::Failed;
-                    summary.message = "the drive did not take the files written to it (" + groupError
-                                      + "); the restore was stopped, and nothing was removed from the drive. Restore again to continue.";
+                    summary.message = "the restore was stopped (" + groupError + "), and nothing was removed. "
+                                      + failedFlushSentence(summary);
                 }
                 return summary;
             }
@@ -3372,6 +3420,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         if (flushError.empty()) {
             return true;
         }
+        noteFlushFailed();
         if (!std::exchange(flushFailed, true)) {
             summary.writeErrors.push_back(std::move(flushError));
         }
@@ -3432,7 +3481,10 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     // remove as an extra is left to that removal (below), which takes it
     // only once the main file is really gone. A record whose aside is gone
     // goes too.
-    {
+    //
+    // Not while the drive may lack what it was given (#532): the log set
+    // aside is then perhaps all there is.
+    if (!flushFailed && !summary.flushFailedEarlier) {
         std::set<std::string> settledMains;
         for (const PlannedEntry &file : plan.files) {
             if (file.databaseMember && file.setMainPath == file.name && setsNotPlaced.count(file.name) == 0) {
@@ -3953,7 +4005,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     // has now, and the label it was made label-proof for. Without this a
     // clone read as behind its own backup a second after it finished, and
     // every run wrote the database again.
-    {
+    const auto noteRestoredDatabases = [&] {
         // Validated as it was read (restored_databases.cpp): every string in
         // it is UTF-8 and every file a plain path under the library's
         // Artwork folder, so nothing below can throw on one. The plan's
@@ -3966,7 +4018,8 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         const bool recordFileThere = fs::exists(longPathSafe(recordFile), ec);
         ec.clear();
         infrastructure::stick_backup::RestoredDatabases record;
-        if (engineMain != nullptr && setsNotPlaced.count(engineMain->setMainPath) == 0 && !coverStepFailed) {
+        if (engineMain != nullptr && setsNotPlaced.count(engineMain->setMainPath) == 0 && !coverStepFailed
+            && !flushFailed && !summary.flushFailedEarlier) {
             // Only what this run knows to be a restore's work. Anything
             // else that is not the backup's any more, another program wrote
             // (#518). Also when no cover was written: the fingerprint is
@@ -4028,14 +4081,20 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             }
             ec.clear();
         }
-    }
+    };
+    noteRestoredDatabases();
 
     // The last flush of the restore: everything above, the removals and
     // the records too, on the drive before it says it is done.
     progress.currentFile.clear();
     report(RestoreProgress::Phase::Flushing);
+    const bool recordStands = !flushFailed && !summary.flushFailedEarlier;
     if (!flushTheRest()) {
         return summary;
+    }
+    if (recordStands && flushFailed) {
+        // Then it vouches for nothing: taken away again.
+        noteRestoredDatabases();
     }
     wrote(bytesPassed);
     report(RestoreProgress::Phase::Flushing);

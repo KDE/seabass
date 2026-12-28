@@ -1386,6 +1386,9 @@ void MediaController::applyDetected(Detected found, bool answersTheDrives)
     for (const std::string &mountPoint : anonymousArrived) {
         StickEvents::instance().announceStickBack(qtPathFromUtf8(mountPoint), QString(), QString());
     }
+    if (answersTheDrives) {
+        emit sticksListed();
+    }
     queueAutoMounts();
 }
 

@@ -630,6 +630,14 @@ TestCase {
         tryCompare(note, "visible", true);
         const text = findChild(page, "unfinishedNoteText").text;
         verify(text.indexOf("OTHER") >= 0 && text.indexOf("did not finish") >= 0, text);
+        verify(text.indexOf("Unplug") < 0, text);
+        const flushed = {found: true, backupName: "OTHER", archivePath: other, archiveFound: true, notAllTaken: true};
+        const asItWas = controller.unfinished;
+        controller.unfinished = {"/media/STICK": flushed};
+        controller.unfinishedRevision += 1;
+        tryVerify(() => findChild(page, "unfinishedNoteText").text.endsWith("Unplug the stick and plug it in again first."));
+        controller.unfinished = asItWas;
+        controller.unfinishedRevision += 1;
         compare(controller.archivePath, other, "the backup of the unfinished restore is chosen");
         verify(controller.analyzeCalls.indexOf("/media/STICK") >= 0, "and compared with the stick");
 

@@ -87,6 +87,16 @@ struct RestoreExtraStamp {
     bool operator==(const RestoreExtraStamp &) const = default;
 };
 
+// What is known of a flush that failed on this stick before (#532). The
+// system reports a lost write once and keeps the files in its memory, where
+// they read well until the stick is unplugged: only then can anybody tell
+// what is on it.
+struct EarlierFailedFlush
+{
+    bool unplugged = false;  // since then: what is read now is the stick's
+    bool again = false;      // it had failed before that, and was unplugged in between
+};
+
 struct RestoreOptions
 {
     std::filesystem::path archivePath;
@@ -104,6 +114,14 @@ struct RestoreOptions
     // size and mtime).
     bool checkEveryFile = false;
     bool readErrorsSeen = false;
+    // A flush of an earlier restore or clone failed on this stick. Not
+    // unplugged since, nothing is removed from it and the restore ends with
+    // problems. Unplugged since, every file that looks unchanged is compared:
+    // the size and time of one can have arrived without its content.
+    std::optional<EarlierFailedFlush> earlierFailedFlush;
+    // Told as soon as a flush fails with the target still there, from the
+    // thread of the restore.
+    std::function<void()> onFlushFailed;
     // The target is already partly restored by an earlier restore that
     // did not finish (#232): a Carry On, or a restore onto a stick noted
     // as half restored. A run stopped before it writes leaves it so, and
@@ -326,6 +344,14 @@ struct RestoreSummary
     // one of them is set.
     bool archiveReadFailed = false;
     bool targetWriteFailed = false;
+    // A flush of this run failed, the target still there; and one of an
+    // earlier run had, the stick not unplugged since (RestoreOptions::
+    // earlierFailedFlush). failedFlushSentence() says what to do.
+    bool flushFailed = false;
+    bool flushFailedEarlier = false;
+    // Also after the stick was unplugged and plugged in again.
+    bool flushFailedAgain = false;
+    bool targetIsStick = false;
     // Ended before the restore touched the stick's library (refused,
     // locked, no room, cancelled or stopped while comparing): no file
     // written, none removed, no folder made
@@ -436,6 +462,10 @@ std::string coverLinksSentence(const RestoreSummary &summary);
 // remove what the backup does not hold. Only a backup that read the whole
 // stick says, by leaving a file out, that the stick did not have it.
 std::string extrasStayReason(const infrastructure::stick_backup::BackupManifest &manifest);
+
+// What to do about a stick that did not take everything (flushFailed,
+// flushFailedEarlier); empty when it did.
+std::string failedFlushSentence(const RestoreSummary &summary);
 
 // "2 files already on the drive did not match the backup and were
 // replaced.", and for filesUnreadable that the drive may be failing; empty

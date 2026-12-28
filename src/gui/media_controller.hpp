@@ -566,6 +566,9 @@ signals:
     // fires for a stick this session watched being removed. Anything that
     // needs to look at a stick when it shows up wants this one.
     void stickAppeared(const QString &libraryId, const QString &mountPoint);
+    // The drives answered, and sticksModel() has what is there. After every
+    // answer, also one that changed nothing; not after an ask that failed.
+    void sticksListed();
 
 public:
     // Unmounts every stick Seabass mounted itself that is still mounted

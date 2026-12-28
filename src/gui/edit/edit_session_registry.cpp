@@ -5,6 +5,7 @@
 #include "infrastructure/local/browsed_backup_root.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 
+#include "gui/edit/failed_flushes.hpp"
 #include "gui/edit/unfinished_restores.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "application/path_key.hpp"
@@ -23,6 +24,7 @@
 #include "gui/edit/write_places.hpp"
 #include "gui/edit/stick_write_costs.hpp"
 #include "gui/media_controller.hpp"
+#include "gui/stick_events.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/stick_job_gate.hpp"
@@ -48,6 +50,9 @@ EditSessionRegistry *EditSessionRegistry::instance()
     // The stick cards read unfinished restores again after every write.
     static const bool listening = [] {
         UnfinishedRestoreStore::setChangeListener([] { registry.noteUnfinishedRestoresChanged(); });
+        FailedFlushStore::setChangeListener([] { registry.noteUnfinishedRestoresChanged(); });
+        connect(&StickEvents::instance(), &StickEvents::stickGone, &registry,
+                [](const QString &mountPoint) { FailedFlushStore().stickGone(mountPoint); });
         return true;
     }();
     (void)listening;
@@ -1085,6 +1090,20 @@ void EditSessionRegistry::setMediaController(QObject *controller)
             return key ? stickSpeedAnswerFor(*key) : domain::StickSpeedAnswer();
         });
         m_mediaController->setStickTroubleLookup(stickTroubleNow);
+        // A stick unplugged while Seabass was closed (#532).
+        connect(
+            m_mediaController, &MediaController::sticksListed, this,
+            [this] {
+                QMap<QString, QString> keys;
+                for (const application::DetectedStick &stick : m_mediaController->sticksModel()->sticks()) {
+                    if (stick.mounted && !stick.isFolder) {
+                        const QString place = qtPathFromUtf8(stick.mountPoint);
+                        keys.insert(place, FailedFlushStore::keyFor(strongStickIdentityAt(place), place));
+                    }
+                }
+                FailedFlushStore().sticksAtStart(keys);
+            },
+            Qt::SingleShotConnection);
     }
     emit mediaControllerChanged();
 }
@@ -1356,19 +1375,27 @@ application::StickIdentity EditSessionRegistry::stickIdentityAt(const QString &s
 QVariantMap EditSessionRegistry::unfinishedRestoreAt(const QString &mountPoint)
 {
     const QString id = strongStickIdentityAt(mountPoint);
+    QVariantMap said;
+    if (const auto flush = FailedFlushStore().find(FailedFlushStore::keyFor(id, mountPoint)); flush && !flush->unplugged) {
+        said.insert(QStringLiteral("notAllTaken"), true);
+        said.insert(QStringLiteral("notAllTakenAgain"), flush->again);
+    }
     if (id.isEmpty()) {
-        return {};
+        return said;
     }
     const UnfinishedRestoreStore::Result found = UnfinishedRestoreStore().find(id);
     switch (found.lookup) {
     case UnfinishedRestoreStore::Lookup::Unknown:
-        return {{QStringLiteral("unknown"), true}};
+        said.insert(QStringLiteral("unknown"), true);
+        break;
     case UnfinishedRestoreStore::Lookup::None:
-        return {};
+        break;
     case UnfinishedRestoreStore::Lookup::Found:
+        said.insert(QStringLiteral("found"), true);
+        said.insert(QStringLiteral("backupName"), found.restore.backupName);
         break;
     }
-    return {{QStringLiteral("found"), true}, {QStringLiteral("backupName"), found.restore.backupName}};
+    return said;
 }
 
 void EditSessionRegistry::noteUnfinishedRestoresChanged()
