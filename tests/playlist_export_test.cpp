@@ -2399,6 +2399,15 @@ int main(int argc, char **argv)
             const auto both = testing::saveChanges({create, add, byHand}, b.pioneerPath(), b.enginePath());
             expect(both.error.isEmpty() && both.notes.isEmpty() && made(playlist).size() == 3,
                    "25e: made by hand too: " + both.error.toStdString() + both.notes.join(QStringLiteral(" | ")).toStdString());
+
+            // With no track for it, the import made nothing itself: its
+            // playlist counts as skipped, the one made by hand as made.
+            bareAgain();
+            const auto alone = testing::saveChanges({create, byHand}, b.pioneerPath(), b.enginePath());
+            expect(alone.error.isEmpty() && alone.notes.isEmpty() && made(playlist).size() == 3,
+                   "25e: made by hand alone: " + alone.error.toStdString() + alone.notes.join(QStringLiteral(" | ")).toStdString());
+            expect(alone.skippedIds == QStringList{create->id()} && alone.leftAloneIds.isEmpty(),
+                   "25e: the import's is not counted as made: " + alone.skippedIds.join(QStringLiteral(" | ")).toStdString());
         }
 
         // 25f. In a folder made for it: no track goes in, and neither is
