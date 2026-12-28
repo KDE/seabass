@@ -6,11 +6,19 @@
 // no live one. The evidence that the rekordbox half removed a file, which
 // is how Library Health tells a Clean Up's OneLibrary leftovers apart
 // from a file only OneLibrary was ever given.
+//
+// And a damaged page of tracks (#568): the library counts as unread, so no
+// file is taken for one that nothing needs.
 
 #include <cassert>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <set>
+#include <stdexcept>
+#include <string>
+#include <utility>
 
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
@@ -101,6 +109,53 @@ int main()
     }
     assert(!asSet(deletedTrackFilePaths(seabass::pathToUtf8(pioneer))).count(victim.filePath));
     std::cout << "case 3 (zeroed free space leaves no evidence) OK\n";
+
+    // 4. One damaged byte in the head of a page of tracks: its type, its
+    //    number, or the flag that says it holds no rows. Read past, the
+    //    page's tracks would be missing without a word, and Clean Up would
+    //    offer their files as ones no library needs. A library that cannot
+    //    be read makes it refuse instead (stray_file_scan_test, case 1).
+    {
+        assert(freshStick(scratch) == pioneer);
+        std::string whole;
+        {
+            std::ifstream in(seabass::pathFromUtf8(pdb), std::ios::binary);
+            whole.assign(std::istreambuf_iterator<char>(in), {});
+        }
+        const auto u32 = [&](std::size_t at) {
+            std::size_t value = 0;
+            for (std::size_t i = 4; i-- > 0;) {
+                value = value << 8 | static_cast<unsigned char>(whole[at + i]);
+            }
+            return value;
+        };
+        const std::size_t pageSize = u32(4);
+        assert(u32(28) == 0 && "the first table is the tracks");
+        // Its first page is the index page; the next one holds rows.
+        const std::size_t page = u32(u32(28 + 8) * pageSize + 12) * pageSize;
+        assert(u32(page + 8) == 0 && (static_cast<unsigned char>(whole[page + 27]) & 0x40) == 0);
+        const auto refuses = [](auto read) {
+            try {
+                read();
+            } catch (const std::exception &e) {
+                return std::string(e.what()).find("is damaged. Export to the stick again") != std::string::npos;
+            }
+            return false;
+        };
+        for (const auto &[at, bit] : {std::pair<std::size_t, int>{8, 0x20}, {4, 0x01}, {27, 0x40}}) {
+            std::string damaged = whole;
+            damaged[page + at] = static_cast<char>(damaged[page + at] ^ bit);
+            {
+                std::ofstream out(seabass::pathFromUtf8(pdb), std::ios::binary | std::ios::trunc);
+                out.write(damaged.data(), static_cast<std::streamsize>(damaged.size()));
+            }
+            KaitaiRekordboxReader reader(seabass::pathToUtf8(pioneer));
+            assert(refuses([&] { (void)reader.readAll(); }) && "not a library with fewer tracks");
+            assert(!reader.countTracks());
+            assert(refuses([&] { (void)deletedTrackFilePaths(seabass::pathToUtf8(pioneer)); }));
+        }
+        std::cout << "case 4 (a damaged page of tracks: the library is unread) OK\n";
+    }
 
     fs::remove_all(scratch);
     std::cout << "pdb_deleted_rows_test: all cases passed\n";

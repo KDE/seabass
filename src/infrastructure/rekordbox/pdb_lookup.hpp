@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -32,7 +33,11 @@ std::string extAnlzPath(const std::string &pioneerRoot, const std::string &analy
 std::string datAnlzPath(const std::string &pioneerRoot, const std::string &analyzePath);
 
 // Walks every page of a table, invoking visitDataPage(page) for each page
-// that actually holds row data.
+// that actually holds row data. Throws at a page that isn't the table's own
+// (#568): the rows of one that says another type parse as nothing at all,
+// and a library read without them has files nothing seems to need. A page
+// that says it is an index page, which holds no rows, has EC 03 at bytes 36
+// and 37 in every file rekordbox writes.
 template<typename Visitor>
 void forEachDataPage(rekordbox_pdb_t::table_t &table, Visitor visitDataPage)
 {
@@ -40,6 +45,13 @@ void forEachDataPage(rekordbox_pdb_t::table_t &table, Visitor visitDataPage)
     rekordbox_pdb_t::page_ref_t *pageRef = table.first_page();
     while (true) {
         rekordbox_pdb_t::page_t *page = pageRef->body();
+        const bool sameType =
+            table._root()->is_ext() ? page->type_ext() == table.type_ext() : page->type() == table.type();
+        if (!sameType || page->page_index() != pageRef->index()
+            || (!page->is_data_page() && page->_unnamed14() != 0x03ec)) {
+            throw std::runtime_error("Part of the rekordbox library on this stick is damaged. Export to the stick again "
+                                     "from rekordbox.");
+        }
         if (page->is_data_page()) {
             visitDataPage(page);
         }
