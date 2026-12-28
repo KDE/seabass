@@ -1947,8 +1947,11 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                 // stay, and with them the undo.
                 result = {};
                 result.error = QString::fromStdString(e.what());
-                // As at the end of the loop (#521).
+                // As at the end of the loop (#521), the flush too (#523).
                 ctx->closeWriters();
+                if (const std::string stick = ctx->stickRoot(); !stick.empty()) {
+                    infrastructure::flushFilesystemOf(stick);
+                }
                 result.unfinished = ctx->noteStands();
                 result.backups = ctx->takeBackups();
                 result.carryOnStamps = ctx->carryOnStamps();

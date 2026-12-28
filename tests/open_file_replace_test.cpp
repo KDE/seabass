@@ -25,6 +25,7 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <mutex>
 #include <thread>
@@ -41,6 +42,8 @@
 #include "gui/edit/save_loop.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
+#include "infrastructure/backup/interrupted_save.hpp"
+#include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/content_stamp.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/file_holders.hpp"
@@ -2549,6 +2552,74 @@ int main()
         infrastructure::fileIsUnreadableForTesting() = nullptr;
         check(asked && found == "theirs", "the read finds what the other program left: " + found);
     }
+    // What a rollback, or an undo on a stick short of room, put back is
+    // flushed onto the stick before the records that could put it right
+    // are deleted (#523).
+    {
+        const std::string what = "a rollback is on the stick before its records go";
+        const Stick stick("flushed_before_discard");
+        const std::string stickRoot = pathToUtf8(stick.root);
+        bool changed = false;
+        bool seen = false;
+        infrastructure::setFilesystemFlushForTests([&](const std::string &path, std::error_code &) {
+            seen = seen || (changed && path.starts_with(stickRoot) && stick.before() && recordsOn(stick) > 0);
+            return infrastructure::FilesystemFlush::Done;
+        });
+        const SaveLoopResult result = stick.save({change(stick.db, [&](SaveContext &) {
+            (void)writes(stick.db, "db after");
+            changed = true;
+            return ChangeOutcome::failure("refused on purpose");
+        })});
+        infrastructure::setFilesystemFlushForTests({});
+        check(result.rolledBack && stick.before() && recordsOn(stick) == 0,
+              what + ": the save went back and kept no records: " + result.error.toStdString());
+        check(seen, what + ": the stick was flushed with it put back and the records still there");
+    }
+    {
+        // The undo's own record is the newest automatic one, which is never
+        // released; an older save's is.
+        const std::string what = "an undo on a stick short of room is on it before older records are released";
+        const Stick stick("flushed_before_release");
+        const auto saves = [&](const std::string &bytes) {
+            const SaveLoopResult saved = stick.save({change(stick.db, [&, bytes](SaveContext &) { return writes(stick.db, bytes); })});
+            check(saved.error.isEmpty() && !saved.backups.empty(), what + ": the save landed: " + saved.error.toStdString());
+            // As the session does once a save has finished (onSaveFinished()).
+            infrastructure::backup::clearSaveInProgress(infrastructure::backup::backupDirForStickRoot(pathToUtf8(stick.root)));
+            return saved;
+        };
+        const SaveLoopResult older = saves("db older");
+        std::this_thread::sleep_for(1100ms);  // records are named by the second
+        const SaveLoopResult last = saves("db last");
+        std::set<std::string> ofOlder;
+        for (const UndoableBackup &backup : older.backups) {
+            ofOlder.insert(backup.id.toStdString());
+        }
+        const auto olderThere = [&] {
+            std::size_t there = 0;
+            for (const application::BackupRecord &record :
+                 infrastructure::backup::FilesystemBackupStore(pathToUtf8(stick.root / "Seabass" / "backups")).list()) {
+                there += ofOlder.contains(record.id) ? 1 : 0;
+            }
+            return there == ofOlder.size();
+        };
+        const std::string stickRoot = pathToUtf8(stick.root);
+        bool seen = false;
+        infrastructure::setFilesystemFlushForTests([&](const std::string &path, std::error_code &) {
+            seen = seen || (path.starts_with(stickRoot) && read(stick.db) == "db older" && olderThere());
+            return infrastructure::FilesystemFlush::Done;
+        });
+        infrastructure::backup::StickSpace tight;
+        tight.capacityBytes = std::uint64_t{64} << 30;
+        tight.freeBytes = 1;
+        SaveContext::setDefaultMeasuredSpaceForTesting(tight);
+        const SaveLoopResult undone = stick.save({std::make_shared<RestoreBackupsChange>(last.backups)});
+        SaveContext::setDefaultMeasuredSpaceForTesting(std::nullopt);
+        infrastructure::setFilesystemFlushForTests({});
+        check(undone.error.isEmpty() && read(stick.db) == "db older", what + ": the undo put it back: " + undone.error.toStdString());
+        check(!olderThere() && undone.bytesReleased > 0, what + ": and released the older save's records");
+        check(seen, what + ": the stick was flushed with it put back and those records still there");
+    }
+
     std::cout << (failures == 0 ? "all passed\n" : "FAILED\n");
     return failures == 0 ? 0 : 1;
 }

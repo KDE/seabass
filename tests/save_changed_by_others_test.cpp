@@ -1319,6 +1319,38 @@ int main()
               what + ": m.db and export.pdb as before the save, the song removed");
     }
 
+    // The stick's last flush comes after everything the save writes to it:
+    // what its connections write as they close, and its log's last line, the
+    // one on what Undo Last Save noted (#523).
+    {
+        const std::string what = "flushed last";
+        const Stick stick("flushed_last", "wal");
+        const std::string stickRoot = pathToUtf8(stick.root);
+        const fs::path wal = pathFromUtf8(pathToUtf8(stick.db) + "-wal");
+        int flushes = 0;
+        std::string logAtFlush;
+        bool walAtFlush = false;
+        infrastructure::setFilesystemFlushForTests([&](const std::string &path, std::error_code &) {
+            if (path.starts_with(stickRoot)) {
+                ++flushes;
+                logAtFlush = stickLog(stick.root);
+                walAtFlush = fs::exists(wal) && fs::file_size(wal) > 0;
+            }
+            return infrastructure::FilesystemFlush::Done;
+        });
+        bool walHadOurs = false;
+        const SaveLoopResult result = stick.save({ourEngineWrite(stick, &walHadOurs)});
+        infrastructure::setFilesystemFlushForTests({});
+        check(result.error.isEmpty() && walHadOurs, what + ": the save landed through its own connection: "
+                                                        + result.error.toStdString());
+        check(flushes > 0, what + ": the stick was flushed");
+        const std::string log = stickLog(stick.root);
+        check(log.find("file(s) fingerprinted") != std::string::npos, what + ": the log has the save's last line");
+        check(logAtFlush == log, what + ": nothing went into the log after the last flush: \""
+                                     + log.substr(std::min(logAtFlush.size(), log.size())) + "\"");
+        check(!walAtFlush, what + ": the save's connection was closed, and its log played in, before the last flush");
+    }
+
     std::cout << (failures == 0 ? "all passed" : std::to_string(failures) + " FAILED") << "\n";
     return failures == 0 ? 0 : 1;
 }

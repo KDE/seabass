@@ -1295,7 +1295,10 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     logRecordInStep(ctx, baselineAtStart, !rollbackError, nothingRun);
     // Everything this save left for the kernel to write later (the backup
     // archive, the log) is written now, while the dialog still says the
-    // stick is being committed, and not at eject. See flushFilesystemOf().
+    // stick is being committed, and not at eject. Also before anything below
+    // discards or releases records: what a rollback or an undo removed and
+    // moved is on the stick before the backup that could put it right goes
+    // (#523). See flushFilesystemOf().
     if (const std::string stick = ctx.stickRoot(); !stick.empty()) {
         infrastructure::flushFilesystemOf(stick);
     }
@@ -1496,6 +1499,14 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                          + std::to_string(fingerprinting.elapsed()) + " ms, "
                          + std::to_string(infrastructure::undoFingerprintBytesRead() - readBefore)
                          + " bytes read back");
+    }
+    // Once more, last, after the save's own last write to the stick (the line
+    // above): what its connections wrote as they closed, the records
+    // released or discarded, the log's last lines. Little is left to write
+    // by now (#523).
+    if (const std::string stick = ctx.stickRoot(); !stick.empty()) {
+        ctx.status(QStringLiteral("Committing changes to the stick"));
+        infrastructure::flushFilesystemOf(stick);
     }
     return result;
 }
