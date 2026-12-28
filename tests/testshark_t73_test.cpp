@@ -1004,11 +1004,13 @@ void testInSync()
         bool damaged = false;
         for (const auto &track :
              seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(shortStick.pioneer)).readTracks()) {
-            const std::size_t from = track.filePath.rfind("/Contents/");
+            // As export.pdb writes it: a reader names it with the system's separators.
+            const std::string file = pathToGenericUtf8(pathFromUtf8(track.filePath));
+            const std::size_t from = file.rfind("/Contents/");
             if (from == std::string::npos) {
                 continue;
             }
-            const std::string text = track.filePath.substr(from);
+            const std::string text = file.substr(from);
             const auto at = bytes.find(text);
             if (text.size() > 126 || at == std::string::npos || at == 0 || bytes.find(text, at + 1) != std::string::npos
                 || (static_cast<unsigned char>(bytes[at - 1]) & 1) == 0) {

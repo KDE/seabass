@@ -1189,11 +1189,13 @@ public:
             return false;
         }
         for (const auto &track : tracks) {
-            const std::size_t from = track.filePath.rfind("/Contents/");
+            // As export.pdb writes it: a reader names it with the system's separators.
+            const std::string file = seabass::pathToGenericUtf8(seabass::pathFromUtf8(track.filePath));
+            const std::size_t from = file.rfind("/Contents/");
             if (from == std::string::npos) {
                 continue;
             }
-            const std::string text = track.filePath.substr(from);
+            const std::string text = file.substr(from);
             const auto at = bytes.find(text);
             if (text.size() > 126 || at == std::string::npos || at == 0 || bytes.find(text, at + 1) != std::string::npos
                 || (static_cast<unsigned char>(bytes[at - 1]) & 1) == 0) {

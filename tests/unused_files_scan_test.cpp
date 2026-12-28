@@ -90,10 +90,13 @@ bool garbleString(std::string &bytes, const std::string &text)
     return true;
 }
 
-std::string pioneerPart(const std::string &path)
+// The part of a path that starts at `folder`, as export.pdb writes it: a
+// reader names a file with the system's own separators.
+std::string partFrom(const std::string &path, const std::string &folder)
 {
-    const std::size_t from = path.rfind("/PIONEER/");
-    return from == std::string::npos ? std::string() : path.substr(from);
+    const std::string written = seabass::pathToGenericUtf8(seabass::pathFromUtf8(path));
+    const std::size_t from = written.rfind(folder);
+    return from == std::string::npos ? std::string() : written.substr(from);
 }
 
 }  // namespace
@@ -328,7 +331,7 @@ int main(int argc, char **argv)
         {
             seabass::infrastructure::rekordbox::KaitaiRekordboxReader reader(seabass::pathToUtf8(stick / "PIONEER"));
             for (const auto &track : reader.readAll()) {
-                const std::string path = pioneerPart(artwork ? track.artworkPath : track.analysisFile);
+                const std::string path = partFrom(artwork ? track.artworkPath : track.analysisFile, "/PIONEER/");
                 if (!path.empty() && garbleString(bytes, path)) {
                     garbled = path;
                     break;
@@ -391,12 +394,11 @@ int main(int argc, char **argv)
         {
             seabass::infrastructure::rekordbox::KaitaiRekordboxReader reader(seabass::pathToUtf8(stick / "PIONEER"));
             for (const auto &track : reader.readAll()) {
-                const std::size_t from = track.filePath.rfind("/Contents/");
-                if (from == std::string::npos) {
+                const std::string text = partFrom(track.filePath, "/Contents/");
+                if (text.empty()) {
                     continue;
                 }
                 // Its header only (the fixture's length bytes count padding).
-                const std::string text = track.filePath.substr(from);
                 const std::size_t at = bytes.find(text);
                 if (at != std::string::npos && at > 0 && bytes.find(text, at + 1) == std::string::npos
                     && (static_cast<unsigned char>(bytes[at - 1]) & 1) == 1) {
