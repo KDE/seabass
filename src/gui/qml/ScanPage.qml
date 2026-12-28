@@ -949,7 +949,14 @@ Page {
             root.trackImportController.cancel();
         }
     }
+    // A drag under way goes first: it began on a row, which has the keyboard,
+    // so its Escape comes here and not to the drag card.
     Keys.onEscapePressed: (event) => {
+        if (root.dragging) {
+            trackDrag.close();
+            event.accepted = true;
+            return;
+        }
         event.accepted = root.importCancellableByEscape && !root.typingInField;
         if (event.accepted) {
             root.cancelImportOrLook();
