@@ -29,6 +29,7 @@ Pane {
     // code stays under the compiler and the tests meanwhile. Covers the
     // whole feature -- the waveform's click-to-add, the staging form, and
     // the hint that tells you to click.
+    // Before it is switched on: the row's arrow, its menu, a double click and Enter must hold a cue being placed, as a click does.
     property bool addCueEnabled: false
     // Camelot or traditional, from AppSettingsController. Threaded
     // through by the host rather than read from Theme here, the same way
