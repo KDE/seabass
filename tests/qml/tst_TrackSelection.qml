@@ -339,6 +339,8 @@ TestCase {
             compare(t.page.trackPanelOpen, false, "Enter opened nothing");
             keys.detailsRequested("2");
             compare(t.page.trackPanelOpen, false, "nor does the request for it");
+            t.page.toggleDetails(t.list.itemAtIndex(3));
+            compare(t.page.trackPanelOpen, false, "nor a row's arrow or menu");
         });
         tryCompare(t.controller, "busy", false, 30000);
 

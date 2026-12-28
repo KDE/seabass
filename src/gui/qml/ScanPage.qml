@@ -4313,6 +4313,10 @@ Page {
             root.closeDetails();
             return;
         }
+        // The rows are still the ones of the read before.
+        if (scanController.busy) {
+            return;
+        }
         const full = root.detailsRowOf(row);
         if (full !== null) {
             root.openDetails(full);
