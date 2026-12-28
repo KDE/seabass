@@ -2176,7 +2176,7 @@ int main(int argc, char **argv)
             Exported out;
             out.saved = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
             const auto tracks = infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll();
-            const domain::Track *row = findByPath<void>(tracks, pathToUtf8(stick.root / pathFromUtf8(place.substr(1))));
+            const domain::Track *row = findByPath<void>(tracks, pathToUtf8((stick.root / pathFromUtf8(place.substr(1))).make_preferred()));
             if (row != nullptr && !row->analysisFile.empty()) {
                 out.copied = filesOf(stick.root, row->analysisFile);
             }
