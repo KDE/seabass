@@ -115,13 +115,6 @@ Page {
         enginePath: root.enginePath
     }
 
-    ConfirmationToast {
-        id: savedToast
-        objectName: "savedToast"
-        anchors.centerIn: parent
-        // Above the page's content, below the edit host's Save (900).
-        z: 850
-    }
     Connections {
         target: editHost.session
         ignoreUnknownSignals: true
@@ -141,8 +134,12 @@ Page {
             && !(summary.skipped > 0) && summary.written === summary.total;
         if (whole) {
             const unit = summary.written === 1 ? root.singular(summary.unit) : summary.unit;
-            savedToast.show(SaveSummary.isUndo(summary) ? SaveSummary.undoneText()
-                : summary.written + " " + unit + " " + summary.verb);
+            // Said on the window's card (#546).
+            if (SaveSummary.isUndo(summary)) {
+                WindowToast.say(root, SaveSummary.undoneText());
+            } else {
+                WindowToast.say(root, summary.written + " " + unit + " " + summary.verb, {savedTo: root.rekordboxPath.length > 0 ? root.rekordboxPath : root.enginePath});
+            }
         }
     }
     // The summary's unit is plural ("tracks", "libraries"); one of them

@@ -117,13 +117,6 @@ Page {
         enginePath: root.enginePath
     }
 
-    ConfirmationToast {
-        id: savedToast
-        objectName: "savedToast"
-        parent: root
-        z: 1100
-        anchors.centerIn: parent
-    }
     // What the badge's repair was refused with (#366): the words say what
     // happened, why and what to do next; the title heads it as what did not
     // happen, as Browse heads the same controller's errors (Analyse again
@@ -182,7 +175,8 @@ Page {
         target: root.controller
         function onSaveCounted(whole) {
             if (whole && !root.saveOnBar) {
-                savedToast.show(root.controller.lastSaveText);
+                // Said on the window's card (#546), naming the stick.
+                WindowToast.say(root, root.controller.lastSaveText, {savedTo: root.rekordboxPath.length > 0 ? root.rekordboxPath : root.enginePath});
             }
         }
         // A cancelled read takes the user back to where they came from.
@@ -202,7 +196,7 @@ Page {
         function onSaveFinished(summary) {
             if (SaveSummary.isUndo(summary) && !(summary.error && summary.error.length > 0)
                     && summary.written > 0) {
-                savedToast.show(SaveSummary.undoneText());
+                WindowToast.say(root, SaveSummary.undoneText());
             }
         }
     }

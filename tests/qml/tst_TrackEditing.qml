@@ -26,6 +26,18 @@ TestCase {
     visible: true
     when: windowShown
 
+    // The window's one message card (#546): a page says what it did to the
+    // nearest sayDone above it, here as Main.qml's window does.
+    ToastHost {
+        id: toastHost
+        objectName: "toastHost"
+        anchors.fill: parent
+        z: 2000
+    }
+    function sayDone(text, options) {
+        toastHost.say(text, options);
+    }
+
     readonly property string fixtureRoot: {
         const url = Qt.resolvedUrl("../fixtures/one_stick_two_catalogs").toString();
         return decodeURIComponent(url.replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1"));
@@ -82,6 +94,7 @@ TestCase {
     }
 
     function init() {
+        toastHost.clear();
         failOnWarning(/TypeError/);
         failOnWarning(/ReferenceError/);
     }
@@ -1239,7 +1252,7 @@ TestCase {
         const t = starsPage();
         const host = findChild(t.page, "editHost");
         const summary = findChild(host, "summaryDialog");
-        const toast = findChild(t.page, "savedToast");
+        const toast = toastHost;
         verify(host !== null && summary !== null && toast !== null);
         summary.show({written: 1, total: 3, skipped: 2, leftAlone: 2, leftAloneNoted: 2, unit: "tracks", verb: "written",
                       cancelled: false, error: "", notes: "A was left alone.\nB was left alone."});
@@ -1252,8 +1265,9 @@ TestCase {
 
         t.controller.stagedAgain(["A was left alone.", ""], ["A is <b>staged</b> again.", "B is staged again."]);
         compare(toast.showing, true);
+        compare(toast.kind, "warning", "what was left alone did not happen (#546)");
         compare(toast.text, "A is <b>staged</b> again.\nB is staged again.", "both in one, neither replaced");
-        const label = findChild(toast, "confirmationToastLabel");
+        const label = findChild(toast.cardItem, "toastTitle");
         compare(label.textFormat, Text.PlainText, "what the stick's comment holds is only text");
         compare(label.lineCount, 2);
         t.controller.stagedAgain(["", "", "", "", ""], ["A.", "B.", "C.", "D.", "E."]);

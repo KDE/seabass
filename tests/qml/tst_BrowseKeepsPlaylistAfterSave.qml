@@ -19,6 +19,18 @@ TestCase {
     visible: true
     when: windowShown
 
+    // The window's one message card (#546): a page says what it did to the
+    // nearest sayDone above it, here as Main.qml's window does.
+    ToastHost {
+        id: toastHost
+        objectName: "toastHost"
+        anchors.fill: parent
+        z: 2000
+    }
+    function sayDone(text, options) {
+        toastHost.say(text, options);
+    }
+
     PlaybackController { id: realPlayback }
     AppSettingsController { id: realAppSettings }
 
@@ -42,6 +54,7 @@ TestCase {
     }
 
     function init() {
+        toastHost.clear();
         realAppSettings.lastPlaylistName = "";
     }
     function cleanup() {
@@ -155,12 +168,12 @@ TestCase {
     // before may have left it: resting on a playlist there it brings up that
     // playlist's summary card, over the rows a press is for. The card goes
     // once the pointer has left, as it does for a person on the way here.
-    // So does what the last save said, over the middle of the list: a click
-    // there would only send it away.
+    // So does what the last save said on the window's card: a click on it
+    // would only send it away.
     function pointerToTheTracks(t) {
-        const toast = findChild(t.page, "savedToast");
+        const toast = toastHost;
         toast.dismiss();
-        tryCompare(toast, "visible", false);
+        tryCompare(toast.cardItem, "visible", false);
         mouseMove(t.list, t.list.width - 40, t.list.height / 2);
         tryVerify(() => !t.sidebar.summaryShown && (t.sidebar.summaryPopup === null || !t.sidebar.summaryPopup.visible),
                   5000, "no summary card over the tracks");

@@ -660,15 +660,8 @@ Page {
         }
     }
 
-    // A save that landed whole, said over the list for a moment in the
+    // A save that landed whole, said on the window's card (#546) in the
     // summary's own words ("3 groups cleaned up").
-    ConfirmationToast {
-        id: savedToast
-        objectName: "savedToast"
-        parent: root
-        z: 1100
-        anchors.centerIn: parent
-    }
     Connections {
         target: editHost.session
         ignoreUnknownSignals: true
@@ -688,8 +681,11 @@ Page {
             && !(summary.skipped > 0) && summary.written === summary.total;
         if (whole) {
             const unit = summary.written === 1 ? root.singular(summary.unit) : summary.unit;
-            savedToast.show(SaveSummary.isUndo(summary) ? SaveSummary.undoneText()
-                : summary.written + " " + unit + " " + summary.verb);
+            if (SaveSummary.isUndo(summary)) {
+                WindowToast.say(root, SaveSummary.undoneText());
+            } else {
+                WindowToast.say(root, summary.written + " " + unit + " " + summary.verb, {savedTo: root.rekordboxPath.length > 0 ? root.rekordboxPath : root.enginePath});
+            }
         }
     }
     // The summary's unit is plural ("groups", "tracks"); one of them

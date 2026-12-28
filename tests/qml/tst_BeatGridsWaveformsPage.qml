@@ -32,6 +32,18 @@ TestCase {
     visible: true
     when: windowShown
 
+    // The window's one message card (#546): a page says what it did to the
+    // nearest sayDone above it, here as Main.qml's window does.
+    ToastHost {
+        id: toastHost
+        objectName: "toastHost"
+        anchors.fill: parent
+        z: 2000
+    }
+    function sayDone(text, options) {
+        toastHost.say(text, options);
+    }
+
     // rekordbox ids on the TESTSHARK stick.
     readonly property string b01: "9"     // not analysed
     readonly property string b02: "10"    // not analysed
@@ -78,6 +90,7 @@ TestCase {
     }
 
     function init() {
+        toastHost.clear();
         failOnWarning(/TypeError/);
         failOnWarning(/ReferenceError/);
         failOnWarning(/Cannot read property/);
@@ -302,6 +315,23 @@ TestCase {
         const textLeft = label.mapToItem(page, label.leftPadding, 0).x;
         verify(textLeft - boxRight >= Theme.tightSpacing,
                name + ": its words start " + (textLeft - boxRight) + " px after the box, under " + Theme.tightSpacing);
+    }
+
+    // A click on Save once the window's card is out of its way: a save
+    // just said rises in the lower right corner and steps above the Save
+    // button (#546), and a click while it is still on its way would land
+    // on the card.
+    function clickSave(save) {
+        const card = toastHost.cardItem;
+        tryVerify(() => {
+            if (!card.visible) {
+                return true;
+            }
+            const c = card.mapToItem(null, 0, 0, card.width, card.height);
+            const b = save.mapToItem(null, 0, 0, save.width, save.height);
+            return c.y + c.height <= b.y || c.y >= b.y + b.height || c.x + c.width <= b.x || c.x >= b.x + b.width;
+        }, 3000, "the card steps out of the Save button's way");
+        mouseClick(save);
     }
 
     function finished(session, run, what) {
@@ -935,7 +965,7 @@ TestCase {
         compare(o.c.lastSaveWaveforms, 11);
         compare(o.c.lastSaveCompleted, 6);
         compare(o.c.lastSaveTracks, 11);
-        const toast = findChild(o.page, "savedToast");
+        const toast = toastHost;
         tryVerify(() => toast.showing, 5000, "the save is said with the toast");
         compare(toast.text, "11 beat grids and 11 waveforms copied, 6 tracks now load without analysis");
         compare(o.c.stagedCount, 0);
@@ -990,7 +1020,7 @@ TestCase {
         compare(findChild(o.page, "saveOverlay").backgroundTag, "beat-grids", "the batch is all this page's");
         const save = findChild(o.page, "saveButton");
         tryVerify(() => save.visible && save.enabled, 5000, "Save is offered");
-        const saved = finished(session, () => mouseClick(save), "the save");
+        const saved = finished(session, () => clickSave(save), "the save");
         compare(saved.passive, true, JSON.stringify(saved));
         compare(saved.backgroundTag, "beat-grids");
         compare(findChild(o.page, "writeProgressDialog").visible, false, "no modal dialog over the page");
@@ -999,7 +1029,7 @@ TestCase {
         compare(line.kind, "whole", line.text);
         compare(line.text, "11 tracks given rekordbox's analysis on USB Stick TESTSHARK.");
         wait(300);
-        compare(findChild(o.page, "savedToast").showing, false, "the page does not say it again");
+        compare(toastHost.showing, false, "the page does not say it again");
         EditSessionRegistry.dismissBackgroundResult(line.id);
     }
 
@@ -1044,7 +1074,7 @@ TestCase {
         compare(findChild(o.page, "saveOverlay").backgroundTag, data.backgroundTag, "tagged as what is staged");
         const save = findChild(o.page, "saveButton");
         tryVerify(() => save.visible && save.enabled, 5000, "Save is offered");
-        const saved = finished(session, () => mouseClick(save), "the save");
+        const saved = finished(session, () => clickSave(save), "the save");
         compare(saved.passive, true, JSON.stringify(saved));
         compare(saved.backgroundTag, data.backgroundTag);
         const line = EditSessionRegistry.backgroundResults.find(r => r.libraryId === o.libraryId) || null;
@@ -1091,7 +1121,7 @@ TestCase {
         const done = (result) => { summary = result; };
         session.saveFinished.connect(done);
         try {
-            mouseClick(save);
+            clickSave(save);
             verify(session.writing && session.writingPassively, "on the bar");
             if (data.how === "cancelled") {
                 session.cancelWrite();
@@ -1149,7 +1179,7 @@ TestCase {
         const done = (result) => { summary = result; };
         session.saveFinished.connect(done);
         try {
-            mouseClick(save);
+            clickSave(save);
             session.cancelWrite();
         } finally {
             stickFixture.letTheSaveStart(stick);
@@ -1200,7 +1230,7 @@ TestCase {
         let page = null;
         let reads = -1;
         try {
-            mouseClick(save);
+            clickSave(save);
             verify(session.writing && session.writingPassively, "on the bar");
             o.page.destroy();
             wait(0);
@@ -1271,7 +1301,7 @@ TestCase {
         compare(findChild(page, "saveOverlay").backgroundTag, "", "not tagged as this page's");
         const save = findChild(page, "saveButton");
         tryVerify(() => save.visible && save.enabled, 5000);
-        const saved = finished(session, () => mouseClick(save), "the save");
+        const saved = finished(session, () => clickSave(save), "the save");
         compare(saved.passive, false, "the save ran in the modal dialog");
         compare(saved.backgroundTag, "");
         compare(EditSessionRegistry.backgroundResults.find(r => r.libraryId === libraryId) || null, null,
@@ -1305,7 +1335,7 @@ TestCase {
         };
         session.saveFinished.connect(atEnd);
         try {
-            mouseClick(save);
+            clickSave(save);
             verify(session.writing, "precondition: the save runs");
             mouseClick(findChild(page, "backButton"));
             compare(view.depth, 1, "the page goes at once, the save still running");
@@ -1429,7 +1459,7 @@ TestCase {
         compare(saved.error, "", JSON.stringify(saved));
         compare(saved.written, 3);
         compare(o.c.lastSaveRestored, 3);
-        const toast = findChild(o.page, "savedToast");
+        const toast = toastHost;
         tryVerify(() => toast.showing && toast.text === "Engine's analysis restored for 3 tracks", 5000, toast.text);
         compare(stickFixture.keptEngineAnalyses(stick), 0, "the kept entries are used up");
         compare(stickFixture.engineAnalysisRows(stick).overviewFiles, 0, "the player had no overview files");
@@ -1500,12 +1530,11 @@ TestCase {
         verify(row(o.c, n1).note.indexOf("would move the beat under 1 cue point") >= 0, row(o.c, n1).note);
 
         // "Restore the grid anyway": that row's own control, never Select All.
-        // The save's toast over the middle of the list is let go first (the
-        // pointer resting on it holds it): a click on it only sends it away,
-        // and under the desktop and Breeze styles it covers this row.
-        const toast = findChild(o.page, "savedToast");
+        // The save's card is let go first (the pointer resting on it holds
+        // it): a click on it only sends it away, and it may cover this row.
+        const toast = toastHost;
         mouseMove(o.page, 2, 2);
-        tryCompare(toast, "visible", false, 15000);
+        tryCompare(toast.cardItem, "visible", false, 15000);
         const anyway = findChild(delegateInView(o.page, n1), "restoreAnywayButton");
         verify(anyway && anyway.visible, "the row offers to restore the grid anyway");
         compare(anyway.text, "Restore the grid anyway");
@@ -1532,7 +1561,7 @@ TestCase {
         compare(saved.error, "", JSON.stringify(saved));
         compare(saved.written, 3);
         compare(o.c.lastSaveMarked, 3);
-        const toast = findChild(o.page, "savedToast");
+        const toast = toastHost;
         tryVerify(() => toast.showing && toast.text === "3 tracks left for the player to analyse", 5000, toast.text);
         compare(stickFixture.engineAnalysisRows(stick).analysed, 2, "B04 and B11 only");
         compare(stickFixture.keptEngineAnalyses(stick), 3, "what is kept stays");

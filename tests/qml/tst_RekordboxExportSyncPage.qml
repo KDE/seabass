@@ -39,6 +39,18 @@ TestCase {
     visible: true
     when: windowShown
 
+    // The window's one message card (#546): a page says what it did to the
+    // nearest sayDone above it, here as Main.qml's window does.
+    ToastHost {
+        id: toastHost
+        objectName: "toastHost"
+        anchors.fill: parent
+        z: 2000
+    }
+    function sayDone(text, options) {
+        toastHost.say(text, options);
+    }
+
     AppSettingsController { id: realAppSettings }
     PlaybackController { id: realPlayback }
 
@@ -91,6 +103,7 @@ TestCase {
         realAppSettings.copyWaveformsOnSync = analysisCopyWas[1];
     }
     function init() {
+        toastHost.clear();
         realAppSettings.copyBeatGridsOnSync = false;
         failOnWarning(/TypeError/);
         failOnWarning(/ReferenceError/);
@@ -681,7 +694,7 @@ TestCase {
         compare(summary.backgroundTag, "");
         compare((EditSessionRegistry.backgroundResults.find(r => r.libraryId === id) || null), null,
                 "and leaves no line on the bar");
-        tryVerify(() => findChild(page, "savedToast").showing, 5000, "the page's toast says it");
+        tryVerify(() => toastHost.showing, 5000, "the page's toast says it");
         tryCompare(page.controller, "busy", false, 120000);
     }
 
@@ -763,7 +776,7 @@ TestCase {
         compare(line.kind, "whole", line.text);
         verify(line.text.indexOf(" on ") > 0, line.text);
         wait(300);
-        compare(findChild(page, "savedToast").showing, false, "the page does not say it again");
+        compare(toastHost.showing, false, "the page does not say it again");
         EditSessionRegistry.dismissBackgroundResult(line.id);
 
         // Analysed again: the record is there, and what is left is Engine's
@@ -954,9 +967,9 @@ TestCase {
         compare(fake.rememberCalls, 1);
         compare(fake.chooseCalls, 0);
         fake.recordSaved("Remembered this export: 11 tracks and 3 playlists.");
-        const toast = findChild(page, "savedToast");
+        const toast = toastHost;
         tryCompare(toast, "showing", true, 2000);
-        compare(findChild(toast, "confirmationToastLabel").text, "Remembered this export: 11 tracks and 3 playlists.");
+        compare(toast.title, "Remembered this export: 11 tracks and 3 playlists.");
         const dialog = findChild(page, "summaryDialog");
         verify(dialog !== null, "the lookup reaches the host's summary dialog");
         verify(!dialog.visible);

@@ -142,15 +142,9 @@ Page {
 
     // A check's page that comes back here once its save landed whole
     // (Cover Art) says so here, where the user now is: that page is gone.
-    ConfirmationToast {
-        id: savedToast
-        objectName: "savedToast"
-        parent: root
-        z: 1100
-        anchors.centerIn: parent
-    }
-    function sayDone(text) {
-        savedToast.show(text);
+    // On the window's card (#546), as every page says it.
+    function sayDone(text, options) {
+        WindowToast.say(root, text, options);
     }
 
     function runChecks() {

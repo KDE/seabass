@@ -91,18 +91,9 @@ Page {
         enginePath: root.enginePath
     }
 
-    // A save that landed whole is said over the list with the countdown
-    // toast, in the page's own words ("12 cues synced"), and the catalogs
-    // are read again so the list shows what is left to sync. Above the
-    // scan's scrim: the toast is what the Save click was waiting for, and
-    // the re-analysis it starts must not dim it.
-    ConfirmationToast {
-        id: savedToast
-        objectName: "savedToast"
-        parent: root
-        z: 1100
-        anchors.centerIn: parent
-    }
+    // A save that landed whole is said on the window's card (#546), in the
+    // page's own words ("12 cues synced"), and the catalogs are read again
+    // so the list shows what is left to sync.
     Connections {
         target: editHost.session
         ignoreUnknownSignals: true
@@ -153,10 +144,13 @@ Page {
             // An Undo Last Save comes through here too, and it synced no
             // cues: in this page's words it read "Marked as already
             // imported". It says what every page says after an undo.
-            savedToast.show(SaveSummary.isUndo(summary) ? SaveSummary.undoneText()
-                : syncController.syncedCueCount > 0
-                ? root.plural(syncController.syncedCueCount, "cue") + " synced"
-                : "Marked as already imported");
+            if (SaveSummary.isUndo(summary)) {
+                WindowToast.say(root, SaveSummary.undoneText());
+            } else {
+                WindowToast.say(root, syncController.syncedCueCount > 0
+                                ? root.plural(syncController.syncedCueCount, "cue") + " synced"
+                                : "Marked as already imported", {savedTo: root.rekordboxPath.length > 0 ? root.rekordboxPath : root.enginePath});
+            }
         }
         root.analyzeInScope();
     }

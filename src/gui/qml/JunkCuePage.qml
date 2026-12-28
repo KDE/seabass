@@ -67,7 +67,7 @@ Page {
         // not. Library Health's own save keeps saying "Save", because
         // that page really does stage several kinds of change.
         saveLabel: "Clean Up"
-        // A save that landed whole is said over the list (savedToast
+        // A save that landed whole is said on the window's card (showSaved
         // below), so it opens no summary; anything short of that still does.
         quietCleanSaves: true
         anchors.fill: parent
@@ -280,15 +280,9 @@ Page {
     // at the wrong moment (one of them even said "permanently removes"
     // about a staging), and Clean Up still backs up before it writes.
     //
-    // A save that landed whole, said over the list for a moment, in the
+    // A save that landed whole, said on the window's card (#546), in the
     // summary's own words ("12 cues removed"). The list is empty by
     // then: every row of a written track goes with the save.
-    ConfirmationToast {
-        id: savedToast
-        objectName: "savedToast"
-        parent: junkCueListView
-        anchors.centerIn: parent
-    }
     Connections {
         target: editHost.session
         ignoreUnknownSignals: true
@@ -306,8 +300,11 @@ Page {
         if (!whole || !(summary.written > 0)) {
             return;
         }
-        savedToast.show(SaveSummary.isUndo(summary) ? SaveSummary.undoneText()
-            : summary.written + " " + summary.unit + " " + summary.verb);
+        if (SaveSummary.isUndo(summary)) {
+            WindowToast.say(root, SaveSummary.undoneText());
+        } else {
+            WindowToast.say(root, summary.written + " " + summary.unit + " " + summary.verb, {savedTo: root.rekordboxPath.length > 0 ? root.rekordboxPath : root.enginePath});
+        }
     }
 
     MessageDialog {

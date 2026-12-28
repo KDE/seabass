@@ -133,15 +133,8 @@ Page {
         quietCleanSaves: true
     }
 
-    // A restore that landed whole, said over the page for a moment in the
+    // A restore that landed whole, said on the window's card (#546) in the
     // summary's own words ("12 tracks restored"), as the other pages do.
-    ConfirmationToast {
-        id: savedToast
-        objectName: "savedToast"
-        parent: root
-        z: 1100
-        anchors.centerIn: parent
-    }
     Connections {
         target: editHost.session
         ignoreUnknownSignals: true
@@ -160,7 +153,7 @@ Page {
         if (root.StackView.view && root.StackView.status !== StackView.Active) {
             return;
         }
-        savedToast.show(SaveSummary.wholeSaveText(summary));
+        WindowToast.say(root, SaveSummary.wholeSaveText(summary), {savedTo: root.rekordboxPath.length > 0 ? root.rekordboxPath : root.enginePath});
     }
 
     MessagePopup { id: messagePopup }

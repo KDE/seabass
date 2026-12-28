@@ -25,6 +25,22 @@ TestCase {
     visible: true
     when: windowShown
 
+    // The window's one message card (#546): a page says what it did to the
+    // nearest sayDone above it, here as Main.qml's window does.
+    ToastHost {
+        id: toastHost
+        objectName: "toastHost"
+        anchors.fill: parent
+        z: 2000
+    }
+    function sayDone(text, options) {
+        toastHost.say(text, options);
+    }
+    function init() {
+        toastHost.clear();
+        toastHost.anchors.fill = testCase;
+    }
+
     // Bound as Main.qml binds the app's one player: nothing is read
     // from a library while it is being written (see tst_CleanupPage).
     PlaybackController {
@@ -138,9 +154,9 @@ TestCase {
         compare(summary.error, "", JSON.stringify(summary));
         verify(summary.written > 0, JSON.stringify(summary));
 
-        const toast = findChild(page, "savedToast");
+        const toast = toastHost;
         tryCompare(toast, "showing", true, 5000);
-        compare(findChild(toast, "confirmationToastLabel").text,
+        compare(toast.title,
                 summary.written + (summary.written === 1 ? " group" : " groups") + " copied");
         const dialog = findChild(page, "summaryDialog");
         verify(dialog === null || !dialog.visible, "no summary dialog over a save that landed whole");
@@ -374,15 +390,17 @@ TestCase {
             {width: row.pageWidth, height: row.pageHeight});
         verify(page, "page did not instantiate");
         waitForGroup(page);
-        const toast = findChild(page, "savedToast");
+        // The page stands for the window the card is in (#546).
+        toastHost.anchors.fill = page;
+        const toast = toastHost;
         verify(toast, "the save toast was not found");
         const message = findChild(page, "duplicatesMessage");
         verify(message !== null && message.visible, "the message about the duplicate tracks is shown");
-        toast.show("1 group copied");
+        toast.say("1 group copied");
         tryCompare(toast, "showing", true);
         waitForRendering(page);
         waitForPolish(page);
-        verifyClearOf(page, toast, message,
+        verifyClearOf(page, toast.cardItem, message,
             "the message about the duplicate tracks at " + row.pageWidth + "x" + row.pageHeight);
     }
 
@@ -397,12 +415,14 @@ TestCase {
         const page = createTemporaryObject(pageComponent, testCase, {width: 960, height: 660, enginePath: own});
         verify(page, "page did not instantiate");
         waitForGroup(page);
+        // The page stands for the window the card is in (#546).
+        toastHost.anchors.fill = page;
         mouseClick(stageButton(page));
         const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(own));
         tryVerify(() => session.pendingCount > 0, 5000, "Stage All Fixable staged the group");
         const summary = saveSession(session);
         verify(summary.written > 0, JSON.stringify(summary));
-        const toast = findChild(page, "savedToast");
+        const toast = toastHost;
         tryCompare(toast, "showing", true, 5000);
         const controller = findChild(page, "duplicatesController");
         tryCompare(controller, "busy", false, 30000);
@@ -411,8 +431,8 @@ TestCase {
         verify(emptyMessage, "the empty-list message is shown after the save");
         waitForRendering(page);
         waitForPolish(page);
-        verifyClearOf(page, toast, emptyMessage, "the empty-list message after a save");
-        verifyClearOf(page, toast, findChild(page, "duplicatesMessage"), "the page message after a save");
+        verifyClearOf(page, toast.cardItem, emptyMessage, "the empty-list message after a save");
+        verifyClearOf(page, toast.cardItem, findChild(page, "duplicatesMessage"), "the page message after a save");
     }
 
     function test_screenshot_data() {

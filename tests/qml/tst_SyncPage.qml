@@ -26,6 +26,18 @@ TestCase {
     visible: true
     when: windowShown
 
+    // The window's one message card (#546): a page says what it did to the
+    // nearest sayDone above it, here as Main.qml's window does.
+    ToastHost {
+        id: toastHost
+        objectName: "toastHost"
+        anchors.fill: parent
+        z: 2000
+    }
+    function sayDone(text, options) {
+        toastHost.say(text, options);
+    }
+
     // Bound as Main.qml binds the app's one player: nothing is read
     // from a library while it is being written (see tst_CleanupPage).
     PlaybackController {
@@ -57,6 +69,9 @@ TestCase {
     }
 
     function init() {
+        toastHost.clear();
+        toastHost.doneDuration = 6000;
+        toastHost.anchors.fill = testCase;
         failOnWarning(/TypeError/);
         failOnWarning(/ReferenceError/);
         failOnWarning(/is not a function/);
@@ -487,9 +502,9 @@ TestCase {
         const expectedCues = controller.syncedCueCount;
         verify(expectedCues > 0, "the save counts the cues that came across");
 
-        const toast = findChild(page, "savedToast");
+        const toast = toastHost;
         tryCompare(toast, "showing", true, 5000);
-        compare(findChild(toast, "confirmationToastLabel").text,
+        compare(toast.title,
                 expectedCues + (expectedCues === 1 ? " cue" : " cues") + " synced");
         const dialog = findChild(page, "summaryDialog");
         verify(dialog === null || !dialog.visible, "no summary dialog over a save that landed whole");
@@ -571,9 +586,11 @@ TestCase {
         const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"));
         tryCompare(session, "pendingCount", 1, 5000);
         // Up for as long as the test needs, however slow the machine: the
-        // refresh below may take longer than the toast's six seconds.
-        const toast = findChild(page, "savedToast");
-        toast.duration = 600000;
+        // refresh below may take longer than the card's six seconds. The
+        // page stands for the window the card is in (#546).
+        toastHost.anchors.fill = page;
+        const toast = toastHost;
+        toast.doneDuration = 600000;
         compare(saveSession(session).error, "");
 
         tryCompare(toast, "showing", true, 5000);
@@ -591,12 +608,12 @@ TestCase {
         overlay.busy = true;
         page.width = row.pageWidth;
         if (row.text.length > 0) {
-            toast.show(row.text);
+            toast.say(row.text);
         }
-        tryCompare(toast, "opacity", 1, 2000);
+        tryCompare(toast.cardItem, "opacity", 1, 2000);
         waitForPolish(page);
 
-        const panel = findChild(toast, "confirmationToastPanel");
+        const panel = toast.cardItem;
         const bar = findChild(overlay, "progressTrack");
         const report = findChild(overlay, "progressReport");
         verify(bar !== null && bar.visible && report !== null, "the refresh's bar shows");
@@ -614,7 +631,7 @@ TestCase {
         const t = rectIn(page, panel);
         verify(t.x >= -0.5 && t.y >= -0.5 && t.right <= page.width + 0.5 && t.bottom <= page.height + 0.5,
                "the toast " + describe(t) + " stays on the " + page.width + "x" + page.height + " page");
-        verify(toast.showing && toast.opacity === 1 && overlay.visible && bar.visible, "both still showing");
+        verify(toast.showing && toast.cardItem.opacity === 1 && overlay.visible && bar.visible, "both still showing");
     }
 
     // The scan's count is its passes weighed by what they cost, nothing a
@@ -654,7 +671,7 @@ TestCase {
         // The undo then ran beside it, and on Windows could not replace the
         // Engine database the read had open: "could not write ... m.db".
         // The save's toast goes up in the same call that starts the read.
-        const toast = findChild(page, "savedToast");
+        const toast = toastHost;
         tryCompare(toast, "showing", true, 5000);
         tryCompare(controller, "busy", false, 300000);
         verify(session.canUndo, "precondition: the save can be undone");
@@ -680,7 +697,7 @@ TestCase {
 
         // The save's own toast can still be up when the undo finishes, so
         // "showing" alone proves nothing: wait for the undo's words.
-        tryCompare(findChild(toast, "confirmationToastLabel"), "text", "Changes undone.", 5000);
+        tryCompare(toast, "title", "Changes undone.", 5000);
         verify(toast.showing, "the undo's toast is up");
         const dialog = findChild(page, "summaryDialog");
         verify(dialog === null || !dialog.visible, "no summary dialog over an undo that landed whole");
@@ -796,7 +813,7 @@ TestCase {
         compare(line.kind, "whole", line.text);
         verify(/^1 \S+ \S+ on USB Stick TESTSTICK\.$/.test(line.text), line.text);
         wait(300);
-        compare(findChild(s.page, "savedToast").showing, false, "the page does not say it again");
+        compare(toastHost.showing, false, "the page does not say it again");
         EditSessionRegistry.dismissBackgroundResult(line.id);
         tryCompare(s.controller, "busy", false, 300000);
     }
@@ -1248,7 +1265,7 @@ TestCase {
         verify(syncPageFixture.fill(controller), "the fixture did not take");
         waitForRendering(page);
         compare(controller.syncedCueCount, 0, "precondition: nothing synced on this page");
-        const toast = findChild(page, "savedToast");
+        const toast = toastHost;
         verify(toast !== null, "the toast is on the page");
         compare(toast.showing, false);
 
@@ -1269,7 +1286,7 @@ TestCase {
         page.afterSave({written: 1, skipped: 0, total: 1, unit: "tracks", verb: "marked",
                         error: "", warning: "", notes: "", cancelled: false, owner: "sync"});
         tryCompare(toast, "showing", true, 2000);
-        compare(findChild(toast, "confirmationToastLabel").text, "Marked as already imported");
+        compare(toast.title, "Marked as already imported");
     }
 
     // The stray-cue link (junkCueCleanupRequested, Clean Up Stray Cues) has
@@ -1292,7 +1309,7 @@ TestCase {
         notes[0].linkActivated("clean-up-stray-cues");
         tryCompare(junkSpy, "count", 1, 2000, "the link asks for Clean Up Stray Cues");
 
-        const toast = findChild(page, "savedToast");
+        const toast = toastHost;
         verify(toast !== null, "the toast is on the page");
         compare(toast.showing, false);
         let analyses = 0;

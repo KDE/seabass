@@ -20,6 +20,21 @@ TestCase {
     visible: true
     when: windowShown
 
+    // The window's one message card (#546): a page says what it did to the
+    // nearest sayDone above it, here as Main.qml's window does.
+    ToastHost {
+        id: toastHost
+        objectName: "toastHost"
+        anchors.fill: parent
+        z: 2000
+    }
+    function sayDone(text, options) {
+        toastHost.say(text, options);
+    }
+    function init() {
+        toastHost.clear();
+    }
+
     Component {
         id: controllerComponent
         QtObject {
@@ -1140,7 +1155,7 @@ TestCase {
         compare(browse.newPlaylists.length, 0);
         verify(!browse.isPlaylistStaged("Playlist 000"));
         compare(cancel.visible, false);
-        compare(findChild(page, "savedToast").visible, false, "nothing said");
+        compare(toastHost.showing, false, "nothing said");
         let asked = false;
         findChild(page, "unsavedDialog").aboutToShow.connect(() => { asked = true; });
         mouseClick(findChild(page, "backButton"));
@@ -1330,9 +1345,9 @@ TestCase {
         compare(summary.error, "", JSON.stringify(summary));
         compare(summary.written, 1, JSON.stringify(summary));
         compare(summary.total, 1, JSON.stringify(summary));
-        const toast = findChild(page, "savedToast");
+        const toast = toastHost;
         tryCompare(toast, "showing", true, 5000, "the save is said over the list");
-        compare(findChild(toast, "confirmationToastLabel").text, "1 track repaired");
+        compare(toast.title, "1 track repaired");
         wait(50);
         const dialog = findChild(page, "summaryDialog");
         verify(dialog === null || !dialog.visible, "no summary dialog over a save that landed whole");
@@ -1349,7 +1364,7 @@ TestCase {
         const summary = saveAndWait(t.session);
         compare(summary.skipped, 1, JSON.stringify(summary));
         tryCompare(findChild(page, "summaryDialog"), "opened", true, 5000, "the skip is news: the summary says it");
-        compare(findChild(page, "savedToast").showing, false, "and no toast calls it done");
+        compare(toastHost.showing, false, "and no toast calls it done");
         findChild(findChild(page, "summaryDialog"), "okButton").clicked();
     }
 }

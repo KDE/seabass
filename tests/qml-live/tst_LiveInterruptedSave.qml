@@ -35,6 +35,18 @@ TestCase {
     visible: true
     when: windowShown
 
+    // The window's one message card (#546): a page says what it did to the
+    // nearest sayDone above it, here as Main.qml's window does.
+    ToastHost {
+        id: toastHost
+        objectName: "toastHost"
+        anchors.fill: parent
+        z: 2000
+    }
+    function sayDone(text, options) {
+        toastHost.say(text, options);
+    }
+
     readonly property string stickRoot: liveStickRoot
     readonly property string rekordboxPath: stickRoot + "/PIONEER"
     readonly property string enginePath: stickRoot + "/Engine Library"
@@ -49,6 +61,7 @@ TestCase {
     readonly property var fakePlayback: ({stop: function() {}, hasTrack: false, playing: false})
 
     function init() {
+        toastHost.clear();
         if (stickRoot.length === 0) {
             skip("SEABASS_LIVE_STICK is not set");
         }
@@ -182,8 +195,8 @@ TestCase {
         // said over the list, the progress gone, the page's own rescan
         // done. An undo that landed whole is a toast on Sync Cue Points,
         // as a save is, not a summary to close (b8751a09).
-        const toast = findChild(page, "savedToast");
-        tryCompare(findChild(toast, "confirmationToastLabel"), "text", "Changes undone.", 5000,
+        const toast = toastHost;
+        tryCompare(toast, "title", "Changes undone.", 5000,
                    "the undo says what it did");
         verify(toast.showing, "the undo's toast is up");
         const dialog = findChild(page, "summaryDialog");

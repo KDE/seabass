@@ -26,6 +26,22 @@ TestCase {
     visible: true
     when: windowShown
 
+    // The window's one message card (#546): a page says what it did to the
+    // nearest sayDone above it, here as Main.qml's window does.
+    ToastHost {
+        id: toastHost
+        objectName: "toastHost"
+        anchors.fill: parent
+        z: 2000
+    }
+    function sayDone(text, options) {
+        toastHost.say(text, options);
+    }
+    function init() {
+        toastHost.clear();
+        toastHost.doneDuration = 6000;
+    }
+
     // tests/qml/ -> tests/fixtures/anonymized_library/engine, which is a
     // real Engine library: 1562 tracks whose AlbumArt.hash is an
     // "image://fileart//media/STICK/..." path from the machine that
@@ -518,9 +534,9 @@ TestCase {
         verify(dialog !== null);
         let dialogShown = false;
         dialog.aboutToShow.connect(() => { dialogShown = true; });
-        const toast = findChild(hub, "savedToast");
+        const toast = toastHost;
         verify(toast !== null, "the hub has a saved toast");
-        toast.duration = 600000;
+        toast.doneDuration = 600000;
         let summary = null;
         const done = (result) => { summary = result; };
         session.saveFinished.connect(done);
@@ -583,8 +599,8 @@ TestCase {
         compare(controller.artworkRepairStaged, true, "precondition: the fix is staged");
         const libraryId = EditSessionRegistry.libraryIdForPath(testCase.repairableLibrary);
         const session = EditSessionRegistry.sessionFor(libraryId);
-        const toast = findChild(hub, "savedToast");
-        toast.duration = 600000;
+        const toast = toastHost;
+        toast.doneDuration = 600000;
 
         // Back or Home, as the breadcrumb does them.
         const host = findChild(page, "coverArtEditHost");

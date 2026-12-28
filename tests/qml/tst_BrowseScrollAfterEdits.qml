@@ -19,6 +19,21 @@ TestCase {
     visible: true
     when: windowShown
 
+    // The window's one message card (#546): a page says what it did to the
+    // nearest sayDone above it, here as Main.qml's window does.
+    ToastHost {
+        id: toastHost
+        objectName: "toastHost"
+        anchors.fill: parent
+        z: 2000
+    }
+    function sayDone(text, options) {
+        toastHost.say(text, options);
+    }
+    function init() {
+        toastHost.clear();
+    }
+
     PlaybackController { id: realPlayback }
     AppSettingsController { id: realAppSettings }
 
@@ -377,11 +392,11 @@ TestCase {
             count = t.list.count;
             return same;
         }, 10000, "the rows are back");
-        // The save's toast over the middle of the list is let go first (the
-        // pointer resting on it holds it): this is about the list.
-        const toast = findChild(t.page, "savedToast");
+        // The save's card is let go first (the pointer resting on it holds
+        // it): this is about the list.
+        const toast = toastHost;
         mouseMove(t.page, 2, 2);
-        tryCompare(toast, "visible", false, 15000);
+        tryCompare(toast.cardItem, "visible", false, 15000);
         waitForRendering(t.page);
         // Right after a save that read the stick again, the first wheel turn
         // over the track list was now and then not taken under the desktop

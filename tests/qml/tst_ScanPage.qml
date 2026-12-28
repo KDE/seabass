@@ -26,6 +26,18 @@ TestCase {
     visible: true
     when: windowShown
 
+    // The window's one message card (#546): a page says what it did to the
+    // nearest sayDone above it, here as Main.qml's window does.
+    ToastHost {
+        id: toastHost
+        objectName: "toastHost"
+        anchors.fill: parent
+        z: 2000
+    }
+    function sayDone(text, options) {
+        toastHost.say(text, options);
+    }
+
     PlaybackController { id: realPlayback }
     AppSettingsController { id: realAppSettings }
 
@@ -2359,28 +2371,25 @@ TestCase {
         compare(JSON.stringify(page.addTargetsFor(["Chill"], [], ["Chill"], "Chill")), "[]");
     }
 
-    // A save that landed whole is said over the list (ConfirmationToast,
-    // tested on its own), in the controller's words when it wrote playlist
-    // edits, the save's own otherwise; one that fell short is not (its
-    // summary dialog is).
-    function test_aCleanSaveIsSaidOverTheList() {
+    // A save that landed whole is said on the window's card (ToastHost,
+    // tested on its own, #546), in the controller's words when it wrote
+    // playlist edits, the save's own otherwise; one that fell short is not
+    // (its summary dialog is).
+    function test_aCleanSaveIsSaidOnTheWindowsCard() {
         const page = makeEditingPage();
-        compare(findChild(page, "editHost").quietCleanSaves, true, "no summary dialog over the toast");
-        const toast = findChild(page, "savedToast");
-        const label = findChild(page, "confirmationToastLabel");
-        toast.duration = 400;
+        compare(findChild(page, "editHost").quietCleanSaves, true, "no summary dialog over the card");
+        const toast = toastHost;
         compare(toast.showing, false);
         page.showSaved({written: 3, total: 3, skipped: 0, unit: "cues", verb: "added", error: "", cancelled: false});
         compare(toast.showing, true);
-        compare(label.text, "3 cues added");
-        waitForRendering(page);
-        saveScreenshot(page, "browse_saved_toast");
+        compare(toast.kind, "done");
+        compare(toast.title, "3 cues added", "no stick holds the page's path: the text alone");
         toast.dismiss();
 
         page.playlistEditController.lastSavedSummary = "2 tracks added to \"Peak\"";
         page.showSaved({written: 2, total: 2, skipped: 0, unit: "playlist entries", verb: "added", error: "",
                         cancelled: false});
-        compare(label.text, "2 tracks added to \"Peak\"");
+        compare(toast.title, "2 tracks added to \"Peak\"");
         toast.dismiss();
 
         // #410: a track the playlist held already is said as such, not as
@@ -2389,17 +2398,35 @@ TestCase {
         page.showSaved({written: 0, total: 0, skipped: 0, alreadyDone: 1, unit: "playlist entries", verb: "added",
                         error: "", cancelled: false});
         compare(toast.showing, true, "found there already: said, not left silent");
-        compare(label.text, "Already in \"Peak\", nothing added");
+        compare(toast.title, "Already in \"Peak\", nothing added");
         toast.dismiss();
         page.playlistEditController.lastSavedSummary = "";
         page.showSaved({written: 0, total: 0, skipped: 0, alreadyDone: 1, unit: "playlist entries", verb: "added",
                         error: "", cancelled: false});
-        compare(label.text, "1 playlist entry already there, nothing added", "the save's own words without the controller's");
+        compare(toast.title, "1 playlist entry already there, nothing added", "the save's own words without the controller's");
         toast.dismiss();
+
+        // The stick the page's library is on, where it is named for
+        // certain: "Saved to" it, the count under it.
+        const asked = [];
+        toast.stickNameFor = path => { asked.push(path); return "WS_NEW"; };
+        try {
+            page.showSaved({written: 3, total: 3, skipped: 0, unit: "cues", verb: "added", error: "", cancelled: false});
+            compare(asked[asked.length - 1], "/nonexistent/TESTSTICK/PIONEER", "asked for the page's own library");
+            compare(toast.title, "Saved to WS_NEW");
+            compare(toast.line, "3 cues added");
+            toast.dismiss();
+            page.showSaved({written: 3, total: 3, skipped: 0, unit: "cues", verb: "added", error: "", cancelled: false,
+                            undo: true});
+            compare(toast.title, "Changes undone.", "an undo saves nothing new: no Saved to");
+            toast.dismiss();
+        } finally {
+            toast.stickNameFor = null;
+        }
 
         page.showSaved({written: 1, total: 2, skipped: 1, unit: "playlist entries", verb: "added", error: "",
                         cancelled: false});
-        compare(toast.showing, false, "a save that fell short gets the dialog, not the toast");
+        compare(toast.showing, false, "a save that fell short gets the dialog, not the card");
         page.showSaved({written: 0, total: 0, skipped: 0, unit: "", verb: "", error: "", cancelled: false});
         compare(toast.showing, false, "nothing written, nothing said");
         page.showSaved({written: 2, total: 2, skipped: 0, unit: "playlist entries", verb: "added", error: "",
@@ -2408,50 +2435,78 @@ TestCase {
         cleanupExperimental();
     }
 
-    // The saved toast is said over the list, but never squeezed into it:
-    // with the Track panel open the list's column is narrow, and a toast
-    // held to the list's width wraps to a sliver that the list's clip
-    // cuts off (#273). It has to size to the page, sit centred on the
-    // list where that fits, and stay whole.
-    function test_theSavedToastIsWholeWithTheTrackPanelOpen() {
+    // The card is the window's, not the list's (#546, after #273): it
+    // stands in the window's lower right corner, 20 px in, whole, with the
+    // Track panel open or closed, and the panel does not move it. Here the
+    // page stands for the window.
+    function test_theCardIsTheWindowsWithTheTrackPanelOpenOrClosed() {
         const page = makeEditingPage();
-        const toast = findChild(page, "savedToast");
+        toastHost.anchors.fill = page;
+        const toast = toastHost;
         const list = findChild(page, "trackListView");
-        const label = findChild(page, "confirmationToastLabel");
-        toast.duration = 100000;
+        const title = findChild(toast.cardItem, "toastTitle");
+        const margin = Theme.scaled(20);
         // A short window, as a small laptop or a split screen leaves:
         // the open panel takes the list's column down to a sliver.
         page.height = 480;
-        page.trackPanelOpen = true;
-        // One rendered frame does not promise that the layout has settled.
-        tryVerify(() => list.width < 300, 5000, "the open panel leaves the list narrow");
-        page.showSaved({written: 12, total: 12, skipped: 0, unit: "cues",
-                        verb: "added to \"Peak\" and 2 more playlists", error: "", cancelled: false});
-        compare(toast.showing, true);
-        waitForRendering(page);
-        verify(toast.x >= 0 && toast.y >= 0,
-               "the toast starts inside the page, at " + toast.x + "," + toast.y);
-        verify(toast.x + toast.width <= page.width + 0.5 && toast.y + toast.height <= page.height + 0.5,
-               "and ends inside it, at " + (toast.x + toast.width) + "," + (toast.y + toast.height)
-               + " of " + page.width + "x" + page.height);
-        verify(label.width > list.width,
-               "the text is not wrapped into the list's " + list.width + " wide sliver: label " + label.width);
-        compare(label.truncated, false, "nothing elided");
-        // Still centred on the list where the page has room for that.
-        const centreOff = Math.abs((toast.x + toast.width / 2) - (list.x + list.width / 2));
-        verify(centreOff <= (page.width - list.width) / 2 + 0.5,
-               "centred on the list as far as the page allows, off by " + centreOff);
-        toast.dismiss();
+        const places = [];
+        for (const open of [true, false]) {
+            page.trackPanelOpen = open;
+            if (open) {
+                // One rendered frame does not promise that the layout has settled.
+                tryVerify(() => list.width < 300, 5000, "the open panel leaves the list narrow");
+            } else {
+                tryVerify(() => list.width >= 300, 5000, "the closed panel gives the list its room");
+            }
+            page.showSaved({written: 12, total: 12, skipped: 0, unit: "cues",
+                            verb: "added to \"Peak\" and 2 more playlists", error: "", cancelled: false});
+            compare(toast.showing, true);
+            tryCompare(toast.cardItem, "opacity", 1, 3000);
+            waitForPolish(toast.cardItem);
+            const r = toast.cardItem.mapToItem(page, 0, 0, toast.cardItem.width, toast.cardItem.height);
+            const at = "panel " + (open ? "open" : "closed") + ": card " + r.x + "," + r.y + " " + r.width + "x" + r.height;
+            verify(Math.abs(r.x + r.width - (page.width - margin)) <= 1, at + ", right edge");
+            verify(Math.abs(r.y + r.height - (page.height - margin)) <= 1, at + ", bottom edge");
+            verify(Math.abs(r.width - Math.min(Theme.scaled(380), page.width - 2 * margin)) <= 1, at + ", width");
+            compare(title.truncated, false, at + ", nothing elided");
+            places.push(r);
+            toast.dismiss();
+        }
+        verify(Math.abs(places[0].x - places[1].x) <= 1 && Math.abs(places[0].y - places[1].y) <= 1,
+               "the panel does not move it: " + JSON.stringify(places));
+        cleanupExperimental();
+    }
 
-        // The panel closed, the toast is centred in the list as ever.
-        page.trackPanelOpen = false;
-        waitForRendering(page);
-        page.showSaved({written: 3, total: 3, skipped: 0, unit: "cues", verb: "added", error: "", cancelled: false});
-        compare(toast.showing, true);
-        waitForRendering(page);
-        compare(toast.x, list.x + (list.width - toast.width) / 2, "centred in the list");
-        compare(toast.y, list.y + (list.height - toast.height) / 2, "and vertically too");
-        toast.dismiss();
+    // Pictures for Sebastian (#546): the three kinds on Browse Library.
+    function test_theCardsKindsInBrowse_pictures() {
+        const page = makeEditingPage();
+        // The page as the whole window, as the picture is of the window.
+        page.width = testCase.width;
+        page.height = testCase.height;
+        toastHost.anchors.fill = page;
+        const toast = toastHost;
+        toast.stickNameFor = () => "WS_NEW";
+        try {
+            page.showSaved({written: 3, total: 3, skipped: 0, unit: "tracks", verb: "changed", error: "",
+                            cancelled: false});
+            compare(toast.title, "Saved to WS_NEW");
+            for (const kind of ["done", "warning", "info"]) {
+                if (kind === "warning") {
+                    toast.say("2 more were left alone. Their track details show what the stick has now, and what is "
+                              + "staged again.", {kind: "warning"});
+                } else if (kind === "info") {
+                    toast.dismiss();
+                    toast.say("USB Stick WS_NEW is back. Your staged changes are still there.", {kind: "info"});
+                }
+                compare(toast.kind, kind);
+                tryCompare(toast.cardItem, "opacity", 1, 3000);
+                waitForRendering(page);
+                saveScreenshot(testCase, "browse_card_" + kind);
+            }
+            toast.dismiss();
+        } finally {
+            toast.stickNameFor = null;
+        }
         cleanupExperimental();
     }
 
@@ -2694,6 +2749,8 @@ TestCase {
     // same process, to a playlist none of its rows are in.
     property string lastPlaylistBefore: ""
     function init() {
+        toastHost.clear();
+        toastHost.anchors.fill = testCase;
         lastPlaylistBefore = realAppSettings.lastPlaylistName;
         // Neither is allowed on the terminal: the Compact row's title cap
         // bound to its own layout's width, and the Add to entries made

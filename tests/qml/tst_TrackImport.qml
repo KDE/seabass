@@ -19,6 +19,21 @@ TestCase {
     visible: true
     when: windowShown
 
+    // The window's one message card (#546): a page says what it did to the
+    // nearest sayDone above it, here as Main.qml's window does.
+    ToastHost {
+        id: toastHost
+        objectName: "toastHost"
+        anchors.fill: parent
+        z: 2000
+    }
+    function sayDone(text, options) {
+        toastHost.say(text, options);
+    }
+    function init() {
+        toastHost.clear();
+    }
+
     PlaybackController { id: realPlayback }
     AppSettingsController { id: realAppSettings }
 
@@ -591,7 +606,7 @@ TestCase {
         compare(strip.visible, true, "the end shows for a moment");
         compare(findChild(strip, "passiveProgressSummary").text, "Imported 12 tracks");
         compare(findChild(strip, "passiveProgressCancel").visible, false, "nothing to cancel once it is done");
-        compare(findChild(page, "savedToast").visible, false, "said in the panel, not over the list");
+        compare(toastHost.showing, false, "said in the panel, not on the window's card");
         findChild(page, "copyDoneTimer").interval = 10;
         findChild(page, "copyDoneTimer").restart();
         tryCompare(strip, "visible", false);

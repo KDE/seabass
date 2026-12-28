@@ -20,6 +20,21 @@ TestCase {
     visible: true
     when: windowShown
 
+    // The window's one message card (#546): a page says what it did to the
+    // nearest sayDone above it, here as Main.qml's window does.
+    ToastHost {
+        id: toastHost
+        objectName: "toastHost"
+        anchors.fill: parent
+        z: 2000
+    }
+    function sayDone(text, options) {
+        toastHost.say(text, options);
+    }
+    function init() {
+        toastHost.clear();
+    }
+
     // Bound as Main.qml binds the app's one player: nothing is read
     // from a library while it is being written (see tst_CleanupPage).
     PlaybackController {
@@ -367,9 +382,9 @@ TestCase {
         compare(summary.error, "", JSON.stringify(summary));
         verify(summary.written > 0, JSON.stringify(summary));
 
-        const toast = findChild(page, "savedToast");
+        const toast = toastHost;
         tryCompare(toast, "showing", true, 5000);
-        compare(findChild(toast, "confirmationToastLabel").text, summary.written + " cues removed");
+        compare(toast.title, summary.written + " cues removed");
         const dialog = findChild(page, "summaryDialog");
         verify(dialog === null || !dialog.visible, "no summary dialog over a save that landed whole");
         compare(controller.junkCues.count, left, "the written rows are gone from under it");

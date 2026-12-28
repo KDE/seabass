@@ -26,6 +26,18 @@ TestCase {
     visible: true
     when: windowShown
 
+    // The window's one message card (#546): a page says what it did to the
+    // nearest sayDone above it, here as Main.qml's window does.
+    ToastHost {
+        id: toastHost
+        objectName: "toastHost"
+        anchors.fill: parent
+        z: 2000
+    }
+    function sayDone(text, options) {
+        toastHost.say(text, options);
+    }
+
     PlaybackController { id: realPlayback }
     AppSettingsController { id: realAppSettings }
 
@@ -37,6 +49,8 @@ TestCase {
     }
 
     function init() {
+        toastHost.clear();
+        toastHost.doneDuration = 6000;
         failOnWarning(/TypeError/);
         failOnWarning(/ReferenceError/);
         failOnWarning(/is not a function/);
@@ -348,6 +362,8 @@ TestCase {
         let summary = null;
         const done = (result) => { summary = result; };
         session.saveFinished.connect(done);
+        // Up for as long as the checks below take on a busy machine.
+        toastHost.doneDuration = 600000;
         undo.clicked();
         tryVerify(() => summary !== null, 120000, "the press ran the session's undo");
         session.saveFinished.disconnect(done);
@@ -358,9 +374,9 @@ TestCase {
         // Every page says the same after an undo that landed whole, and
         // no count: the number of backup records it restored means
         // nothing to the user (#98: "1 undo steps written").
-        const toast = findChild(page, "savedToast");
+        const toast = toastHost;
         verify(toast !== null, "the page has its confirmation toast");
-        tryCompare(findChild(toast, "confirmationToastLabel"), "text", "Changes undone.", 5000);
+        tryCompare(toast, "title", "Changes undone.", 5000);
         verify(toast.showing, "the undo's toast is up");
         const dialog = findChild(page, "summaryDialog");
         verify(dialog !== null, "the lookup reaches the host's summary dialog");

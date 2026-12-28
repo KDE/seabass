@@ -24,6 +24,21 @@ TestCase {
     visible: true
     when: windowShown
 
+    // The window's one message card (#546): a page says what it did to the
+    // nearest sayDone above it, here as Main.qml's window does.
+    ToastHost {
+        id: toastHost
+        objectName: "toastHost"
+        anchors.fill: parent
+        z: 2000
+    }
+    function sayDone(text, options) {
+        toastHost.say(text, options);
+    }
+    function init() {
+        toastHost.clear();
+    }
+
     // Bound as Main.qml binds the app's one player: no analysis is read
     // from a library while it is being written. Unbound, the rows' waveform reads
     // during the save met its Engine writer, which failed "database is
@@ -717,10 +732,10 @@ TestCase {
         t.session.saveFinished.disconnect(done);
         compare(summary.error, "", JSON.stringify(summary));
         verify(summary.written > 0 && summary.written === summary.total, JSON.stringify(summary));
-        const toast = findChild(t.page, "savedToast");
+        const toast = toastHost;
         verify(toast !== null, "the page has a toast");
         tryCompare(toast, "showing", true, 5000, "the save is said over the list");
-        compare(findChild(toast, "confirmationToastLabel").text,
+        compare(toast.title,
                 summary.written + (summary.written === 1 ? " group " : " groups ") + "cleaned up");
         wait(50);
         const dialog = findChild(t.page, "summaryDialog");
@@ -761,7 +776,7 @@ TestCase {
         compare(summary.backgroundTag, "dedup", "tagged for the window");
         verify(!backBlockedWhileWriting, "the page could be left meanwhile");
         wait(100);
-        const toast = findChild(t.page, "savedToast");
+        const toast = toastHost;
         verify(toast === null || !toast.showing, "the window says it, not the page");
         const dialog = findChild(t.page, "summaryDialog");
         verify(dialog === null || !dialog.visible, "and no summary of the page's own");

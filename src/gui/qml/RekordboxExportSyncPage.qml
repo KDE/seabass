@@ -92,18 +92,11 @@ Page {
         enginePath: root.enginePath
     }
 
-    // A save that landed whole is said over the page with the countdown
-    // toast, as the other editing pages say theirs: the summary's own
-    // words ("16 changes made"), "Changes undone." after an undo, and for
-    // a save of the record alone what the controller says it recorded
-    // (recordSaved), since that counts nothing in the summary (#97).
-    ConfirmationToast {
-        id: savedToast
-        objectName: "savedToast"
-        parent: root
-        z: 1100
-        anchors.centerIn: parent
-    }
+    // A save that landed whole is said on the window's card (#546), as the
+    // other editing pages say theirs: the summary's own words ("16 changes
+    // made"), "Changes undone." after an undo, and for a save of the record
+    // alone what the controller says it recorded (recordSaved), since that
+    // counts nothing in the summary (#97).
     Connections {
         target: editHost.session
         ignoreUnknownSignals: true
@@ -117,7 +110,7 @@ Page {
         target: root.controller
         ignoreUnknownSignals: true
         function onRecordSaved(text) {
-            savedToast.show(text);
+            WindowToast.say(root, text);
         }
     }
     function sayWholeSave(summary) {
@@ -130,8 +123,11 @@ Page {
             && !(summary.skipped > 0) && summary.written === summary.total;
         if (whole) {
             const unit = summary.written === 1 ? root.singular(summary.unit) : summary.unit;
-            savedToast.show(SaveSummary.isUndo(summary) ? SaveSummary.undoneText()
-                : summary.written + " " + unit + " " + summary.verb);
+            if (SaveSummary.isUndo(summary)) {
+                WindowToast.say(root, SaveSummary.undoneText());
+            } else {
+                WindowToast.say(root, summary.written + " " + unit + " " + summary.verb, {savedTo: root.rekordboxPath.length > 0 ? root.rekordboxPath : root.enginePath});
+            }
         }
     }
     // The summary's unit is plural ("changes", "playlists"); one of them

@@ -113,22 +113,9 @@ Page {
     Component.onCompleted: duplicatesController.scan(root.format, root.currentPath())
     onFormatChanged: duplicatesController.scan(root.format, root.currentPath())
 
-    // A save that landed whole is said over the list with the countdown
-    // toast, in the summary's own words ("2 groups copied"), and the
-    // groups are scanned again so the list shows what is left. Above the
-    // scan's scrim: the toast is what the Save click was waiting for.
-    ConfirmationToast {
-        id: savedToast
-        objectName: "savedToast"
-        parent: root
-        z: 1100
-        // Bottom of the page, not the middle (#202): centred, the toast sat
-        // over the message about the duplicate tracks, which is what is
-        // being read when a save's toast comes up.
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: Theme.pageMargin
-    }
+    // A save that landed whole is said on the window's card (#546), in the
+    // summary's own words ("2 groups copied"), and the groups are scanned
+    // again so the list shows what is left.
     Connections {
         target: editHost.session
         ignoreUnknownSignals: true
@@ -148,8 +135,11 @@ Page {
             && !(summary.skipped > 0) && summary.written === summary.total;
         if (whole) {
             const unit = summary.written === 1 ? root.singular(summary.unit) : summary.unit;
-            savedToast.show(SaveSummary.isUndo(summary) ? SaveSummary.undoneText()
-                : summary.written + " " + unit + " " + summary.verb);
+            if (SaveSummary.isUndo(summary)) {
+                WindowToast.say(root, SaveSummary.undoneText());
+            } else {
+                WindowToast.say(root, summary.written + " " + unit + " " + summary.verb, {savedTo: root.rekordboxPath.length > 0 ? root.rekordboxPath : root.enginePath});
+            }
         }
         duplicatesController.scan(root.format, root.currentPath());
     }

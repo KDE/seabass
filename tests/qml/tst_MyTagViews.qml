@@ -20,6 +20,18 @@ TestCase {
     visible: true
     when: windowShown
 
+    // The window's one message card (#546): a page says what it did to the
+    // nearest sayDone above it, here as Main.qml's window does.
+    ToastHost {
+        id: toastHost
+        objectName: "toastHost"
+        anchors.fill: parent
+        z: 2000
+    }
+    function sayDone(text, options) {
+        toastHost.say(text, options);
+    }
+
     PlaybackController { id: realPlayback }
     AppSettingsController { id: realAppSettings }
     Component {
@@ -38,6 +50,7 @@ TestCase {
 
     property string lastPlaylistBefore: ""
     function init() {
+        toastHost.clear();
         testCase.lastPlaylistBefore = realAppSettings.lastPlaylistName;
         realAppSettings.lastPlaylistName = "";
         realAppSettings.showMyTags = false;
@@ -377,7 +390,7 @@ TestCase {
         const gone = findChild(t.page, "myTagsGoneNotice");
         compare(gone.visible, true);
         compare(gone.text, "The tag \"Alpha\" was not found in this library.");
-        compare(findChild(t.page, "savedToast").text, "", "no toast");
+        compare(toastHost.text, "", "nothing on the window's card");
         // There until another list is chosen, and not again after that.
         readAgain(t, "fewer");
         compare(gone.visible, true);
@@ -398,7 +411,7 @@ TestCase {
         const gone = findChild(t.page, "myTagsGoneNotice");
         compare(gone.visible, true);
         compare(gone.text, "The tag \"Alpha\" was not found in this library.");
-        compare(findChild(t.page, "savedToast").text, "", "no toast");
+        compare(toastHost.text, "", "nothing on the window's card");
         // There until another list is chosen, and not again after that.
         readAgain(t, "fewer");
         compare(gone.visible, true);

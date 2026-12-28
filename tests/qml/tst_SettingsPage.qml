@@ -21,6 +21,21 @@ TestCase {
     visible: true
     when: windowShown
 
+    // The window's one message card (#546): a page says what it did to the
+    // nearest sayDone above it, here as Main.qml's window does.
+    ToastHost {
+        id: toastHost
+        objectName: "toastHost"
+        anchors.fill: parent
+        z: 2000
+    }
+    function sayDone(text, options) {
+        toastHost.say(text, options);
+    }
+    function init() {
+        toastHost.clear();
+    }
+
     // tests/qml/ -> tests/fixtures/anonymized_library/rekordbox, which
     // holds MYSETTING.DAT, MYSETTING2.DAT and DJMMYSETTING.DAT directly,
     // the way a stick's PIONEER folder does.
@@ -439,7 +454,7 @@ TestCase {
         env.session.saveFinished.disconnect(done);
         compare(summary.error || "", "", "precondition: the save landed");
         compare(summary.written, 1);
-        const toast = findChild(env.page, "savedToast");
+        const toast = toastHost;
         verify(toast !== null, "the page has a saved toast");
         tryCompare(toast, "showing", true, 2000);
         compare(toast.text, "1 setting saved");

@@ -22,6 +22,22 @@ TestCase {
     visible: true
     when: windowShown
 
+    // The window's one message card (#546): a page says what it did to the
+    // nearest sayDone above it, here as Main.qml's window does.
+    ToastHost {
+        id: toastHost
+        objectName: "toastHost"
+        anchors.fill: parent
+        z: 2000
+    }
+    function sayDone(text, options) {
+        toastHost.say(text, options);
+    }
+    function init() {
+        toastHost.clear();
+        toastHost.doneDuration = 6000;
+    }
+
     Component {
         id: pageComponent
         MetadataRestorePage {
@@ -645,9 +661,9 @@ TestCase {
             verify(dialog !== null);
             let dialogShown = false;
             dialog.aboutToShow.connect(() => { dialogShown = true; });
-            const toast = findChild(page, "savedToast");
+            const toast = toastHost;
             verify(toast !== null, "the page has a saved toast");
-            toast.duration = 600000;
+            toast.doneDuration = 600000;
             let summary = null;
             const done = (result) => { summary = result; };
             session.saveFinished.connect(done);

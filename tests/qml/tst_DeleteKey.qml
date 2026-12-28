@@ -20,6 +20,18 @@ TestCase {
     visible: true
     when: windowShown
 
+    // The window's one message card (#546): a page says what it did to the
+    // nearest sayDone above it, here as Main.qml's window does.
+    ToastHost {
+        id: toastHost
+        objectName: "toastHost"
+        anchors.fill: parent
+        z: 2000
+    }
+    function sayDone(text, options) {
+        toastHost.say(text, options);
+    }
+
     PlaybackController { id: realPlayback }
     AppSettingsController { id: realAppSettings }
     Component {
@@ -108,6 +120,7 @@ TestCase {
 
     property string lastPlaylistBefore: ""
     function init() {
+        toastHost.clear();
         testCase.lastPlaylistBefore = realAppSettings.lastPlaylistName;
         realAppSettings.lastPlaylistName = "";
         verify("deleteKeyAction" in realAppSettings, "the answer can be remembered");
@@ -137,7 +150,7 @@ TestCase {
                    list: findChild(page, "trackListView"), keyDialog: findChild(page, "deleteKeyDialog"),
                    deleteDialog: findChild(page, "deleteTrackDialog"),
                    severalDialog: findChild(page, "deleteTracksDialog"), message: findChild(page, "playlistEditMessage"),
-                   toast: findChild(page, "savedToast")};
+                   toast: toastHost};
         verify(t.keyDialog !== null, "the key has a question");
         tryCompare(t.list, "count", 8, 30000);
         browseFixture.releaseCues();
@@ -153,12 +166,12 @@ TestCase {
         t.message.close();
         tryCompare(t.message, "visible", false);
     }
-    // What a deletion said lies over the middle of the list for seconds: a
-    // click there would only send it away, and its ring, drawn anew in every
+    // What a deletion said stays on the window's card for seconds: a click
+    // on it would only send it away, and its time line, drawn anew in every
     // frame, keeps the window from being laid out for good.
     function clickRow(t, index, modifiers) {
         t.toast.dismiss();
-        tryCompare(t.toast, "visible", false);
+        tryCompare(t.toast.cardItem, "visible", false);
         verify(waitForPolish(t.page.Window.window), "laid out");
         tryVerify(() => t.list.itemAtIndex(index) !== null && t.list.itemAtIndex(index).height > 0, 5000);
         const row = t.list.itemAtIndex(index);
@@ -233,7 +246,7 @@ TestCase {
     }
 
     // What leaves already is left to its removal, and that is said: in the
-    // question, or where there is none, over the list.
+    // question, or where there is none, on the window's card.
     function test_someLeaveAlready() {
         const t = makePage(true);
         t.edits.leaving = [t.list.itemAtIndex(0).filePath, t.list.itemAtIndex(2).filePath];

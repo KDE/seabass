@@ -250,8 +250,9 @@ Page {
                 shown.push(more + (more === 1 ? " more was left alone. Its" : " more were left alone. Their")
                            + " track details show what the stick has now, and what is staged again.");
             }
+            // What did not happen: a warning on the window's card (#546).
             if (shown.length > 0) {
-                savedToast.show(shown.join("\n"));
+                WindowToast.say(root, shown.join("\n"), {kind: "warning"});
             }
         }
     }
@@ -3372,7 +3373,7 @@ Page {
             : "";
     }
     // Several tracks to delete from the stick: asked by deleteTracksDialog
-    // once the stick was read. `byKey`: said over the list once staged.
+    // once the stick was read. `byKey`: said on the window's card once staged.
     function askToDelete(tracks, byKey) {
         const leftOut = tracks.filter(track => root.whyNotDeleted(track).length > 0)
             .map(track => ({title: track.title, why: root.whyNotDeleted(track)}));
@@ -3502,7 +3503,9 @@ Page {
         const track = root.keyDelete;
         if (track !== null && root.playlistEditController.isTrackChosenForDelete(track.filePath)) {
             root.keyDelete = null;
-            savedToast.show((track.count ?? 1) > 1
+            // What the key did, staged and not saved: on the window's card
+            // (#546), without a stick to name.
+            WindowToast.say(root, (track.count ?? 1) > 1
                 ? qsTr("%1 tracks are deleted from the stick when you Save. Until then \"Keep\" in their menu, or "
                        + "Discard, takes that back.").arg(track.count)
                 : qsTr("\"%1\" is deleted from the stick when you Save. Until then \"Keep on Stick\" in its "
@@ -3521,8 +3524,10 @@ Page {
                                     ? edits.isAdditionStaged(removal.playlist, track.filePath) !== true
                                     : edits.isRemovalStaged(removal.playlist, track.filePath) === true)) {
             root.keyRemoval = null;
+            // What stays as it is did not happen: a warning on the
+            // window's card (#546).
             if (removal.leftOut.length > 0) {
-                savedToast.show(removal.leftOut);
+                WindowToast.say(root, removal.leftOut, {kind: "warning"});
             }
         }
     }
@@ -5946,8 +5951,8 @@ Page {
         id: editHost
         objectName: "editHost"
         feature: "addcue"
-        // A save that landed whole is said over the list (savedToast
-        // below), so it opens no summary; anything short of that still does.
+        // A save that landed whole is said on the window's card (showSaved),
+        // so it opens no summary; anything short of that still does.
         quietCleanSaves: true
         // An import or new analyses alone copy in the background, shown in
         // the import panel; anything staged with them keeps the dialog.
@@ -5960,30 +5965,6 @@ Page {
         enginePath: root.enginePath
     }
 
-    // A save that landed whole, said over the list for a moment: what the
-    // playlist edits did (the controller words those), or what the save
-    // wrote, in its own unit.
-    ConfirmationToast {
-        id: savedToast
-        objectName: "savedToast"
-        // A text of several sentences (#425) stays long enough to read.
-        duration: Math.min(20000, Math.max(6000, 60 * savedToast.text.length))
-        // A child of the page, not of the list: with the Track panel open
-        // the list's column is narrow, and a toast held to the list's
-        // width wraps to a sliver the list's own clip cuts off (#273).
-        // So it sizes to the page and sits centred on the list where that
-        // fits, overflowing the panel rather than being cut.
-        parent: root
-        // Above the SplitView's panes (the open Track panel among them),
-        // like the drop note below.
-        z: 970
-        x: Math.max(Theme.pageMargin,
-                    Math.min(trackListView.x + (trackListView.width - width) / 2,
-                             root.width - width - Theme.pageMargin))
-        y: Math.max(Theme.pageMargin,
-                    Math.min(trackListView.y + (trackListView.height - height) / 2,
-                             root.height - height - Theme.pageMargin))
-    }
     // A drop that Shift or Ctrl chose at once, said where it landed: a
     // small note above the drop point that holds for dropNoteHold and
     // fades. An overlay, so nothing moves, and it takes no click.
@@ -6142,8 +6123,14 @@ Page {
         }
         const edits = ("lastSavedSummary" in root.playlistEditController)
             ? root.playlistEditController.lastSavedSummary : "";
-        savedToast.show(SaveSummary.isUndo(summary) ? SaveSummary.undoneText()
-            : edits.length > 0 ? edits : SaveSummary.wholeSaveText(summary));
+        // On the window's card (#546): what the playlist edits did (the
+        // controller words those), or what the save wrote, in its own unit.
+        if (SaveSummary.isUndo(summary)) {
+            WindowToast.say(root, SaveSummary.undoneText());
+        } else {
+            WindowToast.say(root, edits.length > 0 ? edits : SaveSummary.wholeSaveText(summary),
+                            {savedTo: root.rekordboxPath.length > 0 ? root.rekordboxPath : root.enginePath});
+        }
     }
 
     property int selectedPlaylistIndex: 0
