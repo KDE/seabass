@@ -357,6 +357,23 @@ TestCase {
         compare(player.hasNext, false);
     }
 
+    // Also from one search to another with as many tracks, which is told as
+    // a sort is.
+    function test_theMusicGoesOnPastASearchWithAsManyTracks() {
+        const page = makeListedPage();
+        rowFor(page, "bravo.wav").play();
+        const field = findChild(page, "searchField");
+        field.text = "bravo";
+        compare(titles(page).join(), "bravo.wav");
+        compare(player.hasNext, false, "the only one in sight");
+        field.text = "alpha";
+        compare(titles(page).join(), "alpha.wav");
+        compare(player.hasPrevious, true, "alpha, as in the whole folder");
+        compare(player.hasNext, true);
+        player.next();
+        compare(player.title, "charlie.wav");
+    }
+
     // The list the player goes on with came out of a method, so it is the
     // collector's to take for as long as nobody else has it.
     function test_theListGoneOnWithIsNotCollected() {

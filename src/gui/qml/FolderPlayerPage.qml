@@ -148,7 +148,7 @@ Page {
     Connections {
         target: root.controller.tracks
         function onModelReset() { root.listChanged(); }
-        function onLayoutChanged() { root.offerIfInSight(); }
+        function onLayoutChanged() { root.listChanged(); }  // a search with as many hits too
         function onRowsInserted() { root.offerIfInSight(); }
     }
     Connections {
