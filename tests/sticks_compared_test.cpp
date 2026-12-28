@@ -239,8 +239,15 @@ void run(const fs::path &fixture)
     // The backup stick pulled while its files are looked for: they all read
     // as gone, and no comparison comes of it.
     {
+#if defined(_WIN32)
+        // Windows moves no folder with a file open in it, and Engine's
+        // database is open here: rekordbox's folder goes alone.
+        const fs::path taken = sticks.b.pioneer;
+#else
+        const fs::path taken = sticks.b.root;
+#endif
         const fs::path pulled = pathFromUtf8(pathToUtf8(sticks.b.root) + "-pulled");
-        AtPhase pull("Looking for the files", 2, [&] { fs::rename(sticks.b.root, pulled); });
+        AtPhase pull("Looking for the files", 2, [&] { fs::rename(taken, pulled); });
         std::string said;
         try {
             gui::compareTwoSticks(sticks.a.engineUtf8(), stickNamed("A-1"), sticks.b.engineUtf8(), stickNamed("B-2"), pull,
@@ -248,8 +255,8 @@ void run(const fs::path &fixture)
         } catch (const std::runtime_error &e) {
             said = e.what();
         }
-        require(fs::exists(pulled), "the stick was pulled");
-        fs::rename(pulled, sticks.b.root);
+        require(fs::exists(pulled), "the stick was pulled: " + said);
+        fs::rename(pulled, taken);
         check(said.ends_with(" was removed while it was being read. Compare again."), "a stick pulled near the end is an error: " + said);
     }
 
@@ -475,6 +482,8 @@ void run(const fs::path &fixture)
         }
         check(why.find("left out") != std::string::npos && why.find("by hand") == std::string::npos,
               "why one is left out, without the advice of Playlist Export: " + why);
+    } else {
+        std::cout << "NOT CHECKED: names apart in capitals, this disk takes them for one file" << std::endl;
     }
 
     // One library of the backup cannot be read; the others are compared.
