@@ -3734,6 +3734,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     // or found unchanged. For one an earlier restore left, what it holds
     // now, if the record still vouches for that.
     std::optional<DbSetContents> asItShouldStand;
+    bool notReadBack = false;
     if (engineMain != nullptr && !engineSetNotPlaced) {
         if (plan.setsAsRestored.count(engineMain->name) != 0) {
             const std::optional<DbSetContents> now = readDbSetContents(targetDatabase);
@@ -3741,6 +3742,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             const bool vouched = now && earlier != plan.restoredRecord.end()
                 && infrastructure::stick_backup::recordVouchesFor(options.targetRoot, options.targetLabel, engineMain->name,
                                                                   earlier->second);
+            notReadBack = !now;
             // Otherwise contents no database has: nothing is written into it.
             asItShouldStand = vouched ? *now : DbSetContents{};
         } else if (const auto row = rowsByPath.find(engineMain->name); row != rowsByPath.end()) {
@@ -3753,11 +3755,21 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             }
         }
     }
-    // The database as this step's own last write left it, once its time is
-    // the backup's: what may be noted as the restore's work.
+    // The database as this restore left it, when it still stands so: what
+    // may be noted as the restore's work.
     std::optional<DbSetFingerprint> ourFingerprint;
     std::optional<infrastructure::hashing::Sha256Digest> ourContent;
-    if (makesCoversLabelProof(options, *opened.manifest) && !engineSetNotPlaced
+    const auto noteLibraryNotRead = [&] {
+        coverStepFailed = true;
+        summary.warnings.push_back(
+            "Some covers may not show on players. The " + std::string(domain::product_names::kEngineDjLibrary)
+            + " could not be read again after it was restored, so Seabass did not prepare its covers. Close other "
+              "programs that use the stick, then restore again. If this happens again, the stick may be failing.");
+    };
+    if (notReadBack) {
+        noteLibraryNotRead();
+        std::erase(summary.librariesKept, domain::product_names::kEngineDjLibrary);
+    } else if (makesCoversLabelProof(options, *opened.manifest) && !engineSetNotPlaced
         && fs::is_regular_file(longPathSafe(targetDatabase), ec)) {
         // Still writing, as far as the steps a page shows go: a write,
         // and one that only some restores make.
@@ -3792,6 +3804,14 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                 + " was written after it was restored, by another program perhaps, so Seabass left it as it is. Close "
                   "other programs that use the stick, then restore again. That puts back the library from the backup; "
                   "the changes the other program made are lost.");
+        } else if (proof.notCompared) {
+            noteLibraryNotRead();
+        } else if (proof.inUse) {
+            coverStepFailed = true;
+            summary.warnings.push_back(
+                "Some covers may not show on players. Another program is using the "
+                + std::string(domain::product_names::kEngineDjLibrary)
+                + ", so Seabass could not prepare its covers. Close that program, then restore again.");
         } else if (!proof.error.empty()) {
             // Not recorded below: the next run writes the database again
             // and tries again, rather than taking this for its result.
@@ -3841,7 +3861,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             summary.coverLinksRenamed = proof.renamed;
             summary.coverLinksLeft = proof.left;
             summary.coverLinksLabel = options.targetLabel;
-            if (proof.noRoom && options.targetLabel.empty()) {
+            if (proof.noRoom && proof.left > 0) {
                 summary.warnings.push_back(
                     "not enough room on this drive to copy " + std::to_string(proof.linkedTracks)
                     + " covers (" + std::to_string(proof.bytesNeeded) + " bytes) into the " + std::string(domain::product_names::kEngineDjLibrary) + ", and the "
@@ -3882,23 +3902,32 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         ec.clear();
         infrastructure::stick_backup::RestoredDatabases record;
         if (engineMain != nullptr && setsNotPlaced.count(engineMain->setMainPath) == 0 && !coverStepFailed) {
-            // Only what this run knows to be a restore's work: what its own
-            // last write left, or what an earlier restore did, still there
-            // as its record says. Anything else that is not the backup's any
-            // more, another program wrote (#518).
+            // Only what this run knows to be a restore's work. Anything
+            // else that is not the backup's any more, another program wrote
+            // (#518). Also when no cover was written: the fingerprint is
+            // another one than the backup's all the same for a database the
+            // backup keeps vacuumed (its row has the stick's fingerprint),
+            // and for one that uses a -wal, since only looking for covers
+            // leaves an empty one beside it.
             const auto row = rowsByPath.find(engineMain->name);
             const auto earlier = before.find(engineMain->name);
             const bool asEarlier = plan.setsAsRestored.count(engineMain->name) != 0 && earlier != before.end();
-            const bool ours = ourFingerprint && ourContent;
-            const bool vouched = !ours && asEarlier
-                && infrastructure::stick_backup::recordVouchesFor(options.targetRoot, options.targetLabel, engineMain->name,
-                                                                  earlier->second);
-            if (row != rowsByPath.end() && !row->second->extra.empty()
-                && (vouched || (ours && ourFingerprint->toHex() != row->second->extra))) {
+            const bool named = row != rowsByPath.end() && !row->second->extra.empty();
+            if (named && !ourFingerprint) {
+                const std::optional<DbSetFingerprint> live = fingerprintDbSet(longPathSafe(targetDatabase));
+                if (live && (asEarlier || live->toHex() != row->second->extra)) {
+                    ourContent = infrastructure::stick_backup::hashDbSet(targetDatabase);
+                    if (ourContent && asItShouldStand
+                        && infrastructure::stick_backup::readDbSetContents(targetDatabase) == asItShouldStand) {
+                        ourFingerprint = live;
+                    }
+                }
+            }
+            if (named && ourFingerprint && ourContent && (asEarlier || ourFingerprint->toHex() != row->second->extra)) {
                 infrastructure::stick_backup::RestoredDatabase &restored = record[engineMain->name];
                 restored.archiveFingerprint = row->second->extra;
-                restored.writtenFingerprint = ours ? ourFingerprint->toHex() : earlier->second.writtenFingerprint;
-                restored.contentHash = ours ? infrastructure::hashing::toHex(*ourContent) : earlier->second.contentHash;
+                restored.writtenFingerprint = ourFingerprint->toHex();
+                restored.contentHash = infrastructure::hashing::toHex(*ourContent);
                 restored.targetLabel = options.targetLabel;
                 // The covers an earlier run copied, when this run found the
                 // database as that run left it and so copied none itself.

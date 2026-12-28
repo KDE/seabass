@@ -321,6 +321,10 @@ struct LabelProofArtwork
     // The library was not `expected` any more: another program wrote it.
     // Nothing was written into it.
     bool notAsExpected = false;
+    // It could not be read to compare it, or another program holds it
+    // locked. Nothing was written into it, and `error` is set too.
+    bool notCompared = false;
+    bool inUse = false;
     // The database and its logs as this call's own last write left them;
     // empty when it wrote nothing, or another program wrote right after it.
     std::optional<stick_backup::DbSetContents> written;
@@ -420,6 +424,8 @@ struct ArtworkRepair
     int rowsRemoved = 0;
     std::vector<std::string> filesRemoved;
     std::vector<std::string> filesNotRemoved;
+    // With `error`: nothing was begun, another connection holds the database.
+    bool databaseInUse = false;
     std::string error;
 };
 

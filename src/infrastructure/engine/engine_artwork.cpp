@@ -1248,6 +1248,14 @@ std::string quotedIdentifier(const std::string &name)
     return out + "\"";
 }
 
+// The last call on `handle` was refused because another connection holds
+// the database.
+bool heldByAnother(sqlite3 *handle)
+{
+    const int code = sqlite3_errcode(handle) & 0xff;
+    return code == SQLITE_BUSY || code == SQLITE_LOCKED;
+}
+
 }  // namespace
 
 ArtworkRepair repairArtwork(const std::string &engineLibraryPath, const std::vector<ArtworkEntry> &entries,
@@ -1293,6 +1301,7 @@ ArtworkRepair repairArtwork(const std::string &engineLibraryPath, const std::vec
     // none -- the opposite of what this function promises.
     if (sqlite3_exec(handle, around != nullptr ? "BEGIN IMMEDIATE;" : "BEGIN;", nullptr, nullptr, nullptr) != SQLITE_OK) {
         result.error = std::string("could not begin the art repair: ") + sqlite3_errmsg(handle);
+        result.databaseInUse = heldByAnother(handle);
         sqlite3_close(handle);
         return result;
     }
@@ -1886,6 +1895,8 @@ std::optional<stick_backup::DbSetContents> contentsSince(sqlite3 *handle, const 
     return contents;
 }
 
+constexpr const char *NotReadBack = "the library could not be read again after it was restored";
+
 }  // namespace
 
 LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPath, const std::string &newLabel,
@@ -1901,7 +1912,13 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
         // The library's own -journal: whoever opens the database plays it
         // back, which changes the main file and takes the log away. Done
         // here first, so that what it leaves is what is looked for below.
-        if (stick_backup::readDbSetContents(pathFromUtf8(db)) != wanted) {
+        const std::optional<stick_backup::DbSetContents> now = stick_backup::readDbSetContents(pathFromUtf8(db));
+        if (!now) {
+            result.notCompared = true;
+            result.error = NotReadBack;
+            return result;
+        }
+        if (now != wanted) {
             result.notAsExpected = true;
             return result;
         }
@@ -1911,17 +1928,23 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
         }
         std::vector<std::pair<std::int64_t, std::string>> unused;
         const bool read = tracksOnLinksOfOtherSticks(handle, newLabel, unused, &result.error);
+        bool another = false;
         if (read) {
             const std::int64_t version = dataVersion(handle);
             sqlite3_wal_checkpoint_v2(handle, nullptr, SQLITE_CHECKPOINT_TRUNCATE, nullptr, nullptr);
             result.written = contentsSince(handle, db, version);
+            another = dataVersion(handle) != version;
+        } else {
+            result.inUse = heldByAnother(handle);
         }
         sqlite3_close(handle);
         if (!read) {
             return result;
         }
         if (!result.written) {
-            result.notAsExpected = true;
+            result.notAsExpected = another;
+            result.notCompared = !another;
+            result.error = another ? "" : NotReadBack;
             return result;
         }
         wanted = result.written;
@@ -1934,6 +1957,7 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
             return result;
         }
         const bool read = tracksOnLinksOfOtherSticks(handle, newLabel, linked, &result.error);
+        result.inUse = !read && heldByAnother(handle);
         sqlite3_close(handle);
         if (!read) {
             return result;
@@ -1970,15 +1994,24 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
         entries.clear();
     }
 
+    // With a slash in it, a name no link can have: as without one.
+    const bool nameForLinks = isMountableLabel(newLabel);
     // The copies and the rename in one transaction: nothing of another
     // program's comes between them.
     int left = 0;
     std::int64_t version = -1;
     AroundArtworkRepair around;
     around.begun = [&](sqlite3 *handle) -> std::string {
-        if (wanted && stick_backup::readDbSetContents(pathFromUtf8(db), handle) != wanted) {
-            result.notAsExpected = true;
-            return "the library was written by another program";
+        if (wanted) {
+            const std::optional<stick_backup::DbSetContents> now = stick_backup::readDbSetContents(pathFromUtf8(db), handle);
+            if (!now) {
+                result.notCompared = true;
+                return NotReadBack;
+            }
+            if (now != wanted) {
+                result.notAsExpected = true;
+                return "the library was written by another program";
+            }
         }
         if (coverLinksHookForTesting) {
             coverLinksHookForTesting(db, CoverLinksStep::Checked);
@@ -1998,10 +2031,7 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
         // what a player mounts such a stick as is not known here. On any
         // other every link row, also the ones no track points at any more:
         // a library that names no other stick anywhere.
-        if (!newLabel.empty()) {
-            if (!isMountableLabel(newLabel)) {
-                return "a cover link can only be renamed to a stick's name, not to \"" + newLabel + "\"";
-            }
+        if (nameForLinks) {
             if (coverLinksHookForTesting) {
                 coverLinksHookForTesting(db, CoverLinksStep::BeforeRename);
             }
@@ -2026,12 +2056,13 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
         return result;
     }
     if (!repair.error.empty()) {
+        result.inUse = repair.databaseInUse;
         result.error = "could not prepare the covers in the Engine library: " + repair.error;
         return result;
     }
     result.copied = repair.repaired;
     result.artworkFiles = repair.artworkFiles;
-    (newLabel.empty() ? result.left : result.renamed) = left;
+    (nameForLinks ? result.renamed : result.left) = left;
     return result;
 }
 
