@@ -197,8 +197,10 @@ Window {
     }
 
     function removalStaged(filePath) {
-        return root.editController !== null && root.editController.pendingRevision >= 0
-            && root.editController.isRemovalStaged(root.playlist, filePath) === true;
+        const edits = root.editController;
+        return edits !== null && edits.pendingRevision >= 0
+            && (("leavesPlaylist" in edits) ? edits.leavesPlaylist(root.playlist, filePath)
+                                            : edits.isRemovalStaged(root.playlist, filePath)) === true;
     }
 
     function formatBpm(value) {

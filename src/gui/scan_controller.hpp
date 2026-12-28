@@ -572,8 +572,12 @@ public:
     // then the tracks to be moved ({playlist: [{filePath, toIndex}]}) at
     // their new place in its order, in the order moved, flagged
     // pendingMove (a track added at a place is among them with "addedAt",
-    // put there and flagged pendingAddition only).
-    Q_INVOKABLE void setPendingEdits(const QVariantMap &additions, const QVariantMap &moves);
+    // put there and flagged pendingAddition only). `addedAgain`: of the
+    // additions, those staged out of the playlist first
+    // (PlaylistEditController::pendingAddedAgain): shown at its end too,
+    // not in the place they have on the stick.
+    Q_INVOKABLE void setPendingEdits(const QVariantMap &additions, const QVariantMap &moves,
+                                     const QVariantMap &addedAgain = QVariantMap());
     // The track import's staged batch, as TrackImportController::
     // stagedImport has it ({revision, playlist, atIndex, rows, landed}),
     // shown until Save: each new track as a row of its own, flagged
@@ -950,6 +954,7 @@ private:
     QVariantList coversOf(const std::vector<const domain::Track *> &tracks) const;
     QVariantMap m_pendingAdditions;
     QVariantMap m_pendingMoves;
+    QVariantMap m_pendingAddedAgain;
     // The track import's rows (setStagedImport()), read once per change:
     // the landed ones first, then the batch's, in the save's order.
     struct ImportRow

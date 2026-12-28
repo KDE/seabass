@@ -2865,11 +2865,17 @@ bool PlaylistEditController::stageAdd(const PendingAdd &add)
                                : OnlyPlaylist{domain::PlaylistPath::of({named}), only.others});
             return change;
         };
+        QStringList reaches;
+        for (const QString &library : add.libraries) {
+            if (track.withFile.contains(library)) {
+                reaches << library;
+            }
+        }
         // The add alone: the removal of a move is an edit of its own, which
         // names this playlist (moveTo).
         staged.push_back({true,
                           {AddToPlaylistChange::idFor(add.playlist.toStdString(), file), add.playlist, track.filePath,
-                           track.toIndex, 0, remake, add.partial},
+                           track.toIndex, 0, remake, add.partial, reaches},
                           {add.whereMissing ? QStringLiteral("add-where-missing") : QStringLiteral("add"), add.playlist,
                            track.filePath, track.title, track.toIndex, QString(), track.anyway,
                            joinedForKeeping(add.only.path), add.shown}});
@@ -2925,7 +2931,8 @@ PlaylistEditController::StagedTrack PlaylistEditController::removalOf(const QStr
         return change;
     };
     return {false,
-            {RemoveFromPlaylistChange::idFor(out.playlist.toStdString(), file), out.playlist, track.filePath, -1, 0, remake},
+            {RemoveFromPlaylistChange::idFor(out.playlist.toStdString(), file), out.playlist, track.filePath, -1, 0, remake,
+             false, out.libraries},
             {QStringLiteral("remove"), out.playlist, track.filePath, track.title, -1, QString(), false,
              joinedForKeeping(out.only.path), out.shown, moveTo}};
 }
@@ -3158,6 +3165,39 @@ QVariantMap PlaylistEditController::pendingRemovals() const
         }
     }
     return removals;
+}
+
+bool PlaylistEditController::reachesShown(const Edit &edit) const
+{
+    return m_libraryShown.isEmpty() || edit.libraries.contains(m_libraryShown);
+}
+
+QVariantMap PlaylistEditController::pendingAddedAgain() const
+{
+    // When each track was staged out, looked up once for all the adds.
+    std::map<std::pair<QString, QString>, std::uint64_t> out;
+    for (const Edit &r : m_removals) {
+        if (m_staged.count(r.id) > 0 && reachesShown(r)) {
+            out[{r.playlist, r.file}] = r.sequence;
+        }
+    }
+    QVariantMap again;
+    if (out.empty()) {
+        return again;
+    }
+    for (const Edit &a : m_additions) {
+        if (m_staged.count(a.id) == 0 || !reachesShown(a)) {
+            continue;
+        }
+        for (const QString &name : namesOf(a.playlist)) {
+            const auto it = out.find({name, a.file});
+            if (it != out.end() && it->second < a.sequence) {
+                again[a.playlist] = again.value(a.playlist).toStringList() << a.file;
+                break;
+            }
+        }
+    }
+    return again;
 }
 
 int PlaylistEditController::trackCountChange(const QString &playlist) const
@@ -5490,6 +5530,22 @@ bool PlaylistEditController::isRemovalStaged(const QString &playlist, const QStr
     return std::any_of(names.begin(), names.end(), [&](const QString &name) {
         return m_staged.count(RemoveFromPlaylistChange::idFor(name.toStdString(), filePath.toStdString())) > 0;
     });
+}
+
+bool PlaylistEditController::leavesPlaylist(const QString &playlist, const QString &filePath) const
+{
+    const QStringList names = namesOf(playlist);
+    const auto last = [&](const std::vector<Edit> &edits) {
+        std::uint64_t sequence = 0;
+        for (const Edit &e : edits) {
+            if (e.file == filePath && names.contains(e.playlist) && m_staged.count(e.id) > 0 && reachesShown(e)) {
+                sequence = std::max(sequence, e.sequence);
+            }
+        }
+        return sequence;
+    };
+    const std::uint64_t out = last(m_removals);
+    return out > 0 && out > last(m_additions);
 }
 
 void PlaylistEditController::setErrorMessage(const QString &message, bool trackStays)

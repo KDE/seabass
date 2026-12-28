@@ -1631,13 +1631,15 @@ void ScanController::showFolderTracks(const QStringList &playlists)
     applyFilters();
 }
 
-void ScanController::setPendingEdits(const QVariantMap &additions, const QVariantMap &moves)
+void ScanController::setPendingEdits(const QVariantMap &additions, const QVariantMap &moves,
+                                     const QVariantMap &addedAgain)
 {
-    if (m_pendingAdditions == additions && m_pendingMoves == moves) {
+    if (m_pendingAdditions == additions && m_pendingMoves == moves && m_pendingAddedAgain == addedAgain) {
         return;
     }
     m_pendingAdditions = additions;
     m_pendingMoves = moves;
+    m_pendingAddedAgain = addedAgain;
     // In place: a staged move or add slides the rows to their new places
     // rather than rebuilding the list under the pointer.
     applyFilters(true);
@@ -1888,14 +1890,32 @@ void ScanController::applyStagedPlaylistEdits(std::vector<domain::Track> &result
     }
     if (!staged.isEmpty()) {
         int last = -1;
-        std::set<std::string> listed;
-        for (const auto &track : result) {
-            last = std::max(last, playlistPosition(track, playlistFilter).value_or(-1));
-            listed.insert(track.filePath);
+        std::map<std::string, size_t> listed;
+        for (size_t i = 0; i < result.size(); ++i) {
+            last = std::max(last, playlistPosition(result[i], playlistFilter).value_or(-1));
+            listed.emplace(result[i].filePath, i);
+        }
+        std::set<std::string> again;
+        for (const QString &name : {scannedFilter, shownName}) {
+            for (const QString &file : m_pendingAddedAgain.value(name).toStringList()) {
+                again.insert(file.toStdString());
+            }
         }
         for (const QString &file : staged) {
             const std::string path = file.toStdString();
-            if (listed.count(path) > 0) {
+            if (const auto row = listed.find(path); row != listed.end()) {
+                // Taken out and added again, Save puts it last; one it
+                // holds all along stays where it is.
+                if (again.count(path) > 0) {
+                    domain::Track &track = result[row->second];
+                    ++last;
+                    for (auto &membership : track.playlists) {
+                        if (listedAs(membership, playlistFilter)) {
+                            membership.position = last;
+                        }
+                    }
+                    pendingAdditions.insert(track.sourceId);
+                }
                 continue;
             }
             const domain::Track *found = trackWithFile(path);
@@ -1907,7 +1927,7 @@ void ScanController::applyStagedPlaylistEdits(std::vector<domain::Track> &result
             membership.name = playlistFilter;
             membership.position = ++last;
             track.playlists.push_back(membership);
-            listed.insert(path);
+            listed.emplace(path, result.size());
             pendingAdditions.insert(track.sourceId);
             result.push_back(std::move(track));
         }

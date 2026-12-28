@@ -64,6 +64,11 @@ class PlaylistEditController : public QObject
     // new place until Save writes them. A track added at a place is listed
     // here too, at the point it was added, with "addedAt": true.
     Q_PROPERTY(QVariantMap pendingMoves READ pendingMoves NOTIFY pendingChanged)
+    // Of pendingAdditions, in the same shape, the tracks staged out of the
+    // playlist before they were added to it again (moved there and back,
+    // too): Save puts them at its end, so Browse shows them there. Not
+    // where the library shown is one either edit does not reach.
+    Q_PROPERTY(QVariantMap pendingAddedAgain READ pendingAddedAgain NOTIFY pendingChanged)
     // The playlists staged to be renamed, as {path on the stick: new
     // path}: Browse lists them under the new name until Save writes it.
     // A playlist staged to be created is renamed in place instead (see
@@ -102,6 +107,7 @@ public:
     Q_INVOKABLE void followSession(const QString &rekordboxPath, const QString &enginePath);
     QVariantMap pendingAdditions() const;
     QVariantMap pendingRemovals() const;
+    QVariantMap pendingAddedAgain() const;
     QVariantMap pendingMoves() const;
     QVariantMap pendingRenames() const;
     QString lastAddPlaylist() const;
@@ -303,6 +309,9 @@ public:
     Q_INVOKABLE void keepInPlaylist(const QString &playlist, const QString &filePath);
     Q_INVOKABLE bool isPlaylistStaged(const QString &playlist) const;
     Q_INVOKABLE bool isRemovalStaged(const QString &playlist, const QString &filePath) const;
+    // Save takes the track out of `playlist` in the library shown: its
+    // removal reaches that one, and it was not added again after.
+    Q_INVOKABLE bool leavesPlaylist(const QString &playlist, const QString &filePath) const;
 
     // Renames `playlist` (its last segment; an Engine playlist's children
     // follow it) to `newName`, trimmed, in every library on the stick that
@@ -1023,6 +1032,8 @@ private:
         // holding the playlist then): the playlist is not made where it is
         // missing while it waits (partialAdditionsRefusal).
         bool partial = false;
+        // For an add or a removal: the libraries it writes the track in.
+        QStringList libraries;
     };
     // Every add staged, in order; the ones no longer in m_staged are left
     // out when read.
@@ -1043,6 +1054,8 @@ private:
     // All of them in this order, or none: one change of the session, one
     // pendingChanged() and so one kept copy.
     bool stageTracks(std::vector<StagedTrack> tracks);
+    // Reaches the library shown (any, when the page has not said which).
+    bool reachesShown(const Edit &edit) const;
     // Every rename staged: its change id, the name Browse lists the
     // playlist by, the new path, and the path on the stick: `from`, unless
     // another playlist has that path (domain::PlaylistNames).

@@ -4266,7 +4266,7 @@ Page {
     readonly property var pendingAdditions: ("pendingAdditions" in root.playlistEditController)
         ? root.playlistEditController.pendingAdditions : ({})
     onPendingAdditionsChanged: {
-        scanController.setPendingEdits(root.pendingAdditions, root.pendingMoves);
+        scanController.setPendingEdits(root.pendingAdditions, root.pendingMoves, root.pendingAddedAgain);
         root.refreshSummary();
     }
     // The tracks staged to move within a playlist show at their new place,
@@ -4274,8 +4274,21 @@ Page {
     readonly property var pendingMoves: ("pendingMoves" in root.playlistEditController)
         ? root.playlistEditController.pendingMoves : ({})
     onPendingMovesChanged: {
-        scanController.setPendingEdits(root.pendingAdditions, root.pendingMoves);
+        scanController.setPendingEdits(root.pendingAdditions, root.pendingMoves, root.pendingAddedAgain);
         root.refreshSummary();
+    }
+    // Those staged out of the playlist and added to it again show at its
+    // end; which they are depends on the library shown.
+    readonly property var pendingAddedAgain: ("pendingAddedAgain" in root.playlistEditController)
+        && root.playlistEditController.libraryShown !== undefined
+        ? root.playlistEditController.pendingAddedAgain : ({})
+    onPendingAddedAgainChanged: scanController.setPendingEdits(root.pendingAdditions, root.pendingMoves,
+                                                               root.pendingAddedAgain)
+    // Save takes the track out of `playlist` in the library shown.
+    function leavesPlaylist(playlist, filePath) {
+        const edits = root.playlistEditController;
+        return ("leavesPlaylist" in edits) ? edits.leavesPlaylist(playlist, filePath)
+                                           : edits.isRemovalStaged(playlist, filePath);
     }
     // The track import's staged batch shows in the list until Save: its
     // new tracks as rows of their own, in "All tracks" and at their place
@@ -7779,7 +7792,7 @@ Page {
                                     // shows it.
                                     font.strikeout: root.playlistEditController.pendingRevision >= 0
                                         && ((root.shownPlaylist.length > 0
-                                             && root.playlistEditController.isRemovalStaged(root.shownPlaylist, filePath))
+                                             && root.leavesPlaylist(root.shownPlaylist, filePath))
                                             || (("isTrackDeleteStaged" in root.playlistEditController)
                                                 && root.playlistEditController.isTrackDeleteStaged(filePath)))
                                     elide: Text.ElideRight
