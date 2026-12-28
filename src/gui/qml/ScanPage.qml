@@ -3727,6 +3727,14 @@ Page {
             return root.playlistEditController.pendingRevision >= 0
                 && root.playlistEditController.isAdditionStaged(playlist, filePath);
         }
+        // Staged to move there: taking it back keeps it where it was too.
+        function movedTo(playlist) {
+            return root.playlistEditController.pendingRevision >= 0 && ("isMovedInto" in root.playlistEditController)
+                && root.playlistEditController.isMovedInto(playlist, filePath);
+        }
+        function takeBackText(playlist) {
+            return (movedTo(playlist) ? qsTr("Don't move to \"%1\"") : qsTr("Don't add to \"%1\"")).arg(playlist);
+        }
         // The playlist holds the track already in every library (#410):
         // adding it would add nothing. The row's memberships are the
         // library shown only, so this is known only of a stick with one
@@ -3893,7 +3901,7 @@ Page {
             enabled: !root.copyingToStick
             visible: trackMenu.canRemove
             height: visible ? implicitHeight : 0
-            text: trackMenu.pendingAddition ? qsTr("Don't add to \"%1\"").arg(root.shownPlaylist)
+            text: trackMenu.pendingAddition ? trackMenu.takeBackText(root.shownPlaylist)
                 : trackMenu.staged ? qsTr("Keep in \"%1\"").arg(root.shownPlaylist)
                 : qsTr("Remove from \"%1\"").arg(root.shownPlaylist)
             onTriggered: {
@@ -3955,7 +3963,7 @@ Page {
             visible: trackMenu.lastAdd.length > 0
             height: visible ? implicitHeight : 0
             text: held ? qsTr("Add to \"%1\" (already in it)").arg(trackMenu.lastAdd)
-                : trackMenu.addedTo(trackMenu.lastAdd) ? qsTr("Don't add to \"%1\"").arg(trackMenu.lastAdd)
+                : trackMenu.addedTo(trackMenu.lastAdd) ? trackMenu.takeBackText(trackMenu.lastAdd)
                                                        : qsTr("Add to \"%1\"").arg(trackMenu.lastAdd)
             onTriggered: trackMenu.toggleAdd(trackMenu.lastAdd)
         }
@@ -4079,7 +4087,8 @@ Page {
                 // Held already: listed, greyed, saying why (#410).
                 readonly property bool held: trackMenu.holds(playlist)
                 enabled: !root.copyingToStick && !held
-                text: held ? qsTr("%1 (already in it)").arg(playlist) : playlist
+                text: held ? qsTr("%1 (already in it)").arg(playlist)
+                    : trackMenu.movedTo(playlist) ? qsTr("%1 (moved to it)").arg(playlist) : playlist
                 checkable: true
                 checked: trackMenu.filePath.length > 0 && trackMenu.addedTo(playlist)
                 onTriggered: {

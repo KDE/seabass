@@ -290,7 +290,13 @@ public:
     // Every ask still waiting answered "Don't add" at once: the page is
     // being left (its "Open Sync"). waitingAdditionsDropped follows.
     Q_INVOKABLE void dropWaitingAdditions();
+    // The add taken back. Of a move, the whole move: the removal alone
+    // would leave the track in neither playlist. (keepInPlaylist() takes
+    // back the removal alone, and the track is in both.)
     Q_INVOKABLE void keepOutOfPlaylist(const QString &playlist, const QString &filePath);
+    // The staged add into `playlist` is half of a move: keepOutOfPlaylist()
+    // also keeps the track where it was.
+    Q_INVOKABLE bool isMovedInto(const QString &playlist, const QString &filePath) const;
     Q_INVOKABLE bool isAdditionStaged(const QString &playlist, const QString &filePath) const;
     // The file to `toIndex` (from 0) in `playlist`'s order as Browse shows
     // it, in every library on the stick that has the playlist. Moving it
@@ -668,7 +674,11 @@ private:
     void setErrorMessage(const QString &message, bool trackStays = false);
     // stagedWithNote(message), unless kept calls are being made again.
     void notify(const QString &message);
+    // An add takes the removals that move its track there along (see
+    // movedOutFor).
     void unstage(const QString &changeId);
+    // The staged removals that belong to the add `addId`.
+    QStringList movedOutFor(const QString &addId) const;
     // unstage in the session it was staged in, which attachSession may have
     // since moved on from (a refused move takes a folder staged for it back
     // there).

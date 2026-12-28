@@ -3123,6 +3123,15 @@ void PlaylistEditController::keepOutOfPlaylist(const QString &playlist, const QS
     takeBackUnneededCreate(playlist);
 }
 
+bool PlaylistEditController::isMovedInto(const QString &playlist, const QString &filePath) const
+{
+    const QStringList names = namesOf(playlist);
+    return std::any_of(names.begin(), names.end(), [&](const QString &name) {
+        const QString id = AddToPlaylistChange::idFor(name.toStdString(), filePath.toStdString());
+        return m_staged.count(id) > 0 && !movedOutFor(id).isEmpty();
+    });
+}
+
 void PlaylistEditController::takeBackUnneededCreate(const QString &playlist)
 {
     if (m_madeWhereMissing.count(playlist) == 0 || !isNewPlaylistStaged(playlist) || !editsOfPlaylist(playlist).empty()) {
@@ -4562,6 +4571,19 @@ void PlaylistEditController::renameNewPlaylist(const QString &playlist, const QS
             list.push_back(e);
         }
     }
+    // An add that could not be staged again takes its removal along.
+    std::vector<QString> alone;
+    for (const auto &[id, request] : m_requests) {
+        if ((request.moveTo == playlist || request.moveTo == renamed) && !request.moveTo.isEmpty()
+            && m_staged.count(id) > 0
+            && m_staged.count(AddToPlaylistChange::idFor(request.moveTo.toStdString(), request.file.toStdString())) == 0) {
+            alone.push_back(id);
+        }
+    }
+    for (const QString &id : alone) {
+        m_staged.erase(id);
+        m_session->unstage(id);
+    }
     ++m_pendingRevision;
     emit pendingChanged();
 }
@@ -5476,13 +5498,33 @@ void PlaylistEditController::unstage(const QString &changeId)
     unstageIn(m_session, changeId);
 }
 
+QStringList PlaylistEditController::movedOutFor(const QString &addId) const
+{
+    QStringList removals;
+    if (!addId.startsWith(QLatin1String("addcue:add-to-playlist:"))) {
+        return removals;
+    }
+    for (const auto &[id, request] : m_requests) {
+        // The file first: it tells nearly all of them apart.
+        if (!request.moveTo.isEmpty() && addId.endsWith(request.file) && m_staged.count(id) > 0
+            && addId == AddToPlaylistChange::idFor(request.moveTo.toStdString(), request.file.toStdString())) {
+            removals << id;
+        }
+    }
+    return removals;
+}
+
 void PlaylistEditController::unstageIn(LibraryEditSession *session, const QString &changeId)
 {
     if (m_staged.erase(changeId) == 0) {
         return;
     }
+    const QStringList ids = QStringList{changeId} + movedOutFor(changeId);
+    for (const QString &id : ids) {
+        m_staged.erase(id);
+    }
     if (session) {
-        session->unstage(changeId);
+        session->unstageAll(ids);
     }
     forgetUnstagedNewPlaylists();
     ++m_pendingRevision;

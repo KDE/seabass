@@ -210,6 +210,9 @@ TestCase {
             signal additionsNeedLibraries(var question)
             // Where a moved track asked about stays, in the controller's words.
             property string staying: ""
+            // The playlists a track is staged to move into, not only added.
+            property var movedInto: []
+            function isMovedInto(playlist, filePath) { return movedInto.indexOf(playlist) >= 0; }
             function stayingNote(playlist, filePath) { return staying; }
             function addAllAnyway(ask) { calls.push(["addAllAnyway", ask]); }
             function addOnlyThoseEverywhere(ask) { calls.push(["addOnlyEverywhere", ask]); }
@@ -952,6 +955,9 @@ TestCase {
         tryCompare(menu, "opened", true);
         compare(item.visible, true);
         compare(item.text, "Don't add to \"Peak\"");
+        // A move is taken back whole, and the entry says so.
+        page.playlistEditController.movedInto = ["Peak"];
+        compare(item.text, "Don't move to \"Peak\"");
         item.triggered();
         compare(JSON.stringify(page.playlistEditController.calls[0]),
                 JSON.stringify(["keepOut", "Peak", "/nonexistent/a.mp3"]));
@@ -2183,6 +2189,11 @@ TestCase {
         verify(!addTo.itemAt(0).checked);
         compare(last.visible, true);
         compare(last.text, "Don't add to \"Chill\"");
+        compare(addTo.itemAt(1).text, "Chill");
+        fake.movedInto = ["Chill"];
+        compare(last.text, "Don't move to \"Chill\"");
+        compare(addTo.itemAt(1).text, "Chill (moved to it)");
+        fake.movedInto = [];
         waitForRendering(page);
         saveScreenshot(page, "browse_add_to_last");
         last.triggered();
