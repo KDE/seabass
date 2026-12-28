@@ -7684,23 +7684,67 @@ int main()
                    && label(answer->plan.cuesToApply, 30000.0) == "Fresh|" + blue,
                "#549: no record, rekordbox picked: "
                    + (answer ? label(answer->plan.cuesToApply, 5000.0) : std::string("no answer")));
-        // The shade Engine's own import gives rekordbox's colour is still the
-        // recorded one.
-        CuePoint palette = named(hot(1, 5000.0), "Old", "#00FF00");
-        palette.paletteCode = 0x15;
-        const auto shaded = plan(cuePair({named(was, "Old", blue), named(hot(4, 30000.0), "Fresh", blue)},
-                                         {named(hot(1, 5000.0), "Old", "#14FF14")}),
-                                 baselineOf(cuePair({palette}, {palette})));
-        expect(shaded.cuesToEngine.size() == 1 && label(shaded.cuesToEngine[0].plan.cuesToApply, 5000.0) == "Old|" + blue,
-               "#549: Engine's shade of the recorded colour");
-        // Moved in rekordbox and without a name there: the row says that the
-        // one typed in Engine goes.
-        for (const std::string moved : {"", "New"}) {
-            const auto row = plan(cuePair({named(hot(1, 7000.0), moved, red)}, {named(hot(1, 5000.0), "Drop", green)}),
-                                  baselineOf(cuePair({was}, {was})));
-            const std::string text = row.cuesToEngine.size() == 1 ? row.cuesToEngine[0].header.reasonText : "no row";
-            const std::string goes = "without its name in Engine DJ, \"Drop\"";
-            expect((text.find(goes) != std::string::npos) == moved.empty() && text != "no row", "#549, moved: " + text);
+        // Where the place goes, so does the name typed in Engine: the row
+        // says so, each cue of the pad for itself.
+        const auto rowText = [&](const std::vector<CuePoint> &recordedCues, const std::vector<CuePoint> &exported,
+                                 const std::vector<CuePoint> &engine,
+                                 seabass::domain::ValueOrigin origin = seabass::domain::ValueOrigin::Rekordbox) {
+            auto base = baselineOf(cuePair(recordedCues, recordedCues));
+            for (BaselineTrack &track : base.tracks) {
+                for (BaselineCue &cue : track.cues) {
+                    cue.origin = origin;
+                }
+            }
+            const auto p = plan(cuePair(exported, engine), base);
+            return p.cuesToEngine.size() == 1 ? p.cuesToEngine[0].header.reasonText : std::string("no row");
+        };
+        const auto says = [&](const std::string &text, const std::string &part, const std::string &what) {
+            expect(text != "no row" && text.find(part) != std::string::npos, "#549, " + what + ": " + text);
+        };
+        const auto silent = [&](const std::string &text, const std::string &what) {
+            expect(text != "no row" && text.find("name in Engine DJ") == std::string::npos, "#549, " + what + ": " + text);
+        };
+        const CuePoint drop1 = named(hot(1, 5000.0), "Drop", green);
+        says(rowText({was}, {hot(1, 7000.0)}, {drop1}), ", without its name in Engine DJ, \"Drop\"", "moved, no name");
+        says(rowText({was}, {named(hot(1, 7000.0), "New", red)}, {drop1}),
+             ", and its name in Engine DJ, \"Drop\", becomes \"New\"", "moved, another name");
+        silent(rowText({was}, {named(hot(1, 7000.0), "Drop", red)}, {drop1}), "moved, the same name");
+        silent(rowText({was}, {named(hot(1, 7000.0), "New", red)}, {was}), "moved, rekordbox's own name");
+        says(rowText({was}, {named(hot(1, 7000.0), "New", red)}, {was}, seabass::domain::ValueOrigin::Seabass),
+             "\"Old\", becomes \"New\"", "moved, a name Seabass wrote");
+        const std::string longName = "A name that is a good deal longer than a row has room for";
+        const std::string longText = rowText({was}, {hot(1, 7000.0)}, {named(drop1, longName, green)});
+        says(longText, "\"A name that is a good deal", "a long name");
+        expect(longText.find(longName) == std::string::npos, "#549, a long name is cut: " + longText);
+        // rekordbox moved the cue and put a loop with a name beside it: the
+        // loop's name is none for the cue.
+        says(rowText({was}, {hot(1, 7000.0), named(hotLoop(1, 40000.0, 42000.0), "Round", blue)}, {drop1}),
+             ", without its name in Engine DJ, \"Drop\"", "only the loop is named");
+        says(rowText({was}, {named(hotLoop(1, 40000.0, 42000.0), "Round", blue), hot(1, 7000.0)}, {drop1}),
+             ", without its name in Engine DJ, \"Drop\"", "only the loop is named, and comes first");
+        says(rowText({was, hot(2, 60000.0)}, {hot(2, 60000.0)}, {drop1, hot(2, 60000.0)}),
+             ", and its name in Engine DJ, \"Drop\", goes too", "a cleared pad");
+        // A memory cue is a pad in Engine.
+        says(rowText({was, wasMemory}, {was}, {was, named(hot(2, 9000.0), "Break", green)}),
+             ", and its name in Engine DJ, \"Break\", goes too", "a removed memory cue");
+        silent(rowText({was, wasMemory}, {was}, {was, named(hot(2, 9000.0), "Old", red)}), "a removed memory cue, its own name");
+        // Nobody recorded whose name it was: replaced, and said.
+        const CuePoint theirs = named(hot(1, 5000.0), "Theirs", red);
+        const CuePoint fresh = named(hot(4, 30000.0), "Fresh", blue);
+        says(rowText({drop1}, {theirs, fresh}, {drop1}, seabass::domain::ValueOrigin::Unknown),
+             "; pad 1's name in Engine DJ, \"Drop\", becomes \"Theirs\"", "unknown origin");
+        silent(rowText({drop1}, {theirs, fresh}, {drop1}), "rekordbox's own name renamed there");
+        // A conflict's answer writes the whole track: said there too.
+        {
+            auto base = baselineOf(cuePair({drop1, hot(3, 60000.0)}, {drop1, hot(3, 60000.0)}));
+            for (BaselineTrack &track : base.tracks) {
+                for (BaselineCue &cue : track.cues) {
+                    cue.origin = seabass::domain::ValueOrigin::Unknown;
+                }
+            }
+            const auto p = plan(cuePair({theirs, hot(3, 70000.0)}, {drop1, hot(3, 80000.0)}), base);
+            says(p.conflicts.size() == 1 ? p.conflicts[0].header.reasonText : std::string("no row"),
+                 "; if you pick rekordbox's, pad 1's name in Engine DJ, \"Drop\", becomes \"Theirs\"", "in a conflict");
         }
         // Seabass wrote Engine's cue with its fraction and rekordbox's file
         // cut it: the record still knows that Seabass did.

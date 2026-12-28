@@ -4881,6 +4881,35 @@ private:
         const auto removeMemory = [tol](std::vector<CuePoint> &list, const CuePoint &cue) {
             std::erase_if(list, [&](const CuePoint &other) { return sameCuePlace(other, cue, tol); });
         };
+        // The names typed in Engine that go with the places of its cues, for
+        // the row (#549): `en` has them, `rn` comes instead. Each cue looks
+        // at its own kind, the pad's loop or its cue. A name the record has
+        // as rekordbox's own is rekordbox's to change.
+        const auto namesGoing = [&](const std::vector<CuePoint> &en, const std::vector<CuePoint> &rn,
+                                    const std::vector<const BaselineCue *> &recorded) {
+            std::string text;
+            for (const CuePoint &cue : en) {
+                const std::string name = withoutTrailingNuls(cue.comment);
+                if (!isTypedCueName(cue) || within(rn, cue) > 0
+                    || std::any_of(recorded.begin(), recorded.end(), [&](const BaselineCue *row) {
+                           return row->origin == ValueOrigin::Rekordbox && row->cue.isLoop == cue.isLoop
+                               && withoutTrailingNuls(row->cue.comment) == name;
+                       })) {
+                    continue;
+                }
+                const std::string its = "its name in " + engineName + ", " + shortQuoted(name);
+                const auto instead = std::find_if(rn.begin(), rn.end(),
+                                                  [&](const CuePoint &other) { return other.isLoop == cue.isLoop; });
+                if (rn.empty()) {
+                    text += ", and " + its + ", goes too";
+                } else if (instead == rn.end() || !isTypedCueName(*instead)) {
+                    text += ", without " + its;
+                } else if (withoutTrailingNuls(instead->comment) != name) {
+                    text += ", and " + its + ", becomes " + shortQuoted(withoutTrailingNuls(instead->comment));
+                }
+            }
+            return text;
+        };
         const auto keptAsEngineOwn = [&](const std::string &itemKeyText, const std::string &state, std::string text) {
             EngineOwnItem kept;
             kept.engine = e;
@@ -4991,21 +5020,11 @@ private:
             if (samePad(bn, en)) {
                 if (!rn.empty()) {
                     tHot[pad] = rn;
-                    // A name typed on Engine goes with its place when the cue
-                    // that moved has none (#549).
-                    std::string nameGoes;
-                    if (std::none_of(rn.begin(), rn.end(), isTypedCueName)) {
-                        for (const CuePoint &cue : en) {
-                            if (isTypedCueName(cue) && within(rn, cue) == 0) {
-                                nameGoes += ", without its name in " + engineName + ", \"" + withoutTrailingNuls(cue.comment) + "\"";
-                            }
-                        }
-                    }
                     toEngine.push_back(bn.empty() ? Pending{item, EngineUpdateReason::RekordboxAdded,
                                                             "rekordbox set " + padName + " (" + places(rn) + ")"}
                                                   : Pending{item, EngineUpdateReason::RekordboxChanged,
                                                             "rekordbox set " + padName + " to " + places(rn)
-                                                                + " (was " + places(bn) + ")" + nameGoes});
+                                                                + " (was " + places(bn) + ")" + namesGoing(en, rn, bnRows)});
                     continue;
                 }
                 switch (originOf(bnRows)) {
@@ -5016,7 +5035,8 @@ private:
                 case ValueOrigin::Rekordbox:
                     tHot.erase(pad);
                     toEngine.push_back(Pending{item, EngineUpdateReason::RekordboxRemoved,
-                                               "rekordbox cleared " + padName + " (" + places(bn) + ")"});
+                                               "rekordbox cleared " + padName + " (" + places(bn) + ")"
+                                                   + namesGoing(en, {}, bnRows)});
                     break;
                 case ValueOrigin::Unknown:
                     conflicting.push_back(Pending{item, EngineUpdateReason::OriginUnknown,
@@ -5123,9 +5143,15 @@ private:
                                                   + " as a hot cue of its own"});
                 rekordboxWay.push_back([removeMemory, bc](Target t) { removeMemory(*t.second, bc); });
             } else if (row->origin == ValueOrigin::Rekordbox) {
+                std::vector<CuePoint> engines;
+                // The pads it is on in Engine, with Engine's names.
+                std::copy_if(eHotCues.begin(), eHotCues.end(), std::back_inserter(engines), [&](const CuePoint &cue) {
+                    return sameCuePlace(cue, bc, tol) && within(seen.hotCues, cue) == 0;
+                });
                 removeMemory(tMem, bc);
                 toEngine.push_back(
-                    Pending{item, EngineUpdateReason::RekordboxRemoved, "rekordbox removed " + memoryName(bc)});
+                    Pending{item, EngineUpdateReason::RekordboxRemoved,
+                            "rekordbox removed " + memoryName(bc) + namesGoing(engines, {}, {row})});
             } else {
                 conflicting.push_back(Pending{item, EngineUpdateReason::OriginUnknown,
                                               "rekordbox no longer has " + memoryName(bc) + ", which " + engineName
@@ -5190,8 +5216,7 @@ private:
                 const std::string nameThen = withoutTrailingNuls(then->cue.comment);
                 const bool ownName = had != e.cues.end() && isTypedCueName(*had) && withoutTrailingNuls(had->comment) != nameThen;
                 const bool ownColor = had != e.cues.end() && !color(*had).empty() && color(*had) != color(then->cue)
-                    && !(isHotCue(*had) && isEngineDefaultPadColourHex(had->hotCueNumber, had->color))
-                    && had->color != engineShadeOfPaletteColour(then->cue.paletteCode);
+                    && !(isHotCue(*had) && isEngineDefaultPadColourHex(had->hotCueNumber, had->color));
                 return {&*now, LabelsBrought{!ownName && isTypedCueName(*now) && withoutTrailingNuls(now->comment) != nameThen,
                                              !ownColor && !color(*now).empty() && color(*now) != color(then->cue)}};
             }
@@ -5232,6 +5257,28 @@ private:
             plan.cuesLeftOut = translation.leftOut;
             return plan;
         };
+        // The names in Engine that a write onto it replaces on cues that stay
+        // where they are, though nobody recorded whose they were: said.
+        const auto unknownNamesReplaced = [&](const SyncPlan &plan) {
+            std::string text;
+            for (const CuePoint &cue : plan.cuesToApply) {
+                const auto had = std::find_if(e.cues.begin(), e.cues.end(), [&](const CuePoint &c) {
+                    return c.kind == cue.kind && c.hotCueNumber == cue.hotCueNumber && sameCuePlace(c, cue, tol);
+                });
+                if (had == e.cues.end() || !isTypedCueName(*had)
+                    || withoutTrailingNuls(had->comment) == withoutTrailingNuls(cue.comment)
+                    || std::none_of(b.cues.begin(), b.cues.end(), [&](const BaselineCue &row) {
+                           return row.origin == ValueOrigin::Unknown && row.cue.isLoop == cue.isLoop
+                               && std::abs(row.cue.positionMs - cue.positionMs) <= tol;
+                       })) {
+                    continue;
+                }
+                text += "; " + (isHotCue(cue) ? "pad " + std::to_string(cue.hotCueNumber) : std::string("the cue point"))
+                    + "'s name in " + engineName + ", " + shortQuoted(withoutTrailingNuls(had->comment)) + ", becomes "
+                    + shortQuoted(withoutTrailingNuls(cue.comment));
+            }
+            return text;
+        };
         // rekordbox's cues with Engine's over the 0:00 ones and `extra`
         // added: every write onto rekordbox carries Engine's cues back over
         // the start cues, a conflict's choice too, as it is the last write.
@@ -5256,11 +5303,14 @@ private:
                 if (toEngine.size() > shown) {
                     text += "; and " + std::to_string(toEngine.size() - shown) + " more";
                 }
+                const std::string renamed = unknownNamesReplaced(*plan);
+                text += renamed;
                 // Every item in full, for the last check (planTrackCues):
                 // the row says the first three and how many more.
                 for (const Pending &p : toEngine) {
                     plan->reasonText += (plan->reasonText.empty() ? "" : "; ") + p.text;
                 }
+                plan->reasonText += renamed;
                 CueEdit edit{cueHeader(itemsOf(toEngine), true, false,
                                        oneReason ? toEngine.front().reason : EngineUpdateReason::RekordboxChanged,
                                        text + since()),
@@ -5343,7 +5393,11 @@ private:
                 if (conflicting.front().reason == EngineUpdateReason::EngineMemoryOrHotCue) {
                     plan->reason = SyncPlan::Reason::EngineMemoryOrHotCue;
                 }
-                plan->reasonText = allConflicting;
+                const std::string renamed = unknownNamesReplaced(*plan);
+                plan->reasonText = allConflicting + renamed;
+                if (!renamed.empty()) {
+                    conflict.header.reasonText += "; if you pick rekordbox's" + ("," + renamed.substr(1));
+                }
                 conflict.rekordboxChoice.emplace_back(CueEdit{
                     cueHeader(itemsOf(conflicting), true, false, conflicting.front().reason, conflict.rekordboxSide),
                     std::move(*plan), key});
