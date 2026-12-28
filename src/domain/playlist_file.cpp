@@ -898,7 +898,11 @@ ResolvedPlaylist resolvePlaylist(const std::string &playlistFile, const ParsedPl
             re.match = EntryMatch::NestedPlaylist;
         } else {
             const bool rel = loc.kind == LocationKind::Relative;
-            const std::string path = rel ? lexicallyJoined(folder, loc.path) : normalizedAbsolute(loc.path);
+            // "\Music\a.mp3" in a playlist on D: is on D:, not on the drive
+            // Seabass was started from.
+            const bool ofItsDrive = loc.kind == LocationKind::PosixAbsolute && isDriveStart(folder);
+            const std::string path = rel ? lexicallyJoined(folder, loc.path)
+                : normalizedAbsolute(ofItsDrive ? folder.substr(0, 2) + loc.path : loc.path);
             paths[i] = path;
             absolute[i] = !rel;
             // A network path is matched against the offered files in memory only: asking the

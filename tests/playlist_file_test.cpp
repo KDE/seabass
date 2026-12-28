@@ -313,6 +313,27 @@ void testRelative()
     assert(r.entries[2].match == EntryMatch::Duplicate);
 }
 
+// A path from the root of the drive the playlist is on (Windows).
+void testRootOfItsDrive()
+{
+    auto f = baseFacts({"D:/Music/a.mp3"});
+    std::vector<std::string> asked;
+    f.exists = [&asked](const std::string &p) {
+        asked.push_back(p);
+        return p == "D:/Other/b.mp3";
+    };
+    const auto r = resolvePlaylist("D:\\Lists\\x.m3u", listOf({"\\Music\\a.mp3", "\\Other\\b.mp3", "/Other/c.mp3"}), f);
+    assert(r.entries[0].match == EntryMatch::Exact && r.entries[0].sourceFile == "D:/Music/a.mp3");
+    assert(r.entries[1].match == EntryMatch::Outside && r.entries[1].sourceFile == "D:/Other/b.mp3");
+    assert(r.entries[2].match == EntryMatch::Missing);
+    for (const std::string &p : asked) {
+        assert(p.rfind("D:/", 0) == 0);
+    }
+    // From another system it is the computer's root, as ever.
+    const auto posix = resolvePlaylist("/lists/x.m3u", listOf({"/Music/a.mp3"}), baseFacts({"/Music/a.mp3"}));
+    assert(posix.entries[0].match == EntryMatch::Exact);
+}
+
 void testViaLinkAndOutside()
 {
     auto f = baseFacts({"/stick/real/a.mp3"});
@@ -681,6 +702,7 @@ int main(int argc, char **argv)
         {"testResolveBasics", testResolveBasics},
         {"testNestedNeverFollowed", testNestedNeverFollowed},
         {"testRelative", testRelative},
+        {"testRootOfItsDrive", testRootOfItsDrive},
         {"testViaLinkAndOutside", testViaLinkAndOutside},
         {"testOrdinaryAndCheck", testOrdinaryAndCheck},
         {"testRebase", testRebase},
