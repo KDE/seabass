@@ -352,12 +352,14 @@ Item {
         // changes dialog) is said where the user now is, since the page and
         // its own toast are gone: by the page on top if it can show one
         // (sayDone), else by the window.
+        // With where it went, so the card names the stick (#546).
         function sayElsewhere(view, win, text) {
+            const options = {savedTo: host.rekordboxPath.length > 0 ? host.rekordboxPath : host.enginePath};
             const top = view ? view.currentItem : null;
             if (top && typeof top.sayDone === "function") {
-                top.sayDone(text);
+                top.sayDone(text, options);
             } else if (win && typeof win.sayDone === "function") {
-                win.sayDone(text);
+                win.sayDone(text, options);
             }
         }
 

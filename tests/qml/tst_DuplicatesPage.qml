@@ -435,6 +435,28 @@ TestCase {
         verifyClearOf(page, toast.cardItem, findChild(page, "duplicatesMessage"), "the page message after a save");
     }
 
+    // A save that runs in the background (Clean Up's, reached through this
+    // page's link, #546) is said by the window: this page, still in the
+    // stack under Clean Up, says nothing of its own. One that is the
+    // page's own is said, naming the stick.
+    function test_aBackgroundSaveIsTheWindowsToSay() {
+        const page = makePage(960);
+        toastHost.stickNameFor = (path) => path === testCase.engineCopy ? "TESTSTICK" : "";
+        const summary = {written: 2, total: 2, unit: "groups", verb: "cleaned up", error: "", warning: "",
+                         skipped: 0, cancelled: false, backgroundTag: "dedup"};
+        page.afterSave(summary);
+        wait(100);
+        compare(toastHost.showing, false, "the window says a background save, not the page");
+        summary.backgroundTag = "";
+        page.afterSave(summary);
+        tryCompare(toastHost, "showing", true, 2000);
+        compare(toastHost.title, "Saved to TESTSTICK");
+        compare(toastHost.line, "2 groups cleaned up");
+        toastHost.stickNameFor = null;
+        const controller = findChild(page, "duplicatesController");
+        tryCompare(controller, "busy", false, 30000);
+    }
+
     function test_screenshot_data() {
         return test_theActionRowStaysInsideThePage_data();
     }

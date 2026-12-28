@@ -130,6 +130,13 @@ Page {
         if (!summary || !(summary.written > 0)) {
             return;
         }
+        // A background save (Clean Up's, reached through this page's link)
+        // is said by the window (Main.qml), as CleanupPage leaves it: only
+        // the list is read again.
+        if (summary.backgroundTag && summary.backgroundTag.length > 0) {
+            duplicatesController.scan(root.format, root.currentPath());
+            return;
+        }
         const whole = !(summary.error && summary.error.length > 0)
             && !(summary.warning && summary.warning.length > 0) && summary.cancelled !== true
             && !(summary.skipped > 0) && summary.written === summary.total;

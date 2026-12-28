@@ -40,6 +40,13 @@ TestCase {
     function init() {
         toastHost.clear();
         toastHost.doneDuration = 6000;
+        toastHost.stickNameFor = null;
+    }
+    // Main.qml's lookup, for the test's library only: names it as the
+    // stick the window found it on.
+    function nameTheLibrarysStick() {
+        const root = testCase.repairableLibrary;
+        toastHost.stickNameFor = (path) => path === root || path.startsWith(root + "/") ? "REPAIRABLE" : "";
     }
 
     // tests/qml/ -> tests/fixtures/anonymized_library/engine, which is a
@@ -537,6 +544,7 @@ TestCase {
         const toast = toastHost;
         verify(toast !== null, "the hub has a saved toast");
         toast.doneDuration = 600000;
+        nameTheLibrarysStick();
         let summary = null;
         const done = (result) => { summary = result; };
         session.saveFinished.connect(done);
@@ -553,6 +561,8 @@ TestCase {
         compare(dialogShown, false, "no Done dialog for a save that went through");
         tryCompare(toast, "showing", true, 2000);
         compare(toast.text, testCase.repairedText(summary));
+        compare(toast.title, "Saved to REPAIRABLE", "the stick it went to, named (#546)");
+        compare(toast.line, testCase.repairedText(summary));
         EditSessionRegistry.closeSession(libraryId);
     }
 
@@ -564,7 +574,11 @@ TestCase {
         id: underHubComponent
         Item {
             property string said: ""
-            function sayDone(text) { said = text; }
+            property var options: null
+            function sayDone(text, options) {
+                said = text;
+                this.options = options || null;
+            }
         }
     }
 
@@ -601,6 +615,7 @@ TestCase {
         const session = EditSessionRegistry.sessionFor(libraryId);
         const toast = toastHost;
         toast.doneDuration = 600000;
+        nameTheLibrarysStick();
 
         // Back or Home, as the breadcrumb does them.
         const host = findChild(page, "coverArtEditHost");
@@ -624,11 +639,14 @@ TestCase {
         if (home) {
             compare(stack.depth, 1, "Home, and no further");
             compare(under.said, said, "the page now showing says the save");
+            verify(under.options !== null && under.options.savedTo === testCase.repairableLibrary,
+                   "with where it went, so the stick is named (#546): " + JSON.stringify(under.options));
         } else {
             compare(stack.depth, 2, "back one page, not two");
             verify(stack.currentItem === hub, "on the hub");
             tryCompare(toast, "showing", true, 2000);
             compare(toast.text, said);
+            compare(toast.title, "Saved to REPAIRABLE", "the stick it went to, named (#546)");
         }
         EditSessionRegistry.closeSession(libraryId);
     }

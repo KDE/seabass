@@ -69,7 +69,8 @@ Page {
             view.pop();
             const below = view.currentItem;
             if (said.length > 0 && below && typeof below.sayDone === "function") {
-                below.sayDone(said);
+                // Where it went, so the card names the stick (#546).
+                below.sayDone(said, {savedTo: root.enginePath.length > 0 ? root.enginePath : root.rekordboxPath});
             }
         }
         feature: "library-health"
