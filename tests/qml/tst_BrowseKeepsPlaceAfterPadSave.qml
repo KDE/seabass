@@ -105,7 +105,7 @@ TestCase {
         const rows = scan.tracks.trackCount();
         for (let i = 0; i < rows; ++i) {
             const file = scan.tracks.trackAt(i).filePath;
-            const name = file.substring(file.lastIndexOf("/") + 1);
+            const name = file.split(/[\\/]/).pop();
             if (name.startsWith("beats-")) {
                 plays[name] = file;
             } else if (file.length > 0) {

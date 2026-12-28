@@ -571,7 +571,7 @@ int main(int argc, char **argv)
         const std::string nfd = "Cafe\u0301 L";
         const fs::path folder = computer / "Crate16";
         wav(folder / "f.wav", 1, 31);
-        write(folder / (nfc + ".m3u"), "f.wav\n");
+        write(folder / pathFromUtf8(nfc + ".m3u"), "f.wav\n");
         const auto twoWays = [](const PlaylistImportModel &model) {
             return model.data(model.index(0), model.roleNames().key(QByteArrayLiteral("clashSpelledTwoWays"), -1)).toBool();
         };

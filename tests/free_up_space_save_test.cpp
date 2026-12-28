@@ -815,7 +815,7 @@ int main(int argc, char **argv)
         const QString notes = result.notes.join(QLatin1Char('\n'));
         check(fs::exists(held / "inside.dat") && notes.contains(QStringLiteral("could not be deleted")),
               "named: it is not deleted and that is said: " + notes.toStdString());
-        check(notes.contains(QStringLiteral("Contents/held.mp3")), "named: the file is named: " + notes.toStdString());
+        check(notes.contains(QString::fromStdString(entry.filePath)), "named: the file is named: " + notes.toStdString());
         check(notes.contains(QStringLiteral("Check the stick, then try again.")), "named: and what helps: " + notes.toStdString());
     }
 

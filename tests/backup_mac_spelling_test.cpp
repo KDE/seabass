@@ -389,7 +389,7 @@ int main()
         check(summary.status == RestoreSummary::Status::Restored, "(a) restore onto the stick: " + summary.message);
         check(namesIn(f.target / "Contents") == std::set<std::string>{"a.mp3", Artist, Loose},
               "(a) restore onto the stick: Contents holds decomposed names beside the stick's own");
-        check(namesIn(f.target / "Contents" / Artist) == std::set<std::string>{Song, Plain},
+        check(namesIn(f.target / "Contents" / seabass::pathFromUtf8(Artist)) == std::set<std::string>{Song, Plain},
               "(a) restore onto the stick: the stick's artist folder holds a second song");
         checkStickSpelling(f.target, "(a) restore onto the stick");
         check(saysSpelling(summary, 0), "(a) restore onto the stick: nothing was written, yet a line says " + spellingSentence(summary));

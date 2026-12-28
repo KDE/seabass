@@ -5219,7 +5219,7 @@ void testTwinRowAnswer(const fs::path &fixture)
     need(std::none_of(after.begin(), after.end(), [&](const Row &row) {
              const auto *m = row.edit ? std::get_if<seabass::domain::MembershipEdit>(&*row.edit) : nullptr;
              return m && m->kind == seabass::domain::MembershipEdit::Kind::Add && m->playlistPath == "Peak"
-                 && m->track.filePath.find("Twins/row") != std::string::npos;
+                 && seabass::pathToGenericUtf8(pathFromUtf8(m->track.filePath)).find("Twins/row") != std::string::npos;
          }),
          "and nothing of it is planned into Engine's \"Peak\"");
     std::string error;

@@ -125,7 +125,7 @@ void pulledMidSave(const fs::path &fixture, bool carryOn)
     std::string pulledAt;
     infrastructure::setDurableStepFailureForTests([&](const std::string &path, infrastructure::DurableStep step) {
         if (!pulled && step == infrastructure::DurableStep::Write && path.find("export.pdb") != std::string::npos
-            && path.find("/Seabass/") == std::string::npos) {
+            && pathToGenericUtf8(pathFromUtf8(path)).find("/Seabass/") == std::string::npos) {
             offTheList = fs::exists(list) && manifest.list().empty();
             pulledAt = path;
             pullFailed = testing::pullStick(root, away);
