@@ -5727,12 +5727,12 @@ int main(int argc, char **argv)
                     : LineChange(std::move(files), false), m_session(session)
                 {
                 }
-                std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override
+                // With the backup made, and nothing changed yet.
+                void beforeSave(SaveContext &) override
                 {
                     if (QThread::currentThread() != m_session->thread()) {
                         QMetaObject::invokeMethod(m_session, [s = m_session] { s->cancelWrite(); }, Qt::BlockingQueuedConnection);
                     }
-                    return LineChange::filesToBackup(ctx);
                 }
 
             private:
@@ -5772,10 +5772,13 @@ int main(int argc, char **argv)
             };
             for (const bool removes : {true, false}) {
                 const std::string name = removes ? "case 39f, removed for good: " : "case 39f, nothing backed up: ";
-                seabass::infrastructure::backup::StickSpace space;
-                space.capacityBytes = std::uint64_t{64} << 30;
-                space.freeBytes = removes ? 1 : std::uint64_t{60} << 30;
-                seabass::gui::SaveContext::setDefaultMeasuredSpaceForTesting(space);
+                if (removes) {  // no room for a backup
+                    infrastructure::backup::spaceMeterForTesting() = [](const fs::path &, std::error_code &) {
+                        infrastructure::backup::SpaceFigures none;
+                        none.filesystemBytes = 0;
+                        return std::optional<infrastructure::backup::SpaceFigures>(none);
+                    };
+                }
                 Stick stick(scratch / (removes ? "thirty-nine-f" : "thirty-nine-f-none"));
                 LibraryEditSession *session = open(removes ? QStringLiteral("lib-39f") : QStringLiteral("lib-39f-none"), stick);
                 loseWhen(stick, [&] { return stick.lines() == std::vector<int>{1, 1, 1}; });
@@ -5786,7 +5789,7 @@ int main(int argc, char **argv)
                     change = std::make_unique<NamesNoFile>(stick.files());
                 }
                 const QVariantMap saved = saveLine(session, std::move(change));
-                seabass::gui::SaveContext::setDefaultMeasuredSpaceForTesting(std::nullopt);
+                infrastructure::backup::spaceMeterForTesting() = nullptr;
                 check(said(saved, "error").isEmpty() && said(saved, "warning").contains(NotTaken)
                           && said(saved, "warning").contains(QStringLiteral("check that nothing is missing"))
                           && !said(saved, "warning").contains(QStringLiteral("Undo Last Save")),
