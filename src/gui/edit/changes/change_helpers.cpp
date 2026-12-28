@@ -905,6 +905,13 @@ infrastructure::onelibrary::OneLibraryCueWriter &sharedOneLibraryWriter(
                 auto *live = ctx.sharedIfPresent<infrastructure::onelibrary::OneLibraryCueWriter>(key);
                 return live != nullptr && live->hasWritten();
             });
+        // How its connections close without a checkpoint, in a database
+        // another program changed while the save waited (#514): asked by
+        // whatever closes the writers, a rollback included.
+        ctx.noteLogLeftAloneBy(writtenDb, [&ctx, key]() {
+            auto *live = ctx.sharedIfPresent<infrastructure::onelibrary::OneLibraryCueWriter>(key);
+            return live == nullptr || live->leaveLogAlone();
+        });
         // Looked up by key rather than captured by reference: a rolled
         // back change destroys every shared() writer (SaveContext::
         // rollBackChange) before the hooks run, so on that path there is
@@ -922,7 +929,7 @@ infrastructure::onelibrary::OneLibraryCueWriter &sharedOneLibraryWriter(
                 // so. Asked here, before the fold, which is the moment this
                 // writer would play its log into theirs.
                 if (onLiveFile && ctx.changedByOthers(live->dbPath())) {
-                    live->leaveLogAlone();
+                    ctx.leaveLogAloneOf(live->dbPath());
                     live->finishWriting();
                     return;
                 }

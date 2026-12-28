@@ -739,23 +739,37 @@ public:
     // is the save's and not the database's as it is now: where that program
     // was seen to have the database to itself. Anywhere else a log of the
     // save's stays, as a program that shares the database through SQLite may
-    // have played it in already, and is said (maybeOlderLogsBeside()); one
-    // that would not move is in olderLogsBeside(). Closes the writers first.
-    // In WAL mode the last connection to close plays its -wal into the
-    // database: a connection of its own that never checkpoints keeps the
-    // database shared until the writers are closed, then closes itself
-    // without a checkpoint, and only then is anything moved, as Windows
-    // refuses to rename an open file. Looks at nothing anew: what the waits
-    // saw is what it acts on.
+    // have played it in already, and is said (logsStayBesideOthers()).
+    // Closes the writers first, as closeWritersBesideOthers() does, and only
+    // then is anything moved, as Windows refuses to rename an open file.
+    // Looks at nothing anew: what the waits saw is what it acts on.
     struct ChangedByOthers
     {
         std::vector<std::string> databases;
         std::vector<std::string> setAside;  // the .seabass-stale files made
-        // Of `databases`, those the hold could not hold as the writers
-        // closed: Seabass's log may have been played into them.
-        std::vector<std::string> notHeld;
     };
     ChangedByOthers setAsideLogsOfLibrariesChangedByOthers();
+    // A writer that can keep its own connections from checkpointing as they
+    // close (OneLibraryCueWriter::leaveLogAlone()) says how, for the
+    // database it writes (#514). `leave` is false when that did not take.
+    void noteLogLeftAloneBy(const std::string &dbPath, std::function<bool()> leave);
+    // Before the connections of the writer of `dbPath` close in a database
+    // another program changed: no checkpoint from them, by the way that
+    // writer noted. Said if that did not take (logsNotKeptOut()).
+    void leaveLogAloneOf(const std::string &dbPath);
+    // What #514's warnings say, by what the libraries are; empty for none.
+    // Libraries another program changed that a connection of the save's may
+    // have checkpointed its log into as it closed, as nothing kept it from
+    // that: they may be damaged.
+    QString logsNotKeptOut(bool *plural = nullptr) const;
+    // Libraries another program changed with a change log still beside them
+    // that may hold the save's frames: olderLogsBeside() and
+    // maybeOlderLogsBeside() included, or only those a rollback did not
+    // already name that way (`newOnly`).
+    QString logsStayBesideOthers(bool newOnly = false, bool *plural = nullptr) const;
+    // exportLibrary.db whose log holds what this save and the other program
+    // both wrote: it stays, and a player does not read it.
+    QString sharedLogsBesideOthers() const;
 
     // Sees what other programs change during the waits of this save; the
     // save loop has one from start to end.
@@ -1310,6 +1324,23 @@ private:
     bool setAsideMixedSidecars(const std::string &dbPath, const std::set<std::string> &notPutBack);
     // The databases this save protected: the .db of each of its checkpoints.
     std::set<std::string> databasesOfSave() const;
+    // Closes the writers (`wholeSave`: closeWriters(), else the change's,
+    // m_shared) so that none checkpoints its log into a database another
+    // program changed while the save waited (#514): exportLibrary.db's
+    // writer by leaveLogAloneOf(), m.db's by a SqliteHoldShared kept open
+    // until they are closed. Returns those databases. One it could not keep
+    // out is in logsNotKeptOut().
+    std::vector<std::string> closeWritersBesideOthers(bool wholeSave);
+    // After a close by closeWritersBesideOthers() and whatever put back or
+    // moved logs since: which of `databases` still has a change log beside
+    // it that is to be said. `goingBack`: the save's frames in it are of
+    // a change that went back, also where the other program wrote the log.
+    void noteLogsLeftBesideOthers(const std::vector<std::string> &databases, bool goingBack);
+    std::map<std::string, std::pair<std::string, std::function<bool()>>> m_logKeepers;  // key -> db, leave
+    std::set<std::string> m_wroteBesideOthers;                // key: its writer had written as it was left alone
+    std::map<std::string, std::string> m_logsNotKeptOut;       // key -> its database
+    std::map<std::string, std::string> m_logsLeftBesideOthers; // key -> its database
+    std::map<std::string, std::string> m_sharedLogsBesideOthers;  // key -> its database
     // With `damaged`, a file that is damaged on the stick is added to it
     // rather than refused.
     void protectFiles(const std::vector<std::string> &files, std::vector<std::string> *damaged = nullptr);

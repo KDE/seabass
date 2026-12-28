@@ -15,8 +15,9 @@ namespace seabass::infrastructure
 // there, no other connection of this process plays its -wal into the
 // database as it closes, and it leaves the -wal where it is. Opened only on
 // a database with a -wal: in rollback mode a reader would roll a -journal
-// back into the database. Plain SQLite only: exportLibrary.db's writer
-// closes without a checkpoint itself (OneLibraryCueWriter::leaveLogAlone()).
+// back into the database. Plain SQLite only, so for m.db only:
+// exportLibrary.db is encrypted, and its writer closes without a checkpoint
+// itself (OneLibraryCueWriter::leaveLogAlone()).
 class SqliteHoldShared
 {
 public:

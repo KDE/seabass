@@ -973,11 +973,13 @@ public:
     void finishWriting();
 
     // Another program wrote exportLibrary.db while the save waited (#514):
-    // finishWriting() then neither checkpoints nor lets a connection of this
-    // writer checkpoint as it closes, so this writer's log is not played into
-    // what that program wrote. The log stays beside the database, and the
-    // save says so; finishWriting() does not throw for it.
-    void leaveLogAlone() { m_leaveLogAlone = true; }
+    // from now on no connection of this writer checkpoints, not as it closes
+    // nor in finishWriting(), so this writer's log is not played into what
+    // that program wrote, whether the writer is finished or destroyed. The
+    // log stays beside the database, and the save says so. Set on the open
+    // connections at once, and on any opened later. False when it did not
+    // take on one of them: that one may still checkpoint as it closes.
+    bool leaveLogAlone();
 
     // Whether this writer opened its write connection -- i.e. wrote, or was
     // about to. A save that only created the writer to ask existsFor() or
@@ -1140,6 +1142,7 @@ private:
     // writer holds no longer describes the file.
     bool m_finished = false;
     bool m_leaveLogAlone = false;  // leaveLogAlone()
+    void leaveLogAloneOn(const SqlCipherDb &db) const;
     std::unique_ptr<SqlCipherLibrary> m_lib;
     std::unique_ptr<SqlCipherDb> m_writeDb;
     std::unique_ptr<SqlCipherDb> m_verifyDb;

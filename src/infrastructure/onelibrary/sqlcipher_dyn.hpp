@@ -103,7 +103,8 @@ public:
     int extendedErrcode(sqlite3 *db) const;
     int busyTimeout(sqlite3 *db, int milliseconds) const;
     // From now on `db` never checkpoints as it closes, not even as the last
-    // connection: its -wal is left as it is (#514).
+    // connection: its -wal is left as it is (#514). Not SQLITE_OK when it
+    // did not take, also when the library lacks sqlite3_db_config.
     int noCheckpointOnClose(sqlite3 *db) const;
 
 private:

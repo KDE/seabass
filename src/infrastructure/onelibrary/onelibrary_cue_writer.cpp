@@ -771,8 +771,10 @@ SqlCipherDb &OneLibraryCueWriter::writeConnection()
         m_lib = std::make_unique<SqlCipherLibrary>();
     }
     if (!m_writeDb) {
-        m_writeDb = std::make_unique<SqlCipherDb>(*m_lib, m_dbPath, /*readOnly=*/false);
-        m_writeDb->exec(oneLibraryKeyPragma(m_dbPath));
+        auto db = std::make_unique<SqlCipherDb>(*m_lib, m_dbPath, /*readOnly=*/false);
+        db->exec(oneLibraryKeyPragma(m_dbPath));
+        leaveLogAloneOn(*db);
+        m_writeDb = std::move(db);
     }
     return *m_writeDb;
 }
@@ -791,8 +793,10 @@ SqlCipherDb &OneLibraryCueWriter::verifyConnection()
         m_lib = std::make_unique<SqlCipherLibrary>();
     }
     if (!m_verifyDb) {
-        m_verifyDb = std::make_unique<SqlCipherDb>(*m_lib, m_dbPath, /*readOnly=*/true);
-        m_verifyDb->exec(oneLibraryKeyPragma(m_dbPath));
+        auto db = std::make_unique<SqlCipherDb>(*m_lib, m_dbPath, /*readOnly=*/true);
+        db->exec(oneLibraryKeyPragma(m_dbPath));
+        leaveLogAloneOn(*db);
+        m_verifyDb = std::move(db);
     }
     return *m_verifyDb;
 }
@@ -5311,6 +5315,27 @@ std::optional<std::uint64_t> OneLibraryCueWriter::foldLogOf(const std::string &d
     return logBytes(pathFromUtf8(dbPath + "-wal"));
 }
 
+bool OneLibraryCueWriter::leaveLogAlone()
+{
+    m_leaveLogAlone = true;
+    bool took = true;
+    for (const std::unique_ptr<SqlCipherDb> *db : {&m_verifyDb, &m_writeDb}) {
+        took = (!*db || (*db)->lib().noCheckpointOnClose((*db)->handle()) == SQLITE_OK) && took;
+    }
+    return took;
+}
+
+void OneLibraryCueWriter::leaveLogAloneOn(const SqlCipherDb &db) const
+{
+    // A connection opened after leaveLogAlone(): one that would checkpoint
+    // as it closes is not opened at all (#514).
+    if (m_leaveLogAlone && db.lib().noCheckpointOnClose(db.handle()) != SQLITE_OK) {
+        throw std::runtime_error("onelibrary: " + m_dbPath
+                                 + " was changed by another program, and this connection could not be kept from "
+                                   "checkpointing into it");
+    }
+}
+
 void OneLibraryCueWriter::finishWriting()
 {
     // Never opened: nothing was mirrored in this save, so there is no log of
@@ -5328,12 +5353,7 @@ void OneLibraryCueWriter::finishWriting()
     if (m_leaveLogAlone) {
         // Not one checkpoint into a database another program wrote: neither
         // the fold below nor the one SQLite makes as the last connection
-        // closes. Set on every connection of this writer before any closes.
-        for (const std::unique_ptr<SqlCipherDb> *db : {&m_verifyDb, &m_writeDb}) {
-            if (*db) {
-                (void)(*db)->lib().noCheckpointOnClose((*db)->handle());
-            }
-        }
+        // closes, which leaveLogAlone() has switched off on every connection.
         m_verifyDb.reset();
         m_writeDb.reset();
         m_finished = true;

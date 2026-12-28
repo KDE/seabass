@@ -267,7 +267,9 @@ SqlCipherLibrary::SqlCipherLibrary()
                 resolve<ExtendedErrcodeFn>(mod, "sqlite3_extended_errcode"),
                 resolve<BusyTimeoutFn>(mod, "sqlite3_busy_timeout"),
                 resolve<InitializeFn>(mod, "sqlite3_initialize"),
-                resolve<DbConfigFn>(mod, "sqlite3_db_config"),
+                // Optional: without it only noCheckpointOnClose() fails,
+                // not all of OneLibrary (#514).
+                reinterpret_cast<DbConfigFn>(resolveSymbol(mod, "sqlite3_db_config")),
             };
         } catch (const std::exception &e) {
             missingSymbol = e.what();
@@ -417,6 +419,9 @@ int SqlCipherLibrary::noCheckpointOnClose(sqlite3 *db) const
     // SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE (SQLite 3.16, older than any
     // SQLCipher 4), spelled out as the rest of this file does.
     constexpr int NoCheckpointOnClose = 1006;
+    if (!m_fns->dbConfig) {
+        return 1;  // SQLITE_ERROR
+    }
     return m_fns->dbConfig(db, NoCheckpointOnClose, 1, static_cast<int *>(nullptr));
 }
 
