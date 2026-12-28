@@ -208,6 +208,9 @@ TestCase {
             function dropWaitingAdditions() { calls.push(["dropWaiting"]); }
             // The question for several tracks at once, and its answers.
             signal additionsNeedLibraries(var question)
+            // Where a moved track asked about stays, in the controller's words.
+            property string staying: ""
+            function stayingNote(playlist, filePath) { return staying; }
             function addAllAnyway(ask) { calls.push(["addAllAnyway", ask]); }
             function addOnlyThoseEverywhere(ask) { calls.push(["addOnlyEverywhere", ask]); }
             function dropAdditions(ask) { calls.push(["dropAdditions", ask]); }
@@ -1289,6 +1292,14 @@ TestCase {
         fake.waitingAdditionsDropped();
         answered([]);
 
+        // Moved, and one library lacks the playlist they go to.
+        const theyStay = "In OneLibrary they stay in \"Chill\", because \"Peak\" is not there.";
+        ask(9, {addedLibraries: ["rekordbox"], stays: theyStay});
+        compare(text.text, "5 of the 50 tracks are not in Engine DJ, so they would be added to \"Peak\" in rekordbox "
+                + "only. " + theyStay);
+        findChild(page, "dontAddButton").clicked();
+        answered([["dropAdditions", 9]]);
+
         // One track's question after it has its own words and buttons.
         fake.missingForNextAdd = ["Engine DJ"];
         fake.addToPlaylist(page.rekordboxPath, page.enginePath, "Peak", "/nonexistent/a.mp3", "A Track", -1);
@@ -1296,6 +1307,14 @@ TestCase {
         verify(text.text.indexOf("\"A Track\" is not in") === 0, text.text);
         compare(all.text, "Add anyway");
         verify(all.visible && !only.visible);
+        verify(text.text.indexOf("stay") < 0, "the words of the question before are gone");
+        findChild(page, "dontAddButton").clicked();
+        tryCompare(dialog, "visible", false);
+        fake.staying = "In OneLibrary it stays in \"Chill\", because \"Peak\" is not there.";
+        fake.missingForNextAdd = ["Engine DJ"];
+        fake.addToPlaylist(page.rekordboxPath, page.enginePath, "Peak", "/nonexistent/a.mp3", "A Track", -1, "Chill");
+        tryCompare(dialog, "opened", true);
+        verify(text.text.endsWith(" " + fake.staying), text.text);
         findChild(page, "dontAddButton").clicked();
         tryCompare(dialog, "visible", false);
         cleanupExperimental();
