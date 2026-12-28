@@ -98,6 +98,9 @@ int main()
 
     // ---- A stick that refuses the write is said at once ----
     {
+        // The files of the case above are closed by other threads, which a
+        // busy machine may not have come to: only this case's count here.
+        drainDeferredCloses();
         stick_backup::archiveSettleFailsForTesting() = [] { return EIO; };
         bool threw = false;
         try {
