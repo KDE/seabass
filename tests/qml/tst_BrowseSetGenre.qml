@@ -444,11 +444,28 @@ TestCase {
     // dialog closes. It used to come back as though something had failed.
     function test_9_theSticksOwnGenreTakesTheStagedOneBack() {
         const env = setUp();
-        env.controller.readIndex(env.page.rekordboxPath, env.page.enginePath);
-        tryCompare(env.controller, "indexReading", false, 30000);
-        const one = env.rows.slice(1).map(row => pageRow(env, row.filePath))
-            .find(row => (row.genre ?? "").length > 0 && !env.controller.trackInfo(row.filePath).genresDiffer);
-        verify(one !== undefined, "a track with one genre in every library");
+        // Saved first: the fixture has no track with one genre in every
+        // library.
+        const file = env.rows[1].filePath;
+        setTrackGenre(env, pageRow(env, file), "zz Saved Genre");
+        let summary = null;
+        const done = result => { summary = result; };
+        env.session.saveFinished.connect(done);
+        env.session.save();
+        tryVerify(() => summary !== null, 120000, "the save finishes");
+        env.session.saveFinished.disconnect(done);
+        compare(env.session.pendingCount, 0, JSON.stringify(summary));
+        const listed = () => {
+            const tracks = findChild(env.page, "scanController").tracks;
+            for (let i = 0; i < tracks.trackCount(); ++i) {
+                if (tracks.trackAt(i).filePath === file) {
+                    return tracks.trackAt(i);
+                }
+            }
+            return null;
+        };
+        tryVerify(() => (listed()?.genre ?? "") === "zz Saved Genre", 120000, "the page lists the saved genre");
+        const one = listed();
         setTrackGenre(env, one, "zz Not This");
         compare(env.session.pendingCount, 1);
         setTrackGenre(env, one, one.genre);

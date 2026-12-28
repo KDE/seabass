@@ -3221,8 +3221,9 @@ int main(int argc, char **argv)
         LibraryEditSession *session =
             registry.openSession(id, QStringLiteral("SAO"), seabass::gui::pathToQString(stick / "PIONEER"));
         const auto applied = std::make_shared<QStringList>();
+        // One owner for all of them (PendingChange::owner: up to the ':').
         const auto edit = [&](const char *name, bool restagedLast, bool last = false) {
-            return std::make_shared<OrderedChange>(QLatin1String(name), last, applied, restagedLast);
+            return std::make_shared<OrderedChange>(QStringLiteral("test:") + QLatin1String(name), last, applied, restagedLast);
         };
         using Batch = std::vector<std::shared_ptr<PendingChange>>;
         const auto expect = [&](const char *what, const QStringList &order) {
@@ -3233,20 +3234,20 @@ int main(int argc, char **argv)
             }
         };
         assert(session->stageAll(Batch{edit("a", true), edit("b", true), edit("c", false), edit("d", false)}));
-        expect("staged", {"a", "b", "c", "d"});
+        expect("staged", {"test:a", "test:b", "test:c", "test:d"});
         assert(session->stageAll(Batch{edit("a", true), edit("c", false)}));
-        expect("one that goes last, one that keeps its place", {"b", "c", "d", "a"});
+        expect("one that goes last, one that keeps its place", {"test:b", "test:c", "test:d", "test:a"});
         assert(session->stageAll(Batch{edit("a", true), edit("b", true)}));
-        expect("two that go last, in the batch's order", {"c", "d", "a", "b"});
+        expect("two that go last, in the batch's order", {"test:c", "test:d", "test:a", "test:b"});
         assert(session->stageAll(Batch{edit("e", true), edit("a", true), edit("e", true)}));
-        expect("one twice in a batch counts where it was named last", {"c", "d", "b", "a", "e"});
+        expect("one twice in a batch counts where it was named last", {"test:c", "test:d", "test:b", "test:a", "test:e"});
         assert(session->stageAll(Batch{edit("z", true, true), edit("b", true)}));
-        expect("b stays ahead of what is written last", {"c", "d", "a", "e", "b", "z"});
+        expect("b stays ahead of what is written last", {"test:c", "test:d", "test:a", "test:e", "test:b", "test:z"});
         QSignalSpy finished(session, &LibraryEditSession::saveFinished);
         session->save();
         waitForSave(finished, session);
         assert(finished.takeFirst().at(0).toMap().value("error").toString().isEmpty());
-        assert((*applied == QStringList{"c", "d", "a", "e", "b", "z"}) && "and written in that order");
+        assert((*applied == QStringList{"test:c", "test:d", "test:a", "test:e", "test:b", "test:z"}) && "and written in that order");
         registry.closeSession(id);
 
         // As stage() does, a batch notes which stick it is for where the
@@ -3266,7 +3267,7 @@ int main(int argc, char **argv)
             std::cerr << "case 37, another stick: \"" << why.toStdString() << "\"" << std::endl;
             assert(false);
         }
-        assert(!applied->contains(QStringLiteral("f")) && "nothing is written to it");
+        assert(!applied->contains(QStringLiteral("test:f")) && "nothing is written to it");
         session->discard();
         registry.closeSession(id);
         EditSessionRegistry::setStickIdentityProbeForTesting({});
