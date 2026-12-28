@@ -526,17 +526,40 @@ bool MetadataRestoreProposal::metadataGoesBesidesGenre(bool withAnalysis) const
            }));
 }
 
+std::set<std::string> MetadataRestoreProposal::rowsCuesComeBackTo() const
+{
+    std::set<std::string> keys;
+    for (const CatalogRowRef &row : stickTrack.catalogRows) {
+        if (writesRow(row) && cueFileGone.count(rowKey(row)) && analysis.bringsCueFile(row.analysisFile)) {
+            keys.insert(rowKey(row));
+        }
+    }
+    return keys;
+}
+
 void MetadataRestoreProposal::offerCuesWhereLost()
 {
     if (cuesOffered || cuesConflict || cues.empty()) {
         return;
     }
-    for (const CatalogRowRef &row : stickTrack.catalogRows) {
-        if (writesRow(row) && cueFileGone.count(rowKey(row)) && analysis.bringsCueFile(row.analysisFile)) {
-            cuesOnlyTo.insert(rowKey(row));
-        }
+    cuesOnlyTo.merge(rowsCuesComeBackTo());
+    cuesOffered = cuesOfferedWithAnalysis = !cuesOnlyTo.empty();
+}
+
+void MetadataRestoreProposal::keepCuesOnlyWhereLost()
+{
+    if (!cuesOnlyTo.empty()) {
+        return;
+    }
+    if (cuesOffered) {
+        cuesOnlyTo = rowsCuesComeBackTo();
     }
     cuesOffered = cuesOfferedWithAnalysis = !cuesOnlyTo.empty();
+    if (cuesOffered) {
+        cuesConflict = false;  // those rows have no cues to differ
+    } else {
+        cues.clear();
+    }
 }
 
 void MetadataRestoreProposal::keepNewerCuesElsewhere()

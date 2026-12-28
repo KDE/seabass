@@ -267,6 +267,8 @@ struct MetadataRestoreProposal
     std::set<std::string> cuesOnlyTo;
     // offerCuesWhereLost() offered them: they go when the analysis does.
     bool cuesOfferedWithAnalysis = false;
+    // The rows `analysis` brings the lost cue files back for (rowKey()).
+    std::set<std::string> rowsCuesComeBackTo() const;
     static std::string rowKey(const CatalogRowRef &row) { return row.format + ":" + row.sourceId; }
 
     // Cues, rating or comment: what there is to restore. Whether it can be
@@ -359,6 +361,12 @@ struct MetadataRestoreProposal
     // Offers the backup's to the rows `analysis` brings the files back for.
     // Not where the cues the stick still has differ from the backup's.
     void offerCuesWhereLost();
+    // Cues offered to every row by a later read of the stick than the one
+    // the page's list is from (#574): kept for the rows that lost them with
+    // the analysis files `analysis` brings back, and for no other. A row
+    // that still has its files keeps the cues it has now. None offered where
+    // no row lost them. An offer for named rows (cuesOnlyTo) stays as it is.
+    void keepCuesOnlyWhereLost();
     // A library whose cue file is gone shows no cues, so one another library
     // has and the backup has not may be newer (#274): the cues are then for
     // the rows in `cueFileGone` alone. Call once that is filled.

@@ -770,6 +770,10 @@ void RestoreProposalListModel::setAnalysisOffers(std::vector<MetadataRestoreProp
     };
     std::map<std::pair<std::string, std::string>, std::size_t> offerOf;
     for (std::size_t i = 0; i < offers.size(); ++i) {
+        // The comparison reads the stick again. Where it finds the files
+        // gone that the list's read still saw, it offers the cues as for
+        // any track without them, and they go back with the files (#574).
+        offers[i].keepCuesOnlyWhereLost();
         offerOf.emplace(keyOf(offers[i]), i);
     }
     std::vector<bool> taken(offers.size(), false);
@@ -809,10 +813,6 @@ void RestoreProposalListModel::setAnalysisOffers(std::vector<MetadataRestoreProp
         if (!taken[i] && offers[i].analysis.offered()) {
             // Its analysis, and the cues lost with it: whatever else it
             // might offer was decided by the scan that filled the list.
-            if (offers[i].cuesOnlyTo.empty()) {
-                offers[i].cuesOffered = false;
-                offers[i].cues.clear();
-            }
             offers[i].ratingOffered = false;
             offers[i].commentOffered = false;
             offers[i].genreOffered = false;
