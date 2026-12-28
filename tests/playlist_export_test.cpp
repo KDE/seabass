@@ -3323,6 +3323,16 @@ int main(int argc, char **argv)
                                                            pathToUtf8(heldFolder / pathFromUtf8(composed)),
                                                            QStringLiteral("Intro 435"), engineOnly)},
                     b.pioneerPath(), b.enginePath());
+                //    And a playlist an import makes (#528): the file's own
+                //    row counts as one to make it for.
+                const std::string firstOf = "Spellings 435 made";
+                const auto makes = std::make_shared<CreatePlaylistChange>(b.pioneerPath(), b.enginePath(), firstOf, engineOnly);
+                makes->stageForImport();
+                const auto goesIn = std::make_shared<AddToPlaylistChange>(b.pioneerPath(), b.enginePath(), firstOf,
+                                                                          pathToUtf8(heldFolder / pathFromUtf8(composed)),
+                                                                          QStringLiteral("Intro 435"), engineOnly);
+                goesIn->stageForImport();
+                const auto madeSaved = testing::saveChanges({makes, goesIn}, b.pioneerPath(), b.enginePath());
                 infrastructure::paths::setFolderListingRuleForTesting({});
                 LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(b.root));
                 const auto heldNow = infrastructure::engine::engineTrackIdsInPlaylistById(engineLibrary, heldLists.front());
@@ -3330,6 +3340,11 @@ int main(int argc, char **argv)
                            && heldNow == std::vector<std::int64_t>{otherRow},
                        "31h: in Engine's playlist already by the file's other row, not added beside it: "
                            + std::to_string(heldNow.size()) + " entries " + heldSaved.error.toStdString());
+                const auto madeLists = infrastructure::engine::enginePlaylistIdsAtPath(engineLibrary, firstOf);
+                expect(madeSaved.error.isEmpty() && madeSaved.notes.isEmpty() && madeLists.size() == 1
+                           && infrastructure::engine::engineTrackIdsInPlaylistById(engineLibrary, madeLists.front()).size() == 1,
+                       "31h: an import's playlist is made for a file with two rows in Engine: "
+                           + madeSaved.notes.join(QStringLiteral(" | ")).toStdString() + madeSaved.error.toStdString());
                 std::cout << "case 31h with Engine (held by another row of the same file: not added twice) done\n";
 
                 //    A's track spelled like none of B's rows, beside the gone
