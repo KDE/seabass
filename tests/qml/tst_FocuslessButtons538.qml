@@ -424,6 +424,7 @@ TestCase {
         compare(field.text, text, "the text is still in its field");
         dialog.close();
         tryVerify(() => !dialog.opened);
+        tryVerify(() => !dialog.visible, 5000, "the closing dialog has finished and no longer covers the page");
         field.forceActiveFocus();
         keyClick(Qt.Key_Escape);
         tryVerify(() => !field.visible, 5000, "Escape closes the field");
