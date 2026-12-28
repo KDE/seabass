@@ -1559,7 +1559,65 @@ int main()
         check(fs::exists(log), what + ": and the log beside it: " + result.error.toStdString());
         check(result.error.contains(QStringLiteral("may be an older one")), what + ": which may be ours, and that is said: " + result.error.toStdString());
     }
+    // The same, and it is their log they let go of right after the wait's look
+    // at it; m.db they write later. Their hold of the log was not asked about
+    // in time, so it may be theirs (#517).
+    for (const char *suffix : {"-wal", "-journal"}) {
+        const std::string what = std::string("their log let go of right after the wait's look, ") + suffix;
+        const Stick stick("log_let_go_at_once");
+        const fs::path log = pathFromUtf8(pathToUtf8(stick.db) + suffix);
+        std::recursive_mutex lock;
+        bool held = true;
+        bool waits = false;
+        bool seen = false;
+        std::optional<Clock::time_point> theyWrite;
+        const auto holds = [&](const std::string &path, bool asked) {
+            const std::lock_guard<std::recursive_mutex> guard(lock);
+            const fs::path file = pathFromUtf8(path);
+            waits = waits || (held && asked && file == stick.pdb);
+            if (held && theyWrite && Clock::now() > *theyWrite) {
+                held = false;
+                write(stick.db, "theirs");
+            }
+            if (held && waits && !asked && file == log && !seen) {
+                seen = true;
+                theyWrite = Clock::now() + 200ms;
+                return true;
+            }
+            return held && (file == stick.db || file == stick.pdb);
+        };
+        const SaveLoopResult result = stick.save({change(stick.db, [&](SaveContext &) {
+            (void)writes(log, logBytes(log, "log after"));
+            (void)writes(stick.db, "db after");
+            infrastructure::fileIsOpenForTesting() = [&](const std::string &path) { return holds(path, true); };
+            infrastructure::fileIsUnreadableForTesting() = [&](const std::string &path) { return holds(path, false); };
+            (void)writes(stick.pdb, "pdb after");
+            return ChangeOutcome::failure("refused on purpose");
+        })});
+        infrastructure::fileIsOpenForTesting() = nullptr;
+        infrastructure::fileIsUnreadableForTesting() = nullptr;
+        check(seen && !held, what + ": the wait looked at the log, and they wrote m.db");
+        check(read(stick.db) == "theirs", what + ": m.db stays theirs");
+        check(fs::exists(log), what + ": and the log beside it: " + result.error.toStdString());
+        check(result.error.contains(QStringLiteral("may be an older one")), what + ": and that is said: " + result.error.toStdString());
+    }
 #endif
+    // They write a log before the large save swaps its copy in, and m.db only
+    // in the rollback's wait for export.pdb: the log was theirs already, and
+    // stays (#517).
+    for (const char *suffix : {"-wal", "-journal"}) {
+        const std::string what = std::string("their log seen as the copy is swapped in, ") + suffix;
+        const Stick stick("their_log_at_the_commit");
+        const fs::path log = pathFromUtf8(pathToUtf8(stick.db) + suffix);
+        std::unique_ptr<HeldAndChanged> other;
+        const SaveLoopResult result = largeSave(stick, [&] {
+            write(log, logBytes(log, "their log"));
+            other = std::make_unique<HeldAndChanged>(stick.db, stick.db, 800ms, true, fs::path(), stick.pdb);
+        });
+        other.reset();
+        check(!result.error.isEmpty() && read(stick.db) == "theirs", what + ": m.db stays theirs: " + result.error.toStdString());
+        check(fs::exists(log) && read(log) == logBytes(log, "their log"), what + ": and so does their log: " + result.error.toStdString());
+    }
     // Both held, and the wait is for export.pdb: that m.db is theirs is known
     // before anything of it is put back, or in the save itself already. Our
     // log goes aside all the same.

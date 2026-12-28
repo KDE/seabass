@@ -1088,12 +1088,14 @@ int main()
         }
     }
 
-    // What the watch of an undo knows by itself (#500).
+    // What the watch of an undo, and the undo itself, know (#500).
     {
         using namespace seabass::infrastructure;
         struct Watcher : OpenFileWaitWatcher
         {
             bool theyWrote = false;
+            std::string theirs;
+            bool changedByAnother(const std::string &file) const override { return !theirs.empty() && file == theirs; }
             std::vector<std::string> older;
             std::vector<std::string> maybeOlder;
             void begins(const std::vector<std::string> &) override {}
@@ -1107,16 +1109,24 @@ int main()
         const fs::path log = root / "watched" / "m.db-journal";
         bool holds = false;
         // Held as the undo looks, let go of and written before it asks: the
-        // log beside it is of the older one. One they held as well may be.
-        for (const bool theirLogToo : {false, true}) {
+        // log beside it is of the older one. One they held as well may be,
+        // also when it was let go of right after the look, and so may one an
+        // earlier wait saw them write (#517).
+        enum class Log { Free, Held, LetGoAtOnce, KnownTheirs };
+        for (const Log kind : {Log::Free, Log::Held, Log::LetGoAtOnce, Log::KnownTheirs}) {
+            const bool theirLogToo = kind != Log::Free;
             writeFile(db, "generation 1");
             writeFile(log, "a log of generation 1");
             const auto isHeld = [&](const std::string &file) {
-                return holds && (file == pathToUtf8(db) || (theirLogToo && file == pathToUtf8(log)));
+                return holds && (file == pathToUtf8(db) || (kind == Log::Held && file == pathToUtf8(log)));
             };
-            fileIsUnreadableForTesting() = isHeld;
+            bool once = kind == Log::LetGoAtOnce;
+            fileIsUnreadableForTesting() = [&](const std::string &file) {
+                return isHeld(file) || (holds && file == pathToUtf8(log) && std::exchange(once, false));
+            };
             fileIsOpenForTesting() = isHeld;
             Watcher watcher;
+            watcher.theirs = kind == Log::KnownTheirs ? pathToUtf8(log) : std::string();
             LibraryWatch watch([] { return false; });
             holds = true;
             watch.look(pathToUtf8(db));
@@ -1126,6 +1136,38 @@ int main()
             assert(watch.mayReplace(pathToUtf8(db), why) == MayReplace::Changed);
             assert(watcher.older == (theirLogToo ? std::vector<std::string>{} : std::vector<std::string>{pathToUtf8(log)}));
             assert(watcher.maybeOlder == (theirLogToo ? std::vector<std::string>{pathToUtf8(log)} : std::vector<std::string>{}));
+        }
+        // The same of the undo's own look, as it puts the database back.
+        for (const Log kind : {Log::Free, Log::LetGoAtOnce, Log::KnownTheirs}) {
+            writeFile(db, "generation 1");
+            writeFile(log, std::string("\xd9\xd5\x05\xf9\x20\xa1\x63\xd7", 8) + "a log");
+            holds = true;
+            bool once = false;
+            fileIsOpenForTesting() = [&](const std::string &file) { return holds && file == pathToUtf8(db); };
+            fileIsUnreadableForTesting() = [&](const std::string &file) {
+                return holds && (file == pathToUtf8(db) || (file == pathToUtf8(log) && std::exchange(once, false)));
+            };
+            Watcher watcher;
+            watcher.theirs = kind == Log::KnownTheirs ? pathToUtf8(log) : std::string();
+            DatabasePutBack back;
+            back.target = db;
+            back.stickGone = [] { return false; };
+            back.writeTo = [&](const std::string &path) {
+                writeFile(db, "theirs, generation 2");
+                holds = false;
+                writeFile(seabass::pathFromUtf8(path), "generation 0");
+                return true;
+            };
+            std::string why;
+            std::function<MayReplace()> notAsked;
+            // From right before its first look on.
+            setSettleForPutBackHooksForTesting([&](const std::string &) { once = kind == Log::LetGoAtOnce; }, {}, true);
+            const auto prepared = settleForPutBack(back, why, notAsked);
+            setSettleForPutBackHooksForTesting({}, {}, false);
+            assert(prepared == PutBackPrepared::Failed && readFile(db) == "theirs, generation 2" && !once);
+            assert(fs::exists(log) == (kind != Log::Free) && "only a log that is surely older goes aside");
+            assert(watcher.older.empty());
+            assert(watcher.maybeOlder == (kind == Log::Free ? std::vector<std::string>{} : std::vector<std::string>{pathToUtf8(log)}));
         }
         // Held as the undo first looks at it, written and let go of as it looks
         // at the log: that may be of either (#523).

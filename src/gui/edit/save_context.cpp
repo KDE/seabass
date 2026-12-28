@@ -2932,7 +2932,8 @@ void SaveContext::WaitWatch::noteOlderLogs(const std::vector<std::string> &chang
         }
         for (Stamp &log : m_stamps) {
             // One they wrote is theirs, also where an earlier wait saw that,
-            // and one held at the first look may be.
+            // and one held at the first look may be. A second guard: the
+            // rollback asks m_changedByOthers again before it moves one.
             if (log.path == database.path || databaseOf(log.path) != database.path || isChanged(log.path)
                 || changedByAnother(log.path)
                 || !log.before.stamp.looked || !log.before.stamp.present || log.before.stamp.size == 0) {
@@ -2953,7 +2954,7 @@ void SaveContext::WaitWatch::noteOlderLogs(const std::vector<std::string> &chang
 void SaveContext::WaitWatch::olderLogStayed(const std::string &log, bool sure)
 {
     if (changedByAnother(log)) {
-        return;  // seen to be theirs in an earlier wait
+        return;  // seen to be theirs in an earlier wait; the rollback asks again
     }
     if (!sure) {
         m_ctx.m_maybeOlderLogs.insert(application::normalizedPathKey(log));
