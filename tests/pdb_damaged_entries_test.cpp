@@ -388,6 +388,7 @@ void syncOffersNoRemovalCase(const fs::path &fixture, const fs::path &scratch)
     in.stickRelativeOf = [](const std::string &path) { return path; };
     in.pathKeyOf = [](const std::string &path) { return path; };
     in.baseline = domain::baselineFrom(recorded, {}, 1, in.stickRelativeOf, in.pathKeyOf);
+    in.baseline->marksOwnAdditions = true;  // nothing marked Seabass's (#559): all of it rekordbox's
     in.rekordboxTracksLeftOut = damage.tracksLeftOut;
     const auto proposal = domain::EngineUpdatePlanner::plan(in);
     for (const auto &remove : proposal.tracksToRemove) {

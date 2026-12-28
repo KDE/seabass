@@ -345,6 +345,13 @@ struct Track
     std::string filename;
     std::string filePath;     // best-effort resolved absolute path to the audio file on disk, empty if unresolved
     std::string artworkPath;  // best-effort resolved path to a cover art image file, empty if unavailable
+    // export.pdb's master_content_id and master_db_id of the row (#559),
+    // with masterIdsRead set by the reader that read them. rekordbox gives
+    // both to a track it exports from its collection; Seabass writes 0 for
+    // a track it adds. Unread for every other catalog.
+    std::uint32_t masterContentId = 0;
+    std::uint32_t masterDbId = 0;
+    bool masterIdsRead = false;
     // The analysis file this row names, exactly as its catalog spells it
     // ("/PIONEER/USBANLZ/P06D/0001F5E1/ANLZ0000.DAT"): export.pdb's
     // analyze_path, exportLibrary.db's content.analysisDataFilePath. Empty

@@ -891,6 +891,12 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
                     }
                     track.durationSeconds = rowTrack->duration();
                     track.catalogFileBytes = rowTrack->file_size();
+                    // master_content_id, then master_db_id as two halves
+                    // (pdb_row_encoding.cpp writes them as one u32 each).
+                    track.masterContentId = rowTrack->_unnamed6();
+                    track.masterDbId = static_cast<std::uint32_t>(rowTrack->_unnamed7())
+                        | (static_cast<std::uint32_t>(rowTrack->_unnamed8()) << 16);
+                    track.masterIdsRead = true;
                     track.bpm = rowTrack->tempo() / 100.0;
                     track.bitrate = static_cast<int>(rowTrack->bitrate());
                     auto keyIt = keyNameById.find(rowTrack->key_id());

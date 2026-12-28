@@ -93,6 +93,7 @@ RekordboxBaseline recordOf(const std::vector<std::string> &files, int rating)
 {
     RekordboxBaseline record;
     record.pdbSequence = 5;
+    record.marksOwnAdditions = true;  // nothing marked Seabass's (#559): all of it rekordbox's
     for (const std::string &file : files) {
         const Track was = row("rekordbox", "1", file, rating);
         BaselineTrack t;
@@ -283,12 +284,14 @@ int main()
 
             // Left as it is, it is no surer the next time.
             const std::string item = p.membership[0].header.key;
-            const auto left = nextBaseline(&*in.baseline, {listed, r2}, peak, 6, {item}, {}, {}, in.stickRelativeOf, in.pathKeyOf);
+            auto left = nextBaseline(&*in.baseline, {listed, r2}, peak, 6, {item}, {}, {}, in.stickRelativeOf, in.pathKeyOf);
+            settleItemOrigins(left, &*in.baseline, {});  // as the page records it (#559)
             const auto again = EngineUpdatePlanner::plan(inputOf({listed, r2}, {e, e2}, left, peak));
             require(again.membership.size() == 1 && !again.membership[0].header.checkedByDefault,
                     "nor is it ticked at the sync after" + way);
             // Put in, the record knows, and a later change is an ordinary one.
-            const auto put = nextBaseline(&*in.baseline, {listed, r2}, peak, 6, {item}, {item}, {}, in.stickRelativeOf, in.pathKeyOf);
+            auto put = nextBaseline(&*in.baseline, {listed, r2}, peak, 6, {item}, {item}, {}, in.stickRelativeOf, in.pathKeyOf);
+            settleItemOrigins(put, &*in.baseline, {item});
             const auto out = EngineUpdatePlanner::plan(
                 inputOf({row("rekordbox", "1", ours, 5), r2}, {e, row("engine", "11", ours, 5, {{"Peak", 1, 1}})}, put, peak));
             require(out.membership.size() == 1 && out.membership[0].kind == MembershipEdit::Kind::Remove
@@ -377,7 +380,8 @@ int main()
             const Track r2 = row("rekordbox", "2", theirs, 2);
             const std::vector<Track> engine = {row("engine", "10", theirs, 2), row("engine", "11", ours, 5)};
             const auto in = inputOf({r, r2}, engine);
-            const auto next = nextBaseline(nullptr, {r, r2}, {}, 6, {}, {}, {}, in.stickRelativeOf, in.pathKeyOf);
+            auto next = nextBaseline(nullptr, {r, r2}, {}, 6, {}, {}, {}, in.stickRelativeOf, in.pathKeyOf);
+            next.marksOwnAdditions = true;  // a record that knows both tracks are rekordbox's (#559)
             require(next.tracks.size() == 2 && next.tracks[0].pathKey != next.tracks[1].pathKey,
                     "the record holds each file under a key of its own" + way);
             const auto dropped = EngineUpdatePlanner::plan(inputOf({r2}, engine, next));

@@ -1803,6 +1803,7 @@ void RekordboxExportSyncController::rememberExport()
         domain::nextBaseline(nullptr, analysis.rekordbox, analysis.rekordboxPlaylists, analysis.currentSequence,
                              record.offered, record.applied, record.declined, stickRelativeOf,
                              analysis.pathKeyOf);
+    domain::settleItemOrigins(next, nullptr, record.applied);  // #559
     // Said as what the user knows of the export, not as "1 record".
     const auto tracks = static_cast<int>(next.tracks.size());
     const auto playlists = static_cast<int>(
@@ -2758,6 +2759,8 @@ void RekordboxExportSyncController::stageSelected()
     next.authorUnknown = analysis.baseline && analysis.baseline->authorUnknown && leavesOpen(rows, record);
     const int changeCount = static_cast<int>(changes.size() - riderCount);
     std::set<std::string> reusedIds;
+    // Who put each track, playlist and entry there (#559).
+    domain::settleItemOrigins(next, analysis.baseline ? &*analysis.baseline : nullptr, applied);
     for (const auto &key : offered) {
         if (domain::parseReusedPlaylistItemKey(key)) {
             reusedIds.insert(key);

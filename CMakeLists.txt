@@ -6369,6 +6369,11 @@ if(TARGET seabass_edit)
         set_tests_properties(testshark_t73_${_t73_case}_test PROPERTIES LABELS "integration"
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
     endforeach()
+    # #559: the fixture's export against a record that marks nothing.
+    add_test(NAME testshark_t73_unmarked_test COMMAND testshark_t73_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/testshark_t73 unmarked)
+    set_tests_properties(testshark_t73_unmarked_test PROPERTIES LABELS "integration"
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
 
     # Cues a few milliseconds off (#121) on tests/fixtures/cue-offsets:
     # Sync Cue Points' section and its repair through the edit session.

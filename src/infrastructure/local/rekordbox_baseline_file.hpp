@@ -42,7 +42,9 @@
 // A record every later save keeps in step (#457) says so at the end of its
 // writer field (RecordsOwnSaves), the one field an older Seabass takes as
 // it comes and replaces with its own name when it writes the record: such a
-// record reads as RekordboxBaseline::authorUnknown again.
+// record reads as RekordboxBaseline::authorUnknown again. One that marks
+// what Seabass added (RekordboxBaseline::marksOwnAdditions, #559) has
+// MarksOwnAdditions right before that, and loses it the same way.
 //
 // The c line carries the cue's comment, which the plan's grammar left
 // out: CuePoint has one, and a round trip has to keep it.

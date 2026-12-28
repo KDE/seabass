@@ -1849,7 +1849,7 @@ void testReusedPlaylistId(const fs::path &fixture, ReusedSave how)
         }
         assert(!record->findPlaylistByPath(oldName));
         for (const auto &[declinedKey, state] : record->declined) {
-            if (!d::parseItemKey(declinedKey)) {
+            if (!d::parseItemKey(declinedKey) && !d::isItemOriginKey(declinedKey)) {  // or an origin's (#559)
                 std::cerr << "FAIL: the record holds the key \"" << declinedKey << "\"\n";
                 assert(false);
             }
@@ -3173,7 +3173,7 @@ void testReusedAtASharedPath(const fs::path &fixture)
     const auto after = testing::readBaseline(stick);
     assert(after && !after->findPlaylistByPath(oldName));
     for (const auto &[key, state] : after->declined) {
-        assert(d::parseItemKey(key));
+        assert(d::parseItemKey(key) || d::isItemOriginKey(key));  // or an origin's (#559)
     }
     for (const auto &row : rowsOf(controller)) {
         assert(row.header.key != oldKey);
@@ -3508,7 +3508,7 @@ void testUnsureReuse(const fs::path &fixture, UnsureSave how)
         assert(under->members == rekordboxKeys && "exactly what was applied");
         assert(!record->findPlaylistByPath(oldName));
         for (const auto &[declinedKey, state] : record->declined) {
-            assert(d::parseItemKey(declinedKey));
+            assert(d::parseItemKey(declinedKey) || d::isItemOriginKey(declinedKey));  // or an origin's (#559)
             assert(declinedKey != key && declinedKey != "order:" + std::to_string(id)
                    && declinedKey.rfind("member:" + std::to_string(id) + ":", 0) != 0);
         }

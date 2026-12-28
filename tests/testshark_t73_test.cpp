@@ -191,8 +191,11 @@ fs::path g_fixture;
 // An empty `baseline` leaves the stick without one.
 // `inStep`: the record as this Seabass keeps it, with every change of its
 // own; false: as an older one wrote it, which is what the fixture holds.
+// inStep: the record as a Seabass that records its own saves left it, in
+// step with the stick. marks: and one that marks what Seabass added (#559):
+// nothing in the fixture's record is marked, so all of it is rekordbox's.
 testing::EngineChangeStick makeStick(const std::string &name, const std::string &engineDb,
-                                     const std::string &baseline, bool inStep = true)
+                                     const std::string &baseline, bool inStep = true, bool marks = true)
 {
     testing::EngineChangeStick stick;
     stick.root = testing::scratchRoot() / name;
@@ -221,6 +224,7 @@ testing::EngineChangeStick makeStick(const std::string &name, const std::string 
         auto kept = seabass::infrastructure::local::readRekordboxBaseline(stick.root, &error);
         assert(kept && kept->authorUnknown && "the fixture's record is an older Seabass's");
         kept->authorUnknown = false;
+        kept->marksOwnAdditions = marks;
         const bool written = seabass::infrastructure::local::writeRekordboxBaseline(
             stick.root, *kept, [](const std::string &) {}, &error);
         assert(written);
@@ -781,6 +785,46 @@ void testProposal()
     // the rows settle it, never a bare Remember this export.
     assert(!controller.canRememberExport());
     std::cout << "proposal: export 128 against the record at 40 is R3b-proposal-final.txt's 24 rows OK\n";
+}
+
+// #559: the same export against the record at 40 as a Seabass before #559
+// left it, which does not mark what Seabass added. Nothing in it is known
+// to be rekordbox's, and export 128 no longer has the rows of the four
+// tracks rekordbox removed, so their master ids say nothing either: every
+// removal is a question, unticked, never a tick. (Its only entry taken out
+// is B08's move in "T73 Order", not a removal: still ticked.)
+void testUnmarked()
+{
+    const auto stick =
+        makeStick("t73_unmarked", "m-before-R3.db", "rekordbox-baseline-export40.tsv.gz", true, false);
+    RekordboxExportSyncController controller;
+    analyze(controller, stick);
+    int failed = 0;
+    const auto expect = [&failed](bool ok, const std::string &what) {
+        if (!ok) {
+            ++failed;
+            std::cerr << "FAIL #559 unmarked: " << what << "\n";
+        }
+    };
+    const QVariantMap counts = controller.sectionCounts();
+    expect(counts.value(QStringLiteral("tracksToRemove")).toInt() == 0, "no track removal is a row of its own");
+    int tracks = 0;
+    int playlists = 0;
+    for (const Row &row : controller.rows()->rows()) {
+        const std::string &text = row.header.reasonText;
+        const bool asked = text.find("Seabass can't tell whether") != std::string::npos;
+        tracks += asked && text.starts_with("rekordbox no longer has this track.");
+        playlists += asked && text.starts_with("rekordbox no longer has this playlist.");
+        if (asked) {
+            expect(!row.included, "unticked: " + text);
+        }
+        const auto *remove = row.edit ? std::get_if<d::TrackToRemove>(&*row.edit) : nullptr;
+        expect(!(remove && row.included), "no removal ticked");
+    }
+    expect(tracks == 4, "the four tracks rekordbox removed are asked, got " + std::to_string(tracks));
+    expect(playlists == 2, "the two playlists rekordbox deleted are asked, got " + std::to_string(playlists));
+    assert(failed == 0);
+    std::cout << "unmarked: against a record that marks nothing, every removal is asked OK\n";
 }
 
 // --- save, undo, save --------------------------------------------------
@@ -7084,6 +7128,8 @@ int main(int argc, char **argv)
         testFixture();
     } else if (which == "proposal") {
         testProposal();
+    } else if (which == "unmarked") {
+        testUnmarked();
     } else if (which == "save") {
         testSaveUndoSave();
     } else if (which == "insync") {
