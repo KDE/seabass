@@ -1021,6 +1021,43 @@ int main()
         std::cout << "the merge's partial writes hold out no ordinary track OK\n";
     }
 
+    // #516 round 6 (review 5, S1): a loop made in rekordbox (pad 2 at
+    // 2:00.000) and one on the player (pad 4 at 2:00.100) after the
+    // record. The merge would write each onto the other side, beside the
+    // other's: one loop twice on two pads, which the next visit holds out
+    // as loops too close to tell apart. Rule 3 reads loops at the pair's
+    // tolerance, so nothing is written and the track is held out now.
+    {
+        const World recorded = cuePair({hot(1, 10000)}, {hot(1, 10000)});
+        World w = recorded;
+        w.rekordbox[0].cues.push_back(hotLoop(2, 120000, 122000));
+        w.engine[0].cues.push_back(hotLoop(4, 120100, 122100));
+        const auto p = plan(w, baselineOf(recorded));
+        const auto twoLoops = [](const std::vector<CuePoint> &cues) {
+            return std::count_if(cues.begin(), cues.end(), [](const CuePoint &c) {
+                       return c.kind == CuePoint::Kind::Hot && c.isLoop && c.positionMs >= 120000 && c.positionMs <= 120100;
+                   }) > 1;
+        };
+        bool twice = false;
+        for (const auto *rows : {&p.cuesToEngine, &p.cuesToRekordbox}) {
+            for (const auto &edit : *rows) {
+                if (twoLoops(edit.plan.cuesToApply)) {
+                    twice = true;
+                    std::cerr << "FAILED loops 100 ms apart: a write puts both on one side: " << edit.header.reasonText
+                              << "\n";
+                }
+            }
+        }
+        const bool held = std::any_of(p.engineOwnKept.begin(), p.engineOwnKept.end(), [](const EngineOwnItem &kept) {
+            return kept.header.reason == EngineUpdateReason::LoopBesideHotCueHeldOut;
+        });
+        if (twice || !held) {
+            std::cerr << "FAILED loops 100 ms apart: " << (held ? "held out" : "not held out") << "\n";
+            return 1;
+        }
+        std::cout << "loops 100 ms apart are not written beside each other OK\n";
+    }
+
     // R equals E: nothing, with or without a baseline.
     {
         World w;

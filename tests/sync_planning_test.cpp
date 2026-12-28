@@ -954,6 +954,26 @@ void runLastCheckRules()
         expectFails("r5-check-place-inside-another", problem(e, r, {loop(1, 50000.0, 52000.0)}, "the cue at 10:10.000 goes"),
                     "4:");
     }
+    // Round 6 (review 5, S1): rule 3 compares loops at the pair's
+    // tolerance, as the hold-out before planning does. rekordbox's loop 2
+    // at 2:00.000 written beside Engine's loop 4 at 2:00.100 is that loop
+    // twice on Engine, and Engine's beside rekordbox's twice on rekordbox;
+    // two hot cues 100 ms apart stay two cues (60 ms, review 4's S1).
+    {
+        const Track r = side("rekordbox", {hot(1, 10000.0), loop(2, 120000.0, 122000.0)});
+        const Track e = side("engine", {hot(1, 10000.0), loop(4, 120100.0, 122100.0)});
+        expectFails("r6-check-s1-loops-100-ms-apart-onto-engine",
+                    problem(r, e, {hot(1, 10000.0), loop(2, 120000.0, 122000.0), loop(4, 120100.0, 122100.0)}, ""),
+                    "3:");
+        expectFails("r6-check-s1-loops-100-ms-apart-onto-rekordbox",
+                    problem(e, r, {hot(1, 10000.0), loop(2, 120000.0, 122000.0), loop(4, 120100.0, 122100.0)}, ""),
+                    "3:");
+        const Track rh = side("rekordbox", {hot(1, 10000.0), hot(3, 30000.0)});
+        const Track eh = side("engine", {hot(1, 10000.0), loop(1, 120000.0, 122000.0), hot(2, 30100.0)});
+        expectPasses("r6-check-s1-hot-cues-100-ms-apart-stay-two",
+                     problem(rh, eh, {hot(1, 10000.0), loop(1, 120000.0, 122000.0), hot(2, 30100.0), hot(3, 30000.0)},
+                             ""));
+    }
     std::cout << "r5-last-check-rules done\n";
 }
 
