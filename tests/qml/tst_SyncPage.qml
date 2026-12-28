@@ -1483,7 +1483,7 @@ TestCase {
             list.positionViewAtIndex(list.count - 1, ListView.End);
             waitForRendering(page);
             wait(100);
-            grabImage(page).save(screenshotDir + "/516-s2-r5-withheld-replace.png");
+            grabImage(page).save(screenshotDir + "/516-s2-r6-withheld-replace.png");
         }
     }
 
@@ -1498,7 +1498,7 @@ TestCase {
         verify(syncPageFixture.fillWithLoopTexts(controller), "the fixture did not take");
         waitForRendering(page);
         const list = listOf(page);
-        compare(list.count, 8, "seven decisions and one ready track");
+        compare(list.count, 9, "eight decisions and one ready track");
         const notes = {};
         for (let i = 0; i < list.count; ++i) {
             list.positionViewAtIndex(i, ListView.Contain);
@@ -1517,6 +1517,12 @@ TestCase {
             + "the track again, then Sync again");
         has("Zweimal auf Engine", "Engine DJ has the same loop on pads 1 and 4. Delete one of them in Browse Library, "
             + "then Sync again");
+        // #516 round 6 (review 5, M2 and S3).
+        has("Zu nah", "Engine DJ's loops on pads 2 (2:00.000 to 2:00.234) and 3 (2:00.000 to 2:00.117) are too close "
+            + "together for Seabass to tell apart, so it leaves the cues of this track alone");
+        verify(notes["Zu nah"].indexOf("elete") < 0, "Zu nah gives no advice to delete: " + notes["Zu nah"]);
+        has("Kein Platz", "Engine DJ's hot cue (0:01.000) and loop (0:02.268 to 0:02.721) would share pad 1 in "
+            + "rekordbox, and a player shows only one");
         has("Doppelt", "rekordbox's cues are not offered here: Engine DJ would get the loop at 2:00.000 twice. To use "
             + "them, delete or move that loop in Browse Library, then Sync again.");
         has("Kein Platz frei", "Engine DJ's cues put the hot cue there and take the loop off rekordbox, so it stays on "
@@ -1554,7 +1560,7 @@ TestCase {
                 list.positionViewAtIndex(i, ListView.Beginning);
                 waitForRendering(page);
                 wait(100);
-                grabImage(page).save(screenshotDir + "/516-s2-r5-panel-long.png");
+                grabImage(page).save(screenshotDir + "/516-s2-r6-panel-long.png");
             }
             row.expanded = false;
             waitForRendering(page);
@@ -1566,10 +1572,10 @@ TestCase {
             list.positionViewAtBeginning();
             waitForRendering(page);
             wait(100);
-            grabImage(page).save(screenshotDir + "/516-s2-r5-rows.png");
+            grabImage(page).save(screenshotDir + "/516-s2-r6-rows.png");
             const names = {"Zwei Schleifen": "same-loop-rekordbox", "Zweimal auf Engine": "same-loop-engine",
                            "Verglichen": "compared", "Kein Platz": "no-room", "Verschoben": "moved",
-                           "Doppelt": "withheld-twice", "Kein Platz frei": "withheld-lost"};
+                           "Doppelt": "withheld-twice", "Kein Platz frei": "withheld-lost", "Zu nah": "too-close"};
             for (let i = 0; i < list.count; ++i) {
                 list.positionViewAtIndex(i, ListView.Beginning);
                 waitForRendering(page);
@@ -1583,7 +1589,7 @@ TestCase {
                 list.positionViewAtIndex(i, ListView.Beginning);
                 waitForRendering(page);
                 wait(100);
-                grabImage(page).save(screenshotDir + "/516-s2-r5-" + name + ".png");
+                grabImage(page).save(screenshotDir + "/516-s2-r6-" + name + ".png");
                 row.expanded = false;
                 waitForRendering(page);
             }

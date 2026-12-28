@@ -6521,6 +6521,9 @@ public:
             {"Kein Platz frei", noRoomRekordbox, noRoomEngine},
             {"Zweimal auf Engine", {loop(2, 120.0, 122.0), hot(5, 200.0)},
              {hot(1, 10.0), loop(1, 120.0, 122.0), loop(4, 120.0, 122.0)}},
+            // #516 round 6: loops of half and a quarter beat from one start.
+            {"Zu nah", {hot(1, 10.0), loop(5, 150.0, 152.0), hot(2, 60.0)},
+             {hot(1, 10.0), loop(2, 120.0, 120.234375), loop(3, 120.0, 120.1171875)}},
         };
         std::vector<SyncPlan> plans;
         int id = 61;
