@@ -703,12 +703,11 @@ void runReview5(bool engineIsA, const std::string &order)
         check(plan.padNote.empty(), name, "no pad note beside it" + said(plan));
         std::cout << name << " done\n";
     }
-    // rekordbox holds one loop on two pads: a write onto Engine would hold
-    // it there twice, and which of them Engine's loop is nothing tells.
-    // Held out too, said for rekordbox, whether Engine holds a loop or not.
+    // rekordbox holds one loop on two pads, and Engine a loop: which of
+    // the two Engine's loop is nothing tells. Held out too, said for
+    // rekordbox.
     for (const auto &[what, eCues] : std::vector<std::pair<std::string, std::vector<CuePoint>>>{
-             {"Engine holds a loop", {hot(1, 10000.0), loop(1, 150000.0, 152000.0)}},
-             {"Engine holds none", {hot(1, 10000.0)}}}) {
+             {"Engine holds a loop", {hot(1, 10000.0), loop(1, 150000.0, 152000.0)}}}) {
         const std::string name = "r5-same-loop-on-two-rekordbox-pads-held-out (" + what + ")" + order;
         const Track x = side("rekordbox", {loop(2, 120000.0, 122000.0), loop(5, 120000.0, 122000.0), hot(1, 10000.0)});
         const SyncPlan plan = planOf(x, side("engine", eCues), engineIsA);
@@ -717,6 +716,27 @@ void runReview5(bool engineIsA, const std::string &order)
         check(contains(plan.reasonText, "rekordbox has the same loop on pads 2 and 5. Delete one of them in rekordbox, "
                                         "export the track again, then Sync again"),
               name, "the text names rekordbox's pads 2 and 5" + said(plan));
+        std::cout << name << " done\n";
+    }
+    // But with no loop on Engine there is nothing to tell apart: the
+    // loop goes over on both pads, as a track of the anonymized fixture
+    // (rekordbox's loop on pads 1 and 3, Engine DJ empty) shows. And a
+    // loop both sides hold on the same two pads, pad for pad, is no
+    // question either: Engine's other hot cue goes over and Sync ends.
+    for (const auto &[what, xCues, eCues] :
+         std::vector<std::tuple<std::string, std::vector<CuePoint>, std::vector<CuePoint>>>{
+             {"Engine holds no loop", {loop(1, 59636.0, 61874.0), loop(3, 59636.0, 61874.0)}, {}},
+             {"Engine holds a hot cue", {loop(2, 120000.0, 122000.0), loop(5, 120000.0, 122000.0), hot(1, 10000.0)},
+              {hot(1, 10000.0)}},
+             {"both pad for pad", {loop(1, 120000.0, 122000.0), loop(2, 120000.0, 122000.0)},
+              {loop(1, 120000.0, 122000.0), loop(2, 120000.0, 122000.0), hot(3, 30000.0)}}}) {
+        const std::string name = "r5-same-loop-on-two-pads-not-held-out (" + what + ")" + order;
+        const Track x = side("rekordbox", xCues);
+        const Track e = side("engine", eCues);
+        const SyncPlan plan = planOf(x, e, engineIsA);
+        check(plan.reason != SyncPlan::Reason::LoopsHeldOut && (!plan.needsChoice || (plan.offersA && plan.offersB)),
+              name, "not held out, no answer taken away" + said(plan));
+        settlesAfterEveryAnswer(x, e, engineIsA, name, 1);
         std::cout << name << " done\n";
     }
     // 4 (review 4, S1): the last check holds out no ordinary track.
