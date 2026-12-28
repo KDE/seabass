@@ -55,6 +55,10 @@ TestCase {
     function init() {
         failOnWarning(/TypeError/);
         failOnWarning(/ReferenceError/);
+        // The cases that open the app's own window leave this one inactive
+        // on the Mac, and a Shortcut needs the active window.
+        testCase.Window.window.requestActivate();
+        tryVerify(() => testCase.Window.window.active, 5000, "the test window is active");
     }
     function cleanup() {
         EditSessionRegistry.discardAll();
@@ -152,6 +156,9 @@ TestCase {
         env.panel = findChild(env.page, "trackDetailPanel");
         verify(env.panel !== null);
         tryVerify(() => env.panel.commentLimit.known === true, 60000, "the comment limit is read");
+        // A StackView swallows every press while a page is sliding in, so a
+        // quick scan (the Mac's) would lose the test's first click.
+        tryVerify(() => !stack.busy, 5000, "the page has slid in");
         waitForPolish(testCase.Window.window);
         allFocusless(env.window ? env.window.contentItem : env.page);
         return env;
