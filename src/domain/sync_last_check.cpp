@@ -274,6 +274,35 @@ std::string lastCheckProblem(const Track &source, const Track &target, const std
             }
         }
         if (now > std::max({1, before, there})) {
+            // Loops counted at the wider tolerance that are not all within
+            // the 60 ms are two loops or more, too close together for
+            // Seabass to tell apart, not one loop twice: named with their
+            // places, so the text gives no advice to delete one (round 7,
+            // review 6's M1, as sameLoopHoldOut says it).
+            std::vector<CuePoint> loops;
+            for (const CuePoint &c : after) {
+                if ((!ontoEngine || onPad(c)) && (ontoEngine || c.kind == cue.kind) && atPlace(c, cue, twiceMs)) {
+                    loops.push_back(c);
+                }
+            }
+            const double sameMs = std::min(placeMs, CueFallbackToleranceMs);
+            const bool allSame = std::all_of(loops.begin(), loops.end(), [&](const CuePoint &a) {
+                return std::all_of(loops.begin(), loops.end(), [&](const CuePoint &b) { return atPlace(a, b, sameMs); });
+            });
+            if (cue.isLoop && !allSame) {
+                std::sort(loops.begin(), loops.end(), [](const CuePoint &a, const CuePoint &b) {
+                    return std::tie(a.hotCueNumber, a.positionMs, a.loopEndMs)
+                        < std::tie(b.hotCueNumber, b.positionMs, b.loopEndMs);
+                });
+                const bool pads = onPad(cue);
+                std::string text = pads ? "the loops on pads " : "the memory loops ";
+                for (std::size_t i = 0; i < loops.size(); ++i) {
+                    text += (i == 0 ? "" : i + 1 == loops.size() ? " and " : ", ")
+                        + (pads ? std::to_string(loops[i].hotCueNumber) + " " : std::string()) + "("
+                        + place(loops[i].positionMs) + " to " + place(loops[i].loopEndMs) + ")";
+                }
+                return "3: " + text + " would be too close together";
+            }
             return "3: " + std::string(cue.isLoop ? "the loop" : "the cue") + " at " + place(cue.positionMs)
                 + " would be there " + std::to_string(now) + " times";
         }
@@ -404,6 +433,12 @@ std::string lastCheckSays(const std::string &problem, const Track &source, const
         thing = "that hot cue or that loop";
         break;
     case '3': {
+        // Loops too close together to tell apart: deleting or moving one
+        // would lose a loop the DJ made, so no advice follows.
+        const std::string tooClose = " would be too close together";
+        if (rest.size() > tooClose.size() && rest.compare(rest.size() - tooClose.size(), tooClose.size(), tooClose) == 0) {
+            return targetName + "'s " + rest.substr(4) + " for Seabass to tell apart.";
+        }
         const std::size_t at = rest.find(" would be there ");
         const std::string times = at == std::string::npos ? "" : rest.substr(at + 16);
         what = targetName + " would get " + rest.substr(0, at)
