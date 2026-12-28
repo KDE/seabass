@@ -16,8 +16,8 @@ struct PadColour {
 };
 
 // The player's own default for each pad, from the Cue N / Loop N cues it
-// wrote with all eight in one library. The writer gives it to a cue or loop
-// that brings no colour.
+// wrote with all eight in one library. Seabass's writer gives the first four,
+// twice, to a cue or loop that brings no colour.
 inline PadColour engineDefaultPadColour(int pad)
 {
     static constexpr PadColour palette[8] = {

@@ -373,11 +373,9 @@ bool cueSetsEqual(const std::vector<CuePoint> &a, const std::vector<CuePoint> &b
         const auto &x = sortedA[i];
         const auto &y = sortedB[i];
         // comment is deliberately excluded: it's cosmetic label metadata,
-        // not core cue data, and RekordboxCueWriter can't write it at all
-        // (anlz_cue_codec.cpp always encodes len_comment=0) -- treating a
-        // comment difference as a real mismatch made every Engine cue with
-        // a label permanently reappear as "needs sync" after a ToRekordbox
-        // apply, since no writer could ever make the comment fields agree.
+        // not core cue data, and each side keeps its own (#549). A pad new
+        // to rekordbox gets none in the analysis files, so comparing it
+        // listed such a track again after every save.
         //
         // Colour takes no part, in any form. It is decoration, and every
         // player keeps and draws it its own way: a shade, a palette index,
