@@ -945,6 +945,7 @@ SyncController::SyncController(QObject *parent) : StagedCueEditController(parent
     // a row leaving once its change is saved. The model announces all of
     // them, so none of those paths can forget to.
     connect(&m_model, &SyncPlanListModel::countsChanged, this, &SyncController::listChanged);
+    connect(this, &StagedCueEditController::stagedChanged, this, &SyncController::listChanged);
 }
 
 void SyncController::analyze(const QString &rekordboxPath, const QString &enginePath, const QString &playlistName)
@@ -1017,10 +1018,6 @@ void SyncController::onAnalyzeFinished(SyncTaskResult &&result)
     m_playlistTrackCounts = std::move(result.playlistTrackCounts);
     m_importState = result.importState;
     emit importStateChanged();
-    // A rescan is a fresh snapshot -- any decision made against the
-    // previous one no longer means anything (the plan it produced is
-    // already gone too, replaced by whatever this scan found), so this
-    // never tries to carry old resolutions forward.
     m_analysisApplies = result.analysisApplies;
     m_analysedGrids = result.analysedGrids;
     m_analysedWaveforms = result.analysedWaveforms;
@@ -1042,14 +1039,10 @@ void SyncController::onAnalyzeFinished(SyncTaskResult &&result)
         }
     }
     emit cueOffsetsChanged();
-    // Plans staged before this re-analyze keep their mark if they are
-    // still listed (the change itself lives in the session either way).
-    for (const auto &[targetKey, info] : m_stagedByKey) {
-        int index = indexOfStagedKey(targetKey);
-        if (index >= 0) {
-            m_model.setStaged(index, true, info.description);
-        }
-    }
+    // Nothing is ticked by opening the page: a tick is a change to save
+    // (#548). What was ticked before this read stays so, listed or not.
+    keepAnswersGiven();
+    markStagedRows();
     m_playlistRefusal = result.playlistRefusal;
     if (!result.playlistRefusal.isEmpty()) {
         setErrorMessage(result.playlistRefusal);
@@ -1064,122 +1057,119 @@ void SyncController::search(const QString &query)
 
 void SyncController::setIncluded(int planIndex, bool included)
 {
-    m_model.setIncluded(planIndex, included);
+    if (planIndex < 0 || planIndex >= m_model.planCount() || m_model.isStaged(planIndex) == included) {
+        return;
+    }
+    if (!included) {
+        unstage(planIndex);
+        return;
+    }
+    if (busy()) {
+        return;
+    }
+    if (cuesBeingMoved(planIndex)) {
+        // Both would write this pair's cues, each from what it read: the
+        // second would undo the first.
+        setErrorMessage(QStringLiteral("\"%1\" has cues staged to move a few milliseconds. Save that first, then "
+                                       "sync it.")
+                            .arg(QString::fromStdString(m_model.plans()[static_cast<size_t>(planIndex)].match.trackA.title)));
+        return;
+    }
+    stageRows({planIndex});
 }
 
 void SyncController::setAllIncluded(bool included)
 {
-    m_model.setAllIncluded(included);
+    std::vector<int> rows;
+    for (int i = 0; i < m_model.planCount(); ++i) {
+        if (!m_model.isPlanVisible(i) || m_model.isStaged(i) == included) {
+            continue;
+        }
+        if (included
+            && (m_model.changedSinceChosen(i) || m_model.plans()[static_cast<size_t>(i)].direction == SyncPlan::Direction::None
+                || cuesBeingMoved(i))) {
+            continue;
+        }
+        rows.push_back(i);
+    }
+    if (!included) {
+        unstageRows(rows);
+    } else if (!rows.empty() && !busy()) {
+        stageRows(rows);
+    }
 }
 
-bool SyncController::wouldStage(int planIndex, bool matchingSearchOnly) const
+bool SyncController::cuesBeingMoved(int planIndex) const
 {
-    if (!m_model.included(planIndex) || m_stagedByKey.count(m_model.planKeyAt(planIndex))) {
-        return false;
-    }
-    if (m_model.plans()[static_cast<size_t>(planIndex)].direction == SyncPlan::Direction::None) {
-        return false;
-    }
-    if (cueOffsetStagedFor(m_model.plans()[static_cast<size_t>(planIndex)].match)) {
-        return false;
-    }
-    return !matchingSearchOnly || m_model.isPlanVisible(planIndex);
+    return planIndex >= 0 && planIndex < m_model.planCount()
+        && cueOffsetStagedFor(m_model.plans()[static_cast<size_t>(planIndex)].match);
 }
 
-void SyncController::stageSelected(bool matchingSearchOnly)
+bool SyncController::stageRows(const std::vector<int> &indices, bool answered)
 {
-    if (busy()) {
-        return;
-    }
     setErrorMessage({});
     setStatusMessage({});
-    std::vector<int> staged;
-    int withAnalysis = 0;
-    int analysisOnly = 0;
-    const int count = m_model.planCount();
     // Preferences read once for the batch, not once a track.
     const SyncAnalysisStaging staging = SyncAnalysisStaging::fromPreferences(m_rekordboxPath);
     // The rows say what the analysis previewed with the switches as they
     // were then: staged with others, a row would write what it does not
     // say, or leave out what it says. Nothing is staged until the list is
-    // read again.
-    if (analysisSwitchesMoved(staging)) {
-        setErrorMessage(analysisSwitchesMovedMessage());
-        return;
-    }
-    for (int i = 0; i < count; ++i) {
-        if (!wouldStage(i, matchingSearchOnly)) {
-            continue;
-        }
-        if (m_model.isAnalysisOnly(i)) {
-            if (!stageAnalysisOnly(i, staging)) {
-                // Refused (no session, a save running, the lock, or the
-                // switches turned off since): it said so, and the rest
-                // would be refused alike.
-                break;
-            }
-            ++analysisOnly;
-        } else {
-            withAnalysis += stagePlan(i, &staging) ? 1 : 0;
-            staged.push_back(i);
-        }
-        if (session() && !session()->lockHeld()) {
-            return;  // refused at the first one; no point trying the rest
-        }
-    }
-    const int cueRows = static_cast<int>(staged.size());
-    if (cueRows > 0) {
-        // With the analysis switches on, said as Sync after Rekordbox Export
-        // says it; with them off, the line it always was.
-        QString analysis;
-        if (withAnalysis > 0) {
-            analysis = QStringLiteral(" The tracks whose cues go to Engine also get rekordbox's %1, as set in "
-                                      "Preferences.")
-                           .arg(staging.partsInWords());
-        }
-        if (analysisOnly > 0) {
-            setStagedStatusMessage(QStringLiteral("Staged %1 track(s). Press Save to write them to the stick.")
-                                       .arg(cueRows + analysisOnly)
-                                   + analysis
-                                   + QStringLiteral(" %1 of them, their cues already in step, get only rekordbox's %2.")
-                                         .arg(analysisOnly)
-                                         .arg(staging.partsInWords()));
-        } else {
-            setStagedStatusMessage(
-                QStringLiteral("Staged %1 track(s). Press Save to write the cues to the stick.").arg(cueRows)
-                + analysis);
-        }
-        noticeCuesLeftOut(staged);
-    } else if (analysisOnly > 0) {
-        setStagedStatusMessage(QStringLiteral("Staged rekordbox's %1 for %2 track(s) whose cues are already in step. "
-                                              "Press Save to write them to the stick.")
-                                   .arg(staging.partsInWords())
-                                   .arg(analysisOnly));
-    }
-}
-
-bool SyncController::stageAnalysisOnly(int index, const SyncAnalysisStaging &staging)
-{
-    if (!m_model.isAnalysisOnly(index)) {
-        return false;
-    }
-    // The analysis found it with the switches as they were, and
-    // Preferences may have changed since: then nothing of it is staged.
-    const SyncRowAnalysis parts = m_model.analysis(index);
-    if (!parts.any() || analysisSwitchesMoved(staging) || m_rekordboxPath.isEmpty() || m_enginePath.isEmpty()) {
+    // read again. An answer carries no analysis and stands.
+    if (!answered && analysisSwitchesMoved(staging)) {
         setErrorMessage(analysisSwitchesMovedMessage());
         return false;
     }
     if (!session()) {
         attachSession();
     }
-    // As stagePlan() hints a rider's: the most Engine writes this save may
-    // make, for the scratch-copy decision.
-    int itemCountHint = 0;
+    // How many writes this save may make against each library (drives the
+    // scratch-copy decision): every listed row for it, the most that could
+    // be staged.
+    std::map<QString, int> rowsOnto;
     for (int i = 0; i < m_model.planCount(); ++i) {
-        if (m_model.planKeyAt(i).section(':', 0, 0) == QLatin1String("engine")) {
-            ++itemCountHint;
+        ++rowsOnto[m_model.planKeyAt(i).section(':', 0, 0)];
+    }
+    startNewSyncedCount();
+    std::vector<RowChange> changes;
+    for (const int index : indices) {
+        const QString key = m_model.planKeyAt(index);
+        const int hint = rowsOnto[key.section(':', 0, 0)];
+        std::unique_ptr<PendingChange> change =
+            m_model.isAnalysisOnly(index) ? analysisChangeFor(index, staging, hint) : syncChangeFor(index, staging, hint);
+        if (!change) {
+            return false;  // it said why, and the rest would be refused alike
         }
+        changes.push_back({index, key, std::move(change)});
+    }
+    if (!stageChanges(std::move(changes))) {
+        return false;
+    }
+    noticeCuesLeftOut(indices);
+    return true;
+}
+
+void SyncController::markStagedRows()
+{
+    std::vector<std::pair<int, QString>> marks;
+    for (int i = 0; i < m_model.planCount(); ++i) {
+        if (const auto staged = m_stagedByKey.find(m_model.planKeyAt(i)); staged != m_stagedByKey.end()) {
+            marks.emplace_back(i, staged->second.description);
+        }
+    }
+    if (!marks.empty()) {
+        m_model.setStagedRows(marks, true);
+    }
+}
+
+std::unique_ptr<PendingChange> SyncController::analysisChangeFor(int index, const SyncAnalysisStaging &staging,
+                                                                 int itemCountHint)
+{
+    // The analysis found it with the switches as they were, and
+    // Preferences may have changed since: then nothing of it is staged.
+    const SyncRowAnalysis parts = m_model.analysis(index);
+    if (!parts.any() || m_rekordboxPath.isEmpty() || m_enginePath.isEmpty()) {
+        setErrorMessage(analysisSwitchesMovedMessage());
+        return nullptr;
     }
     const SyncPlan &plan = m_model.plans()[static_cast<size_t>(index)];
     SyncAnalysisChange::Track track;
@@ -1199,8 +1189,7 @@ bool SyncController::stageAnalysisOnly(int index, const SyncAnalysisStaging &sta
                                                        true);
     // One track of the save, as a row whose cues sync is.
     change->countAsUnit();
-    startNewSyncedCount();
-    return stageChange(index, m_model.planKeyAt(index), std::move(change));
+    return change;
 }
 
 bool SyncController::analysisSwitchesMoved(const SyncAnalysisStaging &staging) const
@@ -1335,6 +1324,7 @@ void SyncController::setAnalysisOnlyForTesting(int tracks, int grids, int wavefo
         only.push_back(std::move(track));
     }
     m_model.setAnalysis(std::move(plans), m_model.conflicts(), only);
+    markStagedRows();
 }
 
 namespace
@@ -1354,8 +1344,10 @@ QString SyncController::leftOutKeyFor(const SyncPlan &plan)
 
 void SyncController::noticeCuesLeftOut(const std::vector<int> &stagedIndices)
 {
+    // Once a visit: a tick at a time it would be a dialog at a time. Every
+    // row says it for itself.
     QSettings settings = openSeabassSettings();
-    if (settings.value(LeftOutNoticeSuppressedKey, false).toBool()) {
+    if (m_leftOutNoticed || settings.value(LeftOutNoticeSuppressedKey, false).toBool()) {
         return;
     }
     const QStringList suppressedTracks = settings.value(LeftOutNoticeSuppressedTracksKey).toStringList();
@@ -1383,6 +1375,7 @@ void SyncController::noticeCuesLeftOut(const std::vector<int> &stagedIndices)
         return;
     }
     m_lastLeftOutKeys = keys;
+    m_leftOutNoticed = true;
     emit cuesLeftOutNoticed(tracks);
 }
 
@@ -1408,6 +1401,7 @@ void SyncController::resetCuesLeftOutNotice()
     QSettings settings = openSeabassSettings();
     settings.remove(LeftOutNoticeSuppressedKey);
     settings.remove(LeftOutNoticeSuppressedTracksKey);
+    m_leftOutNoticed = false;
 }
 
 void SyncController::markRekordboxImported()
@@ -1627,7 +1621,7 @@ bool SyncController::stageCueOffset(int row, const QString &side)
     if (syncStagedFor(finding)) {
         // A sync staged for this pair writes its cues from what it read:
         // one of the two would undo the other.
-        setErrorMessage(QStringLiteral("\"%1\" has a sync staged. Save that first, then move its cues.")
+        setErrorMessage(QStringLiteral("\"%1\" is ticked to be synced. Save that first or untick it, then move its cues.")
                             .arg(QString::fromStdString(finding.rekordbox.title)));
         return false;
     }
@@ -1736,7 +1730,7 @@ int SyncController::stageKnownCueOffsets()
     }
     if (!refused.isEmpty()) {
         // Every refusal named, not only the last one's reason.
-        setErrorMessage(QStringLiteral("Not staged: %1. A sync staged for a track, or a save running, keeps its "
+        setErrorMessage(QStringLiteral("Not staged: %1. A track ticked to be synced, or a save running, keeps its "
                                        "cues where they are until it is saved.")
                             .arg(refused.join(QStringLiteral(", "))));
     }
@@ -1802,19 +1796,62 @@ void SyncController::keepBoth(int conflictIndex)
 
 void SyncController::stageDecision(int conflictIndex, domain::SyncPlan plan)
 {
-    m_model.addPlan(std::move(plan));
-    // The decision is the edit: staged right away, Save writes it. The
+    m_model.addPlan(plan);
+    // The decision is the edit: ticked right away, Save writes it. The
     // decision leaves the list only once it is staged; refused, the plan
     // goes again and the choice stays to be made.
     const int index = m_model.planCount() - 1;
-    bool staged = false;
-    stagePlan(index, nullptr, &staged);
-    if (!staged) {
+    if (cuesBeingMoved(index)) {
+        setErrorMessage(QStringLiteral("\"%1\" has cues staged to move a few milliseconds. Save that first, then "
+                                       "sync it.")
+                            .arg(QString::fromStdString(plan.match.trackA.title)));
         m_model.removePlanAt(index);
         return;
     }
+    if (!stageRows({index}, true)) {
+        m_model.removePlanAt(index);
+        return;
+    }
+    m_answers[m_model.planKeyAt(index)] = std::move(plan);
     m_model.removeConflictAt(conflictIndex);
-    noticeCuesLeftOut({m_model.planCount() - 1});
+}
+
+void SyncController::keepAnswersGiven()
+{
+    std::erase_if(m_answers, [this](const auto &answer) { return m_stagedByKey.count(answer.first) == 0; });
+    for (int i = m_model.conflictCount() - 1; i >= 0 && !m_answers.empty(); --i) {
+        const domain::CrossSourceSyncConflict conflict = m_model.conflicts()[static_cast<size_t>(i)];
+        std::map<QString, const domain::Track *> now;
+        for (const domain::Track *track : {&conflict.sourceA, &conflict.sourceB, &conflict.target}) {
+            if (!track->sourceId.empty()) {
+                now[trackKeyOf(*track)] = track;
+            }
+        }
+        const auto answer =
+            std::find_if(m_answers.begin(), m_answers.end(), [&](const auto &a) { return now.count(a.first) > 0; });
+        if (answer == m_answers.end()) {
+            continue;
+        }
+        const domain::SyncMatch &match = answer->second.match;
+        const bool same = [&] {
+            for (const domain::Track *then : {&match.trackA, &match.trackB}) {
+                const auto found = now.find(trackKeyOf(*then));
+                if (found == now.end() || !domain::sameCuesAsRead(then->cues, found->second->cues, 1.0, true)) {
+                    return false;
+                }
+            }
+            return true;
+        }();
+        m_model.addPlan(answer->second);
+        if (same) {
+            m_model.removeConflictAt(i);
+            continue;
+        }
+        // Cues have changed since: the question is a new one.
+        m_answers.erase(answer);
+        unstage(m_model.planCount() - 1);
+        m_model.removePlanAt(m_model.planCount() - 1);
+    }
 }
 
 // The base wires the session's state and staged-change signals; the only
@@ -1843,42 +1880,10 @@ void SyncController::attachSession()
     }
 }
 
-bool SyncController::stagePlan(int index, const SyncAnalysisStaging *staging, bool *staged)
+std::unique_ptr<PendingChange> SyncController::syncChangeFor(int index, const SyncAnalysisStaging &staging,
+                                                             int itemCountHint)
 {
-    if (staged) {
-        *staged = false;
-    }
-    const auto &plans = m_model.plans();
-    if (index < 0 || static_cast<size_t>(index) >= plans.size()) {
-        return false;
-    }
-    const SyncPlan &plan = plans[static_cast<size_t>(index)];
-    if (plan.direction == SyncPlan::Direction::None) {
-        return false;
-    }
-    if (cueOffsetStagedFor(plan.match)) {
-        // Both would write this pair's cues, each from what it read: the
-        // second would undo the first.
-        setErrorMessage(QStringLiteral("\"%1\" has cues staged to move a few milliseconds. Save that first, then "
-                                       "sync it.")
-                            .arg(QString::fromStdString(plan.match.trackA.title)));
-        return false;
-    }
-    if (!session()) {
-        attachSession();
-    }
-    // How many writes this save may make against the target's database
-    // (drives the scratch-copy decision): every listed plan for that
-    // format, the most that could be staged.
-    QString targetKey = m_model.planKeyAt(index);
-    QString targetFormat = targetKey.section(':', 0, 0);
-    int itemCountHint = 0;
-    for (int i = 0; i < m_model.planCount(); ++i) {
-        if (m_model.planKeyAt(i).section(':', 0, 0) == targetFormat) {
-            itemCountHint++;
-        }
-    }
-    startNewSyncedCount();
+    const SyncPlan &plan = m_model.plans()[static_cast<size_t>(index)];
     auto change = std::make_unique<SyncPlanChange>(m_rekordboxPath, m_enginePath, plan, itemCountHint);
     // Cues from rekordbox (either format) onto Engine: the row also gets
     // rekordbox's analysis when Preferences asks for it, inside the same
@@ -1893,14 +1898,8 @@ bool SyncController::stagePlan(int index, const SyncAnalysisStaging *staging, bo
     const SyncRowAnalysis parts = m_model.analysis(index);
     if (target.format == "engine" && (source.format == "rekordbox" || source.format == "onelibrary")
         && !m_rekordboxPath.isEmpty() && (parts.any() || parts.gridLeftOut)) {
-        std::optional<SyncAnalysisStaging> own;
-        if (!staging) {
-            own = SyncAnalysisStaging::fromPreferences(m_rekordboxPath);
-            staging = &*own;
-        }
-        // stageSelected() refuses the batch first; a lone stage that
-        // finds the switches moved stages the cues alone.
-        if (!analysisSwitchesMoved(*staging)) {
+        // An answer that finds the switches moved stages the cues alone.
+        if (!analysisSwitchesMoved(staging)) {
             SyncAnalysisChange::Track track;
             track.rekordbox = source;
             track.engineTrackId = target.sourceId;
@@ -1919,24 +1918,19 @@ bool SyncController::stagePlan(int index, const SyncAnalysisStaging *staging, bo
                 }
             }
             auto rider = std::make_unique<SyncAnalysisChange>(QStringLiteral("sync"), m_rekordboxPath, m_enginePath,
-                                                              staging->stickRoot, std::move(track),
-                                                              previewedParts(*staging, parts), staging->probe,
+                                                              staging.stickRoot, std::move(track),
+                                                              previewedParts(staging, parts), staging.probe,
                                                               itemCountHint, true);
             rider->rideIn(change->id());
             change->setAnalysisRider(std::move(rider));
         }
     }
-    const bool withAnalysis = change->hasAnalysisRider() && parts.any();
     const domain::CueChange gained = SyncPlanListModel::cueChangeOf(plan);
     m_gainedByChangeId[change->id()] = gained.gainedHot + gained.gainedMemory;
     // Written only onto the cues it read (H1 of #121's review): a save
     // since the read, of this page or another, is not written over.
     change->setCheckTargetAsRead(true);
-    const bool done = stageChange(index, targetKey, std::move(change));
-    if (staged) {
-        *staged = done;
-    }
-    return done && withAnalysis;
+    return change;
 }
 
 }  // namespace seabass::gui

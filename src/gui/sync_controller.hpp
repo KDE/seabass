@@ -110,11 +110,11 @@ struct SyncTaskResult
 // reliable than title+artist+duration), and all three pairs' actionable
 // plans are combined into one list. analyze() only ever reads.
 //
-// Edits are staged, not written, the way Clean Up stages them: every
-// ready track starts ticked, stageSelected() stages the ticked ones as one
-// SyncPlanChange per target track in the library's LibraryEditSession
-// (the first one takes the edit lock), and the page's Save writes them
-// all. resolveConflict() is the other way in -- a pick is itself the
+// Edits are staged, not written, and the tick is the staging (#548): what
+// is ticked is what Save writes. No track starts ticked; ticking one, or
+// Select All, stages one SyncPlanChange per target track in the library's
+// LibraryEditSession (the first one takes the edit lock), and the page's
+// Save writes them all. resolveConflict() is the other way in -- a pick is itself the
 // edit, so it stages at once. A row whose change reached the stick
 // disappears from the list.
 class SyncController : public StagedCueEditController
@@ -136,14 +136,16 @@ class SyncController : public StagedCueEditController
     Q_PROPERTY(QVariantMap playlistTrackCounts READ playlistTrackCounts NOTIFY analysisChanged)
     // The list's own numbers, straight from SyncPlanListModel. A "plan" is
     // a track ready to sync and a "conflict" one waiting for a decision;
-    // "visible" is what the search shows; "selected" is ticked and not yet
-    // staged, which is exactly what Stage Selected would stage.
+    // "visible" is what the search shows; "selected" is ticked.
     Q_PROPERTY(int planCount READ planCount NOTIFY listChanged)
     Q_PROPERTY(int conflictCount READ conflictCount NOTIFY listChanged)
     Q_PROPERTY(int visiblePlanCount READ visiblePlanCount NOTIFY listChanged)
     Q_PROPERTY(int visibleConflictCount READ visibleConflictCount NOTIFY listChanged)
     Q_PROPERTY(int selectedCount READ selectedCount NOTIFY listChanged)
     Q_PROPERTY(int selectedVisibleCount READ selectedVisibleCount NOTIFY listChanged)
+    // Ticked and not on show: the search hides it, or it was ticked with
+    // another playlist open. Save writes it all the same.
+    Q_PROPERTY(int selectedElsewhereCount READ selectedElsewhereCount NOTIFY listChanged)
     // The player's import prompt, the same fact Library Health shows. A
     // sync is where a DJ finds out the hard way: the stick's rekordbox
     // library moved on since the player last imported it (a rekordbox
@@ -162,7 +164,7 @@ class SyncController : public StagedCueEditController
     // (Preferences): how many of the ready tracks have their cues already
     // in step and get only rekordbox's analysis (SyncAnalysisOnlyTrack).
     // They are rows like the others, counted in planCount and the
-    // selected counts, ticked and staged like them. 0 with both switches
+    // selected counts, ticked like them. 0 with both switches
     // off.
     Q_PROPERTY(int analysisOnlyCount READ analysisOnlyCount NOTIFY listChanged)
     // The ready tracks whose plan writes Engine's cue over a 0:00 cue on
@@ -218,6 +220,7 @@ public:
     int visibleConflictCount() const { return m_model.visibleConflictCount(); }
     int selectedCount() const { return m_model.selectedCount(); }
     int selectedVisibleCount() const { return m_model.selectedVisibleCount(); }
+    int selectedElsewhereCount() const { return stagedCount() - selectedVisibleCount(); }
     int syncedCueCount() const { return m_syncedCueCount; }
     bool playerWillOfferImport() const { return m_importState.playerWillOfferImport(); }
     bool importMarkStaged() const { return m_importMarkStaged; }
@@ -264,23 +267,24 @@ public:
     Q_INVOKABLE void search(const QString &query);
 
     // planIndex is the row's planIndex role, not its row.
+    // Ticked, the row's change is staged; refused, the row stays unticked
+    // and errorMessage says why.
     Q_INVOKABLE void setIncluded(int planIndex, bool included);
-    // The ready tracks the search shows; see SyncPlanListModel.
+    // Every ready track the search shows, never a decision. Ticking all
+    // passes by the tracks a save left alone because the stick had changed
+    // (#425: each is looked at and ticked on its own) and those whose cues
+    // are being moved.
     Q_INVOKABLE void setAllIncluded(bool included);
+    // A move of cues a few milliseconds off is staged for the row's track,
+    // so it cannot be ticked. Changes with cueOffsetsChanged.
+    Q_INVOKABLE bool cuesBeingMoved(int planIndex) const;
 
-    // Stages every ticked, not yet staged track; the page's Save writes
-    // them. matchingSearchOnly leaves out ticked tracks the search hides,
-    // which is what the page does when a search is active: staging is
-    // not destructive (Save is a step away, and cancelling it undoes
-    // every stage), so there is no confirmation in front of it.
-    Q_INVOKABLE void stageSelected(bool matchingSearchOnly = false);
-
-    // After a stage: the staged tracks whose sync onto Engine leaves cues
-    // off it, because Engine's eight pads were full (SyncPlan::cuesLeftOut).
-    // The page shows them once per stage, unless the notice is suppressed
-    // for those tracks or for good. Each entry is {title, artist, count}.
+    // After a tick: the tracks whose sync onto Engine leaves cues off it,
+    // because Engine's eight pads were full (SyncPlan::cuesLeftOut). The
+    // page shows them once a visit, unless the notice is suppressed for
+    // those tracks or for good. Each entry is {title, artist, count}.
     Q_INVOKABLE void suppressCuesLeftOutNotice(bool forTheseTracks, bool ever);
-    // Test seam: forgets both suppressions.
+    // Test seam: forgets both suppressions, and that it was shown.
     Q_INVOKABLE void resetCuesLeftOutNotice();
 
     // Stages the one-row Engine write that tells the player the rekordbox
@@ -293,12 +297,11 @@ public:
     // Test seam: the list as it is, plus `tracks` rows of tracks needing
     // only rekordbox's analysis ("Analysis Only 1", ... by "Seabass Test"),
     // `grids` of them a beat grid, `waveforms` a waveform and `completed`
-    // completed. Every row ticked again, nothing marked staged.
+    // completed.
     Q_INVOKABLE void setAnalysisOnlyForTesting(int tracks, int grids, int waveforms, int completed);
     // Test seam: as if the analysis' preview had failed for `tracks`
     // tracks, or as a whole.
     Q_INVOKABLE void setAnalysisUncheckedForTesting(int tracks, bool wholeCheckFailed);
-    // Test seam: as if a save had brought this many cues across.
 
     // Picks one side of conflicts()[conflictIndex] (the row's
     // conflictIndex role): it becomes an ordinary plan, appended and
@@ -331,20 +334,24 @@ protected:
 private:
     void onAnalyzeFinished(SyncTaskResult &&result);
     void attachSession();
-    // Stages the plan at `index`; true when its change also carries
-    // rekordbox's analysis for the Engine row (Preferences, see
-    // SyncPlanChange::setAnalysisRider()). `staging`: Preferences' analysis
-    // switches, read once by a caller staging many; null reads them here.
-    // `staged`, when given, says whether the change was staged.
-    bool stagePlan(int index, const SyncAnalysisStaging *staging = nullptr, bool *staged = nullptr);
+    // The tick (#548): stages the rows' changes, all of them or none. False
+    // where it was refused, and says why. `answered`: a decision's plan.
+    bool stageRows(const std::vector<int> &indices, bool answered = false);
+    // The row's change, with rekordbox's analysis for the Engine row where
+    // the row says so (Preferences, see SyncPlanChange::setAnalysisRider()).
+    std::unique_ptr<PendingChange> syncChangeFor(int index, const SyncAnalysisStaging &staging, int itemCountHint);
+    // The same for an analysis-only row (SyncPlanListModel::isAnalysisOnly):
+    // a SyncAnalysisChange of its own, counted as one track of the save;
+    // null, saying why, where there is nothing to copy.
+    std::unique_ptr<PendingChange> analysisChangeFor(int index, const SyncAnalysisStaging &staging, int itemCountHint);
+    // The list read again: ticks what is staged.
+    void markStagedRows();
+    // The list read again asks what was answered and is still to be saved:
+    // the answer stays, where the cues it chose between are the same.
+    void keepAnswersGiven();
     // A decision's plan, appended and staged; the decision leaves the list
     // once it is staged (resolveConflict, keepBoth).
     void stageDecision(int conflictIndex, domain::SyncPlan plan);
-    bool wouldStage(int planIndex, bool matchingSearchOnly) const;
-    // Stages the analysis-only plan at `index` (SyncPlanListModel::
-    // isAnalysisOnly) as a SyncAnalysisChange of its own, counted as one
-    // track of the save; true when it was staged.
-    bool stageAnalysisOnly(int index, const SyncAnalysisStaging &staging);
     // A first stage after everything staged before has landed or gone
     // starts a new count for "N cues synced".
     void startNewSyncedCount();
@@ -388,6 +395,9 @@ private:
     QVariantMap m_playlistTrackCounts;
     // The tracks of the last cuesLeftOutNoticed(), for "not again for these".
     QStringList m_lastLeftOutKeys;
+    bool m_leftOutNoticed = false;
+    // The decisions answered, by the key their change is staged under.
+    std::map<QString, domain::SyncPlan> m_answers;
     // Gained cues per staged change id, moved into m_syncedCueCount when
     // the change lands.
     std::map<QString, int> m_gainedByChangeId;

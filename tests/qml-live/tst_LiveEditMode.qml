@@ -237,7 +237,7 @@ TestCase {
         if (plans === 0) {
             fail("this stick has nothing to sync between rekordbox and Engine DJ; use a stick whose libraries differ");
         }
-        ctrl.stageSelected(false);  // every ready track starts ticked; decisions are never staged
+        ctrl.setAllIncluded(true);  // every ready track; decisions are never staged
         var s = session();
         tryVerify(function() { return s.pendingCount > 0 && s.pendingCount === ctrl.stagedCount; }, 10000);
         var staged = s.pendingCount;

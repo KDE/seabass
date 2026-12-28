@@ -104,6 +104,9 @@ Rectangle {
     // be forgotten. A tick box that does something destructive has to
     // say so before it is clicked, not after.
     property string selectTooltip: "Select this track"
+    // The row cannot be ticked for now: a greyed box, whose tooltip says why
+    // and whose click the page refuses. Not disabled, or no tooltip would show.
+    property bool selectionHeld: false
     property bool expanded: false
     // Struck through and dimmed: this row is marked for something
     // destructive that has not happened yet.
@@ -268,7 +271,7 @@ Rectangle {
                 id: selectBox
                 objectName: "selectCheckBox"
                 visible: delegate.selectable || delegate.reserveSelectionSpace
-                opacity: delegate.selectable ? 1 : 0
+                opacity: !delegate.selectable ? 0 : delegate.selectionHeld ? 0.4 : 1
                 enabled: delegate.selectable
                 checked: delegate.selected
                 // The selection is the model's to own: the page writes

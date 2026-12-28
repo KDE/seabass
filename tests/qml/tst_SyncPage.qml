@@ -16,7 +16,7 @@ import "Breadcrumb.js" as Breadcrumb
 // across both sections; an expanded panel lined up with that title rather
 // than hanging off a label column; a decision's two waveforms the same
 // size side by side, and stacked on a narrow window; Select All/None and
-// Stage Selected confined to what the search shows, the way Clean Up is;
+// Select All confined to what the search shows, the way Clean Up is;
 // and a list that can always scroll its last row clear of Save.
 TestCase {
     id: testCase
@@ -217,7 +217,7 @@ TestCase {
         row.expanded = true;
         waitForRendering(page);
         compare(findChild(row, "panelSentence").text,
-                "Pad 2: Engine DJ 2:20.000, rekordbox 2:12.000.\n\nWhichever side you pick is staged onto the other "
+                "Pad 2: Engine DJ 2:20.000, rekordbox 2:12.000.\n\nWhichever side you pick goes onto the other "
                 + "copy, replacing its cues. Nothing is written until Save.");
         if (screenshotDir) {
             wait(100);
@@ -233,66 +233,172 @@ TestCase {
         waitForRendering(page);
         compare(findChild(row, "panelSentence").text,
                 "Adds 3 hot cues from Engine DJ and keeps the 1 cue DeviceLibrary already has. "
-                + "Nothing is written until Save.");
+                + "Not ticked: Save leaves this track as it is.");
     }
 
-    function test_selectionAndStagingStayInsideTheSearch() {
-        var page = openStagingPage(1100, 720);
-        var controller = findChild(page, "syncController");
-        compare(controller.selectedCount, 6, "every track ready to sync starts ticked");
+    // #548: the tick is the staging. Nothing starts ticked, a tick is
+    // staged at once and only that is.
+    function test_aTickIsWhatSaveWrites() {
+        const page = openStagingPage(1100, 720);
+        const controller = findChild(page, "syncController");
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(page.rekordboxPath));
+        const figure = findChild(page, "selectedFigure");
+        const list = listOf(page);
+        compare(controller.selectedCount, 0, "nothing is ticked by opening the page");
+        compare(controller.stagedCount, 0);
+        compare(figure.value, "0");
+        const row = list.itemAtIndex(2);
+        const box = findChild(row, "selectCheckBox");
+        compare(box.checked, false);
+        row.expanded = true;
+        waitForRendering(page);
+        verify(findChild(row, "panelSentence").text.endsWith("Not ticked: Save leaves this track as it is."),
+               findChild(row, "panelSentence").text);
+        mouseClick(box);
+        tryCompare(controller, "stagedCount", 1, 2000);
+        compare(session.pendingCount, 1, "what Save writes");
+        compare(box.checked, true);
+        compare(figure.value, "1");
+        verify(findChild(row, "panelSentence").text.endsWith("Nothing is written until Save."));
+        mouseClick(box);
+        compare(controller.stagedCount, 0);
+        compare(session.pendingCount, 0, "nothing to save, nothing to ask on leaving");
+        compare(box.checked, false);
+    }
+
+    function test_selectAllStaysInsideTheSearch() {
+        const page = openStagingPage(1100, 720);
+        const controller = findChild(page, "syncController");
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(page.rekordboxPath));
+        const note = findChild(page, "selectionNote");
+        compare(note.visible, false);
+        controller.setIncluded(0, true);
 
         findChild(page, "searchField").text = "kollektiv";
         compare(controller.visibleConflictCount, 1);
         compare(controller.visiblePlanCount, 1);
+        tryCompare(note, "text", "1 ticked track is not in this list. Save writes it too.");
 
-        mouseClick(findChild(page, "selectNoneButton"));
-        compare(controller.selectedVisibleCount, 0);
-        compare(controller.selectedCount, 5, "Select None reached tracks the search hides");
         mouseClick(findChild(page, "selectAllButton"));
         compare(controller.selectedVisibleCount, 1);
+        compare(session.pendingCount, 2, "the one the search shows and the one ticked before");
+        compare(note.text, "1 ticked track is not in this list. Save writes it too. 1 conflict still needs your answer.");
+        const notice = findChild(page, "cuesLeftOutDialog");
+        verify(!notice.opened, "these tracks fit on Engine DJ's pads, so nothing to say");
+        mouseClick(findChild(page, "selectNoneButton"));
+        compare(controller.selectedVisibleCount, 0);
+        compare(session.pendingCount, 1, "Select None does not reach tracks the search hides");
+        compare(note.text, "1 ticked track is not in this list. Save writes it too.");
 
-        var stage = findChild(page, "stageSelectedButton");
-        compare(stage.text, "Stage 1 Selected", "the button counts what the search shows");
-        mouseClick(stage);
-        // No confirmation: staging is a step short of writing anything.
-        tryCompare(controller, "stagedCount", 1, 2000);
-        compare(controller.selectedCount, 5, "the hidden ticked tracks stay ticked and unstaged");
-        var notice = findChild(page, "cuesLeftOutDialog");
-        verify(!notice.opened, "the shown track fits on Engine DJ's pads, so nothing to say");
-        controller.unstage(0);
+        findChild(page, "searchField").text = "";
+        compare(note.visible, false);
+        mouseClick(findChild(page, "selectAllButton"));
+        compare(controller.selectedCount, 6, "every ready track, no conflict");
+        compare(controller.conflictCount, 2);
+        compare(note.text, "2 conflicts still need your answer.");
+        if (screenshotDir) {
+            if (notice.opened) {
+                mouseClick(findChild(notice, "acceptButton"));
+                tryCompare(notice, "opened", false, 2000);
+            }
+            waitForRendering(page);
+            grabImage(page).save(screenshotDir + "/548-select-all.png");
+        }
+        findChild(page, "searchField").text = "nothing is called this";
+        tryCompare(note, "text", "6 ticked tracks are not in this list. Save writes them too.");
+        findChild(page, "searchField").text = "";
+        controller.setAllIncluded(false);
+        compare(session.pendingCount, 0);
     }
 
-    function test_stagingSaysWhichTracksLeaveCuesOffEngine() {
+    // A tick stages at once, so Select All on a whole library must not wait
+    // for each of them. The bound is far above what it takes (well under a
+    // second), and far below what one signal round a row costs.
+    function test_selectAllOnAWholeLibrary() {
+        const page = openStagingPage(1100, 720);
+        const controller = findChild(page, "syncController");
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(page.rekordboxPath));
+        verify(syncPageFixture.fillMany(controller, 5000));
+        const begun = Date.now();
+        mouseClick(findChild(page, "selectAllButton"));
+        const ticked = Date.now();
+        compare(session.pendingCount, 5000);
+        compare(controller.selectedCount, 5000);
+        mouseClick(findChild(page, "selectNoneButton"));
+        const unticked = Date.now();
+        compare(session.pendingCount, 0);
+        console.log("5000 tracks: ticked in " + (ticked - begun) + " ms, unticked in " + (unticked - ticked) + " ms");
+        verify(ticked - begun < 5000, "Select All took " + (ticked - begun) + " ms");
+        verify(unticked - ticked < 5000, "Select None took " + (unticked - ticked) + " ms");
+    }
+
+    // An answered question is a ticked row; unticked it says that nothing
+    // is saved for it, and it can be ticked again.
+    function test_anAnswerIsATick() {
+        const page = openStagingPage(1100, 720);
+        const controller = findChild(page, "syncController");
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(page.rekordboxPath));
+        const list = listOf(page);
+        controller.resolveConflict(1, true);
+        compare(controller.conflictCount, 1);
+        compare(session.pendingCount, 1);
+        compare(controller.selectedCount, 1);
+        const at = controller.planCount - 1;
+        controller.setIncluded(at, false);
+        compare(session.pendingCount, 0);
+        list.positionViewAtIndex(list.count - 1, ListView.Contain);
+        tryVerify(() => list.itemAtIndex(list.count - 1) !== null, 2000);
+        const row = list.itemAtIndex(list.count - 1);
+        compare(row.planIndex, at, "it stays in the list");
+        compare(findChild(row, "selectCheckBox").checked, false);
+        row.expanded = true;
+        waitForRendering(page);
+        verify(findChild(row, "panelSentence").text.endsWith("Not ticked: Save leaves this track as it is."));
+        controller.setIncluded(at, true);
+        compare(session.pendingCount, 1);
+        controller.setAllIncluded(false);
+    }
+
+    function test_selectingSaysWhichTracksLeaveCuesOffEngine() {
         var page = openStagingPage(1100, 720);
         var controller = findChild(page, "syncController");
         controller.resetCuesLeftOutNotice();
-        mouseClick(findChild(page, "stageSelectedButton"));
+        verify(findChild(listOf(page).itemAtIndex(3), "rowNote").text.length > 0, "the row says it itself");
+        mouseClick(findChild(page, "selectAllButton"));
         tryCompare(controller, "stagedCount", 6, 2000);
         var notice = findChild(page, "cuesLeftOutDialog");
         tryCompare(notice, "opened", true, 2000);
         compare(notice.tracks.length, 1, "only the track whose pads were full");
         compare(notice.tracks[0].title, "Bloom");
         compare(notice.tracks[0].count, 1);
+        mouseClick(findChild(notice, "acceptButton"));
+        tryCompare(notice, "opened", false, 2000);
 
-        // "Not again for these tracks": staging Bloom again says nothing.
+        // Said once a visit, not at every tick.
+        controller.setIncluded(1, false);
+        controller.setIncluded(1, true);
+        wait(200);
+        verify(!notice.opened, "once a visit");
+        controller.resetCuesLeftOutNotice();
+        controller.setIncluded(1, false);
+        controller.setIncluded(1, true);
+        tryCompare(notice, "opened", true, 2000);
+
+        // "Not again for these tracks": another visit says nothing of Bloom.
         findChild(notice, "leftOutTheseTracksBox").checked = true;
         mouseClick(findChild(notice, "acceptButton"));
         tryCompare(notice, "opened", false, 2000);
-        for (var i = 0; i < 6; ++i) {
-            controller.unstage(i);
-        }
+        controller.setAllIncluded(false);
         compare(controller.stagedCount, 0);
-        // Through the controller: the dialog's closing overlay can still
-        // swallow a click under the desktop style, and the button's path
-        // is proven above.
-        controller.stageSelected(false);
-        tryCompare(controller, "stagedCount", 6, 2000);
+        page.destroy();
+        const again = openStagingPage(1100, 720);
+        const next = findChild(again, "syncController");
+        next.setAllIncluded(true);
+        compare(next.stagedCount, 6);
         wait(200);
-        verify(!notice.opened, "suppressed for Bloom");
-        controller.resetCuesLeftOutNotice();
-        for (var j = 0; j < 6; ++j) {
-            controller.unstage(j);
-        }
+        verify(!findChild(again, "cuesLeftOutDialog").opened, "suppressed for Bloom");
+        next.resetCuesLeftOutNotice();
+        next.setAllIncluded(false);
     }
 
     // One rekordbox memory cue becomes pad 1 and the cue point on Engine.
@@ -309,7 +415,7 @@ TestCase {
         row.expanded = true;
         waitForRendering(page);
         compare(findChild(row, "panelSentence").text,
-                "Adds 1 memory cue from DeviceLibrary. Nothing is written until Save.");
+                "Adds 1 memory cue from DeviceLibrary. Not ticked: Save leaves this track as it is.");
     }
 
     // The player's import prompt is offered here, where a sync makes it
@@ -370,9 +476,7 @@ TestCase {
 
         const row = readyRow(list);
         const title = row.title;
-        controller.setAllIncluded(false);
         controller.setIncluded(row.planIndex, true);
-        controller.stageSelected(false);
         const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"));
         tryCompare(session, "pendingCount", 1, 5000);
 
@@ -463,9 +567,7 @@ TestCase {
             }
         }
         verify(ready !== null, "precondition: a track ready to sync");
-        controller.setAllIncluded(false);
         controller.setIncluded(ready.planIndex, true);
-        controller.stageSelected(false);
         const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"));
         tryCompare(session, "pendingCount", 1, 5000);
         // Up for as long as the test needs, however slow the machine: the
@@ -542,9 +644,7 @@ TestCase {
         tryCompare(controller, "busy", false, 300000);
         const list = listOf(page);
         const row = readyRow(list);
-        controller.setAllIncluded(false);
         controller.setIncluded(row.planIndex, true);
-        controller.stageSelected(false);
         const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"));
         tryCompare(session, "pendingCount", 1, 5000);
         compare(saveSession(session).error, "");
@@ -587,6 +687,46 @@ TestCase {
         tryCompare(controller, "busy", false, 300000);
     }
 
+    readonly property string cueOffsetsRoot: {
+        const url = Qt.resolvedUrl("../fixtures/cue-offsets/stick").toString();
+        return decodeURIComponent(url.replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1"));
+    }
+
+    // A track whose cues are staged to move a few milliseconds is greyed: a
+    // click ticks nothing and says why.
+    function test_aTrackWhoseCuesAreMovedCannotBeTicked() {
+        const stick = stickFixture.wholeStickCopy(testCase.cueOffsetsRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        const page = createTemporaryObject(pageComponent, testCase, {
+            width: 1100, height: 720, rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+        const controller = findChild(page, "syncController");
+        tryCompare(controller, "busy", true, 5000);
+        tryCompare(controller, "busy", false, 300000);
+        const list = listOf(page);
+        verify(!readyRow(list).selectionHeld);
+        verify(controller.stageKnownCueOffsets() > 0);
+        let at = -1;
+        for (let r = 0; r < list.count && at < 0; ++r) {
+            list.positionViewAtIndex(r, ListView.Center);
+            list.forceLayout();
+            const row = list.itemAtIndex(r);
+            if (row !== null && !row.needsDecision && controller.cuesBeingMoved(row.planIndex)) {
+                at = r;
+            }
+        }
+        verify(at >= 0, "precondition: a track to sync whose cues are being moved");
+        verify(waitForPolish(testCase.Window.window));
+        const row = list.itemAtIndex(at);
+        verify(row.selectionHeld);
+        const box = findChild(row, "selectCheckBox");
+        verify(box.opacity < 1);
+        mouseClick(box);
+        compare(box.checked, false);
+        compare(controller.selectedCount, 0);
+        verify(controller.errorMessage.indexOf("has cues staged to move") > 0, controller.errorMessage);
+        EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER")).discard();
+    }
+
     // The first row ready to sync, once the list has made its delegate: a
     // ListView makes its rows at the next polish after the model is reset,
     // so the lookup is tried until it finds one (#371 review).
@@ -617,9 +757,7 @@ TestCase {
         tryCompare(controller, "busy", false, 300000);
         const list = listOf(page);
         const row = readyRow(list);
-        controller.setAllIncluded(false);
         controller.setIncluded(row.planIndex, true);
-        controller.stageSelected(false);
         const id = EditSessionRegistry.libraryIdForPath(stick + "/PIONEER");
         const session = EditSessionRegistry.sessionFor(id);
         tryCompare(session, "pendingCount", 1, 5000);
@@ -691,9 +829,7 @@ TestCase {
         tryCompare(controller, "busy", false, 300000);
         const list = listOf(page);
         const row = readyRow(list);
-        controller.setAllIncluded(false);
         controller.setIncluded(row.planIndex, true);
-        controller.stageSelected(false);
         const id = EditSessionRegistry.libraryIdForPath(stick + "/PIONEER");
         const session = EditSessionRegistry.sessionFor(id);
         tryCompare(session, "pendingCount", 1, 5000);
@@ -747,12 +883,11 @@ TestCase {
             verify(stickFixture.holdBackgroundSave(stick, "sync"), "a Sync saves in the background");
             const list = listOf(page);
             const row = readyRow(list);
-            controller.setAllIncluded(false);
-            controller.setIncluded(row.planIndex, true);
             verify(!controller.busy, "the page may stage");
             const before = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"))
                 .pendingCount;
-            controller.stageSelected(false);
+            const box = findChild(row, "selectCheckBox");
+            mouseClick(box);
             // Said on the page or in its dialog, in the words of what runs.
             const dialog = findChild(page, "writingRefusedDialog");
             const said = () => dialog.opened ? dialog.headline : controller.errorMessage;
@@ -761,6 +896,8 @@ TestCase {
             verify(said().indexOf("press Cancel on the bar at the bottom of the window") > 0, said());
             compare(EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER")).pendingCount,
                     before, "nothing more is staged");
+            compare(box.checked, false, "and the box is as it was");
+            compare(controller.selectedCount, 0);
             dialog.close();
         } finally {
             stickFixture.releaseAllBackgroundSaves();
@@ -871,11 +1008,11 @@ TestCase {
         verify(syncPageFixture.fillEmpty(controller));
         const nothing = findChild(page, "nothingToSyncLabel");
         const figure = findChild(page, "analysisOnlyFigure");
-        const stage = findChild(page, "stageSelectedButton");
+        const selectAll = findChild(page, "selectAllButton");
         const list = listOf(page);
         tryCompare(nothing, "visible", true, 2000);
         compare(figure.visible, false, "no figure without such tracks");
-        compare(stage.enabled, false);
+        compare(selectAll.enabled, false);
 
         controller.setAnalysisOnlyForTesting(3, 2, 3, 1);
         verify(waitForPolish(page.Window.window));
@@ -884,9 +1021,8 @@ TestCase {
         compare(figure.visible, true);
         compare(figure.value, "3");
         compare(findChild(page, "needSyncFigure").value, "3", "counted with the tracks that need sync");
-        compare(controller.selectedCount, 3, "ticked, as a cue row is");
-        compare(stage.text, "Stage 3 Selected");
-        compare(stage.enabled, true);
+        compare(controller.selectedCount, 0, "not ticked, as a cue row is");
+        compare(selectAll.enabled, true);
 
         const notes = [
             "Beat grid and waveform from rekordbox, then loads without analysis on the player",
@@ -903,24 +1039,18 @@ TestCase {
             compare(findChild(row, "rowNote").text, notes[r]);
             compare(findChild(row, "rowNote").visible, true);
             compare(findChild(row, "selectCheckBox").enabled, true, "tickable");
-            compare(findChild(row, "selectCheckBox").checked, true);
+            compare(findChild(row, "selectCheckBox").checked, false);
         }
         const first = list.itemAtIndex(0);
         first.expanded = true;
         waitForRendering(page);
         compare(findChild(first, "panelSentence").text, "The cues are already in step. Beat grid and waveform from "
-                + "rekordbox, then loads without analysis on the player. Nothing is written until Save.");
-
-        // Unticked: not counted, not on Stage.
-        mouseClick(findChild(list.itemAtIndex(1), "selectCheckBox"));
-        compare(controller.selectedCount, 2);
-        compare(stage.text, "Stage 2 Selected");
+                + "rekordbox, then loads without analysis on the player. Not ticked: Save leaves this track as it is.");
 
         // The search narrows them as it narrows cue rows.
         findChild(page, "searchField").text = "Only 3";
         tryCompare(list, "count", 1, 2000);
-        compare(controller.selectedVisibleCount, 1);
-        compare(stage.text, "Stage 1 Selected");
+        compare(controller.visiblePlanCount, 1);
         compare(list.itemAtIndex(0).title, "Analysis Only 3");
         findChild(page, "searchField").text = "";
         tryCompare(list, "count", 3, 2000);
@@ -945,8 +1075,7 @@ TestCase {
         verify(waitForPolish(page.Window.window));
         compare(list.count, 10, "two decisions, six cue rows, two analysis rows");
         compare(controller.planCount, 8);
-        compare(controller.selectedCount, 8);
-        compare(findChild(page, "stageSelectedButton").text, "Stage 8 Selected");
+        compare(controller.selectedCount, 0);
         list.positionViewAtIndex(list.count - 1, ListView.Contain);
         tryVerify(() => list.itemAtIndex(list.count - 1) !== null, 2000, "the last row is on screen");
         const last = list.itemAtIndex(list.count - 1);
@@ -967,8 +1096,7 @@ TestCase {
                     names[n] + " is out of line on an analysis row");
         }
         findChild(page, "searchField").text = "kollektiv";
-        compare(findChild(page, "stageSelectedButton").text, "Stage " + controller.selectedVisibleCount + " Selected");
-        compare(controller.selectedVisibleCount, 1, "the search hides the analysis rows that do not match");
+        compare(controller.visiblePlanCount, 1, "the search hides the analysis rows that do not match");
     }
 
     // Beat grids and waveforms the analysis could not check are unsure:
@@ -1289,9 +1417,7 @@ TestCase {
             }
         }
         verify(ready !== null, "precondition: a track ready to sync");
-        controller.setAllIncluded(false);
         controller.setIncluded(ready.planIndex, true);
-        controller.stageSelected(false);
         const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"));
         tryCompare(session, "pendingCount", 1, 5000, "the change is staged");
 
@@ -1551,11 +1677,11 @@ TestCase {
             const sentence = findChild(row, "panelSentence").text;
             verify(sentence.startsWith(notes[title]), title + " opens with its reason: " + sentence);
             // Round 5: with rekordbox's answer taken away, only Engine's
-            // side is said to be staged.
+            // side is said to be written.
             if (title === "Doppelt" || title === "Kein Platz frei") {
-                verify(sentence.endsWith("\n\nEngine DJ's cues are staged onto the other copy, replacing its own. "
+                verify(sentence.endsWith("\n\nEngine DJ's cues go onto the other copy, replacing its own. "
                                          + "Nothing is written until Save."),
-                       title + " says only the side it offers is staged: " + sentence);
+                       title + " says only the side it offers is written: " + sentence);
             }
             if (title === "Verglichen" && screenshotDir) {
                 list.positionViewAtIndex(i, ListView.Beginning);

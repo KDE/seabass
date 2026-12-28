@@ -7,6 +7,9 @@
 #include <QString>
 #include <QStringList>
 
+#include <utility>
+#include <vector>
+
 #include "gui/edit/changed_since_chosen.hpp"
 
 namespace seabass::gui
@@ -36,6 +39,14 @@ public:
     virtual QString planKeyAt(int index) const = 0;
 
     virtual void setStaged(int index, bool staged, const QString &description) = 0;
+    // The same for many rows, each with its description. A
+    // model whose view or counts follow every call may tell them once.
+    virtual void setStagedRows(const std::vector<std::pair<int, QString>> &rows, bool staged)
+    {
+        for (const auto &[index, description] : rows) {
+            setStaged(index, staged, description);
+        }
+    }
     virtual void removePlanAt(int index) = 0;
 
     // Drops every row's staged mark without removing any row -- what a

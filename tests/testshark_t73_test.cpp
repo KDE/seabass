@@ -2798,7 +2798,6 @@ struct CueSyncRun
     testing::DatabaseDump dumpBefore;
     std::map<std::string, std::string> cuesBefore;
     QStringList pending;
-    QString staged;
     QVariantMap summary;
     std::map<std::int64_t, std::vector<std::string>> after;
     // What each cue row said of rekordbox's analysis (AnalysisRole), read
@@ -2869,6 +2868,10 @@ CueSyncRun runCueSync(const std::string &name, std::optional<std::pair<bool, boo
         run.rowAnalysis[track] = analysisTextOf(controller, planIndexOf(controller, track));
     }
     assert(run.rowAnalysis.at("N3").isEmpty() && "N3's cues go to rekordbox");
+    assert(controller.selectedCount() == 0 && controller.stagedCount() == 0 && "nothing is ticked by opening the page");
+    controller.setAllIncluded(true);
+    assert(controller.errorMessage().isEmpty());
+    assert(controller.selectedCount() == controller.planCount() && controller.stagedCount() == controller.planCount());
     for (int i = 0; i < controller.planCount(); ++i) {
         if (controller.plansModel()->isAnalysisOnly(i)) {
             controller.setIncluded(i, false);
@@ -2878,10 +2881,6 @@ CueSyncRun runCueSync(const std::string &name, std::optional<std::pair<bool, boo
         controller.setIncluded(planIndexOf(controller, track), false);
     }
     assert(controller.selectedCount() == static_cast<int>(4 - untick.size()));
-    controller.stageSelected(false);
-    assert(controller.errorMessage().isEmpty());
-    run.staged = controller.statusMessage();
-    std::cout << "  staged: \"" << run.staged.toStdString() << "\"\n";
     assert(controller.stagedCount() == static_cast<int>(4 - untick.size()) && "an unticked row is not staged");
     for (const auto &track : unstage) {
         controller.unstage(planIndexOf(controller, track));
@@ -2916,9 +2915,6 @@ void testCueSyncBoth()
     SyncController controller;
     CueSyncRun run = runCueSync("t73_cuesync_both", std::make_pair(true, true), true, controller);
     const auto &stick = run.stick;
-    assert(run.staged == QStringLiteral("Staged 4 track(s). Press Save to write the cues to the stick. The tracks whose "
-                                        "cues go to Engine also get rekordbox's beat grids and waveforms, as set in "
-                                        "Preferences."));
     // Each cue row says what its Engine copy gets, as the save then writes
     // it: B11's locked grid is not among it, and neither is a waveform the
     // player drew (B04's and B11's).
@@ -2926,8 +2922,6 @@ void testCueSyncBoth()
     assert(run.rowAnalysis.at("B11").isEmpty() && "a locked grid and the player's waveform: nothing to say");
     assert(run.rowAnalysis.at("B03")
            == QStringLiteral("Beat grid and waveform from rekordbox, then loads without analysis on the player"));
-    assert(run.staged.contains(QStringLiteral("The tracks whose cues go to Engine also get rekordbox's beat grids and "
-                                              "waveforms, as set in Preferences.")));
     assertCuesLanded(run, CueRowsToEngine);
     const std::int64_t b03 = trackIdOf(stick, "B03");
     const std::int64_t b04 = trackIdOf(stick, "B04");
@@ -3036,7 +3030,6 @@ void testCueSyncGridsOnly()
 {
     SyncController controller;
     CueSyncRun run = runCueSync("t73_cuesync_grids", std::make_pair(true, false), true, controller);
-    assert(run.staged.contains(QStringLiteral("also get rekordbox's beat grids, as set in Preferences.")));
     assert(run.rowAnalysis.at("B04") == QStringLiteral("Beat grid from rekordbox"));
     assert(run.rowAnalysis.at("B11").isEmpty() && "a locked grid: nothing to say");
     assert(run.rowAnalysis.at("B03").isEmpty() && "a row is completed with both or not at all");
@@ -3057,8 +3050,8 @@ void testCueSyncOff()
     {
         SyncController controller;
         CueSyncRun run = runCueSync("t73_cuesync_never", std::nullopt, true, controller);
-        assert(run.staged.contains(QStringLiteral("also get rekordbox's beat grids and waveforms, as set in "
-                                                  "Preferences.")));
+        assert(run.rowAnalysis.at("B03")
+               == QStringLiteral("Beat grid and waveform from rekordbox, then loads without analysis on the player"));
         std::cout << "cue sync never set: rekordbox's analysis comes with the cues, as on by default OK\n";
     }
     std::vector<StickState> states;
@@ -3071,7 +3064,6 @@ void testCueSyncOff()
         for (const auto &[track, text] : run.rowAnalysis) {
             assert(text.isEmpty() && "no row speaks of rekordbox's analysis");
         }
-        assert(!run.staged.contains(QStringLiteral("rekordbox's")) && "the staged line as it always was");
         assert(run.summary.value("notes").toString().isEmpty());
         assertCuesLanded(run, CueRowsToEngine);
         assert(run.after == run.before && "no row's analysis changes");
@@ -3170,14 +3162,14 @@ void testCueSyncAnalysisOnly()
     assert(offered == 10);
     // Rows like the others: listed, ticked, counted, rekordbox to Engine.
     assert(controller.planCount() == offered && controller.visiblePlanCount() == offered);
-    assert(controller.selectedCount() == offered && controller.plansModel()->rowCount() == offered);
+    assert(controller.selectedCount() == 0 && controller.plansModel()->rowCount() == offered);
     const int b03 = analysisOnlyOf(controller, stick, "B03");
     const int b04 = analysisOnlyOf(controller, stick, "B04");
     const int b11 = analysisOnlyOf(controller, stick, "B11");
     assert(b03 >= 0 && b04 >= 0 && b11 < 0);
     for (int i = 0; i < offered; ++i) {
         assert(rowRole(controller, i, Model::AnalysisOnlyRole).toBool());
-        assert(rowRole(controller, i, Model::IncludedRole).toBool() && "ticked, as a cue row is");
+        assert(rowRole(controller, i, Model::StagedRole).toBool() == false && "not ticked, as a cue row is");
         assert(rowRole(controller, i, Model::SectionRole).toString() == QStringLiteral("ready"));
         assert(rowRole(controller, i, Model::SourceFormatRole).toString() == QStringLiteral("rekordbox"));
         assert(rowRole(controller, i, Model::TargetFormatRole).toString() == QStringLiteral("engine"));
@@ -3192,39 +3184,29 @@ void testCueSyncAnalysisOnly()
     assert(analysisTextOf(controller, b04) == QStringLiteral("Beat grid from rekordbox")
            && "the waveform the player drew: never");
 
-    // The search narrows them, and staging with it stages what it shows.
+    // The search narrows them, and Select All ticks what it shows.
     const auto &b03Track = controller.plansModel()->plans()[static_cast<std::size_t>(b03)].match.trackA;
     controller.search(QString::fromStdString(b03Track.title));
     const int shown = controller.visiblePlanCount();
     std::cout << "  search \"" << b03Track.title << "\": " << shown << " row(s)\n";
-    assert(shown >= 1 && shown < offered && controller.selectedVisibleCount() == shown);
-    controller.stageSelected(true);
+    assert(shown >= 1 && shown < offered);
+    controller.setAllIncluded(true);
     assert(controller.errorMessage().isEmpty());
     assert(controller.stagedCount() == shown && controller.plansModel()->isStaged(b03));
     assert(controller.plansModel()->isStaged(b03) && !controller.plansModel()->isStaged(b04));
-    for (int i = 0; i < offered; ++i) {
-        if (controller.plansModel()->isStaged(i)) {
-            controller.unstage(i);
-        }
-    }
+    controller.setAllIncluded(false);
     assert(controller.stagedCount() == 0);
     controller.search(QString());
     assert(controller.visiblePlanCount() == offered);
 
     // B04 unticked: everything else is staged, B04 is not.
+    controller.setAllIncluded(true);
     controller.setIncluded(b04, false);
-    assert(controller.selectedCount() == offered - 1);
-    controller.stageSelected();
     assert(controller.errorMessage().isEmpty());
-    std::cout << "  staged: \"" << controller.statusMessage().toStdString() << "\"\n";
-    assert(controller.statusMessage()
-           == QStringLiteral("Staged rekordbox's beat grids and waveforms for %1 track(s) whose cues are already in "
-                             "step. Press Save to write them to the stick.")
-                  .arg(offered - 1));
+    assert(controller.selectedCount() == offered - 1);
     assert(controller.stagedCount() == offered - 1 && !controller.plansModel()->isStaged(b04));
-    assert(controller.selectedCount() == 0);
-    // Staging again stages nothing twice.
-    controller.stageSelected();
+    // Ticked again nothing is staged twice.
+    controller.setIncluded(b03, true);
     assert(controller.stagedCount() == offered - 1);
     LibraryEditSession *session = sessionOf(stick);
     const QStringList pending = session->pendingDescriptions();
@@ -3340,7 +3322,7 @@ void testCueSyncAnalysisOnlyNotOffered()
         SyncController controller;
         analyze(controller, in.stick);
         assert(controller.planCount() == 0 && controller.analysisOnlyCount() == 0);
-        controller.stageSelected();
+        controller.setAllIncluded(true);
         assert(controller.stagedCount() == 0 && controller.statusMessage().isEmpty());
         assert(sessionOf(in.stick)->pendingDescriptions().isEmpty());
         std::cout << "cue sync analysis only, " << name << ": no row, nothing staged OK\n";
@@ -3362,7 +3344,7 @@ void testCueSyncAnalysisOnlyChangedSincePreview()
     analyze(controller, stick);
     const int offered = controller.analysisOnlyCount();
     assert(offered > 1 && analysisOnlyOf(controller, stick, "B03") >= 0);
-    controller.stageSelected();
+    controller.setAllIncluded(true);
     assert(controller.stagedCount() == offered);
     // B04's analysis files put where B03's are.
     const fs::path b03 = anlzDatOf(stick.root, "B03");
@@ -3415,16 +3397,16 @@ void testCueSyncSwitchesMovedBeforeStage()
         SyncAnalysisPolicy::setExperimentalEnabled(true);
         SyncController controller;
         analyze(controller, in.stick);
-        assert(controller.selectedCount() > 0);
+        assert(controller.planCount() > 0);
         SyncAnalysisPolicy::set(c.staged.first, c.staged.second);
         SyncAnalysisPolicy::setExperimentalEnabled(c.experimentalAtStage);
-        controller.stageSelected(false);
+        controller.setAllIncluded(true);
         std::cout << "  " << c.name << ": \"" << controller.errorMessage().toStdString() << "\"\n";
         assert(controller.errorMessage() == moved);
         assert(controller.stagedCount() == 0 && sessionOf(in.stick)->pendingDescriptions().isEmpty());
         // Read again with the switches as they are: staged as it says.
         analyze(controller, in.stick);
-        controller.stageSelected(false);
+        controller.setAllIncluded(true);
         assert(controller.errorMessage().isEmpty() && controller.stagedCount() == controller.planCount());
         for (int i = 0; i < controller.planCount(); ++i) {
             const auto parts = controller.plansModel()->analysis(i);
@@ -3450,7 +3432,7 @@ void testCueSyncSwitchOffAfterStage()
         analyze(controller, in.stick);
         const int offered = controller.analysisOnlyCount();
         assert(offered > 0);
-        controller.stageSelected(false);
+        controller.setAllIncluded(true);
         assert(controller.stagedCount() == offered);
         // Beat grids off: every row staged carries a grid (B04, analysed,
         // its grid only: the waveform the player drew is never offered).
@@ -3476,7 +3458,7 @@ void testCueSyncSwitchOffAfterStage()
         analyze(controller, in.stick);
         const int offered = controller.analysisOnlyCount();
         assert(offered > 1 && analysisOnlyOf(controller, in.stick, "B04") >= 0);
-        controller.stageSelected(false);
+        controller.setAllIncluded(true);
         assert(controller.stagedCount() == offered);
         SyncAnalysisPolicy::set(true, false);
         const QVariantMap summary = waitForSyncSave(sessionOf(in.stick), controller, false);
@@ -3561,7 +3543,7 @@ void testCueSyncDamagedKeptEntry()
     const int offered = controller.analysisOnlyCount();
     assert(analysisOnlyOf(controller, stick, "B04") < 0 && "a track whose kept entry cannot be read is not offered");
     assert(offered > 0);
-    controller.stageSelected(false);
+    controller.setAllIncluded(true);
     assert(controller.stagedCount() == offered);
     const QVariantMap summary = waitForSyncSave(sessionOf(stick), controller, false);
     assert(summary.value("error").toString().isEmpty() && !summary.value("rolledBack").toBool());

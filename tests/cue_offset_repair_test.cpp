@@ -747,9 +747,7 @@ void stageSync(SyncController &controller, const std::string &file)
 {
     const int plan = planIndexOf(controller, file);
     assert(plan >= 0);
-    controller.setAllIncluded(false);
     controller.setIncluded(plan, true);
-    controller.stageSelected();
     assert(controller.stagedCount() == 1 && "the sync is staged");
 }
 
@@ -798,10 +796,30 @@ void testOrder()
         const double engineBefore = hotCue(trackOf(readEngine(stick, false), file), 1)->positionMs;
         const double rekordboxBefore = hotCue(trackOf(readRekordbox(stick), file), 1)->positionMs;
         assert(repairPage.stageCueOffset(rowOf(repairPage, file)));
-        repairPage.setAllIncluded(false);
         repairPage.setIncluded(planIndexOf(repairPage, file), true);
-        repairPage.stageSelected();
         assert(repairPage.stagedCount() == 0 && "one page never stages both");
+        assert(repairPage.errorMessage().contains(QStringLiteral("has cues staged to move")) && "and says why");
+        assert(repairPage.cuesBeingMoved(planIndexOf(repairPage, file)) && "the page greys its box");
+        repairPage.setAllIncluded(true);
+        assert(!repairPage.plansModel()->isStaged(planIndexOf(repairPage, file)) && "Select All passes it by");
+        repairPage.setAllIncluded(false);
+        assert(repairPage.stagedCount() == 0);
+        {
+            // Nor by an answer: it is refused, and the question stays.
+            seabass::gui::SyncPlanListModel &list = *repairPage.plansModel();
+            const std::vector<seabass::domain::SyncPlan> plans = list.plans();
+            seabass::domain::CrossSourceSyncConflict asked;
+            asked.sourceA = asked.target = plans[static_cast<size_t>(planIndexOf(repairPage, file))].match.trackA;
+            asked.sourceB = plans[static_cast<size_t>(planIndexOf(repairPage, file))].match.trackB;
+            asked.cuesFromA = asked.sourceA.cues;
+            asked.cuesFromB = asked.sourceB.cues;
+            asked.samePair = true;
+            list.setAnalysis({}, {asked}, {});
+            repairPage.resolveConflict(0, true);
+            assert(repairPage.stagedCount() == 0 && repairPage.conflictCount() == 1 && repairPage.planCount() == 0);
+            assert(repairPage.errorMessage().contains(QStringLiteral("has cues staged to move")));
+            list.setAnalysis(plans, {}, {});
+        }
         stageSync(syncPage, file);
         const QVariantMap summary = saveAndWait(stick, syncPage);
         waitIdle(syncPage, repairPage);
@@ -887,22 +905,19 @@ void testMarked()
         if (i == plan) {
             continue;
         }
-        assert(model->included(i) && !model->changedSinceChosen(i) && "a track nobody touched is ticked as ever");
+        assert(!model->isStaged(i) && !model->changedSinceChosen(i) && "a track nobody touched is as ever");
     }
     if (plan >= 0) {
-        assert(model->changedSinceChosen(plan) && !model->included(plan) && "marked, and not ticked again");
+        assert(model->changedSinceChosen(plan) && !model->isStaged(plan) && "marked, and not ticked again");
         page.setAllIncluded(true);
-        assert(!model->included(plan) && "Select All leaves it out");
-        page.stageSelected();
-        assert(!model->isStaged(plan) && model->changedSinceChosen(plan) && "so it is not staged unseen");
+        assert(!model->isStaged(plan) && model->changedSinceChosen(plan) && "Select All leaves it out: it is not staged unseen");
+        page.setAllIncluded(false);
         page.setIncluded(plan, true);
-        assert(model->included(plan) && !model->changedSinceChosen(plan) && "ticked by hand, it is chosen again");
+        assert(model->isStaged(plan) && !model->changedSinceChosen(plan) && "ticked by hand, it is chosen again");
         // A mark stays through a discard, and the row is not ticked under it.
-        page.stageSelected();
-        assert(model->isStaged(plan));
         model->markChangedSinceChosen(model->markKeysAt(plan));
         sessionOf(stick)->discard();
-        assert(model->changedSinceChosen(plan) && !model->included(plan) && "a discard leaves the mark");
+        assert(model->changedSinceChosen(plan) && !model->isStaged(plan) && "a discard leaves the mark");
     } else {
         assert(model->conflictChangedSinceChosen(conflict) && "the decision is marked");
     }
@@ -920,12 +935,10 @@ void testMarkedUndo()
     const Stick stick = copyStick("cue_offsets_marked_undo");
     SyncController page;
     analyze(page, stick);
-    page.setAllIncluded(false);
     for (const std::string &file : {changed, other}) {
         assert(planIndexOf(page, file) >= 0);
         page.setIncluded(planIndexOf(page, file), true);
     }
-    page.stageSelected();
     assert(page.stagedCount() == 2 && "both are staged");
     setPadInRekordbox(stick, changed);
 
@@ -936,7 +949,7 @@ void testMarkedUndo()
     const auto checkMarked = [&](const char *when) {
         const int plan = planIndexOf(page, changed);
         const int conflict = conflictIndexOf(page, changed);
-        const bool marked = plan >= 0 ? model->changedSinceChosen(plan) && !model->included(plan)
+        const bool marked = plan >= 0 ? model->changedSinceChosen(plan) && !model->isStaged(plan)
                                       : conflict >= 0 && model->conflictChangedSinceChosen(conflict);
         std::cout << "  " << when << ": plan " << plan << ", decision " << conflict
                   << (marked ? ", marked" : ", NOT MARKED, or ticked") << std::endl;
@@ -948,10 +961,10 @@ void testMarkedUndo()
     saveAndWait(stick, page, true);
     assert(checkMarked("after the undo") && "Undo Last Save leaves the mark");
     const int again = planIndexOf(page, other);
-    assert(again >= 0 && model->included(again) && !model->changedSinceChosen(again)
-           && "the one it wrote is offered again, ticked as ever");
+    assert(again >= 0 && !model->isStaged(again) && !model->changedSinceChosen(again)
+           && "the one it wrote is offered again, as ever");
 
-    page.stageSelected();
+    page.setAllIncluded(true);
     saveAndWait(stick, page);
     assert(hotCue(trackOf(readRekordbox(stick), changed), 6) && "the DJ's cue is still there");
     assert(checkMarked("after another save"));

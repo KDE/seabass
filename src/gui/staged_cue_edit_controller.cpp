@@ -168,6 +168,13 @@ int StagedCueEditController::indexOfStagedKey(const QString &key)
 
 bool StagedCueEditController::stageChange(int index, const QString &key, std::unique_ptr<PendingChange> change)
 {
+    std::vector<RowChange> rows;
+    rows.push_back({index, key, std::move(change)});
+    return stageChanges(std::move(rows));
+}
+
+bool StagedCueEditController::stageChanges(std::vector<RowChange> rows)
+{
     if (!m_session) {
         setErrorMessage("This stick's library could not be identified; nothing was changed.");
         return false;
@@ -178,37 +185,62 @@ bool StagedCueEditController::stageChange(int index, const QString &key, std::un
         setErrorMessage(m_session->writeRefusalText());
         return false;
     }
-    QString changeId = change->id();
-    QString description = change->description();
-    if (!m_session->stage(std::move(change))) {
+    std::vector<StagedInfo> infos;
+    std::vector<std::pair<int, QString>> marks;
+    std::vector<std::unique_ptr<PendingChange>> changes;
+    for (RowChange &row : rows) {
+        infos.push_back({row.change->id(), row.change->description()});
+        marks.emplace_back(row.index, infos.back().description);
+        changes.push_back(std::move(row.change));
+    }
+    const bool staged = changes.size() == 1 ? m_session->stage(std::move(changes.front())) : m_session->stageAll(std::move(changes));
+    if (!staged) {
         return false;  // the session reported the lock refusal; the page shows it
     }
-    m_stagedByKey[key] = {changeId, description};
-    stagedPlanModel()->setStaged(index, true, description);
-    stagedPlanModel()->forgetChangedSinceChosen(index);
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        m_stagedByKey[rows[i].key] = infos[i];
+    }
+    stagedPlanModel()->setStagedRows(marks, true);
+    for (const RowChange &row : rows) {
+        stagedPlanModel()->forgetChangedSinceChosen(row.index);
+    }
     emit stagedChanged();
     return true;
 }
 
 void StagedCueEditController::unstage(int index)
 {
-    // Refused by the session while it writes: the model keeps the row too.
+    unstageRows({index});
+}
+
+void StagedCueEditController::unstageRows(const std::vector<int> &indices)
+{
+    // Refused by the session while it writes: the model keeps the rows too.
     if (m_session && m_session->writing()) {
         return;
     }
     StagedPlanModel *model = stagedPlanModel();
-    if (index < 0 || index >= model->planCount()) {
-        return;
+    QStringList ids;
+    std::vector<std::pair<int, QString>> marks;
+    for (const int index : indices) {
+        if (index < 0 || index >= model->planCount()) {
+            continue;
+        }
+        const auto it = m_stagedByKey.find(model->planKeyAt(index));
+        if (it == m_stagedByKey.end()) {
+            continue;
+        }
+        ids << it->second.changeId;
+        marks.emplace_back(index, QString());
+        m_stagedByKey.erase(it);
     }
-    auto it = m_stagedByKey.find(model->planKeyAt(index));
-    if (it == m_stagedByKey.end()) {
+    if (ids.isEmpty()) {
         return;
     }
     if (m_session) {
-        m_session->unstage(it->second.changeId);
+        m_session->unstageAll(ids);
     }
-    m_stagedByKey.erase(it);
-    model->setStaged(index, false, QString());
+    model->setStagedRows(marks, false);
     clearStagedStatusIfNothingStaged();
     emit stagedChanged();
 }

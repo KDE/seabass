@@ -104,7 +104,7 @@ TestCase {
         verify(!stickFixture.fileExists(saveNote), "no save note on the stick before the save");
         verify(ctrl.planCount > 0, "there is something to sync on this stick, so the save has work to be cut short in");
 
-        ctrl.stageSelected(false);  // every ready track starts ticked; decisions are never staged
+        ctrl.setAllIncluded(true);  // every ready track; decisions are never staged
         tryVerify(function() { return s.pendingCount > 0 && s.pendingCount === ctrl.stagedCount; }, 10000);
         const staged = s.pendingCount;
         console.log("  staged " + staged + " of " + ctrl.planCount);

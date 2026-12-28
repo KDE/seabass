@@ -618,7 +618,6 @@ Item {
             const c = controllerOf("seabass::gui::SyncController");
             if (!c || c.busy) return false;
             c.setAllIncluded(true);
-            c.stageSelected(false);
             return true;
         }
         if (name === "CleanupPage") {

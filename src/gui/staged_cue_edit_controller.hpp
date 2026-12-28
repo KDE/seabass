@@ -13,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <utility>
+#include <vector>
 
 #include "application/ports/cancellation_token.hpp"
 #include "gui/async_request.hpp"
@@ -187,6 +188,16 @@ protected:
     // which has already put a message in front of the user). Staging a
     // second change for the same key replaces the first.
     bool stageChange(int index, const QString &key, std::unique_ptr<PendingChange> change);
+    // The same for many rows at once: all of them, or none.
+    struct RowChange
+    {
+        int index = -1;
+        QString key;
+        std::unique_ptr<PendingChange> change;
+    };
+    bool stageChanges(std::vector<RowChange> rows);
+    // unstage() for many rows at once; one with nothing staged is passed by.
+    void unstageRows(const std::vector<int> &indices);
 
     // -1 when no row currently carries that key -- a rescan may have
     // dropped it while its change was still staged.

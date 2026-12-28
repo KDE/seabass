@@ -6475,6 +6475,34 @@ public:
         return true;
     }
 
+    // A whole library to sync: `count` tracks, one hot cue each.
+    Q_INVOKABLE bool fillMany(QObject *controller, int count)
+    {
+        auto *sync = qobject_cast<seabass::gui::SyncController *>(controller);
+        if (sync == nullptr) {
+            return false;
+        }
+        std::vector<seabass::domain::SyncPlan> plans;
+        for (int i = 0; i < count; ++i) {
+            seabass::domain::SyncPlan plan;
+            plan.kind = seabass::domain::SyncPlan::Kind::AOnly;
+            plan.direction = seabass::domain::SyncPlan::Direction::ToB;
+            plan.match.trackA.format = "rekordbox";
+            plan.match.trackB.format = "engine";
+            plan.match.trackA.sourceId = std::to_string(i + 1);
+            plan.match.trackB.sourceId = std::to_string(100000 + i);
+            plan.match.trackA.title = plan.match.trackB.title = "Track " + std::to_string(i + 1);
+            seabass::domain::CuePoint cue;
+            cue.kind = seabass::domain::CuePoint::Kind::Hot;
+            cue.hotCueNumber = 1;
+            cue.positionMs = 5000.0;
+            plan.match.trackA.cues = plan.cuesToApply = {cue};
+            plans.push_back(std::move(plan));
+        }
+        sync->plansModel()->setAnalysis(std::move(plans), {});
+        return true;
+    }
+
     // #516: a loop and a hot cue on one pad. A ready row whose Engine
     // loop goes onto another rekordbox pad (SyncPlan::padNote), a choice
     // between Engine's loop and the loop on pad 3 with its own buttons and

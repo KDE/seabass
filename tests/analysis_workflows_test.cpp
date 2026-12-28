@@ -13,6 +13,8 @@
 //                one cue and nothing else.
 //   plain-sync   A sync without a question onto rekordbox and OneLibrary
 //                keeps a pad's lack of colour.
+//   ticks        Sync Cue Points: what is ticked is what Save writes, an
+//                answered conflict too, and a list read again keeps it (#548).
 //   grids        Sync Cue Points leaves rekordbox's beat grid out where
 //                Engine's cues would stay off its beats, and says so (#414).
 //   grids-again  the same at the next sync, for a cue the first one copied
@@ -823,9 +825,7 @@ void syncCase(const fs::path &fixture)
     };
     const int leftover = rowOfFile();
     assert(leftover >= 0);
-    again.plansModel()->setAllIncluded(false);
-    again.plansModel()->setIncluded(leftover, true);
-    again.stageSelected();
+    again.setIncluded(leftover, true);
     assert(again.stagedCount() == 1);
     save(sessionOf(stick));
     invalidate(stick);
@@ -878,9 +878,7 @@ void plainSyncCase(const fs::path &fixture)
         }
     }
     assert(index >= 0 && "a pad only Engine holds is written without a question");
-    controller.plansModel()->setAllIncluded(false);
-    controller.plansModel()->setIncluded(index, true);
-    controller.stageSelected();
+    controller.setIncluded(index, true);
     assert(controller.stagedCount() == 1);
     save(sessionOf(stick));
     invalidate(stick);
@@ -956,6 +954,165 @@ void shiftRekordboxGrid(const Stick &stick, const std::string &file, int shiftMs
 
 // #414. Six tracks whose grid on Engine is one Seabass copied before, and
 // another in rekordbox since.
+// Pad `pad` of the track's row in one library (Libraries) `ms` later.
+void movePad(const Stick &stick, const std::string &file, std::size_t library, int pad, double ms)
+{
+    const Track row = rowsOf(stick, file)[library];
+    std::vector<CuePoint> cues = row.cues;
+    const auto moved = std::find_if(cues.begin(), cues.end(), [&](const CuePoint &cue) {
+        return cue.kind == CuePoint::Kind::Hot && cue.hotCueNumber == pad;
+    });
+    assert(moved != cues.end());
+    moved->positionMs += ms;
+    if (library == 1) {
+        infrastructure::onelibrary::OneLibraryCueWriter one(pathToUtf8(stick.pioneer()));
+        one.writeCuesForContents(one.contentIdsForFile(pathToUtf8(stick.audio(file))), cues);
+    } else {
+        assert(library == 2);
+        infrastructure::engine::LibdjinteropEngineCueWriter(pathToUtf8(stick.engine())).writeHotCues(row.sourceId, cues);
+    }
+    invalidate(stick);
+}
+
+// #548: a tick is the staging. One track with a conflict, and two whose cues
+// Engine lacks: one is ticked, one never is. (One track cannot have a
+// conflict and a row: whatever else is planned for its file waits for the
+// answer, CrossSourceConflictDetector::takeHotCueChoices.)
+void ticksCase(const fs::path &fixture)
+{
+    const std::string file = SyncFile;
+    const std::string other = Files[0];
+    const std::string never = Files[1];
+    const Stick stick = freshStick(fixture, "analysis_workflows_ticks", {file, other, never});
+    movePad(stick, file, 2, 1, 700.0);
+    for (const std::string &bare : {other, never}) {
+        infrastructure::engine::LibdjinteropEngineCueWriter(pathToUtf8(stick.engine()))
+            .writeHotCues(rowsOf(stick, bare)[2].sourceId, {});
+    }
+    invalidate(stick);
+
+    LibraryEditSession *session = sessionOf(stick);
+    SyncController page;
+    const auto nameOf = [](const Track &track) { return pathToUtf8(pathFromUtf8(track.filePath).filename()); };
+    const auto analyze = [&] {
+        page.analyze(stick.pioneerPath(), stick.enginePath());
+        waitFor("Sync's analysis", [&] { return !page.busy(); });
+        assert(page.errorMessage().isEmpty());
+    };
+    const auto plansOf = [&](const std::string &name) {
+        std::vector<int> found;
+        for (int i = 0; i < page.planCount(); ++i) {
+            if (nameOf(page.plansModel()->plans()[static_cast<std::size_t>(i)].match.trackA) == name) {
+                found.push_back(i);
+            }
+        }
+        return found;
+    };
+    const auto conflictsOf = [&](const std::string &name) {
+        std::vector<int> found;
+        for (int i = 0; i < page.conflictCount(); ++i) {
+            if (nameOf(page.plansModel()->conflicts()[static_cast<std::size_t>(i)].sourceA) == name) {
+                found.push_back(i);
+            }
+        }
+        return found;
+    };
+    const auto print = [&](const char *when) {
+        std::cout << when << ":\n";
+        for (int i = 0; i < page.planCount(); ++i) {
+            const auto &plan = page.plansModel()->plans()[static_cast<std::size_t>(i)];
+            std::cout << "  " << (page.plansModel()->isStaged(i) ? "[x] " : "[ ] ") << nameOf(plan.match.trackA) << " "
+                      << plan.match.trackA.format << (plan.direction == domain::SyncPlan::Direction::ToB ? " > " : " < ")
+                      << plan.match.trackB.format << "\n";
+        }
+        for (const auto &conflict : page.plansModel()->conflicts()) {
+            std::cout << "  ??? " << nameOf(conflict.sourceA) << " " << conflict.sourceA.format << " or "
+                      << conflict.sourceB.format << ", target " << conflict.target.format << ": " << conflict.reasonText << "\n";
+        }
+        std::cout << std::flush;
+    };
+
+    // Opened: nothing ticked, nothing to save, nothing to ask on leaving.
+    analyze();
+    print("opened");
+    assert(page.stagedCount() == 0 && page.selectedCount() == 0 && session->pendingCount() == 0);
+    assert(conflictsOf(file).size() == 1 && plansOf(file).empty());
+    assert(plansOf(other).size() == 1 && plansOf(never).size() == 1);
+
+    // Select All passes by a row marked as changed since it was chosen.
+    page.plansModel()->markChangedSinceChosen(page.plansModel()->markKeysAt(plansOf(other).front()));
+    page.setAllIncluded(true);
+    assert(page.stagedCount() == page.planCount() - 1 && !page.plansModel()->isStaged(plansOf(other).front()));
+    assert(page.plansModel()->isStaged(plansOf(never).front()));
+    page.setAllIncluded(false);
+    page.plansModel()->clearChangedSinceChosen();
+    assert(session->pendingCount() == 0);
+
+    // Answered, it is ticked. Read again, the answer stands, as do ticks.
+    page.resolveConflict(conflictsOf(file).front(), true);
+    assert(page.stagedCount() == 1 && session->pendingCount() == 1 && conflictsOf(file).empty());
+    page.setIncluded(plansOf(other).front(), true);
+    assert(session->pendingCount() == 2);
+    analyze();
+    print("read again");
+    assert(conflictsOf(file).empty() && "what is answered is not asked again");
+    assert(plansOf(file).size() == 1 && page.selectedCount() == 2 && page.stagedCount() == 2);
+    assert(session->pendingCount() == 2 && page.selectedElsewhereCount() == 0);
+    assert(page.plansModel()->isStaged(plansOf(other).front()));
+
+    // The cues it chose between change: the question is a new one, and
+    // nothing of the old answer is written.
+    movePad(stick, file, 2, 1, 700.0);
+    analyze();
+    print("changed since");
+    assert(conflictsOf(file).size() == 1 && plansOf(file).empty());
+    assert(page.stagedCount() == 1 && session->pendingCount() == 1);
+
+    // Unticked, the answer writes nothing and is asked again next time. An
+    // answer stands with the switches for the analysis turned since the list
+    // was read; a tick waits for the list to be read again.
+    assert(!seabass::application::SyncAnalysisPolicy::copyBeatGrids() && !seabass::application::SyncAnalysisPolicy::copyWaveforms());
+    seabass::application::SyncAnalysisPolicy::setExperimentalEnabled(true);
+    page.setIncluded(plansOf(never).front(), true);
+    assert(page.stagedCount() == 1 && !page.errorMessage().isEmpty());
+    page.resolveConflict(conflictsOf(file).front(), true);
+    seabass::application::SyncAnalysisPolicy::setExperimentalEnabled(false);
+    assert(page.errorMessage().isEmpty());
+    assert(session->pendingCount() == 2);
+    page.setIncluded(page.planCount() - 1, false);
+    assert(session->pendingCount() == 1 && conflictsOf(file).empty() && plansOf(file).size() == 1);
+    analyze();
+    assert(conflictsOf(file).size() == 1 && session->pendingCount() == 1);
+
+    // A tick the search hides is saved with the rest, and said.
+    page.search(QStringLiteral("no track is called this"));
+    assert(page.selectedVisibleCount() == 0 && page.selectedElsewhereCount() == 1);
+    page.setAllIncluded(false);
+    assert(session->pendingCount() == 1 && "Select None is for what is on show");
+    page.search(QString());
+
+    // Saved: what was ticked is gone from the list, and the third track is
+    // as it was.
+    const std::vector<Track> others = rowsOf(stick, never);
+    page.resolveConflict(conflictsOf(file).front(), true);
+    print("before the save");
+    assert(session->pendingCount() == 2 && page.stagedCount() == 2);
+    save(session);
+    assert(session->lastSummary().value("written").toInt() == 2 && session->lastSummary().value("skipped").toInt() == 0);
+    waitFor("the list read again", [&] { return !page.busy(); });
+    invalidate(stick);
+    analyze();
+    print("saved");
+    assert(page.stagedCount() == 0 && session->pendingCount() == 0);
+    assert(plansOf(file).empty() && conflictsOf(file).empty() && plansOf(other).empty() && conflictsOf(other).empty());
+    assert(plansOf(never).size() == 1);
+    // Listed and not ticked: as it was.
+    for (std::size_t i = 0; i < others.size(); ++i) {
+        sameCues(others[i], rowsOf(stick, never)[i], 0.0, never + " not ticked, " + Libraries[i]);
+    }
+    std::cout << "ticks OK\n";
+}
+
 void gridsCase(const fs::path &fixture)
 {
     const std::string Off = "beats-A-notag-44100.mp3";         // moved under a cue only Engine has so: left out, no row
@@ -1029,13 +1186,11 @@ void gridsCase(const fs::path &fixture)
         first.analyze(stick.pioneerPath(), stick.enginePath());
         waitFor("the first check", [&] { return !first.busy(); });
         assert(first.errorMessage().isEmpty());
-        first.plansModel()->setAllIncluded(false);
         const auto &plans = first.plansModel()->plans();
         for (std::size_t i = 0; i < plans.size(); ++i) {
             const std::string name = pathToUtf8(pathFromUtf8(plans[i].match.trackA.filePath).filename());
-            first.plansModel()->setIncluded(static_cast<int>(i), name == Off || name == Behind || name == Changed);
+            first.setIncluded(static_cast<int>(i), name == Off || name == Behind || name == Changed);
         }
-        first.stageSelected();
         assert(first.stagedCount() == 3);
         save(sessionOf(stick));
         invalidate(stick);
@@ -1151,8 +1306,7 @@ void gridsCase(const fs::path &fixture)
            == QStringLiteral("rekordbox's beat grid is left out for 1 track (%1): Engine's cue points would be off its beats. "
                              "Engine keeps its beat grid, and its cue points stay as they are.").arg(titleOf(Off)));
 
-    controller.plansModel()->setAllIncluded(true);
-    controller.stageSelected();
+    controller.setAllIncluded(true);
     const double lateAt = infrastructure::rekordbox::readBeatGrid(pathToUtf8(stick.pioneer()),
                                                                  rowsOf(stick, Changed)[0].sourceId)[94].timeMs - 200.0;
     std::vector<CuePoint> changed = rowsOf(stick, Changed)[2].cues;
@@ -1195,9 +1349,7 @@ void gridsCase(const fs::path &fixture)
     seabass::application::SyncAnalysisPolicy::set(true, true);
     analyze();
     expectText(Off, QStringLiteral("Waveform from rekordbox. ") + leftOut);
-    controller.plansModel()->setAllIncluded(false);
-    controller.plansModel()->setIncluded(rowTo(Off), true);
-    controller.stageSelected();
+    controller.setIncluded(rowTo(Off), true);
     assert(controller.stagedCount() == 1);
     save(sessionOf(stick));
     invalidate(stick);
@@ -1318,10 +1470,9 @@ void gridsAgainCase(const fs::path &fixture)
         assert(controller.errorMessage().isEmpty());
         std::cout << "page: " << controller.analysisUncheckedText().toStdString() << "\n";
         assert(controller.plansModel()->conflicts().empty());
-        controller.plansModel()->setAllIncluded(true);
     };
     const auto syncAll = [&] {
-        controller.stageSelected();
+        controller.setAllIncluded(true);
         save(sessionOf(stick));
         invalidate(stick);
     };
@@ -1614,7 +1765,7 @@ int main(int argc, char **argv)
     seabass::tests::assumeNothingElseRunning();
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
     if (argc != 3 && argc != 4) {
-        std::cerr << "usage: analysis_workflows_test <tests/fixtures/cue-offsets> restore|interrupted|sync|plain-sync|grids|grids-again|grid-cues|edits\n"
+        std::cerr << "usage: analysis_workflows_test <tests/fixtures/cue-offsets> restore|interrupted|sync|plain-sync|ticks|grids|grids-again|grid-cues|edits\n"
                      "       analysis_workflows_test <tests/fixtures/cue-offsets> grid-cues-stick|grid-cues-check <directory>\n";
         return 2;
     }
@@ -1647,6 +1798,8 @@ int main(int argc, char **argv)
         syncCase(fixture);
     } else if (scope == "plain-sync") {
         plainSyncCase(fixture);
+    } else if (scope == "ticks") {
+        ticksCase(fixture);
     } else if (scope == "grids") {
         gridsCase(fixture);
     } else if (scope == "grids-again") {

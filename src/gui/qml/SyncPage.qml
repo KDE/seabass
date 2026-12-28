@@ -13,7 +13,7 @@ import "common/SaveSummary.js" as SaveSummary
 //
 // Laid out like Clean Up, top to bottom: what this does, what is in scope,
 // the controls that act on the list, then the list. The header holds only
-// the breadcrumb -- the playlist, search and staging controls used to sit
+// the breadcrumb -- the playlist, search and selection controls used to sit
 // beside it, as far from the list they act on as the window allowed, and
 // ran off the edge of any narrower one.
 //
@@ -40,6 +40,8 @@ Page {
     // "" scopes analyze() to the whole library (every catalog present),
     // same empty-means-all convention every other picker in this app uses.
     property string selectedPlaylistName: ""
+    // Select All was pressed for this list: the questions it leaves are said.
+    property bool allSelected: false
 
     // From a decision whose side carries a 0:00 memory cue: Clean Up Stray
     // Cues is where that gets fixed. Main.qml pushes the page; this one
@@ -174,6 +176,7 @@ Page {
         return format === "engine" ? root.enginePath : root.rekordboxPath;
     }
     function analyzeInScope() {
+        root.allSelected = false;
         syncController.analyze(root.rekordboxPath, root.enginePath, root.selectedPlaylistName);
     }
     function plural(n, word) {
@@ -228,7 +231,7 @@ Page {
         return text;
     }
 
-    // The sentence under a row's waveforms: what staging or picking does,
+    // The sentence under a row's waveforms: what ticking or picking does,
     // in the numbers the row already showed.
     // A question's reason, then what picking does, as two paragraphs.
     function reasonThen(reason, rest) {
@@ -271,23 +274,23 @@ Page {
             }
             // The reason in full first, as above: the row's line may be cut.
             // One side's cues taken away: the reason says why, and only the
-            // side still offered is staged (round 4 of the review, N4).
+            // side still offered is written (round 4 of the review, N4).
             const offered = [0, 1].filter(i => row.offers[i] === true);
             if (row.samePair && offered.length === 1 && row.tracks[offered[0]]) {
-                return root.reasonThen(row.reason, root.formatLabel(row.tracks[offered[0]].side) + "'s cues are "
-                    + "staged onto the other copy, replacing its own. Nothing is written until Save.");
+                return root.reasonThen(row.reason, root.formatLabel(row.tracks[offered[0]].side) + "'s cues go "
+                    + "onto the other copy, replacing its own. Nothing is written until Save.");
             }
             if (row.samePair) {
-                return root.reasonThen(row.reason, "Whichever side you pick is staged onto the other copy, replacing "
+                return root.reasonThen(row.reason, "Whichever side you pick goes onto the other copy, replacing "
                     + "its cues. Nothing is written until Save.");
             }
             return root.reasonThen(row.reason, root.formatLabel(row.targetFormat) + " needs cues, but "
                 + root.formatLabel(row.tracks[0].side) + " and " + root.formatLabel(row.tracks[1].side)
-                + " disagree. The side you pick is staged onto " + root.formatLabel(row.targetFormat)
+                + " disagree. The side you pick goes onto " + root.formatLabel(row.targetFormat)
                 + ". Nothing is written until Save.");
         }
         if (row.analysisOnly) {
-            return "The cues are already in step. " + row.analysis + ". Nothing is written until Save.";
+            return "The cues are already in step. " + row.analysis + ". " + root.whatSaveDoes(row);
         }
         var change = row.cueChange;
         var source = root.formatLabel(row.sourceFormat);
@@ -312,7 +315,13 @@ Page {
             sentence += " and replaces " + root.plural(dropped, "cue") + " of its own";
         }
         const analysis = row.analysis.length > 0 ? " " + row.analysis + "." : "";
-        return sentence + "." + analysis + " Nothing is written until Save.";
+        return sentence + "." + analysis + " " + root.whatSaveDoes(row);
+    }
+
+    // What is ticked is what Save writes (#548); an answered question that is
+    // unticked is a row like any other.
+    function whatSaveDoes(row) {
+        return row.staged ? "Nothing is written until Save." : "Not ticked: Save leaves this track as it is.";
     }
 
     // Opens on the playlist last picked on any page with a picker.
@@ -359,15 +368,10 @@ Page {
         font.pointSize: Theme.fontTiny
         text: "CONFLICT"
     }
-    TextMetrics {
-        id: unstageMetrics
-        text: "Unstage"
-    }
     readonly property real catalogBadgeWidth: Math.ceil(catalogNameMetrics.advanceWidth) + 12
     readonly property real directionMarkWidth: Theme.iconSizeSmall * 0.75
     readonly property real cueColumnWidth: Math.ceil(cueSummaryMetrics.advanceWidth) + 1
     readonly property real statusColumnWidth: Math.ceil(statusBadgeMetrics.advanceWidth) + 12
-        + Theme.tightSpacing + Math.ceil(unstageMetrics.advanceWidth) + 2 * Theme.cardPadding
 
     // A catalog as Home shows it: an accent badge with its FormatLabels
     // name, in a slot as wide as the longest name so the arrow between two
@@ -595,8 +599,8 @@ Page {
         }
     }
 
-    // Staging is not destructive (Save is the step that writes, and
-    // cancelling it undoes every stage), so nothing asks before it. The
+    // A tick is not destructive (Save is the step that writes, and
+    // unticking takes it back), so nothing asks before it. The
     // one thing worth a word is a track Engine cannot take whole: its
     // eight pads were full, and the rest of the memory cues stay off it.
     MessageDialog {
@@ -663,7 +667,7 @@ Page {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 color: Theme.textMuted
-                text: "Lists every track whose cues differ between this stick's catalogs. Tick, stage, Save. "
+                text: "Lists every track whose cues differ between this stick's catalogs. Tick, then Save. "
                     + "Every catalog is backed up first; \"Undo Last Save\" puts every file back, as long as "
                     + "nothing else has written to the stick since."
             }
@@ -681,12 +685,12 @@ Page {
                     + "is kept, not copied: that is *keeps 1* on a row.\n\n"
                     + "## Needs a decision\n"
                     + "Both sides have hot cues and they differ. No timestamp can tell which you meant, "
-                    + "so you pick; the pick is staged at once.\n\n"
+                    + "so you pick; the track is then ticked, and Save writes it.\n\n"
                     + "## Memory cues on Engine\n"
                     + "Engine has no memory cues: a track there has eight hot-cue pads, eight saved loops "
                     + "and one cue point. Seabass does what Engine DJ's own import does: memory cues "
                     + "become hot cues on the free pads, memory loops become saved loops, and the earliest "
-                    + "memory cue is the cue point. Pads full: the rest stay off Engine, and staging says "
+                    + "memory cue is the cue point. Pads full: the rest stay off Engine, and the row says "
                     + "so. An Engine hot cue sitting where rekordbox has a memory cue is that memory cue, "
                     + "so a sync back never duplicates it.\n\n"
                     + "## Cues at 0:00\n"
@@ -703,7 +707,7 @@ Page {
                     + "One library in two formats, never synced against each other; every write to one is "
                     + "mirrored into the other.\n\n"
                     + "## Saving\n"
-                    + "Nothing is written until Save. Every catalog is backed up first; *Undo Last Save* "
+                    + "What is ticked is what Save writes, and nothing is written before. Every catalog is backed up first; *Undo Last Save* "
                     + "restores every file the last save touched. If a player or another program has written "
                     + "to the stick since, it restores nothing and says so, so that their changes stay.\n"
             }
@@ -772,11 +776,11 @@ Page {
             }
             StatFigure {
                 Layout.leftMargin: Theme.rowSpacing
-                // Staged syncs and staged moves of cues a few milliseconds
-                // off: the one Save writes both.
-                value: syncController.stagedCount + syncController.cueOffsetStagedCount
-                label: "staged"
-                valueColor: syncController.stagedCount + syncController.cueOffsetStagedCount > 0 ? Theme.warnText : Theme.text
+                objectName: "selectedFigure"
+                // Every ticked track, those the list does not show too.
+                value: syncController.stagedCount
+                label: "selected"
+                valueColor: syncController.stagedCount > 0 ? Theme.warnText : Theme.text
             }
         }
 
@@ -851,7 +855,8 @@ Page {
                 placeholder: "Search title or artist"
                 selectionEnabled: !syncController.busy && !syncController.writing
                     && syncController.visiblePlanCount > 0
-                selectAllTooltip: root.searching ? "Tick every track the search shows" : "Tick every track ready to sync"
+                selectAllTooltip: root.searching ? "Tick every track ready to sync that the search shows"
+                                                 : "Tick every track ready to sync"
                 summary: {
                     var shown = syncController.visiblePlanCount + syncController.visibleConflictCount;
                     var total = syncController.planCount + syncController.conflictCount;
@@ -859,47 +864,48 @@ Page {
                         ? shown + " of " + total + " shown · " + syncController.selectedVisibleCount + " selected"
                         : root.plural(total, "track") + " · " + syncController.selectedCount + " selected";
                 }
-                onSelectAllRequested: syncController.setAllIncluded(true)
-                onSelectNoneRequested: syncController.setAllIncluded(false)
+                onSelectAllRequested: {
+                    syncController.setAllIncluded(true);
+                    root.allSelected = true;
+                }
+                onSelectNoneRequested: {
+                    syncController.setAllIncluded(false);
+                    root.allSelected = false;
+                }
                 onSearchChanged: (text) => syncController.search(text)
             }
 
-            RowLayout {
+            // Not in a layout of its own: one with nothing to show in it takes
+            // half the page's height from the list on a narrow window.
+            Button {
+                objectName: "undoLastSaveButton"
                 Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
-                spacing: Theme.rowSpacing
-                Label {
-                    textFormat: Text.PlainText
-                    visible: syncController.stagedCount + syncController.cueOffsetStagedCount > 0
-                    text: (syncController.stagedCount + syncController.cueOffsetStagedCount) + " staged, not saved yet"
-                    color: Theme.warnText
-                    font.pointSize: Theme.fontSmall
-                }
-                Button {
-                    objectName: "undoLastSaveButton"
-                    text: "Undo Last Save"
-                    visible: syncController.canUndo
-                    enabled: !syncController.busy && !syncController.writing
-                    ToolTip.visible: hovered
-                    ToolTip.text: "Revert the last save: restores every file it touched to what it was before"
-                    onClicked: syncController.undoLastOperation()
-                }
-                Button {
-                    objectName: "stageSelectedButton"
-                    highlighted: true
-                    readonly property int stageable: root.searching
-                        ? syncController.selectedVisibleCount
-                        : syncController.selectedCount
-                    text: "Stage " + stageable + " Selected"
-                    enabled: !syncController.busy && !syncController.writing && stageable > 0
-                    ToolTip.visible: hovered
-                    ToolTip.text: root.searching
-                        ? "Stage every ticked track the search shows; Save writes them"
-                        : "Stage every ticked track; Save writes them"
-                    onClicked: syncController.stageSelected(root.searching)
-                }
+                text: "Undo Last Save"
+                visible: syncController.canUndo
+                enabled: !syncController.busy && !syncController.writing
+                ToolTip.visible: hovered
+                ToolTip.text: "Revert the last save: restores every file it touched to what it was before"
+                onClicked: syncController.undoLastOperation()
             }
         }
 
+        // What the ticks on show do not say (#548).
+        Label {
+            objectName: "selectionNote"
+            textFormat: Text.PlainText
+            readonly property int elsewhere: syncController.selectedElsewhereCount
+            readonly property int unanswered: root.allSelected ? syncController.visibleConflictCount : 0
+            visible: text.length > 0
+            text: [
+                elsewhere === 1 ? "1 ticked track is not in this list. Save writes it too."
+                    : elsewhere > 1 ? elsewhere + " ticked tracks are not in this list. Save writes them too." : "",
+                unanswered === 1 ? "1 conflict still needs your answer."
+                    : unanswered > 1 ? unanswered + " conflicts still need your answer." : ""
+            ].filter(t => t.length > 0).join(" ")
+            color: Theme.warnText
+            wrapMode: Text.WordWrap
+            Layout.fillWidth: true
+        }
         Label {
             textFormat: Text.PlainText
             visible: syncController.errorMessage.length > 0
@@ -1088,8 +1094,8 @@ Page {
                         text: sectionHeader.decisions
                             ? "Seabass cannot tell which side is right. Pick the side that should be on both."
                             : syncController.analysisOnlyCount > 0
-                            ? "One side has cues, a beat grid or a waveform the other lacks. Staging copies them across."
-                            : "One side has cues the other lacks. Staging copies them across."
+                            ? "One side has cues, a beat grid or a waveform the other lacks. Tick the tracks to sync: Save writes them."
+                            : "One side has cues the other lacks. Tick the tracks to sync, or Select All: Save writes them."
                     }
                 }
             }
@@ -1116,7 +1122,6 @@ Page {
                 // Whether each side may be picked: #516's last check takes
                 // away an answer that would lose a loop.
                 required property var offers
-                required property bool included
                 required property bool staged
                 required property string stagedDescription
                 // Cues in step, only rekordbox's analysis to copy.
@@ -1147,8 +1152,14 @@ Page {
                 note: needsDecision ? reason : [reason, analysis].filter(t => t.length > 0).join(" ")
                 selectable: !needsDecision
                 reserveSelectionSpace: true
-                selected: included
-                selectTooltip: staged ? "Already staged; Unstage takes it out" : "Include this track when staging"
+                selected: staged
+                // Both would write this track's cues.
+                readonly property bool cuesMoving: syncController.cueOffsetStagedCount > 0 && !needsDecision
+                    && syncController.cuesBeingMoved(planIndex)
+                selectionHeld: cuesMoving
+                selectTooltip: cuesMoving ? "This track's cues are being moved. Unstage that first."
+                    : staged ? stagedDescription + "\n\nNot on the stick yet: press Save."
+                    : "Sync this track: Save writes it"
                 onSelectionToggled: (checked) => syncController.setIncluded(row.planIndex, checked)
                 onExpandToggled: row.expanded = !row.expanded
 
@@ -1219,20 +1230,6 @@ Page {
                                 : root.formatLabel(row.targetFormat) + " needs cues, but "
                                   + root.formatLabel(row.tracks[0].side) + " and "
                                   + root.formatLabel(row.tracks[1].side) + " disagree."
-                        }
-                        StatusBadge {
-                            visible: row.staged
-                            label: "STAGED"
-                            badgeColor: Theme.warnText
-                            tooltipText: row.stagedDescription + "\n\nNot on the stick yet: press Save."
-                        }
-                        ToolButton {
-                            visible: row.staged
-                            text: "Unstage"
-                            enabled: !syncController.writing
-                            ToolTip.visible: hovered
-                            ToolTip.text: "Take this track back out of the changes to save"
-                            onClicked: syncController.unstage(row.planIndex)
                         }
                     },
                     SeabassIcon {
@@ -1333,9 +1330,9 @@ Page {
                                         actionText: !row.needsDecision || row.offers[index] !== true ? ""
                                             : (row.optionLabels[index] || "Use These Cues")
                                         actionTooltip: row.samePair
-                                            ? "Stage these cues onto the other catalog's copy of this track, "
+                                            ? "Put these cues onto the other catalog's copy of this track, "
                                               + "replacing its own; Save writes it"
-                                            : "Stage copying these cue points onto the "
+                                            : "Copy these cue points onto the "
                                               + root.formatLabel(row.targetFormat) + " copy; Save writes it"
                                         showJunkNote: row.needsDecision && row.junkCues[index] === true
                                         onActionTriggered: syncController.resolveConflict(row.conflictIndex, sideCard.index === 0)
@@ -1358,7 +1355,7 @@ Page {
                                 ToolTip.text: {
                                     const own = row.tracks.find(t => t.side !== "engine");
                                     const other = root.formatLabel(own ? own.side : "rekordbox");
-                                    return "Stage giving Engine DJ the loop on " + other + "'s pad as well; "
+                                    return "Give Engine DJ the loop on " + other + "'s pad as well; "
                                         + (row.keepBothLabel === "Keep Both" ? "Engine DJ keeps its own loop too"
                                                                              : "Engine DJ's own loop stays off " + other)
                                         + ". Save writes it";

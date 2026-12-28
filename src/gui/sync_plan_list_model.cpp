@@ -154,7 +154,6 @@ QVariant SyncPlanListModel::data(const QModelIndex &index, int role) const
             return QVariantList{conflict.sourceAHasJunkCue, conflict.sourceBHasJunkCue};
         case ReasonRole:
             return reasonOf(conflict);
-        case IncludedRole:
         case StagedRole:
             return false;
         case StagedDescriptionRole:
@@ -211,17 +210,26 @@ QVariant SyncPlanListModel::data(const QModelIndex &index, int role) const
     }
     case JunkCuesRole:
         return QVariantList{false, false};
-    case ReasonRole:
-        // What happens to Engine's loops on rekordbox's pads (#516).
-        return QString::fromStdString(plan.padNote);
+    case ReasonRole: {
+        // What happens to Engine's loops on rekordbox's pads (#516), and the
+        // cues that find no free pad on Engine.
+        QStringList said;
+        if (!plan.padNote.empty()) {
+            said << QString::fromStdString(plan.padNote);
+        }
+        if (targetOf(plan).format == "engine" && !plan.cuesLeftOut.empty()) {
+            if (const std::string leftOut = domain::describeCuesLeftOut(plan.cuesLeftOut, plan.padNote); !leftOut.empty()) {
+                said << QString::fromStdString(leftOut) + QLatin1Char('.');
+            }
+        }
+        return said.join(QLatin1Char(' '));
+    }
     case OptionLabelsRole:
         return QVariantList{QString(), QString()};
     case KeepBothLabelRole:
         return QString();
     case OffersRole:
         return QVariantList{false, false};
-    case IncludedRole:
-        return static_cast<bool>(m_included[row.index]);
     case StagedRole:
         return !m_stagedDescriptions[row.index].isEmpty();
     case StagedDescriptionRole:
@@ -253,7 +261,6 @@ QHash<int, QByteArray> SyncPlanListModel::roleNames() const
         {CueChangeRole, "cueChange"},
         {JunkCuesRole, "junkCues"},
         {ReasonRole, "reason"},
-        {IncludedRole, "included"},
         {StagedRole, "staged"},
         {StagedDescriptionRole, "stagedDescription"},
         {AnalysisOnlyRole, "analysisOnly"},
@@ -296,14 +303,6 @@ void SyncPlanListModel::setAnalysis(std::vector<domain::SyncPlan> plans,
         m_analysis.push_back({true, track.analysis, track.analysisDigest});
     }
     m_stagedDescriptions.assign(m_plans.size(), QString());
-    m_included.assign(m_plans.size(), true);
-    // Read again, a row the save left alone holds what the stick has now,
-    // which nobody has chosen yet (#425).
-    for (std::size_t i = 0; i < m_plans.size(); ++i) {
-        if (changedSinceChosen(static_cast<int>(i))) {
-            m_included[i] = false;
-        }
-    }
     m_conflicts = std::move(conflicts);
     rebuildRows();
     endResetModel();
@@ -325,7 +324,6 @@ void SyncPlanListModel::addPlan(domain::SyncPlan plan)
     m_plans.push_back(std::move(plan));
     m_analysis.push_back(PlanAnalysis{});
     m_stagedDescriptions.push_back(QString());
-    m_included.push_back(true);
     if (visible) {
         m_rows.insert(m_rows.begin() + row, Row{false, planIndex});
         endInsertRows();
@@ -371,7 +369,6 @@ void SyncPlanListModel::removePlanAt(int index)
     m_plans.erase(m_plans.begin() + index);
     m_analysis.erase(m_analysis.begin() + index);
     m_stagedDescriptions.erase(m_stagedDescriptions.begin() + index);
-    m_included.erase(m_included.begin() + index);
     // Every row past the removed plan points one further than it should
     // now, whether or not the removed one was itself on screen.
     for (Row &r : m_rows) {
@@ -401,41 +398,6 @@ void SyncPlanListModel::setFilter(const QString &query)
 bool SyncPlanListModel::isPlanVisible(int planIndex) const
 {
     return planIndex >= 0 && rowOfPlan(static_cast<std::size_t>(planIndex)) >= 0;
-}
-
-void SyncPlanListModel::setIncluded(int planIndex, bool included)
-{
-    if (planIndex < 0 || static_cast<std::size_t>(planIndex) >= m_plans.size()) {
-        return;
-    }
-    if (included) {
-        forgetChangedSinceChosen(planIndex);
-    }
-    m_included[static_cast<std::size_t>(planIndex)] = included;
-    const int row = rowOfPlan(static_cast<std::size_t>(planIndex));
-    if (row >= 0) {
-        emit dataChanged(this->index(row), this->index(row), {IncludedRole});
-    }
-    emit countsChanged();
-}
-
-void SyncPlanListModel::setAllIncluded(bool included)
-{
-    for (const Row &row : m_rows) {
-        if (!row.decision && !(included && changedSinceChosen(static_cast<int>(row.index)))) {
-            m_included[row.index] = included;
-        }
-    }
-    if (!m_rows.empty()) {
-        emit dataChanged(index(0), index(static_cast<int>(m_rows.size()) - 1), {IncludedRole});
-    }
-    emit countsChanged();
-}
-
-bool SyncPlanListModel::included(int planIndex) const
-{
-    return planIndex >= 0 && static_cast<std::size_t>(planIndex) < m_included.size()
-        && m_included[static_cast<std::size_t>(planIndex)];
 }
 
 bool SyncPlanListModel::isAnalysisOnly(int planIndex) const
@@ -514,7 +476,7 @@ int SyncPlanListModel::selectedCount() const
 {
     int count = 0;
     for (int i = 0; i < planCount(); ++i) {
-        if (included(i) && !isStaged(i)) {
+        if (isStaged(i)) {
             count++;
         }
     }
@@ -525,8 +487,7 @@ int SyncPlanListModel::selectedVisibleCount() const
 {
     int count = 0;
     for (const Row &row : m_rows) {
-        const int i = static_cast<int>(row.index);
-        if (!row.decision && included(i) && !isStaged(i)) {
+        if (!row.decision && isStaged(static_cast<int>(row.index))) {
             count++;
         }
     }
@@ -567,13 +528,8 @@ bool SyncPlanListModel::conflictChangedSinceChosen(int conflictIndex) const
 
 void SyncPlanListModel::applyChangedMarks()
 {
-    for (int i = 0; i < planCount(); ++i) {
-        if (changedSinceChosen(i)) {
-            m_included[static_cast<std::size_t>(i)] = false;
-        }
-    }
     if (!m_rows.empty()) {
-        emit dataChanged(index(0), index(static_cast<int>(m_rows.size()) - 1), {IncludedRole, ChangedSinceChosenRole});
+        emit dataChanged(index(0), index(static_cast<int>(m_rows.size()) - 1), {ChangedSinceChosenRole});
     }
     emit countsChanged();
 }
@@ -587,6 +543,25 @@ void SyncPlanListModel::setStaged(int index, bool staged, const QString &descrip
     const int row = rowOfPlan(static_cast<std::size_t>(index));
     if (row >= 0) {
         emit dataChanged(this->index(row), this->index(row), {StagedRole, StagedDescriptionRole, ChangedSinceChosenRole});
+    }
+    emit countsChanged();
+}
+
+void SyncPlanListModel::setStagedRows(const std::vector<std::pair<int, QString>> &rows, bool staged)
+{
+    if (rows.size() == 1) {
+        setStaged(rows.front().first, staged, rows.front().second);
+        return;
+    }
+    for (const auto &[index, description] : rows) {
+        if (index >= 0 && static_cast<std::size_t>(index) < m_plans.size()) {
+            m_stagedDescriptions[static_cast<std::size_t>(index)] = staged ? description : QString();
+        }
+    }
+    // Once for all: Select All on a whole library is thousands of rows.
+    if (!m_rows.empty()) {
+        emit dataChanged(index(0), index(static_cast<int>(m_rows.size()) - 1),
+                         {StagedRole, StagedDescriptionRole, ChangedSinceChosenRole});
     }
     emit countsChanged();
 }

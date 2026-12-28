@@ -155,7 +155,7 @@ int main()
         {"src/gui/qml/SettingsPage.qml", 1},
         {"src/gui/qml/StarRating.qml", 1},
         {"src/gui/qml/StickBackupPage.qml", 2},
-        {"src/gui/qml/SyncPage.qml", 9},
+        {"src/gui/qml/SyncPage.qml", 7},
         {"src/gui/qml/TrackCommentEditor.qml", 1},
         {"src/gui/qml/TrackDetailPage.qml", 1},
         {"src/gui/qml/TrackDragItem.qml", 3},

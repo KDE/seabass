@@ -1627,7 +1627,7 @@ VirtualStick syncedStickNamed(const fs::path &fixture, const std::string &name,
     App app(stick);
     SyncController sync;
     app.scan(sync);
-    sync.stageSelected();
+    sync.setAllIncluded(true);
     need(app.write(false).empty(), "Sync copies rekordbox's cues to Engine");
     need(waitUntil([&] { return !sync.busy(); }), "the scan after the save ends");
     return stick;
@@ -1734,7 +1734,7 @@ void damagedCueLists(Check &check, const fs::path &fixture)
                 } else {
                     app.scan(sync);
                     std::cout << "  " << name << ": " << sync.planCount() << " offered, " << sync.conflictCount() << " conflict(s)" << std::endl;
-                    sync.stageSelected();
+                    sync.setAllIncluded(true);
                 }
                 // Left alone, and said by name, unless the modern lists hold
                 // what the damaged one does.
@@ -2143,7 +2143,7 @@ void earlyCuesStay(Check &check, const fs::path &fixture)
     // loop goes to Engine first, Engine's pad to rekordbox with the next sync.
     bool saved = true;
     for (int syncs = 0; syncs < 2 && saved && sync.planCount() > 0; ++syncs) {
-        sync.stageSelected();
+        sync.setAllIncluded(true);
         saved = app.session->pendingCount() > 0 && app.write(false).empty();
         need(waitUntil([&] { return !sync.busy(); }), "the scan after the save ends");
         app.scan(sync);

@@ -3,9 +3,8 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 // The Sync Cue Points list, on its own. Decisions come before the tracks
-// ready to sync; the search narrows both sections without losing a tick;
-// Select All and Select None reach only what the search shows; a staged
-// track is not counted as waiting to be staged; and removing a track the
+// ready to sync; the search narrows both sections without losing a tick; a
+// tick is a staged track (#548), and none is there from the start; and removing a track the
 // search hides leaves every other row pointing at the right plan.
 
 #include <QCoreApplication>
@@ -118,15 +117,15 @@ int main(int argc, char **argv)
         assert(at(model, 0, SyncPlanListModel::SectionRole).toString() == "decision");
         assert(at(model, 0, SyncPlanListModel::ConflictIndexRole).toInt() == 0);
         assert(at(model, 0, SyncPlanListModel::PlanIndexRole).toInt() == -1);
-        assert(at(model, 0, SyncPlanListModel::IncludedRole).toBool() == false && "a decision has no tick");
+        assert(at(model, 0, SyncPlanListModel::StagedRole).toBool() == false && "a decision has no tick");
         for (int row = 1; row < 4; ++row) {
             assert(at(model, row, SyncPlanListModel::SectionRole).toString() == "ready");
             assert(at(model, row, SyncPlanListModel::PlanIndexRole).toInt() == row - 1);
-            assert(at(model, row, SyncPlanListModel::IncludedRole).toBool() && "ready tracks start ticked");
+            assert(!at(model, row, SyncPlanListModel::StagedRole).toBool() && "no track starts ticked");
         }
-        assert(model.selectedCount() == 3);
+        assert(model.selectedCount() == 0);
         assert(model.conflictCount() == 1);
-        std::cout << "case 1 (decisions before ready tracks, all ready tracks ticked) OK\n";
+        std::cout << "case 1 (decisions before ready tracks, none ticked) OK\n";
     }
 
     // Each row counts its cues the way the page shows them, and lists its
@@ -144,10 +143,9 @@ int main(int argc, char **argv)
         std::cout << "case 2 (cue summaries: gained, kept, and a decision's two options) OK\n";
     }
 
-    // The search narrows both sections, and Select None reaches only what
-    // it shows. Ticks survive the search coming and going.
+    // The search narrows both sections. Ticks survive it coming and going.
     {
-        model.setIncluded(1, false);  // Loop In Loop, before searching
+        model.setStagedRows({{0, "Copy 4 hot"}, {2, "Copy 1 hot"}}, true);
         model.setFilter("kollektiv");
         assert(model.rowCount() == 2);
         assert(at(model, 0, SyncPlanListModel::SectionRole).toString() == "decision");
@@ -155,29 +153,59 @@ int main(int argc, char **argv)
         assert(model.visibleConflictCount() == 1 && model.visiblePlanCount() == 1);
         assert(model.isPlanVisible(2) && !model.isPlanVisible(0));
 
-        model.setAllIncluded(false);
-        assert(!model.included(2));
-        assert(model.included(0) && "Select None must not reach a track the search hides");
-        assert(model.selectedVisibleCount() == 0);
-        assert(model.selectedCount() == 1);
+        assert(model.selectedVisibleCount() == 1 && model.selectedCount() == 2);
+        model.setStagedRows({{2, QString()}}, false);
+        assert(model.selectedVisibleCount() == 0 && model.selectedCount() == 1);
 
         model.setFilter("");
         assert(model.rowCount() == 4);
-        assert(!model.included(1) && "a tick made before the search is still there after it");
+        assert(model.isStaged(0) && !model.isStaged(1) && !model.isStaged(2)
+               && "a tick made before the search is still there after it");
+        model.clearStaged();
         std::cout << "case 3 (search narrows both sections; selection stays within it) OK\n";
     }
 
-    // A staged track is not waiting to be staged, however it is ticked --
-    // and the count moves even when the search hides the track.
+    // Select All is told once, not once a row; a single tick tells its row.
+    {
+        std::vector<std::pair<int, int>> told;
+        const auto listening = QObject::connect(
+            &model, &QAbstractItemModel::dataChanged,
+            [&told](const QModelIndex &from, const QModelIndex &to) { told.emplace_back(from.row(), to.row()); });
+        const int before = countSignals;
+        model.setStagedRows({{0, "Copy 4 hot"}, {1, "Copy 3 hot"}, {2, "Copy 1 hot"}}, true);
+        assert(told.size() == 1 && told[0] == std::make_pair(0, model.rowCount() - 1));
+        assert(countSignals == before + 1);
+        told.clear();
+        model.setStagedRows({{1, QString()}}, false);
+        assert(told.size() == 1 && told[0].first == told[0].second);
+        QObject::disconnect(listening);
+        model.clearStaged();
+        std::cout << "case 3a (many ticks are one signal) OK\n";
+    }
+
+    // The cues that find no free pad on Engine are named on the row.
+    {
+        SyncPlan tight = plan(track("rekordbox", "r8", "Tight", "Pads", {hot(1, 1000)}),
+                              track("engine", "e8", "Tight", "Pads", {}));
+        tight.cuesLeftOut = {hot(2, 5000)};
+        SyncPlanListModel said;
+        said.setAnalysis({tight, loopInLoop()}, {});
+        const std::string words = seabass::domain::describeCuesLeftOut(tight.cuesLeftOut, tight.padNote);
+        assert(!words.empty() && at(said, 0, SyncPlanListModel::ReasonRole).toString().contains(QString::fromStdString(words)));
+        assert(at(said, 1, SyncPlanListModel::ReasonRole).toString().isEmpty());
+        std::cout << "case 3b (cues left out are said on the row) OK\n";
+    }
+
+    // The count moves even when the search hides the track.
     {
         model.setFilter("loop");
         const int before = countSignals;
         model.setStaged(0, true, "Copy 4 hot");  // Rej, hidden by the search
         assert(countSignals > before && "a hidden staged mark still moves the counts");
-        assert(model.selectedCount() == 0);
-        model.setIncluded(2, true);
-        assert(model.selectedCount() == 1);
-        std::cout << "case 4 (staged tracks are not counted as selected) OK\n";
+        assert(model.selectedCount() == 1 && model.selectedVisibleCount() == 0);
+        model.setStaged(2, true, "Copy 1 hot");
+        assert(model.selectedCount() == 2);
+        std::cout << "case 4 (a tick the search hides is counted) OK\n";
     }
 
     // Removing a plan the search hides keeps every row on the right plan.
@@ -187,8 +215,7 @@ int main(int argc, char **argv)
         assert(model.rowCount() == 1);
         assert(at(model, 0, SyncPlanListModel::PlanIndexRole).toInt() == 0);
         assert(model.plans()[0].match.trackA.title == "Loop In Loop");
-        assert(!model.isStaged(0) && !model.isStaged(1) && "the staged mark leaves with its plan");
-        assert(!model.included(0) && model.included(1) && "ticks move with their plans");
+        assert(!model.isStaged(0) && model.isStaged(1) && "ticks move with their plans");
         std::cout << "case 5 (removing a hidden plan re-points the remaining rows) OK\n";
     }
 
@@ -202,7 +229,7 @@ int main(int argc, char **argv)
         model.addPlan(flaschenpostEdit());
         assert(model.rowCount() == 3);
         assert(at(model, 2, SyncPlanListModel::PlanIndexRole).toInt() == 2);
-        assert(model.included(2));
+        assert(!model.isStaged(2) && "whoever staged it ticks it");
 
         model.setFilter("nothing matches this");
         assert(model.rowCount() == 0);
@@ -262,8 +289,8 @@ int main(int argc, char **argv)
     }
 
     // A row the last save left alone, changed on the stick since it was
-    // chosen (#425): read again it is not ticked, and Select All leaves it
-    // out, until it is ticked on its own. Any track of the pair names it.
+    // chosen (#425): read again it is marked, and Select All leaves it
+    // out (SyncController), until it is ticked on its own. Any track of the pair names it.
     {
         using Model = SyncPlanListModel;
         Model marks;
@@ -277,20 +304,16 @@ int main(int argc, char **argv)
         // The stick read again, with the pair the other way round.
         SyncPlan turned = plan(rej().match.trackB, rej().match.trackA);
         marks.setAnalysis({loopInLoop(), turned}, {flaschenpost()});
-        assert(marks.included(0) && "a row nobody touched is ticked as ever");
-        assert(!marks.included(1) && marks.changedSinceChosen(1) && "the marked one is not, turned round or not");
+        assert(!marks.changedSinceChosen(0) && marks.changedSinceChosen(1) && "the marked one is, turned round or not");
         assert(at(marks, 2, Model::ChangedSinceChosenRole).toBool() && !at(marks, 1, Model::ChangedSinceChosenRole).toBool()
                && !at(marks, 0, Model::ChangedSinceChosenRole).toBool() && "and the page is told");
-        assert(marks.selectedCount() == 1);
-        marks.setAllIncluded(false);
-        marks.setAllIncluded(true);
-        assert(marks.included(0) && !marks.included(1) && "Select All leaves it out");
 
         // Ticked by hand it is chosen again, and stays so.
-        marks.setIncluded(1, true);
-        assert(marks.included(1) && !marks.changedSinceChosen(1));
+        marks.setStaged(1, true, "Copy 4 hot");
+        marks.forgetChangedSinceChosen(1);
+        assert(marks.isStaged(1) && !marks.changedSinceChosen(1));
         marks.setAnalysis({loopInLoop(), turned}, {flaschenpost()});
-        assert(marks.included(1));
+        assert(!marks.changedSinceChosen(1));
 
         // One that needs a decision now is marked as well.
         marks.markChangedSinceChosen({"engine:e4"});
@@ -300,8 +323,8 @@ int main(int argc, char **argv)
 
         // The same id in another library is another track.
         marks.markChangedSinceChosen({"onelibrary:r1"});
-        assert(!marks.changedSinceChosen(1) && marks.included(1));
-        std::cout << "case 8 (a row changed since it was chosen is not ticked again) OK\n";
+        assert(!marks.changedSinceChosen(1));
+        std::cout << "case 8 (a row changed since it was chosen is marked) OK\n";
     }
 
     // #516: a ready row says where Engine's loop goes in its own words

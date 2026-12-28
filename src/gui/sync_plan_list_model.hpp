@@ -84,10 +84,11 @@ struct SyncAnalysisOnlyTrack
 // virtualized like everything else.
 //
 // Selection and search work the way Clean Up's do (CleanupPlanListModel):
-// every ready track starts ticked; the search is a filter over the rows
-// already loaded, not a rescan, and never touches a tick; Select All and
-// Select None reach only the rows the search shows. Decisions carry no
-// tick at all -- they cannot be staged until someone picks a side.
+// the search is a filter over the rows already loaded, not a rescan, and
+// never touches a tick; Select All and Select None reach only the rows the
+// search shows. The tick is not the model's to keep: it is the row being
+// staged (#548). Decisions carry none -- they cannot be staged until
+// someone picks a side.
 //
 // A ready track is either a cue sync (with, for cues going from rekordbox
 // to Engine with Preferences' analysis switches on, what its Engine copy
@@ -141,14 +142,15 @@ public:
         // Per option of a decision: whether it carries a memory cue at 0:00
         // that is usually an accident. Two falses on a ready track.
         JunkCuesRole,
-        IncludedRole,
-        // This plan is staged in the edit session: what Save will write.
+        // The row's tick: its plan is staged in the edit session, which is
+        // what Save writes (#548). Never on a decision.
         StagedRole,
         StagedDescriptionRole,
         // A decision: why it needs one (CrossSourceSyncConflict::reasonText),
         // and on a second line the cues a pick writing Engine leaves off it.
         // On a ready track what happens to Engine's loops on rekordbox's
-        // pads (SyncPlan::padNote, #516), mostly empty.
+        // pads (SyncPlan::padNote, #516) and the cues Engine has no pad for,
+        // mostly empty.
         ReasonRole,
         // A ready track whose cues are already in step and that gets only
         // rekordbox's analysis (SyncAnalysisOnlyTrack).
@@ -177,8 +179,7 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
-    // A fresh analysis: every ready track ticked, nothing staged. The
-    // current search stays applied -- it is the page's, not the scan's.
+    // A fresh analysis, nothing ticked. The current search stays applied -- it is the page's, not the scan's.
     //
     // Waveforms are NOT carried here. They used to be precomputed for
     // every actionable track during the scan, which on a stick where most
@@ -205,8 +206,8 @@ public:
     int analysisOnlyCount() const;
     const std::vector<domain::CrossSourceSyncConflict> &conflicts() const { return m_conflicts; }
 
-    // A decision made: the pick becomes an ordinary plan, appended ticked,
-    // and the decision leaves. See SyncController::resolveConflict().
+    // A decision made: the pick becomes an ordinary plan, appended, and
+    // the decision leaves. See SyncController::resolveConflict().
     void addPlan(domain::SyncPlan plan);
     void removeConflictAt(int conflictIndex);
 
@@ -216,21 +217,12 @@ public:
     QString filter() const { return m_filter; }
     bool isPlanVisible(int planIndex) const;
 
-    // Ticking a row marked as changed since it was chosen takes it again,
-    // and its mark goes.
-    void setIncluded(int planIndex, bool included);
-    // Only the ready tracks the search shows, and no marked one: each of
-    // those is looked at and ticked on its own.
-    void setAllIncluded(bool included);
-    bool included(int planIndex) const;
     bool isStaged(int planIndex) const;
 
     int conflictCount() const { return static_cast<int>(m_conflicts.size()); }
     int visiblePlanCount() const;
     int visibleConflictCount() const;
-    // Ticked and not staged yet -- exactly what Stage Selected would
-    // stage, which is why a staged track does not count however it is
-    // ticked.
+    // Ticked rows of the list.
     int selectedCount() const;
     int selectedVisibleCount() const;
 
@@ -242,6 +234,7 @@ public:
     // also the staged change's key.
     QString planKeyAt(int index) const override;
     void setStaged(int index, bool staged, const QString &description) override;
+    void setStagedRows(const std::vector<std::pair<int, QString>> &rows, bool staged) override;
     void removePlanAt(int index) override;
     void clearStaged() override;
     // Both tracks of the pair: read again, its cues may go the other way,
@@ -292,7 +285,6 @@ private:
 
     std::vector<domain::SyncPlan> m_plans;
     std::vector<QString> m_stagedDescriptions;  // empty = not staged; parallel to m_plans
-    std::vector<bool> m_included;               // parallel to m_plans
     struct PlanAnalysis
     {
         bool only = false;
