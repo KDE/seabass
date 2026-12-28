@@ -2492,6 +2492,8 @@ TestCase {
             compare(toast.title, "Saved to WS_NEW");
             for (const kind of ["done", "warning", "info"]) {
                 if (kind === "warning") {
+                    // The queue keeps a warning waiting behind what is up.
+                    toast.dismiss();
                     toast.say("2 more were left alone. Their track details show what the stick has now, and what is "
                               + "staged again.", {kind: "warning"});
                 } else if (kind === "info") {
@@ -2499,7 +2501,9 @@ TestCase {
                     toast.say("USB Stick WS_NEW is back. Your staged changes are still there.", {kind: "info"});
                 }
                 compare(toast.kind, kind);
-                tryCompare(toast.cardItem, "opacity", 1, 3000);
+                // Settled: faded in and risen into its place, so the
+                // picture shows where it stands, not a moment of its way.
+                tryVerify(() => toast.cardItem.opacity === 1 && toast.cardItem.rise === 0, 3000, "the card settled");
                 waitForRendering(page);
                 saveScreenshot(testCase, "browse_card_" + kind);
             }

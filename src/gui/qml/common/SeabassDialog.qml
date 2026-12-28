@@ -644,6 +644,10 @@ Dialog {
     // its own runs it as well as this one: a handler in the deriving file
     // does not replace the one here (tst_DialogPlacement checks both).
     onOpened: Qt.callLater(root.focusDefaultFooterButton)
+    // The window's message card holds its time while a dialog is up
+    // (ToastHost, #546).
+    onVisibleChanged: root.visible ? WindowToast.modalOpened(root) : WindowToast.modalClosed(root)
+    Component.onDestruction: WindowToast.modalClosed(root)
 
     // As tall as the body, up to what the window has room for; the rest
     // scrolls. Bound here for every dialog: the desktop style gives a

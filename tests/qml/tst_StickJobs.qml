@@ -836,9 +836,11 @@ TestCase {
         verify(player.hasTrack, "a backup only reads the stick: it plays on");
         controllerFixture.releaseStickJob(stick);
 
-        toast.text = "";
+        toast.clear();
         verify(holdJob(stick, "restore"), "the restore onto its stick");
         tryCompare(player, "hasTrack", false, 5000, "the track stops as the restore starts");
+        compare(toast.showing, true, "the card is up");
+        tryCompare(toast.cardItem, "opacity", 1, 3000, "and seen");
         compare(toast.text, "The track stopped. Seabass is restoring a backup to JOBSTICK right now. Play its tracks "
                 + "when the restore is done.");
         compare(toast.kind, "warning", "what did not happen (#546)");
@@ -853,9 +855,12 @@ TestCase {
 
         // Nor is one loaded while the restore runs (a playlist window of
         // the page, the queue), and what plays elsewhere plays on.
-        toast.text = "";
+        // What is up gives way first: the queue keeps it waiting otherwise.
+        toast.clear();
         player.load("rekordbox", stick + "/PIONEER", "a", aFile, "Track a", "Artist", "", []);
         compare(player.hasTrack, false, "a track of the stick is not loaded");
+        compare(toast.showing, true, "the card is up");
+        tryCompare(toast.cardItem, "opacity", 1, 3000, "and seen");
         compare(toast.text, "Not played. Seabass is restoring a backup to JOBSTICK right now. Play its tracks "
                 + "when the restore is done.");
         compare(toast.kind, "warning", "what did not happen (#546)");

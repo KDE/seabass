@@ -6314,6 +6314,26 @@ public:
         return controller.disks();
     }
 
+    // One mounted stick, stood in at a folder of the test's own (never a
+    // device): what Main.qml's stickNameFor finds a library path on. The
+    // window's MediaController lists it once it has detected again.
+    Q_INVOKABLE void standInMountedStick(const QString &mountPoint, const QString &label)
+    {
+        using seabass::application::DetectedStick;
+        DetectedStick stick;
+        stick.devicePath = "/dev/seabass-test-sdz1";
+        stick.mountPoint = mountPoint.toStdString();
+        stick.label = label.toStdString();
+        stick.mounted = true;
+        seabass::infrastructure::media::setStandInSticksForTesting([stick] { return std::vector<DetectedStick>{stick}; });
+        seabass::infrastructure::media::announceMediaChangeForTesting();
+    }
+    Q_INVOKABLE void dropStandInSticks()
+    {
+        seabass::infrastructure::media::setStandInSticksForTesting(nullptr);
+        seabass::infrastructure::media::announceMediaChangeForTesting();
+    }
+
     // Starts a format and leaves the page while it runs, which destroys
     // the controller mid-format. The controller holds the library's edit
     // lock as a member, so its destructor must wait for the format:

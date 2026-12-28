@@ -31,12 +31,14 @@ import SeabassGui
 //         and `text` goes under it; a folder or a computer library is no
 //         stick and keeps `text` as the title.
 //
-// A new message replaces the one up, except that a done or an info never
-// pushes away a warning: it waits until the warning has gone, and only the
-// newest one waits. A warning replaces at once. A warning stays 10 s, the
-// others 6 s, and a long text longer (60 ms a character, up to 20 s). The
-// pointer resting on the card holds it; a click on it, or its close
-// button, sends it away.
+// Nothing pushes away what is up: a new message waits in one queue,
+// warnings first, then in the order said, and a text that is up or waiting
+// is not queued again. A done or an info gives way after 3 s when another
+// waits; a warning keeps its own time. A warning stays 10 s, the others
+// 6 s, and a long text longer (60 ms a character, up to 20 s). The pointer
+// resting on the card, the keyboard on its close button or a modal dialog
+// over the window holds it; a click on it, or its close button, sends it
+// away.
 Item {
     id: host
 
@@ -53,6 +55,8 @@ Item {
     property int warningDuration: 10000
     property int perCharacter: 60
     property int longestDuration: 20000
+    // How long a done or an info stays up when another message waits.
+    property int giveWayAfter: 3000
 
     // What is up, or was up last.
     readonly property bool showing: internal.shown
@@ -62,9 +66,13 @@ Item {
     // The text it was said with, as given.
     property string text: ""
     readonly property int duration: internal.current.duration
-    // What waits for a warning to go, or null.
-    readonly property var waiting: internal.waiting
-    readonly property bool held: hover.hovered
+    // What waits, in the order it comes up, and the first of it or null.
+    readonly property var queue: internal.queue
+    readonly property var waiting: internal.queue.length > 0 ? internal.queue[0] : null
+    // The pointer on the card, the keyboard on its close button, or a
+    // modal dialog over the window (WindowToast.modals) that is not the
+    // popup the card is in.
+    readonly property bool held: hover.hovered || closeButton.activeFocus || internal.underModal
     // The card, wherever it is (it moves into a raised popup, see place).
     readonly property Item cardItem: card
     signal dismissed()
@@ -100,11 +108,22 @@ Item {
 
     function say(text, options) {
         const message = host.messageFor(text, options);
-        if (internal.shown && internal.current.kind === "warning" && message.kind !== "warning") {
-            internal.waiting = message;
+        if (!internal.shown) {
+            internal.show(message);
             return;
         }
-        internal.show(message);
+        if (internal.current.whole === message.whole || internal.queue.some((m) => m.whole === message.whole)) {
+            return;
+        }
+        const queue = internal.queue.slice();
+        if (message.kind === "warning") {
+            const firstOther = queue.findIndex((m) => m.kind !== "warning");
+            queue.splice(firstOther < 0 ? queue.length : firstOther, 0, message);
+        } else {
+            queue.push(message);
+        }
+        internal.queue = queue;
+        internal.giveWayIfDue();
     }
 
     function dismiss() {
@@ -112,12 +131,15 @@ Item {
             return;
         }
         countdown.stop();
-        internal.shown = false;
         host.dismissed();
-        const next = internal.waiting;
-        if (next !== null) {
-            internal.waiting = null;
+        if (internal.queue.length > 0) {
+            // The next one takes over the card that is up, in place.
+            const queue = internal.queue.slice();
+            const next = queue.shift();
+            internal.queue = queue;
             internal.show(next);
+        } else {
+            internal.shown = false;
         }
     }
 
@@ -125,7 +147,7 @@ Item {
     // test that starts over with the same window.
     function clear() {
         countdown.stop();
-        internal.waiting = null;
+        internal.queue = [];
         internal.shown = false;
         internal.current = {kind: "done", title: "", line: "", text: "", whole: "", duration: 0};
         host.text = "";
@@ -135,7 +157,21 @@ Item {
         id: internal
         property bool shown: false
         property var current: ({kind: "done", title: "", line: "", text: "", whole: "", duration: 0})
-        property var waiting: null
+        property var queue: []
+        // A modal dialog over the window, other than the popup the card is
+        // in (it is seen there).
+        readonly property bool underModal: {
+            const inside = host.place !== host ? host.place.popup : null;
+            return WindowToast.modals.some((p) => p !== inside && p.visible);
+        }
+        // A done or an info that has been up its giveWayAfter, counted
+        // while not held, goes for what waits.
+        function giveWayIfDue() {
+            if (internal.shown && internal.queue.length > 0 && internal.current.kind !== "warning"
+                    && (1 - internal.remaining) * internal.current.duration >= host.giveWayAfter) {
+                host.dismiss();
+            }
+        }
         function show(message) {
             internal.current = message;
             host.text = message.text;
@@ -162,6 +198,8 @@ Item {
             // Not the animation's finished(): a restart stops it first.
             if (internal.remaining <= 0 && internal.shown) {
                 host.dismiss();
+            } else {
+                internal.giveWayIfDue();
             }
         }
     }
@@ -312,10 +350,6 @@ Item {
         HoverHandler {
             id: hover
         }
-        TapHandler {
-            enabled: internal.shown
-            onTapped: host.dismiss()
-        }
 
         // A soft shadow under it, as stacked rounded rectangles: a wide one
         // well below, a tight one just under (MultiEffect draws nothing in
@@ -356,6 +390,17 @@ Item {
             border.width: 1
             border.color: Theme.toastBorder
             radius: Theme.popupRadius
+        }
+
+        // A click on the card is the card's: a MouseArea takes the press,
+        // so nothing under it hears it (a TapHandler only shares it, and a
+        // tap handler under the card, a list's empty part, took it too).
+        MouseArea {
+            objectName: "toastClickArea"
+            anchors.fill: parent
+            enabled: internal.shown
+            acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+            onClicked: host.dismiss()
         }
 
         RowLayout {
@@ -424,7 +469,10 @@ Item {
                 }
             }
             IconToolButton {
+                id: closeButton
                 objectName: "toastCloseButton"
+                // A click on it leaves the focus where it is (a text field).
+                focusPolicy: Qt.TabFocus
                 Layout.alignment: Qt.AlignVCenter
                 iconName: "window-close"
                 iconSize: Theme.scaled(16)

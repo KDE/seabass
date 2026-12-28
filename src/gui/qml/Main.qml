@@ -470,8 +470,8 @@ ApplicationWindow {
             return;
         }
         if (window.quitStaysOpenLine.length > 0) {
-            // The close asked for did not happen.
-            window.sayDone(window.quitStaysOpenLine, {kind: "warning"});
+            // Nothing was lost and nothing is asked of anyone: a notice.
+            window.sayDone(window.quitStaysOpenLine, {kind: "info"});
             window.quitStaysOpenLine = "";
         }
         if (window.quitAfterSummaries) {
@@ -729,6 +729,10 @@ ApplicationWindow {
                 // closes Seabass once it is done; otherwise it stays open.
                 // The first is a notice; the second says the close did
                 // not happen and asks for it again.
+                // The question's own Save starts it too: nothing to say then.
+                if (window.quitSavesStarting) {
+                    return;
+                }
                 if (EditSessionRegistry.quitAfterSave) {
                     window.sayDone("A save has started. Seabass closes once it is done.", {kind: "info"});
                 } else {
@@ -787,9 +791,9 @@ ApplicationWindow {
                            + " is back." + (staged ? " Your staged changes are still there." : ""), {kind: "info"});
         }
         // A task pulled before it wrote anything runs again on its own.
-        // It stopped (what did not happen), though nothing is asked of anyone.
+        // It runs again by itself and nothing is asked of anyone: a notice.
         function onTaskRunsAgain(message) {
-            window.sayDone(message, {kind: "warning"});
+            window.sayDone(message, {kind: "info"});
         }
     }
 

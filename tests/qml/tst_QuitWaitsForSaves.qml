@@ -94,6 +94,8 @@ QuitTestCase {
         compare(findChild(w, "toastHost").text, "A save has started. Seabass closes once it is done.",
                 "and the window says what happens");
         compare(findChild(w, "toastHost").kind, "info", "a notice (#546)");
+        compare(findChild(w, "toastHost").showing, true, "up");
+        tryCompare(findChild(w, "toastHost").cardItem, "opacity", 1, 3000, "and seen");
         verify(!w.quitting, "not while it writes");
         stickFixture.letQuitChangesGo(true);
         tryVerify(() => !sessionOf(a).writing, 30000, "the save ends");

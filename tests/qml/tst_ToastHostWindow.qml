@@ -107,6 +107,17 @@ TestCase {
                   "and to the window's bottom with no bar: " + bottomOf(win, host));
     }
 
+    // A task the pulled stick stopped runs again by itself: nothing is
+    // asked of anyone, so it is a notice, not a warning (#546).
+    function test_aTaskThatRunsAgainIsANotice() {
+        const win = makeWindow();
+        const host = findChild(win, "toastHost");
+        EditSessionRegistry.taskRunsAgain("The backup stopped when the USB Stick was pulled out. It is back, so it runs again.");
+        tryCompare(host, "showing", true, 3000);
+        compare(host.kind, "info");
+        compare(host.title, "The backup stopped when the USB Stick was pulled out. It is back, so it runs again.");
+    }
+
     // A narrow window: the card is held inside it, 20 px from both sides.
     function test_aNarrowWindow() {
         const win = makeWindow(380, 600);
@@ -120,6 +131,30 @@ TestCase {
         compare(findChild(host.cardItem, "toastTitle").truncated, false, "nothing cut off");
         waitForRendering(win.contentItem);
         saveScreenshot(win.contentItem, "window_card_narrow");
+    }
+
+    // A mounted stick holds the path: the window's own lookup names it,
+    // and a whole save says "Saved to <stick>" with its text under it.
+    function test_aMountedStickIsNamed() {
+        const win = makeWindow();
+        const root = controllerFixture.jobStick("TOASTNAMED");
+        const media = EditSessionRegistry.mediaController;
+        controllerFixture.standInMountedStick(root, "WS_NAMED");
+        try {
+            media.detectNow();
+            tryVerify(() => win.stickNameFor(root + "/PIONEER") === "WS_NAMED", 10000, "the stick is listed and named");
+            compare(win.stickNameFor(root), "WS_NAMED", "its root too");
+            compare(win.stickNameFor(root + "X/PIONEER"), "", "a path beside it is not on it");
+            win.sayDone("3 tracks changed", {savedTo: root + "/PIONEER"});
+            const host = findChild(win, "toastHost");
+            compare(host.title, "Saved to WS_NAMED");
+            compare(host.line, "3 tracks changed");
+            tryCompare(host.cardItem, "opacity", 1, 3000, "and seen");
+        } finally {
+            controllerFixture.dropStandInSticks();
+            media.detectNow();
+        }
+        tryVerify(() => win.stickNameFor(root + "/PIONEER") === "", 10000, "gone with the stick");
     }
 
     // "Saved to <stick>" only where a stick holds the path for certain: a

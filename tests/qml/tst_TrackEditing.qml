@@ -1270,8 +1270,13 @@ TestCase {
         const label = findChild(toast.cardItem, "toastTitle");
         compare(label.textFormat, Text.PlainText, "what the stick's comment holds is only text");
         compare(label.lineCount, 2);
+        // A second warning waits for the first (one queue, #546).
         t.controller.stagedAgain(["", "", "", "", ""], ["A.", "B.", "C.", "D.", "E."]);
+        compare(toast.text, "A is <b>staged</b> again.\nB is staged again.", "the first stays up");
+        compare(toast.queue.length, 1, "the second waits");
+        toast.dismiss();
         compare(toast.text, "A.\nB.\nC.\n2 more were left alone. Their track details show what the stick has now, and what is staged again.");
+        toast.dismiss();
         t.controller.stagedAgain([""], ["Long ".repeat(50)]);
         compare(toast.duration, 15000, "a long text stays longer");
         toast.dismiss();

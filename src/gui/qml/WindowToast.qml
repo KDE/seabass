@@ -14,6 +14,20 @@ import QtQuick
 // options: {kind: "done" | "warning" | "info", title, line, savedTo}, all
 // optional (ToastHost.say).
 QtObject {
+    // The modal dialogs that are open: the card's time stands still under
+    // them (ToastHost.held). SeabassDialog adds and removes itself.
+    property var modals: []
+    function modalOpened(popup) {
+        if (!modals.includes(popup)) {
+            modals = modals.concat([popup]);
+        }
+    }
+    function modalClosed(popup) {
+        if (modals.includes(popup)) {
+            modals = modals.filter((p) => p !== popup);
+        }
+    }
+
     function sinkFor(item) {
         for (let it = item ? item.parent : null; it; it = it.parent) {
             if (typeof it.sayDone === "function") {

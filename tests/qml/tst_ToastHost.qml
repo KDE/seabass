@@ -39,6 +39,36 @@ TestCase {
     }
 
     Component {
+        id: buttonComponent
+        Button {
+            property int clicks: 0
+            text: "Row"
+            onClicked: ++clicks
+        }
+    }
+
+    Component {
+        id: tapUnderComponent
+        Item {
+            property int taps: 0
+            TapHandler { onTapped: ++parent.taps }
+        }
+    }
+
+    Component {
+        id: fieldComponent
+        TextField { width: 200 }
+    }
+
+    Component {
+        id: dialogComponent
+        SeabassDialog {
+            headline: "A question"
+            standardButtons: Dialog.Ok
+        }
+    }
+
+    Component {
         id: raisedPopupComponent
         Popup {
             id: raisedPopup
@@ -124,11 +154,12 @@ TestCase {
                   "and still stands on its place: bottom " + edges(host).bottom);
     }
 
-    // A taller message replacing a shorter one grows the card upwards: its
-    // bottom stays on its line the whole time, and never dips past it
-    // while the card finds its new place.
+    // A taller message taking over from a shorter one (what is up gives
+    // way, here at once) grows the card upwards: its bottom stays on its
+    // line the whole time, and never dips past it while the card finds its
+    // new place, nor comes up from below again.
     function test_aTallerMessageGrowsUpwardsInPlace() {
-        const host = makeHost(1000, 700);
+        const host = makeHost(1000, 700, {giveWayAfter: 0});
         host.say("3 tracks changed");
         settled(host);
         const line = 700 - Theme.scaled(20);
@@ -142,6 +173,29 @@ TestCase {
         }
         verify(edges(host).height > Theme.scaled(100), "the warning wraps: " + edges(host).height);
         verify(worst <= line + 1, "its bottom never went past its line: " + worst + ", line " + line);
+        compare(edges(host).bottom, line, "and stands on it");
+    }
+
+    // And a shorter one after a taller one shrinks it downwards to its
+    // line: the bottom never leaves it, in either direction.
+    function test_aShorterMessageShrinksInPlace() {
+        const host = makeHost(1000, 700, {giveWayAfter: 0});
+        const line = 700 - Theme.scaled(20);
+        host.say("USB Stick WS_NEW is back. Your staged changes are still there, and the list shows what is staged.",
+                 {kind: "info"});
+        settled(host);
+        const tall = edges(host).height;
+        compare(edges(host).bottom, line, "the tall card on its line");
+        host.say("The track stopped.", {kind: "warning"});
+        let low = edges(host).bottom;
+        let high = low;
+        for (let i = 0; i < 30; ++i) {
+            wait(16);
+            low = Math.min(low, edges(host).bottom);
+            high = Math.max(high, edges(host).bottom);
+        }
+        verify(edges(host).height < tall, "the card got shorter: " + edges(host).height + " after " + tall);
+        verify(low >= line - 1 && high <= line + 1, "its bottom stayed on its line: " + low + " to " + high + ", line " + line);
         compare(edges(host).bottom, line, "and stands on it");
     }
 
@@ -178,26 +232,31 @@ TestCase {
         const title = findChild(host.cardItem, "toastTitle");
         const line = findChild(host.cardItem, "toastLine");
 
+        host.clear();
         host.say("6 settings saved");
         compare(title.text, "6 settings saved");
         compare(line.text, "");
         compare(line.visible, false);
         compare(host.cardItem.Accessible.name, "6 settings saved");
 
+        host.clear();
         host.say("3 tracks changed", {title: "Saved to WS_NEW"});
         compare(title.text, "Saved to WS_NEW");
         compare(line.text, "3 tracks changed");
         compare(host.cardItem.Accessible.name, "Saved to WS_NEW\n3 tracks changed", "a screen reader hears both");
 
         named["/media/WS_NEW/PIONEER"] = "WS_NEW";
+        host.clear();
         host.say("3 tracks changed", {savedTo: "/media/WS_NEW/PIONEER"});
         compare(title.text, "Saved to WS_NEW");
         compare(line.text, "3 tracks changed");
 
+        host.clear();
         host.say("3 tracks changed", {savedTo: "/home/dj/Music/PIONEER"});
         compare(title.text, "3 tracks changed", "no stick named: the text is the title");
         compare(line.text, "");
 
+        host.clear();
         host.say("Not played.", {kind: "warning", savedTo: "/media/WS_NEW/PIONEER"});
         compare(title.text, "Not played.", "only a done says Saved");
     }
@@ -208,52 +267,103 @@ TestCase {
         const host = makeHost();
         host.say("3 tracks changed");
         compare(host.duration, 6000);
+        host.dismiss();
         host.say("Not played.", {kind: "warning"});
         compare(host.duration, 10000);
         host.dismiss();
         host.say("USB Stick WS is back.", {kind: "info"});
         compare(host.duration, 6000);
         const longText = "x".repeat(150);
+        host.dismiss();
         host.say(longText);
         compare(host.duration, 9000, "150 characters");
+        host.dismiss();
         host.say("x".repeat(200), {kind: "warning"});
         compare(host.duration, 12000, "a long warning");
+        host.dismiss();
         host.say("x".repeat(1000), {kind: "warning"});
         compare(host.duration, 20000, "never past 20 s");
     }
 
-    // A new message replaces the one up, but a done or an info never pushes
-    // away a warning: it waits, the newest only, and shows when the warning
-    // has gone. A warning replaces at once.
+    // One queue (#546): warnings first, then in the order said. Nothing
+    // pushes the card up away at once, and a text that is up or waiting
+    // is not queued again.
     function test_whatWaitsForWhat() {
-        const host = makeHost();
+        const host = makeHost(0, 0, {giveWayAfter: 600000});
+        const titles = () => host.queue.map((m) => m.title);
         host.say("first done");
         host.say("second done");
-        compare(host.title, "second done", "a done replaces a done");
-        compare(host.waiting, null);
+        compare(host.title, "first done", "a done does not push a done away");
+        compare(titles(), ["second done"], "it waits");
+        compare(host.waiting.title, "second done");
+        host.say("first done");
+        host.say("second done");
+        compare(titles(), ["second done"], "what is up or waiting is not queued twice");
 
         host.say("The track stopped.", {kind: "warning"});
-        compare(host.title, "The track stopped.", "a warning replaces a done at once");
-        compare(host.kind, "warning");
-
-        host.say("3 tracks changed");
-        compare(host.title, "The track stopped.", "a done does not push the warning away");
-        compare(host.waiting.title, "3 tracks changed");
-        host.say("USB Stick WS is back.", {kind: "info"});
-        compare(host.title, "The track stopped.", "nor does an info");
-        compare(host.waiting.title, "USB Stick WS is back.", "only the newest waits");
-
+        compare(host.title, "first done", "nor does a warning push it away");
+        compare(titles(), ["The track stopped.", "second done"], "a warning goes first in line");
         host.say("Not played.", {kind: "warning"});
-        compare(host.title, "Not played.", "a warning replaces a warning");
-        compare(host.waiting.title, "USB Stick WS is back.", "and what waits still waits");
+        compare(titles(), ["The track stopped.", "Not played.", "second done"], "warnings in the order said");
+        host.say("USB Stick WS is back.", {kind: "info"});
+        compare(titles(), ["The track stopped.", "Not played.", "second done", "USB Stick WS is back."]);
+        host.say("Not played.", {kind: "warning"});
+        compare(titles().length, 4, "a waiting warning is not queued twice either");
 
-        host.dismiss();
-        compare(host.showing, true, "what waited comes up");
-        compare(host.title, "USB Stick WS is back.");
-        compare(host.kind, "info");
+        const shown = [];
+        while (host.showing) {
+            host.dismiss();
+            if (host.showing) {
+                shown.push(host.kind + ": " + host.title);
+            }
+        }
+        compare(shown, ["warning: The track stopped.", "warning: Not played.", "done: second done",
+                        "info: USB Stick WS is back."], "each in its turn");
         compare(host.waiting, null);
-        host.dismiss();
-        compare(host.showing, false);
+        compare(host.queue.length, 0);
+
+        // A warning that is up does not let a second one push it away.
+        host.say("The track stopped.", {kind: "warning"});
+        host.say("Not played.", {kind: "warning"});
+        compare(host.title, "The track stopped.", "a warning keeps its place");
+        compare(titles(), ["Not played."]);
+    }
+
+    // A done or an info gives way after 3 s when another waits; a warning
+    // keeps its own time. Nothing waiting, a done keeps its own time too.
+    function test_aDoneGivesWayWhenAnotherWaits() {
+        compare(makeHost().giveWayAfter, 3000, "3 s");
+        const host = makeHost(0, 0, {doneDuration: 600000, warningDuration: 1500, perCharacter: 0, giveWayAfter: 400});
+        host.say("3 tracks changed");
+        wait(800);
+        compare(host.title, "3 tracks changed", "nothing waits: it stays");
+        host.say("Not played.", {kind: "warning"});
+        tryCompare(host, "title", "Not played.", 2000, "past its 3 s, it gives way at once");
+        host.say("6 settings saved");
+        wait(800);
+        compare(host.title, "Not played.", "a warning keeps its time though another waits");
+        tryCompare(host, "title", "6 settings saved", 3000, "and gives way when it is up");
+        host.say("USB Stick WS is back.", {kind: "info"});
+        verify(host.title === "6 settings saved", "it is up its 3 s first");
+        tryCompare(host, "title", "USB Stick WS is back.", 3000, "then gives way");
+    }
+
+    // A modal dialog over the window holds the card's time: it stays until
+    // the dialog has gone and runs on then.
+    function test_aModalDialogHoldsIt() {
+        const host = makeHost(0, 0, {doneDuration: 600, perCharacter: 0});
+        host.say("3 tracks changed");
+        settled(host);
+        const dialog = createTemporaryObject(dialogComponent, testCase);
+        dialog.open();
+        tryCompare(dialog, "opened", true);
+        const left = findChild(host.cardItem, "toastTimeLine").width;
+        wait(1200);
+        compare(host.showing, true, "held while the dialog is up");
+        verify(findChild(host.cardItem, "toastTimeLine").width >= left - 1, "its time stopped");
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+        tryCompare(host, "showing", false, 3000, "and runs on once it has gone");
     }
 
     // What waits shows once the warning's own time is up, too.
@@ -320,6 +430,51 @@ TestCase {
         mouseClick(close);
         compare(host.showing, false, "its close button");
         compare(dismissed, 2);
+    }
+
+    // A click on the card is the card's: what lies under it, a list row or
+    // a button, never hears it (the page's ConfirmationToast was a Pane).
+    function test_aClickOnTheCardStaysOnTheCard() {
+        const under = createTemporaryObject(underComponent, testCase, {width: testCase.width, height: testCase.height});
+        const host = makeHost();
+        host.say("3 tracks changed");
+        settled(host);
+        const e = edges(host);
+        // An empty part of a list that clears the selection (ScanPage).
+        const tapUnder = createTemporaryObject(tapUnderComponent, testCase,
+                                               {x: e.left, y: e.top, width: e.width, height: e.height});
+        const button = createTemporaryObject(buttonComponent, testCase,
+                                             {x: e.left, y: e.top, width: e.width, height: e.height});
+        host.z = 1;
+        mouseClick(testCase, e.left + e.width / 2, e.top + e.height / 2);
+        compare(host.showing, false, "the card went");
+        compare(tapUnder.taps, 0, "a tap handler under it heard nothing");
+        compare(button.clicks, 0, "the button under it heard nothing");
+        compare(under.clicks, 0, "nor did the page");
+        mouseClick(testCase, e.left + e.width / 2, e.top + e.height / 2);
+        compare(button.clicks, 1, "with the card gone, the button takes it");
+    }
+
+    // The close button does not take the focus from a text field, and the
+    // keyboard on it holds the card as the pointer does.
+    function test_theCloseButtonAndTheFocus() {
+        const field = createTemporaryObject(fieldComponent, testCase, {x: 10, y: 10});
+        field.forceActiveFocus();
+        const host = makeHost(0, 0, {doneDuration: 600, perCharacter: 0});
+        host.say("3 tracks changed");
+        settled(host);
+        const close = findChild(host.cardItem, "toastCloseButton");
+        compare(close.focusPolicy, Qt.TabFocus);
+        mouseClick(close);
+        compare(host.showing, false);
+        verify(field.activeFocus, "the field kept the focus");
+        host.say("6 settings saved");
+        settled(host);
+        close.forceActiveFocus(Qt.TabFocusReason);
+        wait(1200);
+        compare(host.showing, true, "held while the close button has the focus");
+        keyClick(Qt.Key_Space);
+        compare(host.showing, false, "and Space on it closes it");
     }
 
     // A screen reader hears the whole of it, and finds nothing while it
@@ -433,5 +588,32 @@ TestCase {
         OpenWaveform.editor = null;
         tryCompare(host, "place", host);
         compare(host.cardItem.parent, host, "back in the window once the popup has gone");
+    }
+
+    // The popup closed as a user closes it, the card in it and up: the
+    // card comes back into the window, up and at its place.
+    function test_aPopupClosedWithTheCardInIt() {
+        const host = makeHost(0, 0, {doneDuration: 600000});
+        const popup = createTemporaryObject(raisedPopupComponent, testCase);
+        // As the cue pad's popups do (CuePadPanel, CuePadBar).
+        popup.aboutToShow.connect(() => { OpenWaveform.editor = popup; });
+        popup.aboutToHide.connect(() => OpenWaveform.leave(popup));
+        popup.open();
+        tryCompare(popup, "opened", true);
+        tryCompare(host, "place", popup.savePlace);
+        host.say("3 tracks changed");
+        settled(host);
+        const before = host.cardItem.mapToItem(null, 0, 0);
+        popup.close();
+        tryCompare(popup, "visible", false);
+        tryCompare(host, "place", host, 3000, "the card left the closed popup");
+        compare(host.cardItem.parent, host);
+        compare(host.showing, true, "still up");
+        verify(host.cardItem.visible && host.cardItem.opacity === 1, "and seen");
+        const at = host.cardItem.mapToItem(null, 0, 0);
+        verify(Math.abs(at.x - before.x) <= 1 && Math.abs(at.y - before.y) <= 1,
+               "at the same place: " + at.x + "," + at.y + " was " + before.x + "," + before.y);
+        mouseClick(testCase, at.x + 20, at.y + host.cardItem.height / 2);
+        compare(host.showing, false, "and takes its click in the window");
     }
 }
