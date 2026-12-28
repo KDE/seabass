@@ -636,11 +636,38 @@ void RestoreStickBackupController::applyProgress(const RestoreProgress &progress
         m_bytesPerSecond = m_estimate.bytesPerSecond();
         m_etaSeconds = m_estimate.etaSeconds();
         m_waiting = m_estimate.waiting();
+        m_keepAlive.feed({static_cast<qint64>(progress.bytesMoved), static_cast<qint64>(*progress.bytesLeft),
+                          static_cast<qint64>(progress.filesDone), filesLeft});
     } else {
+        m_keepAlive.stop();
         m_bytesPerSecond = 0;
         m_etaSeconds = -1;
         m_waiting = false;
     }
+    emit progressChanged();
+}
+
+void RestoreStickBackupController::keepEstimateAlive()
+{
+    if (!(m_restoring)) {
+        m_keepAlive.stop();
+        return;
+    }
+    // Nothing came from the use case since the last look (a stick that
+    // stands still sends nothing): ask the estimate again with the same
+    // numbers, the clock has moved on. Say so only when what is shown
+    // changed.
+    const auto &last = m_keepAlive.last();
+    m_estimate.update(m_progressClock.elapsed(), last.bytesMoved, last.bytesLeft, last.filesDone, last.filesLeft);
+    const double bytesPerSecond = m_estimate.bytesPerSecond();
+    const int etaSeconds = static_cast<int>(m_estimate.etaSeconds());
+    const bool waiting = m_estimate.waiting();
+    if (bytesPerSecond == m_bytesPerSecond && etaSeconds == m_etaSeconds && waiting == m_waiting) {
+        return;
+    }
+    m_bytesPerSecond = bytesPerSecond;
+    m_etaSeconds = etaSeconds;
+    m_waiting = waiting;
     emit progressChanged();
 }
 
@@ -821,6 +848,7 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     m_bytesPerSecond = 0.0;
     m_etaSeconds = -1;
     m_waiting = false;
+    m_keepAlive.stop();
     m_progressClock.start();
     m_estimate.restart(0, 0);
     m_currentFile.clear();
@@ -1142,6 +1170,7 @@ void RestoreStickBackupController::onRestoreFinished()
     }
     m_archiveRead.reset();
     m_restoring = false;
+    m_keepAlive.stop();
     {
         // #232: a restore that ended because a stick went waits for it
         // and then offers Carry On; one that ended for a reason of its own

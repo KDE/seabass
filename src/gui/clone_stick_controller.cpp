@@ -306,6 +306,7 @@ void CloneStickController::resetProgress()
     m_bytesPerSecond = 0.0;
     m_etaSeconds = -1;
     m_waiting = false;
+    m_keepAlive.stop();
     m_progressClock.start();
     m_estimate.restart(0, 0);
     m_currentFile.clear();
@@ -367,15 +368,42 @@ void CloneStickController::applyProgress(const CloneProgress &progress)
     }
     if (determinate) {
         const bool writing = progress.stage == CloneProgress::Stage::Backup || progress.restore.phase == RestoreProgress::Phase::Writing;
-        m_estimate.update(now, moved, std::max<qlonglong>(0, left), m_filesDone, writing ? std::max<qlonglong>(0, m_filesTotal - m_filesDone) : 0);
+        const qlonglong filesLeft = writing ? std::max<qlonglong>(0, m_filesTotal - m_filesDone) : 0;
+        m_estimate.update(now, moved, std::max<qlonglong>(0, left), m_filesDone, filesLeft);
         m_bytesPerSecond = m_estimate.bytesPerSecond();
         m_etaSeconds = m_estimate.etaSeconds();
         m_waiting = m_estimate.waiting();
+        m_keepAlive.feed({moved, std::max<qlonglong>(0, left), m_filesDone, filesLeft});
     } else {
+        m_keepAlive.stop();
         m_bytesPerSecond = 0.0;
         m_etaSeconds = -1;
         m_waiting = false;
     }
+    emit progressChanged();
+}
+
+void CloneStickController::keepEstimateAlive()
+{
+    if (!(m_cloning)) {
+        m_keepAlive.stop();
+        return;
+    }
+    // Nothing came from the use case since the last look (a stick that
+    // stands still sends nothing): ask the estimate again with the same
+    // numbers, the clock has moved on. Say so only when what is shown
+    // changed.
+    const auto &last = m_keepAlive.last();
+    m_estimate.update(m_progressClock.elapsed(), last.bytesMoved, last.bytesLeft, last.filesDone, last.filesLeft);
+    const double bytesPerSecond = m_estimate.bytesPerSecond();
+    const int etaSeconds = static_cast<int>(m_estimate.etaSeconds());
+    const bool waiting = m_estimate.waiting();
+    if (bytesPerSecond == m_bytesPerSecond && etaSeconds == m_etaSeconds && waiting == m_waiting) {
+        return;
+    }
+    m_bytesPerSecond = bytesPerSecond;
+    m_etaSeconds = etaSeconds;
+    m_waiting = waiting;
     emit progressChanged();
 }
 
@@ -623,6 +651,7 @@ void CloneStickController::onRunFinished()
                     ownEnd);
     }
     m_cloning = false;
+    m_keepAlive.stop();
     emit busyChanged();
     if (!thrown.isEmpty()) {
         setErrorMessage(thrown);

@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "gui/async_request.hpp"
+#include "gui/transfer_keep_alive.hpp"
 #include "gui/latest_answer.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/removable_media_locator.hpp"
@@ -286,6 +287,7 @@ private:
     void onListFinished();
     void onMountFinished();
     void applyProgress(const application::RestoreProgress &progress);
+    void keepEstimateAlive();
     void setErrorMessage(const QString &message);
     void setStatusMessage(const QString &message);
     QString archiveStamp() const;
@@ -323,6 +325,9 @@ private:
     QElapsedTimer m_progressClock;
     seabass::domain::TransferEstimate m_estimate;
     bool m_waiting = false;
+    // Looks at the estimate again once a second while the transfer runs, so
+    // a stick that stands still shows "waiting" (#565).
+    seabass::gui::TransferKeepAlive m_keepAlive{[this]() { keepEstimateAlive(); }};
     QString m_currentFile;
     QString m_errorMessage;
     QString m_statusMessage;

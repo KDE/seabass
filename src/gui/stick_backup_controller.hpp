@@ -16,6 +16,7 @@
 #include <memory>
 
 #include "gui/async_request.hpp"
+#include "gui/transfer_keep_alive.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/compact_stick_backup.hpp"
@@ -276,6 +277,7 @@ private:
     void setErrorMessage(const QString &message);
     void setStatusMessage(const QString &message);
     void applyProgress(const application::BackupProgress &progress);
+    void keepEstimateAlive();
     void applySimpleProgress(const QString &phase, qlonglong bytesDone, qlonglong bytesTotal, qlonglong filesDone = 0,
                              qlonglong filesLeft = 0);
     void resetProgress();
@@ -375,6 +377,9 @@ private:
     QElapsedTimer m_progressClock;
     seabass::domain::TransferEstimate m_estimate{seabass::domain::TransferEstimate::readCostPerFile};
     bool m_waiting = false;
+    // Looks at the estimate again once a second while the transfer runs, so
+    // a stick that stands still shows "waiting" (#565).
+    seabass::gui::TransferKeepAlive m_keepAlive{[this]() { keepEstimateAlive(); }};
     QVariantMap m_lastBackup;
     QVariantMap m_sinceLastBackup;
     QVariantMap m_deadSpace;

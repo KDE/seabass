@@ -3961,6 +3961,14 @@ add_executable(transfer_estimate_test
 target_include_directories(transfer_estimate_test PRIVATE src)
 add_test(NAME transfer_estimate_test COMMAND transfer_estimate_test)
 
+if(TARGET Qt6::Test)
+    add_executable(transfer_keep_alive_test tests/transfer_keep_alive_test.cpp)
+    target_include_directories(transfer_keep_alive_test PRIVATE src)
+    target_link_libraries(transfer_keep_alive_test PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME transfer_keep_alive_test COMMAND transfer_keep_alive_test)
+    set_tests_properties(transfer_keep_alive_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
+
 add_executable(fuzzy_matcher_test
     src/domain/fuzzy_matcher.cpp
     tests/fuzzy_matcher_test.cpp

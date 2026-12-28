@@ -15,6 +15,7 @@
 #include <memory>
 
 #include "gui/async_request.hpp"
+#include "gui/transfer_keep_alive.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "application/use_cases/clone_stick.hpp"
 #include "domain/transfer_estimate.hpp"
@@ -173,6 +174,7 @@ private:
     void onPreviewFinished(const std::shared_ptr<PreviewResult> &result, const QString &thrown);
     void onRunFinished();
     void applyProgress(const application::CloneProgress &progress);
+    void keepEstimateAlive();
     void resetProgress();
     void setErrorMessage(const QString &message);
     void setStatusMessage(const QString &message);
@@ -218,6 +220,9 @@ private:
     QElapsedTimer m_progressClock;
     seabass::domain::TransferEstimate m_estimate;
     bool m_waiting = false;
+    // Looks at the estimate again once a second while the transfer runs, so
+    // a stick that stands still shows "waiting" (#565).
+    seabass::gui::TransferKeepAlive m_keepAlive{[this]() { keepEstimateAlive(); }};
     QString m_currentFile;
     QVariantMap m_result;
     QString m_errorMessage;

@@ -648,6 +648,7 @@ void StickBackupController::resetProgress()
     m_etaSeconds = -1;
     m_currentFile.clear();
     m_waiting = false;
+    m_keepAlive.stop();
     m_progressClock.start();
     m_estimate.restart(0, 0);
     emit progressChanged();
@@ -661,10 +662,40 @@ void StickBackupController::applySimpleProgress(const QString &phase, qlonglong 
     m_bytesTotal = bytesTotal;
     // Speed and time left come from one TransferEstimate. A backup reads,
     // so a small file costs little: the estimate starts at the read cost.
-    m_estimate.update(m_progressClock.elapsed(), bytesDone, std::max<qlonglong>(0, bytesTotal - bytesDone), filesDone, filesLeft);
+    const qlonglong bytesLeft = std::max<qlonglong>(0, bytesTotal - bytesDone);
+    m_estimate.update(m_progressClock.elapsed(), bytesDone, bytesLeft, filesDone, filesLeft);
     m_bytesPerSecond = m_estimate.bytesPerSecond();
     m_etaSeconds = m_estimate.etaSeconds();
     m_waiting = m_estimate.waiting();
+    if (bytesTotal > 0) {
+        m_keepAlive.feed({bytesDone, bytesLeft, filesDone, filesLeft});
+    } else {
+        m_keepAlive.stop();
+    }
+    emit progressChanged();
+}
+
+void StickBackupController::keepEstimateAlive()
+{
+    if (!(busy())) {
+        m_keepAlive.stop();
+        return;
+    }
+    // Nothing came from the use case since the last look (a stick that
+    // stands still sends nothing): ask the estimate again with the same
+    // numbers, the clock has moved on. Say so only when what is shown
+    // changed.
+    const auto &last = m_keepAlive.last();
+    m_estimate.update(m_progressClock.elapsed(), last.bytesMoved, last.bytesLeft, last.filesDone, last.filesLeft);
+    const double bytesPerSecond = m_estimate.bytesPerSecond();
+    const int etaSeconds = static_cast<int>(m_estimate.etaSeconds());
+    const bool waiting = m_estimate.waiting();
+    if (bytesPerSecond == m_bytesPerSecond && etaSeconds == m_etaSeconds && waiting == m_waiting) {
+        return;
+    }
+    m_bytesPerSecond = bytesPerSecond;
+    m_etaSeconds = etaSeconds;
+    m_waiting = waiting;
     emit progressChanged();
 }
 
