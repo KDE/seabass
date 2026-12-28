@@ -765,7 +765,10 @@ TestCase {
     function menuTexts(menu) {
         const texts = [];
         for (let i = 0; i < menu.count; ++i) {
-            texts.push(menu.itemAt(i).text);
+            // A separator has none.
+            if (menu.itemAt(i).text !== undefined) {
+                texts.push(menu.itemAt(i).text);
+            }
         }
         return texts;
     }
@@ -786,7 +789,8 @@ TestCase {
 
     // A recording's menu offers exactly saving it as FLAC, adding that
     // FLAC to the library, and showing it on the Recordings page; no
-    // delete. Saving is not offered for a WAV
+    // delete. Track Details stands first as in every track's menu, greyed
+    // with the reason, and the row's arrow is greyed with it. Saving is not offered for a WAV
     // without audio, as the Recordings page does not offer it.
     function test_aRecordingsMenu() {
         const keep = createTemporaryObject(realKeepComponent, testCase);
@@ -802,8 +806,12 @@ TestCase {
         tryCompare(findChild(page, "trackListView"), "count", 2);
 
         let menu = openRecordingMenu(page, "Session-0005.wav");
-        compare(JSON.stringify(menuTexts(menu)), JSON.stringify(["Save as FLAC...", "Add to the library (save it as FLAC first)",
+        compare(JSON.stringify(menuTexts(menu)), JSON.stringify(["Track Details (a recording, not in the library)",
+                                                                 "Save as FLAC...", "Add to the library (save it as FLAC first)",
                                                                  "Show on the Recordings page"]));
+        compare(findChild(menu, "recordingDetailsItem").enabled, false);
+        const recordingRow = trackRows(page).find(r => r.title === "Session-0005.wav");
+        compare(findChild(recordingRow, "trackRowDetailsButton").enabled, false, "nor by the arrow");
         compare(findChild(menu, "addToLibraryItem").enabled, false, "nothing to add before the FLAC is saved");
         verify(findChild(menu, "saveAsFlacItem").enabled);
         const asked = signalSpy.createObject(testCase, {target: page, signalName: "recordingsPageRequested"});

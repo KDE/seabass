@@ -856,6 +856,14 @@ TestCase {
         for (const name of names) {
             compare(findChild(page, name).enabled, false, name + " while copying");
         }
+        // A track's details write nothing: they open while it copies.
+        const trackMenu = findChild(page, "trackMenu");
+        page.openTrackMenu({sourceId: "1", title: "A Track", filePath: "/nonexistent/a.mp3", streamingSource: "",
+                            playlistNames: [], unreadable: false, recording: false}, page);
+        tryCompare(trackMenu, "opened", true);
+        compare(findChild(page, "trackDetailsItem").enabled, true, "Track Details while copying");
+        trackMenu.close();
+        tryCompare(trackMenu, "visible", false);
         const menu = findChild(page, "playlistMenu");
         const note = findChild(menu, "copyingNote");
         verify(note !== null, "the menu says why");
@@ -3232,6 +3240,9 @@ TestCase {
         const menu = findChild(page, "trackMenu");
         page.openTrackMenu(row, row);
         tryCompare(menu, "opened", true);
+        compare(findChild(page, "trackDetailsItem").enabled, false);
+        compare(findChild(page, "trackDetailsItem").text, "Track Details (after saving)");
+        compare(findChild(row, "trackRowDetailsButton").enabled, false, "nor by the arrow");
         compare(findChild(page, "mergeTrackItem").enabled, false);
         compare(findChild(page, "mergeTrackItem").text, "Merge with another track... (after saving)");
         compare(findChild(page, "findMatchingItem").enabled, false);
@@ -3950,6 +3961,7 @@ TestCase {
         waitForRendering(page);
         compare(menu.opened, false, "no menu of edits");
         compare(findChild(row, "trackRowMenuButton").enabled, false);
+        compare(findChild(row, "trackRowDetailsButton").enabled, false);
         // The player: the queue steps over it, and refuses it outright.
         page.playRow(list.itemAtIndex(3));
         compare(realPlayback.currentSourceId, "4");

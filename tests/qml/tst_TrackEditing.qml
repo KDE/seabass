@@ -586,7 +586,7 @@ TestCase {
             }
             verify(other !== null);
             if (how === "row") {
-                mouseClick(findChild(other, "rowMouseArea"));
+                openRowDetails(other);
             } else {
                 page.playRow(other);
                 realPlayback.stop();
@@ -830,6 +830,14 @@ TestCase {
         waitForPolish(page);
         return {env: env, page: page, list: list, panel: findChild(page, "trackDetailPanel"),
                 controller: page.trackEditController};
+    }
+
+    // The row's details, by the arrow at its end.
+    function openRowDetails(row) {
+        verify(waitForPolish(row.Window.window), "the rows are laid out");
+        const arrow = findChild(row, "trackRowDetailsButton");
+        verify(arrow.enabled && arrow.width > 0, "the row's arrow can be clicked");
+        mouseClick(arrow);
     }
 
     // The laid out row for the track, once the list has made it.

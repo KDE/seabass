@@ -690,6 +690,7 @@ TestCase {
         ["cues", "sortHeader_cues", "cueCountLabel"],
         ["plays", "sortHeader_plays", "rowCell_plays"],
         ["actions", "headerCell_actions", "trackRowMenuButton"],
+        ["details", "headerCell_details", "trackRowDetailsButton"],
     ]
 
     function compareColumnGeometry(page, list, where) {
@@ -1002,10 +1003,10 @@ TestCase {
         waitForRendering(held.page);
         saveScreenshot(held.page, "browse-columns-1000x700");
         compare(held.page.browseTier, 2);
-        compare(compareColumnGeometry(held.page, held.list, "1000 wide"), 7, "every column but Plays at full width");
+        compare(compareColumnGeometry(held.page, held.list, "1000 wide"), 8, "every column but Plays at full width");
         realAppSettings.showPlayCount = true;
         waitForRendering(held.page);
-        compare(compareColumnGeometry(held.page, held.list, "1000 wide, Plays shown"), 8, "and Plays with it");
+        compare(compareColumnGeometry(held.page, held.list, "1000 wide, Plays shown"), 9, "and Plays with it");
         realAppSettings.showPlayCount = false;
 
         // Narrow: the numeric columns go, in the header and the rows alike.
@@ -1014,13 +1015,13 @@ TestCase {
         waitForRendering(held.page);
         saveScreenshot(held.page, "browse-columns-narrow");
         compare(held.page.browseTier, 1);
-        compare(compareColumnGeometry(held.page, held.list, "520 wide"), 3, "artwork, title and actions");
+        compare(compareColumnGeometry(held.page, held.list, "520 wide"), 4, "artwork, title, actions and details");
 
         // Narrower still: the title goes too.
         held.page.width = 340;
         waitForRendering(held.page);
         compare(held.page.browseTier, 0);
-        compare(compareColumnGeometry(held.page, held.list, "340 wide"), 2, "artwork and actions");
+        compare(compareColumnGeometry(held.page, held.list, "340 wide"), 3, "artwork, actions and details");
     }
     function test_thePlaysColumnFollowsItsSetting() {
         const held = makeHeldPage(6);
@@ -1048,7 +1049,7 @@ TestCase {
             - findChild(held.page, "sortHeader_cues").mapToItem(held.page, findChild(held.page, "sortHeader_cues").width, 0).x;
         verify(gapOn - gapOff >= held.page.playsColumnWidth, "Plays takes its room between Cues and the actions: "
                + gapOff + " then " + gapOn);
-        compare(compareColumnGeometry(held.page, held.list, "Plays shown"), 8);
+        compare(compareColumnGeometry(held.page, held.list, "Plays shown"), 9);
     }
 
     function test_sortingByPlaysFallsBackWhenTheColumnGoes() {
@@ -1073,9 +1074,11 @@ TestCase {
         held.page.playlistSidebarOpen = false;
         const page = held.page;
         const room = page.playsColumnWidth + page.trackColumnSpacing;
-        compare(page.fullTierWidth, 620 - room);
+        // The details arrow's column, at the rows' end.
+        const arrow = page.detailsColumnWidth + page.trackColumnSpacing;
+        compare(page.fullTierWidth, 620 + arrow - room);
         realAppSettings.showPlayCount = true;
-        compare(page.fullTierWidth, 620);
+        compare(page.fullTierWidth, 620 + arrow);
         realAppSettings.showPlayCount = false;
         // Just wide enough for the full tier without Plays: every column
         // shown fits, the header row inside the page.
@@ -1091,11 +1094,11 @@ TestCase {
         compare(page.browseTier, 2);
         waitForRendering(page);
         compare(page.browseTier, 2, "and it stays there once the headers have come");
-        const actions = findChild(page, "headerCell_actions");
-        const right = actions.mapToItem(page, actions.width, 0).x;
+        const last = findChild(page, "headerCell_details");
+        const right = last.mapToItem(page, last.width, 0).x;
         verify(right <= page.width - Theme.pageMargin + 1, "the header row ends inside the page at " + page.width
                + ": " + right);
-        compare(compareColumnGeometry(page, held.list, "at the threshold"), 7);
+        compare(compareColumnGeometry(page, held.list, "at the threshold"), 8);
     }
     function test_aThirdClickReturnsToThePlaylistsOrder() {
         browseFixture.holdCues(12, true);
@@ -1885,13 +1888,13 @@ TestCase {
         const t = makeZoomPage(12);
         for (let stop = 0; stop < 5; ++stop) {
             zoomTo(t, stop);
-            compare(compareColumnGeometry(t.page, t.list, "stop " + stop), 7, "every column but Plays at stop " + stop);
+            compare(compareColumnGeometry(t.page, t.list, "stop " + stop), 8, "every column but Plays at stop " + stop);
         }
         t.page.width = 520;
         waitForRendering(t.page);
         zoomTo(t, 4);
         compare(t.page.browseTier, 1);
-        compare(compareColumnGeometry(t.page, t.list, "narrow, stop 4"), 3, "artwork, title and actions");
+        compare(compareColumnGeometry(t.page, t.list, "narrow, stop 4"), 4, "artwork, title, actions and details");
     }
 
     function test_theSliderSetsTheStopAndNamesItself() {

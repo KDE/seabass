@@ -3703,6 +3703,17 @@ Page {
             return -1;
         }
         CopyingNote {}
+        // What the row's arrow does, by name. It writes nothing, so it is
+        // there while tracks are copied to the stick too.
+        MenuItem {
+            objectName: "trackDetailsItem"
+            readonly property bool shown: trackMenu.row !== null && root.showsDetailsOf(trackMenu.row)
+            enabled: trackMenu.row !== null && root.hasDetails(trackMenu.row)
+            text: trackMenu.pendingImport ? qsTr("Track Details (after saving)")
+                : shown ? qsTr("Close Track Details") : qsTr("Track Details")
+            onTriggered: root.toggleDetails(trackMenu.row)
+        }
+        MenuSeparator { objectName: "trackDetailsSeparator" }
         MenuItem {
             objectName: "mergeTrackItem"
             enabled: root.format !== "onelibrary" && !trackMenu.streaming && !trackMenu.pendingImport
@@ -4247,12 +4258,36 @@ Page {
     // read: none for a row of the import's (a track not on the stick
     // yet, or one the save wrote before the stick was read again).
     function openDetails(row) {
-        if (row.unreadable === true || row.recording === true) {
+        if (!root.hasDetails(row)) {
             return false;
         }
         trackDetailPanel.showFor(row);
         root.trackPanelOpen = true;
         return true;
+    }
+    function hasDetails(row) {
+        return row.unreadable !== true && row.recording !== true;
+    }
+    // The track the open details pane shows, by its id in the library
+    // listed; "" while the pane is closed. The row's arrow and the row
+    // menu's first entry show and close by it.
+    readonly property string detailsSourceId: root.trackPanelOpen && trackDetailPanel.trackFormat === root.format
+        && trackDetailPanel.trackLibraryPath === root.currentPath() ? trackDetailPanel.trackSourceId : ""
+    function showsDetailsOf(row) {
+        return root.detailsSourceId.length > 0 && row.sourceId === root.detailsSourceId;
+    }
+    // Opens the details of the row's track, or closes them where they are
+    // shown already. A Matching result is a map without all that the pane
+    // shows (and without a row's flags): the library's own row stands in.
+    function toggleDetails(row) {
+        if (root.showsDetailsOf(row)) {
+            root.trackPanelOpen = false;
+            return;
+        }
+        const full = row.unreadable === undefined && row.sourceId !== undefined ? root.libraryRow(row.sourceId) : row;
+        if (full !== null) {
+            root.openDetails(full);
+        }
     }
     // The player bar's "details" button: the pane on the track that is
     // loaded. The list's own row for it where the list has one, else what
@@ -4514,7 +4549,8 @@ Page {
     }
 
     // A recording of Own Recordings: saved as FLAC with the Recordings
-    // page's form, or shown there, where it is deleted. Nothing else.
+    // page's form, or shown there, where it is deleted. Nothing else can
+    // be done with it: Track Details is there greyed, with the reason.
     Menu {
         id: recordingMenu
         objectName: "recordingMenu"
@@ -4524,6 +4560,14 @@ Page {
         property var row: null
         onClosed: row = null
         readonly property string filePath: row ? row.filePath : ""
+        // As the first entry of every track's menu, greyed: the details are
+        // a library's, and no library lists a recording.
+        MenuItem {
+            objectName: "recordingDetailsItem"
+            enabled: false
+            text: qsTr("Track Details (a recording, not in the library)")
+        }
+        MenuSeparator {}
         MenuItem {
             objectName: "saveAsFlacItem"
             // The Recordings page's rule: nothing is saved from a stick
@@ -5256,8 +5300,9 @@ Page {
     // button) toggles it, so arriving in Browse doesn't open it until a
     // track is actually being edited.
     property bool matchingPanelOpen: false
-    // The track details column: opened by clicking a row, closed by its
-    // own button. Sits between the track list and the Matching panel.
+    // The track details column: opened by clicking a row, by the arrow at
+    // its end or from its menu, closed by its own button, the same arrow or
+    // the same menu entry. Sits between the track list and the Matching panel.
     property bool trackPanelOpen: false
 
     // This page's list is the player's queue: next, previous and what
@@ -5452,6 +5497,7 @@ Page {
     readonly property bool showPlayCount: root.appSettingsController.showPlayCount === true
     readonly property real fullTierWidth: 620 - (root.showPlayCount ? 0 : root.playsColumnWidth + root.trackColumnSpacing)
         + (root.playlistColumnShown ? root.folderColumnWidth + root.trackColumnSpacing : 0)
+        + root.detailsColumnWidth + root.trackColumnSpacing
     readonly property int browseTier: browseColumn.width >= root.fullTierWidth ? 2 : (browseColumn.width >= 340 ? 1 : 0)
 
     // The list's sort, held here so the column headers and the Sort by
@@ -5801,8 +5847,10 @@ Page {
         }
     }
     readonly property real artworkColumnWidth: root.coverSize
-    // The row's one trailing button, the track actions menu.
+    // The row's two trailing buttons: the track actions menu, and the arrow
+    // that opens the track's details at the row's end.
     readonly property real actionsColumnWidth: Theme.iconSizeSmall
+    readonly property real detailsColumnWidth: Theme.iconSizeSmall
 
     // One decimal place, but only when there actually is one, "128"
     // reads better than "128.0" for the (very common) case of a whole-
@@ -6953,6 +7001,11 @@ Page {
                     objectName: "headerCell_actions"
                     Layout.preferredWidth: root.actionsColumnWidth
                 }
+                // Over the rows' details arrow, for the same reason.
+                Item {
+                    objectName: "headerCell_details"
+                    Layout.preferredWidth: root.detailsColumnWidth
+                }
             }
 
             ListView {
@@ -7880,6 +7933,45 @@ Page {
                                 height: width
                                 radius: width / 2
                                 color: Theme.warnText
+                            }
+                        }
+                        // Opens the track's details, which come in from the
+                        // right; lit on the row whose details are shown, and
+                        // closes them there. Always in sight. No Tab stop of
+                        // its own on every row.
+                        Item {
+                            Layout.preferredWidth: root.detailsColumnWidth
+                            implicitHeight: rowDetailsButton.implicitHeight
+                            // Under the button, whose own background a style
+                            // draws as it likes.
+                            Rectangle {
+                                objectName: "rowDetailsShownMark"
+                                anchors.fill: parent
+                                visible: rowDetailsButton.shown
+                                radius: Theme.cornerRadius
+                                color: Theme.primary
+                                border.color: Theme.accent
+                                border.width: 1
+                            }
+                            IconToolButton {
+                                id: rowDetailsButton
+                                objectName: "trackRowDetailsButton"
+                                anchors.fill: parent
+                                readonly property bool shown: root.showsDetailsOf(trackDelegate)
+                                text: shown ? qsTr("Close details of \"%1\"").arg(trackDelegate.title)
+                                            : qsTr("Show details of \"%1\"").arg(trackDelegate.title)
+                                iconName: "go-next"
+                                iconColor: shown ? Theme.accent : Theme.text
+                                focusPolicy: Qt.NoFocus
+                                Accessible.checkable: true
+                                Accessible.checked: rowDetailsButton.shown
+                                // A row without details says why itself, over
+                                // its whole width (waitTipShown above).
+                                enabled: root.hasDetails(trackDelegate)
+                                ToolTip.visible: hovered
+                                ToolTip.delay: 400
+                                ToolTip.text: shown ? qsTr("Close track details") : qsTr("Show track details")
+                                onClicked: root.toggleDetails(trackDelegate)
                             }
                         }
                     }

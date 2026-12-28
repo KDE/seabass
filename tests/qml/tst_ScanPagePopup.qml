@@ -546,6 +546,14 @@ TestCase {
         return Qt.point(Theme.iconSizeNormal + 3 * Theme.rowSpacing, row.height / 2);
     }
 
+    // The row's details, by the arrow at its end.
+    function openRowDetails(row) {
+        verify(waitForPolish(row.Window.window), "the rows are laid out");
+        const arrow = findChild(row, "trackRowDetailsButton");
+        verify(arrow.enabled && arrow.width > 0, "the row's arrow can be clicked");
+        mouseClick(arrow);
+    }
+
     // Presses on `row`, moves past the drag threshold and then onto the
     // middle of `target`, in steps, and leaves the button down. A DropArea
     // hears of a drag only from a move after it started, so every step is
@@ -2026,14 +2034,14 @@ TestCase {
         cleanupExperimental();
     }
 
-    // With drags on, a row still opens the details pane on a click and its
+    // With drags on, a row's arrow still opens the details pane and its
     // menu on a right click or a press and hold, and its cover still plays.
     function test_aDraggableRowStillClicks() {
         const t = makeDragPage();
         const row = trackRow(t, 2);
         const at = grabPoint(row);
-        mouseClick(row, at.x, at.y);
-        compare(t.page.trackPanelOpen, true, "a click opens the details pane");
+        openRowDetails(row);
+        compare(t.page.trackPanelOpen, true, "the arrow opens the details pane");
         compare(findChild(t.page, "trackDetailPanel").trackSourceId, "3");
         compare(t.card.visible, false, "and drags nothing");
         const menu = findChild(t.page, "trackMenu");

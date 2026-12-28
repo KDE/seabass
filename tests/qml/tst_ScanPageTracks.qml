@@ -2212,6 +2212,7 @@ TestCase {
         ["cues", "sortHeader_cues", "cueCountLabel"],
         ["plays", "sortHeader_plays", "rowCell_plays"],
         ["actions", "headerCell_actions", "trackRowMenuButton"],
+        ["details", "headerCell_details", "trackRowDetailsButton"],
     ]
 
     // Every column the header shows starts and ends where the same column
