@@ -4041,6 +4041,12 @@ add_executable(transfer_estimate_test
 target_include_directories(transfer_estimate_test PRIVATE src)
 add_test(NAME transfer_estimate_test COMMAND transfer_estimate_test)
 
+add_executable(step_estimate_test
+    tests/step_estimate_test.cpp
+)
+target_include_directories(step_estimate_test PRIVATE src)
+add_test(NAME step_estimate_test COMMAND step_estimate_test)
+
 if(TARGET Qt6::Test)
     add_executable(transfer_keep_alive_test tests/transfer_keep_alive_test.cpp)
     target_include_directories(transfer_keep_alive_test PRIVATE src)
