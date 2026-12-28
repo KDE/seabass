@@ -453,15 +453,18 @@ Frame {
                         Layout.fillWidth: true
                     }
                     // The tempo and key the DJ picks the next track by (#391);
-                    // "-" where the track has none.
+                    // "-" where the track has none. Not for a file played
+                    // from a folder: no library says either.
                     Label {
                         textFormat: Text.PlainText
                         objectName: "playerBpm"
+                        visible: face.format !== "folder"
                         text: face.bpm > 0 ? (Math.round(face.bpm * 10) / 10) + " BPM" : "-"
                         color: Theme.textMuted
                     }
                     KeyBadge {
                         objectName: "playerKey"
+                        visible: face.format !== "folder"
                         keyName: face.musicKey
                         notation: root.settings ? root.settings.keyNotation : "camelot"
                     }

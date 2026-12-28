@@ -62,6 +62,13 @@ TestCase {
         waitForRendering(without);
         compare(findChild(without, "playerBpm").text, "-");
         compare(findChild(without, "playerKey").keyName, "");
+        verify(findChild(without, "playerBpm").visible && findChild(without, "playerKey").visible);
+
+        // A file played from a folder: no library says either (#458).
+        const folder = createTemporaryObject(barComponent, testCase,
+            {controller: Object.assign(fakeController(), {currentFormat: "folder"})});
+        waitForRendering(folder);
+        verify(!findChild(folder, "playerBpm").visible && !findChild(folder, "playerKey").visible);
     }
 
     // Out of the way until the pointer is over the player, in its top
