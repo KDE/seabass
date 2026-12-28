@@ -428,8 +428,8 @@ void run()
             check(quiet(settledX), name + " after rekordbox's answer", "quiet" + said(settledX));
             // The nearer of two is Engine's, whatever its pad.
             const Track nearer = side("rekordbox", {hot(1, 1000.0), loop(3, 2368.0, 2721.0), loop(6, 2268.0, 2721.0)});
-            const SyncPlan near = planOf(nearer, e, engineIsA);
-            check(contains(near.reasonText, "keep pad 6, the nearest"), name + " nearer", "pad 6" + said(near));
+            const SyncPlan nearerPlan = planOf(nearer, e, engineIsA);
+            check(contains(nearerPlan.reasonText, "keep pad 6, the nearest"), name + " nearer", "pad 6" + said(nearerPlan));
             check(!loopOnPad(ontoE(plan, engineIsA), 3) && hasLoop(ontoE(plan, engineIsA), 1, 2268.0, 2721.0), name,
                   "rekordbox's answer leaves Engine's loop on its own number 1, not on 3");
             std::cout << name << " done\n";

@@ -3166,7 +3166,7 @@ void syncMovedLoop()
         }
         return std::pair{loop->start_sample_offset / 44.1, loop->end_sample_offset / 44.1};
     };
-    const auto near = [](const std::optional<std::pair<double, double>> &loop, double ms, double endMs) {
+    const auto loopNear = [](const std::optional<std::pair<double, double>> &loop, double ms, double endMs) {
         return loop && std::fabs(loop->first - ms) < 2.0 && std::fabs(loop->second - endMs) < 2.0;
     };
     {
@@ -3180,7 +3180,7 @@ void syncMovedLoop()
         keep.direction = domain::SyncPlan::Direction::ToB;
         keep.cuesToApply = choice.cuesIfAWins;
         (void)saved(stick, {syncChange(stick, keep)}, round);
-        check(near(engineLoopAt(1), 30000.0, 32000.0) && !engineLoopAt(7) && near(engineLoopAt(4), 3352.0, 5007.0),
+        check(loopNear(engineLoopAt(1), 30000.0, 32000.0) && !engineLoopAt(7) && loopNear(engineLoopAt(4), 3352.0, 5007.0),
               round + ": Engine's loop 1 at the pad 7 loop's place, no loop 7");
         loopOnPadEverywhere(stick, 7, 30000.0, 32000.0, round);
         const domain::SyncPlan quiet = syncPlanOf(stick);
@@ -3202,8 +3202,8 @@ void syncMovedLoop()
         both.direction = choice.keepBothDirection;
         both.cuesToApply = choice.cuesIfKeepBoth;
         (void)saved(stick, {syncChange(stick, both)}, round);
-        check(near(engineLoopAt(1), 50000.0, 52000.0) && near(engineLoopAt(7), 30000.0, 32000.0)
-                  && near(engineLoopAt(4), 3352.0, 5007.0),
+        check(loopNear(engineLoopAt(1), 50000.0, 52000.0) && loopNear(engineLoopAt(7), 30000.0, 32000.0)
+                  && loopNear(engineLoopAt(4), 3352.0, 5007.0),
               round + ": Engine holds loops 1, 4 and 7");
         const auto seven = engineLoops(stick)[6];
         const auto ownSeven = stick.held(7).rekordbox.newer;
