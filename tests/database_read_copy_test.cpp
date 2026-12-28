@@ -25,12 +25,15 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/file_holders.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/sqlite_pending_journal.hpp"
 #include "infrastructure/stick_catalog_stamps.hpp"
@@ -369,6 +372,59 @@ int main()
         }
         fs::remove_all(engine);
         std::cout << "case 5b (a database written again in the same step of the stick's time) OK\n";
+    }
+
+    // Case 5d (#520): on FAT and exFAT under Windows a program that has the
+    // database open writes it without moving its time until it lets go. Held
+    // by another program at the first stamp, or where Windows can't say who
+    // has it, it is stamped by all of its content; written with its size,
+    // time and first bytes as they were, and let go of before the second
+    // stamp, the write is still seen.
+    {
+        using seabass::infrastructure::FileHolders;
+        const fs::path engine = root / "held at the stamp";
+        fs::create_directories(engine / "Database2");
+        const fs::path m = engine / "Database2" / "m.db";
+        const std::string was(5000, 'a');
+        const auto put = [](const fs::path &file, const std::string &bytes) { std::ofstream(file, std::ios::binary) << bytes; };
+        const auto old = fs::file_time_type::clock::now() - std::chrono::hours(1);
+        seabass::infrastructure::fileTimeHooksForTesting() = {[old](const fs::path &, fs::file_time_type) { return old; }, {}};
+        bool allSeen = true;
+        for (const auto atTheStamp : {FileHolders::Answer::Others, FileHolders::Answer::CannotTell}) {
+            for (const bool toldLater : {true, false}) {
+                put(m, was);
+                std::optional<FileHolders> answer = FileHolders{atTheStamp, {}};
+                if (atTheStamp == FileHolders::Answer::Others) {
+                    answer->others = {{4242, "Engine DJ"}};
+                }
+                seabass::infrastructure::whoHasOpenForTesting() = [&answer, m](const std::string &path) -> std::optional<FileHolders> {
+                    return seabass::pathFromUtf8(path) == m ? answer : std::nullopt;
+                };
+                const StickCatalogStamps before = stampStickCatalogs({}, pathToUtf8(engine));
+                if (!before.at(pathToUtf8(m)).db.head.starts_with("whole:")) {
+                    std::cerr << "FAILED: case 5d, held at the stamp: not stamped by all of its content\n";
+                    allSeen = false;
+                }
+                put(m, was.substr(0, 4999) + "b");
+                // Let go of: nobody has it, or still nobody can tell.
+                answer = toldLater ? std::nullopt : std::optional<FileHolders>(FileHolders{FileHolders::Answer::CannotTell, {}});
+                for (const Unread unread : {Unread::Changed, Unread::BySizeAndTime}) {
+                    const bool seen = stickCatalogsChangedSince(before, {}, pathToUtf8(engine), {}, unread) == std::vector<std::string>{"m.db"};
+                    if (!seen) {
+                        std::cerr << "FAILED: case 5d, held at the stamp ("
+                                  << (atTheStamp == FileHolders::Answer::Others ? "Engine DJ" : "nobody can tell")
+                                  << "), written with its time frozen, " << (toldLater ? "let go of" : "still nobody can tell")
+                                  << ": the write is not seen\n";
+                    }
+                    allSeen = allSeen && seen;
+                }
+            }
+        }
+        seabass::infrastructure::whoHasOpenForTesting() = nullptr;
+        seabass::infrastructure::fileTimeHooksForTesting() = {};
+        assert(allSeen && "a write while held, with its time frozen, is seen");
+        fs::remove_all(engine);
+        std::cout << "case 5d (a database written with its time frozen while another program had it) OK\n";
     }
 
     // Case 5c: the read copy after a commit in the same step of the stick's

@@ -162,7 +162,13 @@ public:
     NamedHolder(fs::path file, std::string name, bool open = true) : m_file(std::move(file)), m_name(std::move(name)), m_open(open)
     {
         infrastructure::whoHasOpenForTesting() = [this](const std::string &path) -> std::optional<infrastructure::FileHolders> {
-            if (!m_open || pathFromUtf8(path) != m_file) {
+            if (pathFromUtf8(path) != m_file) {
+                return std::nullopt;
+            }
+            if (m_cannotTell) {
+                return infrastructure::FileHolders{infrastructure::FileHolders::Answer::CannotTell, {}};
+            }
+            if (!m_open) {
                 return std::nullopt;
             }
             return infrastructure::FileHolders{infrastructure::FileHolders::Answer::Others, {{4242, m_name}}};
@@ -174,9 +180,22 @@ public:
             m_later.join();
         }
         infrastructure::whoHasOpenForTesting() = nullptr;
+        if (m_refuses) {
+            infrastructure::fileIsOpenForTesting() = nullptr;
+        }
+    }
+    // As SQLite has it on Windows: shared for reading and writing, not for
+    // deleting, so a replace over it fails while it is open.
+    void refusesReplace()
+    {
+        m_refuses = true;
+        infrastructure::fileIsOpenForTesting() = [this](const std::string &path) { return m_open && pathFromUtf8(path) == m_file; };
     }
     void open() { m_open = true; }
     void close() { m_open = false; }
+    // Windows can't say who has it (a network drive, an old FAT driver):
+    // whether it is open or not.
+    void cannotTell(bool cannot) { m_cannotTell = cannot; }
     // Lets go after `time`, having done `first`.
     void letsGoAfter(std::chrono::milliseconds time, std::function<void()> first = {})
     {
@@ -193,6 +212,8 @@ private:
     fs::path m_file;
     std::string m_name;
     std::atomic<bool> m_open;
+    std::atomic<bool> m_cannotTell{false};
+    bool m_refuses = false;
     std::thread m_later;
 };
 
@@ -913,6 +934,44 @@ int main()
             }
         }
     }
+    // Held at the look, so its time can't be trusted then; written with the
+    // time frozen, and let go of before the question. Windows says nobody
+    // has it by then, its time counts again and is the old one: only the
+    // content read at the look tells of the write. The same where Windows
+    // can't say who has it at the look.
+    {
+        using infrastructure::ContentStamp;
+        using Since = ContentStamp::Since;
+        for (const bool heldAtTheLook : {true, false}) {
+            for (const bool toldAtTheQuestion : {true, false}) {
+                // Asked once before the write as well, while it was still held:
+                // a wait asks again and again.
+                for (const bool askedBefore : {false, true}) {
+                    const std::string what = std::string(heldAtTheLook ? "Engine DJ had it at the look" : "nobody could tell at the look")
+                                             + (askedBefore ? ", asked while it still had it" : "")
+                                             + ", written with the time frozen, "
+                                             + (toldAtTheQuestion ? "nobody has it at the question" : "nobody can tell at the question");
+                    const Stick stick("held_written_let_go");
+                    const TimeStays stays;
+                    NamedHolder engineDj(stick.db, "Engine DJ", heldAtTheLook);
+                    engineDj.cannotTell(!heldAtTheLook);
+                    ContentStamp stamp = ContentStamp::of(stick.db);
+                    check(stamp.whole().has_value(), what + ": its content is read at the look");
+                    if (askedBefore) {
+                        const Since then = stamp.contentSince(stick.db, infrastructure::StickDatabaseStamp::fileStamp(stick.db, 100));
+                        check(then == (heldAtTheLook ? Since::Held : Since::Same),
+                              what + ": before the write, " + (heldAtTheLook ? "Held" : "Same") + ": " + std::to_string(static_cast<int>(then)));
+                    }
+                    write(stick.db, stick.dbBefore.substr(0, stick.dbBefore.size() - 1) + "!");
+                    engineDj.close();
+                    engineDj.cannotTell(!toldAtTheQuestion);
+                    const auto now = infrastructure::StickDatabaseStamp::fileStamp(stick.db, 100);
+                    const Since since = stamp.contentSince(stick.db, now);
+                    check(since == Since::Changed, what + ": Changed, never Same: " + std::to_string(static_cast<int>(since)));
+                }
+            }
+        }
+    }
     {
         // Engine DJ has m.db open and does nothing: the commit of the scratch
         // copy waits, then the save goes back whole and names Engine DJ.
@@ -1134,6 +1193,33 @@ int main()
         check(read(stick.db) == "theirs", "changed in the wait of a write, m.db stays theirs");
         leftToThem(stick, result, "the Engine library", time == 800ms ? "let go" : "never let go");
         undoPutsBack(stick, result);
+    }
+    // #520 through a save: m.db is noted while Engine DJ has it (or while
+    // Windows can't say who has it), so the change's own write waits; in
+    // that wait Engine DJ writes it with the time frozen and lets go, and the
+    // question after the wait finds nobody has it. The write is refused and
+    // m.db stays theirs. (A write by another program with no wait at all
+    // goes unseen by design, with or without a moved time: Seabass compares
+    // what it noted only after it waited for an open file.)
+    for (const bool cannotTell : {false, true}) {
+        const std::string what = cannotTell ? "m.db written with its time frozen where Windows can't say who has it"
+                                            : "m.db written by Engine DJ with its time frozen, let go of in the write's wait";
+        const Stick stick("held_written_let_go_save");
+        const std::string theirs = stick.dbBefore.substr(0, stick.dbBefore.size() - 1) + "!";
+        const TimeStays stays;
+        NamedHolder engineDj(stick.db, "Engine DJ");
+        engineDj.cannotTell(cannotTell);
+        engineDj.refusesReplace();
+        const SaveLoopResult result = stick.save({
+            change(stick.pdb, [&](SaveContext &) { return writes(stick.pdb, "pdb after"); }),
+            change(stick.db, [&](SaveContext &) {
+                engineDj.letsGoAfter(700ms, [&] { write(stick.db, theirs); });
+                return writes(stick.db, "db after");
+            }),
+        });
+        check(read(stick.db) == theirs, what + ": m.db stays theirs");
+        check(result.error.contains("another program changed the Engine library") && read(stick.pdb) == "pdb before",
+              what + ": the save says so and puts export.pdb back: " + result.error.toStdString());
     }
     {
         // In the wait of the rollback.
