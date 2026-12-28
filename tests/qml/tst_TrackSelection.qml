@@ -6,7 +6,7 @@ import QtQuick
 import QtTest
 import SeabassGui
 
-// One selected row in Browse's track list (#564): what a click, a double
+// The selected rows of Browse's track list (#564): what a click, a double
 // click, a menu and the keys do to it, that open details follow it, and
 // which changes of the list it lives through. Against the real controllers
 // the page builds itself; the tracks are the fixture's (row i has the id
@@ -93,7 +93,16 @@ TestCase {
         mouseClick(row, 200, row.height / 2, button === undefined ? Qt.LeftButton : button,
                    modifiers === undefined ? Qt.NoModifier : modifiers);
     }
-    // The one selected track, by the model and by the rows in sight.
+    function closeMenus(t) {
+        for (const menu of [t.menu, findChild(t.page, "tracksMenu")]) {
+            if (menu !== null) {
+                menu.close();
+                tryCompare(menu, "visible", false);
+            }
+        }
+    }
+    // The selected tracks in the list's order, by the model and by the rows
+    // in sight.
     function selectedId(t) {
         const ids = [];
         for (let i = 0; i < t.list.count; ++i) {
@@ -129,11 +138,155 @@ TestCase {
 
         clickRow(t, 3);
         compare(selectedId(t), "4", "one at a time");
-        clickRow(t, 0, Qt.LeftButton, Qt.ControlModifier);
-        compare(selectedId(t), "1", "Ctrl is a plain click");
-        clickRow(t, 2, Qt.LeftButton, Qt.ShiftModifier);
-        compare(selectedId(t), "3", "Shift is a plain click");
         compare(t.page.trackPanelOpen, false);
+    }
+
+    function test_ctrlAddsAndShiftSelectsARange() {
+        const t = makePage(12);
+        const ctrl = Qt.ControlModifier;
+        const shift = Qt.ShiftModifier;
+        clickRow(t, 1);
+        clickRow(t, 4, Qt.LeftButton, ctrl);
+        compare(selectedId(t), "2,5", "Ctrl adds one");
+        clickRow(t, 1, Qt.LeftButton, ctrl);
+        compare(selectedId(t), "5", "and takes one out");
+        clickRow(t, 7, Qt.LeftButton, shift);
+        compare(selectedId(t), "2,3,4,5,6,7,8", "from the row clicked last, selected or not");
+        clickRow(t, 0, Qt.LeftButton, shift);
+        compare(selectedId(t), "1,2", "another range from the same start");
+        clickRow(t, 5, Qt.LeftButton, ctrl);
+        clickRow(t, 7, Qt.LeftButton, ctrl | shift);
+        compare(selectedId(t), "1,2,6,7,8", "Ctrl and Shift add a range");
+        clickRow(t, 3);
+        compare(selectedId(t), "4", "a plain click is one row again");
+        compare(t.page.trackPanelOpen, false);
+        // The menu is of all of them, on one of them; else of its own row.
+        clickRow(t, 5, Qt.LeftButton, ctrl);
+        clickRow(t, 5, Qt.RightButton);
+        compare(selectedId(t), "4,6", "a right click on one of them keeps them");
+        closeMenus(t);
+        clickRow(t, 0, Qt.RightButton);
+        compare(selectedId(t), "1", "elsewhere it is that row's");
+        closeMenus(t);
+    }
+
+    // Two quick clicks with Ctrl are two clicks, and open nothing.
+    function test_aDoubleClickWithCtrlOpensNothing() {
+        const t = makePage(6);
+        clickRow(t, 0);
+        settle(t);
+        const row = trackRow(t, 2);
+        mouseDoubleClickSequence(row, 200, row.height / 2, Qt.LeftButton, Qt.ControlModifier);
+        compare(selectedId(t), "1");
+        compare(t.page.trackPanelOpen, false);
+    }
+
+    // By the rows as they are listed: sorted the other way, and searched.
+    function test_aRangeIsOfTheListAsItIsShown() {
+        const t = makePage(12);
+        t.page.sortByColumn("title");
+        t.page.sortByColumn("title");
+        compare(t.tracks.sourceIdAt(0), "12");
+        clickRow(t, 1);
+        clickRow(t, 3, Qt.LeftButton, Qt.ShiftModifier);
+        compare(selectedId(t), "11,10,9");
+        // The rows a search hides are out, and the range starts where the
+        // list still has a row: at the one the keyboard is on.
+        t.controller.search("Held Track 1008");
+        compare(t.list.count, 1);
+        compare(selectedId(t), "9");
+        t.controller.search("");
+        compare(selectedId(t), "9", "the hidden ones do not come back");
+        clickRow(t, 5, Qt.LeftButton, Qt.ShiftModifier);
+        compare(selectedId(t), "9,8,7");
+    }
+
+    function test_theKeysSelectSeveral() {
+        const t = makePage(30);
+        clickRow(t, 2);
+        keyClick(Qt.Key_Down, Qt.ShiftModifier);
+        keyClick(Qt.Key_Down, Qt.ShiftModifier);
+        compare(selectedId(t), "3,4,5");
+        keyClick(Qt.Key_Up, Qt.ShiftModifier);
+        compare(selectedId(t), "3,4", "back again");
+        keyClick(Qt.Key_Home, Qt.ShiftModifier);
+        compare(selectedId(t), "1,2,3");
+        keyClick(Qt.Key_Down);
+        compare(selectedId(t), "2", "without Shift one row");
+        keyClick(Qt.Key_A, Qt.ControlModifier);
+        compare(t.tracks.selectedCount, 30);
+        compare(t.tracks.currentSourceId, "2", "the keyboard stays on its row");
+        // Several: Enter opens none of them.
+        keyClick(Qt.Key_Return);
+        compare(t.page.trackPanelOpen, false);
+        keyClick(Qt.Key_Escape);
+        compare(selectedId(t), "");
+        // In the search field it is the text's.
+        t.page.openSearch();
+        const field = findChild(t.page, "searchField");
+        tryCompare(field, "activeFocus", true);
+        field.text = "Held";
+        keyClick(Qt.Key_A, Qt.ControlModifier);
+        compare(field.selectedText, "Held");
+        compare(t.tracks.selectedCount, 0);
+    }
+
+    // They stay on the last single track, with what is typed there.
+    function test_theDetailsStayWhileSeveralAreSelected() {
+        const t = makePage(8);
+        t.page.openDetails(trackRow(t, 0));
+        clickRow(t, 2);
+        compare(t.panel.trackSourceId, "3");
+        clickRow(t, 4, Qt.LeftButton, Qt.ControlModifier);
+        clickRow(t, 6, Qt.LeftButton, Qt.ShiftModifier);
+        compare(t.tracks.selectedCount, 3);
+        compare(t.panel.trackSourceId, "3");
+        clickRow(t, 5);
+        compare(t.panel.trackSourceId, "6");
+    }
+
+    function test_theLineSaysHowManyAndClearsThem() {
+        const t = makePage(12);
+        const line = findChild(t.page, "selectionLine");
+        const text = findChild(line, "selectionLineText");
+        clickRow(t, 1);
+        compare(line.visible, false, "nothing to say of one");
+        clickRow(t, 4, Qt.LeftButton, Qt.ShiftModifier);
+        compare(line.visible, true);
+        compare(text.text, "4 of 12 tracks selected");
+        // What a search hides is out, and the line follows.
+        t.controller.search("Held Track 1002");
+        compare(t.tracks.selectedCount, 1);
+        compare(line.visible, false);
+        t.controller.search("");
+        compare(selectedId(t), "3");
+        keyClick(Qt.Key_A, Qt.ControlModifier);
+        compare(text.text, "12 of 12 tracks selected");
+        settle(t);
+        // On the line itself no row is clicked, nor the empty list.
+        mouseClick(text);
+        compare(t.tracks.selectedCount, 12);
+        const clear = findChild(line, "clearSelectionButton");
+        compare(clear.text, "Clear Selection");
+        mouseClick(clear);
+        compare(t.tracks.selectedCount, 0);
+        compare(line.visible, false);
+        keyClick(Qt.Key_Down);
+        compare(t.tracks.selectedCount, 1, "the keys are the list's again");
+    }
+
+    // What the actions get: the list's order, and no cues.
+    function test_theSelectedTracksAsTheActionsGetThem() {
+        const t = makePage(12);
+        clickRow(t, 6);
+        clickRow(t, 2, Qt.LeftButton, Qt.ControlModifier);
+        const got = t.tracks.selectedTracks();
+        compare(got.map(track => track.sourceId).join(","), "3,7");
+        const row = t.tracks.trackAt(2);
+        compare(got[0].filePath, row.filePath);
+        compare(got[0].title, row.title);
+        compare(got[0].playlistNames, row.playlistNames);
+        compare(got[0].cues, undefined);
     }
 
     // Filled for selected, framed for playing: both on one row.
