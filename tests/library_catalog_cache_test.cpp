@@ -2225,7 +2225,7 @@ int main(int argc, char **argv)
         std::cout << "SKIP engineSampleRateCases: this build has no metadata probe\n";
 #endif
     } else {
-        std::cerr << "no fixture given: the analysis-file freshness case did not run\n";
+        std::cerr << "no fixture given: the analysis-file freshness case did not run; run it with the anonymised library folder as argument (tests/fixtures/anonymized_library), as ctest does\n";
         return 1;
     }
 
