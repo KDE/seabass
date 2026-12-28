@@ -1327,6 +1327,10 @@ void lostAnalyses(Check &check, const fs::path &fixture)
         page.stageAll();
         std::cout << "  " << page.stagedCount() << " tracks ticked, " << page.analysesRefusedCount() << " refused "
                   << page.analysesRefused().join(QStringLiteral("; ")).toStdString() << std::endl;
+        // "saved: 4 of 4" counts tracks: these say whether the cues are in it.
+        for (const auto &change : app.session->pendingChanges()) {
+            std::cout << "  pending " << change->id().toStdString() << std::endl;
+        }
         return app.session->pendingCount() > 0 && app.write(false).empty() && app.session->lastSkippedIds().isEmpty();
     };
     if (check.is("restore-saved", restore(one, {}))) {
