@@ -57,7 +57,11 @@ bool isStillAsWritten(const std::filesystem::path &temp, std::uint64_t size, std
     if (there == std::filesystem::file_type::none) {
         return false;
     }
-    error.clear();  // set too where nothing is there
+    if (there == std::filesystem::file_type::not_found) {
+        error = std::make_error_code(std::errc::no_such_file_or_directory);
+        return false;
+    }
+    error.clear();
     if (there != std::filesystem::file_type::regular) {
         return false;
     }
@@ -69,6 +73,9 @@ WrittenFilePlaced placeWrittenFile(const std::filesystem::path &temp, const std:
                                    std::uint64_t size, std::error_code &error)
 {
     if (!isStillAsWritten(temp, size, error)) {
+        if (error == std::errc::no_such_file_or_directory) {
+            return WrittenFilePlaced::Gone;
+        }
         return error ? WrittenFilePlaced::Refused : WrittenFilePlaced::NotOurs;
     }
     std::filesystem::rename(temp, name, error);

@@ -366,7 +366,7 @@ enum class FilesystemFlush;
 // files are flushed together after their closes: a file that could not be
 // closed is in doubt, and the flush has to say so. Two sticks written at
 // once each have their own, so one's failure neither stops the other nor
-// is used up by it. By path and not by device: a pulled stick's folder is
+// is used up by it. By full path, compared as text, and not by device: a pulled stick's folder is
 // on another device by then, or on none.
 //
 // What a close can say at all depends on the filesystem. On vfat, exFAT and

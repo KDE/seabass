@@ -69,13 +69,14 @@ private:
 // Whether `temp` still is the file a StickFileWriter wrote there with `size`
 // bytes: by its kind and size, as the id of a file on a FAT stick can change
 // on Linux while nobody touches it. False with an `error` where it could not
-// be looked at.
+// be looked at, no_such_file_or_directory where nothing is there.
 bool isStillAsWritten(const std::filesystem::path &temp, std::uint64_t size, std::error_code &error);
 
 enum class WrittenFilePlaced
 {
     Yes,
     NotOurs,  // something else is at the temporary name: nothing was renamed
+    Gone,     // nothing is there, as on a stick that was pulled; `error` says so
     Refused,  // the look or the rename failed, `error` says why
 };
 

@@ -2000,14 +2000,21 @@ std::string writeInPlace(const Zip64Reader &reader, const PlannedEntry &planned,
                     placed = place();
                 } else if (!ec) {
                     placed = WrittenFilePlaced::NotOurs;
+                } else if (ec == std::errc::no_such_file_or_directory) {
+                    placed = WrittenFilePlaced::Gone;
                 } else {
                     ec = refused;
                 }
             }
+            const char *const oldFile = oldFileGone ? "; the file is missing from the drive now"
+                                                    : "; the file on the drive was left as it was";
             if (placed == WrittenFilePlaced::NotOurs) {
-                // Left where it is: it is not known whose it is.
+                // The sweep at the end of the run takes what has that name.
                 return "could not replace " + entry.name + ": another program changed " + pathToUtf8(temp.filename())
-                       + " before it got its name" + (oldFileGone ? "" : "; the file on the drive was left as it was");
+                       + " before it got its name" + oldFile;
+            }
+            if (placed == WrittenFilePlaced::Gone) {
+                return "could not replace " + entry.name + ": " + ec.message() + oldFile;
             }
             if (placed == WrittenFilePlaced::Refused) {
                 // The old file may be gone by now: the temporary file is the one copy left then, and stays.
