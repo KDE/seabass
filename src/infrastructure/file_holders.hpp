@@ -125,12 +125,14 @@ private:
 // Windows always false. Counted by opensWithoutSharing().
 bool openWithoutSharingRefused(const std::string &path);
 
-// Whether a read of `path` is refused at its open for want of sharing:
-// another program has it open and does not share it for reading. Not for
-// a read that fails later (a bad block, a byte range lock, a file that
-// shrinks). Opens it as SharedReadStream does, shared with everybody, so it
-// is in nobody's way. Off Windows false, but where the test hook
-// fileIsUnreadableForTesting() refuses it.
+// Asked right after a read of `path` failed: whether that was for want of
+// sharing, another program having it open with no sharing for reading. Not
+// where it opens now while a program that shares it has it: the read failed
+// otherwise (a bad block, a byte range lock, a file that shrinks). Where it
+// opens now and nobody has it, or that can't be told, the program may have
+// let go since the read: yes, as before #520. The open is the one
+// SharedReadStream makes, shared with everybody, so it is in nobody's way.
+// The test hook fileIsUnreadableForTesting() counts as that refusal.
 bool readRefusedForSharing(const std::string &path);
 
 // How many opens shared with nobody this process made of library files

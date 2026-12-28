@@ -367,7 +367,11 @@ bool readRefusedForSharing(const std::string &path)
     }
     CloseHandle(h);
 #endif
-    return false;
+    // It opens now. A program that shares it has it: the read failed for
+    // something else. Nobody has it, or that can't be told: one that had it
+    // with no sharing may have written it and let go since the read, and
+    // the log beside it is not of what it holds now.
+    return whoHasOpen(path).answer != FileHolders::Answer::Others;
 }
 
 std::uint64_t opensWithoutSharing()

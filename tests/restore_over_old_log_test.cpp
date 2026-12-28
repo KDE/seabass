@@ -1305,9 +1305,12 @@ void sharedHolderKeepsItsLog(const Kind &kind, ReadFails readFails, const std::s
         return FileHolders{FileHolders::Answer::Others, {{4242, "Engine DJ"}}};
     };
     if (readFails != ReadFails::Never) {
+        // Not up to the question at which it lets go: a read that fails
+        // right before the program writes and lets go counts as no sharing
+        // (rollback_cut_off_test case 17).
         const int from = readFails == ReadFails::AfterTheLook ? 2 : 0;
         readStopsAtForTesting() = [&, from](const std::string &file) -> std::optional<std::size_t> {
-            return file == pathToUtf8(db) && asked >= from && asked <= 6 ? std::optional<std::size_t>(0) : std::nullopt;
+            return file == pathToUtf8(db) && asked >= from && asked <= 4 ? std::optional<std::size_t>(0) : std::nullopt;
         };
     }
     DatabasePutBack putBack;
