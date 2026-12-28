@@ -764,7 +764,7 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
             }
             catalogs.invalidateWithOneLibraryMirror("rekordbox", pioneer);
             done.push_back(std::to_string(files.size()) + " analysis file(s) put back"
-                           + (withoutItsCues ? ", without the cue points the backup's .EXT has: no cues in this save" : ""));
+                           + (withoutItsCues ? ", without the cue points the backup has: no cues in this save" : ""));
             if (withoutItsCues) {
                 noteWithoutTheirCues(ctx, id(), subject(), stickRoot);
             }

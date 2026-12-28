@@ -428,6 +428,21 @@ AnlzPutBackPlan planAnlzPutBack(const fs::path &pioneerRoot, const std::string &
             // No cues to go by: as where both are gone.
         }
     }
+    // A list of no cues is its header alone: the length of that is the
+    // section's second number.
+    const auto hasCues = [](const rekordbox::AnlzFile &file) {
+        return std::any_of(file.sections.begin(), file.sections.end(), [](const rekordbox::AnlzRawSection &section) {
+            const std::string &raw = section.rawBytes;
+            if (!rekordbox::isCueListSection(section.fourcc) || raw.size() < 8) {
+                return false;
+            }
+            std::size_t header = 0;
+            for (std::size_t i = 4; i < 8; ++i) {
+                header = (header << 8) | static_cast<unsigned char>(raw[i]);
+            }
+            return raw.size() > header;
+        });
+    };
     for (const char *extension : AnlzExtensions) {
         const auto kept = analysis.anlzFiles.find(extension);
         if (kept == analysis.anlzFiles.end()) {
@@ -440,21 +455,13 @@ AnlzPutBackPlan planAnlzPutBack(const fs::path &pioneerRoot, const std::string &
         } else if (datCues && std::string(extension) == "DAT") {
             restored = rekordbox::AnlzFile::fromBytes(rekordbox::withLegacyCues(kept->second, *datCues), "the kept .DAT");
         } else if (!withKeptCueLists) {
-            // A list of no cues is its header alone: the length of that is
-            // the section's second number.
-            plan.extWithoutItsCues = plan.extWithoutItsCues
-                || (std::string(extension) == "EXT"
-                    && std::any_of(restored.sections.begin(), restored.sections.end(), [](const rekordbox::AnlzRawSection &section) {
-                           const std::string &raw = section.rawBytes;
-                           if (!rekordbox::isCueListSection(section.fourcc) || raw.size() < 8) {
-                               return false;
-                           }
-                           std::size_t header = 0;
-                           for (std::size_t i = 4; i < 8; ++i) {
-                               header = (header << 8) | static_cast<unsigned char>(raw[i]);
-                           }
-                           return raw.size() > header;
-                       }));
+            // The backup's cues can be in its .DAT alone. A .DAT the stick
+            // has keeps its own lists, so nothing stays out of that one.
+            if (std::string(extension) == "EXT") {
+                plan.extWithoutItsCues = hasCues(restored)
+                    || (!current["DAT"]
+                        && hasCues(rekordbox::AnlzFile::fromBytes(analysis.anlzFiles.at("DAT"), "the kept .DAT")));
+            }
             std::erase_if(restored.sections, [](const rekordbox::AnlzRawSection &section) {
                 return rekordbox::isCueListSection(section.fourcc);
             });

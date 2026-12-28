@@ -241,7 +241,8 @@ struct AnlzPutBackPlan
     // the stick has: left as they are, by extension.
     std::vector<std::string> keptAsTheyAre;
     // The .EXT goes back where the stick has none, and the cues the
-    // backup's file holds are left out of it (`withKeptCueLists` off).
+    // backup's file holds are left out of it (`withKeptCueLists` off), or
+    // those of its .DAT where that goes back as well.
     bool extWithoutItsCues = false;
     std::string refusal;
 };
