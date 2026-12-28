@@ -23,6 +23,7 @@
 #include <map>
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -305,6 +306,11 @@ public:
     // QMediaPlayer::MediaStatus, which this header does not know.
     static bool waitsForData(int status, bool playing, bool moved);
     void setFolderWaveformDecoderForTesting(FolderWaveformDecoder decoder) { m_folderWaveformDecoder = std::move(decoder); }
+    // Whether reading a file would have it downloaded, on a worker thread.
+    void setFolderFileOnlineOnlyForTesting(std::function<bool(const std::string &filePath)> onlineOnly)
+    {
+        m_folderFileOnlineOnly = std::move(onlineOnly);
+    }
     // How many files of a folder were decoded for their waveform.
     int folderWaveformDecodes() const { return m_folderWaveformDecodes; }
     // As with the desktop's media controls on, without going on the bus.
@@ -963,6 +969,8 @@ private:
     // The loudness of a track from a folder, over its length: no library
     // has one, so it is made from the audio once the track is loaded, and
     // kept for the session for the last few files. Kept in memory only.
+    // One file at a time: the loaded track's first, and then those of the
+    // next two in the queue, to be there when their turn comes (#552).
     struct FolderWaveform
     {
         QString path;
@@ -977,12 +985,28 @@ private:
     int m_folderWaveformDecodes = 0;
     // Whether the player is short of data while that waveform is made:
     // looked at here twice a second, asked for in the worker.
+    // One waveform is decoded at a time, the one given up included until it
+    // has stopped.
+    std::shared_ptr<std::timed_mutex> m_oneDecode = std::make_shared<std::timed_mutex>();
     std::shared_ptr<std::atomic<bool>> m_playerWaits = std::make_shared<std::atomic<bool>>(false);
     QTimer m_playerWatch;
     qint64 m_watchedPosition = -1;
     void watchPlayer();
     AsyncRequest<FolderWaveform> m_folderWaveform{this, [] {}};
     void makeFolderWaveform(const QString &filePath);
+    void decodeFolderWaveform(const QString &filePath);
+    // The loaded track goes, and with it what is being made for it.
+    void endFolderWaveform();
+    static constexpr qsizetype WaveformsAhead = 2;
+    // Starts the first of those not made yet, and ends the one in hand when
+    // the queue has other tracks next now.
+    void prepareNextWaveforms();
+    QTimer m_prepareSoon;
+    QString m_waveformWantedFor;  // the loaded track's file, once it is with the player
+    QString m_preparing;          // the file in hand, when it is one of the next
+    QString m_loadingFile;        // while load() lets go of the last track
+    QStringList m_notPrepared;    // since the track was loaded: these gave none
+    std::function<bool(const std::string &filePath)> m_folderFileOnlineOnly;
     // The loaded track's own step, and whether it is to play once it can.
     int m_loadedFolderStep = 0;
     bool m_folderWantsPlay = false;

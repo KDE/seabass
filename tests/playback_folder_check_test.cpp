@@ -15,6 +15,7 @@
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 
@@ -541,6 +542,141 @@ int main(int argc, char **argv)
         check(waitUntil([&] { return ended == 7; }), "a decode goes on for a player that was stopped");
         holdTwo = false;
         check(player.waveform().isEmpty(), "a waveform without a track");
+    }
+
+    // The next two in the queue are prepared once the track playing has its
+    // own (#552): one file at a time, a click first, and other tracks once
+    // the queue has others next.
+    {
+        QStringList files;
+        for (int i = 0; i < 6; ++i) {
+            const std::string name = "ahead " + std::to_string(i) + ".wav";
+            seabass::test_fixture::folder_music::writePlayableWav(scratch / name);
+            files << at(name.c_str());
+        }
+        std::mutex mutex;
+        QStringList began;
+        QString held;  // its decode goes on until it is another's turn
+        int cutOff = 0;
+        std::atomic<int> atOnce{0};
+        std::atomic<int> most{0};
+        player.setFolderWaveformDecoderForTesting([&](const std::string &file, const std::function<bool()> &cancelled,
+                                                      const std::function<bool()> &waits) {
+            while (waits() && !cancelled()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+            if (cancelled()) {
+                return std::vector<seabass::domain::WaveformColumn>{};
+            }
+            most = std::max(most.load(), ++atOnce);
+            const QString path = QString::fromStdString(file);
+            const auto isHeld = [&] {
+                const std::lock_guard<std::mutex> lock(mutex);
+                return held == path;
+            };
+            {
+                const std::lock_guard<std::mutex> lock(mutex);
+                began << path;
+            }
+            while (isHeld() && !cancelled()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+            if (cancelled()) {
+                const std::lock_guard<std::mutex> lock(mutex);
+                ++cutOff;
+            }
+            --atOnce;
+            return std::vector<seabass::domain::WaveformColumn>(5, {0.5, 0.0, 0.0});
+        });
+        const auto hold = [&](const QString &file) {
+            const std::lock_guard<std::mutex> lock(mutex);
+            held = file;
+        };
+        const auto done = [&] {
+            const std::lock_guard<std::mutex> lock(mutex);
+            return began;
+        };
+        const auto cut = [&] {
+            const std::lock_guard<std::mutex> lock(mutex);
+            return cutOff;
+        };
+        const auto names = [&] {
+            QStringList out;
+            for (const QString &file : done()) {
+                out << file.section(QLatin1Char('/'), -1).section(QLatin1Char(' '), 1).left(1);
+            }
+            return out.join(QLatin1Char(' ')).toStdString();
+        };
+
+        fill(queue, files);
+        player.setQueue(&queue, Folder, QString());
+        hold(files[0]);
+        load(player, Folder, files[0]);
+        check(playsOn(player, files[0]) && waitUntil([&] { return done().size() == 1; }), "the track playing has no turn");
+        fill(queue, files);  // a change in the list does not take its turn
+        waitUntil([] { return false; }, 500);
+        check(done() == files.mid(0, 1), "another is prepared before the track playing: " + names());
+        hold({});
+        check(waitUntil([&] { return done().size() == 3; }), "the next two are not prepared: " + names());
+        waitUntil([] { return false; }, 800);
+        check(done() == files.mid(0, 3), "not the next two in their order, or more: " + names());
+        // Their turn: there at once, and one more is prepared.
+        hold(files[3]);
+        player.next();
+        check(waitUntil([&] { return player.currentSourceId() == files[1] && !player.waveform().isEmpty(); }),
+              "a waveform prepared is not shown");
+        check(waitUntil([&] { return done().size() == 4; }) && done() == files.mid(0, 4), "it was made again: " + names());
+
+        // Clicked while it is prepared: it goes on, and is shown.
+        load(player, Folder, files[3]);
+        check(playsOn(player, files[3]) && player.waveform().isEmpty(), "the track clicked waits for its waveform");
+        waitUntil([] { return false; }, 800);
+        check(done().size() == 4 && cut() == 0, "a waveform half made is started again: " + names());
+        hold(files[4]);
+        check(waitUntil([&] { return !player.waveform().isEmpty(); }), "the waveform prepared never comes to the track clicked");
+        check(waitUntil([&] { return done().size() == 5; }), "the one after it is not prepared: " + names());
+
+        // The list changes, and what is next stays: it goes on.
+        fill(queue, files);
+        waitUntil([] { return false; }, 800);
+        check(done().size() == 5 && cut() == 0, "a list that changed began the one in hand again: " + names());
+
+        // Another list order: what is next now is prepared, the one in hand
+        // is given up.
+        seabass::test_fixture::folder_music::writePlayableWav(scratch / "ahead 6.wav");
+        const QString other = at("ahead 6.wav");
+        fill(queue, {files[3], other});
+        check(waitUntil([&] { return done().size() == 6; }) && done().last() == other && cut() == 1,
+              "the queue changed, and the old next one is still in hand: " + names());
+
+        // A click elsewhere: it is first at once.
+        fill(queue, {files[3], files[4], files[0]});
+        check(waitUntil([&] { return done().size() == 7; }) && done().last() == files[4], "the next one: " + names());
+        seabass::test_fixture::folder_music::writePlayableWav(scratch / "ahead 7.wav");
+        const QString clicked = at("ahead 7.wav");
+        fill(queue, {files[3], files[4], clicked});
+        load(player, Folder, clicked);
+        check(waitUntil([&] { return !player.waveform().isEmpty(); }) && cut() == 2 && done().last() == clicked,
+              "a click waits for what is prepared: " + names());
+
+        // A file that is only online is not fetched for it.
+        player.setFolderFileOnlineOnlyForTesting([path = files[4].toStdString()](const std::string &file) { return file == path; });
+        hold({});
+        seabass::test_fixture::folder_music::writePlayableWav(scratch / "ahead 8.wav");
+        const QString last = at("ahead 8.wav");
+        fill(queue, {clicked, files[4], last});
+        check(waitUntil([&] { return done().last() == last; }), "one that is only online holds up the next: " + names());
+        check(done().count(files[4]) == 2, "a file is downloaded for a waveform nobody has asked for");
+        check(most == 1, "two files are decoded at once");
+
+        // Stopped, nothing is prepared any more.
+        const qsizetype before = done().size();
+        player.stop();
+        seabass::test_fixture::folder_music::writePlayableWav(scratch / "ahead 9.wav");
+        const QString never = at("ahead 9.wav");
+        fill(queue, {never, clicked});
+        waitUntil([] { return false; }, 500);
+        check(done().size() == before, "a waveform is prepared for a player that was stopped: " + names());
     }
 
     // A library's broken file stays, with the player's own words, as ever.

@@ -61,6 +61,7 @@
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/engine/libdjinterop_waveform_reader.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
+#include "infrastructure/paths/online_only.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_path_index.hpp"
 #include "infrastructure/rekordbox/anlz_source_for_root.hpp"
@@ -396,10 +397,25 @@ std::optional<PlaybackController::LoadedRow> PlaybackController::readRow(const Q
 PlaybackController::PlaybackController(QObject *parent)
     : QObject(parent), m_folderFileExists(folderFileExists), m_folderWaveformDecoder(decodeForWaveform)
 {
+    m_folderFileOnlineOnly = [](const std::string &path) { return infrastructure::isOnlineOnly(pathFromUtf8(path)); };
     connect(&m_playerWatch, &QTimer::timeout, this, &PlaybackController::watchPlayer);
+    // A little later: a list whose tags are being read changes often.
+    m_prepareSoon.setSingleShot(true);
+    m_prepareSoon.setInterval(300);
+    connect(&m_prepareSoon, &QTimer::timeout, this, &PlaybackController::prepareNextWaveforms);
+    connect(this, &PlaybackController::queueChanged, this, [this] {
+        if (!m_waveformWantedFor.isEmpty() && !m_prepareSoon.isActive()) {
+            m_prepareSoon.start();
+        }
+    });
     // First of all that listen, so that they find it told already.
     connect(this, &PlaybackController::trackChanged, this, &PlaybackController::tempoAndKeyChanged);
     connect(&StickEvents::instance(), &StickEvents::fileGoing, this, [this](const QString &path) {
+        if (!m_preparing.isEmpty() && application::samePath(m_preparing.toStdString(), path.toStdString())) {
+            m_notPrepared.append(m_preparing);
+            m_folderWaveform.cancel();
+            m_preparing.clear();
+        }
         if (m_hasTrack && !m_currentFilePath.isEmpty()
             && application::samePath(m_currentFilePath.toStdString(), path.toStdString())) {
             stop();
@@ -417,7 +433,7 @@ void PlaybackController::dropExtractedAudioFile()
     m_extractRequest.cancel();
     m_folderCheck.cancel();
     m_folderDetails.cancel();
-    m_folderWaveform.cancel();
+    endFolderWaveform();
     // Paths that could not be removed the last time (on Windows the
     // player's decoder may still have held the file open): tried again
     // now -- every track change and stop() come through here, and so does
@@ -680,13 +696,70 @@ void PlaybackController::watchPlayer()
 
 void PlaybackController::makeFolderWaveform(const QString &filePath)
 {
-    const int serial = m_trackSerial;
+    m_waveformWantedFor = filePath;
+    m_notPrepared.clear();
     m_watchedPosition = -1;
     m_playerWaits->store(true);  // until it has been seen to play, or to be paused
     m_playerWatch.start(500);
+    // Being prepared already: it goes on, for the track loaded now.
+    if (m_folderWaveform.busy() && m_preparing == filePath) {
+        m_preparing.clear();
+        return;
+    }
+    m_preparing.clear();
+    decodeFolderWaveform(filePath);
+}
+
+void PlaybackController::endFolderWaveform()
+{
+    m_waveformWantedFor.clear();
+    m_prepareSoon.stop();
+    // The one about to be loaded is left to it: see load().
+    if (m_preparing.isEmpty() || m_preparing != m_loadingFile) {
+        m_folderWaveform.cancel();
+        m_preparing.clear();
+    }
+}
+
+void PlaybackController::prepareNextWaveforms()
+{
+    // The loaded track's own comes first.
+    if (m_waveformWantedFor.isEmpty() || !isFolder(followed().format)
+        || (m_folderWaveform.busy() && m_preparing.isEmpty())) {
+        return;
+    }
+    QStringList wanted;
+    for (int row = playableRowFrom(currentQueueRow(), +1); row >= 0 && wanted.size() < WaveformsAhead;
+         row = playableRowFrom(row, +1)) {
+        const QString path = queueValue(row, "filePath").toString();
+        if (!m_unplayable.contains(path)) {
+            wanted.append(path);
+        }
+    }
+    if (m_folderWaveform.busy() && wanted.contains(m_preparing)) {
+        return;
+    }
+    m_folderWaveform.cancel();
+    m_preparing.clear();
+    for (const QString &path : std::as_const(wanted)) {
+        const bool kept = std::any_of(m_folderWaveforms.begin(), m_folderWaveforms.end(),
+                                      [&](const FolderWaveform &one) { return one.path == path; });
+        if (!kept && !m_notPrepared.contains(path)) {
+            m_preparing = path;
+            m_playerWatch.start(500);
+            decodeFolderWaveform(path);
+            return;
+        }
+    }
+}
+
+void PlaybackController::decodeFolderWaveform(const QString &filePath)
+{
     m_folderWaveform.restart(
-        QString::number(serial), QString(),
-        [filePath, decode = m_folderWaveformDecoder, kept = m_folderWaveforms, waits = m_playerWaits](const application::CancellationToken &cancel) {
+        filePath, QString(),
+        [filePath, ahead = !m_preparing.isEmpty(), onlineOnly = m_folderFileOnlineOnly, decode = m_folderWaveformDecoder,
+         kept = m_folderWaveforms, waits = m_playerWaits,
+         oneDecode = m_oneDecode](const application::CancellationToken &cancel) {
             // Before the decode: one rewritten during it is made again.
             const QFileInfo info(filePath);
             FolderWaveform made;
@@ -698,24 +771,39 @@ void PlaybackController::makeFolderWaveform(const QString &filePath)
                     return one;
                 }
             }
+            // Reading it would have it downloaded, for a track that may
+            // never be played.
+            if (ahead && onlineOnly(filePath.toStdString())) {
+                return made;
+            }
+            // The one before stops within moments of being given up. One that
+            // hangs in a read is not waited for for good.
+            std::unique_lock<std::timed_mutex> alone(*oneDecode, std::defer_lock);
+            for (int tries = 0; tries < 200 && !alone.try_lock_for(std::chrono::milliseconds(10)); ++tries) {
+                cancel.throwIfCancelled();
+            }
             made.columns = decode(filePath.toStdString(), [&cancel] { return cancel.cancelled(); }, [waits] { return waits->load(); });
             cancel.throwIfCancelled();
             made.decoded = true;
             return made;
         },
-        {[this, serial](FolderWaveform &&made) {
+        {[this](FolderWaveform &&made) {
+             m_preparing.clear();
              m_folderWaveformDecodes += made.decoded ? 1 : 0;
              made.decoded = false;
              std::erase_if(m_folderWaveforms, [&](const FolderWaveform &one) { return one.path == made.path; });
              // None may be the drive's doing, not the file's: tried again
              // the next time.
-             if (!made.columns.empty()) {
+             if (made.columns.empty()) {
+                 m_notPrepared.append(made.path);
+             } else {
                  m_folderWaveforms.push_front(made);
              }
              if (m_folderWaveforms.size() > MaximumFolderWaveforms) {
                  m_folderWaveforms.pop_back();
              }
-             if (serial != m_trackSerial || made.columns.empty()) {
+             m_prepareSoon.start();
+             if (made.path != m_waveformWantedFor || made.columns.empty()) {
                  return;
              }
              m_waveform = toVariantList(made.columns);
@@ -723,7 +811,12 @@ void PlaybackController::makeFolderWaveform(const QString &filePath)
              emit loadedAnalysisChanged();
          },
          // It plays without one.
-         [](const QString &) {}, {}});
+         [this, filePath](const QString &) {
+             m_preparing.clear();
+             m_notPrepared.append(filePath);
+             m_prepareSoon.start();
+         },
+         {}});
 }
 
 void PlaybackController::stepOverMissingFiles(const QString &missingPath, int step)
@@ -1111,12 +1204,15 @@ void PlaybackController::load(const QString &format, const QString &libraryPath,
     m_seekWhenLoadedMs = -1;
     m_analysisPending = false;
     setPlayWhenExtracted(false);
+    // Of a folder, its waveform may be in the making: that goes on.
+    m_loadingFile = isFolder(format) ? filePath : QString();
     clearLoadedAnalysis();
     ++m_trackSerial;
     dropDetailWaveform();
     // The previous track's archive extract, if it had one, is not needed
     // any more (#226).
     dropExtractedAudioFile();
+    m_loadingFile.clear();
 
     m_loadedAs = {{format, libraryPath, sourceId}};
     if (!m_hasTrack || !application::samePath(m_currentFilePath.toStdString(), filePath.toStdString())) {
@@ -1201,7 +1297,7 @@ void PlaybackController::load(const QString &format, const QString &libraryPath,
 
 void PlaybackController::clearLoadedAnalysis()
 {
-    m_folderWaveform.cancel();
+    endFolderWaveform();
     m_waveform.clear();
     m_waveformLook.clear();
     m_beatTimesMs.clear();
