@@ -8,6 +8,7 @@
 #include <limits>
 #include <map>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -365,8 +366,21 @@ struct MetadataRestoreProposal
     // the page's list is from (#574): kept for the rows that lost them with
     // the analysis files `analysis` brings back, and for no other. A row
     // that still has its files keeps the cues it has now. None offered where
-    // no row lost them. An offer for named rows (cuesOnlyTo) stays as it is.
+    // no row lost them. An offer for named rows (cuesOnlyTo) keeps those, and
+    // the rows that lost theirs join them.
     void keepCuesOnlyWhereLost();
+    // Takes in the cues of `later`, the same track by a later read of the
+    // stick (#574), after its keepCuesOnlyWhereLost(). Its rows join those
+    // the cues are offered to already, and what each library has of cues is
+    // from that read too: cues that went with a lost file are not there to
+    // be replaced or to differ. The rows' ratings and the like stay as the
+    // list saw them, which a save compares with what it finds.
+    void joinCuesOf(const MetadataRestoreProposal &later);
+    // Without the analysis: the cues offered are those from before
+    // joinCuesOf(), and none where they came with the analysis alone.
+    void dropCuesOfTheAnalysis();
+    // As it was before joinCuesOf(), for dropCuesOfTheAnalysis().
+    std::shared_ptr<const MetadataRestoreProposal> beforeJoin;
     // A library whose cue file is gone shows no cues, so one another library
     // has and the backup has not may be newer (#274): the cues are then for
     // the rows in `cueFileGone` alone. Call once that is filled.

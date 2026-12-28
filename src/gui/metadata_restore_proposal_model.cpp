@@ -783,25 +783,15 @@ void RestoreProposalListModel::setAnalysisOffers(std::vector<MetadataRestoreProp
         const auto found = offerOf.find(keyOf(m_proposals[i]));
         MetadataRestoreProposal &proposal = m_proposals[i];
         proposal.analysis = {};
-        if (proposal.cuesOfferedWithAnalysis) {
-            proposal.cuesOnlyTo.clear();
-            proposal.cues.clear();
-            proposal.cuesOffered = proposal.cuesOfferedWithAnalysis = false;
-        }
+        proposal.dropCuesOfTheAnalysis();
         if (found != offerOf.end()) {
             const MetadataRestoreProposal &offer = offers[found->second];
             proposal.analysis = offer.analysis;
             proposal.cueFileGone = offer.cueFileGone;
-            if (!proposal.cuesOffered && !offer.cuesOnlyTo.empty()) {
-                proposal.cuesOnlyTo = offer.cuesOnlyTo;
-                proposal.cues = offer.cues;
-                proposal.cuesEngineShiftMs = offer.cuesEngineShiftMs;
-                proposal.engineCues = offer.engineCues;
-                proposal.datCues = offer.datCues;
-                proposal.datCuesFile = offer.datCuesFile;
-                proposal.answer = offer.answer;
-                proposal.cuesOffered = true;
-                proposal.cuesOfferedWithAnalysis = offer.cuesOfferedWithAnalysis;
+            if (!offer.cuesOnlyTo.empty()) {
+                // Also where the row offers cues already: to Engine, say,
+                // which lost its own before rekordbox did.
+                proposal.joinCuesOf(offer);
             }
             taken[found->second] = true;
         }
@@ -872,6 +862,7 @@ void RestoreProposalListModel::landed(int index, bool metadata, bool analysis)
             proposal.cues.clear();
             proposal.cuesOnlyTo.clear();
             proposal.cuesOffered = proposal.cuesOfferedWithAnalysis = proposal.cuesConflict = proposal.cuesFillAGap = false;
+            proposal.beforeJoin.reset();  // written: nothing to go back to
         }
         proposal.ratingOffered = proposal.commentOffered = proposal.genreOffered = false;
     }

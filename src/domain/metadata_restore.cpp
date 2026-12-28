@@ -549,6 +549,9 @@ void MetadataRestoreProposal::offerCuesWhereLost()
 void MetadataRestoreProposal::keepCuesOnlyWhereLost()
 {
     if (!cuesOnlyTo.empty()) {
+        const std::size_t named = cuesOnlyTo.size();
+        cuesOnlyTo.merge(rowsCuesComeBackTo());
+        cuesOfferedWithAnalysis = cuesOfferedWithAnalysis || cuesOnlyTo.size() > named;
         return;
     }
     if (cuesOffered) {
@@ -559,6 +562,104 @@ void MetadataRestoreProposal::keepCuesOnlyWhereLost()
         cuesConflict = false;  // those rows have no cues to differ
     } else {
         cues.clear();
+    }
+}
+
+namespace
+{
+
+// Everything about the cues of `from`, and of its rows what they have of
+// cues and the file that has them.
+void takeCueSide(MetadataRestoreProposal &to, const MetadataRestoreProposal &from)
+{
+    std::vector<CatalogRowRef> rows = from.stickTrack.catalogRows;
+    for (CatalogRowRef &row : rows) {
+        const auto &had = to.stickTrack.catalogRows;
+        const auto same = std::find_if(had.begin(), had.end(), [&](const CatalogRowRef &other) {
+            return MetadataRestoreProposal::rowKey(other) == MetadataRestoreProposal::rowKey(row);
+        });
+        if (same == had.end()) {
+            continue;
+        }
+        CatalogRowRef merged = *same;
+        merged.cues = row.cues;
+        merged.analysisFile = row.analysisFile;
+        merged.cueTimelineShiftMs = row.cueTimelineShiftMs;
+        merged.cuesDamaged = row.cuesDamaged;
+        merged.cueRateUnverified = row.cueRateUnverified;
+        row = std::move(merged);
+    }
+    to.stickTrack.catalogRows = std::move(rows);
+    to.stickTrack.cues = from.stickTrack.cues;
+    to.stickTrack.cuesDamaged = from.stickTrack.cuesDamaged;
+    to.cues = from.cues;
+    to.engineCues = from.engineCues;
+    to.datCues = from.datCues;
+    to.datCuesFile = from.datCuesFile;
+    to.answer = from.answer;
+    to.storedAt = from.storedAt;
+    to.stickModifiedAt = from.stickModifiedAt;
+    to.cuesOffered = from.cuesOffered;
+    to.cuesEngineShiftMs = from.cuesEngineShiftMs;
+    to.cuesConflict = from.cuesConflict;
+    to.cuesToleranceMs = from.cuesToleranceMs;
+    to.cuesFillAGap = from.cuesFillAGap;
+    to.cueOrigins = from.cueOrigins;
+    to.cuesOnlyTo = from.cuesOnlyTo;
+    to.cuesOfferedWithAnalysis = from.cuesOfferedWithAnalysis;
+}
+
+bool sameQuestion(const std::vector<MetadataRestoreProposal::PadDifference> &a,
+                  const std::vector<MetadataRestoreProposal::PadDifference> &b, double toleranceMs)
+{
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [&](const auto &one, const auto &other) {
+        return everyCueIn({one.rekordbox}, {other.rekordbox}, toleranceMs) && everyCueIn({one.engine}, {other.engine}, toleranceMs);
+    });
+}
+
+}  // namespace
+
+void MetadataRestoreProposal::joinCuesOf(const MetadataRestoreProposal &later)
+{
+    dropCuesOfTheAnalysis();
+    const auto before = std::make_shared<const MetadataRestoreProposal>(*this);
+    takeCueSide(*this, later);
+    if (before->cuesOffered) {
+        if (before->cuesOnlyTo.empty()) {
+            // For every row, and still: what each of them takes is decided
+            // by what it has now, so one that lost its cues gets them.
+            cuesOnlyTo.clear();
+        } else {
+            cuesOnlyTo.insert(before->cuesOnlyTo.begin(), before->cuesOnlyTo.end());
+        }
+        cuesConflict = cuesConflict || (before->cuesConflict && !cuesFillAGap);
+        cueOrigins = before->cueOrigins;
+        // The DJ's answer stands for the question it was given to.
+        if (before->answer != PadAnswer::Open
+            && sameQuestion(before->padsThatDiffer(), padsThatDiffer(), closeMs(cuesToleranceMs))) {
+            answer = before->answer;
+        }
+    }
+    beforeJoin = before;
+}
+
+void MetadataRestoreProposal::dropCuesOfTheAnalysis()
+{
+    if (beforeJoin) {
+        const auto before = std::move(beforeJoin);
+        beforeJoin.reset();
+        const PadAnswer answered = answer;
+        const std::vector<PadDifference> asked = padsThatDiffer();
+        takeCueSide(*this, *before);
+        // An answer given meanwhile stands too, where it was the same question.
+        if (cuesOffered && sameQuestion(asked, padsThatDiffer(), closeMs(cuesToleranceMs))) {
+            answer = answered;
+        }
+    }
+    if (cuesOfferedWithAnalysis) {
+        cuesOnlyTo.clear();
+        cues.clear();
+        cuesOffered = cuesOfferedWithAnalysis = false;
     }
 }
 
