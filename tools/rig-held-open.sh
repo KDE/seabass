@@ -23,6 +23,8 @@
 # a drive is missing, or a protected stick is plugged in.
 
 set -u
+# A FAIL from the checker must not end as tee's success.
+set -o pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=tools/rig-platform.sh
