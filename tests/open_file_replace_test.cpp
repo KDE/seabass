@@ -189,7 +189,29 @@ public:
     void refusesReplace()
     {
         m_refuses = true;
-        infrastructure::fileIsOpenForTesting() = [this](const std::string &path) { return m_open && pathFromUtf8(path) == m_file; };
+        infrastructure::fileIsOpenForTesting() = [this](const std::string &path) {
+            if (!m_open || pathFromUtf8(path) != m_file) {
+                return false;
+            }
+            // Asked as a replace was refused: the hold runs from the first one.
+            std::function<void()> start;
+            {
+                const std::lock_guard<std::mutex> lock(m_armedLock);
+                start = std::exchange(m_armed, nullptr);
+            }
+            if (start) {
+                start();
+            }
+            return true;
+        };
+    }
+    // Lets go `time` after the first replace it refuses from now on (with
+    // refusesReplace()), having done `first`: however long the save takes
+    // to its first try, it finds the file held.
+    void letsGoAfterARefusal(std::chrono::milliseconds time, std::function<void()> first = {})
+    {
+        const std::lock_guard<std::mutex> lock(m_armedLock);
+        m_armed = [this, time, first = std::move(first)]() mutable { letsGoAfter(time, std::move(first)); };
     }
     void open() { m_open = true; }
     void close() { m_open = false; }
@@ -215,6 +237,8 @@ private:
     std::atomic<bool> m_cannotTell{false};
     bool m_refuses = false;
     std::thread m_later;
+    std::mutex m_armedLock;
+    std::function<void()> m_armed;
 };
 
 // A log SQLite would play into the database beside it: a journal is one by
@@ -1213,7 +1237,7 @@ int main()
         const SaveLoopResult result = stick.save({
             change(stick.pdb, [&](SaveContext &) { return writes(stick.pdb, "pdb after"); }),
             change(stick.db, [&](SaveContext &) {
-                engineDj.letsGoAfter(700ms, [&] { write(stick.db, theirs); });
+                engineDj.letsGoAfterARefusal(700ms, [&] { write(stick.db, theirs); });
                 // A loaded machine, slower to the first try than the hold
                 // lasts: the hold is the wait's, it has to outlast nothing
                 // before it.
