@@ -854,6 +854,171 @@ int main()
         std::cout << "a held-out track stays held out after a save OK\n";
     }
 
+    // #516 round 6 (review 5, M1): the record's merge writes only part of
+    // the source on purpose (one row a direction, a conflict apart, what
+    // Engine changed left alone, what the DJ declined left out), so an
+    // ordinary track with a loop on an Engine pad and two unrelated
+    // changes is not held out: its rows are the merge's own, as they were
+    // before the merge's writes went through the last check (6d31353f3).
+    {
+        int failed = 0;
+        const auto expect = [&failed](bool ok, const std::string &what) {
+            if (!ok) {
+                ++failed;
+                std::cerr << "FAILED the merge's partial writes: " << what << "\n";
+            }
+        };
+        const auto rows = [](const EngineUpdateProposal &p) {
+            std::string text;
+            const auto cues = [](const std::vector<CuePoint> &list) {
+                std::string out;
+                for (const CuePoint &c : list) {
+                    out += std::string(out.empty() ? "" : ", ") + (c.kind == CuePoint::Kind::Hot ? "hot " : "mem ")
+                        + (c.kind == CuePoint::Kind::Hot ? std::to_string(c.hotCueNumber) + " " : "")
+                        + std::to_string(static_cast<long>(c.positionMs)) + (c.isLoop ? " loop" : "");
+                }
+                return out;
+            };
+            for (const auto &e : p.cuesToEngine) {
+                text += "\n  onto Engine" + std::string(e.header.checkedByDefault ? " (ticked)" : "") + ": "
+                    + e.header.reasonText + " [" + cues(e.plan.cuesToApply) + "]";
+            }
+            for (const auto &e : p.cuesToRekordbox) {
+                text += "\n  onto rekordbox" + std::string(e.header.checkedByDefault ? " (ticked)" : "") + ": "
+                    + e.header.reasonText + " [" + cues(e.plan.cuesToApply) + "]";
+            }
+            for (const auto &c : p.conflicts) {
+                text += "\n  conflict: " + c.header.reasonText;
+            }
+            for (const auto &k : p.engineOwnKept) {
+                text += "\n  kept: " + k.header.reasonText;
+            }
+            return text;
+        };
+        const auto heldOut = [](const EngineUpdateProposal &p) {
+            return std::any_of(p.engineOwnKept.begin(), p.engineOwnKept.end(), [](const EngineOwnItem &kept) {
+                return kept.header.reason == EngineUpdateReason::LoopBesideHotCueHeldOut;
+            });
+        };
+        const auto has = [](const std::vector<CuePoint> &cues, const CuePoint &cue) {
+            return std::any_of(cues.begin(), cues.end(), [&](const CuePoint &c) {
+                return c.kind == cue.kind && c.hotCueNumber == cue.hotCueNumber && c.positionMs == cue.positionMs
+                    && c.isLoop == cue.isLoop;
+            });
+        };
+        const auto keptPad = [](const EngineUpdateProposal &p, int pad) {
+            const std::string key = "cue:hot:" + std::to_string(pad) + ":music/a.mp3";
+            return std::any_of(p.engineOwnKept.begin(), p.engineOwnKept.end(), [&](const EngineOwnItem &kept) {
+                return std::any_of(kept.header.cueItems.begin(), kept.header.cueItems.end(),
+                                   [&](const CueItemState &item) { return item.key == key; });
+            });
+        };
+
+        // a. A cue moved on the player (pad 2), another in rekordbox (pad
+        // 1): rekordbox's pad 1 goes onto Engine, ticked; Engine's pad 2
+        // stays as Engine's own.
+        {
+            const World recorded = cuePair({hot(1, 10000), hot(2, 20000), hotLoop(3, 120000, 122000)},
+                                           {hot(1, 10000), hot(2, 20000), hotLoop(3, 120000, 122000)});
+            World w = recorded;
+            w.rekordbox[0].cues = {hot(1, 15000), hot(2, 20000), hotLoop(3, 120000, 122000)};
+            w.engine[0].cues = {hot(1, 10000), hot(2, 40000), hotLoop(3, 120000, 122000)};
+            const auto p = plan(w, baselineOf(recorded));
+            const std::string all = rows(p);
+            expect(!heldOut(p), "a: not held out:" + all);
+            expect(p.cuesToEngine.size() == 1 && p.cuesToRekordbox.empty() && p.conflicts.empty(),
+                   "a: one row onto Engine, nothing else:" + all);
+            if (p.cuesToEngine.size() == 1) {
+                const CueEdit &edit = p.cuesToEngine.front();
+                expect(edit.header.checkedByDefault, "a: the row is ticked:" + all);
+                expect(has(edit.plan.cuesToApply, hot(1, 15000)) && has(edit.plan.cuesToApply, hot(2, 40000))
+                           && has(edit.plan.cuesToApply, hotLoop(3, 120000, 122000))
+                           && edit.plan.cuesToApply.size() == 3,
+                       "a: Engine gets pad 1 at 0:15, keeps its pad 2 at 0:40 and the loop:" + all);
+            }
+            expect(keptPad(p, 2), "a: pad 2 is kept as Engine's own:" + all);
+        }
+
+        // b. A loop made on the player (pad 5), pad 1 moved in rekordbox:
+        // one row each way, both ticked.
+        {
+            const World recorded = cuePair({hot(1, 10000)}, {hot(1, 10000)});
+            World w = recorded;
+            w.rekordbox[0].cues = {hot(1, 15000)};
+            w.engine[0].cues = {hot(1, 10000), hotLoop(5, 120000, 122000)};
+            const auto p = plan(w, baselineOf(recorded));
+            const std::string all = rows(p);
+            expect(!heldOut(p), "b: not held out:" + all);
+            expect(p.cuesToEngine.size() == 1 && p.cuesToRekordbox.size() == 1 && p.conflicts.empty(),
+                   "b: one row each way:" + all);
+            if (p.cuesToEngine.size() == 1 && p.cuesToRekordbox.size() == 1) {
+                const CueEdit &onto = p.cuesToEngine.front();
+                const CueEdit &back = p.cuesToRekordbox.front();
+                expect(onto.header.checkedByDefault && back.header.checkedByDefault, "b: both ticked:" + all);
+                expect(has(onto.plan.cuesToApply, hot(1, 15000)) && has(onto.plan.cuesToApply, hotLoop(5, 120000, 122000)),
+                       "b: Engine gets pad 1 at 0:15 and keeps its loop:" + all);
+                expect(has(back.plan.cuesToApply, hot(1, 15000)) && has(back.plan.cuesToApply, hotLoop(5, 120000, 122000))
+                           && !has(back.plan.cuesToApply, hot(1, 10000)),
+                       "b: rekordbox gets the loop and keeps its pad 1 at 0:15:" + all);
+            }
+        }
+
+        // c. A pad in conflict (pad 2 moved on both sides) beside an
+        // ordinary row (pad 1 moved in rekordbox).
+        {
+            const World recorded = cuePair({hot(1, 10000), hot(2, 20000), hotLoop(3, 120000, 122000)},
+                                           {hot(1, 10000), hot(2, 20000), hotLoop(3, 120000, 122000)});
+            World w = recorded;
+            w.rekordbox[0].cues = {hot(1, 15000), hot(2, 30000), hotLoop(3, 120000, 122000)};
+            w.engine[0].cues = {hot(1, 10000), hot(2, 40000), hotLoop(3, 120000, 122000)};
+            const auto p = plan(w, baselineOf(recorded));
+            const std::string all = rows(p);
+            expect(!heldOut(p), "c: not held out:" + all);
+            expect(p.cuesToEngine.size() == 1 && p.cuesToRekordbox.empty() && p.conflicts.size() == 1,
+                   "c: one row onto Engine and the conflict:" + all);
+            if (p.cuesToEngine.size() == 1) {
+                const CueEdit &edit = p.cuesToEngine.front();
+                expect(edit.header.checkedByDefault, "c: the row is ticked:" + all);
+                expect(has(edit.plan.cuesToApply, hot(1, 15000)) && has(edit.plan.cuesToApply, hot(2, 40000))
+                           && has(edit.plan.cuesToApply, hotLoop(3, 120000, 122000)),
+                       "c: Engine gets pad 1 and keeps pad 2 until the conflict is answered:" + all);
+            }
+        }
+
+        // d. A row the DJ declined (pad 1 moved in rekordbox, unticked at
+        // a save), then a hot cue made on the player: the new pad goes
+        // back, the declined pad stays as it is on both sides.
+        {
+            const World recorded = cuePair({hot(1, 10000), hotLoop(3, 120000, 122000)},
+                                           {hot(1, 10000), hotLoop(3, 120000, 122000)});
+            const RekordboxBaseline base = baselineOf(recorded);
+            World w = recorded;
+            w.rekordbox[0].cues = {hot(1, 15000), hotLoop(3, 120000, 122000)};
+            const auto first = plan(w, base);
+            expect(first.cuesToEngine.size() == 1 && !heldOut(first), "d: the first visit offers pad 1:" + rows(first));
+            std::set<std::string> unticked;
+            for (const auto &e : first.cuesToEngine) {
+                unticked.insert(e.header.key);
+            }
+            const RekordboxBaseline saved = recordAfterSave(base, w, first, unticked);
+            w.engine[0].cues.push_back(hot(2, 20000));
+            const auto p = plan(w, saved);
+            const std::string all = rows(p);
+            expect(!heldOut(p), "d: not held out:" + all);
+            expect(p.cuesToEngine.empty() && p.cuesToRekordbox.size() == 1 && p.conflicts.empty(),
+                   "d: one row onto rekordbox, nothing else:" + all);
+            if (p.cuesToRekordbox.size() == 1) {
+                const CueEdit &edit = p.cuesToRekordbox.front();
+                expect(edit.header.checkedByDefault, "d: the row is ticked:" + all);
+                expect(has(edit.plan.cuesToApply, hot(2, 20000)) && has(edit.plan.cuesToApply, hot(1, 15000))
+                           && !has(edit.plan.cuesToApply, hot(1, 10000)),
+                       "d: rekordbox gets pad 2 and keeps its pad 1 at 0:15:" + all);
+            }
+        }
+        assert(failed == 0);
+        std::cout << "the merge's partial writes hold out no ordinary track OK\n";
+    }
+
     // R equals E: nothing, with or without a baseline.
     {
         World w;
