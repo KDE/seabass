@@ -299,6 +299,14 @@ bool TrackRows::listedAnywhere() const
     return rekordbox.state == State::Listed || oneLibrary.state == State::Listed || engine.state == State::Listed;
 }
 
+bool TrackRows::unlisted() const
+{
+    const auto absent = [](const CatalogRows &rows) {
+        return rows.state == CatalogRows::State::NotListed || rows.state == CatalogRows::State::NoCatalog;
+    };
+    return absent(rekordbox) && absent(oneLibrary) && absent(engine);
+}
+
 bool TrackRows::commentsDisagree() const
 {
     std::set<std::string> held;

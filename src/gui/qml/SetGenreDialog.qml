@@ -28,7 +28,8 @@ SeabassDialog {
     // [{filePath, title}]: the tracks the genre is for.
     property var tracks: []
     // The batch's name for the controller (ScanPage: "playlist:" and the
-    // playlist's name in the scan, "\u0000all" for All tracks).
+    // playlist's name in the scan, "\u0000all" for All tracks, "track:" and
+    // the file for a single track).
     property string batch: ""
     // Why the genre of these tracks is not set here: said in place of the
     // count, OK off.
@@ -39,6 +40,8 @@ SeabassDialog {
     // Where the tracks are, for the headline: "in the playlist “X”" or
     // "on this stick".
     property string scopeText: ""
+    // Opened for a single track (#564): its name, said in place of a count.
+    property string trackName: ""
     // The tracks are every track of the stick: the summary also says
     // which genres are then on no track.
     property bool wholeLibrary: false
@@ -67,7 +70,8 @@ SeabassDialog {
     title: qsTr("Set genre")
     // Each track once (R4-N1): the plan's count once the stick is read.
     readonly property int trackCount: dialog.plan.known === true ? dialog.plan.tracks : dialog.tracks.length
-    headline: dialog.trackCount === 1 ? qsTr("Set the genre of the 1 track %1.").arg(dialog.scopeText)
+    headline: dialog.trackName.length > 0 ? qsTr("Set the genre of \u201C%1\u201D.").arg(dialog.trackName)
+        : dialog.trackCount === 1 ? qsTr("Set the genre of the 1 track %1.").arg(dialog.scopeText)
         : qsTr("Set the genre of the %n tracks %1.", "", dialog.trackCount).arg(dialog.scopeText)
     detailText: qsTr("It is written exactly as typed, into every library on the stick, when you Save.")
     standardButtons: Dialog.Ok | Dialog.Cancel
@@ -112,8 +116,10 @@ SeabassDialog {
         const planned = dialog.plan.change;
         const staged = dialog.controller.setGenreForTracks(dialog.rekordboxPath, dialog.enginePath, dialog.tracks,
                                                            genreField.text, dialog.batch);
-        // Fewer than it said (R4-N4): open again and say so.
-        if (staged < planned) {
+        // Fewer than it said (R4-N4): open again and say so. Without a
+        // reason nothing failed: the genre typed is the one the stick has,
+        // and what was staged over it is taken back.
+        if (staged < planned && dialog.controller.errorMessage.length > 0) {
             dialog.failure = dialog.controller.errorMessage;
             Qt.callLater(() => dialog.open());
         } else {
@@ -178,6 +184,8 @@ SeabassDialog {
         textFormat: Text.PlainText
         text: dialog.refusal.length > 0 ? dialog.refusal
             : dialog.failure.length > 0 ? dialog.failure + " " + (dialog.plan.summary ?? "")
+            : dialog.trackName.length > 0 && dialog.plan.empty === true && dialog.plan.known === true
+                ? qsTr("Type the genre to set. To take the genre off this track, clear it in the track's details.")
             : (dialog.plan.summary ?? "")
         color: dialog.refusal.length > 0 || dialog.failure.length > 0 || dialog.plan.tooLong === true
             ? Theme.danger : Theme.text

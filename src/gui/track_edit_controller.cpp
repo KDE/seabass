@@ -299,6 +299,8 @@ QVariantMap TrackEditController::trackInfo(const QString &filePath) const
     // that says the consequence in its own words.
     map.insert(QStringLiteral("why"), why);
     map.insert(QStringLiteral("editable"), ready && refusal.empty());
+    // Known to be in no library, not merely in one Seabass can't tell.
+    map.insert(QStringLiteral("unlisted"), ready && rows.unlisted());
     map.insert(QStringLiteral("refusal"), QString::fromStdString(refusal));
     map.insert(QStringLiteral("limited"), limit.limited);
     map.insert(QStringLiteral("units"), static_cast<int>(limit.units));

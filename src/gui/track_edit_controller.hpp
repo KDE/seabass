@@ -111,7 +111,8 @@ public:
     // back) and by the pane's "Read again" after a failed read; a track
     // shown does not retry a failed read by itself.
     Q_INVOKABLE void invalidate();
-    // What the index says about `filePath`, in commentLimit's shape.
+    // What the index says about `filePath`, in commentLimit's shape, with
+    // `unlisted`: the stick is read and no library on it has the file.
     Q_INVOKABLE QVariantMap trackInfo(const QString &filePath) const;
     // A comment typed for `title` that could not be staged when the pane
     // turned to another track: errorMessage says so, with why the last
@@ -180,7 +181,8 @@ public:
     // One genre for many tracks at once (#370): the Set Genre dialog of a
     // playlist's menu and of All tracks'. A batch is named by the caller,
     // by something a staged rename leaves alone (ScanPage: "playlist:"
-    // and the playlist's name in the scan, "\u0000all" for All tracks); staging
+    // and the playlist's name in the scan, "\u0000all" for All tracks,
+    // "track:" and the file for a single track, #564); staging
     // one again replaces it. Discard all, a Save and another stick's
     // session forget every batch.
     //

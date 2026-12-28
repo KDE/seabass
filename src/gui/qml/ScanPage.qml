@@ -3750,6 +3750,41 @@ Page {
             text: trackMenu.pendingImport ? qsTr("Find matching tracks (after saving)") : qsTr("Find matching tracks")
             onTriggered: root.toggleAnchor(trackMenu.row)
         }
+        // One genre for this track (#564), by the dialog a playlist's
+        // "Set genre..." opens, and the way back from it. A track the
+        // stick lists but Seabass does not edit is told why in the dialog.
+        MenuItem {
+            objectName: "setTrackGenreItem"
+            readonly property bool offered: root.hasTrackEditing && ("genreBatchPlan" in root.trackEditController)
+            readonly property var detailsRow: trackMenu.row !== null ? root.detailsRowOf(trackMenu.row) : null
+            // Read again once the stick is (indexReading).
+            readonly property bool unlisted: offered && trackMenu.filePath.length > 0
+                && !root.trackEditController.indexReading
+                && root.trackEditController.trackInfo(trackMenu.filePath).unlisted === true
+            readonly property string whyNot: trackMenu.row === null ? ""
+                : trackMenu.streaming ? qsTr("streaming track, no local file")
+                : trackMenu.pendingImport ? qsTr("after saving")
+                : detailsRow === null ? qsTr("no longer in this library")
+                : unlisted ? qsTr("no library on the stick lists it")
+                : detailsRow.unreadable === true ? qsTr("once the stick has been read again")
+                : trackMenu.filePath.length === 0 ? qsTr("no local file") : ""
+            visible: offered
+            height: visible ? implicitHeight : 0
+            enabled: visible && whyNot.length === 0 && !root.copyingToStick
+            text: whyNot.length > 0 ? qsTr("Set Genre... (%1)").arg(whyNot) : qsTr("Set Genre...")
+            onTriggered: root.openSetTrackGenre(trackMenu.row)
+        }
+        MenuItem {
+            objectName: "takeBackTrackGenreItem"
+            readonly property int count: root.hasTrackEditing && ("genreBatchCount" in root.trackEditController)
+                && root.trackEditController.pendingRevision >= 0 && trackMenu.filePath.length > 0
+                ? root.trackEditController.genreBatchCount(root.trackGenreBatch(trackMenu.filePath)) : 0
+            visible: count > 0
+            enabled: visible && !root.copyingToStick
+            height: visible ? implicitHeight : 0
+            text: qsTr("Don't Set the Genre")
+            onTriggered: root.takeBackGenreBatch(root.trackGenreBatch(trackMenu.filePath))
+        }
         // A new track's playlists are the import's: "Add to" waits for
         // the save, said rather than left out.
         MenuItem {
@@ -4480,6 +4515,10 @@ Page {
             recordingMenu.popup(at);
             return;
         }
+        // Set Genre says of a track no library has that it cannot be.
+        if (root.hasTrackEditing && ("readIndex" in root.trackEditController)) {
+            root.trackEditController.readIndex(root.rekordboxPath, root.enginePath);
+        }
         trackMenu.row = row;
         trackMenu.popup(at);
     }
@@ -4618,6 +4657,22 @@ Page {
         setGenreDialog.scopeText = scopeText;
         setGenreDialog.wholeLibrary = wholeLibrary;
         setGenreDialog.refusal = refusal ?? "";
+        setGenreDialog.trackName = "";
+        setGenreDialog.open();
+    }
+    // One track's genre batch: each track its own, or setting a second
+    // one's would take the first one's back.
+    function trackGenreBatch(filePath) {
+        return "track:" + filePath;
+    }
+    function openSetTrackGenre(row) {
+        setGenreDialog.tracks = [{filePath: row.filePath, title: row.title ?? ""}];
+        setGenreDialog.batch = root.trackGenreBatch(row.filePath);
+        setGenreDialog.scopeText = "";
+        setGenreDialog.wholeLibrary = false;
+        setGenreDialog.refusal = "";
+        setGenreDialog.trackName = (row.title ?? "").length > 0 ? row.title
+            : row.filePath.slice(row.filePath.lastIndexOf("/") + 1);
         setGenreDialog.open();
     }
     SetGenreDialog {
@@ -4671,6 +4726,11 @@ Page {
             objectName: "recordingDetailsItem"
             enabled: false
             text: qsTr("Track Details (a recording, not in the library)")
+        }
+        MenuItem {
+            objectName: "recordingGenreItem"
+            enabled: false
+            text: qsTr("Set Genre... (a recording, not in the library)")
         }
         MenuSeparator {}
         MenuItem {

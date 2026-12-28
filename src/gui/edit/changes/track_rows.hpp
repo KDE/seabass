@@ -84,6 +84,10 @@ struct TrackRows
     CatalogRows oneLibrary;  // exportLibrary.db
     CatalogRows engine;      // m.db
     bool listedAnywhere() const;
+    // Every catalog there is was read and none has the file. Not the
+    // opposite of listedAnywhere(): a catalog may hold it in a way that
+    // cannot be told or written.
+    bool unlisted() const;
     // The catalogs listing the file hold more than one comment for it,
     // blanks at either end aside: choosing any one of them is then an
     // edit, though it is the one shown (#108).
