@@ -887,6 +887,28 @@ TestCase {
         verify(seen.every(ms => ms >= line - 50), "never from the old place: " + seen);
         player.stop();
     }
+    // The line has no say over a player already playing, nor over a place
+    // it was told while its track still loads (#544).
+    function test_theRealPlayerAsksOnlyWhenItStarts() {
+        const file = stickFixture.scratchDirectory() + "/play-asks/track.wav";
+        verify(artworkFixture.writeBeatWav(file, 60, 120));
+        const player = createTemporaryObject(realPlayer, testCase);
+        const asked = createTemporaryObject(spyComponent, testCase, {target: player, signalName: "aboutToPlay"});
+        const seeked = createTemporaryObject(spyComponent, testCase, {target: player, signalName: "seeked"});
+        player.load("rekordbox", "", "1", file, "Track", "", "", [], "", false);
+        player.seek(20000);
+        compare(seeked.count, 0, "kept until the track has loaded");
+        player.play();
+        compare(asked.count, 0, "it has a place to start from");
+        tryVerify(() => player.playing && player.position > 20000, 10000, "and starts there");
+        player.play();
+        compare(asked.count, 0, "it plays already");
+        player.togglePlay();
+        tryCompare(player, "playing", false, 5000);
+        player.play();
+        compare(asked.count, 1, "paused, it asks");
+        player.stop();
+    }
     function openLoadedReal(player) {
         const popup = makePopup(player);
         popup.openLoaded();
