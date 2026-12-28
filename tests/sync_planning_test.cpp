@@ -3420,6 +3420,11 @@ int main(int argc, char **argv)
                 if (save == saves) {
                     return "still planned after " + std::to_string(saves) + " saves: " + plan.reasonText;
                 }
+                // An answer the last check (#516) does not offer cannot be
+                // picked: that way ends here, nothing written.
+                if (plan.needsChoice && !(aWins ? plan.offersA : plan.offersB)) {
+                    break;
+                }
                 const bool toB = plan.needsChoice ? aWins : plan.direction == SyncPlan::Direction::ToB;
                 const std::vector<CuePoint> &written =
                     plan.needsChoice ? (aWins ? plan.cuesIfAWins : plan.cuesIfBWins) : plan.cuesToApply;
