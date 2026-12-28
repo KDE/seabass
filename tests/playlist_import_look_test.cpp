@@ -29,6 +29,7 @@
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "pulled_stick.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass;
@@ -535,13 +536,19 @@ int main(int argc, char **argv)
         //     nothing made where the stick was.
         const fs::path away = e2e.root.parent_path() / "playlist_import_look_e2e_pulled";
         fs::remove_all(away);
+        const std::string canBePulled = testing::makePullable(e2e.root);
+        if (!canBePulled.empty()) {
+            std::cerr << "case 15: " << canBePulled << "\n";
+            assert(false);
+        }
         bool pulled = false;
+        std::string notPulled;
         try {
             const PlaylistImportLook gone = lookForPlaylists(
                 requestFor(e2e, {pathToUtf8(crate7)}), never, [&](const ImportProgress &) {
                     if (!pulled) {
                         pulled = true;
-                        fs::rename(e2e.root, away);
+                        notPulled = testing::pullStick(e2e.root, away);
                     }
                 });
             if (gone.refusal.empty() || gone.section) {
@@ -551,8 +558,12 @@ int main(int argc, char **argv)
         } catch (const std::exception &e) {
             std::cout << "case 15: the look stopped: " << e.what() << "\n";
         }
-        assert(pulled && !fs::exists(e2e.root));
-        fs::remove_all(away);
+        if (!pulled || !notPulled.empty() || fs::exists(e2e.root)) {
+            std::cerr << "case 15: pulled " << pulled << " " << notPulled << ", something is where the stick was "
+                      << fs::exists(e2e.root) << "\n";
+            assert(false);
+        }
+        assert(testing::removeWithSticks(away).empty());
         std::cout << "case 15 (the stick pulled during the look: stopped or refused, nothing made in its place) OK\n";
     }
 
