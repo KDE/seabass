@@ -29,6 +29,7 @@
 #include "gui/write_guard.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
 #include "infrastructure/local/stick_performance_history.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/stick_backup/archive_compactor.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
@@ -1112,6 +1113,8 @@ bool StickBackupController::renameArchiveTo(const QString &target)
     std::error_code journalEc;
     fs::rename(pathFromQString(m_archivePath + QStringLiteral(".journal")),
                 pathFromQString(target + QStringLiteral(".journal")), journalEc);
+    // On FAT a renamed file is 0 bytes on the drive until this is done.
+    infrastructure::fsyncDirectoryContaining(pathToUtf8(to));
     m_archivePath = target;
     emit configuredChanged();
     return true;
