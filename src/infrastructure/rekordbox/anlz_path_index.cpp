@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/rekordbox/anlz_path_index.hpp"
+#include "application/path_key.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 #include <filesystem>
@@ -47,6 +48,7 @@ AnlzPathIndex::AnlzPathIndex(const std::string &pioneerRoot)
                     std::string analyzePath = sqlText(rowTrack->analyze_path());
                     if (!analyzePath.empty()) {
                         m_paths.insert(analyzePath);
+                        m_keys.insert(application::normalizedPathKey(analyzePath));
                         m_pathById.emplace(rowTrack->id(), std::move(analyzePath));
                     }
                 }
@@ -60,7 +62,7 @@ AnlzPathIndex::AnlzPathIndex(const std::string &pioneerRoot)
 
 bool AnlzPathIndex::names(const std::string &analyzePath) const
 {
-    return m_paths.count(analyzePath) > 0;
+    return m_keys.count(application::normalizedPathKey(analyzePath)) > 0;
 }
 
 std::optional<std::string> AnlzPathIndex::pathFor(uint32_t trackId) const

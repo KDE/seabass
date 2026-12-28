@@ -653,8 +653,9 @@ public:
     bool inPlace() const { return m_inPlace; }
 
     // The file is a track on another stick (StickTrackSource): apply()
-    // copies that stick's analysis files into a free folder under
-    // /PIONEER/USBANLZ/ and names them in both rekordbox rows (OneLibrary's
+    // copies that stick's analysis files into the folder the players
+    // compute from the track's path on this stick (anlzFolderFor()) and
+    // names them in both rekordbox rows (OneLibrary's
     // cue table filled from them), gives the Engine row that stick's cues
     // and its Engine analysis (or, where it has no Engine row, the grid
     // and waveforms of its analysis files), and writes no ledger entry:

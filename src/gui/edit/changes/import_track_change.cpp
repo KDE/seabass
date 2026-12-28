@@ -53,8 +53,8 @@
 #include "infrastructure/rekordbox/anlz_builder.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/rekordbox/anlz_path_index.hpp"
-#include "infrastructure/rekordbox/anlz_legacy_cue_codec.hpp"
 #include "infrastructure/rekordbox/anlz_player_stub.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #ifdef SEABASS_HAVE_TAGLIB
 #include "infrastructure/audio/exact_sample_count.hpp"
@@ -375,37 +375,6 @@ struct AnalysisFoldersInUse
     // is then not known, and no new analysis file is placed.
     bool complete = true;
 };
-
-// The cues of a .DAT's legacy lists, hot and memory: what the import's
-// own analysis file holds, held against a player's (#550). None when
-// there are none, or the file does not read.
-std::vector<domain::CuePoint> legacyCuesOf(const std::string &datBytes)
-{
-    std::vector<domain::CuePoint> cues;
-    if (datBytes.empty()) {
-        return cues;
-    }
-    try {
-        const auto file = infrastructure::rekordbox::AnlzFile::fromBytes(datBytes, "the import's analysis file");
-        for (const auto &section : file.sections) {
-            if (section.fourcc != 0x50434F42) {  // PCOB
-                continue;
-            }
-            for (const auto &entry : infrastructure::rekordbox::AnlzLegacyCueCodec::decodeCues(section.rawBytes)) {
-                domain::CuePoint cue;
-                cue.kind = entry.hotCueNumber > 0 ? domain::CuePoint::Kind::Hot : domain::CuePoint::Kind::Memory;
-                cue.hotCueNumber = static_cast<int>(entry.hotCueNumber);
-                cue.positionMs = entry.timeMs;
-                cue.isLoop = entry.isLoop;
-                cue.loopEndMs = entry.loopEndMs;
-                cues.push_back(cue);
-            }
-        }
-    } catch (const std::exception &) {
-        return {};
-    }
-    return cues;
-}
 
 // "..../a7.jpg" to "..../a7_m.jpg".
 std::string mediumPictureOf(const std::string &small)
@@ -1348,6 +1317,31 @@ private:
     const std::map<std::string, std::string> &m_files;
 };
 
+// The cues the import's own analysis files hold, the .DAT's and the .EXT's
+// lists together as a player reads them (readAnalysisFileCues()): what a
+// player's cues are held against and written beside (#550). Nothing where
+// that cannot be told: no .EXT, or a list that does not decode.
+std::optional<std::vector<domain::CuePoint>> ownCuesOf(const std::map<std::string, std::string> &files)
+{
+    try {
+        KeptAnlzFiles source(files);
+        return infrastructure::rekordbox::readAnalysisFileCues(source, "/PIONEER/USBANLZ/P000/00000000/ANLZ0000.DAT");
+    } catch (const std::exception &) {
+        return std::nullopt;
+    }
+}
+
+// The analysis files a row of exportLibrary.db names, by
+// application::normalizedPathKey(), for an import that does not write
+// OneLibrary (#550): read once a save, from a copy. `readable` false when
+// the database is there and could not be read: then no file can be known
+// to be named by none.
+struct OneLibraryNamedFiles
+{
+    std::unordered_set<std::string> keys;
+    bool readable = true;
+};
+
 // rekordboxAnalysisAt() over those files.
 application::RekordboxAnalysis rekordboxAnalysisOfKept(const std::map<std::string, std::string> &files,
                                                        const std::string &analyzePath,
@@ -2022,6 +2016,8 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
     // The cues a player saved into a file of its own for this track, in
     // the place the track's files now take (#550): written into them.
     std::vector<domain::CuePoint> playerCues;
+    // The import's own cues, read where a player's are carried over.
+    std::optional<std::vector<domain::CuePoint>> ownCues;
     if ((anlz || stickAnlz) && (toDeviceLibrary || toOneLibrary)) {
         auto &inUse = ctx.sharedForWholeSave<AnalysisFoldersInUse>(
             "track-import:anlz:" + application::normalizedPathKey(pioneer),
@@ -2036,19 +2032,61 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
         std::string folder;
         try {
             folder = infrastructure::rekordbox::anlzFolderFor(track.stickPath);
-        } catch (const std::exception &) {
-            // A path the files cannot hold: no analysis files, said below.
+        } catch (const std::exception &e) {
+            // A path the files cannot hold: no analysis files.
+            ctx.log().record(std::string(Label) + ": no analysis folder for " + track.stickPath + " (" + e.what()
+                             + "); imported without analysis files");
+            ctx.addSummaryNote(QStringLiteral("%1 was imported without its waveform and beat grid for Pioneer players: "
+                                              "its path on the stick cannot be written into them.")
+                                   .arg(subject()));
         }
+        // Set where a library could not be asked: what is in the folder
+        // is then not known to the end.
+        bool notAllKnown = !inUse.complete;
+        // Whether a row of either library names a file, whichever this
+        // import writes: a file a row names is that row's. Asked by
+        // application::normalizedPathKey() in both. A library that is
+        // there and cannot be asked names it.
         const auto rowNames = [&](const std::string &candidate) {
-            if (toDeviceLibrary) {
+            std::error_code missing;
+            if (fs::symlink_status(infrastructure::longPathSafe(pathFromUtf8(pioneer) / "rekordbox" / "export.pdb"), missing).type()
+                != fs::file_type::not_found) {
                 const auto *index = sharedAnlzPathIndex(ctx, m_pioneerRoot);
-                if (index != nullptr && index->names(candidate)) {
+                if (index == nullptr) {
+                    notAllKnown = true;
+                    return true;
+                }
+                if (index->names(candidate)) {
                     return true;
                 }
             }
+            const std::string oneLibrary = infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer);
             if (toOneLibrary) {
-                ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), Label);
+                ctx.backupOnce(oneLibrary, Label);
                 if (sharedOneLibraryWriter(ctx, pioneer).namesAnalysisFile(candidate)) {
+                    return true;
+                }
+            } else if (fs::symlink_status(infrastructure::longPathSafe(pathFromUtf8(oneLibrary)), missing).type()
+                       != fs::file_type::not_found) {
+                auto &named = ctx.sharedForWholeSave<OneLibraryNamedFiles>(
+                    "track-import:onelibrary-named:" + application::normalizedPathKey(pioneer), [&]() {
+                        auto made = std::make_unique<OneLibraryNamedFiles>();
+                        try {
+                            for (const std::string &path : infrastructure::onelibrary::oneLibraryFileReferences(pioneer).analysisPaths) {
+                                made->keys.insert(application::normalizedPathKey(path));
+                            }
+                        } catch (const std::exception &e) {
+                            made->readable = false;
+                            ctx.log().record(std::string(Label) + ": the analysis files exportLibrary.db names could not be read ("
+                                             + e.what() + ")");
+                        }
+                        return made;
+                    });
+                if (!named.readable) {
+                    notAllKnown = true;
+                    return true;
+                }
+                if (named.keys.contains(application::normalizedPathKey(candidate))) {
                     return true;
                 }
             }
@@ -2092,13 +2130,15 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
             if (found.kind == infrastructure::rekordbox::PlayerAnlzStub::Kind::NotTheTrack) {
                 continue;
             }
-            const std::vector<domain::CuePoint> ours =
-                found.cues.empty() ? std::vector<domain::CuePoint>{}
-                                   : legacyCuesOf(stickAnlz ? (stickAnlz->anlzFiles.contains("DAT") ? stickAnlz->anlzFiles.at("DAT")
-                                                                                                   : std::string())
-                                                            : anlz->dat);
+            // The import's own cues, from its .DAT and .EXT together (pads
+            // 4 to 8 are only in the .EXT): a set whose cues cannot be read
+            // cannot take a player's beside them without losing some.
+            if (!found.cues.empty()) {
+                ownCues = stickAnlz ? ownCuesOf(stickAnlz->anlzFiles)
+                                    : ownCuesOf(std::map<std::string, std::string>{{"DAT", anlz->dat}, {"EXT", anlz->ext}});
+            }
             if (found.kind == infrastructure::rekordbox::PlayerAnlzStub::Kind::StubCuesUnreadable
-                || infrastructure::rekordbox::cuesClash(ours, found.cues)) {
+                || (!found.cues.empty() && (!ownCues || infrastructure::rekordbox::cuesClash(*ownCues, found.cues)))) {
                 // Kept, and the track goes in without analysis files:
                 // the player's cues are the DJ's, and cannot be carried
                 // over without losing some.
@@ -2110,7 +2150,8 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                 ctx.log().record(std::string(Label) + ": " + used + " holds cues a player saved for " + track.stickPath
                                  + (found.kind == infrastructure::rekordbox::PlayerAnlzStub::Kind::StubCuesUnreadable
                                         ? " that do not decode"
-                                        : " where the import has its own")
+                                        : !ownCues ? ", and the import's own cues cannot be read"
+                                                   : " where the import has its own")
                                  + "; kept, and imported without analysis files");
                 folder.clear();
                 break;
@@ -2153,9 +2194,14 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
         if (analysisFile.empty() && !folder.empty()) {
             ctx.log().record(std::string(Label) + ": no free analysis file found for " + track.stickPath
                              + "; imported without analysis files");
-            const QString note = QStringLiteral("%1 was imported without its waveform and beat grid for Pioneer players: "
-                                                "the place for them on this stick is taken.")
-                                     .arg(subject());
+            const QString note = notAllKnown
+                                     ? QStringLiteral("%1 was imported without its waveform and beat grid for Pioneer players: "
+                                                      "Seabass could not read to the end what is already in their place on "
+                                                      "this stick.")
+                                           .arg(subject())
+                                     : QStringLiteral("%1 was imported without its waveform and beat grid for Pioneer players: "
+                                                      "the place for them on this stick is taken.")
+                                           .arg(subject());
             ctx.addSummaryNote(note);
         }
         if (analysisFile.empty()) {
@@ -2401,13 +2447,8 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
             // which this one replaced: beside the import's own, which
             // take no place of theirs (checked when the file was chosen),
             // in both kinds of list.
-            if (!playerCues.empty()) {
-                std::vector<domain::CuePoint> cues;
-                for (const auto &[extension, bytes] : files) {
-                    if (extension == "DAT") {
-                        cues = legacyCuesOf(*bytes);
-                    }
-                }
+            if (!playerCues.empty() && ownCues) {
+                std::vector<domain::CuePoint> cues = *ownCues;
                 cues.insert(cues.end(), playerCues.begin(), playerCues.end());
                 infrastructure::rekordbox::RekordboxCueWriter(pioneer).writeCuesToAnalysisFile(analysisFile, cues);
             }
@@ -2430,7 +2471,7 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
             m_oneLibraryId = writer.addTrack(oneRow);
             // The cue table, from the analysis file copied: what the
             // other stick's cues are, read as the player reads them.
-            if (stickAnlz && !analysisFile.empty()) {
+            if ((stickAnlz || !playerCues.empty()) && !analysisFile.empty()) {
                 if (const auto cues = writer.analysisFileCuesOf(m_oneLibraryId); cues && !cues->empty()) {
                     writer.writeCuesForContents({m_oneLibraryId}, *cues);
                 }
@@ -2466,6 +2507,20 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                                  + (stickSource->cuesFrom.empty() ? std::string("no library, none has any")
                                                                   : domain::catalogDisplayName(stickSource->cuesFrom))
                                  + " (" + std::to_string(stickSource->cues.size()) + ")");
+            }
+            // The cues a player saved for the track, carried into the
+            // analysis files above: Engine's too, where they take no
+            // place of the cues it has.
+            if (!playerCues.empty()) {
+                if (infrastructure::rekordbox::cuesClash(row.source.cues, playerCues)) {
+                    ctx.log().record(std::string(Label) + ": " + track.stickPath
+                                     + ": the cues a player saved take the place of Engine's own; not given to Engine");
+                    ctx.addSummaryNote(QStringLiteral("The cue points a player saved for %1 went into the rekordbox "
+                                                      "libraries, not into Engine DJ, where its own cue points are in their place.")
+                                           .arg(subject()));
+                } else {
+                    row.source.cues.insert(row.source.cues.end(), playerCues.begin(), playerCues.end());
+                }
             }
             domain::TrackTags tags;
             tags.album = track.album;

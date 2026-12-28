@@ -788,6 +788,61 @@ int main()
             assert(rekordbox::playerAnlzStubFor(more.toBytes(), one).kind == Kind::NotTheTrack);
         }
         assert(rekordbox::playerAnlzStubFor("not an analysis file", one).kind == Kind::NotTheTrack);
+        // rekordbox's own .DAT has the very sections of a player's file;
+        // its beats tell it apart. Every one of testshark_t73's, asked for
+        // the path its own PPTH names.
+        {
+            const fs::path usbanlz = fs::path(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "testshark_t73" / "stick" / "PIONEER" / "USBANLZ";
+            int asked = 0;
+            for (const auto &entry : fs::recursive_directory_iterator(usbanlz)) {
+                if (entry.path().extension() != ".DAT") {
+                    continue;
+                }
+                std::ifstream in(entry.path(), std::ios::binary);
+                const std::string bytes((std::istreambuf_iterator<char>(in)), {});
+                const rekordbox::AnlzFile file = rekordbox::AnlzFile::fromBytes(bytes, "testshark_t73");
+                std::string ppth;
+                for (const auto &section : file.sections) {
+                    if (section.fourcc == 0x50505448) {
+                        const std::uint32_t header = seabass::infrastructure::rekordbox::readU32BE(section.rawBytes, 4);
+                        const std::uint32_t length = seabass::infrastructure::rekordbox::readU32BE(section.rawBytes, 12);
+                        std::u16string units;
+                        for (std::uint32_t i = 0; i + 1 < length; i += 2) {
+                            const auto unit = static_cast<char16_t>((static_cast<unsigned char>(section.rawBytes[header + i]) << 8)
+                                                                    | static_cast<unsigned char>(section.rawBytes[header + i + 1]));
+                            if (unit != 0) {
+                                units.push_back(unit);
+                            }
+                        }
+                        ppth = utf8Of(units);
+                    }
+                }
+                assert(!ppth.empty());
+                assert(rekordbox::playerAnlzStubFor(bytes, ppth).kind == Kind::NotTheTrack);
+                ++asked;
+            }
+            assert(asked == 11);
+        }
+        // A player's file with a grid set on the player: not written over.
+        {
+            rekordbox::AnlzFile gridded = rekordbox::AnlzFile::fromBytes(bytesOf(one), "stub one");
+            for (auto &section : gridded.sections) {
+                if (section.fourcc == 0x5051545A) {  // PQTZ
+                    std::string beat(16, '\0');
+                    beat[1] = 1;  // beat 1 of the bar
+                    beat[2] = 0x2E;  // 120.00 BPM: 12000 = 0x2EE0
+                    beat[3] = static_cast<char>(0xE0);
+                    beat[7] = 100;  // at 100 ms
+                    section.rawBytes = section.rawBytes.substr(0, 20) + std::string("\0\0\0\1", 4) + beat;
+                    section.rawBytes.replace(8, 4, std::string("\0\0\0\x28", 4));
+                }
+            }
+            const std::string griddedBytes = gridded.toBytes();
+            assert(rekordbox::playerAnlzStubFor(griddedBytes, one).kind == Kind::NotTheTrack);
+        }
+        // The track a .DAT with cues is for: none without cues.
+        assert(!rekordbox::trackPathOfDatWithCues(bytesOf(one)));
+        assert(rekordbox::trackPathOfDatWithCues(withCues) == std::optional<std::string>(one));
 
         // Two lists clash on a pad, or at a place.
         domain::CuePoint pad2{domain::CuePoint::Kind::Hot, 2, 5000.0, "", ""};

@@ -43,7 +43,69 @@ std::string pathBytesOf(const std::string &section)
     return section.substr(header, length);
 }
 
+// UTF-16BE units as UTF-8, a closing NUL left off.
+std::string utf8OfUtf16BigEndian(const std::string &bytes)
+{
+    std::string out;
+    for (std::size_t i = 0; i + 1 < bytes.size(); i += 2) {
+        char32_t c = (static_cast<unsigned char>(bytes[i]) << 8) | static_cast<unsigned char>(bytes[i + 1]);
+        if (c >= 0xD800 && c < 0xDC00 && i + 3 < bytes.size()) {
+            const char32_t low = (static_cast<unsigned char>(bytes[i + 2]) << 8) | static_cast<unsigned char>(bytes[i + 3]);
+            if (low >= 0xDC00 && low < 0xE000) {
+                c = 0x10000 + ((c - 0xD800) << 10) + (low - 0xDC00);
+                i += 2;
+            }
+        }
+        if (c == 0) {
+            break;
+        }
+        if (c < 0x80) {
+            out += static_cast<char>(c);
+        } else if (c < 0x800) {
+            out += static_cast<char>(0xC0 | (c >> 6));
+            out += static_cast<char>(0x80 | (c & 0x3F));
+        } else if (c < 0x10000) {
+            out += static_cast<char>(0xE0 | (c >> 12));
+            out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (c & 0x3F));
+        } else {
+            out += static_cast<char>(0xF0 | (c >> 18));
+            out += static_cast<char>(0x80 | ((c >> 12) & 0x3F));
+            out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (c & 0x3F));
+        }
+    }
+    return out;
+}
+
 }  // namespace
+
+std::optional<std::string> trackPathOfDatWithCues(const std::string &datBytes)
+{
+    AnlzFile file;
+    try {
+        file = AnlzFile::fromBytes(datBytes, "an analysis file");
+    } catch (const std::exception &) {
+        return std::nullopt;
+    }
+    std::string path;
+    bool cues = false;
+    for (const AnlzRawSection &section : file.sections) {
+        if (section.fourcc == fourcc("PPTH") && path.empty()) {
+            path = utf8OfUtf16BigEndian(pathBytesOf(section.rawBytes));
+        } else if (section.fourcc == fourcc("PCOB") && !cues) {
+            try {
+                cues = !AnlzLegacyCueCodec::decodeCues(section.rawBytes).empty();
+            } catch (const std::exception &) {
+                cues = true;
+            }
+        }
+    }
+    if (!cues || path.empty() || path.front() != '/') {
+        return std::nullopt;
+    }
+    return path;
+}
 
 PlayerAnlzStub playerAnlzStubFor(const std::string &datBytes, const std::string &trackPath)
 {
@@ -70,8 +132,14 @@ PlayerAnlzStub playerAnlzStubFor(const std::string &datBytes, const std::string 
             named = true;
         } else if (section.fourcc == fourcc("PCOB")) {
             lists.push_back(&section);
-        } else if (section.fourcc != fourcc("PVBR") && section.fourcc != fourcc("PQTZ") && section.fourcc != fourcc("PWAV")
-                   && section.fourcc != fourcc("PWV2")) {
+        } else if (section.fourcc == fourcc("PQTZ")) {
+            // Empty in a player's file. rekordbox's own .DAT has the same
+            // sections with its beats here, and a grid set on a player is
+            // kept there too: neither is written over.
+            if (section.rawBytes.size() < 24 || readU32BE(section.rawBytes, 20) != 0) {
+                return result;
+            }
+        } else if (section.fourcc != fourcc("PVBR") && section.fourcc != fourcc("PWAV") && section.fourcc != fourcc("PWV2")) {
             return result;
         }
     }

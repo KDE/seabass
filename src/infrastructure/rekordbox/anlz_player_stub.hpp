@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <optional>
+
 #include <string>
 #include <vector>
 
@@ -21,7 +23,9 @@ namespace seabass::infrastructure::rekordbox
 // and waveform bytes vary between players and are not looked at.
 //
 // - NotTheTrack: anything else (another track's PPTH, a section such a
-//   file does not have, not an analysis file): never written over.
+//   file does not have, a beat grid with beats, not an analysis file):
+//   never written over. rekordbox's own .DAT has the same sections as a
+//   player's file; its beat grid is what tells them apart.
 // - Stub: this track's, with the cues its lists hold (none, mostly).
 // - StubCuesUnreadable: this track's, but a cue list does not decode:
 //   kept, as its cues could not be carried over.
@@ -36,6 +40,12 @@ struct PlayerAnlzStub
 };
 
 PlayerAnlzStub playerAnlzStubFor(const std::string &datBytes, const std::string &trackPath);
+
+// The track path (UTF-8, "/Contents/...") the PPTH of a .DAT names, where
+// its legacy cue lists hold a cue or do not decode: a file a player may
+// have saved a DJ's cues into, which Free Up Space leaves alone while
+// that track is on the stick (#550). Nothing for any other file.
+std::optional<std::string> trackPathOfDatWithCues(const std::string &datBytes);
 
 // Whether two lists of cues for one track would take one place: a hot cue
 // on the same pad, or any two cues less than domain::CueFallbackToleranceMs

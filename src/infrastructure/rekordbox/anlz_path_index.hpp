@@ -36,8 +36,9 @@ public:
     // none or is not in the database.
     std::optional<std::string> pathFor(uint32_t trackId) const;
 
-    // Whether any row names this analyze_path, spelled as the rows spell
-    // it. A directory can hold two tracks' analyses (rekordbox numbers
+    // Whether any row names this analyze_path, however cased or composed
+    // (application::normalizedPathKey(), as OneLibraryCueWriter::
+    // namesAnalysisFile() asks it). A directory can hold two tracks' analyses (rekordbox numbers
     // the second ANLZ0001), so "the file this track's row names" and
     // "a file no row names" are different questions.
     bool names(const std::string &analyzePath) const;
@@ -49,6 +50,7 @@ public:
 private:
     std::unordered_map<uint32_t, std::string> m_pathById;
     std::unordered_set<std::string> m_paths;
+    std::unordered_set<std::string> m_keys;
 };
 
 }  // namespace seabass::infrastructure::rekordbox

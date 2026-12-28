@@ -19,6 +19,7 @@
 // walk proves in 30 ms. The direct lookup is still called on a spread of
 // ids, so the contract between the two is exercised, not inferred.
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -374,6 +375,28 @@ int main(int argc, char **argv)
         std::cout << "case 7 (truncated export.pdb: "
                   << (threw ? "both throw" : std::to_string(answered) + " paths answered, all as the direct lookup would")
                   << ") " << verdict(before) << "\n";
+    }
+
+    // Case 8: names() asks by application::normalizedPathKey(), as
+    // OneLibraryCueWriter::namesAnalysisFile() does (#550): a path a row
+    // names, spelled in other case, is named; one no row names is not.
+    before = g_failures;
+    {
+        AnlzPathIndex index(root);
+        size_t asked = 0;
+        for (const auto &[id, path] : byId) {
+            if (path.empty() || asked >= 20) {
+                continue;
+            }
+            ++asked;
+            std::string lower = path;
+            std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            check(index.names(path), "a row's own spelling is named: " + path);
+            check(index.names(lower), "the same path in small letters is named: " + lower);
+        }
+        check(asked > 0, "the fixture has rows with analysis paths");
+        check(!index.names("/PIONEER/USBANLZ/P000/00000000/ANLZ9999.DAT"), "a path no row names is not named");
+        std::cout << "case 8 (names() by the path key: " << asked << " rows asked in small letters) " << verdict(before) << "\n";
     }
 
     fs::remove_all(scratch);

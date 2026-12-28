@@ -90,6 +90,10 @@
 #include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/stick_job_gate_hold.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/rekordbox/big_endian.hpp"
+#include "infrastructure/rekordbox/anlz_cue_codec.hpp"
+#include "infrastructure/rekordbox/anlz_legacy_cue_codec.hpp"
+#include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "infrastructure/track_import/copy_ahead.hpp"
 #include "infrastructure/track_import/verified_file_copy.hpp"
 #include "infrastructure/work_counters.hpp"
@@ -2271,6 +2275,177 @@ int main(int argc, char **argv)
                        && "both spellings two files there: the analysis may be the other's, refused");
                 std::cout << "case 22 twin (both spellings two files on the other stick: refused) OK\n";
             }
+        }
+    }
+
+    // 23. (#550) A track of another stick copied onto a stick where a
+    //     player saved a file of its own, with cues, in the place the
+    //     copy's analysis files go: the copy's cues on pads B and E (the
+    //     second only in its .EXT), named, and the player's on pad C. All
+    //     three go into the copy's files, both rekordbox libraries and
+    //     Engine, the names kept. With the player's cue near pad E, or a
+    //     copy without an .EXT, the player's file stays and the track goes
+    //     in without analysis files, said.
+    {
+        const std::string place = "/Contents/Hand Built/From Disk/05 Carried.flac";
+        const std::string analysisFile = "/PIONEER/USBANLZ/P001/00000001/ANLZ0000.DAT";
+        const auto cueAt = [](int pad, double ms, const std::string &name) {
+            domain::CuePoint cue;
+            cue.kind = domain::CuePoint::Kind::Hot;
+            cue.hotCueNumber = pad;
+            cue.positionMs = ms;
+            cue.comment = name;
+            return cue;
+        };
+        const auto otherStick = [&](const std::string &name, bool withExt) {
+            const fs::path other = computer / name;
+            fs::remove_all(other);
+            const fs::path file = other / pathFromUtf8(place.substr(1));
+            fs::create_directories(file.parent_path());
+            fs::copy_file(source, file);
+            infrastructure::rekordbox::NewAnlzInput input;
+            input.trackPath = place;
+            input.durationMs = 200500.0;
+            input.sampleRateHz = 44100;
+            for (int beat = 0; beat < 400; ++beat) {
+                input.beats.push_back(domain::Beat{beat * 500.0, beat % 4 + 1});
+            }
+            const auto files = infrastructure::rekordbox::buildAnlzFiles(input);
+            const fs::path anlz = other / "PIONEER" / "USBANLZ" / "P001" / "00000001";
+            fs::create_directories(anlz);
+            std::ofstream(anlz / "ANLZ0000.DAT", std::ios::binary) << files.dat;
+            std::ofstream(anlz / "ANLZ0000.EXT", std::ios::binary) << files.ext;
+            std::ofstream(anlz / "ANLZ0000.2EX", std::ios::binary) << files.twoEx;
+            infrastructure::rekordbox::RekordboxCueWriter writer(pathToUtf8(other / "PIONEER"));
+            writer.setWritesCueNames(true);
+            const bool written = writer.writeCuesToAnalysisFile(analysisFile, {cueAt(2, 10000.0, "Break"), cueAt(5, 60000.0, "Drop")});
+            assert(written);
+            if (!withExt) {
+                fs::remove(anlz / "ANLZ0000.EXT");
+            }
+            return other;
+        };
+        // The player's file in the players' folder of `place` on the stick,
+        // its hot cue list holding pad C at `ms`.
+        const auto playerFile = [&](const testing::EngineChangeStick &stick, double ms) {
+            infrastructure::rekordbox::AnlzFile stub = infrastructure::rekordbox::AnlzFile::readRaw(
+                pathToUtf8(fixture.parent_path() / "player_anlz_stubs" / "P076" / "0001FF6E" / "ANLZ0000.DAT"));
+            for (auto &section : stub.sections) {
+                if (section.fourcc == 0x50505448) {
+                    section.rawBytes = infrastructure::rekordbox::anlzPathSection(place);
+                } else if (section.fourcc == 0x50434F42
+                           && infrastructure::rekordbox::readU32BE(section.rawBytes, 12) == infrastructure::rekordbox::CueListTypeHot) {
+                    infrastructure::rekordbox::LegacyCueEntry entry;
+                    entry.hotCueNumber = 3;
+                    entry.timeMs = static_cast<std::uint32_t>(ms);
+                    section.rawBytes = infrastructure::rekordbox::AnlzLegacyCueCodec::encodeCues({entry}, infrastructure::rekordbox::CueListTypeHot);
+                }
+            }
+            const fs::path at = stick.root / pathFromUtf8(infrastructure::rekordbox::anlzFolderFor(place).substr(1)) / "ANLZ0000.DAT";
+            fs::create_directories(at.parent_path());
+            const std::string bytes = stub.toBytes();
+            std::ofstream(at, std::ios::binary) << bytes;
+            return std::pair<fs::path, std::string>{at, bytes};
+        };
+        struct Carried
+        {
+            SaveLoopResult saved;
+            std::vector<domain::CuePoint> rekordbox, oneLibrary, engine;
+            std::string analysisFile;
+        };
+        const auto exportOnto = [&](const fs::path &other, const std::string &name, double playerMs, std::pair<fs::path, std::string> *planted) {
+            const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, name);
+            testing::levelImportCounter(stick);
+            *planted = playerFile(stick, playerMs);
+            auto change = std::make_shared<ImportTrackChange>(pathToUtf8(other / pathFromUtf8(place.substr(1))),
+                                                              pathToQString(stick.root), stick.pioneerPath(),
+                                                              stick.enginePath(), description(place), AllThree, 1);
+            StickTrackSource from;
+            from.pioneerRoot = pathToUtf8(other / "PIONEER");
+            from.analysisFile = analysisFile;
+            from.bpm = 120.0;
+            from.cues = {cueAt(2, 10000.0, "Break"), cueAt(5, 60000.0, "Drop")};
+            from.cuesFrom = "rekordbox";
+            change->setStickSource(from);
+            Carried out;
+            out.saved = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
+            const std::string wanted = pathToUtf8((stick.root / pathFromUtf8(place.substr(1))).make_preferred());
+            const auto rows = infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll();
+            if (const domain::Track *row = findByPath<void>(rows, wanted)) {
+                out.rekordbox = row->cues;
+                out.analysisFile = row->analysisFile;
+            }
+            const auto oneRows = infrastructure::onelibrary::OneLibraryReader(pathToUtf8(stick.pioneer)).readAll();
+            if (const domain::Track *row = findByPath<void>(oneRows, wanted)) {
+                out.oneLibrary = row->cues;
+            }
+            for (const auto &row : infrastructure::engine::LibdjinteropEngineReader(stick.engineUtf8()).readAll()) {
+                if (row.filePath.ends_with("05 Carried.flac")) {
+                    out.engine = row.cues;
+                }
+            }
+            return out;
+        };
+        const auto padsOf = [](const std::vector<domain::CuePoint> &cues) {
+            std::map<int, std::pair<double, std::string>> pads;
+            for (const domain::CuePoint &cue : cues) {
+                if (cue.kind == domain::CuePoint::Kind::Hot) {
+                    pads[cue.hotCueNumber] = {cue.positionMs, cue.comment};
+                }
+            }
+            return pads;
+        };
+        const auto show = [&](const std::string &what, const std::vector<domain::CuePoint> &cues) {
+            std::cerr << "  " << what << ":";
+            for (const auto &[pad, at] : padsOf(cues)) {
+                std::cerr << " " << pad << "@" << at.first << "\"" << at.second << "\"";
+            }
+            std::cerr << "\n";
+        };
+        {
+            std::pair<fs::path, std::string> planted;
+            const Carried done = exportOnto(otherStick("OTHERSTICK550", true), "import_track_550", 30000.0, &planted);
+            if (!done.saved.error.isEmpty()) {
+                std::cerr << "the import said: " << done.saved.error.toStdString() << "\n";
+            }
+            assert(done.saved.error.isEmpty());
+            show("rekordbox", done.rekordbox);
+            show("OneLibrary", done.oneLibrary);
+            show("Engine", done.engine);
+            assert(done.analysisFile == infrastructure::rekordbox::anlzFolderFor(place) + "/ANLZ0000.DAT" && "the player's place");
+            for (const auto *cues : {&done.rekordbox, &done.oneLibrary}) {
+                const auto pads = padsOf(*cues);
+                assert(pads.size() == 3 && pads.count(2) && pads.count(3) && pads.count(5) && "pads B, C and E");
+                assert(pads.at(2).second == "Break" && pads.at(5).second == "Drop" && "the copy's names kept");
+                assert(std::fabs(pads.at(3).first - 30000.0) < 1.0 && "the player's cue where it saved it");
+            }
+            const auto enginePads = padsOf(done.engine);
+            assert(enginePads.size() == 3 && enginePads.count(2) && enginePads.count(3) && enginePads.count(5) && "Engine has the player's cue too");
+            // Engine keeps cues in samples; this test's audio reads at
+            // another rate, which moves every cue by the same factor.
+            assert(std::fabs(enginePads.at(3).first / enginePads.at(2).first - 3.0) < 0.01 && "where the player saved it");
+            assert(enginePads.at(2).second == "Break" && enginePads.at(5).second == "Drop");
+            std::cout << "case 23a (a player's file with a cue: the copy's pads B and E, named, and the player's C, in all three libraries) OK\n";
+        }
+        {
+            std::pair<fs::path, std::string> planted;
+            const Carried done = exportOnto(otherStick("OTHERSTICK550b", true), "import_track_550b", 60020.0, &planted);
+            assert(done.saved.error.isEmpty());
+            assert(done.analysisFile.empty() && "no analysis files where the player's cue takes pad E's place");
+            assert(testing::fileBytes(planted.first) == planted.second && "the player's file as it was");
+            assert(!done.saved.notes.filter(QStringLiteral("a player saved cue points for it")).isEmpty() && "said");
+            std::cout << "case 23b (the player's cue at the copy's pad E: the player's file kept, no analysis files, said) OK\n";
+        }
+        {
+            std::pair<fs::path, std::string> planted;
+            const Carried done = exportOnto(otherStick("OTHERSTICK550c", false), "import_track_550c", 30000.0, &planted);
+            if (!done.saved.error.isEmpty()) {
+                std::cerr << "no .EXT: the import said: " << done.saved.error.toStdString() << "\n";
+            }
+            assert(done.saved.error.isEmpty() && "a copy without an .EXT still goes in");
+            assert(done.analysisFile.empty() && testing::fileBytes(planted.first) == planted.second
+                   && "its cues cannot all be read: the player's file kept");
+            std::cout << "case 23c (a copy without an .EXT onto a player's cues: kept, the track in without analysis files) OK\n";
         }
     }
 
