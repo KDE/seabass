@@ -1427,6 +1427,56 @@ TestCase {
         tryCompare(leftOut, "visible", false, 2000);
     }
 
+    // #516 round 3: what the planner says reaches the rows: which loop
+    // each answer overwrites, the question before a loop question kept,
+    // the lower of two equally near pads, a move inside a question, the
+    // loop taken off rekordbox with no pad free, and what is true where
+    // rekordbox's pad is empty.
+    function test_loopTextsSayWhatEachAnswerDoes() {
+        const page = openPage(1100, 900);
+        const controller = findChild(page, "syncController");
+        verify(syncPageFixture.fillWithLoopTexts(controller), "the fixture did not take");
+        waitForRendering(page);
+        const list = listOf(page);
+        compare(list.count, 5, "four decisions and one ready track");
+        const notes = {};
+        for (let i = 0; i < list.count; ++i) {
+            list.positionViewAtIndex(i, ListView.Contain);
+            waitForRendering(page);
+            const row = list.itemAtIndex(i);
+            verify(row !== null, "row " + i + " is there");
+            const note = findChild(row, "rowNote");
+            verify(note !== null && note.visible, "row " + i + " says why");
+            notes[findChild(row, "rowTitle").text] = note.text;
+        }
+        const has = (title, part) => {
+            verify(notes[title] !== undefined, "a row for " + title + " in " + JSON.stringify(Object.keys(notes)));
+            verify(notes[title].indexOf(part) >= 0, title + " says \"" + part + "\": " + notes[title]);
+        };
+        has("Zwei Schleifen", "keep pad 3, the lower of the nearest, and take the loop on pad 6 off rekordbox");
+        has("Zwei Schleifen", "rekordbox's cues put it on Engine DJ as well. Pad 2: ");
+        has("Verglichen", "They may be two loops: Engine DJ's cues put its loop on pad 3 in rekordbox, over the loop "
+            + "there; rekordbox's cues put the pad 3 loop on Engine DJ as its loop 1, over Engine DJ's");
+        has("Kein Platz", "Engine DJ's cues put the hot cue there and take the loop off rekordbox, so it stays on "
+            + "Engine DJ only");
+        has("Verschoben", "If Engine DJ wins, pad 1's loop goes onto pad 2 in rekordbox, as pad 1 gets Engine DJ's "
+            + "hot cue.");
+        has("Leeres Pad", "Pad 1 loop goes onto pad 3 in rekordbox: Engine DJ's hot cue 1 goes there.");
+        for (const title in notes) {
+            verify(notes[title].indexOf("--") < 0 && notes[title].indexOf("\u2014") < 0, "no dashes: " + notes[title]);
+        }
+        if (screenshotDir) {
+            list.positionViewAtBeginning();
+            waitForRendering(page);
+            wait(100);
+            grabImage(page).save(screenshotDir + "/516-s2-r3-questions.png");
+            list.positionViewAtEnd();
+            waitForRendering(page);
+            wait(100);
+            grabImage(page).save(screenshotDir + "/516-s2-r3-end.png");
+        }
+    }
+
     function test_screenshot() {
         if (!screenshotDir) {
             skip("SEABASS_SCREENSHOT_DIR not set");

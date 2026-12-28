@@ -5948,7 +5948,10 @@ int main()
                     const SyncPlan sync = SyncPlanner::plan(SyncMatch{w.rekordbox[0], w.engine[0]}, {}, {});
                     const auto f = plan(w, std::nullopt);
                     assert(f.conflicts.empty() && f.cuesToEngine.empty() && f.cuesToRekordbox.size() == 1);
-                    assert(f.cuesToRekordbox[0].header.reasonText == c.text && sync.reasonText == c.text);
+                    // Round 3, S3: where the loop goes is in the row too.
+                    assert(sync.reasonText == c.text && !sync.padNote.empty());
+                    assert(f.cuesToRekordbox[0].header.reasonText == c.text + ". " + sync.padNote);
+                    assert(sync.padNote.find("goes onto pad 3") != std::string::npos);
                     assert(sameCueList(f.cuesToRekordbox[0].plan.cuesToApply, sync.cuesToApply));
                     continue;
                 }

@@ -4532,9 +4532,20 @@ private:
             return;  // nothing to name it by; cannot happen with cues on either side
         }
         const std::string engineName = catalogDisplayName("engine");
+        // Where an Engine loop beside a hot cue goes in rekordbox (#516):
+        // Sync Cue Points shows it beside the row, this page in the row.
+        // Only where rekordbox is written: a row onto Engine moves nothing.
+        const auto withPadNote = [&plan](std::string text) {
+            if (plan.padNote.empty() || plan.direction == SyncPlan::Direction::ToB) {
+                return text;
+            }
+            const char last = text.empty() ? '.' : text.back();
+            return text + (last == '.' || last == '?' ? " " : ". ") + plan.padNote;
+        };
         if (plan.needsChoice) {
             EngineUpdateConflict conflict;
-            conflict.header = cueHeader(items, false, true, EngineUpdateReason::NoBaselineCues, plan.reasonText);
+            conflict.header =
+                cueHeader(items, false, true, EngineUpdateReason::NoBaselineCues, withPadNote(plan.reasonText));
             conflict.pathKey = key;
             conflict.rekordboxSide = "Use rekordbox's cues in " + engineName;
             conflict.engineSide = "Copy " + engineName + "'s cues to rekordbox";
@@ -4564,7 +4575,7 @@ private:
                 cueHeader(items, true, false,
                           plan.reason == SyncPlan::Reason::StartCueOverEngine ? EngineUpdateReason::StartCueOverEngine
                                                                               : EngineUpdateReason::EngineOverEmptyPad,
-                          plan.reasonText),
+                          withPadNote(plan.reasonText)),
                 plan, key};
             edit.startCueOverEngine = plan.reason == SyncPlan::Reason::StartCueOverEngine;
             out.cuesToRekordbox.push_back(std::move(edit));
@@ -4573,8 +4584,8 @@ private:
         CueEdit edit{cueHeader(items, true, false, EngineUpdateReason::NoBaselineCues,
                                ontoEngine ? noRecordOpening() + "rekordbox's cues go to " + engineName
                                        + ", as Sync Cue Points decides"
-                                          : noRecordOpening() + engineName
-                                       + "'s cues go to rekordbox, as Sync Cue Points decides"),
+                                          : withPadNote(noRecordOpening() + engineName
+                                                        + "'s cues go to rekordbox, as Sync Cue Points decides")),
                      plan, key};
         (ontoEngine ? out.cuesToEngine : out.cuesToRekordbox).push_back(std::move(edit));
     }

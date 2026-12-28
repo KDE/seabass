@@ -6431,6 +6431,84 @@ public:
         return true;
     }
 
+    // #516 round 3: the planner's own words, for the texts that round
+    // changed. Four choices (two of rekordbox's loops equally near Engine's
+    // one, beside another pad that differs; Engine's loop compared with
+    // rekordbox's pad 3 loop beside another difference; no pad free for the
+    // loop beside Engine's hot cue; a question whose Engine answer moves a
+    // loop) and one ready row whose rekordbox pad 1 is empty.
+    Q_INVOKABLE bool fillWithLoopTexts(QObject *controller)
+    {
+        auto *sync = qobject_cast<seabass::gui::SyncController *>(controller);
+        if (sync == nullptr) {
+            return false;
+        }
+        using namespace seabass::domain;
+        const auto hot = [](int pad, double seconds) {
+            CuePoint cue;
+            cue.kind = CuePoint::Kind::Hot;
+            cue.hotCueNumber = pad;
+            cue.positionMs = seconds * 1000.0;
+            return cue;
+        };
+        const auto loop = [&hot](int pad, double from, double to) {
+            CuePoint cue = hot(pad, from);
+            cue.isLoop = true;
+            cue.loopEndMs = to * 1000.0;
+            return cue;
+        };
+        const auto track = [](const char *format, const std::string &id, const std::string &title,
+                              std::vector<CuePoint> cues) {
+            Track t;
+            t.format = format;
+            t.sourceId = id;
+            t.title = title;
+            t.artist = "Seabass Test";
+            t.filename = title + ".mp3";
+            t.filePath = "/nonexistent/TESTSTICK/Contents/" + title + ".mp3";
+            t.durationSeconds = 300.0;
+            t.bpm = 128.0;
+            t.cues = std::move(cues);
+            return t;
+        };
+        std::vector<CuePoint> full;
+        for (int pad = 2; pad <= 8; ++pad) {
+            full.push_back(hot(pad, pad * 30.0));
+        }
+        std::vector<CuePoint> rekordboxFull = full;
+        rekordboxFull.push_back(loop(1, 2.268, 2.721));
+        std::vector<CuePoint> engineFull = full;
+        engineFull.push_back(hot(1, 1.0));
+        engineFull.push_back(loop(1, 2.268, 2.721));
+        struct Shape
+        {
+            std::string title;
+            std::vector<CuePoint> rekordbox;
+            std::vector<CuePoint> engine;
+        };
+        const std::vector<Shape> shapes{
+            {"Zwei Schleifen", {hot(1, 1.0), loop(3, 2.268, 2.721), loop(6, 2.268, 2.721), hot(2, 60.0)},
+             {hot(1, 1.0), loop(1, 2.268, 2.721), hot(2, 61.0)}},
+            {"Verglichen", {hot(1, 1.0), loop(3, 5.1, 9.0), hot(2, 60.0)},
+             {hot(1, 1.0), loop(1, 20.0, 22.0), hot(2, 61.0)}},
+            {"Kein Platz", rekordboxFull, engineFull},
+            {"Verschoben", {loop(1, 120.0, 122.0)}, {hot(1, 10.0), loop(1, 150.0, 152.0)}},
+            {"Leeres Pad", {hot(2, 5.0)}, {hot(1, 1.0), loop(1, 2.268, 2.721), hot(2, 5.0)}},
+        };
+        std::vector<SyncPlan> plans;
+        int id = 61;
+        for (const Shape &shape : shapes) {
+            plans.push_back(SyncPlanner::plan(SyncMatch{track("rekordbox", std::to_string(id), shape.title, shape.rekordbox),
+                                                        track("engine", std::to_string(100 + id), shape.title, shape.engine)},
+                                              {}, {}));
+            ++id;
+        }
+        std::vector<CrossSourceSyncConflict> conflicts =
+            CrossSourceConflictDetector::takeHotCueChoices(plans, [](const std::string &path) { return path; });
+        sync->plansModel()->setAnalysis(std::move(plans), std::move(conflicts));
+        return true;
+    }
+
     // #234: fill() plus `count` ready plans whose reason is
     // StartCueOverEngine, the way SyncPlanner gives them for a 0:00 hot cue
     // on a pad where Engine holds a real one: the page's inline note above

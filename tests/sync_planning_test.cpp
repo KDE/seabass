@@ -214,7 +214,10 @@ void runReview2(bool engineIsA, const std::string &order)
         check(noWriteMakesAPair(plan, engineIsA), name, "no write makes a pair on pad 1" + said(plan));
         check(plan.direction != toX(engineIsA) || hasLoop(plan.cuesToApply, 3, 2268.0, 2721.0), name,
               "the loop onto pad 3, the first free one" + said(plan));
-        check(contains(plan.padNote, "Pad 1 loop goes onto pad 3 in rekordbox"), name, "the row says so" + said(plan));
+        // Round 3, S4: rekordbox's pad 1 holds no hot cue, so the row says
+        // what is true: Engine's hot cue 1 goes there.
+        check(plan.padNote == "Pad 1 loop goes onto pad 3 in rekordbox: Engine DJ's hot cue 1 goes there.", name,
+              "the row says so, and why" + said(plan));
         if (plan.direction == toX(engineIsA)) {
             Track after = x;
             after.cues = plan.cuesToApply;
@@ -269,6 +272,10 @@ void runReview2(bool engineIsA, const std::string &order)
         const SyncPlan plan = planOf(side("rekordbox", full), side("engine", eFull), engineIsA);
         check(plan.needsChoice, name, "asked" + said(plan));
         check(noWriteMakesAPair(plan, engineIsA), name, "no answer makes a pair" + said(plan));
+        // Round 3, N3: Engine's answer takes the loop off rekordbox.
+        check(contains(plan.reasonText, "Engine DJ's cues put the hot cue there and take the loop off rekordbox, so it "
+                                        "stays on Engine DJ only"),
+              name, "says the loop is taken off rekordbox" + said(plan));
         std::cout << name << " done\n";
     }
 
@@ -281,8 +288,13 @@ void runReview2(bool engineIsA, const std::string &order)
         const Track e = side("engine", {hot(1, 1000.0), loop(1, 20000.0, 22000.0), hot(2, 61000.0)});
         const SyncPlan plan = planOf(x, e, engineIsA);
         check(plan.needsChoice, name, "asked" + said(plan));
-        check(contains(plan.reasonText, "Engine DJ's loop 1 is compared with the loop on pad 3 in rekordbox"), name,
-              "says which loops are compared" + said(plan));
+        // Round 3, S2: which loop each answer overwrites.
+        check(contains(plan.reasonText,
+                       "Engine DJ's loop 1 (0:20.000 to 0:22.000) is compared with the loop on pad 3 in rekordbox (0:05.100 "
+                       "to 0:09.000): pad 1 holds a hot cue there. They may be two loops: Engine DJ's cues put its loop "
+                       "on pad 3 in rekordbox, over the loop there; rekordbox's cues put the pad 3 loop on Engine DJ as "
+                       "its loop 1, over Engine DJ's"),
+              name, "says which loops are compared, and which each answer overwrites" + said(plan));
         check(noWriteMakesAPair(plan, engineIsA), name, "no answer makes a pair" + said(plan));
         Track afterEngine = x;
         afterEngine.cues = ontoX(plan, engineIsA);
@@ -411,6 +423,36 @@ void settlesAfterEveryAnswer(const Track &x, const Track &e, bool engineIsA, con
 // Round 3 of the review (M2, M3).
 void runReview3(bool engineIsA, const std::string &order)
 {
+    // Round 3, S3: a question whose Engine answer moves rekordbox's loop
+    // off pad 1 (Engine's hot cue 1 goes there) says so in the question,
+    // and a row that writes onto Engine only says no move.
+    {
+        const std::string name = "s3-move-said-in-question" + order;
+        const Track x = side("rekordbox", {loop(1, 120000.0, 122000.0)});
+        const Track e = side("engine", {hot(1, 10000.0), loop(1, 150000.0, 152000.0)});
+        const SyncPlan plan = planOf(x, e, engineIsA);
+        check(plan.needsChoice, name, "asked" + said(plan));
+        check(noWriteMakesAPair(plan, engineIsA), name, "no answer makes a pair" + said(plan));
+        check(contains(plan.reasonText, "If Engine DJ wins, pad 1's loop goes onto pad 2 in rekordbox, as pad 1 gets "
+                                        "Engine DJ's hot cue."),
+              name, "the question says the move" + said(plan));
+        settlesAfterEveryAnswer(x, e, engineIsA, name);
+        std::cout << name << " done\n";
+    }
+    {
+        const std::string name = "s3-no-move-said-on-a-write-onto-engine" + order;
+        // rekordbox gained a memory cue; Engine's loop beside its hot cue
+        // 1 would go onto pad 3 in rekordbox, but this row writes only
+        // onto Engine.
+        const Track x = side("rekordbox", {hot(1, 1000.0), hot(2, 5000.0), memoryCue(90000.0)});
+        const Track e = side("engine", {hot(1, 1000.0), loop(1, 2268.0, 2721.0), hot(2, 5000.0)});
+        const SyncPlan plan = planOf(x, e, engineIsA);
+        if (!plan.needsChoice && plan.direction != SyncPlan::Direction::None && plan.direction != toX(engineIsA)) {
+            check(!contains(plan.padNote, "goes onto pad"), name, "no move said on a write onto Engine" + said(plan));
+        }
+        std::cout << name << " done\n";
+    }
+
     // M3: rekordbox holds a hot loop and a memory loop at one place, as it
     // often does. Engine's loop 1 beside its hot cue 1 is that hot loop on
     // pad 3: nothing to do.
@@ -535,8 +577,12 @@ void run()
             check(loopsOf(ontoX(plan, engineIsA)).size() == 1 && hasLoop(ontoX(plan, engineIsA), 3, 2268.0, 2721.0)
                       && !anyPair(ontoX(plan, engineIsA)),
                   name, "Engine's answer keeps pad 3, the nearest, takes pad 6 off, none onto pad 1");
-            check(contains(plan.reasonText, "keep pad 3, the nearest, and take the loop on pad 6 off rekordbox"), name,
-                  "says which stays" + said(plan));
+            // Round 3, N1 and S1: equally near, the lower pad; and the
+            // question before it stays, after it.
+            check(contains(plan.reasonText, "keep pad 3, the lower of the nearest, and take the loop on pad 6 off rekordbox"),
+                  name, "says which stays" + said(plan));
+            check(contains(plan.reasonText, "rekordbox's cues put it on Engine DJ as well. Pad 6: "), name,
+                  "the pads the answers overwrite are named after it" + said(plan));
             Track afterEngine = x;
             afterEngine.cues = ontoX(plan, engineIsA);
             const SyncPlan settledE = planOf(afterEngine, e, engineIsA);
