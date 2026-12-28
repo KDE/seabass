@@ -229,6 +229,28 @@ std::string datNaming(const std::string &path, int zeros = 1)
            + section;
 }
 
+// A case's stick goes with the case: each is 215 MB, and all of them kept
+// to the end filled a 4 GB disk.
+struct RemovedAfterwards
+{
+    fs::path root;
+    ~RemovedAfterwards()
+    {
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+};
+
+// Too little room on the disk, for one, is said and not only asserted.
+void startCopying(infrastructure::track_import::CopyAhead &copy)
+{
+    const std::string refused = copy.start();
+    if (!refused.empty()) {
+        std::cerr << "FAILED: the copy ahead did not start: " << refused << "\n";
+    }
+    assert(refused.empty());
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -249,6 +271,7 @@ int main(int argc, char **argv)
     // 1 and 2: the import, and its Undo.
     {
         const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_stick");
+        const RemovedAfterwards stickGoes{stick.root};
         testing::levelImportCounter(stick);
         const fs::path pdb = stick.pioneer / "rekordbox" / "export.pdb";
         const std::string pdbBefore = testing::fileBytes(pdb);
@@ -346,6 +369,7 @@ int main(int argc, char **argv)
     //    all of it is put back.
     {
         const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_refused");
+        const RemovedAfterwards stickGoes{stick.root};
         testing::levelImportCounter(stick);
         {
             infrastructure::onelibrary::SqlCipherLibrary lib;
@@ -373,6 +397,7 @@ int main(int argc, char **argv)
     //    destination is not replaced.
     {
         const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_early");
+        const RemovedAfterwards stickGoes{stick.root};
         testing::levelImportCounter(stick);
         const Counts before = countsOf(stick);
         const fs::path destination = stick.root / "Contents" / "Hand Built" / "From Disk" / pathFromUtf8("04 Imported S\xc3\xb6ng.flac");
@@ -463,6 +488,7 @@ int main(int argc, char **argv)
     //    that Engine holds as the same key; then Undo.
     {
         const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_many");
+        const RemovedAfterwards stickGoes{stick.root};
         testing::levelImportCounter(stick);
         const Counts before = countsOf(stick);
         std::vector<std::shared_ptr<PendingChange>> changes;
@@ -511,6 +537,7 @@ int main(int argc, char **argv)
     //    is taken between staging and saving.
     {
         const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_second_fails");
+        const RemovedAfterwards stickGoes{stick.root};
         testing::levelImportCounter(stick);
         const Counts before = countsOf(stick);
         const fs::path first = stick.root / "Contents" / "Two" / "first.flac";
@@ -536,6 +563,7 @@ int main(int argc, char **argv)
     //    walk past it.
     {
         const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_leftover");
+        const RemovedAfterwards stickGoes{stick.root};
         testing::levelImportCounter(stick);
         const fs::path folder = stick.root / "Contents" / "Hand Built" / "From Disk";
         const fs::path other = stick.root / "Contents" / "Elsewhere";
@@ -613,6 +641,7 @@ int main(int argc, char **argv)
         const auto run = [&](const std::string &name, const std::function<void(const testing::EngineChangeStick &)> &fill,
                              const QString &expected) {
             const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, name);
+            const RemovedAfterwards stickGoes{stick.root};
             testing::levelImportCounter(stick);
             fill(stick);
             const auto before = snapshot(stick.root);
@@ -893,6 +922,7 @@ int main(int argc, char **argv)
         };
         const auto manifestWritesOf = [&](const std::string &name, int tracks) {
             const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, name);
+            const RemovedAfterwards stickGoes{stick.root};
             testing::levelImportCounter(stick);
             const auto before = snapshot(stick.root);
             std::vector<std::shared_ptr<PendingChange>> changes;
@@ -938,6 +968,7 @@ int main(int argc, char **argv)
         // A save that fails late: the second track's Engine row, after the
         // first made all of its files and the second its own Pioneer ones.
         const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_batch_rollback");
+        const RemovedAfterwards stickGoes{stick.root};
         testing::levelImportCounter(stick);
         const std::string id =
             std::to_string(testing::sqlScalar(stick.db, "SELECT min(id) FROM Track WHERE path IS NOT NULL;"));
@@ -965,6 +996,7 @@ int main(int argc, char **argv)
     //     told none: their choice stays as it was.
     {
         const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_closes");
+        const RemovedAfterwards stickGoes{stick.root};
         testing::levelImportCounter(stick);
         std::vector<std::pair<std::string, int>> sessions;
         formatWriteSessionObserverForTesting() = [&sessions](const std::string &format, int closesPerItem) {
@@ -1008,6 +1040,7 @@ int main(int argc, char **argv)
         using infrastructure::track_import::CopyAhead;
         using infrastructure::track_import::CopyAheadFile;
         const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_ahead");
+        const RemovedAfterwards stickGoes{stick.root};
         testing::levelImportCounter(stick);
         const fs::path pdb = stick.pioneer / "rekordbox" / "export.pdb";
         const std::string pdbBefore = testing::fileBytes(pdb);
@@ -1020,7 +1053,7 @@ int main(int argc, char **argv)
         };
         const auto copyAhead = [&](const fs::path &from, bool flush) {
             auto copy = std::make_unique<CopyAhead>(stick.root, std::vector<CopyAheadFile>{{from, destination}}, CopyAhead::Options{});
-            assert(copy->start().empty());
+            startCopying(*copy);
             copy->wait();
             assert(copy->copied(0) && fs::exists(waiting) && !fs::exists(destination));
             if (flush) {
@@ -1094,7 +1127,7 @@ int main(int argc, char **argv)
             const fs::path elsewhere = stick.root / "Contents" / "Hand Built" / "From Disk" / "elsewhere.flac";
             const fs::path elsewhereWaiting = infrastructure::track_import::waitingNameFor(elsewhere);
             CopyAhead other(stick.root, {{source, elsewhere}}, CopyAhead::Options{});
-            assert(other.start().empty());
+            startCopying(other);
             other.wait();
             assert(other.flush().empty() && fs::exists(elsewhereWaiting));
             change = makeChange(source);
@@ -1129,7 +1162,7 @@ int main(int argc, char **argv)
             };
             CopyAhead copy(stick.root, {{source, destination}}, options);
             self = &copy;
-            assert(copy.start().empty());
+            startCopying(copy);
             copy.wait();
             assert(copy.cancelled() && !copy.copied(0));
             copy.removeCopied();
@@ -1156,7 +1189,7 @@ int main(int argc, char **argv)
             const fs::path taken = files[1].destination;
             {
                 CopyAhead copy(stick.root, files, CopyAhead::Options{});
-                assert(copy.start().empty());
+                startCopying(copy);
                 copy.wait();
                 assert(copy.flush().empty() && copy.onStickCount() == 3);
                 for (std::size_t index = 0; index < files.size(); ++index) {
@@ -1235,6 +1268,7 @@ int main(int argc, char **argv)
     {
         using infrastructure::track_import::CopyAhead;
         const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_ahead_time");
+        const RemovedAfterwards stickGoes{stick.root};
         testing::levelImportCounter(stick);
         const fs::path wav = computer / "ahead time" / "analysed.wav";
         testing::writeSilentWav(wav, 44100, 10);
@@ -1257,7 +1291,7 @@ int main(int argc, char **argv)
         const std::string place = "/Contents/Ahead Time/analysed.wav";
         const fs::path destination = stick.root / "Contents" / "Ahead Time" / "analysed.wav";
         CopyAhead copy(stick.root, {{wav, destination}}, CopyAhead::Options{});
-        assert(copy.start().empty());
+        startCopying(copy);
         copy.wait();
         assert(copy.flush().empty() && copy.copied(0));
         // The time the stick kept: now, not the source's.
@@ -1318,6 +1352,7 @@ int main(int argc, char **argv)
     //     there, the change fails saying why, and nothing is written.
     {
         const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_restored_source");
+        const RemovedAfterwards stickGoes{stick.root};
         testing::levelImportCounter(stick);
         const fs::path other = computer / "OTHERSTICK";
         fs::create_directories(other / "Contents");
@@ -1368,6 +1403,7 @@ int main(int argc, char **argv)
         const auto importFrom = [&](const fs::path &file, const std::string &name, const std::string &place,
                                     const std::string &analysisFile, std::int64_t row) {
             const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, name);
+            const RemovedAfterwards stickGoes{stick.root};
             testing::levelImportCounter(stick);
             fs::create_directories(file.parent_path());
             fs::copy_file(source, file, fs::copy_options::overwrite_existing);
@@ -1452,6 +1488,7 @@ int main(int argc, char **argv)
             fs::create_directories(unread.parent_path());
             if (seabass::testing::makeUnlookable(unread)) {
                 const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_unread_source");
+                const RemovedAfterwards stickGoes{stick.root};
                 testing::levelImportCounter(stick);
                 const Counts before = countsOf(stick);
                 auto change = std::make_shared<ImportTrackChange>(pathToUtf8(unread), pathToQString(stick.root),
@@ -1475,6 +1512,7 @@ int main(int argc, char **argv)
         // goes back whole. The same stick goes on, asked twice.
         {
             const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_swapped_row");
+            const RemovedAfterwards stickGoes{stick.root};
             testing::levelImportCounter(stick);
             const Counts before = countsOf(stick);
             const fs::path destination =
@@ -1529,13 +1567,14 @@ int main(int argc, char **argv)
         using infrastructure::track_import::CopyAhead;
         using infrastructure::track_import::CopyAheadFile;
         const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_ahead_other");
+        const RemovedAfterwards stickGoes{stick.root};
         testing::levelImportCounter(stick);
         const fs::path other = computer / "OTHERSTICK3";
         fs::remove_all(other);
         const fs::path onOther = makeSource(other / "Contents", "song from disk.flac");
         const fs::path destination = stick.root / "Contents" / "Hand Built" / "From Disk" / pathFromUtf8("04 Imported S\xc3\xb6ng.flac");
         auto copy = std::make_unique<CopyAhead>(stick.root, std::vector<CopyAheadFile>{{onOther, destination}}, CopyAhead::Options{});
-        assert(copy->start().empty());
+        startCopying(*copy);
         copy->wait();
         assert(copy->copied(0) && copy->flush().empty());
         // Another file at that place now: other bytes, another size.
@@ -1567,13 +1606,14 @@ int main(int argc, char **argv)
         using infrastructure::track_import::CopyAhead;
         using infrastructure::track_import::CopyAheadFile;
         const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_ahead_dst");
+        const RemovedAfterwards stickGoes{stick.root};
         testing::levelImportCounter(stick);
         const fs::path other = computer / "OTHERSTICK4";
         fs::remove_all(other);
         const fs::path onOther = makeSource(other / "Contents", "song from disk.flac");
         const fs::path destination = stick.root / "Contents" / "Hand Built" / "From Disk" / pathFromUtf8("04 Imported S\xc3\xb6ng.flac");
         auto copy = std::make_unique<CopyAhead>(stick.root, std::vector<CopyAheadFile>{{onOther, destination}}, CopyAhead::Options{});
-        assert(copy->start().empty());
+        startCopying(*copy);
         copy->wait();
         assert(copy->copied(0) && copy->flush().empty());
         // A second name for the copy, so that its inode stays taken: a
@@ -1614,6 +1654,7 @@ int main(int argc, char **argv)
     //     Windows FAT volume across a summer-time switch), is the same.
     {
         const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_restaged");
+        const RemovedAfterwards stickGoes{stick.root};
         testing::levelImportCounter(stick);
         const fs::path other = computer / "OTHERSTICK5";
         fs::remove_all(other);
@@ -1766,6 +1807,7 @@ int main(int argc, char **argv)
         const auto exportFrom = [&](const fs::path &other, const std::string &name, const std::string &cuesFrom,
                                     const std::vector<domain::CuePoint> &cues, bool stayBehind = false) {
             const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, name);
+            const RemovedAfterwards stickGoes{stick.root};
             testing::levelImportCounter(stick);
             auto change = std::make_shared<ImportTrackChange>(pathToUtf8(other / "Engine Library" / "Contents" / "10d74b.mp3"),
                                                               pathToQString(stick.root), stick.pioneerPath(),
@@ -1946,6 +1988,7 @@ int main(int argc, char **argv)
         };
         const std::string place = "/My Music/loose s\xc3\xb6ng.flac";
         const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_in_place");
+        const RemovedAfterwards stickGoes{stick.root};
         testing::levelImportCounter(stick);
         const fs::path file = makeSource(stick.root / "My Music", pathToUtf8(pathFromUtf8("loose s\xc3\xb6ng.flac")));
         const auto untouched = [&, time = fs::last_write_time(file)] {
@@ -2069,6 +2112,7 @@ int main(int argc, char **argv)
         for (const bool second : {false, true}) {
             const testing::EngineChangeStick last =
                 testing::makeEngineChangeStick(fixture, second ? "import_track_second_refused" : "import_track_engine_refused");
+            const RemovedAfterwards lastGoes{last.root};
             testing::levelImportCounter(last);
             const fs::path own = makeSource(last.root / "My Music", pathToUtf8(pathFromUtf8("loose s\xc3\xb6ng.flac")));
             const fs::path first = makeSource(last.root / "My Music", "first.flac");
@@ -2164,6 +2208,7 @@ int main(int argc, char **argv)
         };
         const auto exportFrom = [&](const fs::path &other, const std::string &name) {
             const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, name);
+            const RemovedAfterwards stickGoes{stick.root};
             testing::levelImportCounter(stick);
             auto change = std::make_shared<ImportTrackChange>(pathToUtf8(other / pathFromUtf8(place.substr(1))),
                                                               pathToQString(stick.root), stick.pioneerPath(),
