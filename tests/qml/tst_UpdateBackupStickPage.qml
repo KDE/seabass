@@ -295,26 +295,26 @@ TestCase {
         mouseClick(part(page, "groupHeader_notCompared"));
         waitForRendering(page);
         const notes = linesOf(controller).slice(1);
-        const long = notes.findIndex(note => note.folded !== undefined);
-        verify(long >= 0, "one with many names");
+        const manyNames = notes.findIndex(note => note.folded !== undefined);
+        verify(manyNames >= 0, "one with many names");
         verify(notes.every((note, i) => (note.folded === true) === (note.count > 3)));
-        compare(notes[long].folded, true);
-        compare(notes[long].lines.length, 0, "its names wait to be opened");
-        compare(notes[long].counts.tracks + notes[long].counts.playlists, notes[long].count);
-        verify(only[0].counts.tracks >= notes[long].counts.tracks);
-        const longRow = part(page, "differenceList").itemAtIndex(long + 1);
-        compare(Live.findByObjectName(longRow, "noteCount").text, page.countsText(notes[long].counts));
+        compare(notes[manyNames].folded, true);
+        compare(notes[manyNames].lines.length, 0, "its names wait to be opened");
+        compare(notes[manyNames].counts.tracks + notes[manyNames].counts.playlists, notes[manyNames].count);
+        verify(only[0].counts.tracks >= notes[manyNames].counts.tracks);
+        const longRow = part(page, "differenceList").itemAtIndex(manyNames + 1);
+        compare(Live.findByObjectName(longRow, "noteCount").text, page.countsText(notes[manyNames].counts));
         picture(page, "update-backup-stick-alike-open");
         mouseClick(Live.findByObjectName(longRow, "noteFold"));
-        compare(linesOf(controller)[long + 1].folded, false);
-        compare(linesOf(controller)[long + 1].lines.length, notes[long].count);
-        tryVerify(() => Live.findByObjectName(longRow, "rowLines").text.split("\n").length === notes[long].count);
+        compare(linesOf(controller)[manyNames + 1].folded, false);
+        compare(linesOf(controller)[manyNames + 1].lines.length, notes[manyNames].count);
+        tryVerify(() => Live.findByObjectName(longRow, "rowLines").text.split("\n").length === notes[manyNames].count);
         mouseClick(Live.findByObjectName(longRow, "noteFold"));
-        compare(linesOf(controller)[long + 1].lines.length, 0);
-        const short = notes.findIndex(note => note.folded === undefined);
-        if (short >= 0) {
+        compare(linesOf(controller)[manyNames + 1].lines.length, 0);
+        const fewNames = notes.findIndex(note => note.folded === undefined);
+        if (fewNames >= 0) {
             const before = JSON.stringify(linesOf(controller));
-            controller.toggleFold(short + 1);
+            controller.toggleFold(fewNames + 1);
             compare(JSON.stringify(linesOf(controller)), before, "a short one has no fold");
         }
 
