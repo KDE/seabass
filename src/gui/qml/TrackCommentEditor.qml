@@ -48,7 +48,11 @@ Item {
     readonly property bool noRoom: root.limitKnown && root.limit.limited === true && root.limit.units === 0
     readonly property bool canEdit: root.editable && root.limitKnown && root.limit.editable === true
         && !(root.noRoom && root.text.length === 0)
-    readonly property bool editing: field.visible
+    // The field is open. Its own, not the field's visible: that is false
+    // too while the pane is hidden, and what was typed would no longer be
+    // known of, only to turn up again in the next track's pane.
+    property bool open: false
+    readonly property bool editing: root.open
 
     // Fixed when editing starts.
     property var editTarget: null
@@ -77,7 +81,7 @@ Item {
         // Measured against what the field holds, which is the base every
         // edit is told from.
         field.lastGood = field.text;
-        field.visible = true;
+        root.open = true;
         field.forceActiveFocus();
         field.selectAll();
     }
@@ -97,7 +101,7 @@ Item {
                 return false;
             }
         }
-        field.visible = false;
+        root.open = false;
         root.editTarget = null;
         return true;
     }
@@ -181,7 +185,7 @@ Item {
     TextField {
         id: field
         objectName: "commentField"
-        visible: false
+        visible: root.editing
         anchors.left: parent.left
         anchors.right: parent.right
         placeholderText: "Add a comment"

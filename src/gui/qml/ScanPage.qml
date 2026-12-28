@@ -5465,6 +5465,18 @@ Page {
         }
     }
 
+    // Closes the details pane. What is being typed in it is staged first;
+    // where it cannot be, the pane stays with the text in its field, and
+    // says why. Returns whether it closed.
+    function closeDetails() {
+        if (root.trackPanelOpen && !OpenEdits.commitAll()) {
+            playlistEditMessage.show(OpenEdits.refusal, true, qsTr("Track details stay open"));
+            return false;
+        }
+        root.trackPanelOpen = false;
+        return true;
+    }
+
     // Plays a row's track and turns the details pane to it. The pane is
     // where the playing track is shown as a ring, so a track played from
     // the list while the pane was shut, or on another track, played with
@@ -8575,7 +8587,7 @@ Page {
             scanController: scanController
             keyNotation: root.appSettingsController.keyNotation
             appSettingsController: root.appSettingsController
-            onCloseRequested: root.trackPanelOpen = false
+            onCloseRequested: root.closeDetails()
             onRescanRequested: root.rescan()
         }
 

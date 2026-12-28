@@ -332,6 +332,86 @@ TestCase {
         compare(staged(env, data.kind, path), "zz typed before other track");
     }
 
+    function editorOf(env, kind) {
+        return findChild(env.panel, kind === "comment" ? "trackCommentEditor" : "trackGenreEditor");
+    }
+    // The next track's details, after the ones the text was typed in closed.
+    function verifyNextTrackIsClean(env, kind) {
+        verify(env.page.openDetails(rowFor(env, env.rows[1].filePath)));
+        compare(env.panel.trackFilePath, env.rows[1].filePath);
+        waitForPolish(testCase.Window.window);
+        compare(editorOf(env, kind).editing, false, "no field is open in the next track's details");
+        compare(findChild(editorOf(env, kind), kind === "comment" ? "commentField" : "genreField").visible, false);
+        verify(!hasStaged(env, kind, env.rows[1].filePath), "nothing went to the next track");
+    }
+
+    // The details closed by their X with the text typed.
+    function test_closeDetails_data() { return kinds(); }
+    function test_closeDetails(data) {
+        const env = openPage(false);
+        typeInto(env, data.kind, "zz typed before the x");
+        clickButton(env.page, "closeTrackPanelButton");
+        compare(env.page.trackPanelOpen, false);
+        compare(staged(env, data.kind, env.rows[0].filePath), "zz typed before the x");
+        verifyNextTrackIsClean(env, data.kind);
+    }
+
+    // The same with text that cannot be staged: the details stay, the text
+    // in its field, and a message says why.
+    function test_closeDetailsRefused_data() { return kinds(); }
+    function test_closeDetailsRefused(data) {
+        const env = openPage(false);
+        const editor = editorOf(env, data.kind);
+        const stages = editor.commitFn;
+        editor.commitFn = () => false;
+        editor.reasonFn = () => "The stick takes no such text.";
+        const field = typeInto(env, data.kind, "zz refused");
+        clickButton(env.page, "closeTrackPanelButton");
+        const message = findChild(env.page, "playlistEditMessage");
+        tryCompare(message, "opened", true);
+        compare(message.title, "Track details stay open");
+        verify(message.headline.indexOf("nothing was closed. The stick takes no such text.") >= 0, message.headline);
+        compare(env.page.trackPanelOpen, true);
+        compare(field.visible, true);
+        compare(field.text, "zz refused", "the text is still in its field");
+        message.close();
+        tryCompare(message, "visible", false);
+        editor.commitFn = stages;
+        clickButton(env.page, "closeTrackPanelButton");
+        compare(env.page.trackPanelOpen, false);
+        compare(staged(env, data.kind, env.rows[0].filePath), "zz refused");
+    }
+
+    // The details hidden with the text typed, by whatever way: Save and
+    // closing the window still know of it.
+    function test_hiddenDetailsSave_data() { return kinds(); }
+    function test_hiddenDetailsSave(data) {
+        const env = openPage(false);
+        typeInto(env, data.kind, "zz typed and hidden");
+        env.page.trackPanelOpen = false;
+        const save = findChild(env.page, "saveButton");
+        tryVerify(() => save.visible, 5000, "Save is offered for it");
+        waitForPolish(testCase.Window.window);
+        const done = [];
+        env.session.saveFinished.connect(r => done.push(r));
+        mouseClick(save);
+        tryVerify(() => done.length > 0, 120000, "the save finishes");
+        const scan = createTemporaryObject(scanComponent, testCase);
+        scan.scan("rekordbox", env.stick + "/PIONEER");
+        tryVerify(() => !scan.busy && scan.tracks.trackCount() > 0, 120000);
+        compare(storedText(scan, env.rows[0].filePath, data.kind), "zz typed and hidden");
+    }
+    function test_hiddenDetailsCloseWindow_data() { return kinds(); }
+    function test_hiddenDetailsCloseWindow(data) {
+        const env = openPage(true);
+        typeInto(env, data.kind, "zz typed and hidden");
+        env.page.trackPanelOpen = false;
+        env.window.close();
+        wait(300);
+        verify(env.window.visible, "the window stayed open over the typed text");
+        compare(staged(env, data.kind, env.rows[0].filePath), "zz typed and hidden");
+    }
+
     // Ctrl+S with only the text typed: it is saved to the stick.
     function test_ctrlS_data() { return kinds(); }
     function test_ctrlS(data) {
