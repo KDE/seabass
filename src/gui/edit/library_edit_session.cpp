@@ -2450,7 +2450,9 @@ void LibraryEditSession::onSaveFinished()
     // (#542): after the replug it may hold less. The note stays, and the undo
     // compares as after a cut-off save, since a file the stick lost is no
     // other program's work.
-    const bool inDoubt = finished && !nothingRun && result.inDoubt && !result.removedWithoutUndoCopy;
+    // Not where there is nothing to go back to.
+    const bool inDoubt = finished && !nothingRun && result.inDoubt && !result.removedWithoutUndoCopy
+        && (undoRan || !result.backups.empty());
     if (finished && !nothingRun && !inDoubt) {
         const std::string backupDir = stickBackupDir();
         if (!backupDir.empty()) {

@@ -90,6 +90,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <cerrno>
 #include <filesystem>
@@ -5748,6 +5749,49 @@ int main(int argc, char **argv)
                 check(records == (lost ? 1u : 0u) && session->canUndo() == lost && offered(session) == lost,
                       name + "backups: " + std::to_string(records) + " " + said(summary, "warning").toStdString()
                           + said(summary, "error").toStdString());
+            }
+        }
+        // No backup, so nothing to go back to: none is offered or named.
+        {
+            class NoWayBack : public LineChange
+            {
+            public:
+                explicit NoWayBack(std::vector<std::string> files) : LineChange(std::move(files), false) {}
+                bool savesWithoutUndoCopy() const override { return true; }
+                ChangeOutcome apply(SaveContext &ctx) override
+                {
+                    ctx.aboutToRemoveForGood();
+                    return LineChange::apply(ctx);
+                }
+            };
+            class NamesNoFile : public LineChange
+            {
+            public:
+                explicit NamesNoFile(std::vector<std::string> files) : LineChange(std::move(files), false) {}
+                std::vector<BackupTarget> filesToBackup(SaveContext &) const override { return {}; }
+            };
+            for (const bool removes : {true, false}) {
+                const std::string name = removes ? "case 39f, removed for good: " : "case 39f, nothing backed up: ";
+                seabass::infrastructure::backup::StickSpace space;
+                space.capacityBytes = std::uint64_t{64} << 30;
+                space.freeBytes = removes ? 1 : std::uint64_t{60} << 30;
+                seabass::gui::SaveContext::setDefaultMeasuredSpaceForTesting(space);
+                Stick stick(scratch / (removes ? "thirty-nine-f" : "thirty-nine-f-none"));
+                LibraryEditSession *session = open(removes ? QStringLiteral("lib-39f") : QStringLiteral("lib-39f-none"), stick);
+                loseWhen(stick, [&] { return stick.lines() == std::vector<int>{1, 1, 1}; });
+                std::unique_ptr<PendingChange> change;
+                if (removes) {
+                    change = std::make_unique<NoWayBack>(stick.files());
+                } else {
+                    change = std::make_unique<NamesNoFile>(stick.files());
+                }
+                const QVariantMap saved = saveLine(session, std::move(change));
+                seabass::gui::SaveContext::setDefaultMeasuredSpaceForTesting(std::nullopt);
+                check(said(saved, "error").isEmpty() && said(saved, "warning").contains(NotTaken)
+                          && said(saved, "warning").contains(QStringLiteral("check that nothing is missing"))
+                          && !said(saved, "warning").contains(QStringLiteral("Undo Last Save")),
+                      name + said(saved, "error").toStdString() + said(saved, "warning").toStdString());
+                check(!session->interruptedSave() && !session->canUndo(), name + "no undo is offered");
             }
         }
         std::cout << "case 39 (the stick did not take the last flush: the undo stays) done\n";
