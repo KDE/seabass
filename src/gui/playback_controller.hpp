@@ -961,7 +961,7 @@ private:
         QString path;
         qint64 size = -1;
         qint64 modifiedMs = 0;
-        std::vector<domain::WaveformColumn> columns;  // empty: cannot be decoded
+        std::vector<domain::WaveformColumn> columns;  // empty: not decoded, and not kept
         bool decoded = false;                         // just now, not found among those kept
     };
     static constexpr std::size_t MaximumFolderWaveforms = 50;

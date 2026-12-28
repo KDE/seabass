@@ -707,7 +707,11 @@ void PlaybackController::makeFolderWaveform(const QString &filePath)
              m_folderWaveformDecodes += made.decoded ? 1 : 0;
              made.decoded = false;
              std::erase_if(m_folderWaveforms, [&](const FolderWaveform &one) { return one.path == made.path; });
-             m_folderWaveforms.push_front(made);
+             // None may be the drive's doing, not the file's: tried again
+             // the next time.
+             if (!made.columns.empty()) {
+                 m_folderWaveforms.push_front(made);
+             }
              if (m_folderWaveforms.size() > MaximumFolderWaveforms) {
                  m_folderWaveforms.pop_back();
              }

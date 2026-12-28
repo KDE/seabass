@@ -521,14 +521,14 @@ int main(int argc, char **argv)
         load(player, Folder, two);
         check(waitUntil([&] { return began == 4 && low() == 0.75; }), "a changed file keeps the old waveform");
 
-        // One that cannot be decoded plays on without, tried once.
+        // One that cannot be decoded plays on without. It may have been the
+        // drive: the next time it is tried again.
         load(player, Folder, three);
         check(playsOn(player, three) && waitUntil([&] { return ended == 5; }), "it is not tried");
         waitUntil([] { return false; }, 100);
         check(player.waveform().isEmpty() && player.errorMessage().isEmpty(), "a waveform that cannot be made is no error");
         load(player, Folder, three);
-        waitUntil([] { return false; }, 300);
-        check(began == 5 && player.folderWaveformDecodes() - before == 4, "and not again");
+        check(waitUntil([&] { return player.folderWaveformDecodes() - before == 5; }) && began == 6, "and not tried again");
         player.stop();
         check(player.waveform().isEmpty(), "a waveform without a track");
     }

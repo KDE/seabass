@@ -57,8 +57,10 @@ void AudioDetailWaveformBuilder::closeColumn()
 
 void AudioDetailWaveformBuilder::reserveSeconds(double seconds)
 {
+    // A broken file may claim any length; what is longer grows as it comes.
+    constexpr double Most = 12.0 * 60.0 * 60.0;
     if (seconds > 0.0) {
-        m_columns.reserve(static_cast<std::size_t>(std::ceil(seconds * ColumnsPerSecond)) + 1);
+        m_columns.reserve(static_cast<std::size_t>(std::ceil(std::min(seconds, Most) * ColumnsPerSecond)) + 1);
     }
 }
 

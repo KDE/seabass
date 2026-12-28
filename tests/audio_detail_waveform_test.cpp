@@ -42,6 +42,7 @@
 #include <vector>
 
 #include "domain/mp3_lead_in.hpp"
+#include "infrastructure/audio/analysis_pcm_source.hpp"
 #include "infrastructure/audio/mp3_lead_in_reader.hpp"
 #include "infrastructure/audio/qt_multimedia_detail_waveform.hpp"
 
@@ -246,6 +247,26 @@ int main(int argc, char **argv)
              .playerWaits = [&] { return Clock::now() - began < std::chrono::milliseconds(500); }});
         check(waited.columns.size() == whole.columns.size() && Clock::now() - began >= std::chrono::milliseconds(500),
               "the player waits for its data, and the file is read all the same");
+        // Opening it waits too. No audio in this one, so opening is all there
+        // is; the first question is the one before the file is opened.
+        if (audio::ownDecoderInUse()) {
+            const QString text = temp.filePath(QStringLiteral("no-audio.mp3"));
+            QFile file(text);
+            check(file.open(QIODevice::WriteOnly) && file.write(QByteArray(200000, 'x')) == 200000, "a file without audio");
+            file.close();
+            int asked = 0;
+            began = Clock::now();
+            (void)audio::audioDetailWaveformBesidePlayback(text.toStdString(), {},
+                {.quiet = std::chrono::milliseconds(0), .times = 1e9, .share = 1.0,
+                 .playerWaits = [&] { return ++asked > 1 && Clock::now() - began < std::chrono::milliseconds(500); }});
+            check(asked > 1 && Clock::now() - began >= std::chrono::milliseconds(500), "a file is opened while the player waits for its data");
+            asked = 0;
+            began = Clock::now();
+            (void)audio::audioDetailWaveformBesidePlayback(
+                text.toStdString(), [&] { return Clock::now() - began > std::chrono::milliseconds(100); },
+                {.quiet = std::chrono::milliseconds(0), .times = 1e9, .share = 1.0, .playerWaits = [&] { return ++asked > 1; }});
+            check(asked > 1 && Clock::now() - began < std::chrono::seconds(5), "an opening held up is cancelled all the same");
+        }
         // A drive that takes its time is left alone three times as long.
         const auto lasts = [&](double share) {
             const auto start = Clock::now();

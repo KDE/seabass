@@ -68,7 +68,8 @@ struct BesidePlayback
     // and for no more than this part of the time: a drive that is slow to
     // answer is left alone for the longer.
     double share = 0.25;
-    // Asked between reads; true: the player is waiting for its data, so
+    // Asked between reads, those that open the file included (with Qt's
+    // decoder only once it hands out audio); true: the player is waiting for its data, so
     // nothing is read until it has it.
     std::function<bool()> playerWaits;
 };

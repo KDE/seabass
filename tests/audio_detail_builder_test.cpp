@@ -137,6 +137,7 @@ int main()
     {
         AudioDetailWaveformBuilder builder(44100);
         builder.reserveSeconds(10);
+        builder.reserveSeconds(1e15);  // what a broken file claims: no reason to throw
         const DetailWaveform detail = builder.finish();
         check(detail.columns.empty() && detail.msPerColumn == 0.0, "no samples, no columns and no spacing");
     }

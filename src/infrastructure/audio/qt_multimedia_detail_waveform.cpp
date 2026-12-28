@@ -335,15 +335,28 @@ domain::DetailWaveform audioDetailWaveformBesidePlayback(const std::string &abso
     }
     const Clock::time_point began = Clock::now();
     Clock::time_point resumed = began;
-    constexpr int TimeoutMs = 30 * 60 * 1000;  // an hour of music takes two minutes
-    return detailWaveformOf(absoluteFilePath, cancelled, TimeoutMs, [&](double seconds) {
+    const auto owed = [&](Clock::time_point now) {
+        return after(std::chrono::duration<double>(now - resumed).count() * (1.0 / beside.share - 1.0));
+    };
+    constexpr auto Least = std::chrono::milliseconds(5);
+    // FFmpeg asks before each read of the file whether to go on, while it
+    // opens it too: a large cover or a long index would be read in one go
+    // before the first sample is there to pace by.
+    const auto restOrStop = [&] {
         const Clock::time_point now = Clock::now();
-        const double worked = std::chrono::duration<double>(now - resumed).count();
-        const Clock::time_point until =
-            std::max(began + after(seconds / beside.times), now + after(worked * (1.0 / beside.share - 1.0)));
+        if (owed(now) >= Least || (beside.playerWaits && beside.playerWaits())) {
+            rest(now + owed(now));
+            resumed = Clock::now();
+        }
+        return isCancelled();
+    };
+    constexpr int TimeoutMs = 30 * 60 * 1000;  // an hour of music takes two minutes
+    return detailWaveformOf(absoluteFilePath, restOrStop, TimeoutMs, [&](double seconds) {
+        const Clock::time_point now = Clock::now();
+        const Clock::time_point until = std::max(began + after(seconds / beside.times), now + owed(now));
         // Small debts add up in the first of the two; a sleep for each
         // buffer of a fast drive would only slow it down.
-        if (until - now >= std::chrono::milliseconds(5) || (beside.playerWaits && beside.playerWaits())) {
+        if (until - now >= Least || (beside.playerWaits && beside.playerWaits())) {
             rest(until);
             resumed = Clock::now();
         }
