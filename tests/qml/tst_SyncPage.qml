@@ -1468,7 +1468,7 @@ TestCase {
             verify(notes[title] !== undefined, "a row for " + title + " in " + JSON.stringify(Object.keys(notes)));
             verify(notes[title].indexOf(part) >= 0, title + " says \"" + part + "\": " + notes[title]);
         };
-        has("Zwei Schleifen", "keep pad 3, the lower of the nearest, and take the loop on pad 6 off rekordbox");
+        has("Zwei Schleifen", "keep pad 3, the lower of the two equally near, and take the loop on pad 6 off rekordbox");
         has("Zwei Schleifen", "rekordbox's cues put it on Engine DJ as well. Pad 2: ");
         has("Verglichen", "They may be two loops: Engine DJ's cues put its loop on pad 3 in rekordbox, over the loop "
             + "there; rekordbox's cues put the pad 3 loop on Engine DJ as its loop 1, over Engine DJ's");

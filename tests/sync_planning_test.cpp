@@ -648,6 +648,40 @@ void runReview4(bool engineIsA, const std::string &order)
         settlesAfterEveryAnswer(x, e, engineIsA, name);
         std::cout << name << " done\n";
     }
+
+    // S2: two rekordbox loops at Engine's loop's place (the loop question)
+    // and an Engine hot cue 2 rekordbox's answer replaces: still said.
+    {
+        const std::string name = "s2-loop-question-says-what-rekordbox-takes" + order;
+        const Track x = side("rekordbox", {hot(1, 10000.0), hot(2, 20000.0), loop(3, 120000.0, 122000.0),
+                                           loop(4, 120000.0, 122000.0), memoryCue(180000.0)});
+        const Track e = side("engine", {hot(1, 10000.0), loop(1, 120000.0, 122000.0), hot(2, 60000.0), hot(6, 180000.0)});
+        const SyncPlan plan = planOf(x, e, engineIsA);
+        check(plan.needsChoice, name, "a question" + said(plan));
+        const auto writes = writesOntoE(plan, engineIsA);
+        check(!writes.empty(), name, "rekordbox's answer is offered" + said(plan));
+        for (const auto &[answer, write] : writes) {
+            const bool keeps = std::any_of(write.begin(), write.end(), [](const CuePoint &c) {
+                return c.kind == CuePoint::Kind::Hot && !c.isLoop && std::abs(c.positionMs - 60000.0) < 1.0;
+            });
+            check(keeps || plan.reasonText.contains("1:00.000"), name,
+                  answer + " takes Engine's hot cue 2 at 1:00.000 off, said" + said(plan));
+        }
+        std::cout << name << " done\n";
+    }
+
+    // S4: hot cue 1 in the first second on both sides, Engine's loop 1
+    // beside it moves in rekordbox: the note does not say Engine's hot
+    // cue 1 goes onto pad 1, which rekordbox already holds.
+    {
+        const std::string name = "s4-first-second-cue-not-said-to-go-there" + order;
+        const Track x = side("rekordbox", {hot(1, 400.0), hot(2, 20000.0)});
+        const Track e = side("engine", {hot(1, 400.0), loop(1, 120000.0, 122000.0), hot(2, 20000.0)});
+        const SyncPlan plan = planOf(x, e, engineIsA);
+        const std::string all = plan.reasonText + " " + plan.padNote;
+        check(!all.contains("hot cue 1 goes there"), name, "no first-second cue said to go there" + said(plan));
+        std::cout << name << " done\n";
+    }
 }
 
 void run()
@@ -713,7 +747,7 @@ void run()
                   name, "Engine's answer keeps pad 3, the nearest, takes pad 6 off, none onto pad 1");
             // Round 3, N1 and S1: equally near, the lower pad; and the
             // question before it stays, after it.
-            check(contains(plan.reasonText, "keep pad 3, the lower of the nearest, and take the loop on pad 6 off rekordbox"),
+            check(contains(plan.reasonText, "keep pad 3, the lower of the two equally near, and take the loop on pad 6 off rekordbox"),
                   name, "says which stays" + said(plan));
             check(contains(plan.reasonText, "rekordbox's cues put it on Engine DJ as well. Pad 6: "), name,
                   "the pads the answers overwrite are named after it" + said(plan));

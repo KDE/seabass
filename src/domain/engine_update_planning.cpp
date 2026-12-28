@@ -29,6 +29,16 @@ namespace seabass::domain
 namespace
 {
 
+// Where a track is held out of this page for Sync Cue Points (#516): that
+// page copies a cue deleted in rekordbox back from Engine DJ, as it cannot
+// know it was deleted, so the DJ looks at the row first.
+std::string syncCuePointsAdvice(const std::string &engineName)
+{
+    return "Sync them in Sync Cue Points, and look at the row before saving: Sync Cue Points copies a cue you "
+           "deleted in rekordbox back from "
+        + engineName + "; delete it in " + engineName + " too if it should go";
+}
+
 // What to do about two tracks of almost one name Seabass cannot tell apart
 // (#488, #490): where, as infrastructure::paths::RenameTwinWhere says it; a
 // Mac opens either name as the same file.
@@ -4512,10 +4522,11 @@ private:
         EngineOwnItem kept;
         kept.engine = e;
         kept.header = cueHeader(items, false, false, EngineUpdateReason::LoopBesideHotCueHeldOut,
-                                "The cue points of this track differ and are not synced here: " + engineName
-                                    + " holds a hot cue and a loop on pad" + (pads.size() == 1 ? " " : "s ") + padText
-                                    + ", which rekordbox holds on separate pads, and this page cannot tell those apart "
-                                      "from cues deleted in rekordbox. Sync them in Sync Cue Points");
+                                engineName + " has a hot cue and a loop on pad" + (pads.size() == 1 ? " " : "s ")
+                                    + padText
+                                    + ". rekordbox keeps them on two pads, so this page cannot tell what changed, and "
+                                      "the cue points are not synced here. "
+                                    + syncCuePointsAdvice(engineName));
         out.engineOwnKept.push_back(std::move(kept));
     }
 
@@ -4552,7 +4563,8 @@ private:
                 plan.reason == SyncPlan::Reason::LoopsHeldOut
                     ? plan.reasonText
                     : "The cue points of this track differ and are not synced here: one way to sync them would lose a "
-                      "loop. Sync them in Sync Cue Points, which offers only the way that keeps every loop");
+                      "loop. Sync Cue Points offers only the way that keeps every loop. "
+                        + syncCuePointsAdvice(engineName));
             out.engineOwnKept.push_back(std::move(kept));
             return;
         }

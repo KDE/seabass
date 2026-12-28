@@ -80,10 +80,29 @@ std::string place(double ms)
     return text;
 }
 
-// The pad numbers a text names: "pad 3", "Pad 3", "pads 2, 5 and 7".
-std::set<int> padsNamed(const std::string &text)
+// The pad numbers a text names for one side: "pad 3", "Pad 3", "pads 2, 5
+// and 7". A mention given to the other side ("rekordbox's pad 2", "pad 2 in
+// rekordbox", "off rekordbox") is not this side's; one given to neither
+// side counts for both.
+std::set<int> padsNamed(const std::string &text, const std::string &side, const std::string &otherSide)
 {
     std::set<int> out;
+    const auto before = [&](std::size_t at, const std::string &name) {
+        for (const std::string &head : {name + "'s ", name + " "}) {
+            if (at >= head.size() && text.compare(at - head.size(), head.size(), head) == 0) {
+                return true;
+            }
+        }
+        return false;
+    };
+    const auto after = [&](std::size_t end, const std::string &name) {
+        for (const std::string &tail : {" in " + name, " off " + name, " on " + name}) {
+            if (text.compare(end, tail.size(), tail) == 0) {
+                return true;
+            }
+        }
+        return false;
+    };
     for (std::size_t at = 0; at < text.size(); ++at) {
         if ((text[at] != 'p' && text[at] != 'P') || text.compare(at + 1, 2, "ad") != 0
             || (at > 0 && std::isalpha(static_cast<unsigned char>(text[at - 1])))) {
@@ -93,7 +112,9 @@ std::set<int> padsNamed(const std::string &text)
         if (i < text.size() && text[i] == 's') {
             ++i;
         }
-        // A list: numbers joined by ", " and " and ".
+        // A list: numbers joined by ", " and " and ", each perhaps with
+        // its place in brackets.
+        std::set<int> list;
         while (i < text.size() && text[i] == ' ') {
             ++i;
             if (i >= text.size() || !std::isdigit(static_cast<unsigned char>(text[i]))) {
@@ -104,7 +125,14 @@ std::set<int> padsNamed(const std::string &text)
                 n = n * 10 + (text[i] - '0');
                 ++i;
             }
-            out.insert(n);
+            list.insert(n);
+            if (text.compare(i, 2, " (") == 0) {
+                const std::size_t close = text.find(')', i);
+                if (close == std::string::npos) {
+                    break;
+                }
+                i = close + 1;
+            }
             if (text.compare(i, 2, ", ") == 0) {
                 ++i;
             } else if (text.compare(i, 5, " and ") == 0) {
@@ -112,6 +140,11 @@ std::set<int> padsNamed(const std::string &text)
             } else {
                 break;
             }
+        }
+        const bool others = before(at, otherSide) || after(i, otherSide);
+        const bool ours = before(at, side) || after(i, side);
+        if (ours || !others) {
+            out.insert(list.begin(), list.end());
         }
     }
     return out;
@@ -149,7 +182,8 @@ std::string lastCheckProblem(const Track &source, const Track &target, const std
     const std::vector<CuePoint> after = counted(written);
     const Track &engine = ontoEngine ? target : source;
     const Track &other = ontoEngine ? source : target;
-    const std::set<int> named = padsNamed(said);
+    const std::set<int> named =
+        padsNamed(said, catalogDisplayName(target.format), catalogDisplayName(source.format));
     const bool morePads = question && said.find(" more pad") != std::string::npos;
     const auto saysSo = [&](const CuePoint &cue) {
         // A loop whose length a question is about is named by its end.

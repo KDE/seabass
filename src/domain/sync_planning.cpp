@@ -708,6 +708,16 @@ void makeChoice(SyncPlan &plan, SyncPlan::Reason reason, std::string text)
     plan.reasonText = std::move(text);
 }
 
+// Engine's loops that LoopPadPass::asMemoryLoop read as the other side's
+// memory loop at their place (#516), by pad: that memory loop's translation
+// for certain, though not on the pad Engine DJ's import gives it, which
+// holds Engine's own hot cue as well. Set for one planOnce.
+thread_local std::vector<int> certainLoopTranslations;
+// The loop slots of Engine's loops the same pass read under other numbers,
+// for every translation onto Engine in that planOnce (#516): a memory loop
+// never takes one, and one read as a memory loop's translation keeps it.
+thread_local EngineLoopSlots engineLoopSlots;
+
 // A pair with exactly one Engine side. Engine holds no memory cues, so
 // the other side ("X") is compared with Engine in X's own terms: an
 // Engine hot cue or saved loop sitting where X has a memory cue is that
@@ -724,15 +734,6 @@ void makeChoice(SyncPlan &plan, SyncPlan::Reason reason, std::string text)
 // both, and WHALESHARK carried 207 memory cues in the first second that
 // were Engine's cue points copied by Sync, which Stray Cues then offered
 // to remove (Sebastian 2026-10-17).
-// Engine's loops that LoopPadPass::asMemoryLoop read as the other side's
-// memory loop at their place (#516), by pad: that memory loop's translation
-// for certain, though not on the pad Engine DJ's import gives it, which
-// holds Engine's own hot cue as well. Set for one planOnce.
-thread_local std::vector<int> certainLoopTranslations;
-// The loop slots of Engine's loops the same pass read under other numbers,
-// for every translation onto Engine in that planOnce (#516): a memory loop
-// never takes one, and one read as a memory loop's translation keeps it.
-thread_local EngineLoopSlots engineLoopSlots;
 
 SyncPlan planWithEngine(const SyncMatch &original, const SyncMatch &match, bool aIsEngine, double toleranceMs,
                         const CueTolerance &tolerance)
@@ -1516,7 +1517,8 @@ struct LoopPadPass
     std::vector<LoopRenumbered> comparedWith;  // a partner compared on its pad, beside other differences
     // Engine's loop beside its hot cue at one of the other side's memory
     // loops, no hot loop there: that memory loop as Engine holds it. Both
-    // stay out of the comparison; every write keeps them.
+    // stay in the comparison, as the same cue; a write onto Engine gives
+    // that memory loop Engine's loop's slot (EngineLoopSlots::held).
     std::vector<std::pair<CuePoint, CuePoint>> asMemoryLoop;  // Engine's loop, the other side's memory loop
 };
 
@@ -1707,10 +1709,9 @@ LoopPadPass readEngineLoopsOnOtherPads(const PadSides &sides, double toleranceMs
     return pass;
 }
 
-// The pass applied to the cues as compared (match only): Engine's loops on
-// the pads they are read on, those left out or read as a memory loop
-// taken out, and those memory loops taken out of the other side's.
-void applyLoopPadPass(Track &x, Track &e, const LoopPadPass &pass)
+// The pass applied to Engine's cues as compared (match only): Engine's
+// loops on the pads they are read on, and those left out taken out.
+void applyLoopPadPass(Track &e, const LoopPadPass &pass)
 {
     std::vector<CuePoint> cues;
     for (CuePoint cue : e.cues) {
@@ -1733,7 +1734,9 @@ void applyLoopPadPass(Track &x, Track &e, const LoopPadPass &pass)
 }
 
 // A list written onto Engine: each loop back on its own number, and the
-// loops left out where they were.
+// loops left out where they were. A loop read as a memory loop is on its
+// slot already, as that memory loop's translation; it is added only if a
+// write left it out.
 void mapLoopsBackOntoEngine(std::vector<CuePoint> &cues, const LoopPadPass &pass)
 {
     for (CuePoint &cue : cues) {
@@ -1810,9 +1813,20 @@ std::vector<const CuePoint *> padsHoldingAt(const std::vector<CuePoint> &cues, i
 
 // Why Engine's loop N cannot have pad N on the other side: a hot cue is
 // there, or Engine's hot cue N goes there (that pad empty on that side).
-std::string padNTaken(const Track &scannedX, int pad)
+// From the scanned cues: a hot cue in the first second holds its pad too
+// where Engine's on that pad is one as well, and is not copied (round 4,
+// S4); over a real one of Engine's it gives way.
+bool padHoldsHotCue(const Track &scannedX, const Track &scannedE, int pad)
 {
     if (hotCueOn(withoutJunkCues(scannedX.cues), pad)) {
+        return true;
+    }
+    return hotCueOn(scannedX.cues, pad) && !hotCueOn(withoutJunkCues(scannedE.cues), pad);
+}
+
+std::string padNTaken(const Track &scannedX, const Track &scannedE, int pad)
+{
+    if (padHoldsHotCue(scannedX, scannedE, pad)) {
         return "pad " + std::to_string(pad) + " holds a hot cue there";
     }
     return std::string(product_names::kEngineDj) + "'s hot cue " + std::to_string(pad) + " goes there";
@@ -1823,7 +1837,7 @@ std::string describeLoopPads(const LoopPadPass &pass, const std::string &other, 
     std::string text;
     for (const LoopRenumbered &moved : pass.toFreePad) {
         text += (text.empty() ? "" : " ") + std::string("Pad ") + std::to_string(moved.enginePad) + " loop goes onto pad "
-            + std::to_string(moved.otherPad) + " in " + other + ": " + padNTaken(sides.scannedX, moved.enginePad) + ".";
+            + std::to_string(moved.otherPad) + " in " + other + ": " + padNTaken(sides.scannedX, sides.scannedE, moved.enginePad) + ".";
     }
     if (!pass.leftOut.empty()) {
         const std::size_t count = pass.leftOut.size();
@@ -1912,7 +1926,7 @@ SyncPlan choiceOfLoops(const SyncMatch &original, const SyncMatch &match, bool a
     const std::string other = catalogDisplayName(x.format);
     std::string text = engineName + "'s loop " + std::to_string(n) + " " + loopSpan(engineLoop) + " and the loop on pad "
         + pad + " in " + other + " " + loopSpan(ownLoop) + " differ. They may be one loop that was changed, or two "
-        + "loops; " + (hotCueOn(withoutJunkCues(sides.scannedX.cues), n) ? "pad " + std::to_string(n) + " in " + other + " holds a hot cue"
+        + "loops; " + (padHoldsHotCue(sides.scannedX, sides.scannedE, n) ? "pad " + std::to_string(n) + " in " + other + " holds a hot cue"
                                                         : engineName + "'s hot cue " + std::to_string(n) + " goes onto pad "
                                + std::to_string(n) + " in " + other)
         + ", so " + engineName + "'s loop cannot go there";
@@ -2018,7 +2032,7 @@ SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
         const PadSides sides{x, e, aIsEngine ? original.trackB : original.trackA,
                              aIsEngine ? original.trackA : original.trackB};
         loopPads = readEngineLoopsOnOtherPads(sides, tolerance.ms);
-        applyLoopPadPass(x, e, loopPads);
+        applyLoopPadPass(e, loopPads);
         for (const auto &[engineLoop, memory] : loopPads.asMemoryLoop) {
             certainLoopTranslations.push_back(engineLoop.hotCueNumber);
         }
@@ -2291,7 +2305,7 @@ SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
                     + other + " are all at the place of " + engineName + "'s loop "
                     + std::to_string(unsure.loop.hotCueNumber) + " " + loopSpan(unsure.loop)
                     + ", so which one it is cannot be known. " + engineName + "'s cues keep pad "
-                    + std::to_string(unsure.pads.front()) + (unsure.tie ? ", the lower of the nearest," : ", the nearest,")
+                    + std::to_string(unsure.pads.front()) + (unsure.tie ? ", the lower of the two equally near," : ", the nearest,")
                     + " and take the loop"
                     + (others.size() == 1 ? " on pad " : "s on pads ") + padList(others) + " off " + other + "; "
                     + other + "'s cues put " + (others.size() == 1 ? "it" : "them") + " on " + engineName + " as well.";
@@ -2302,6 +2316,20 @@ SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
             const std::string before = result.reasonText;
             if (!before.empty()) {
                 text += ". " + before;
+            }
+            // Before, a question about an Engine pad over a memory cue (or
+            // a tempo) named only what Engine's answer takes off the other
+            // side; the other side's answer replaced Engine's hot cues,
+            // unsaid (round 4, S2). Named here, unless the text has them.
+            // Hot cues only: Engine's loops are this question's, and go
+            // back onto their own slots below.
+            Track engineHotCues = aIsEngine ? original.trackA : original.trackB;
+            std::erase_if(engineHotCues.cues, [](const CuePoint &c) { return c.isLoop; });
+            if (const std::string gone =
+                    describePadsGone(aIsEngine ? ifBWins : ifAWins, x, engineHotCues, text, tolerance.ms);
+                !gone.empty()) {
+                const char last = text.empty() ? '.' : text.back();
+                text += std::string(last == '?' || last == '.' ? " " : ". ") + gone;
             }
             makeChoice(result, SyncPlan::Reason::LoopPadUnsure, std::move(text));
             result.cuesIfAWins = std::move(ifAWins);
@@ -2342,8 +2370,10 @@ SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
             Track gone = scannedE;
             gone.cues.clear();
             for (const CuePoint &cue : withoutJunkCues(scannedE.cues)) {
+                // Kept by a pad only: Engine's cue point at that place keeps
+                // no hot cue (round 4, N5).
                 const bool kept = std::any_of(ontoE.begin(), ontoE.end(), [&](const CuePoint &w) {
-                    return w.isLoop == cue.isLoop && sameCuePlace(w, cue, within);
+                    return w.kind == CuePoint::Kind::Hot && w.isLoop == cue.isLoop && sameCuePlace(w, cue, within);
                 });
                 if (cue.kind == CuePoint::Kind::Hot && !kept) {
                     gone.cues.push_back(cue);
@@ -2511,7 +2541,7 @@ SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
                 result.reasonText += std::string(last == '?' || last == '.' ? " " : ". ") + engineName + "'s loop " + n
                     + (engineLoop ? " " + loopSpan(*engineLoop) : std::string()) + " is compared with the loop on pad " + m
                     + " in " + other + (ownLoop ? " " + loopSpan(*ownLoop) : std::string()) + ": "
-                    + padNTaken(scannedX, pair.enginePad) + ". They may be two loops: " + engineName
+                    + padNTaken(scannedX, scannedE, pair.enginePad) + ". They may be two loops: " + engineName
                     + "'s cues put its loop on pad " + m + " in " + other + ", over the loop there; " + other
                     + "'s cues put the pad " + m + " loop on " + engineName + " as its loop " + n + ", over "
                     + engineName + "'s";

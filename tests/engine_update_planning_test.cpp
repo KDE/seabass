@@ -713,6 +713,11 @@ int main()
         if (held != p.engineOwnKept.end()) {
             expect(held->header.reasonText.find("Sync Cue Points") != std::string::npos,
                    "its reason names Sync Cue Points: " + held->header.reasonText);
+            // Round 4, S3: that page brings back a cue deleted in rekordbox.
+            expect(held->header.reasonText.find("copies a cue you deleted in rekordbox back from Engine DJ; delete it "
+                                                "in Engine DJ too if it should go")
+                       != std::string::npos,
+                   "its reason says Sync Cue Points copies a deleted cue back: " + held->header.reasonText);
             expect(!held->header.checkedByDefault, "never ticked");
             // The record keeps the track's cues as they were: the items of
             // the deleted pad and memory cue are among the row's.
