@@ -439,4 +439,140 @@ TestCase {
         player.stop();
         compare(player.hasNext, false);
     }
+
+    // The playlists of a folder, beside all its tracks.
+    function makePlaylistPage() {
+        const lists = stickFixture.scratchDirectory();
+        for (const name of ["one", "two", "three"]) {
+            verify(artworkFixture.writeBeatWav(lists + "/" + name + ".wav", 30, 120));
+        }
+        verify(stickFixture.writeText(lists + "/Friday.m3u8", "two.wav\none.wav\nlost.wav\n"));
+        verify(stickFixture.writeText(lists + "/Saturday.m3u8", "three.wav\ntwo.wav\n"));
+        verify(stickFixture.writeText(lists + "/Broken.xspf", "no XML"));
+        const page = makePage(lists);
+        tryVerify(() => page.controller.listed && !page.controller.readingTags, 10000);
+        waitForRendering(page);
+        return page;
+    }
+    function listRow(page, name) {
+        const list = findChild(page, "folderPlaylistList");
+        list.forceLayout();
+        for (let i = 0; i < list.count; ++i) {
+            if (list.itemAtIndex(i).modelData.name === name) {
+                return list.itemAtIndex(i);
+            }
+        }
+        fail(name + " is not among the playlists");
+    }
+    function choose(page, name) {
+        mouseClick(listRow(page, name));
+        tryVerify(() => !page.controller.readingPlaylist && !page.controller.readingTags, 10000);
+        waitForRendering(page);
+    }
+
+    function test_aFolderWithoutPlaylistsShowsNoList() {
+        const page = makeListedPage();
+        compare(findChild(page, "folderPlaylistList").visible, false);
+        fuzzyCompare(findChild(page, "folderTrackList").mapToItem(page, 0, 0).x, Theme.pageMargin, 0.5);
+    }
+
+    function test_aPlaylistIsListedInItsOrder() {
+        const page = makePlaylistPage();
+        const list = findChild(page, "folderPlaylistList");
+        compare(list.visible, true);
+        compare(list.count, 4);
+        compare(listRow(page, "All Tracks").chosen, true);
+        compare(titles(page).join(), "one.wav,three.wav,two.wav");
+        const top = list.mapToItem(page, 0, 0).y;
+        findChild(page, "searchField").text = "one";
+        choose(page, "Friday");
+        compare(listRow(page, "Friday").chosen, true);
+        compare(listRow(page, "All Tracks").chosen, false);
+        compare(findChild(page, "searchField").text, "");
+        compare(titles(page).join(), "two.wav,one.wav");
+        compare(findChild(page, "progressLabel").text, "2 tracks");
+        verify(findChild(page, "notesLabel").text.startsWith("1 track of this playlist was not found: lost.wav."));
+        saveScreenshot(page, "folder-player-playlist");
+        rowFor(page, "two.wav").play();
+        compare(player.hasPrevious, false);
+        player.next();
+        compare(player.title, "one.wav", "the queue is the playlist");
+        compare(player.hasNext, false);
+
+        compare(list.mapToItem(page, 0, 0).y, top, "the lists stay where they are");
+
+        choose(page, "Broken");
+        const state = findChild(page, "playlistErrorState");
+        compare(state.visible, true);
+        compare(findChild(page, "noMatchState").visible, false);
+        compare(findChild(page, "noMusicState").visible, false);
+        saveScreenshot(page, "folder-player-playlist-broken");
+        mouseClick(findChild(state, "emptyStateAction"));
+        compare(titles(page).length, 3);
+        compare(state.visible, false);
+    }
+
+    function test_theKeyboardChoosesAPlaylist() {
+        const page = makePlaylistPage();
+        const list = findChild(page, "folderPlaylistList");
+        list.forceActiveFocus();
+        compare(list.currentIndex, 0);
+        keyClick(Qt.Key_Down);
+        keyClick(Qt.Key_Down);
+        compare(page.controller.playlistPath, "", "moving is not choosing");
+        keyClick(Qt.Key_Return);
+        tryVerify(() => !page.controller.readingPlaylist, 10000);
+        compare(titles(page).join(), "two.wav,one.wav");
+        compare(list.currentIndex, 2, "the cursor stays");
+    }
+
+    // Looking at another list does not change what plays next; playing from
+    // it does. Back on the list it plays from, that is walked as shown.
+    function test_theMusicGoesOnPastAnotherList() {
+        const page = makePlaylistPage();
+        choose(page, "Saturday");
+        rowFor(page, "three.wav").play();
+        choose(page, "Friday");
+        compare(player.hasNext, true);
+        player.next();
+        compare(player.title, "two.wav");
+        compare(player.hasNext, false, "in Friday one.wav would follow");
+        choose(page, "All Tracks");
+        compare(player.hasNext, false);
+        mouseClick(findChild(page, "titleHeader"));
+        compare(player.hasPrevious, true, "a sort of another list changes nothing");
+        player.previous();
+        compare(player.title, "three.wav");
+
+        choose(page, "Saturday");
+        compare(player.hasPrevious, false);
+        mouseClick(findChild(page, "titleHeader"));
+        mouseClick(findChild(page, "titleHeader"));
+        compare(titles(page).join(), "two.wav,three.wav");
+        compare(player.hasPrevious, true, "its own list, sorted");
+        compare(player.hasNext, false);
+
+        choose(page, "Friday");
+        rowFor(page, "two.wav").play();
+        player.next();
+        compare(player.title, "one.wav", "played here, so this list counts");
+    }
+
+    // Left with a playlist playing and opened again: it plays on, though the
+    // page starts with all tracks.
+    function test_aPlaylistGoesOnPastThePage() {
+        const page = makePlaylistPage();
+        const where = page.folderPath;
+        choose(page, "Saturday");
+        rowFor(page, "three.wav").play();
+        page.destroy();
+        wait(50);
+        const again = makePage(where);
+        tryVerify(() => again.controller.listed && !again.controller.readingTags, 10000);
+        compare(titles(again).length, 3);
+        compare(player.hasPrevious, false, "one.wav is before it among all tracks");
+        player.next();
+        compare(player.title, "two.wav");
+        compare(player.hasNext, false);
+    }
 }

@@ -5496,7 +5496,7 @@ if(TARGET seabass_edit)
     if(TARGET seabass_taglib)
         target_link_libraries(folder_player_controller_test PRIVATE seabass_taglib)
     endif()
-    target_link_libraries(folder_player_controller_test PRIVATE seabass_gui_stick_events_testing seabass_core
+    target_link_libraries(folder_player_controller_test PRIVATE seabass_gui_stick_events_testing seabass_playlist_file_qt seabass_core
         Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test)
     add_test(NAME folder_player_controller_test COMMAND folder_player_controller_test)
     set_tests_properties(folder_player_controller_test PROPERTIES
@@ -9952,6 +9952,7 @@ if(TARGET seabass_audio_qt AND SEABASS_TESTS)
     # played on the real player.
     add_executable(folder_player_unchanged_test tests/folder_player_unchanged_test.cpp
         src/gui/folder_player_controller.cpp src/infrastructure/cleanup/audio_file_walk.cpp
+        src/infrastructure/playlist_file_reader.cpp
         ${SEABASS_SWITCH_SIDE_TEST_SOURCES})
     target_include_directories(folder_player_unchanged_test PRIVATE src tests)
     target_compile_options(folder_player_unchanged_test PRIVATE ${SEABASS_TESTING_LIBRARY_OPTIONS})

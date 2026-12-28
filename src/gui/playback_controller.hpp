@@ -515,6 +515,9 @@ public:
     // it or is left (#458). It ends with the first track that is not of its
     // library; a queue set meanwhile for another library counts from then.
     Q_INVOKABLE void keepQueue(QAbstractItemModel *list, const QString &format, const QString &libraryPath);
+    // The list next and previous walk now, or null: the one kept, else the
+    // one set. For a page that asks whether that is its own.
+    Q_INVOKABLE QAbstractItemModel *queueList() const { return followed().model; }
     Q_INVOKABLE void next();
     Q_INVOKABLE void previous();
     // The queue row the loaded track is on, or -1. Looked up by its id in

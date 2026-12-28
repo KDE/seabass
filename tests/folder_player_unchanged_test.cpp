@@ -166,6 +166,17 @@ int main(int argc, char **argv)
             player.previous();
             player.stop();
         }
+        // A playlist of the folder read, and played from.
+        folder->setSearchText(QString());
+        check(folder->playlists().size() == 1, "the folder's playlist was not found");
+        folder->choosePlaylist(QString::fromStdString(seabass::pathToGenericUtf8(root / "list.m3u")));
+        check(waitUntil([&] { return !folder->readingPlaylist() && !folder->readingTags(); }), "the playlist was never read");
+        check(folder->tracks()->rowCount() == 1, "the playlist's track was not listed");
+        if (folder->tracks()->rowCount() == 1) {
+            playRow(player, *folder, 0);
+            check(waitUntil([&] { return player.playing() && player.position() > 0; }), "the playlist's track never played");
+            player.stop();
+        }
         // The page left while it reads: no less gentle.
         folder->openFolder(QString::fromStdString(seabass::pathToGenericUtf8(root)));
         folder.reset();

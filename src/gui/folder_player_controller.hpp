@@ -10,10 +10,12 @@
 #include <QQmlEngine>
 #include <QString>
 #include <QStringList>
+#include <QVariantList>
 
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -43,13 +45,17 @@ struct FolderTrack
 FolderTrack folderTrackFor(const std::string &filePath);
 void takeTags(FolderTrack &track, const application::FileMetadata &tags);
 
-// The folder's files, by default in the order of their paths, with the
-// roles the player's queue reads (PlaybackController::setQueue).
+// The folder's files, by default in the order of their paths, or those of
+// one playlist, in its order, with the roles the player's queue reads
+// (PlaybackController::setQueue). A playlist may name files outside the
+// folder: they are held here too, and are shown in no other list.
 class FolderTrackListModel : public QAbstractListModel
 {
     Q_OBJECT
     QML_ANONYMOUS
     Q_PROPERTY(int count READ count NOTIFY countChanged)
+    // The playlist file these are the tracks of; empty: all of the folder.
+    Q_PROPERTY(QString playlistPath READ playlistPath NOTIFY playlistPathChanged)
 
 public:
     enum Role {
@@ -69,7 +75,7 @@ public:
     struct Arrangement
     {
         QString search;
-        QString sortField;  // "title", "artist", "album", "duration"; empty: by path
+        QString sortField;  // "title", "artist", "album", "duration"; empty: by path, or as in the playlist
         bool ascending = true;
     };
     enum class Moves
@@ -87,29 +93,46 @@ public:
     QHash<int, QByteArray> roleNames() const override;
 
     int count() const { return static_cast<int>(m_order.size()); }
-    int trackCount() const { return static_cast<int>(m_tracks.size()); }
+    // The tracks inside the folder.
+    int folderCount() const { return static_cast<int>(m_folderCount); }
+    // Those of the list chosen, all of the folder or a playlist, searched or not.
+    int listCount() const { return m_playlist ? static_cast<int>(m_playlist->size()) : folderCount(); }
+    QString playlistPath() const { return m_playlistPath; }
+    // The folder's, by path, and then those that only a playlist named.
     const std::vector<FolderTrack> &tracks() const { return m_tracks; }
     int rowOf(const QString &filePath) const;
-    bool holds(const QString &filePath) const { return m_trackOf.contains(filePath); }
+    // Whether it is in the list chosen, shown or not.
+    bool lists(const QString &filePath) const;
     // The rows as they are shown now, or of all tracks as they would be
     // shown without the search, as a list of their own.
     std::unique_ptr<FolderTrackListModel> shownCopy() const;
     std::unique_ptr<FolderTrackListModel> wholeCopy(Arrangement arrangement) const;
 
     void setTracks(std::vector<FolderTrack> tracks, const Arrangement &arrangement);
+    // Shows the tracks of a playlist file, in this order, each once.
+    // `outside` are those of them that may not be known yet.
+    void showPlaylist(const QString &playlistPath, const QStringList &filePaths, std::vector<FolderTrack> outside,
+                      const Arrangement &arrangement);
+    void showFolder(const Arrangement &arrangement);
     // `tracks` with their tags, in place of those from `first` on.
     void fill(std::size_t first, std::vector<FolderTrack> tracks);
     void arrange(const Arrangement &arrangement, Moves moves);
 
 signals:
     void countChanged();
+    void playlistPathChanged();
 
 private:
     std::vector<int> orderFor(const Arrangement &arrangement) const;
     void takeOrder(std::vector<int> order);
     std::unique_ptr<FolderTrackListModel> copyIn(const std::vector<int> &order) const;
 
-    std::vector<FolderTrack> m_tracks;  // by path
+    void show(const QString &playlistPath, std::optional<std::vector<int>> playlist, const Arrangement &arrangement);
+
+    std::vector<FolderTrack> m_tracks;  // by path, then those outside the folder
+    std::size_t m_folderCount = 0;
+    std::optional<std::vector<int>> m_playlist;  // its tracks, in its order
+    QString m_playlistPath;
     std::vector<int> m_order;           // the track of each row
     std::vector<int> m_rowOf;           // the row of each track, -1: not shown
     QHash<QString, int> m_trackOf;      // by path
@@ -135,7 +158,19 @@ class FolderPlayerController : public QObject
     // They were looked for to the end: an empty list is an empty folder.
     Q_PROPERTY(bool listed READ listed NOTIFY progressChanged)
     Q_PROPERTY(int fileCount READ fileCount NOTIFY progressChanged)
+    // The tracks of the list chosen, searched or not.
+    Q_PROPERTY(int listCount READ listCount NOTIFY progressChanged)
     Q_PROPERTY(int tagsDone READ tagsDone NOTIFY progressChanged)
+    Q_PROPERTY(int tagsWanted READ tagsWanted NOTIFY progressChanged)
+    // The playlist files of the folder, by name: {path, name, detail}, the
+    // detail telling apart those of one name.
+    Q_PROPERTY(QVariantList playlists READ playlists NOTIFY playlistsChanged)
+    // The one chosen, empty for all of the folder. Its tracks are listed
+    // once it is read.
+    Q_PROPERTY(QString playlistPath READ playlistPath NOTIFY progressChanged)
+    Q_PROPERTY(bool readingPlaylist READ readingPlaylist NOTIFY progressChanged)
+    // Why the playlist chosen shows no track; empty when it does.
+    Q_PROPERTY(QString playlistError READ playlistError NOTIFY progressChanged)
     // Why there is no list; empty when there is one.
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY progressChanged)
     // What the list leaves out or could not read, a sentence or two each.
@@ -149,6 +184,7 @@ public:
     struct Scan
     {
         std::vector<FolderTrack> tracks;
+        std::vector<std::string> playlists;  // their paths
         bool opened = false;
         bool incomplete = false;
         std::size_t linksLeftOut = 0;
@@ -164,8 +200,14 @@ public:
     bool scanning() const { return m_scan.busy(); }
     bool readingTags() const { return m_tags.busy(); }
     bool listed() const { return m_listed; }
-    int fileCount() const { return m_tracks.trackCount(); }
+    int fileCount() const { return m_tracks.folderCount(); }
+    int listCount() const { return m_tracks.listCount(); }
     int tagsDone() const { return m_tagsDone; }
+    int tagsWanted() const { return static_cast<int>(m_tracks.tracks().size()); }
+    QVariantList playlists() const { return m_playlists; }
+    QString playlistPath() const { return m_tracks.playlistPath(); }
+    bool readingPlaylist() const { return m_playlist.busy(); }
+    QString playlistError() const { return m_playlistError; }
     QString errorMessage() const { return m_error; }
     QStringList notes() const;
     QString searchText() const { return m_arrangement.search; }
@@ -175,16 +217,20 @@ public:
 
     // Lists `folderPath` (a path, not a URL) in place of what was listed.
     Q_INVOKABLE void openFolder(const QString &folderPath);
+    // Lists the tracks of one of `playlists`, in its order, read anew each
+    // time; empty: all of the folder again. Either way without a sort, which
+    // would hide the playlist's own order.
+    Q_INVOKABLE void choosePlaylist(const QString &playlistPath);
     // Ends the reading; what is listed stays.
     Q_INVOKABLE void stop();
-    // A click on a column: ascending, then descending, then by path again.
+    // A click on a column: ascending, then descending, then unsorted again.
     Q_INVOKABLE void sortByColumn(const QString &field);
     // The row a file is on, -1 when it is not shown.
     Q_INVOKABLE int rowOf(const QString &filePath) const { return m_tracks.rowOf(filePath); }
     // A list for the player to go on with when this one hides `filePath` or
     // goes (PlaybackController::keepQueue): what is shown while the file is
-    // in it, else every track in the order they are sorted in. Null for a
-    // file that is not of this folder.
+    // in it, else the whole list chosen in the order it is sorted in. Null
+    // for a file that is not of that list.
     // js-owner: the caller's; the player it is given to becomes its parent,
     // and an object with a parent is never collected.
     Q_INVOKABLE seabass::gui::FolderTrackListModel *listToGoOnWith(const QString &filePath) const;
@@ -199,6 +245,7 @@ public:
 signals:
     void folderChanged();
     void progressChanged();
+    void playlistsChanged();
     void searchTextChanged();
     void sortChanged();
 
@@ -210,6 +257,23 @@ private:
         int onlineOnly = 0;
     };
 
+    // What a playlist file came to.
+    struct PlaylistRead
+    {
+        QString refusal;
+        QStringList filePaths;             // to play, in its order
+        std::vector<FolderTrack> outside;  // those of them not in the folder
+        QStringList missing;               // the names of the first few
+        std::size_t missingCount = 0;
+        std::size_t onServers = 0;
+        std::size_t streams = 0;
+        std::size_t notMusic = 0;
+        std::size_t again = 0;
+    };
+    static PlaylistRead readPlaylist(const std::string &playlistPath, const std::string &folder,
+                                     std::vector<std::string> folderFiles, const application::CancellationToken &cancel);
+    void takePlaylists(const std::vector<std::string> &paths);
+    QStringList playlistNotes() const;
     void readTagsFrom(std::size_t first);
     void tagsLanded(std::size_t first, TagBatch batch);
 
@@ -217,6 +281,9 @@ private:
     FolderTrackListModel::Arrangement m_arrangement;
     QString m_folder;
     QString m_error;
+    QVariantList m_playlists;
+    QString m_playlistError;
+    PlaylistRead m_playlistRead;  // its counts, for the notes
     int m_tagsDone = 0;
     int m_unreadableFiles = 0;
     int m_onlineOnlyFiles = 0;
@@ -233,6 +300,7 @@ private:
     // Last, so that they end first.
     AsyncRequest<Scan> m_scan;
     AsyncRequest<TagBatch> m_tags;
+    AsyncRequest<PlaylistRead> m_playlist;
 };
 
 }  // namespace seabass::gui

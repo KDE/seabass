@@ -25,6 +25,7 @@
 #include <QElapsedTimer>
 #include <QPersistentModelIndex>
 #include <QStringList>
+#include <QVariantMap>
 
 #include "folder_link.hpp"
 #include "folder_music_fixture.hpp"
@@ -179,6 +180,162 @@ void listsRealFiles(const fs::path &scratch)
     folder.setSearchText(QStringLiteral("nothing has this"));
     check(folder.tracks()->rowCount() == 0 && folder.fileCount() == 5, "a search without a match");
 #endif
+}
+
+bool playlistRead(FolderPlayerController &folder)
+{
+    return waitUntil([&] { return !folder.readingPlaylist() && !folder.readingTags(); });
+}
+
+// The playlist files of the folder, and what one lists: its tracks, in its
+// order, from wherever they are, and a word on each it leaves out.
+void listsAPlaylist(const fs::path &scratch)
+{
+    const fs::path root = scratch / "playlists" / "music";
+    const fs::path outside = scratch / "playlists" / "elsewhere";
+    for (const char *name : {"a.mp3", "b.mp3", "c.mp3", "sub/d.mp3"}) {
+        music::writeTaggedMp3(root / name, std::string("Title ") + name, "Artist", "Album");
+    }
+    music::writeTaggedMp3(outside / "far.mp3", "From Afar", "Artist", "Album");
+    audio::writeFile(outside / "o.opus", "not even Opus");
+    audio::writeFile(outside / "cover.jpg", "no music");
+    audio::writeFile(root / "Late Set.m3u8",
+                     "#EXTM3U\nsub/d.mp3\nc.mp3\n../elsewhere/far.mp3\nC.MP3\ngone.mp3\n#EXTINF:10,Lost Song\nlost.mp3\n"
+                     "one.mp3\ntwo.mp3\nhttp://example.org/radio\nother.m3u\n../elsewhere/cover.jpg\n"
+                     "../elsewhere/far.mp3\n\\\\server\\share\\s.mp3\na.mp3\n../elsewhere/o.opus\n");
+    audio::writeFile(root / "early set.pls", "[playlist]\nFile1=b.mp3\nNumberOfEntries=1\n");
+    audio::writeFile(root / "sub" / "Early Set.m3u", "d.mp3\n");
+    audio::writeFile(root / "sub" / "._Early Set.m3u", "what a Mac leaves beside a file");
+    audio::writeFile(root / "none.m3u", "gone.mp3\n");
+    audio::writeFile(root / "no playlist.xspf", "this is no XML");
+
+    FolderPlayerController folder;
+    QAbstractItemModelTester tester(folder.tracks(), QAbstractItemModelTester::FailureReportingMode::Fatal);
+    int listings = 0;
+    QObject::connect(&folder, &FolderPlayerController::playlistsChanged, &folder, [&] { ++listings; });
+    folder.openFolder(asQString(root));
+    check(finished(folder), "the reading never ended");
+    check(listings == 2, "the playlists are told of again with every batch of tags");
+    QStringList names;
+    for (const QVariant &playlist : folder.playlists()) {
+        const QVariantMap one = playlist.toMap();
+        names << one.value(QStringLiteral("name")).toString() + QLatin1Char('|') + one.value(QStringLiteral("detail")).toString();
+    }
+    check(names
+              == QStringList({QStringLiteral("early set|early set.pls"), QStringLiteral("Early Set|sub/Early Set.m3u"),
+                              QStringLiteral("Late Set|"), QStringLiteral("no playlist|"), QStringLiteral("none|")}),
+          "by name, and where two of one name are: " + names.join(QLatin1Char(' ')).toStdString());
+    check(folder.playlistPath().isEmpty() && folder.listCount() == 4, "all of the folder comes first");
+
+#ifdef SEABASS_HAVE_TAGLIB
+    folder.sortByColumn(QStringLiteral("title"));
+    folder.choosePlaylist(asQString(root / "Late Set.m3u8"));
+    check(folder.playlistPath() == asQString(root / "Late Set.m3u8") && folder.tracks()->rowCount() == 0,
+          "another list goes by the playlist's name until it is read");
+    check(playlistRead(folder), "the playlist is never read");
+    check(folder.sortField().isEmpty(), "a sort hides the playlist's own order");
+    check(titles(folder)
+              == QStringList({QStringLiteral("Title sub/d.mp3"), QStringLiteral("Title c.mp3"), QStringLiteral("From Afar"),
+                              QStringLiteral("Title a.mp3"), QStringLiteral("o.opus")}),
+          "the playlist's tracks, in its order, each once: " + titles(folder).join(QLatin1Char('|')).toStdString());
+    check(folder.listCount() == 5 && folder.fileCount() == 4, "what is outside is not the folder's");
+    check(folder.tagsDone() == 6 && folder.tagsWanted() == 6, "the tags outside the folder are not read");
+    check(folder.playlistError().isEmpty(), "a playlist with tracks has no error");
+    const QStringList notes = folder.notes();
+    check(notes.size() == 5 && notes.at(0).startsWith(QStringLiteral(
+              "4 tracks of this playlist were not found: gone.mp3, Lost Song, one.mp3 and 1 more. They may have"))
+              && notes.at(1).startsWith(QStringLiteral("1 track is on a network server"))
+              && notes.at(2).startsWith(QStringLiteral("1 internet stream was left out"))
+              && notes.at(3).startsWith(QStringLiteral("2 entries were left out"))
+              && notes.at(4).startsWith(QStringLiteral("2 tracks are in this playlist more than once")),
+          "what is left out is said: " + notes.join(QLatin1Char('|')).toStdString());
+
+    folder.sortByColumn(QStringLiteral("title"));
+    check(titles(folder).first() == QStringLiteral("From Afar"), "a playlist sorts as the folder does");
+    folder.setSearchText(QStringLiteral("title"));
+    check(folder.tracks()->rowCount() == 3 && folder.listCount() == 5, "a search looks in the playlist only");
+    // A list to go on with is the playlist's, and says so.
+    const std::unique_ptr<seabass::gui::FolderTrackListModel> whole(folder.listToGoOnWith(asQString(outside / "far.mp3")));
+    check(whole && whole->rowCount() == 5 && whole->playlistPath() == folder.playlistPath(),
+          "the list to go on with is not the whole playlist");
+    check(folder.listToGoOnWith(asQString(root / "b.mp3")) == nullptr, "a track that is not in the playlist goes on in it");
+    folder.setSearchText(QString());
+
+    folder.choosePlaylist(QString());
+    check(folder.listCount() == 4 && titles(folder).first() == QStringLiteral("Title a.mp3") && folder.notes().isEmpty(),
+          "all of the folder again, without what is outside it or the playlist's notes: "
+              + folder.notes().join(QLatin1Char('|')).toStdString());
+    check(folder.rowOf(asQString(outside / "far.mp3")) < 0, "a track outside is on no row");
+    folder.sortByColumn(QStringLiteral("title"));
+    folder.choosePlaylist(QString());
+    check(folder.sortField() == QStringLiteral("title"), "the list there already loses its sort");
+#endif
+
+    // Read anew each time.
+    folder.choosePlaylist(asQString(root / "early set.pls"));
+    check(playlistRead(folder) && folder.listCount() == 1, "a playlist of one");
+    audio::writeFile(root / "early set.pls", "[playlist]\nFile1=b.mp3\nFile2=a.mp3\nNumberOfEntries=2\n");
+    folder.choosePlaylist(asQString(root / "early set.pls"));
+    check(playlistRead(folder) && folder.listCount() == 2, "a playlist changed since is not read again");
+
+    folder.choosePlaylist(asQString(root / "none.m3u"));
+    check(playlistRead(folder) && folder.listCount() == 0 && !folder.playlistError().isEmpty() && folder.notes().size() == 1,
+          "a playlist with nothing to play says so");
+    folder.choosePlaylist(asQString(root / "no playlist.xspf"));
+    check(playlistRead(folder) && folder.playlistError().startsWith(QStringLiteral("This XSPF file is not valid XML")),
+          "why a playlist was not read: " + folder.playlistError().toStdString());
+    folder.openFolder(asQString(root / "sub"));
+    check(finished(folder) && folder.playlistPath().isEmpty() && folder.playlistError().isEmpty() && folder.playlists().size() == 1,
+          "a playlist stays for the next folder");
+}
+
+#if defined(__linux__)
+// Names that differ in capitals only, where the disk can have both: an entry
+// that fits either plays one of them, and that one is on one row.
+void listsEitherOfTwo(const fs::path &scratch)
+{
+    const fs::path root = scratch / "either";
+    audio::writeFile(root / "t.mp3", "one");
+    audio::writeFile(root / "T.mp3", "two");
+    audio::writeFile(root / "list.m3u", "t.MP3\nt.mp3\nT.mp3\n");
+    FolderPlayerController folder;
+    folder.openFolder(asQString(root));
+    check(finished(folder), "the reading never ended");
+    folder.choosePlaylist(asQString(root / "list.m3u"));
+    check(playlistRead(folder) && folder.listCount() == 2, "one file is on two rows, or on none");
+}
+#endif
+
+// The last one chosen counts, however late the answer to another comes.
+void takesTheLastPlaylistChosen()
+{
+    FolderPlayerController folder;
+    folder.setProbeForTesting(std::make_shared<MadeUpProbe>());
+    folder.setScannerForTesting([](const std::string &at, const CancellationToken &) { return madeUpScan(at, 3); });
+    folder.openFolder(QStringLiteral("/made/up"));
+    check(finished(folder), "the reading never ended");
+    folder.choosePlaylist(QStringLiteral("/made/up/gone.m3u"));
+    check(folder.readingPlaylist(), "a playlist is read in the background");
+    folder.choosePlaylist(QString());
+    check(!folder.readingPlaylist() && folder.listCount() == 3, "all of the folder waits for a playlist");
+    waitUntil([] { return false; }, 200);
+    check(folder.listCount() == 3 && folder.playlistError().isEmpty(), "a playlist given up is shown all the same");
+    folder.choosePlaylist(QStringLiteral("/made/up/gone.m3u"));
+    folder.openFolder(QStringLiteral("/made/other"));
+    check(!folder.readingPlaylist(), "a playlist is read on for the folder left");
+    check(finished(folder), "the reading never ended");
+    waitUntil([] { return false; }, 200);
+    check(folder.listCount() == 3 && folder.playlistPath().isEmpty() && folder.playlistError().isEmpty(),
+          "a playlist of the folder left is shown in the next");
+
+    // Its stick pulled as it is read.
+    folder.openFolder(QStringLiteral("/media/dj/STICK/music"));
+    check(finished(folder), "the reading never ended");
+    folder.choosePlaylist(QStringLiteral("/media/dj/STICK/music/gone.m3u"));
+    seabass::gui::StickEvents::instance().announceStickGone(QStringLiteral("/media/dj/STICK"));
+    check(!folder.readingPlaylist() && folder.playlistError().contains(QStringLiteral("its stick was removed"))
+              && folder.notes().size() == 1,
+          "a stick pulled during a playlist is not said: " + folder.playlistError().toStdString());
 }
 
 void findsAccents(const fs::path &scratch)
@@ -504,6 +661,11 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
 
     listsRealFiles(scratch);
+    listsAPlaylist(scratch);
+#if defined(__linux__)
+    listsEitherOfTwo(scratch);
+#endif
+    takesTheLastPlaylistChosen();
     findsAccents(scratch);
     saysWhatItCannotRead(scratch);
     survivesALinkLoop(scratch);

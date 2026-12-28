@@ -9,15 +9,20 @@
 #include <algorithm>
 #include <chrono>
 #include <exception>
+#include <map>
 #include <numeric>
 #include <optional>
+#include <set>
+#include <string>
 #include <utility>
 
 #include "application/path_key.hpp"
+#include "domain/playlist_file.hpp"
 #include "gui/local_file_url.hpp"
 #include "infrastructure/cleanup/audio_file_walk.hpp"
 #include "infrastructure/paths/online_only.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/playlist_file_reader.hpp"
 #ifdef SEABASS_HAVE_TAGLIB
 #include "infrastructure/audio/taglib_metadata_probe.hpp"
 #endif
@@ -36,6 +41,16 @@ const std::vector<std::string> &playedHereToo()
     return extensions;
 }
 
+bool isPlayedHere(const std::string &path)
+{
+    if (infrastructure::cleanup::isAudioExtension(path)) {
+        return true;
+    }
+    const std::string folded = application::foldedText(path);
+    return std::any_of(playedHereToo().begin(), playedHereToo().end(),
+                       [&](const std::string &extension) { return folded.ends_with(extension); });
+}
+
 // Tags land this many files at a time, or as many as a slow drive gives in
 // this time, so a list fills in steadily on either.
 constexpr std::size_t TagBatchFiles = 256;
@@ -45,6 +60,12 @@ constexpr std::chrono::milliseconds TagBatchTime{400};
 // player looks its row up again after each, so beyond it the list is
 // taken as new.
 constexpr std::size_t MostInsertedRuns = 16;
+
+std::string fileNameOf(const std::string &path)
+{
+    // Of a path as written on any system.
+    return path.substr(path.find_last_of("/\\") + 1);
+}
 
 FolderPlayerController::Scan scanFolder(const std::string &folder, const application::CancellationToken &cancel)
 {
@@ -68,6 +89,11 @@ FolderPlayerController::Scan scanFolder(const std::string &folder, const applica
             continue;
         }
         found.emplace_back(application::foldedText(file.filePath), std::move(track));
+    }
+    for (const application::AudioFileOnDisk &file : walked.playlistFiles) {
+        if (!fileNameOf(file.filePath).starts_with("._")) {
+            scan.playlists.push_back(file.filePath);
+        }
     }
     std::sort(found.begin(), found.end(), [](const auto &a, const auto &b) {
         return a.first != b.first ? a.first < b.first : a.second.filePath < b.second.filePath;
@@ -105,6 +131,12 @@ bool hasWord(const FolderTrack &track, const std::string &word)
         || track.foldedAlbum.find(word) != std::string::npos || track.foldedName.find(word) != std::string::npos;
 }
 
+QString stickGoneNote()
+{
+    return QStringLiteral("The stick with this folder was removed, so its music cannot be played now. "
+                          "Plug it in, then open the folder again.");
+}
+
 QString countOf(std::size_t count, const char *one, const char *many)
 {
     return QStringLiteral("%1 %2").arg(QString::number(count), QLatin1String(count == 1 ? one : many));
@@ -116,7 +148,7 @@ FolderTrack folderTrackFor(const std::string &filePath)
 {
     FolderTrack track;
     track.filePath = QString::fromStdString(filePath);
-    track.fileName = track.filePath.section(QLatin1Char('/'), -1);
+    track.fileName = track.filePath.section(QLatin1Char('/'), -1);  // path-ok: a file's path
     track.foldedName = application::foldedText(track.fileName.toStdString());
     track.foldedTitle = track.foldedName;
     return track;
@@ -207,6 +239,7 @@ std::unique_ptr<FolderTrackListModel> FolderTrackListModel::copyIn(const std::ve
     }
     auto copy = std::make_unique<FolderTrackListModel>();
     copy->setTracks(std::move(tracks), {});
+    copy->m_playlistPath = m_playlistPath;
     return copy;
 }
 
@@ -225,6 +258,9 @@ void FolderTrackListModel::setTracks(std::vector<FolderTrack> tracks, const Arra
 {
     beginResetModel();
     m_tracks = std::move(tracks);
+    m_folderCount = m_tracks.size();
+    m_playlist.reset();
+    m_playlistPath.clear();
     m_trackOf.clear();
     m_trackOf.reserve(static_cast<qsizetype>(m_tracks.size()));
     for (std::size_t i = 0; i < m_tracks.size(); ++i) {
@@ -233,6 +269,54 @@ void FolderTrackListModel::setTracks(std::vector<FolderTrack> tracks, const Arra
     takeOrder(orderFor(arrangement));
     endResetModel();
     emit countChanged();
+    emit playlistPathChanged();
+}
+
+void FolderTrackListModel::showPlaylist(const QString &playlistPath, const QStringList &filePaths,
+                                        std::vector<FolderTrack> outside, const Arrangement &arrangement)
+{
+    // In no list yet, so no row changes for them.
+    for (FolderTrack &track : outside) {
+        if (!m_trackOf.contains(track.filePath)) {
+            m_trackOf.insert(track.filePath, static_cast<int>(m_tracks.size()));
+            m_tracks.push_back(std::move(track));
+            m_rowOf.push_back(-1);
+        }
+    }
+    std::vector<int> playlist;
+    std::vector<bool> taken(m_tracks.size(), false);
+    for (const QString &filePath : filePaths) {
+        const auto at = m_trackOf.constFind(filePath);
+        if (at != m_trackOf.constEnd() && !taken[static_cast<std::size_t>(*at)]) {
+            taken[static_cast<std::size_t>(*at)] = true;
+            playlist.push_back(*at);
+        }
+    }
+    show(playlistPath, std::move(playlist), arrangement);
+}
+
+void FolderTrackListModel::showFolder(const Arrangement &arrangement)
+{
+    show({}, std::nullopt, arrangement);
+}
+
+bool FolderTrackListModel::lists(const QString &filePath) const
+{
+    const auto at = m_trackOf.constFind(filePath);
+    return at != m_trackOf.constEnd()
+        && (!m_playlist || std::find(m_playlist->begin(), m_playlist->end(), *at) != m_playlist->end());
+}
+
+void FolderTrackListModel::show(const QString &playlistPath, std::optional<std::vector<int>> playlist,
+                                const Arrangement &arrangement)
+{
+    beginResetModel();
+    m_playlistPath = playlistPath;
+    m_playlist = std::move(playlist);
+    takeOrder(orderFor(arrangement));
+    endResetModel();
+    emit countChanged();
+    emit playlistPathChanged();
 }
 
 void FolderTrackListModel::fill(std::size_t first, std::vector<FolderTrack> tracks)
@@ -260,15 +344,17 @@ std::vector<int> FolderTrackListModel::orderFor(const Arrangement &arrangement) 
 {
     const std::vector<std::string> words = wordsOf(arrangement.search);
     std::vector<int> order;
-    order.reserve(m_tracks.size());
-    for (std::size_t i = 0; i < m_tracks.size(); ++i) {
-        const FolderTrack &track = m_tracks[i];
+    const auto count = static_cast<std::size_t>(listCount());
+    order.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const int at = m_playlist ? (*m_playlist)[i] : static_cast<int>(i);
+        const FolderTrack &track = m_tracks[static_cast<std::size_t>(at)];
         if (std::all_of(words.begin(), words.end(), [&](const std::string &word) { return hasWord(track, word); })) {
-            order.push_back(static_cast<int>(i));
+            order.push_back(at);
         }
     }
     const auto sortBy = [&](auto less) {
-        // Equal rows keep the order of their paths either way, so the
+        // Equal rows keep the order they have unsorted either way, so the
         // arguments change places rather than the answer.
         std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
             const FolderTrack &left = m_tracks[static_cast<std::size_t>(arrangement.ascending ? a : b)];
@@ -360,7 +446,8 @@ FolderPlayerController::FolderPlayerController(QObject *parent)
     : QObject(parent), m_scanner(scanFolder),
       m_onlineOnly([](const std::string &path) { return infrastructure::isOnlineOnly(pathFromUtf8(path)); }),
       m_scan(this, [this] { emit progressChanged(); }),
-      m_tags(this, [this] { emit progressChanged(); })
+      m_tags(this, [this] { emit progressChanged(); }),
+      m_playlist(this, [this] { emit progressChanged(); })
 {
 #ifdef SEABASS_HAVE_TAGLIB
     m_probe = std::make_shared<infrastructure::audio::TagLibMetadataProbe>();
@@ -371,12 +458,15 @@ FolderPlayerController::~FolderPlayerController() = default;
 
 QString FolderPlayerController::folderName() const
 {
-    const QString name = m_folder.section(QLatin1Char('/'), -1, -1, QString::SectionSkipEmpty);
+    const QString name = m_folder.section(QLatin1Char('/'), -1, -1, QString::SectionSkipEmpty);  // path-ok: a folder's path
     return name.isEmpty() ? m_folder : name;
 }
 
 QStringList FolderPlayerController::notes() const
 {
+    if (!playlistPath().isEmpty()) {
+        return playlistNotes();
+    }
     QStringList notes;
     if (m_incomplete) {
         notes << QStringLiteral("Some of this folder could not be read, so its music may be missing here. "
@@ -396,11 +486,46 @@ QStringList FolderPlayerController::notes() const
     }
     if (m_stickGone) {
         // What could not be read says nothing about the files then.
-        notes << QStringLiteral("The stick with this folder was removed, so its music cannot be played now. "
-                                "Plug it in, then open the folder again.");
+        notes << stickGoneNote();
     } else if (m_unreadableFiles > 0) {
         notes << QStringLiteral("%1 could not be read and may not play. The list shows the file name instead.")
                      .arg(countOf(static_cast<std::size_t>(m_unreadableFiles), "file", "files"));
+    }
+    return notes;
+}
+
+QStringList FolderPlayerController::playlistNotes() const
+{
+    const PlaylistRead &read = m_playlistRead;
+    QStringList notes;
+    if (read.missingCount > 0) {
+        QString names;
+        if (!read.missing.isEmpty()) {
+            const std::size_t more = read.missingCount - static_cast<std::size_t>(read.missing.size());
+            names = QStringLiteral(": ") + read.missing.join(QStringLiteral(", "))
+                + (more > 0 ? QStringLiteral(" and %1 more").arg(more) : QString());
+        }
+        notes << QStringLiteral("%1 not found%2. %3 been moved, renamed or deleted.")
+                     .arg(countOf(read.missingCount, "track of this playlist was", "tracks of this playlist were"), names,
+                          read.missingCount == 1 ? QStringLiteral("It may have") : QStringLiteral("They may have"));
+    }
+    if (read.onServers > 0) {
+        notes << QStringLiteral("%1 on a network server and left out. To play music from there, open that folder itself.")
+                     .arg(countOf(read.onServers, "track is", "tracks are"));
+    }
+    if (read.streams > 0) {
+        notes << QStringLiteral("%1 left out: only files are played here.")
+                     .arg(countOf(read.streams, "internet stream was", "internet streams were"));
+    }
+    if (read.notMusic > 0) {
+        notes << QStringLiteral("%1 left out: not a music file.").arg(countOf(read.notMusic, "entry was", "entries were"));
+    }
+    if (read.again > 0) {
+        notes << QStringLiteral("%1 in this playlist more than once and listed once.")
+                     .arg(countOf(read.again, "track is", "tracks are"));
+    }
+    if (m_stickGone) {
+        notes << stickGoneNote();
     }
     return notes;
 }
@@ -435,7 +560,7 @@ FolderTrackListModel *FolderPlayerController::listToGoOnWith(const QString &file
     if (m_tracks.rowOf(filePath) >= 0) {
         return m_tracks.shownCopy().release();
     }
-    return m_tracks.holds(filePath) ? m_tracks.wholeCopy(m_arrangement).release() : nullptr;
+    return m_tracks.lists(filePath) ? m_tracks.wholeCopy(m_arrangement).release() : nullptr;
 }
 
 void FolderPlayerController::openFolder(const QString &folderPath)
@@ -453,6 +578,9 @@ void FolderPlayerController::openFolder(const QString &folderPath)
     m_listed = false;
     m_incomplete = false;
     m_linksLeftOut = 0;
+    takePlaylists({});
+    m_playlistError.clear();
+    m_playlistRead = {};
     m_tracks.setTracks({}, m_arrangement);
     emit folderChanged();
     const auto cannotOpen = [this] {
@@ -475,6 +603,7 @@ void FolderPlayerController::openFolder(const QString &folderPath)
              m_listed = true;
              m_incomplete = scan.incomplete;
              m_linksLeftOut = scan.linksLeftOut;
+             takePlaylists(scan.playlists);
              m_tracks.setTracks(std::move(scan.tracks), m_arrangement);
              readTagsFrom(0);
              emit progressChanged();
@@ -495,6 +624,167 @@ void FolderPlayerController::stop()
 {
     m_scan.cancel();
     m_tags.cancel();
+    m_playlist.cancel();
+}
+
+void FolderPlayerController::takePlaylists(const std::vector<std::string> &paths)
+{
+    struct Found
+    {
+        std::string key;
+        QString path;
+        QString name;
+    };
+    std::vector<Found> found;
+    std::map<std::string, int> named;
+    for (const std::string &path : paths) {
+        const std::string file = fileNameOf(path);
+        const std::string name = file.substr(0, file.find_last_of('.'));
+        found.push_back({application::foldedText(name), QString::fromStdString(path), QString::fromStdString(name)});
+        ++named[found.back().key];
+    }
+    std::sort(found.begin(), found.end(),
+              [](const Found &a, const Found &b) { return a.key != b.key ? a.key < b.key : a.path < b.path; });
+    const QString root = m_folder.endsWith(QLatin1Char('/')) ? m_folder : m_folder + QLatin1Char('/');
+    m_playlists.clear();
+    for (const Found &playlist : found) {
+        const bool twin = named[playlist.key] > 1;
+        const QString inFolder = playlist.path.startsWith(root) ? playlist.path.mid(root.size()) : playlist.path;
+        m_playlists << QVariantMap{{QStringLiteral("path"), playlist.path},
+                                   {QStringLiteral("name"), playlist.name},
+                                   {QStringLiteral("detail"), twin ? inFolder : QString()}};
+    }
+    emit playlistsChanged();
+}
+
+FolderPlayerController::PlaylistRead FolderPlayerController::readPlaylist(const std::string &playlistPath,
+                                                                          const std::string &folder,
+                                                                          std::vector<std::string> folderFiles,
+                                                                          const application::CancellationToken &cancel)
+{
+    using domain::EntryMatch;
+    constexpr qsizetype MostNamed = 3;
+    PlaylistRead read;
+    const domain::ParsedPlaylist parsed = infrastructure::readPlaylistFile(playlistPath);
+    if (!parsed.refusal.empty()) {
+        read.refusal = QString::fromStdString(parsed.refusal);
+        return read;
+    }
+    domain::ResolveFacts facts = infrastructure::diskResolveFacts(std::move(folderFiles), {folder},
+                                                                  application::normalizedPathKey);
+    // Every track outside the folder is a question to a disk, which may be slow.
+    facts.exists = [exists = std::move(facts.exists), &cancel](const std::string &path) {
+        cancel.throwIfCancelled();
+        return exists(path);
+    };
+    std::set<std::string> outside;
+    read.missingCount = parsed.entriesWithoutFile;
+    for (const domain::ResolvedEntry &entry : domain::resolvePlaylist(playlistPath, parsed, facts).entries) {
+        switch (entry.match) {
+        case EntryMatch::Exact:
+        case EntryMatch::Folded:
+        case EntryMatch::ViaLink:
+        case EntryMatch::Rebased:
+            read.filePaths << QString::fromStdString(entry.sourceFile);
+            break;
+        case EntryMatch::Unsure:
+            // Files whose names differ in capitals or accents only: for
+            // listening, the first is as good as none.
+            read.filePaths << QString::fromStdString(entry.unsureOf.front());
+            break;
+        case EntryMatch::Outside:
+            if (!isPlayedHere(entry.sourceFile)) {
+                ++read.notMusic;
+            } else if (!outside.insert(entry.sourceFile).second) {
+                ++read.again;
+            } else {
+                read.filePaths << QString::fromStdString(entry.sourceFile);
+                read.outside.push_back(folderTrackFor(entry.sourceFile));
+            }
+            break;
+        case EntryMatch::Duplicate:
+            ++read.again;
+            break;
+        case EntryMatch::Stream:
+            ++read.streams;
+            break;
+        case EntryMatch::NestedPlaylist:
+            ++read.notMusic;
+            break;
+        case EntryMatch::Missing: {
+            const domain::Location location = domain::classifyLocation(entry.entry.location);
+            if (location.kind == domain::LocationKind::Unc) {
+                ++read.onServers;
+                break;
+            }
+            ++read.missingCount;
+            const std::string name =
+                entry.entry.displayTitle.empty() ? fileNameOf(location.path) : entry.entry.displayTitle;
+            if (!name.empty() && read.missing.size() < MostNamed) {
+                read.missing << QString::fromStdString(name);
+            }
+            break;
+        }
+        }
+    }
+    return read;
+}
+
+void FolderPlayerController::choosePlaylist(const QString &playlistPath)
+{
+    if (playlistPath.isEmpty() && this->playlistPath().isEmpty()) {
+        return;
+    }
+    m_playlist.cancel();
+    m_playlistError.clear();
+    m_playlistRead = {};
+    m_arrangement.sortField.clear();
+    m_arrangement.ascending = true;
+    // Empty until it is read, so that no other list goes by its name. The
+    // sort is told of after: it is the new list's, not the last one's.
+    if (playlistPath.isEmpty()) {
+        m_tracks.showFolder(m_arrangement);
+    } else {
+        m_tracks.showPlaylist(playlistPath, {}, {}, m_arrangement);
+    }
+    emit sortChanged();
+    if (playlistPath.isEmpty()) {
+        emit progressChanged();
+        return;
+    }
+    std::vector<std::string> folderFiles;
+    folderFiles.reserve(static_cast<std::size_t>(m_tracks.folderCount()));
+    for (int i = 0; i < m_tracks.folderCount(); ++i) {
+        folderFiles.push_back(m_tracks.tracks()[static_cast<std::size_t>(i)].filePath.toStdString());
+    }
+    m_playlist.restart(
+        playlistPath, m_folder,
+        [path = playlistPath.toStdString(), folder = m_folder.toStdString(),
+         files = std::move(folderFiles)](const application::CancellationToken &cancel) {
+            return readPlaylist(path, folder, files, cancel);
+        },
+        {[this, playlistPath](PlaylistRead &&read) {
+             m_tracks.showPlaylist(playlistPath, read.filePaths, std::move(read.outside), m_arrangement);
+             m_playlistError = read.refusal;
+             m_playlistRead = std::move(read);
+             if (m_playlistError.isEmpty() && m_tracks.listCount() == 0) {
+                 m_playlistError = QStringLiteral("None of the tracks in this playlist can be played here.");
+             }
+             // Those outside the folder have no tags yet.
+             if (!m_tags.busy() && !m_stickGone) {
+                 readTagsFrom(static_cast<std::size_t>(m_tagsDone));
+             }
+             emit progressChanged();
+         },
+         [this](const QString &message) {
+             m_stickGone = m_stickGone || message == stickRemovedMessage();
+             m_playlistError = m_stickGone ? QStringLiteral("This playlist was not read: its stick was removed.")
+                                           : QStringLiteral("This playlist could not be read. Check that it is still there, "
+                                                            "then choose it again.");
+             emit progressChanged();
+         },
+         {}});
+    emit progressChanged();
 }
 
 void FolderPlayerController::readTagsFrom(std::size_t first)
@@ -508,21 +798,24 @@ void FolderPlayerController::readTagsFrom(std::size_t first)
                                     all.begin() + static_cast<std::ptrdiff_t>(end));
     m_tags.restart(
         QString::number(first), m_folder,
-        [probe = m_probe, onlineOnly = m_onlineOnly, tracks = std::move(tracks)](const application::CancellationToken &cancel) {
+        [probe = m_probe, onlineOnly = m_onlineOnly, tracks = std::move(tracks), first,
+         inFolder = static_cast<std::size_t>(m_tracks.folderCount())](const application::CancellationToken &cancel) {
             const auto until = std::chrono::steady_clock::now() + TagBatchTime;
             TagBatch batch;
             for (const FolderTrack &file : tracks) {
                 cancel.throwIfCancelled();
                 FolderTrack track = file;
                 const std::string path = track.filePath.toStdString();
+                // The notes that count these are the folder's.
+                const int counted = first + batch.tracks.size() < inFolder ? 1 : 0;
                 if (onlineOnly(path)) {
                     // Opening it would download it, and with it, one after
                     // the other, a whole collection.
-                    ++batch.onlineOnly;
+                    batch.onlineOnly += counted;
                 } else if (const auto tags = tagsOf(*probe, path)) {
                     takeTags(track, *tags);
                 } else {
-                    ++batch.unreadable;
+                    batch.unreadable += counted;
                 }
                 batch.tracks.push_back(std::move(track));
                 if (std::chrono::steady_clock::now() >= until) {
@@ -548,7 +841,7 @@ void FolderPlayerController::tagsLanded(std::size_t first, TagBatch batch)
     m_tagsDone = static_cast<int>(next);
     m_tracks.fill(first, std::move(batch.tracks));
     const bool last = next >= m_tracks.tracks().size();
-    // Until the last, only a search can have new rows; by path and with no
+    // Until the last, only a search can have new rows; unsorted and with no
     // search, the tags change nothing at all.
     if (!m_arrangement.search.isEmpty() || (last && !m_arrangement.sortField.isEmpty())) {
         m_tracks.arrange(m_arrangement,
