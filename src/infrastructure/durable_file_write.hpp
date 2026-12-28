@@ -55,6 +55,13 @@ bool copyFileDurablyAtomic(const std::string &sourcePath, const std::string &tar
 // stick backup's compaction replaces a multi-GB archive by rename and
 // cannot go through writeFileDurablyAtomic()'s in-memory buffer.
 //
+// On FAT under Linux the whole filesystem is flushed first (syncfs()): a
+// rename there makes a new entry, of 0 bytes, and the kernel fills it in up
+// to half a minute later. The folder's fsync alone writes that empty entry
+// out, or, over a file that was there, the old entry with its space already
+// given up. The file's own fsync would fill it in, but a file moved out of
+// a folder just made could then keep its old name on the stick as well.
+//
 // False, with `error` (when given) saying why, if the folder could not be
 // opened or flushed. Most callers flush the folder as a last step and go
 // on either way.
@@ -65,6 +72,14 @@ bool fsyncDirectoryContaining(const std::string &filePath, std::error_code *erro
 // {} takes it away again. Set only while no save runs.
 using DirectorySyncFailureForTests = std::function<std::error_code(const std::string &folder)>;
 void setDirectorySyncFailureForTests(DirectorySyncFailureForTests failure);
+
+// For tests only, Linux: the steps of a folder flush. Asked IsFat, anything
+// but 0 makes it one on FAT; told Filesystem and Folder after the real
+// flush, an error number fails it with that. {} takes it away again. Set
+// only while no save runs.
+enum class FolderFlushStep { IsFat, Filesystem, Folder };
+using FolderFlushForTests = std::function<int(FolderFlushStep step, const std::string &folder)>;
+void setFolderFlushForTests(FolderFlushForTests flush);
 
 // Writes out everything still pending for the filesystem `path` is on, and
 // returns once it is on the device. The durable writes above each flush

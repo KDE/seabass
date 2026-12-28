@@ -20,7 +20,12 @@
 #if defined(_WIN32)
 #include <windows.h>
 #else
+#include <cerrno>
 #include <fcntl.h>
+#if defined(__linux__)
+#include <linux/magic.h>
+#include <sys/vfs.h>
+#endif
 #include <unistd.h>
 #endif
 
@@ -203,11 +208,50 @@ std::error_code injectedDirectorySyncFailure(const std::string &filePath)
     return failure(pathToUtf8(pathFromUtf8(filePath).parent_path()));
 }
 
+FolderFlushForTests &folderFlushForTests()
+{
+    static FolderFlushForTests flush;
+    return flush;
+}
+
+#if defined(__linux__)
+
+// Whether the open folder is on FAT. Yes when the system does not say: the
+// flush that follows from it does no harm elsewhere.
+bool isOnFat(int dirFd, const std::string &folder)
+{
+    if (const FolderFlushForTests &standIn = folderFlushForTests(); standIn && standIn(FolderFlushStep::IsFat, folder) != 0) {
+        return true;
+    }
+    struct statfs about {};
+    return ::fstatfs(dirFd, &about) != 0 || about.f_type == MSDOS_SUPER_MAGIC;
+}
+
+#endif
+
+#if !defined(_WIN32)
+
+// What a flush that answered `answer` failed with, 0 for nothing.
+int failureOfFlush(int answer, FolderFlushStep step, const std::string &folder)
+{
+    const int error = answer != 0 ? errno : 0;
+    const FolderFlushForTests &standIn = folderFlushForTests();
+    const int wanted = standIn ? standIn(step, folder) : 0;
+    return error != 0 ? error : wanted;
+}
+
+#endif
+
 }  // namespace
 
 void setDirectorySyncFailureForTests(DirectorySyncFailureForTests failure)
 {
     directorySyncFailureForTests() = std::move(failure);
+}
+
+void setFolderFlushForTests(FolderFlushForTests flush)
+{
+    folderFlushForTests() = std::move(flush);
 }
 
 #if defined(_WIN32)
@@ -252,12 +296,23 @@ bool fsyncDirectoryContaining(const std::string &filePath, std::error_code *erro
         }
         return false;
     }
-    const bool ok = ::fsync(dirFd) == 0;
-    if (!ok && error) {
-        *error = std::error_code(errno, std::generic_category());
+    const std::string folder = pathToUtf8(dir);
+    int why = 0;
+#if defined(__linux__)
+    if (isOnFat(dirFd, folder)) {
+        why = failureOfFlush(::syncfs(dirFd), FolderFlushStep::Filesystem, folder);
+    }
+#endif
+    // Also after a failure: what can still be written is. And after a
+    // syncfs() that worked, which leaves the device's write cache alone.
+    if (const int folderWhy = failureOfFlush(::fsync(dirFd), FolderFlushStep::Folder, folder); why == 0) {
+        why = folderWhy;
     }
     ::close(dirFd);
-    return ok;
+    if (why != 0 && error) {
+        *error = std::error_code(why, std::generic_category());
+    }
+    return why == 0;
 }
 
 #endif

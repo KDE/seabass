@@ -3,11 +3,14 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include <cassert>
+#include <cerrno>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <string>
+#include <system_error>
 
 #include "infrastructure/durable_file_write.hpp"
 
@@ -62,6 +65,57 @@ int main()
         assert(strayTempFiles == 0);
         std::cout << "case 1 (replaces existing target, no leftover temp file) OK\n";
     }
+
+#if defined(__linux__)
+    // On FAT a renamed file's entry is empty until the filesystem is flushed
+    // (#542): flushed once the file has its name, then the folder.
+    {
+        using seabass::infrastructure::FolderFlushStep;
+        using seabass::infrastructure::setFolderFlushForTests;
+        const fs::path dir = root / "fat";
+        fs::create_directories(dir);
+        const std::string folder = seabass::pathToUtf8(dir);
+        const fs::path library = dir / "export.pdb";
+        const std::string libraryPath = seabass::pathToUtf8(library);
+        writeFile(library, "old");
+        std::string steps;
+        bool fat = true;
+        int lost = 0;
+        std::string expected = "new";
+        const auto watch = [&](FolderFlushStep step, const std::string &asked) {
+            assert(asked == folder);
+            if (step == FolderFlushStep::IsFat) {
+                return fat ? 1 : 0;
+            }
+            for (const auto &entry : fs::directory_iterator(dir)) {
+                assert(seabass::pathToUtf8(entry.path()).find(".tmp-") == std::string::npos && "flushed after the rename");
+            }
+            assert(readFile(library) == expected && "flushed after the rename");
+            steps += step == FolderFlushStep::Filesystem ? "filesystem " : "folder ";
+            return step == FolderFlushStep::Filesystem ? lost : 0;
+        };
+        setFolderFlushForTests(watch);
+        assert(writeFileDurablyAtomic(libraryPath, "new"));
+        assert(steps == "filesystem folder ");
+
+        // Not on FAT: the folder alone, as ever.
+        fat = false;
+        steps.clear();
+        expected = "newer";
+        assert(writeFileDurablyAtomic(libraryPath, "newer"));
+        assert(steps == "folder ");
+        fat = true;
+
+        // It fails: answered, with why, and the folder is flushed all the same.
+        lost = EIO;
+        steps.clear();
+        std::error_code why;
+        assert(!seabass::infrastructure::fsyncDirectoryContaining(libraryPath, &why));
+        assert(why == std::errc::io_error && steps == "filesystem folder ");
+        setFolderFlushForTests({});
+        std::cout << "case FAT (on FAT the filesystem is flushed after a rename) OK\n";
+    }
+#endif
 
     // Target doesn't exist yet -- first-time create case.
     {
