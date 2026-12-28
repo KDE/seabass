@@ -1666,16 +1666,26 @@ infrastructure::ContentStamp::Since SaveContext::sinceNoted(const std::string &p
                                                             const infrastructure::StickDatabaseStamp::File &now)
 {
     using Since = infrastructure::ContentStamp::Since;
-    if (now.sameAsFarAsRead(before.stamp)) {
-        return before.contentSince(pathFromUtf8(path), now);
+    auto is = now;
+    if (is.sameAsFarAsRead(before.stamp)) {
+        const Since since = before.contentSince(pathFromUtf8(path), is);
+        if (since != Since::Changed) {
+            return since;
+        }
+        // A program that let go since `now` moved the time only then (#577),
+        // with or without a write.
+        is = infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(path), 100);
+        if (is.sameAsFarAsRead(before.stamp)) {
+            return Since::Changed;
+        }
     }
-    if (!now.looked || !before.stamp.looked) {
+    if (!is.looked || !before.stamp.looked) {
         return Since::CannotTell;
     }
-    if (!onlyTimeMoved(path, before.stamp, now)) {
+    if (!onlyTimeMoved(path, before.stamp, is)) {
         return Since::Changed;
     }
-    before = infrastructure::ContentStamp::of(pathFromUtf8(path), now);  // not compared with the old time again
+    before = infrastructure::ContentStamp::of(pathFromUtf8(path), is);  // not compared with the old time again
     return Since::Same;
 }
 
@@ -2814,13 +2824,13 @@ infrastructure::MayReplace SaveContext::mayReplace(const std::string &path)
             return MayReplace::CannotTell;
         }
     }
-    const bool logsSame = now.wal.sameAsFarAsRead(before.wal) && now.journal.sameAsFarAsRead(before.journal);
+    bool logsSame = now.wal.sameAsFarAsRead(before.wal) && now.journal.sameAsFarAsRead(before.journal);
     // Held with no sharing, so what it holds cannot be told yet, and it
     // cannot be replaced yet either.
     if (logsSame && now.db.present && !now.db.headRead && infrastructure::fileIsHeldOpen(database)) {
         return MayReplace::NotNow;
     }
-    const bool same = now.sameAsFarAsRead(before);
+    bool same = now.sameAsFarAsRead(before);
     if (same) {
         using Since = infrastructure::ContentStamp::Since;
         Since since = Since::Same;
@@ -2845,6 +2855,14 @@ infrastructure::MayReplace SaveContext::mayReplace(const std::string &path)
         if (since == Since::CannotTell) {
             return settled() ? MayReplace::CannotTell : MayReplace::NotNow;
         }
+        // A program that let go since `now` moved the time only then (#577),
+        // with or without a write: asked below by the content.
+        now = stampOfSet(database);
+        if (!now.db.looked || !now.wal.looked || !now.journal.looked) {
+            return MayReplace::NotNow;  // the next try says which
+        }
+        logsSame = now.wal.sameAsFarAsRead(before.wal) && now.journal.sameAsFarAsRead(before.journal);
+        same = now.sameAsFarAsRead(before);
     }
     // Another time on the same bytes is no change: FAT rounds it, and the
     // system may set it late.

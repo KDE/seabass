@@ -981,6 +981,17 @@ bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()
     }
 }
 
+// Whether another program is known to have `file` open now. Not by the one
+// look of a HeldOpenQuestion: that answer stays after the program let go.
+bool heldByOthers(const std::string &file)
+{
+    if (!asksWhoHasOpen(file)) {
+        return openWithoutSharingRefused(file);
+    }
+    const FileHolders holders = whoHasOpen(file);
+    return holders.answer == FileHolders::Answer::Others && !holders.byOneLook;
+}
+
 // Renames `from` over `target`. `from` may be the open one too: a virus
 // scanner looks at a file that has just been written.
 bool replaceFile(const fs::path &from, const fs::path &target, WhenOpen whenOpen,
@@ -993,8 +1004,15 @@ bool replaceFile(const fs::path &from, const fs::path &target, WhenOpen whenOpen
     // not replaced either (#418).
     std::function<bool()> stillFine;
     bool cannotTell = false;
+    // Who has it is asked before the look: on FAT and exFAT under Windows
+    // what a program wrote moves the time only as it lets go, so a look while
+    // it has the file says nothing of what the next replace goes over (#577).
+    // While it has it nothing is tried. Where that can't be told, the replace
+    // is tried as before.
+    bool othersHaveIt = false;
     if (!mayReplace) {
         stillFine = [&] {
+            othersHaveIt = heldByOthers(pathToUtf8(target));
             const FileLook now = FileLook::at(target);
             cannotTell = now.looked != before.looked;
             return cannotTell || now == before;
@@ -1022,6 +1040,8 @@ bool replaceFile(const fs::path &from, const fs::path &target, WhenOpen whenOpen
             std::error_code ec;
             if (cannotTell) {
                 ec = std::make_error_code(std::errc::io_error);
+            } else if (othersHaveIt) {
+                ec = std::make_error_code(std::errc::device_or_resource_busy);
             } else {
                 // The prefix only here, at the system call: the names the wait
                 // watches and the test hooks answer to stay as they were given.

@@ -123,11 +123,12 @@ public:
         if (!now.present) {
             return Since::Same;
         }
-        const FileHolders holders = asksWhoHasOpen(pathToUtf8(file)) ? whoHasOpen(pathToUtf8(file)) : FileHolders{FileHolders::Answer::Nobody, {}};
+        const bool asked = asksWhoHasOpen(pathToUtf8(file));
+        const FileHolders holders = asked ? whoHasOpen(pathToUtf8(file)) : FileHolders{FileHolders::Answer::Nobody, {}};
         const FileHolders::Answer who = holders.answer;
         const bool timeCounts = timeCountsBy(holders);
         if (!m_hidden && timeCounts) {
-            return Since::Same;
+            return asked ? stillAs(file, now) : Since::Same;
         }
         if (!m_hidden && !m_whole) {
             // Its time counted at the look, and nothing was read: what it
@@ -135,7 +136,7 @@ public:
             return Since::Held;
         }
         if (timeCounts && m_tellsAhead && timeIsWellAhead(now.modified)) {
-            return Since::Same;
+            return asked ? stillAs(file, now) : Since::Same;
         }
         // Asked before the read: a write while it runs then has a later time.
         bool stillHidden = timeMayHideAWrite(now.modified);
@@ -190,6 +191,18 @@ public:
     StickDatabaseStamp::File stamp;
 
 private:
+    // Once nobody has it open: `now` is from before that was asked. A program
+    // that let go in between moved the time only then (#577), so it is
+    // looked at again. From here on a write takes an open, a write and a
+    // close before the replace.
+    static Since stillAs(const std::filesystem::path &file, const StickDatabaseStamp::File &now)
+    {
+        const auto after = StickDatabaseStamp::fileStamp(file, 100);
+        if (!after.looked) {
+            return Since::CannotTell;
+        }
+        return after.sameAsFarAsRead(now) ? Since::Same : Since::Changed;
+    }
     void readIfHidden(const std::filesystem::path &file)
     {
         m_hidden = stamp.looked && stamp.present && (timeMayHideAWrite(stamp.modified) || !mayTrustTimeOf(pathToUtf8(file)));
