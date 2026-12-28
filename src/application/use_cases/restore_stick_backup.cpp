@@ -3035,21 +3035,24 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                                              : std::string())
                           + " Reconnect it and restore again to continue where this left off.";
     };
+    const auto stoppedByCancel = [&]() -> RestoreSummary & {
+        reporter.finish();
+        summary.status = RestoreSummary::Status::Cancelled;
+        summary.message = summary.writeErrors.empty()
+                              ? "cancelled; files already restored are complete, nothing half-written was left behind"
+                              : "cancelled; the files already restored could not all be written out to the drive";
+        return summary;
+    };
     for (const PlannedEntry &file : plan.files) {
         // Not between a database and its own log: the one without the other
         // is an older database, or a damaged one.
         const bool sameSet = file.databaseMember && file.setMainPath == setUnderWay;
         setUnderWay = file.databaseMember ? file.setMainPath : std::string();
         if (!sameSet && options.cancel.cancelled()) {
-            reporter.finish();
             if (std::string flushError = flushWritten(); !flushError.empty()) {
                 summary.writeErrors.push_back(std::move(flushError));
             }
-            summary.status = RestoreSummary::Status::Cancelled;
-            summary.message = summary.writeErrors.empty()
-                                  ? "cancelled; files already restored are complete, nothing half-written was left behind"
-                                  : "cancelled; the files already restored could not all be written out to the drive";
-            return summary;
+            return stoppedByCancel();
         }
         if (file.unchanged) {
             if (isHeldBack(plan, file)) {
@@ -3285,6 +3288,40 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     }
     // The reporter finishes after the last flush (below): a bar at its end
     // while the drive still takes data would hang there.
+
+    // What is not flushed yet; false when the drive is gone. A failure is
+    // said once: the flush at the end can meet the same one again.
+    bool flushFailed = false;
+    const auto flushTheRest = [&]() -> bool {
+        const std::size_t onItsWay = written.size() - flushedFiles;
+        std::string flushError = flushWritten();
+        if (flushError.empty()) {
+            return true;
+        }
+        if (!std::exchange(flushFailed, true)) {
+            summary.writeErrors.push_back(std::move(flushError));
+        }
+        if (!fs::is_directory(options.targetRoot, ec)) {
+            // The drive went before the last files reached it: that is the drive being gone, not a restore with problems.
+            ec.clear();
+            reporter.finish();
+            driveGone(onItsWay);
+            return false;
+        }
+        return true;
+    };
+    // Before an exact restore removes what the backup does not hold, the last
+    // files have to be on the drive, as those of every group before them are.
+    if (options.exact && !extras.empty() && summary.writeErrors.empty() && summary.rejected.empty()
+        && written.size() > flushedFiles) {
+        if (!flushTheRest()) {
+            return summary;
+        }
+        // It can take a while, and a cancel meanwhile keeps them.
+        if (options.cancel.cancelled()) {
+            return stoppedByCancel();
+        }
+    }
 
     // What an earlier restore that stopped part-way left behind: a
     // partly written file (it can be most of a track), a database's old
@@ -3802,20 +3839,12 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         }
     }
 
-    // The one flush of the restore: everything above, the removals and
+    // The last flush of the restore: everything above, the removals and
     // the records too, on the drive before it says it is done.
     progress.currentFile.clear();
     report(RestoreProgress::Phase::Flushing);
-    const std::size_t lastOnItsWay = written.size() - flushedFiles;
-    if (std::string flushError = flushWritten(); !flushError.empty()) {
-        summary.writeErrors.push_back(std::move(flushError));
-        if (!fs::is_directory(options.targetRoot, ec)) {
-            // The drive went before the last files reached it: that is the drive being gone, not a restore with problems.
-            ec.clear();
-            reporter.finish();
-            driveGone(lastOnItsWay);
-            return summary;
-        }
+    if (!flushTheRest()) {
+        return summary;
     }
     wrote(bytesPassed);
     report(RestoreProgress::Phase::Flushing);
