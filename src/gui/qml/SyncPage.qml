@@ -248,11 +248,14 @@ Page {
                     + "; " + ownLabel + " gives the loop in " + other + " the place of Engine DJ's. " + both
                     + "Nothing is written until Save.";
             }
+            // The reason in full first, as above: the row's line may be cut.
+            const reason = row.reason.length > 0 ? row.reason + (row.reason.endsWith(".") || row.reason.endsWith("?")
+                                                                  ? " " : ". ") : "";
             if (row.samePair) {
-                return "Whichever side you pick is staged onto the other copy, replacing its cues. "
+                return reason + "Whichever side you pick is staged onto the other copy, replacing its cues. "
                     + "Nothing is written until Save.";
             }
-            return root.formatLabel(row.targetFormat) + " needs cues, but "
+            return reason + root.formatLabel(row.targetFormat) + " needs cues, but "
                 + root.formatLabel(row.tracks[0].side) + " and " + root.formatLabel(row.tracks[1].side)
                 + " disagree. The side you pick is staged onto " + root.formatLabel(row.targetFormat)
                 + ". Nothing is written until Save.";

@@ -210,6 +210,21 @@ TestCase {
         compare(findChild(list.itemAtIndex(2), "rowNote").visible, false, "a ready track has no reason line");
     }
 
+    // #516: an opened question starts with its reason, a short one too.
+    function test_anOpenedQuestionStartsWithItsReason() {
+        const page = openPage(1100, 720);
+        const row = listOf(page).itemAtIndex(1);
+        row.expanded = true;
+        waitForRendering(page);
+        compare(findChild(row, "panelSentence").text,
+                "Pad 2: Engine DJ 2:20.000, rekordbox 2:12.000. Whichever side you pick is staged onto the other "
+                + "copy, replacing its cues. Nothing is written until Save.");
+        if (screenshotDir) {
+            wait(100);
+            grabImage(page).save(screenshotDir + "/516-s2-r4-panel-short.png");
+        }
+    }
+
     function test_theKeptCueIsCountedAsKept() {
         var page = openPage(1100, 720);
         var row = listOf(page).itemAtIndex(2);
@@ -1462,6 +1477,28 @@ TestCase {
         has("Verschoben", "If Engine DJ wins, pad 1's loop goes onto pad 2 in rekordbox, as pad 1 gets Engine DJ's "
             + "hot cue.");
         has("Leeres Pad", "Pad 1 loop goes onto pad 3 in rekordbox: Engine DJ's hot cue 1 goes there.");
+        // Opened, every question's panel starts with its reason in full.
+        for (let i = 0; i < list.count; ++i) {
+            list.positionViewAtIndex(i, ListView.Beginning);
+            waitForRendering(page);
+            const row = list.itemAtIndex(i);
+            const title = findChild(row, "rowTitle").text;
+            if (title === "Leeres Pad") {
+                continue;
+            }
+            row.expanded = true;
+            waitForRendering(page);
+            const sentence = findChild(row, "panelSentence").text;
+            verify(sentence.startsWith(notes[title]), title + " opens with its reason: " + sentence);
+            if (title === "Verglichen" && screenshotDir) {
+                list.positionViewAtIndex(i, ListView.Beginning);
+                waitForRendering(page);
+                wait(100);
+                grabImage(page).save(screenshotDir + "/516-s2-r4-panel-long.png");
+            }
+            row.expanded = false;
+            waitForRendering(page);
+        }
         for (const title in notes) {
             verify(notes[title].indexOf("--") < 0 && notes[title].indexOf("\u2014") < 0, "no dashes: " + notes[title]);
         }
