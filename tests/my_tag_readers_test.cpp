@@ -305,6 +305,11 @@ void damagedFiles()
             f.put(f.lastPage(type) + File::NextPage, f.get(f.table(type) + 8));
             f.put(f.table(type) + 12, 17);
         }, all);
+        // One that never comes back to the first page, which holds no rows.
+        damaged("page-cycle-on-a-data-page-" + of, [type](File &f) {
+            f.put(f.lastPage(type) + File::NextPage, f.get(f.table(type) + 12));
+            f.put(f.table(type) + 12, 17);
+        }, all);
         damaged("page-past-the-end-" + of, [type](File &f) { f.put(f.firstPage(type) + File::NextPage, 0x00ffffff); }, all);
         // 4096 times this number is the last page's place again, in 32 bits.
         damaged("page-number-coming-round-" + of, [type](File &f) {
