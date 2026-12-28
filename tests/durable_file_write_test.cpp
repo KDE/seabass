@@ -369,6 +369,8 @@ int main()
             const seabass::infrastructure::LateCloses beside(seabass::pathToUtf8(root / "elsewhere"));
             seabass::infrastructure::LateCloses byFile;
             byFile.add(libraryPath);
+            const seabass::infrastructure::DeviceWriteErrorWatch onStick(rootPath);
+            const seabass::infrastructure::DeviceWriteErrorWatch onAnother(rootPath + "-other");
             seabass::infrastructure::setFilesystemFlushForTests([](const std::string &, std::error_code &error) {
                 error = std::make_error_code(std::errc::io_error);
                 return FilesystemFlush::Failed;
@@ -377,6 +379,7 @@ int main()
             seabass::infrastructure::setFilesystemFlushForTests({});
             assert(byFile.failure() == std::errc::io_error && beside.failure() == std::errc::io_error);
             assert(!asker.failure() && !otherStick.failure());
+            assert(onStick.lostFlushes() == 1 && !onStick.lostForRoom() && onAnother.lostFlushes() == 0);
             assert(seabass::infrastructure::flushFilesystemOfChecked(rootPath, later, &asker) == FilesystemFlush::Done);
         }
         setFolderFlushForTests({});

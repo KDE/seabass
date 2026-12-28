@@ -19,7 +19,9 @@
 #include <optional>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -1169,6 +1171,14 @@ static int failedWrite(const std::exception &e, const std::string &putBackSaid)
         Console::warn(putBackSaid);
     }
     return 1;
+}
+
+// After done(): what it said of a stick that did not take everything (#542) ends the command as a failure.
+static void requireStickTookAll(std::string &said)
+{
+    if (!said.empty()) {
+        throw std::runtime_error(std::exchange(said, {}));
+    }
 }
 
 // The GUI's per-library edit lock (docs/edit-mode-and-cancel.md): a
@@ -2778,6 +2788,7 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                 (*guard)->done();
             }
         }
+        requireStickTookAll(putBackSaid);
 
         Console::info("");
         Console::heading("sync summary");
@@ -3072,6 +3083,7 @@ int runEngineAnalysisWayBack(const seabass::application::BeatGridCopyPlan &plan,
             }
         }
         guard.done();
+        requireStickTookAll(putBackSaid);
         if (restore && (result.restore.restored + result.restore.alreadyEngines) > 0) {
             log.record("copy-beatgrids: put Engine's own analysis back for "
                        + std::to_string(result.restore.restored + result.restore.alreadyEngines) + " track(s)");
@@ -3541,6 +3553,7 @@ int runCopyBeatGridsCommand(const std::optional<std::string> &rekordboxPathArg,
             }
         }
         guard.done();
+        requireStickTookAll(putBackSaid);
         const app::BeatGridCopyResult &grids = result.grids;
         if (grids.written > 0) {
             log.record("copy-beatgrids: wrote " + std::to_string(grids.written) + " beat grid(s) from rekordbox to Engine, "
@@ -4263,6 +4276,7 @@ int main(int argc, char **argv)
                                  filesToBackUpFor, autoMode, takeLocks, verbose, mirrorCopy, damagedCopy)) {
                 finished.push_back(placeOf(mirrored ? "rekordbox and OneLibrary" : "rekordbox", target.path).in());
             }
+            requireStickTookAll(putBackSaid);
             if (oneLibraryUnchecked > 0) {
                 Console::warn(std::to_string(oneLibraryUnchecked) + " written but not checked (to OneLibrary)");
                 log.record("rekordbox: " + std::to_string(oneLibraryUnchecked)
@@ -4305,6 +4319,7 @@ int main(int argc, char **argv)
                                  [&writer](const Track &track, bool into) { return engineCuesUnplaceable(writer, track, into); })) {
                 finished.push_back(placeOf("Engine DJ", target.path).in());
             }
+            requireStickTookAll(putBackSaid);
         }
     } catch (const std::exception &e) {
         if (!finished.empty()) {

@@ -69,10 +69,9 @@ public:
 class StickDidNotTakeIt : public std::runtime_error
 {
 public:
-    // `nothingWritten`: no file of the stick's own was written yet.
-    explicit StickDidNotTakeIt(bool nothingWritten);
+    using std::runtime_error::runtime_error;
     // Said by a restore too (#532), in the same words.
-    static const char *const NotTaken;
+    static constexpr const char *NotTaken = infrastructure::StickDidNotTakeEverything;
 };
 
 // Everything one Save shares across the changes it applies. Lives on the
@@ -697,9 +696,15 @@ public:
     bool saveFailed() const { return m_saveFailed; }
     // Throws StickDidNotTakeIt when a flush on this save's stick failed
     // since the save began. Not for one that failed or goes back already.
+    // `nothingWritten`: no file of the stick's own was written yet.
     void stopIfAFlushWasLost(bool nothingWritten = false) const;
     // Whether one did, the rollback's own included.
     bool aFlushWasLost() const { return m_stickWrites && m_stickWrites->lostFlushes() > 0; }
+    // NotTaken with why, and what to do first; neither ends its sentence.
+    std::string notTakenText() const;
+    std::string replugText() const;
+    // Whether this save has a backup to go back to.
+    bool hasBackups() const { return !m_backups.empty(); }
     // Why an undo refused before writing (RestoreBackupsChange::apply()),
     // carried into SaveLoopResult.
     // NewerWork: a file the undo would put back holds what was written

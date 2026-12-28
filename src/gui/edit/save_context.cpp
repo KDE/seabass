@@ -75,20 +75,26 @@ SaveContext::SaveContext(application::CancellationToken cancel, application::Pro
     }
 }
 
-const char *const StickDidNotTakeIt::NotTaken = "This USB Stick did not take everything written to it";
-
-StickDidNotTakeIt::StickDidNotTakeIt(bool nothingWritten)
-    : std::runtime_error(std::string(NotTaken) + " and may be failing."
-                         + (nothingWritten ? " Nothing was changed. Unplug it, plug it in again, then save again."
-                                           : " This save's backup is kept. Unplug the stick, plug it in again, then "
-                                             "check it in Library Health before you save again."))
+std::string SaveContext::notTakenText() const
 {
+    return std::string(StickDidNotTakeIt::NotTaken)
+        + (stickWent()                                      ? ", because it was removed"
+               : m_stickWrites && m_stickWrites->lostForRoom() ? ", because it is full"
+                                                               : " and may be failing");
+}
+
+std::string SaveContext::replugText() const
+{
+    return stickWent() ? "Plug it in again" : "Unplug it, plug it in again";
 }
 
 void SaveContext::stopIfAFlushWasLost(bool nothingWritten) const
 {
     if (!m_saveFailed && !infrastructure::puttingBackOnThisThread() && aFlushWasLost()) {
-        throw StickDidNotTakeIt(nothingWritten);
+        // What to do about one that wrote something, the save loop says: it
+        // knows what there is to go back to.
+        throw StickDidNotTakeIt(notTakenText()
+                                + (nothingWritten ? ". Nothing was changed. " + replugText() + ", then save again." : ""));
     }
 }
 
@@ -1670,6 +1676,10 @@ void SaveContext::collectUndoCopy()
     } catch (const StickDidNotTakeIt &e) {
         m_undoCopyFailed = e.what();  // for every later join
         log().record("save: " + *m_undoCopyFailed);
+        // Copies of a stick this save never changed, as before the first
+        // change (runSaveLoop()).
+        discardBackupsTakenThisSave();
+        noteAsBeforeSave();
         throw;
     }
     log().record("save: undo copy of " + std::to_string(m_undoCopyFiles)

@@ -1280,7 +1280,10 @@ void noteLostFlush(const fs::path &path, const std::error_code &error) noexcept
         DeviceWriteErrorWatches &watches = deviceWriteErrorWatches();
         const std::lock_guard<std::mutex> guard(watches.lock);
         for (DeviceWriteErrorWatch *watch : watches.all) {
-            watch->m_lostFlushes += watch->covers(file) ? 1 : 0;
+            if (watch->covers(file)) {
+                ++watch->m_lostFlushes;
+                watch->m_lostForRoom = watch->m_lostForRoom || meansNoRoom(error);
+            }
         }
     } catch (...) {
         // Not counted; the flush itself still answers that it failed.
@@ -1436,8 +1439,10 @@ bool fsyncDirectoryContaining(const std::string &filePath, std::error_code *erro
     }
     const int dirFd = ::open(dir.c_str(), O_RDONLY | O_CLOEXEC);
     if (dirFd < 0) {
+        const std::error_code failed(errno, std::generic_category());
+        noteLostFlush(dir / "entry", failed);
         if (error) {
-            *error = std::error_code(errno, std::generic_category());
+            *error = failed;
         }
         return false;
     }
@@ -1715,11 +1720,11 @@ bool DeferredDurableWrites::commit(std::string &error)
             if (failsForTests(pathFromUtf8(firstTemp), DurableStep::Flush)) {
                 flushError = std::error_code(errno, std::generic_category());
                 flushed = FilesystemFlush::Failed;
+                noteDeviceWriteError(pathFromUtf8(firstFiles[f]), flushError);
             }
         }
 #endif
         if (flushed == FilesystemFlush::Failed) {
-            noteDeviceWriteError(pathFromUtf8(firstFiles[f]), flushError);
             return failWith(firstFiles[f], flushError ? flushError.message() : std::string());
         }
 #if !defined(_WIN32) && !defined(__APPLE__)
@@ -2100,6 +2105,9 @@ FilesystemFlush flushFilesystemOfChecked(const std::string &path, std::error_cod
         closes->wait();
     }
     const FilesystemFlush flushed = flushNow(path, error);
+    if (flushed == FilesystemFlush::Failed) {
+        noteLostFlush(pathFromUtf8(path) / "entry", error);
+    }
 #if defined(__linux__)
     // The system says a lost write once, and this flush may have heard one
     // of another writer's.

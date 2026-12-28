@@ -15,6 +15,7 @@
 #include "application/ports/operation_log.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
+#include "infrastructure/durable_file_write.hpp"
 
 namespace seabass::cli
 {
@@ -64,7 +65,9 @@ public:
     application::BackupRecord begin(const std::vector<std::string> &files);
     // A file begin() was not told of, before it is first written.
     void coverLate(const std::string &file);
-    // Everything is written: the backup stays, for an undo.
+    // Everything is written: the backup stays, for an undo. When the stick did
+    // not take all of it (#542) the note of an unfinished save stays too, and
+    // `outcome` says so.
     void done();
 
 private:
@@ -73,6 +76,7 @@ private:
     // backup goes when that is not there.
     void requireRoom(std::uint64_t needed, const std::string &backupId);
     void noteAsBefore();
+    bool stickTookAll() const;
     void putBack();
 
     infrastructure::backup::FilesystemBackupStore &m_store;
@@ -83,6 +87,7 @@ private:
     bool m_force;
     std::string &m_outcome;
     WrittenPlace m_where;
+    infrastructure::DeviceWriteErrorWatch m_stickWrites;  // from before the backup
     std::vector<std::unique_ptr<infrastructure::backup::StickWriteLock>> m_locks;
     std::vector<std::string> m_earlier;  // the unfinished save's backups
     application::BackupRecord m_record;  // no id: nothing to put back

@@ -14,6 +14,7 @@
 #include "infrastructure/backup/save_room.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/backup/stick_space.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -33,6 +34,7 @@ UndoableWrite::UndoableWrite(backup::FilesystemBackupStore &store, application::
     , m_force(force)
     , m_outcome(outcome)
     , m_where(std::move(where))
+    , m_stickWrites(m_stickRoot)
 {
 }
 
@@ -170,14 +172,37 @@ void UndoableWrite::done()
     if (m_record.id.empty()) {
         return;  // nothing was written, and an earlier save's note stays
     }
-    m_record = {};
-    noteAsBefore();
+    const application::BackupRecord record = std::exchange(m_record, {});
+    if (stickTookAll()) {
+        noteAsBefore();
+        return;
+    }
+    m_outcome += std::string(m_outcome.empty() ? "" : "\n") + infrastructure::StickDidNotTakeEverything + m_where.in()
+        + ", so files may be missing or damaged. Unplug it, plug it in again and open Seabass with it, which offers "
+          "Undo Last Save. The backup is " + record.path + ".";
+    m_log.record(m_label + ": written, but the stick did not take everything; the backup and its note stay: " + record.path);
+}
+
+bool UndoableWrite::stickTookAll() const
+{
+    infrastructure::flushFilesystemOf(m_stickRoot);
+    return m_stickWrites.lostFlushes() == 0;
 }
 
 void UndoableWrite::putBack()
 {
     const std::string lineBreak = m_outcome.empty() ? "" : "\n";
-    if (m_store.putBackChanged(m_record.id)) {
+    const bool putBackAll = m_store.putBackChanged(m_record.id);
+    if (putBackAll && !stickTookAll()) {
+        // Back, for all this computer knows: the note and the backup stay.
+        m_outcome += lineBreak + infrastructure::StickDidNotTakeEverything + m_where.in()
+            + ", so what was put back may not be there. Unplug it, plug it in again and open Seabass with it, which offers "
+              "Undo Last Save. The backup is " + m_record.path + ".";
+        m_log.record(m_label + ": failed and put back, but the stick did not take everything; the backup and its note stay: "
+                     + m_record.path);
+        return;
+    }
+    if (putBackAll) {
         m_log.record(m_label + ": failed; everything was put back from " + m_record.path);
         noteAsBefore();
         m_store.remove(m_record.id);

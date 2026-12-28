@@ -61,6 +61,10 @@ bool writeFileDurablyAtomic(const std::string &path, const std::string &data, Wh
 
 constexpr std::chrono::milliseconds ReplaceRetryFor{5000};
 
+// What the user is told when DeviceWriteErrorWatch::lostFlushes() is not 0
+// (#542), wherever it happens.
+inline constexpr const char *StickDidNotTakeEverything = "This USB Stick did not take everything written to it";
+
 // Counts, while it lives, the durable writes under `folder`, on any thread,
 // that landed, and those that the device answered with an I/O error (#364):
 // not a full stick, a
@@ -78,11 +82,13 @@ public:
     DeviceWriteErrorWatch &operator=(const DeviceWriteErrorWatch &) = delete;
     std::size_t count() const { return m_count.load(); }
     std::size_t landed() const { return m_landed.load(); }
-    // Of the folders flushed after a rename, how many were not taken (an I/O
-    // error, or no room): the file has its name and its new content for
-    // this computer, and nobody knows what the stick has. The write itself
-    // answered true, since the old file is gone.
+    // Of the flushes of a folder after a rename, and of the whole filesystem,
+    // how many were not taken (an I/O error, or no room): the file has its
+    // name and its new content for this computer, and nobody knows what the
+    // stick has. The write itself answered true, since the old file is gone.
     std::size_t lostFlushes() const { return m_lostFlushes.load(); }
+    // Whether one of them was for want of room.
+    bool lostForRoom() const { return m_lostForRoom.load(); }
 
 private:
     friend void noteLostFlush(const std::filesystem::path &path, const std::error_code &error) noexcept;
@@ -93,6 +99,7 @@ private:
     std::atomic<std::size_t> m_count{0};
     std::atomic<std::size_t> m_landed{0};
     std::atomic<std::size_t> m_lostFlushes{0};
+    std::atomic<bool> m_lostForRoom{false};
 };
 // Called by the durable writes; throws nothing, as a descriptor is open.
 void noteDeviceWriteError(const std::filesystem::path &path, const std::error_code &error) noexcept;

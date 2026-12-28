@@ -362,6 +362,31 @@ void refusedForRoom(const Stick &stick, const std::map<std::string, std::string>
 
 const std::vector<std::string> Sync{"sync", "--auto"};
 const std::vector<std::string> Consolidate{"scan", "--auto"};
+// The stick does not take what is written to it (#542): the backup and the
+// note of it stay, whether the command wrote everything or put it back.
+void consolidateNotTaken(bool refused)
+{
+    Stick stick;
+    stick.threeCopies();
+    if (refused) {
+        stick.engineRefusesTrack(3);
+    }
+    const auto before = stick.contents();
+    infrastructure::setFilesystemFlushForTests([](const std::string &, std::error_code &error) {
+        error = std::make_error_code(std::errc::io_error);
+        return infrastructure::FilesystemFlush::Failed;
+    });
+    const Run run = runCli(stick, Consolidate, false);
+    infrastructure::setFilesystemFlushForTests({});
+    check(run.exitCode == 1, "it fails, by its exit code too");
+    check((stick.contents() == before) == refused, refused ? "put back" : "written");
+    check(run.said.find(infrastructure::StickDidNotTakeEverything) != std::string::npos
+              && run.said.find("Undo Last Save") != std::string::npos,
+          "it says so, and what to do");
+    check(stick.records().size() == 1 && fs::exists(backup::interruptedSaveNote(stick.backups())),
+          "the backup stays, and the app is told of it");
+}
+
 const std::vector<std::string> CopyGrids{"copy-beatgrids", "--auto"};
 
 void readyToSync(Stick &stick)
@@ -917,6 +942,8 @@ int main(int argc, char **argv)
         {"sync_after_unfinished_save", syncAfterUnfinishedSave},
         {"sync_forced", syncForced},
         {"consolidate_fails", consolidateFails},
+        {"consolidate_not_taken", [] { consolidateNotTaken(false); }},
+        {"consolidate_put_back_not_taken", [] { consolidateNotTaken(true); }},
         {"consolidate_no_room", consolidateNoRoom},
         {"consolidate_room_to_the_byte", consolidateRoomToTheByte},
         {"consolidate_one_byte_short", consolidateOneByteShort},

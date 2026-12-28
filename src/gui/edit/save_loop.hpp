@@ -112,6 +112,10 @@ struct SaveLoopResult
     // The save did not finish and may have left something on the stick,
     // whose note offers the way back (SaveContext::noteStands()).
     bool unfinished = false;
+    // The stick did not take a flush of this save (#542): with no error the
+    // changes are in, for all this computer knows. Its note stands and names
+    // the records, and Undo Last Save stays on offer, as after a pull.
+    bool inDoubt = false;
     // SaveContext::removedWithoutUndoCopy(): no earlier save is offered for
     // undo after this one, however it ended.
     bool removedWithoutUndoCopy = false;

@@ -138,6 +138,24 @@ QString keepImportLevel(SaveContext &ctx, bool wanted, bool roomCounted)
     return {};
 }
 
+// What to do after a flush the stick did not take (#542). Without the full
+// stop; empty where the session says it (Carry On's put-back).
+QString afterLostFlush(const SaveContext &ctx, const std::vector<std::shared_ptr<PendingChange>> &changes)
+{
+    const QString replug = QString::fromStdString(ctx.replugText());
+    if (const auto *undo = changes.empty() ? nullptr : dynamic_cast<const RestoreBackupsChange *>(changes.front().get())) {
+        return undo->isCarryOnsPutBack() ? QString() : replug + QStringLiteral(", then press Undo Last Save again");
+    }
+    const bool canUndo = ctx.hasBackups() && !ctx.removedWithoutUndoCopy();
+    if (ctx.saveFailed()) {
+        return replug + (canUndo ? QStringLiteral(", then press Discard and Undo Last Save. It discards your changes and "
+                                                  "restores this save's backup")
+                                 : QStringLiteral(", then save again"));
+    }
+    return replug + (canUndo ? QStringLiteral(", then press Undo Last Save if something is missing or damaged")
+                             : QStringLiteral(", then check that nothing is missing"));
+}
+
 // After the finish hooks: the stick itself, not the scratch copies. The
 // counter above is written before the hooks commit the rekordbox scratch
 // copy, and runFinishHooks() carries on past a hook that fails -- so a
@@ -1310,20 +1328,23 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     // discards or releases records: what a rollback or an undo removed and
     // moved is on the stick before the backup that could put it right goes
     // (#523). See flushFilesystemOf().
-    bool inDoubt = false;  // what the stick holds of this save, or of what put it back
     if (const std::string stick = ctx.stickRoot(); !stick.empty()) {
-        std::error_code why;
-        const bool notTaken = infrastructure::flushFilesystemOfChecked(stick, why) == infrastructure::FilesystemFlush::Failed
-            && (why == std::errc::io_error || infrastructure::meansNoRoom(why));
-        // The one place it is said: the changes are in place, and nobody
-        // knows what the stick has of them.
+        infrastructure::flushFilesystemOf(stick);
+    }
+    // Nobody knows then what the stick holds of this save, or of what put it
+    // back. The one place it is said.
+    const bool inDoubt = ctx.aFlushWasLost();
+    if (inDoubt) {
         const QString said = QString::fromUtf8(StickDidNotTakeIt::NotTaken);
-        inDoubt = notTaken || ctx.aFlushWasLost();
-        if (inDoubt && !result.error.contains(said)) {
-            afterCommitWarnings << said
-                    + QStringLiteral(", so some files may be missing or damaged. Unplug it, plug it in again, then check "
-                                     "it in Library Health.");
-            ctx.log().record("save: " + said.toStdString());
+        const QString why = QString::fromStdString(ctx.notTakenText());
+        ctx.log().record("save: " + why.toStdString());
+        if (ctx.saveFailed()) {
+            if (!result.error.contains(said) && !(finish.error && finish.error->contains(said))) {
+                afterCommitWarnings << why;
+            }
+        } else {
+            const QString toDo = afterLostFlush(ctx, changes);
+            afterCommitWarnings << (toDo.isEmpty() ? why : why + QStringLiteral(". ") + toDo + QLatin1Char('.'));
         }
     }
     if (!importWarning.isEmpty() && !finish.error && result.error.isEmpty()) {
@@ -1463,7 +1484,11 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             // Everything went back as far as this computer knows. The stick
             // may hold something else: the records stay, and the note that
             // names them.
-            ctx.log().record("save: this save's backup is kept, as the stick may not hold what was put back");
+            ctx.log().record("save: its backup, where it made one, is kept: the stick may not hold what was put back");
+            if (const QString toDo = afterLostFlush(ctx, changes); !toDo.isEmpty() && !result.error.contains(toDo)) {
+                result.error += (result.error.endsWith(QLatin1Char('.')) ? QStringLiteral(" ") : QStringLiteral(". ")) + toDo
+                    + QLatin1Char('.');
+            }
         } else {
             // Everything went back, so the records this save took are
             // copies of a stick that never changed. Round 5 found one left
@@ -1507,6 +1532,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     ctx.progress().finish();
     ctx.closeWriters();
     result.unfinished = !result.error.isEmpty() && ctx.noteStands();
+    result.inDoubt = inDoubt;
     result.backups = ctx.takeBackups();
     result.carryOnStamps = ctx.carryOnStamps();
     // Still under the save's lock: what the files its undo would replace

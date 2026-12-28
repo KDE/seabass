@@ -2314,6 +2314,14 @@ void LibraryEditSession::onSaveFinished()
     if (!thrown.isEmpty()) {
         result.error = thrown;
     }
+    if (m_carryOn == CarryOn::Restoring && result.inDoubt && result.error.isEmpty()) {
+        // Nothing is saved on top of a put-back the stick did not take
+        // (#542): one that did not get through, to be done again.
+        result.error = result.warning;
+        result.warning.clear();
+        result.appliedIds.clear();
+        result.unfinished = true;
+    }
 
     std::set<QString> applied(result.appliedIds.begin(), result.appliedIds.end());
     const std::set<QString> skipped(result.skippedIds.begin(), result.skippedIds.end());
@@ -2436,8 +2444,14 @@ void LibraryEditSession::onSaveFinished()
     // undo are as they were.
     const bool nothingRun = finished
         && ((result.cancelled && result.appliedIds.isEmpty())
-            || (result.wentWithoutUndoCopy && !result.removedWithoutUndoCopy && result.backups.empty()));
-    if (finished && !nothingRun) {
+            || (result.wentWithoutUndoCopy && !result.removedWithoutUndoCopy && result.backups.empty()))
+        && !(result.inDoubt && !result.backups.empty());
+    // In, for all this computer knows, but the stick did not take all of it
+    // (#542): after the replug it may hold less. The note stays, and the undo
+    // compares as after a cut-off save, since a file the stick lost is no
+    // other program's work.
+    const bool inDoubt = finished && !nothingRun && result.inDoubt && !result.removedWithoutUndoCopy;
+    if (finished && !nothingRun && !inDoubt) {
         const std::string backupDir = stickBackupDir();
         if (!backupDir.empty()) {
             infrastructure::backup::clearSaveInProgress(backupDir);
@@ -2568,7 +2582,7 @@ void LibraryEditSession::onSaveFinished()
             }
             m_undoFingerprints.insert_or_assign(key, fingerprint);
         }
-    } else if (undoRan && finished) {
+    } else if (undoRan && finished && !inDoubt) {
         m_lastBackups.clear();
         m_undoFingerprints.clear();
     } else if (result.undoNewerWork) {
@@ -2604,11 +2618,11 @@ void LibraryEditSession::onSaveFinished()
     // so it can be tried again. A save that failed with nothing left on
     // the stick (refused, or gone back whole) is not an interrupted one,
     // and leaves an earlier one's as it was: SaveContext put its note back.
-    if (finished && !nothingRun) {
+    if (finished && !nothingRun && !inDoubt) {
         m_interruptedSave = false;
         m_cutOffWrites = {};
         m_undoWasCutOff = false;
-    } else if (!finished && (madeBackups || result.unfinished)) {
+    } else if (inDoubt || (!finished && (madeBackups || result.unfinished))) {
         // What this run began to write: with what earlier cut-off runs
         // since the last finished save did, the states the undo knows.
         if (!m_interruptedSave) {
@@ -2713,7 +2727,7 @@ void LibraryEditSession::onSaveFinished()
         });
         const bool stopped =
             result.cancelled || m_cancelRequested || m_discardAfterWrite || !m_discardPartAfterWrite.isEmpty();
-        if (finished && !stopped && !otherEditsLeft) {
+        if (finished && !stopped && !otherEditsLeft && !inDoubt) {
             m_firstHalfSummary = summary;
             m_firstHalfSkippedIds = skippedIds;
             m_firstHalfChangedSinceStagedIds = changedSinceStagedIds;
@@ -2785,7 +2799,7 @@ void LibraryEditSession::onSaveFinished()
             if (treeUnitsWaiting > 0 && !m_discardAfterWrite && m_discardPartAfterWrite.isEmpty()) {
                 const bool userStopped = result.cancelled || m_cancelRequested;
                 addTreeEditsNotTriedNote(summary, userStopped ? TreeEditsNotTried::Cancelled
-                                                  : !finished ? TreeEditsNotTried::Failed
+                                                  : !finished || inDoubt ? TreeEditsNotTried::Failed
                                                               : TreeEditsNotTried::OtherEditsLeft);
                 // What the part of the first half that landed left half done.
                 if (const QString left = leftByOtherEdits().trimmed(); !left.isEmpty()) {

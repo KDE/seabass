@@ -96,6 +96,7 @@ public:
     {
         return playlistEdit ? QStringList{QStringLiteral("rekordbox")} : QStringList();
     }
+    bool savesWithoutUndoCopy() const override { return withoutUndoCopy; }
     QString playlistEdited() const override { return playlistEdit ? QStringLiteral("a playlist") : QString(); }
     std::vector<gui::BackupTarget> filesToBackup(gui::SaveContext &) const override
     {
@@ -120,6 +121,8 @@ public:
     std::function<void(gui::SaveContext &)> instead;
     // Its undo copy is made while it is applied.
     bool playlistEdit = false;
+    // May go on with no backup.
+    static inline bool withoutUndoCopy = false;
 
 private:
     std::string m_id;
@@ -327,6 +330,7 @@ int main(int argc, char **argv)
         const std::string *failing = nullptr;  // the content whose folder flush fails
         const std::string *failingIn = nullptr;
         std::string failFolder;  // or every flush of the folders under this one
+        std::errc lostTo = std::errc::io_error;
         int rewritten = 0;       // folder flushes after the failure with the old content in place
         bool failed = false;
         const auto watch = [&](const std::string &folder) -> std::error_code {
@@ -336,7 +340,7 @@ int main(int argc, char **argv)
                     && contentOf(*failingIn) == *failing && !failed;
             if (now) {
                 failed = true;
-                return std::make_error_code(std::errc::io_error);
+                return std::make_error_code(lostTo);
             }
             rewritten += failed && folder == stick && contentOf(one) == "old one" ? 1 : 0;
             return {};
@@ -378,7 +382,7 @@ int main(int argc, char **argv)
         check(says(stopped, notTaken) && !says(stopped, "Nothing was changed") && Replace::applied == "replace:1",
               "a lost flush stops the save before the next change: " + stopped + " " + Replace::applied);
         check(contentOf(one) == "old one" && contentOf(two) == "old two", "and what it wrote goes back");
-        check(records() == 1 && noted() == 1 && says(stopped, "backup is kept"),
+        check(records() == 1 && noted() == 1 && says(stopped, "restores this save's backup"),
               "its backup stays, and the note of it: " + std::to_string(records()) + " " + std::to_string(noted()));
         // Reads as it was, from memory: written again all the same.
         const std::string same = "old one";
@@ -411,7 +415,10 @@ int main(int argc, char **argv)
             ctx.joinUndoCopy();
             wentOn = true;
         };
+        const auto notedBefore = noted();
         const std::string alongside = text(run(newOne), "error");
+        check(records() == recordsBefore && noted() == notedBefore,
+              "nothing written, so no backup left and no note of it: " + std::to_string(records()));
         check(failed && says(alongside, notTaken) && says(alongside, "Nothing was changed") && !wentOn,
               "a lost flush of a backup made meanwhile: " + alongside);
         playlistEdit = false;
@@ -436,7 +443,24 @@ int main(int argc, char **argv)
         const std::string atEnd = text(run(newOne), "error");
         check(failed && says(atEnd, notTaken) && contentOf(one) == "old one" && contentOf(two) == "old two",
               "a lost flush at the end of a save takes it back: " + atEnd);
+        check(atEnd.find(notTaken) == atEnd.rfind(notTaken), "and is said once: " + atEnd);
         instead = {};
+        // Full, not failing.
+        lostTo = std::errc::no_space_on_device;
+        const std::string full = text(run(newOne), "error");
+        check(says(full, notTaken) && says(full, "because it is full") && !says(full, "failing"), "a full stick: " + full);
+        lostTo = std::errc::io_error;
+        // A save that went on with no backup promises none.
+        infrastructure::setDurableStepFailureForTests([&](const std::string &path, infrastructure::DurableStep) {
+            return path.rfind(backups, 0) == 0 ? ENOSPC : 0;
+        });
+        Replace::withoutUndoCopy = true;
+        const std::string without = text(run(newOne), "error");
+        Replace::withoutUndoCopy = false;
+        infrastructure::setDurableStepFailureForTests({});
+        check(says(without, notTaken) && says(without, "then save again") && !says(without, "backup")
+                  && !says(without, "Undo Last Save") && contentOf(one) == "old one",
+              "a save without a backup: " + without);
         // Another stick's, or this computer's.
         failFolder.clear();
         failing = nullptr;
