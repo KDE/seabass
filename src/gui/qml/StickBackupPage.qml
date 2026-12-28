@@ -838,6 +838,7 @@ Page {
                                     color: Theme.textMuted
                                 }
                                 TextField {
+                                    id: backupNameField
                                     objectName: "backupNameField"
                                     Layout.fillWidth: true
                                     enabled: root.controller.busy !== true
@@ -882,7 +883,13 @@ Page {
                                 text: "Back Up Now"
                                 highlighted: true
                                 enabled: root.canBackUp
-                                onClicked: root.controller.backUp()
+                                // The name first: where a click does not
+                                // take the focus (macOS), the field has
+                                // not handed it over yet (#536).
+                                onClicked: {
+                                    root.controller.backupName = backupNameField.text;
+                                    root.controller.backUp();
+                                }
                             }
                             Label {
                                 Layout.alignment: Qt.AlignRight

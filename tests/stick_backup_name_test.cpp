@@ -141,6 +141,8 @@ int main(int argc, char **argv)
         assert(BackupStick::execute(options).status == BackupOutcomeStatus::Complete);
     }
     const QByteArray thirdSha = sha(third);
+    const fs::path thirdKept = scratch / "THIRD as made.zip";
+    fs::copy_file(third, thirdKept);
 
     // A volume with an identifier of its own: the library here cannot be
     // read, so without one every run would be beside the last (#243,
@@ -640,6 +642,40 @@ int main(int argc, char **argv)
                 std::cout << "ok: refused, and not exchanged for the one beside it (" << other.what << ")\n";
             }
         }
+    }
+
+    // ---- a name typed and Back Up Now at once, its preview not back yet (#536) ----
+    {
+        const fs::path dir = scratch / "Typed and clicked";
+        controller.configure(QStringLiteral("MYSTICK"), pathToQString(stick / "PIONEER"), QString(), pathToQString(dir));
+        settle(controller, previews);
+        controller.backUp();
+        settle(controller, previews);
+        const QByteArray oldSha = sha(dir / "MYSTICK.zip");
+        assert(!oldSha.isEmpty());
+        // Something an update of the old one would take over.
+        writeFile(stick / "Contents" / "later.mp3", std::string(15'000, 'l'));
+        controller.setBackupName(QStringLiteral("NEW"));
+        assert(controller.previewing());
+        controller.backUp();
+        assert(controller.busy());
+        settle(controller, previews);
+        assert(fs::exists(dir / "NEW.zip") && endsWith(controller.archivePath(), "NEW.zip"));
+        assert(sha(dir / "MYSTICK.zip") == oldSha && "the old backup is byte for byte what it was");
+        assert(controller.errorMessage().isEmpty());
+        assert(controller.lastBackup().value("name").toString() == QStringLiteral("NEW"));
+        assert(controller.sinceLastBackup().value("added").toLongLong() == 0 && "the new one holds the whole stick");
+
+        // Another stick's backup has that name: it stays as it is.
+        fs::copy_file(thirdKept, dir / "THIRD.zip");
+        const QByteArray newSha = sha(dir / "NEW.zip");
+        controller.setBackupName(QStringLiteral("THIRD"));
+        controller.backUp();
+        settle(controller, previews);
+        assert(sha(dir / "THIRD.zip") == thirdSha && sha(dir / "NEW.zip") == newSha && sha(dir / "MYSTICK.zip") == oldSha);
+        fs::remove(stick / "Contents" / "later.mp3");
+        fs::remove_all(dir, ec);
+        std::cout << "ok: a name typed right before Back Up Now is the one that counts\n";
     }
 
     // ---- an archive not yet called after its stored name: moved, unless it is refused ----

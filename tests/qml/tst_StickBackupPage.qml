@@ -237,6 +237,24 @@ TestCase {
         verify(calls(page).indexOf("backUp") >= 0);
     }
 
+    // Where a click on a button does not take the focus, as on macOS, the
+    // name field never says it is done: the name typed is the one that
+    // counts all the same, and before the backup starts (#536).
+    function test_aNameJustTypedIsTheOneBackedUpUnder() {
+        const page = makePage({backupName: "STICK", backUp: function() { this.calls.push("backUp as " + this.backupName); }});
+        const field = findChild(page, "backupNameField");
+        const backUp = findChild(page, "backUpButton");
+        waitForPolish(page);
+        backUp.focusPolicy = Qt.TabFocus;  // what a button has on macOS
+        field.forceActiveFocus();
+        field.selectAll();
+        keyClick(Qt.Key_N);
+        compare(field.text, "n");
+        mouseClick(backUp);
+        compare(field.activeFocus, true, "the click left the focus where it was");
+        verify(calls(page).endsWith("backUp as n"), calls(page));
+    }
+
     function test_firstBackupWording() {
         var page = makePage({lastBackup: {exists: false}, deadSpace: {deadBytes: 0}});
         verify(findChild(page, "lastBackupLabel").text.indexOf("No backup") >= 0);
