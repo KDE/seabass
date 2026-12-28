@@ -19,9 +19,11 @@
 #include <iostream>
 #include <iterator>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
+#include "application/ports/progress_reporter.hpp"
 #include "domain/catalog_damage.hpp"
 #include "domain/track.hpp"
 #include "infrastructure/cleanup/unused_files_scan.hpp"
@@ -371,6 +373,110 @@ void unusedFilesCase(const fs::path &pdb, const std::string &bytes)
     std::cout << "Free Up Space beside a damaged text OK\n";
 }
 
+// A text that ends where the index of its page's rows begins is whole, one
+// that ends a byte later is not: it runs into the index.
+void rowsEndCase(const fs::path &pdb, const std::string &bytes, const Read &whole)
+{
+    using Track = domain::Track;
+    // The last row of its page: nothing but free space up to the index.
+    const int last = kAdded - 1;
+    const std::string n = number(last);
+    const struct
+    {
+        std::string text;
+        std::function<const std::string &(const Track &)> value;
+        std::function<bool(const Track &)> unread;
+    } texts[] = {
+        {"Zztitle" + n, [](const Track &t) -> const std::string & { return t.title; },
+         [](const Track &t) { return t.namesUnread; }},
+        {"Zzartist" + n, [](const Track &t) -> const std::string & { return t.artist; },
+         [](const Track &t) { return t.namesUnread; }},
+        {"Zzalbum" + n, [](const Track &t) -> const std::string & { return t.album; },
+         [](const Track &t) { return t.namesUnread; }},
+        {"Zzgenre" + n, [](const Track &t) -> const std::string & { return t.genre; },
+         [](const Track &t) { return t.genreUnread; }},
+        {"Zzkey" + n, [](const Track &t) -> const std::string & { return t.key; },
+         [](const Track &t) { return t.keyUnread; }},
+        {added(last).artworkPath, [](const Track &t) -> const std::string & { return t.artworkPath; },
+         [](const Track &t) { return t.artworkUnread; }},
+    };
+    const auto id = static_cast<std::uint32_t>(std::stoul(whole.added(last)->sourceId));
+    for (const auto &text : texts) {
+        std::size_t at = placeOf(bytes, text.text);
+        const std::size_t page = at / kPageSize * kPageSize;
+        const std::size_t rows = u32At(bytes, page + 24) & 0x1fff;
+        const std::size_t rowsEnd = page + kPageSize - 2 * rows - 4 * ((rows + 15) / 16);
+        // The index starts with where this row is. Moved on to where that
+        // byte is no letter: read as text, 0x80 and up would fail by itself.
+        std::string moved = bytes;
+        const std::size_t offset = u32At(bytes, rowsEnd) & 0xffff;
+        const std::size_t row = page + 40 + offset;
+        assert(row < at && at - row < 256 && "the last row of its page");
+        if ((offset & 0x80) != 0) {
+            const std::size_t end = bytes.find_last_not_of('\0', rowsEnd - 1) + 1;  // of the row's last text
+            const std::size_t to = (offset + (end - row) + 0xff) / 0x100 * 0x100;
+            assert(page + 40 + to + (end - row) < rowsEnd);
+            moved.replace(page + 40 + to, end - row, bytes, row, end - row);
+            moved.replace(row, end - row, end - row, '\0');
+            moved[rowsEnd] = static_cast<char>(to & 0xff);
+            moved[rowsEnd + 1] = static_cast<char>(to >> 8);
+            at += to - offset;
+        }
+        for (const std::size_t past : {0, 1}) {
+            const std::size_t size = rowsEnd + past - at;
+            std::string with = moved;
+            with[at] = LongAscii;
+            with[at + 1] = static_cast<char>(size & 0xff);
+            with[at + 2] = static_cast<char>(size >> 8);
+            const Read read = readWith(pdb, with);
+            assert(!read.damage.any() && read.tracks.size() == whole.tracks.size());
+            othersAreWhole(read, whole, text.text, last);
+            const Track *t = read.added(last);
+            assert(t);
+            if (text.unread(*t) != (past == 1) || text.value(*t).empty() != (past == 1)) {
+                std::cerr << text.text << ", " << past << " past the rows: " << text.value(*t).size() << " bytes, unread "
+                          << text.unread(*t) << "\n";
+                assert(false && "whole up to the index, damaged past it");
+            }
+            // The key of one track, looked up on its own, as the list has it.
+            const auto files =
+                infrastructure::rekordbox::findTrackFiles(pathToUtf8(pdb.parent_path().parent_path()), id, true);
+            assert(files && files->key.value_or("") == t->key);
+        }
+    }
+    std::cout << "texts up to the row index and past it OK\n";
+}
+
+// What fails beside the file is no damage of it: it stops the read, and no
+// track is both listed and counted as left out.
+void failingProgressCase(const fs::path &pdb, const std::string &bytes)
+{
+    struct Failing : application::ProgressReporter
+    {
+        void start(const std::string &, std::size_t) override {}
+        void tick(std::size_t current) override
+        {
+            if (current == 5) {
+                throw std::runtime_error("no bar");
+            }
+        }
+        void finish() override {}
+        void warn(const std::string &) override {}
+    } failing;
+    write(pdb, bytes);
+    KaitaiRekordboxReader reader(pathToUtf8(pdb.parent_path().parent_path()));
+    reader.setTolerateDamagedEntries(true);
+    reader.setProgressReporter(failing);
+    std::string said;
+    try {
+        (void)reader.readTracks();
+    } catch (const std::exception &e) {
+        said = e.what();
+    }
+    assert(said == "no bar" && !reader.damage().any());
+    std::cout << "a progress that fails OK\n";
+}
+
 // A page in the chain of a table that says it is of another one (#568): its
 // rows parsed as nothing, and nobody said that they were missing.
 void foreignPageCase(const fs::path &pdb, const std::string &bytes, const Read &whole)
@@ -492,6 +598,8 @@ int main(int argc, char **argv)
     lookupTablesCase(pdb, bytes, whole);
     playlistCase(pdb, bytes, whole);
     unusedFilesCase(pdb, bytes);
+    rowsEndCase(pdb, bytes, whole);
+    failingProgressCase(pdb, bytes);
     foreignPageCase(pdb, bytes, whole);
     healthyFilesCase(pathFromUtf8(argv[1]).parent_path(), scratch);
     fs::remove_all(scratch);

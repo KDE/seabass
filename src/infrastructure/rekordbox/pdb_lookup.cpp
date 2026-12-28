@@ -104,6 +104,45 @@ bool sqlTextEndsBefore(kaitai::kstream &io, std::int64_t at, std::int64_t end)
     return size >= 1 && at + size <= end;
 }
 
+void requireTextEndsBefore(Pdb::row_ref_t &row, std::int64_t place, std::int64_t rowsEnd)
+{
+    if (!sqlTextEndsBefore(*row._io(), std::int64_t{row.row_base()} + place, rowsEnd)) {
+        throw std::runtime_error("the length of the text is not one it can have");
+    }
+}
+
+// The places: specs/rekordbox_pdb.ksy. An artist or album says where its
+// name is, in one byte or, with that bit of its subtype set, in two.
+std::string lookupTextOf(Pdb::row_ref_t &row, Pdb::artist_row_t &artist, std::int64_t rowsEnd)
+{
+    requireTextEndsBefore(row, (artist.subtype() & 4) == 4 ? artist.ofs_name_far() : artist.ofs_name_near(), rowsEnd);
+    return sqlText(artist.name());
+}
+
+std::string lookupTextOf(Pdb::row_ref_t &row, Pdb::album_row_t &album, std::int64_t rowsEnd)
+{
+    requireTextEndsBefore(row, (album.subtype() & 4) == 4 ? album.ofs_name_far() : album.ofs_name_near(), rowsEnd);
+    return sqlText(album.name());
+}
+
+std::string lookupTextOf(Pdb::row_ref_t &row, Pdb::genre_row_t &genre, std::int64_t rowsEnd)
+{
+    requireTextEndsBefore(row, 4, rowsEnd);
+    return sqlText(genre.name());
+}
+
+std::string lookupTextOf(Pdb::row_ref_t &row, Pdb::key_row_t &key, std::int64_t rowsEnd)
+{
+    requireTextEndsBefore(row, 8, rowsEnd);
+    return sqlText(key.name());
+}
+
+std::string lookupTextOf(Pdb::row_ref_t &row, Pdb::artwork_row_t &artwork, std::int64_t rowsEnd)
+{
+    requireTextEndsBefore(row, 4, rowsEnd);
+    return sqlText(artwork.path());
+}
+
 std::string extAnlzPath(const std::string &pioneerRoot, const std::string &analyzePath)
 {
     std::string rel = analyzePath;
@@ -145,10 +184,10 @@ std::string keyNameOf(Pdb &pdb, uint32_t keyId)
             // it costs another track's key nothing.
             forEachRowOnPage(
                 *page,
-                [&](Pdb::row_ref_t &row, std::int64_t) {
+                [&](Pdb::row_ref_t &row, std::int64_t rowsEnd) {
                     auto *rowKey = row.present() ? dynamic_cast<Pdb::key_row_t *>(row.body()) : nullptr;
                     if (rowKey && rowKey->id() == keyId) {
-                        name = sqlText(rowKey->name());
+                        name = lookupTextOf(row, *rowKey, rowsEnd);
                     }
                 },
                 [](const std::exception &) {});

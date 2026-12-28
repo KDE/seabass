@@ -439,8 +439,8 @@ std::unordered_map<uint32_t, std::vector<domain::PlaylistMembership>> playlistMe
 // skipped and named on stderr; a track that points at it finds no row: a
 // genre then comes back genreUnread (the "could not be read" state), an
 // artist, album or key leaves its name empty and the track namesUnread.
-template<typename Row, typename TextOf>
-std::unordered_map<uint32_t, std::string> textsById(Pdb &pdb, Pdb::page_type_t type, const char *name, TextOf textOf)
+template<typename Row>
+std::unordered_map<uint32_t, std::string> textsById(Pdb &pdb, Pdb::page_type_t type, const char *name)
 {
     std::unordered_map<uint32_t, std::string> texts;
     for (const auto &table : *pdb.tables()) {
@@ -450,9 +450,9 @@ std::unordered_map<uint32_t, std::string> textsById(Pdb &pdb, Pdb::page_type_t t
         const auto readPage = [&](Pdb::page_t *page) {
             forEachRowOnPage(
                 *page,
-                [&](Pdb::row_ref_t &row, std::int64_t) {
+                [&](Pdb::row_ref_t &row, std::int64_t rowsEnd) {
                     if (auto *body = row.present() ? dynamic_cast<Row *>(row.body()) : nullptr) {
-                        texts[body->id()] = sqlText(textOf(*body));
+                        texts[body->id()] = lookupTextOf(row, *body, rowsEnd);
                     }
                 },
                 [&](const std::exception &e) {
@@ -485,9 +485,7 @@ constexpr TrackText FilePathText{20, &Pdb::track_row_t::file_path};
 // row's other texts (#566).
 std::string textOfTrack(Pdb::row_ref_t &row, Pdb::track_row_t &track, const TrackText &which, std::int64_t rowsEnd)
 {
-    if (!sqlTextEndsBefore(*row._io(), std::int64_t{row.row_base()} + track.ofs_strings()->at(which.place), rowsEnd)) {
-        throw std::runtime_error("the length of the text is not one it can have");
-    }
+    requireTextEndsBefore(row, track.ofs_strings()->at(which.place), rowsEnd);
     return sqlText((track.*which.text)());
 }
 
@@ -714,30 +712,25 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
 
     // Artist names live in their own normalized table; track rows only
     // carry an artist_id foreign key into it.
-    const auto artistNameById = textsById<Pdb::artist_row_t>(pdb, Pdb::PAGE_TYPE_ARTISTS, "artists",
-                                                             [](auto &row) { return row.name(); });
+    const auto artistNameById = textsById<Pdb::artist_row_t>(pdb, Pdb::PAGE_TYPE_ARTISTS, "artists");
 
     // Album titles, same shape as artists above: their own normalized
     // table, with track rows carrying an album_id into it. A track with
     // no album has album_id 0, which matches no row and correctly leaves
     // the field empty.
-    const auto albumNameById = textsById<Pdb::album_row_t>(pdb, Pdb::PAGE_TYPE_ALBUMS, "albums",
-                                                           [](auto &row) { return row.name(); });
+    const auto albumNameById = textsById<Pdb::album_row_t>(pdb, Pdb::PAGE_TYPE_ALBUMS, "albums");
 
     // Genre names (#368): a track's genre_id 0 means none and matches no
     // row; a row with an empty name stays empty, which also means none.
-    const auto genreNameById = textsById<Pdb::genre_row_t>(pdb, Pdb::PAGE_TYPE_GENRES, "genres",
-                                                           [](auto &row) { return row.name(); });
+    const auto genreNameById = textsById<Pdb::genre_row_t>(pdb, Pdb::PAGE_TYPE_GENRES, "genres");
 
     // Musical key names live in their own table; track rows only carry a
     // key_id foreign key into it.
-    const auto keyNameById = textsById<Pdb::key_row_t>(pdb, Pdb::PAGE_TYPE_KEYS, "keys",
-                                                       [](auto &row) { return row.name(); });
+    const auto keyNameById = textsById<Pdb::key_row_t>(pdb, Pdb::PAGE_TYPE_KEYS, "keys");
 
     // Cover art images live in their own table; track rows only carry an
     // artwork_id foreign key into it.
-    const auto artworkPathById = textsById<Pdb::artwork_row_t>(pdb, Pdb::PAGE_TYPE_ARTWORK, "artwork",
-                                                               [](auto &row) { return row.path(); });
+    const auto artworkPathById = textsById<Pdb::artwork_row_t>(pdb, Pdb::PAGE_TYPE_ARTWORK, "artwork");
 
     // Playlists: track id -> playlist path(s), see playlistMembershipsOf.
     // A damaged playlist entry (#508) costs the playlists, all of them: a
@@ -777,10 +770,12 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
 
         const auto readPage = [&](Pdb::page_t *page) {
             std::string rowNamed;  // for the warning, once its id is read
+            bool reading = true;   // what throws is the row's, not ours
             forEachRowOnPage(
                 *page,
                 [&](Pdb::row_ref_t &row, std::int64_t rowsEnd) {
                     rowNamed.clear();
+                    reading = true;
                     if (!row.present()) {
                         return;
                     }
@@ -794,6 +789,7 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
                     }
                     rowNamed = " id=" + std::to_string(rowTrack->id());
                     const std::string trackFilePath = textOfTrack(row, *rowTrack, FilePathText, rowsEnd);
+                    reading = false;  // the other texts are asked for one by one
                     const auto textOf = [&](const TrackText &which, const char *field, bool &unread) -> std::string {
                         try {
                             return textOfTrack(row, *rowTrack, which, rowsEnd);
@@ -929,6 +925,9 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
                     m_cancel.throwIfCancelled();
                 },
                 [&](const std::exception &e) {
+                    if (!reading) {
+                        throw;  // the progress, say: no damage, and it stops the read
+                    }
                     ++m_damage.tracksLeftOut;
                     std::cerr << "warning: export.pdb track row" << rowNamed
                               << " is damaged and was left out, its file path does not read: " << e.what() << "\n";

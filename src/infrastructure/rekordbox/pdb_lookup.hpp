@@ -99,6 +99,18 @@ std::optional<std::int64_t> pageRowsEnd(rekordbox_pdb_t::page_t &page);
 // leaves the page's stream failed for everything read from it afterwards.
 bool sqlTextEndsBefore(kaitai::kstream &io, std::int64_t at, std::int64_t end);
 
+// Throws unless the row's text `place` bytes into it ends before `rowsEnd`,
+// where the index of the page's rows begins: one that runs into the index
+// is damaged, whatever its bytes read as.
+void requireTextEndsBefore(rekordbox_pdb_t::row_ref_t &row, std::int64_t place, std::int64_t rowsEnd);
+
+// The one text of a row of a lookup table. Throws for a damaged one.
+std::string lookupTextOf(rekordbox_pdb_t::row_ref_t &row, rekordbox_pdb_t::artist_row_t &artist, std::int64_t rowsEnd);
+std::string lookupTextOf(rekordbox_pdb_t::row_ref_t &row, rekordbox_pdb_t::album_row_t &album, std::int64_t rowsEnd);
+std::string lookupTextOf(rekordbox_pdb_t::row_ref_t &row, rekordbox_pdb_t::genre_row_t &genre, std::int64_t rowsEnd);
+std::string lookupTextOf(rekordbox_pdb_t::row_ref_t &row, rekordbox_pdb_t::key_row_t &key, std::int64_t rowsEnd);
+std::string lookupTextOf(rekordbox_pdb_t::row_ref_t &row, rekordbox_pdb_t::artwork_row_t &artwork, std::int64_t rowsEnd);
+
 // Calls visit(row, rowsEnd) for every place in the row index of a data
 // page, present or not. One that throws costs that row alone (#566): lost(e)
 // is called for it, and the rest of the page is read from the page opened
