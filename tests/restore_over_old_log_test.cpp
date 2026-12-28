@@ -22,6 +22,7 @@
 #include <cassert>
 #include <chrono>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -35,8 +36,10 @@
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/file_holders.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/settle_for_put_back.hpp"
 #include "infrastructure/stick_backup/backup_manifest.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
 #include "infrastructure/stick_backup/restore_aside_record.hpp"
@@ -1250,6 +1253,62 @@ void emptiedJournalHeldForAMoment(const Kind &kind)
     }
 }
 
+// Another program has the database open and shares it, as SQLite and so
+// Engine DJ does (#520), while a log lies beside it. It writes the database
+// and lets go, the log as it was. The put-back leaves the database to it, and
+// the log where it is: that program may have been in the middle of using it
+// (a -journal that repairs a half-written database, a -wal partly folded in),
+// so it is not known to be of an older one.
+void sharedHolderKeepsItsLog(const Kind &kind)
+{
+    using namespace seabass::infrastructure;
+    Case c(kind);
+    const fs::path db = c.root / "work" / "shared.db";
+    const fs::path log = fs::path(db).concat("-wal");
+    {
+        const fs::path work = c.root / "work" / "open.db";
+        const auto open = kind.open(work);
+        open->query("PRAGMA journal_mode = WAL;");
+        open->query("PRAGMA wal_autocheckpoint = 0;");
+        fill(*open, "in the log", 50);
+        for (const char *part : {"", "-wal"}) {
+            fs::copy_file(fs::path(work).concat(part), fs::path(db).concat(part));
+        }
+    }
+    const std::string logBefore = readFile(log);
+    std::string theirs = readFile(db);
+    theirs[theirs.size() / 2] = static_cast<char>(theirs[theirs.size() / 2] ^ 0x5A);
+    // It has the database until its sixth question, writes it then and lets go.
+    int asked = 0;
+    whoHasOpenForTesting() = [&](const std::string &file) -> std::optional<FileHolders> {
+        if (file != pathToUtf8(db) || asked > 6) {
+            return FileHolders{FileHolders::Answer::Nobody, {}};
+        }
+        if (++asked > 6) {
+            writeFile(db, theirs, Mtime + 60);
+            return FileHolders{FileHolders::Answer::Nobody, {}};
+        }
+        return FileHolders{FileHolders::Answer::Others, {{4242, "Engine DJ"}}};
+    };
+    DatabasePutBack putBack;
+    putBack.target = db;
+    putBack.stickGone = [] { return false; };
+    putBack.writeTo = [](const std::string &path) {
+        writeFile(seabass::pathFromUtf8(path), "the older one", Mtime);
+        return true;
+    };
+    std::string failure;
+    std::function<MayReplace()> stillSame;
+    const PutBackPrepared prepared = settleForPutBack(putBack, failure, stillSame);
+    whoHasOpenForTesting() = nullptr;
+    const std::string what = kind.name + ", shared by another program that writes it and lets go: ";
+    expect(asked > 6, what + "it was asked " + std::to_string(asked) + " times, and let go");
+    expect(prepared == PutBackPrepared::Failed, what + "not put back: " + failure);
+    expect(readFile(db) == theirs, what + "the database is theirs");
+    expect(fs::exists(log) && readFile(log) == logBefore && !logBefore.empty(), what + "the log stays where it is, as it was");
+    expect(!fs::exists(fs::path(log).concat(SetAsideSuffix)), what + "nothing is set aside");
+}
+
 }  // namespace
 
 int main()
@@ -1257,6 +1316,7 @@ int main()
     const Kind kinds[] = {{"m.db", fs::path("Engine Library") / "Database2" / "m.db", false},
                           {"exportLibrary.db", fs::path("PIONEER") / "rekordbox" / "exportLibrary.db", true}};
     emptiedJournalHeldForAMoment(kinds[0]);
+    sharedHolderKeepsItsLog(kinds[0]);
     for (const Kind &kind : kinds) {
         settledOnlyWithAYes(kind);
         for (const How how : {How::Restore, How::Exact, How::Clone}) {
