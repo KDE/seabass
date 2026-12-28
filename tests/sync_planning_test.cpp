@@ -963,6 +963,10 @@ void runLastCheckRules()
                              const std::string &text) {
         return lastCheckProblem(source, target, written, text, {}, false, tol, tol);
     };
+    const auto asked = [&](const Track &source, const Track &target, const std::vector<CuePoint> &written,
+                           const std::string &text) {
+        return lastCheckProblem(source, target, written, text, {}, true, tol, tol);
+    };
     const auto expectFails = [](const std::string &name, const std::string &why, const std::string &rule) {
         check(why.rfind(rule, 0) == 0, name, "fails rule " + rule + ", got \"" + why + "\"");
     };
@@ -988,16 +992,26 @@ void runLastCheckRules()
         const Track e = side("engine", {hot(4, 89975.0), loop(4, 45414.0, 47381.0)});
         const Track r = side("rekordbox", {loop(4, 90000.0, 94000.0)});
         const std::vector<CuePoint> ontoR{hot(4, 89975.0), loop(1, 45414.0, 47381.0)};
-        expectFails("r5-check-516-pad-name-is-not-the-loop", problem(e, r, ontoR, "Pad 4: Engine DJ 1:29.975"), "4:");
+        expectFails("r5-check-516-pad-name-is-not-the-loop", asked(e, r, ontoR, "Pad 4: Engine DJ 1:29.975"), "4:");
         expectPasses("r5-check-516-loop-named-by-place",
-                     problem(e, r, ontoR, "Pad 4: Engine DJ 1:29.975, rekordbox loop (1:30.000 to 1:34.000)"));
+                     asked(e, r, ontoR, "Pad 4: Engine DJ 1:29.975, rekordbox loop (1:30.000 to 1:34.000)"));
         // The source's own label names its own loop, not the target's loss.
         const std::vector<CuePoint> ontoE{loop(4, 90000.0, 94000.0)};
         expectFails("r5-check-516-source-label-is-not-a-loss-said",
-                    problem(r, e, ontoE, "Pad 4: rekordbox loop (1:30.000 to 1:34.000), Engine DJ 1:29.975"), "4:");
+                    asked(r, e, ontoE, "Pad 4: rekordbox loop (1:30.000 to 1:34.000), Engine DJ 1:29.975"), "4:");
         expectPasses("r5-check-516-target-loop-named-by-place",
-                     problem(r, e, ontoE,
+                     asked(r, e, ontoE,
                              "Pad 4: rekordbox loop (1:30.000 to 1:34.000), Engine DJ 1:29.975, loop (0:45.414 to 0:47.381)"));
+    }
+    // #516 round 2: an Export row names the loop it changed by the record's
+    // place, which Engine's own may be 1 ms off. The row says "pad 4", and
+    // on the merge (no question) "pad 4" says which loop goes.
+    {
+        const Track r = side("rekordbox", {loop(4, 90000.0, 94000.0)});
+        const Track e = side("engine", {loop(4, 45414.0, 47381.0)});
+        const std::vector<CuePoint> ontoE{loop(4, 90000.0, 94000.0)};
+        expectPasses("r5-check-516-export-row-record-1-ms-off",
+                     problem(r, e, ontoE, "rekordbox set pad 4 to loop (1:30.000 to 1:34.000) (was loop 0:45.413)"));
     }
     // S2: a hot cue of rekordbox's replaced by a memory cue at its place is
     // gone as a hot cue.
@@ -1156,6 +1170,17 @@ void runBothLoops516(bool engineIsA, const std::string &order)
               "rekordbox wins writes what it did" + said(plan));
         check(sameWrites(engineIsA ? plan.cuesIfAWins : plan.cuesIfBWins, engineWins), name,
               "Engine DJ wins writes what it did" + said(plan));
+    }
+    // Two pads whose loops end differently: both answers pass the last check
+    // and the track is not held out ("Pad 2 loop ends differ ..., and 1 more
+    // pad differs").
+    {
+        const std::string name = "516-two-pads-ends-differ" + order;
+        const SyncPlan plan = planOf(side("rekordbox", {loop(2, 15000.0, 23265.0), loop(4, 50000.0, 52000.0)}),
+                                     side("engine", {loop(2, 15000.0, 24000.0), loop(4, 50000.0, 53000.0)}), engineIsA);
+        check(plan.offersA && plan.offersB && plan.lastCheck.empty(), name,
+              "both answers stay offered, got lastCheck \"" + plan.lastCheck + "\"" + said(plan));
+        check(plan.reason != SyncPlan::Reason::LoopsHeldOut, name, "not held out" + said(plan));
     }
     // A pad whose loops differ only in their end keeps its own text.
     {

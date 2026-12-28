@@ -232,8 +232,10 @@ std::string lastCheckProblem(const Track &source, const Track &target, const std
             return false;
         }
         // #516: where the source holds another loop on this pad, "pad 4"
-        // does not say which loop goes: only its place does.
-        if (cue.isLoop
+        // does not say which loop goes: only its place does. Only a question
+        // that names no further pads says it so: an Export row names the
+        // record's place, and the merge names its pads.
+        if (question && !morePads && cue.isLoop
             && std::any_of(from.begin(), from.end(), [&](const CuePoint &c) {
                    return c.isLoop && onPad(c) && c.hotCueNumber == cue.hotCueNumber && !atPlace(c, cue, placeMs);
                })) {
