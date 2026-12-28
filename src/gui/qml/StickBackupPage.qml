@@ -31,6 +31,24 @@ Page {
     // shows the refusal banner from this so it reacts within the guard's
     // 3 s poll, not only when the controller last refreshed.
     property string conflictingSoftware: ""
+
+    // The home screen's advisor; null: nothing is said of what a backup
+    // replaces.
+    property var backupAdvisor: null
+    // Its word on this stick, while it is about the file Back Up Now
+    // updates, as that file is now: after a backup it is out of date.
+    readonly property var ownBackupAdvice: {
+        const all = root.backupAdvisor ? root.backupAdvisor.advice : null;
+        const advice = all ? all[root.controller.stickRoot] : null;
+        return advice && root.hasBackup && advice.backupPath === root.controller.archivePath
+            && advice.backupCreatedAt === root.lastBackup.createdAt ? advice : null;
+    }
+    readonly property string replacedLibrary: root.ownBackupAdvice === null ? ""
+        : root.ownBackupAdvice.state === "behind-backup" ? "This stick's backup holds a newer library than this stick."
+        : root.ownBackupAdvice.state === "different-library" ? "This stick's backup holds a different library."
+        : root.ownBackupAdvice.newerUnknown === true ? "The library on this stick is not the one in its last backup, and "
+            + "Seabass cannot tell which is newer."
+        : ""
     signal restoreRequested(string stickLabel, string stickRoot, string archivePath)
 
     readonly property var lastBackup: controller.lastBackup || ({})
@@ -673,6 +691,12 @@ Page {
                     + "still works and is worth doing now, since reading is all a backup does, but this will be "
                     + "an emergency copy: it holds whatever could still be read off a damaged stick, and it "
                     + "is marked as such. Restore it onto a working library only as a last resort."
+            }
+            WarningBanner {
+                objectName: "replacesLibraryBanner"
+                visible: root.replacedLibrary.length > 0 && root.controller.busy !== true
+                text: root.replacedLibrary + " Backing up now replaces the library in the backup. To keep both, give this "
+                    + "backup a new name."
             }
             StickWriteWarning {
                 visible: root.controller.backingUp === true

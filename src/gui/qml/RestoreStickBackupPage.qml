@@ -1084,7 +1084,8 @@ Page {
                                  + "which is newer. Restoring replaces the library on the stick. To keep both, first "
                                  + "back the stick up under a new name."
                                : "Update the full stick backup: " + root.targetAdvice.detail
-                                 + " Restoring now replaces those changes; back the stick up first to keep them.")
+                                 + " Restoring now replaces those changes. To keep them, first back the stick up under a "
+                                 + "new name: updating its backup would replace the one you may want to restore.")
                             : ""
                     }
                     GridLayout {

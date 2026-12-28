@@ -1914,6 +1914,7 @@ ApplicationWindow {
         id: stickBackupPageComponent
         StickBackupPage {
             appSettingsController: appSettingsCtrl
+            backupAdvisor: backupAdvisorCtrl
             // `controller` comes from StickJobs (openStickBackup()), so a
             // backup goes on when this page is left, and is given back
             // when the page goes (#342).

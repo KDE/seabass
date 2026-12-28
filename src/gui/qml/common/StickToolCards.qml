@@ -744,6 +744,10 @@ Item {
                     case "outdated": return root.advice.newerUnknown === true ? root.advice.detail + pending
                         : "Update the full stick backup: " + root.advice.detail + pending;
                     case "current": return "Full stick backup is up to date" + pending;
+                    // Its backup is updated in place (#537).
+                    case "behind-backup":
+                    case "different-library": return root.advice.detail + " Backing up can replace the one in the backup. "
+                        + "To keep both, give the new backup a new name." + pending;
                     default: return "Back up the whole stick into one file on this computer";
                     }
                 }
