@@ -44,14 +44,23 @@ struct PlayerAnlzStub
 
 PlayerAnlzStub playerAnlzStubFor(const std::string &datBytes, const std::string &trackPath);
 
-// The track path (UTF-8, "/Contents/...") the PPTH of a .DAT names, where
-// its legacy cue lists hold a cue or do not decode, or its beat grid has
-// beats: a file a player may have saved a DJ's cues or grid into, which
-// Free Up Space leaves alone while that track is on the stick (#550).
-// Nothing for any other file, for a PPTH that is no UTF-16 (a lone
-// surrogate), and for one that is no plain path below the stick's root:
-// "/" alone, a ".." step, a second leading slash, a ":".
-std::optional<std::string> trackPathOfPlayerDat(const std::string &datBytes);
+// What a .DAT with no .EXT or .2EX beside it is to Free Up Space (#550):
+// a file a player may have saved a DJ's cues or grid into, when its legacy
+// cue lists hold a cue or do not decode, or its beat grid has beats.
+// - NotAPlayers: none of that, or not an analysis file at all.
+// - ForTrack: such a file, for the track (UTF-8, "/Contents/...") its
+//   PPTH names: kept while that track is on the stick.
+// - CannotTell: such a file whose PPTH is missing, no UTF-16 (a lone
+//   surrogate), or no plain path below the stick's root ("/" alone, a
+//   ".." step, a second leading slash, a ":"): kept, as whether its
+//   track is there cannot be told.
+struct PlayerDat
+{
+    enum class Kind { NotAPlayers, ForTrack, CannotTell };
+    Kind kind = Kind::NotAPlayers;
+    std::string trackPath;  // ForTrack only
+};
+PlayerDat playerDatOf(const std::string &datBytes);
 
 // Whether two lists of cues for one track would take one place: a hot cue
 // on the same pad, or any two cues less than domain::CueFallbackToleranceMs

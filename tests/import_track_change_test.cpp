@@ -2371,10 +2371,15 @@ int main(int argc, char **argv)
             std::string analysisFile;
         };
         const auto exportOnto = [&](const fs::path &other, const std::string &name, double playerMs, std::pair<fs::path, std::string> *planted,
-                                    bool grid = false) {
+                                    bool grid = false,
+                                    const std::function<void(const testing::EngineChangeStick &)> &plant = {}) {
             const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, name);
             testing::levelImportCounter(stick);
-            *planted = playerFile(stick, playerMs, grid);
+            if (plant) {
+                plant(stick);
+            } else {
+                *planted = playerFile(stick, playerMs, grid);
+            }
             auto change = std::make_shared<ImportTrackChange>(pathToUtf8(other / pathFromUtf8(place.substr(1))),
                                                               pathToQString(stick.root), stick.pioneerPath(),
                                                               stick.enginePath(), description(place), AllThree, 1);
@@ -2479,6 +2484,45 @@ int main(int argc, char **argv)
                    && "a player's file with a grid and cues: kept as for a clash");
             assert(!done.saved.notes.filter(QStringLiteral("a player saved cue points for it")).isEmpty() && "said");
             std::cout << "case 23d (a player's file with a grid and a cue: kept, the track in without analysis files, said) OK\n";
+        }
+        {
+            // A track deleted and imported again: its old set (a .DAT with a
+            // grid and cues, and an .EXT) still in the folder, named by no
+            // row. A whole set is no player's file: the copy takes ANLZ0001,
+            // with its waveform, and the old set stays as it was.
+            const fs::path other = otherStick("OTHERSTICK550e", true);
+            const fs::path from = other / "PIONEER" / "USBANLZ" / "P001" / "00000001";
+            std::map<std::string, std::string> old;
+            fs::path stickRoot;
+            std::pair<fs::path, std::string> unused;
+            const Carried done = exportOnto(other, "import_track_550e", 0.0, &unused, false,
+                                            [&](const testing::EngineChangeStick &stick) {
+                                                stickRoot = stick.root;
+                                                const fs::path folder =
+                                                    stick.root / pathFromUtf8(infrastructure::rekordbox::anlzFolderFor(place).substr(1));
+                                                fs::create_directories(folder);
+                                                for (const std::string extension : {"DAT", "EXT"}) {
+                                                    fs::copy_file(from / ("ANLZ0000." + extension), folder / ("ANLZ0000." + extension));
+                                                    old[(folder / ("ANLZ0000." + extension)).string()] =
+                                                        testing::fileBytes(folder / ("ANLZ0000." + extension));
+                                                }
+                                            });
+            if (!done.saved.error.isEmpty()) {
+                std::cerr << "old set: the import said: " << done.saved.error.toStdString() << "\n";
+            }
+            assert(done.saved.error.isEmpty());
+            if (done.analysisFile != infrastructure::rekordbox::anlzFolderFor(place) + "/ANLZ0001.DAT") {
+                std::cerr << "old set: the copy has '" << done.analysisFile << "'\n";
+            }
+            assert(done.analysisFile == infrastructure::rekordbox::anlzFolderFor(place) + "/ANLZ0001.DAT" && "the next number");
+            const std::string stem = infrastructure::rekordbox::anlzFolderFor(place).substr(1) + "/ANLZ0001.";
+            assert(fs::exists(stickRoot / pathFromUtf8(stem + "EXT")) && fs::exists(stickRoot / pathFromUtf8(stem + "2EX"))
+                   && "with its waveform");
+            for (const auto &[path, bytes] : old) {
+                assert(testing::fileBytes(fs::path(path)) == bytes && "the old set as it was");
+            }
+            std::cout << "case 23e (an old set with a grid, cues and an .EXT, named by no row: the copy takes ANLZ0001, "
+                         "with its waveform) OK\n";
         }
     }
 

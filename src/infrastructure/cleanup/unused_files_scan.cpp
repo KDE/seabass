@@ -482,14 +482,20 @@ UnusedFilesScan scanUnusedFiles(const std::string &stickRoot, const std::vector<
                 ++keptForPlayer;
                 continue;
             }
-            if (const auto track = rekordbox::trackPathOfPlayerDat(bytes)) {
+            const rekordbox::PlayerDat player = rekordbox::playerDatOf(bytes);
+            if (player.kind != rekordbox::PlayerDat::Kind::NotAPlayers) {
+                // Whose it is cannot be told, or its track is there: kept.
                 bool there = true;
-                try {
-                    std::error_code missing;
-                    there = fs::symlink_status(longPathSafe(pathFromUtf8(stickRoot) / pathFromUtf8(track->substr(1))), missing).type()
-                            != fs::file_type::not_found;
-                } catch (const std::exception &) {
-                    // A path this system cannot name: not known to be gone.
+                if (player.kind == rekordbox::PlayerDat::Kind::ForTrack) {
+                    try {
+                        std::error_code missing;
+                        there = fs::symlink_status(longPathSafe(pathFromUtf8(stickRoot) / pathFromUtf8(player.trackPath.substr(1))),
+                                                   missing)
+                                    .type()
+                                != fs::file_type::not_found;
+                    } catch (const std::exception &) {
+                        // A path this system cannot name: not known to be gone.
+                    }
                 }
                 if (there) {
                     ++keptForPlayer;

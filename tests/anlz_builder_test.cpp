@@ -843,7 +843,7 @@ int main()
             const std::string griddedBytes = gridded.toBytes();
             assert(rekordbox::playerAnlzStubFor(griddedBytes, one).kind == Kind::NotTheTrack);
             // Its grid is kept off Free Up Space's list while the track is there.
-            assert(rekordbox::trackPathOfPlayerDat(griddedBytes) == std::optional<std::string>(one));
+            assert(rekordbox::playerDatOf(griddedBytes).trackPath == one);
             // A grid and cues: the DJ's, kept as for a clash.
             rekordbox::AnlzFile both = rekordbox::AnlzFile::fromBytes(withCues, "stub one");
             for (auto &section : both.sections) {
@@ -859,8 +859,8 @@ int main()
             assert(kept.kind == Kind::KeptWithGrid && kept.cues.empty());
         }
         // The track a .DAT with cues is for: none without cues.
-        assert(!rekordbox::trackPathOfPlayerDat(bytesOf(one)));
-        assert(rekordbox::trackPathOfPlayerDat(withCues) == std::optional<std::string>(one));
+        assert(rekordbox::playerDatOf(bytesOf(one)).kind == rekordbox::PlayerDat::Kind::NotAPlayers);
+        assert(rekordbox::playerDatOf(withCues).kind == rekordbox::PlayerDat::Kind::ForTrack && rekordbox::playerDatOf(withCues).trackPath == one);
         // A PPTH that is no path below the stick, or no UTF-16, names nothing.
         {
             const auto withPath = [&](const std::u16string &units) {
@@ -885,14 +885,14 @@ int main()
                 }
                 return odd.toBytes();
             };
-            assert(rekordbox::trackPathOfPlayerDat(withPath(u"/Contents/a.mp3")) == std::optional<std::string>("/Contents/a.mp3"));
-            assert(rekordbox::trackPathOfPlayerDat(withPath(u"/Contents/\U0001F3B5.mp3"))
-                   == std::optional<std::string>("/Contents/\xF0\x9F\x8E\xB5.mp3"));
+            assert(rekordbox::playerDatOf(withPath(u"/Contents/a.mp3")).trackPath == "/Contents/a.mp3");
+            assert(rekordbox::playerDatOf(withPath(u"/Contents/\U0001F3B5.mp3")).trackPath == "/Contents/\xF0\x9F\x8E\xB5.mp3");
             for (const std::u16string &bad : {std::u16string(u"/"), std::u16string(u"/Contents/../x.mp3"),
                                               std::u16string(u"/.."), std::u16string(u"//server/x.mp3"),
                                               std::u16string(u"/C:/x.mp3"), std::u16string(u"Contents/x.mp3"),
                                               std::u16string(u"/Contents/\xD83C.mp3"), std::u16string(u"/Contents/\xDFB5.mp3")}) {
-                assert(!rekordbox::trackPathOfPlayerDat(withPath(bad)));
+                // A player's file whose track cannot be told: kept.
+                assert(rekordbox::playerDatOf(withPath(bad)).kind == rekordbox::PlayerDat::Kind::CannotTell);
             }
         }
 

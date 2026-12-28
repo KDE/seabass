@@ -118,13 +118,14 @@ bool holdsBeats(const std::string &section)
 
 }  // namespace
 
-std::optional<std::string> trackPathOfPlayerDat(const std::string &datBytes)
+PlayerDat playerDatOf(const std::string &datBytes)
 {
+    PlayerDat result;
     AnlzFile file;
     try {
         file = AnlzFile::fromBytes(datBytes, "an analysis file");
     } catch (const std::exception &) {
-        return std::nullopt;
+        return result;
     }
     std::optional<std::string> path;
     bool named = false;
@@ -143,10 +144,16 @@ std::optional<std::string> trackPathOfPlayerDat(const std::string &datBytes)
             }
         }
     }
-    if (!kept || !path || !plainStickPath(*path)) {
-        return std::nullopt;
+    if (!kept) {
+        return result;
     }
-    return path;
+    if (!path || !plainStickPath(*path)) {
+        result.kind = PlayerDat::Kind::CannotTell;
+        return result;
+    }
+    result.kind = PlayerDat::Kind::ForTrack;
+    result.trackPath = *path;
+    return result;
 }
 
 PlayerAnlzStub playerAnlzStubFor(const std::string &datBytes, const std::string &trackPath)

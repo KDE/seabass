@@ -532,8 +532,8 @@ int main(int argc, char **argv)
             }
             put(usbanlz / "P076" / "0001FF6E" / "ANLZ0004.DAT", odd.toBytes());
             const UnusedFilesScan scan = scanOf(withPlayer);
-            check(scan.usable && names(scan).count("PIONEER/USBANLZ/P076/0001FF6E/ANLZ0004.DAT") == 1,
-                  "a damaged PPTH: the file is a leftover like any other, and the scan goes on");
+            check(scan.usable && names(scan).count("PIONEER/USBANLZ/P076/0001FF6E/ANLZ0004.DAT") == 0,
+                  "a damaged PPTH on a file with cues: whose it is cannot be told, so it is kept, and the scan goes on");
         }
     }
     // The stems.
