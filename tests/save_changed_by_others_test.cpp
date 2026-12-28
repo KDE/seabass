@@ -31,6 +31,7 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -855,6 +856,43 @@ int main()
         if (!logBeside) {
             check(seenByTheNextProgram(stick.db, Title) == "theirs", what + ": the next program finds their write");
         }
+        check(!result.error.contains(QStringLiteral("damaged")), what + ": the library is not called damaged");
+    }
+    {
+        // The same where the wait is in a finish hook, as a commit of
+        // export.pdb from its scratch copy is (#514 review round 3, S1): the
+        // hook fails, no change went back, and rollBackSave() is the first
+        // to close Seabass's connection.
+        const std::string what = "Cancel in a finish hook's wait, WAL m.db written in place meanwhile";
+        const Stick stick("cancel_in_hook", "wal");
+        const std::string theirs = theirBytes(stick.db);
+        bool walHadOurs = false;
+        std::unique_ptr<OtherProgram> running;
+        const SaveLoopResult result = stick.save({
+            ourEngineWrite(stick, &walHadOurs),
+            std::make_shared<ScriptedChange>("pdb", "rekordbox", pathToUtf8(stick.pdb), [&](SaveContext &ctx) {
+                ctx.onFinish([&](bool) {
+                    running = std::make_unique<OtherProgram>(stick.pdb, stick.db, theirs);
+                    const infrastructure::WaitForOpenFiles cancelled([&](const std::string &) { return !running->wrote(); },
+                                                                     [] {});
+                    if (!infrastructure::writeFileDurablyAtomic(pathToUtf8(stick.pdb), "pdb after")) {
+                        throw std::runtime_error("export.pdb not written: the wait for it was cancelled");
+                    }
+                });
+                return ChangeOutcome::success();
+            }),
+        });
+        const bool acted = running && running->wrote();
+        running.reset();
+        const fs::path wal = pathFromUtf8(pathToUtf8(stick.db) + "-wal");
+        std::cout << "info  " << what << ": " << result.error.toStdString() << "\n";
+        check(!result.error.isEmpty() && result.appliedIds.isEmpty(), what + ": the save went back");
+        check(walHadOurs && acted, what + ": our write was in m.db-wal, and they wrote m.db");
+        check(read(stick.pdb) == "pdb before", what + ": export.pdb is not written");
+        check(read(stick.db) == theirs, what + ": m.db is as the other program left it, nothing of ours played into it");
+        const bool logBeside = fs::exists(wal) && fs::file_size(wal) > 0;
+        check(!logBeside || result.error.contains(logStays(QStringLiteral("the Engine library"))),
+              what + ": a log of ours left beside it is said: " + result.error.toStdString());
         check(!result.error.contains(QStringLiteral("damaged")), what + ": the library is not called damaged");
     }
     {
