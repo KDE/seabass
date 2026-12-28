@@ -70,16 +70,24 @@
 //     (#377): the restore compares the stick's .DAT with the .DAT list the
 //     backup kept, so the cue's line starts at the DJ's place.
 // 32. Case 31 from a backup that kept no .DAT list: no line, as before.
+// 36. The page read the stick with its files, and the comparison finds them
+//     gone (#574): the cues go back with the beat grid, names too, into the
+//     files that were lost and nowhere else. The page's read is one the
+//     catalog cache still held, or the files went while the page was open,
+//     also where the page lists the track for its rating.
+// 37. The other way about: cues taken off on a player while the page is
+//     open, no file lost. The beat grid ticked alone leaves them off.
 //
 // To run one alone, the test takes its place in main()'s list: one more
 // than the number here for 3 to 28, its number for 30, 33 and 34 for 31
-// and 32.
+// and 32, 36 and 37 for 36 and 37.
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QSettings>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -411,9 +419,12 @@ struct Case
             }
         }
     }
-    void scan()
+    // `asHeld`: from what the catalog cache holds, not read anew first.
+    void scan(bool asHeld = false)
     {
-        tracksOf(root);
+        if (!asHeld) {
+            tracksOf(root);
+        }
         if (!controller) {
             controller = std::make_unique<MetadataRestoreController>();
             model = controller->proposals();
@@ -1745,6 +1756,181 @@ void extLostCueMovedSinceListOfAnotherFile()
     extLostCueMovedSince(DatList::OfAnotherFile);
 }
 
+// The catalog cache looks at the analysis files at most once in its window:
+// on a clock that stands still, so a slow machine is never past it unasked.
+class HeldClock
+{
+public:
+    HeldClock()
+    {
+        const auto start = std::chrono::steady_clock::now();
+        gui::LibraryCatalogCache::instance().setNowFnForTesting([start, on = m_on] { return start + on->load(); });
+    }
+    ~HeldClock()
+    {
+        gui::LibraryCatalogCache::instance().setNowFnForTesting([] { return std::chrono::steady_clock::now(); });
+    }
+    HeldClock(const HeldClock &) = delete;
+    HeldClock &operator=(const HeldClock &) = delete;
+    void pastTheWindow() { *m_on = m_on->load() + gui::LibraryCatalogCache::analysisCheckWindow() + std::chrono::seconds(1); }
+
+private:
+    std::shared_ptr<std::atomic<std::chrono::milliseconds>> m_on =
+        std::make_shared<std::atomic<std::chrono::milliseconds>>(std::chrono::milliseconds(0));
+};
+
+std::vector<domain::CuePoint> cuesOf(const std::vector<domain::Track> &tracks, const std::string &file,
+                                     const std::string &format)
+{
+    for (const auto &track : tracks) {
+        for (const auto &row : track.catalogRows) {
+            if (track.filePath == file && row.format == format) {
+                return row.cues;
+            }
+        }
+    }
+    return {};
+}
+
+// `cues` into the track's two files, as a player or an export leaves them.
+void writeRekordboxCues(const Case &c, const Picked &track, const std::vector<domain::CuePoint> &cues)
+{
+    for (const auto &one : c.tracks) {
+        for (const auto &row : one.catalogRows) {
+            if (one.filePath == track.file && row.format == Rekordbox) {
+                for (const char *extension : {"DAT", "EXT"}) {
+                    writeFile(track.part(extension), readFile(track.part(extension)));
+                }
+                infrastructure::rekordbox::RekordboxCueWriter writer(pathToUtf8(c.root / "PIONEER"));
+                writer.setNamesNewCues(true);
+                writer.writeCuesToAnalysisFile(row.analysisFile, cues);
+            }
+        }
+    }
+}
+
+// A named hot cue that rekordbox has and Engine has not, so Engine's cues
+// are fewer than the backup's: only then does the comparison offer the
+// backup's as the ones to take, and not as the ones that were lost.
+constexpr const char *NameEngineLacks = "Drop";
+void addCueEngineLacks(Case &c, const Picked &track)
+{
+    auto cues = cuesOf(c.tracks, track.file, Rekordbox);
+    domain::CuePoint more;
+    more.kind = domain::CuePoint::Kind::Hot;
+    more.hotCueNumber = 7;
+    more.positionMs = CueMoreMs;
+    more.comment = NameEngineLacks;
+    cues.push_back(more);
+    writeRekordboxCues(c, track, cues);
+    c.tracks = tracksOf(c.root);
+}
+
+enum class LostWhen { BeforeAHeldRead, PageOpen, PageOpenListedForItsRating };
+
+void filesLostBetweenTheReads(LostWhen when)
+{
+    const std::string at = when == LostWhen::BeforeAHeldRead ? "36, before the page's read, which the cache answers"
+        : when == LostWhen::PageOpen                         ? "36, while the page is open"
+                                                             : "36, while the page is open and lists it";
+    Case c("between-the-reads-" + std::to_string(static_cast<int>(when)));
+    const Picked lost = c.picked[0];
+    addCueEngineLacks(c, lost);
+    const auto rekordboxWas = cuesOf(c.tracks, lost.file, Rekordbox);
+    const auto oneLibraryWas = cuesOf(c.tracks, lost.file, local::AnalysisLibraryOneLibrary);
+    const auto engineWas = cuesOf(c.tracks, lost.file, Engine);
+    const auto datWas = olderCues(readFile(lost.dat));
+    check(hasCueMore(c.tracks, lost.file, Rekordbox) && !hasCueMore(c.tracks, lost.file, Engine) && !engineWas.empty()
+              && !datWas.empty(),
+          at + ": rekordbox has a cue that Engine lacks");
+    const bool listed = when == LostWhen::PageOpenListedForItsRating;
+    if (listed) {
+        c.ratedFile = lost.file;
+    }
+    c.backUp(false);
+
+    HeldClock clock;
+    if (when == LostWhen::BeforeAHeldRead) {
+        tracksOf(c.root);
+        lost.lose({"DAT", "EXT", "2EX"});
+        c.scan(/*asHeld=*/true);
+    } else {
+        c.scan();
+        lost.lose({"DAT", "EXT", "2EX"});
+    }
+    check((c.indexOf(lost) >= 0) == listed, at + ": the page's read saw the cues, so it offers none");
+    clock.pastTheWindow();
+    c.choose();
+    check(c.kindOf(lost) == Kind::FillsAGap && c.model->isAnalysisStaged(c.indexOf(lost)),
+          at + ": the lost files are offered and ticked: " + c.refusals());
+    // Select All leaves a track whose rating would be replaced to the DJ.
+    if (listed) {
+        c.controller->stage(c.rowOf(lost));
+    } else {
+        c.controller->stageAll();
+    }
+    const QString staged = c.model->stagedChanges(c.indexOf(lost)).join(QLatin1Char(' '));
+    check(staged.contains(QStringLiteral("metadata-restore:rekordbox:")),
+          at + ": the cues are ticked with them: " + staged.toStdString());
+    const std::string notes = c.save().value(QStringLiteral("notes")).toString().toStdString();
+
+    const auto now = tracksOf(c.root);
+    check(fs::exists(lost.dat) && fs::exists(lost.part("EXT")), at + ": the files are back: " + notes);
+    check(cuesIn(now, lost.file, Rekordbox) == rekordboxWas.size() && hasCueMore(now, lost.file, Rekordbox),
+          at + ": DeviceLibrary has its cues (" + std::to_string(cuesIn(now, lost.file, Rekordbox)) + " of "
+              + std::to_string(rekordboxWas.size()) + ")");
+    check(cuesIn(now, lost.file, local::AnalysisLibraryOneLibrary) == oneLibraryWas.size() && !oneLibraryWas.empty(),
+          at + ": OneLibrary too");
+    for (const char *format : {Rekordbox, local::AnalysisLibraryOneLibrary}) {
+        const auto cues = cuesOf(now, lost.file, format);
+        check(std::any_of(cues.begin(), cues.end(), [](const auto &cue) { return cue.comment.starts_with(NameEngineLacks); }),
+              at + ": with its name, in " + format);
+    }
+    const auto datNow = fs::exists(lost.dat) ? olderCues(readFile(lost.dat)) : std::multiset<std::string>{};
+    check(datNow == datWas, at + ": the .DAT's older lists too (" + std::to_string(datNow.size()) + " of "
+                                + std::to_string(datWas.size()) + ")");
+    const auto engineNow = cuesOf(now, lost.file, Engine);
+    check(engineNow.size() == engineWas.size() && !hasCueMore(now, lost.file, Engine),
+          at + ": Engine's cues are as they were");
+}
+
+void cuesLostBetweenTheReads()
+{
+    for (const LostWhen when : {LostWhen::BeforeAHeldRead, LostWhen::PageOpen, LostWhen::PageOpenListedForItsRating}) {
+        filesLostBetweenTheReads(when);
+    }
+}
+
+void cuesTakenOffWhileThePageIsOpen()
+{
+    Case c("taken-off");
+    const Picked track = c.picked[0];
+    const auto without = cuesOf(c.tracks, track.file, Rekordbox);
+    addCueEngineLacks(c, track);
+    const std::string grid = sectionBytes(track.dat, Pqtz);
+    c.backUp(false);
+
+    HeldClock clock;
+    c.scan();
+    analyseAgain(track.dat, track.part("EXT"));
+    writeRekordboxCues(c, track, without);
+    clock.pastTheWindow();
+    c.choose();
+    check(c.kindOf(track) == Kind::Replaces && !c.model->isStaged(c.indexOf(track)),
+          "37: another beat grid, for the DJ to tick: " + c.refusals());
+    c.controller->stageAnalysis(c.rowOf(track));
+    check(c.model->isAnalysisStaged(c.indexOf(track)) && !c.model->isMetadataStaged(c.indexOf(track)),
+          "37: the beat grid alone is ticked");
+    c.controller->stageAll();
+    check(!c.model->isMetadataStaged(c.indexOf(track)), "37: Select All adds no cues to it");
+    c.save();
+    const auto now = tracksOf(c.root);
+    check(!grid.empty() && sectionBytes(track.dat, Pqtz) == grid, "37: the beat grid is back");
+    check(cuesIn(now, track.file, Rekordbox) == without.size() && !hasCueMore(now, track.file, Rekordbox),
+          "37: the cues are the ones the player left (" + std::to_string(cuesIn(now, track.file, Rekordbox)) + " of "
+              + std::to_string(without.size()) + ")");
+}
+
 int main(int argc, char **argv)
 {
     seabass::tests::assumeNothingElseRunning();
@@ -1773,7 +1959,7 @@ int main(int argc, char **argv)
         cueOriginsOfANewerSeabass, cueOriginsMovedSinceTheBackup,
         cueOriginsOfALibraryGone, earlyCueOfTheDat, cueOriginsUnderTheOldName, cueOriginsOfTwoSticks,
         extLostCueMovedSinceKept, extLostCueMovedSinceUnkept,
-        extLostCueMovedSinceListOfAnotherFile};
+        extLostCueMovedSinceListOfAnotherFile, cuesLostBetweenTheReads, cuesTakenOffWhileThePageIsOpen};
     const int only = argc > 2 ? std::atoi(argv[2]) : 0;
     for (std::size_t i = 0; i < cases.size(); ++i) {
         if (only == 0 || static_cast<std::size_t>(only) == i + 1) {
