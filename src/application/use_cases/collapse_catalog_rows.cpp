@@ -57,6 +57,7 @@ void fillGapsFrom(domain::Track &into, const domain::Track &from)
     // One row's genre unread is the file's (#368): a genre another row
     // gives the folded track does not make it read.
     into.genreUnread = into.genreUnread || from.genreUnread;
+    domain::foldMyTags(into.myTags, from.myTags);
     into.namesUnread = into.namesUnread || from.namesUnread;
     into.keyUnread = into.keyUnread || from.keyUnread;
     // So are a comment and a cover one row could not read (#508).
@@ -335,7 +336,7 @@ std::vector<domain::Track> collapseCatalogRows(const std::vector<domain::Track> 
             files.push_back(row);
             files.back().catalogRows.push_back({row.format, row.sourceId, row.cues, row.analysisFile, row.bpm,
                                              row.cueTimelineShiftMs, row.cuesDamaged, row.cueRateUnverified,
-                                             {row.rating, row.comment}, row.key, row.artworkPath, row.genre});
+                                             {row.rating, row.comment}, row.key, row.artworkPath, row.genre, row.myTags});
             files.back().spellingUnsure = spelled.unsure;
             files.back().spellingMissing = spelled.missing;
             continue;
@@ -348,7 +349,7 @@ std::vector<domain::Track> collapseCatalogRows(const std::vector<domain::Track> 
         // the two.
         existing.catalogRows.push_back({row.format, row.sourceId, row.cues, row.analysisFile, row.bpm,
                                              row.cueTimelineShiftMs, row.cuesDamaged, row.cueRateUnverified,
-                                             {row.rating, row.comment}, row.key, row.artworkPath, row.genre});
+                                             {row.rating, row.comment}, row.key, row.artworkPath, row.genre, row.myTags});
         fillGapsFrom(existing, row);
     }
 

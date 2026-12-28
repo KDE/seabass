@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+#include "domain/my_tags.hpp"
+
 namespace seabass::domain
 {
 
@@ -246,6 +248,9 @@ struct CatalogRowRef
     // folded Track carries the first non-empty one. Filled by
     // collapseCatalogRows().
     std::string genre;
+    // This row's own Track::myTags, as its catalog holds them (#369).
+    // Filled by collapseCatalogRows().
+    MyTags myTags;
 };
 
 // How old each field of a stored track is: the date of the stick its value was
@@ -493,6 +498,10 @@ struct Track
     // as none, and genreUnread where no genre was backed up at all (every
     // backup made before genres were kept), which is not known, not none.
     std::string genre;
+    // rekordbox's My Tags on the track (#369): exportExt.pdb's for a
+    // "rekordbox" row, exportLibrary.db's for a "onelibrary" one. Folded by
+    // collapseCatalogRows(), where rows that differ leave them unread.
+    MyTags myTags;
 
     // Every row that points at this same file, in each format that has
     // one, this row included -- set by

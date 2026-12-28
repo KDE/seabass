@@ -595,6 +595,7 @@ add_library(seabass_core STATIC
     src/application/use_cases/advise_stick_backup.cpp
     src/domain/duplicate_cue_consolidation.cpp
     src/domain/duplicate_cue_shift.cpp
+    src/domain/my_tags.cpp
     src/domain/filesystem_compatibility.cpp
     src/domain/fuzzy_matcher.cpp
     src/domain/clustered_cue.cpp
@@ -895,6 +896,7 @@ add_library(seabass_core_testing STATIC
     src/domain/engine_overview.cpp
     src/domain/duplicate_cue_consolidation.cpp
     src/domain/duplicate_cue_shift.cpp
+    src/domain/my_tags.cpp
     src/domain/clustered_cue.cpp
     src/domain/junk_cue.cpp
     src/domain/local_restore.cpp
@@ -9008,6 +9010,12 @@ if(NOT WIN32)
     target_link_libraries(genre_readers_test PRIVATE ${CMAKE_DL_LIBS})
 endif()
 add_test(NAME genre_readers_test COMMAND genre_readers_test ${CMAKE_SOURCE_DIR}/tests/fixtures/testshark_t73)
+
+# My Tags (#369): what they mean once read.
+add_executable(my_tags_test tests/my_tags_test.cpp)
+target_include_directories(my_tags_test PRIVATE src)
+target_link_libraries(my_tags_test PRIVATE seabass_core)
+add_test(NAME my_tags_test COMMAND my_tags_test)
 
 add_executable(pdb_damaged_entries_test tests/pdb_damaged_entries_test.cpp)
 target_link_libraries(pdb_damaged_entries_test PRIVATE seabass_core seabass_core_testing rekordbox_format ZLIB::ZLIB)
