@@ -1018,11 +1018,11 @@ TestCase {
         compare(held.page.browseTier, 1);
         compare(compareColumnGeometry(held.page, held.list, "520 wide"), 4, "artwork, title, actions and details");
 
-        // Narrower still: the title goes too.
+        // Narrower still: the title and the menu button go too (#564).
         held.page.width = 340;
         waitForRendering(held.page);
         compare(held.page.browseTier, 0);
-        compare(compareColumnGeometry(held.page, held.list, "340 wide"), 3, "artwork, actions and details");
+        compare(compareColumnGeometry(held.page, held.list, "340 wide"), 2, "artwork and details");
     }
     function test_thePlaysColumnFollowsItsSetting() {
         const held = makeHeldPage(6);

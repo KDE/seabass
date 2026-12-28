@@ -426,6 +426,84 @@ TestCase {
         compare(trackRow(t, 2).activeFocus, true);
     }
 
+    // The keyboard's way to a row's menu: the Menu key and Shift+F10.
+    function test_theMenuKeysOpenTheRowsMenu_data() {
+        return [{tag: "Menu", key: Qt.Key_Menu, modifiers: Qt.NoModifier},
+                {tag: "Shift+F10", key: Qt.Key_F10, modifiers: Qt.ShiftModifier}];
+    }
+    function test_theMenuKeysOpenTheRowsMenu(data) {
+        const t = makePage(60);
+        t.list.forceActiveFocus();
+        keyClick(data.key, data.modifiers);
+        compare(t.menu.visible, false, "no current row, no menu");
+        clickRow(t, 1);
+        keyClick(Qt.Key_F10);
+        compare(t.menu.visible, false, "F10 by itself is no menu key");
+        keyClick(data.key, data.modifiers);
+        tryCompare(t.menu, "opened", true);
+        compare(t.menu.row.sourceId, "2");
+        compare(selectedId(t), "2");
+        compare(t.page.trackPanelOpen, false);
+        // By the row, not wherever the pointer was left.
+        compare(t.menu.parent, trackRow(t, 1));
+        const beside = t.page.trackRowInset + t.page.artworkColumnWidth;
+        verify(Math.abs(t.menu.x - beside) < 2, "beside its cover: " + t.menu.x + " for " + beside);
+        t.menu.close();
+        tryCompare(t.menu, "visible", false);
+
+        // Deselected, the row is still where the keyboard is; it is
+        // selected again, as by a right click, and scrolled to.
+        t.tracks.clearSelection();
+        t.list.positionViewAtEnd();
+        t.list.forceActiveFocus();
+        keyClick(data.key, data.modifiers);
+        tryCompare(t.menu, "opened", true);
+        compare(t.menu.row.sourceId, "2");
+        compare(selectedId(t), "2");
+        t.menu.close();
+        tryCompare(t.menu, "visible", false);
+    }
+
+    // The narrowest list has no room for the menu button: every other way
+    // to the menu stays, and so does the arrow.
+    function test_theNarrowestRowHasNoMenuButton() {
+        const t = makePage(6);
+        compare(findChild(trackRow(t, 1), "trackRowMenuButton").visible, true, "there is room for it here");
+        t.page.width = 340;
+        settle(t);
+        tryCompare(t.page, "browseTier", 0);
+        settle(t);
+        const row = trackRow(t, 1);
+        compare(findChild(row, "trackRowMenuButton").visible, false);
+        const arrow = findChild(row, "trackRowDetailsButton");
+        compare(arrow.visible, true);
+        verify(arrow.mapToItem(row, arrow.width, 0).x <= row.width, "in the row");
+        if (screenshotDir && screenshotDir.length > 0) {
+            grabImage(t.page).save(screenshotDir + "/browse-narrowest-row.png");
+        }
+        const x = findChild(row, "rowCell_artwork").mapToItem(row, 0, 0).x + t.page.artworkColumnWidth + 10;
+        verify(x < arrow.mapToItem(row, 0, 0).x, "a place on the row beside its cover");
+        const check = what => {
+            tryCompare(t.menu, "opened", true, 3000, what);
+            compare(t.menu.row.sourceId, "2", what);
+            t.menu.close();
+            tryCompare(t.menu, "visible", false);
+        };
+        mouseClick(row, x, row.height / 2, Qt.RightButton);
+        check("a right click");
+        mousePress(row, x, row.height / 2);
+        tryCompare(t.menu, "opened", true, 3000);
+        mouseRelease(row, x, row.height / 2);
+        check("a press and hold");
+        keyClick(Qt.Key_Menu);
+        check("the Menu key");
+        // The mark of hot cues not saved sits on that button in a narrow
+        // list: here it is on the arrow.
+        const mark = findChild(row, "rowCuesUnsavedNarrow");
+        verify(mark !== null, "the mark is in the row");
+        compare(mark.parent, arrow);
+    }
+
     function test_aRowSaysWhatItIs() {
         const t = makePage(3);
         clickRow(t, 1);
