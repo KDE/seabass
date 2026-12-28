@@ -32,6 +32,7 @@
 #include <vector>
 
 #include <djinterop/djinterop.hpp>
+#include <sqlite3.h>
 
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
@@ -45,6 +46,8 @@
 #include "gui/qt_path.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/onelibrary/onelibrary_key.hpp"
+#include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "nothing_else_running.hpp"
@@ -271,6 +274,87 @@ void save(const Stick &stick, const std::string &what)
     sessionOf(stick)->discard();
 }
 
+// The rows a query gives, a line each, the columns between "|".
+std::string rowsInEngine(const Stick &stick, const std::string &sql)
+{
+    const std::string file = pathToUtf8(pathFromQString(stick.engine) / "Database2" / "m.db");
+    sqlite3 *db = nullptr;
+    check(sqlite3_open_v2(file.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK, "open Engine's m.db");
+    sqlite3_stmt *statement = nullptr;
+    check(sqlite3_prepare_v2(db, sql.c_str(), -1, &statement, nullptr) == SQLITE_OK, sql + ": " + sqlite3_errmsg(db));
+    std::string all;
+    int stepped = SQLITE_ROW;
+    while ((stepped = sqlite3_step(statement)) == SQLITE_ROW) {
+        for (int c = 0; c < sqlite3_column_count(statement); ++c) {
+            const auto *value = reinterpret_cast<const char *>(sqlite3_column_text(statement, c));
+            all += std::string(c == 0 ? "" : "|") + (value ? value : "NULL");
+        }
+        all += "\n";
+    }
+    check(stepped == SQLITE_DONE, sql + ": read to the end");
+    sqlite3_finalize(statement);
+    sqlite3_close(db);
+    return all;
+}
+
+std::string rowsInOneLibrary(const Stick &stick, const std::string &sql, int columns)
+{
+    namespace ol = infrastructure::onelibrary;
+    const std::string file = ol::OneLibraryCueWriter::dbPathFor(stick.pioneer.toStdString());
+    ol::SqlCipherLibrary lib;
+    ol::SqlCipherDb db(lib, file, /*readOnly=*/true);
+    db.exec(ol::oneLibraryKeyPragma(file));
+    ol::SqlCipherStatement read(db, sql);
+    std::string all;
+    while (read.step()) {
+        for (int c = 0; c < columns; ++c) {
+            all += std::string(c == 0 ? "" : "|") + (read.columnIsNull(c) ? "NULL" : read.columnText(c));
+        }
+        all += "\n";
+    }
+    return all;
+}
+
+// Every playlist row and entry of both, without the times. The library's
+// uuid is another one on each stick, so it is asked whether it is that.
+std::string playlistTables(const Stick &stick)
+{
+    const std::string own = " = (SELECT uuid FROM Information LIMIT 1)";
+    const std::string engine =
+        rowsInEngine(stick, "SELECT id, title, parentListId, isPersisted, nextListId, isExplicitlyExported FROM Playlist "
+                            "ORDER BY id")
+        + rowsInEngine(stick, "SELECT id, listId, trackId, databaseUuid" + own
+                                  + ", nextEntityId, membershipReference FROM PlaylistEntity ORDER BY id");
+    const std::string oneLibrary =
+        rowsInOneLibrary(stick, "SELECT playlist_id, sequenceNo, name, image_id, attribute, playlist_id_parent FROM playlist "
+                                "ORDER BY playlist_id", 6)
+        + rowsInOneLibrary(stick, "SELECT rowid, playlist_id, content_id, sequenceNo FROM playlist_content ORDER BY rowid", 4);
+    check(!engine.empty() && !oneLibrary.empty(), "both have playlists");
+    return "Engine\n" + engine + "OneLibrary\n" + oneLibrary;
+}
+
+// What is staged and what is kept of it, in full: the words, the
+// libraries, the place, and the call each edit is kept as.
+std::string stagedInFull(const Stick &stick, PlaylistEditController &edits)
+{
+    std::string all;
+    for (const auto &change : sessionOf(stick)->pendingChanges()) {
+        const auto *add = dynamic_cast<const AddToPlaylistChange *>(change.get());
+        all += change->description().toStdString() + "|" + change->formatsTouched().join(QLatin1Char('+')).toStdString()
+               + "|" + std::to_string(add ? add->toIndex().value_or(-1) : -2) + "|"
+               + (change->ordersPlaylist() ? "orders" : "") + "\n";
+    }
+    QFile file(edits.leftOverEditsFile(stick.pioneer, stick.engine));
+    check(file.open(QIODevice::ReadOnly), "the edits are kept");
+    for (const QJsonValue &value : QJsonDocument::fromJson(file.readAll()).object().value(QStringLiteral("edits")).toArray()) {
+        QJsonObject edit = value.toObject();
+        const QString track = edit.value(QStringLiteral("file")).toString();
+        edit.insert(QStringLiteral("file"), track.mid(track.indexOf(QStringLiteral("Contents/"))));
+        all += QJsonDocument(edit).toJson(QJsonDocument::Compact).toStdString() + "\n";
+    }
+    return all;
+}
+
 // As another program would: the playlist gone from these libraries.
 void deletePlaylist(const Stick &stick, const std::vector<std::string> &titles, const QStringList &libraries)
 {
@@ -391,9 +475,12 @@ int main(int argc, char **argv)
     // 2. The same edits one by one and at once write the same.
     {
         std::string bytes[2];
+        std::string tables[2];
+        std::string staged[2];
         for (const bool batch : {false, true}) {
             const Stick stick = makeStick(pdbFixtures, olFixture);
             PlaylistEditController edits;
+            edits.setProperty("libraryShown", QStringLiteral("rekordbox"));
             const Names adds{"a05", "a02", "a04", "a01", "a03"};
             const Names outs{"a04", "a02"};
             if (batch) {
@@ -422,13 +509,61 @@ int main(int argc, char **argv)
                 }
             }
             checkPending(stick, added(stick, "F1/F1A", adds) + removed(stick, "Q1", outs), "2: staged alike");
+            staged[batch ? 1 : 0] = stagedInFull(stick, edits);
             save(stick, "2");
             const Names held{"b01", "c01", "a05", "a02", "a04", "a01", "a03"};
             checkHolds(stick, "F1/F1A", "F1A", held, held, "2");
             checkHolds(stick, "Q1", "Q1", {"a01", "a03", "a05"}, {"a01", "a03", "a05"}, "2");
+            tables[batch ? 1 : 0] = playlistTables(stick);
             bytes[batch ? 1 : 0] = bytesOf(pathFromQString(stick.pioneer) / "rekordbox" / "export.pdb");
         }
         check(!bytes[0].empty() && bytes[0] == bytes[1], "2: export.pdb is the same to the byte");
+        check(tables[0] == tables[1], "2: one by one:\n" + tables[0] + "at once:\n" + tables[1]);
+        check(staged[0] == staged[1], "2: one by one:\n" + staged[0] + "at once:\n" + staged[1]);
+    }
+    // One add and one removal against what they are to write, by hand:
+    // both ways above run through the same code.
+    {
+        const Stick stick = makeStick(pdbFixtures, olFixture);
+        PlaylistEditController edits;
+        const auto one = [&stick](const char *name) { return QString::fromStdString(stick.file(name)); };
+        waitStaged(edits,
+                   edits.addToPlaylist(stick.pioneer, stick.engine, inFolder, one("a05"), QStringLiteral("Tone a05"), -1,
+                                       {}, inFolderTitles),
+                   "2: one add");
+        waitStaged(edits,
+                   edits.removeFromPlaylist(stick.pioneer, stick.engine, q1, one("a02"), QStringLiteral("Tone a02"),
+                                            q1Titles),
+                   "2: one removal");
+        const std::string everywhere = "|rekordbox+onelibrary+engine|";
+        const std::string staged = stagedInFull(stick, edits);
+        check(staged.starts_with("Add \"Tone a05\" to \"F1/F1A\"" + everywhere + "-1|\nRemove \"Tone a02\" from \"Q1\""
+                                 + everywhere + "-2|\n"),
+              "2: the two staged: " + staged);
+        save(stick, "2: by hand");
+        checkHolds(stick, "F1/F1A", "F1A", {"b01", "c01", "a05"}, {"b01", "c01", "a05"}, "2: by hand");
+        checkHolds(stick, "Q1", "Q1", {"a01", "a03", "a04", "a05"}, {"a01", "a03", "a04", "a05"}, "2: by hand");
+        // Engine: the new entry last in the chain, the one before a02's
+        // linked to the one after it. The fixture made entries 1 to 7.
+        const std::string entries =
+            rowsInEngine(stick, "SELECT p.title, e.id, t.path, e.nextEntityId, e.membershipReference, "
+                                "e.databaseUuid = (SELECT uuid FROM Information LIMIT 1) FROM PlaylistEntity e "
+                                "JOIN Playlist p ON p.id = e.listId JOIN Track t ON t.id = e.trackId ORDER BY e.id");
+        const auto path = [](const char *name) { return "../Contents/" + Files.at(name); };
+        check(entries == "Q1|1|" + path("a01") + "|3|0|1\nQ1|3|" + path("a03") + "|4|0|1\nQ1|4|" + path("a04")
+                             + "|5|0|1\nQ1|5|" + path("a05") + "|0|0|1\nF1A|6|" + path("b01") + "|7|0|1\nF1A|7|"
+                             + path("c01") + "|8|0|1\nF1A|8|" + path("a05") + "|0|0|1\n",
+              "2: by hand, Engine's entries:\n" + entries);
+        // OneLibrary: numbered from 1 without a gap.
+        const std::string numbered = rowsInOneLibrary(
+            stick, "SELECT p.name, c.sequenceNo, t.path FROM playlist_content c JOIN playlist p "
+                   "ON p.playlist_id = c.playlist_id JOIN content t ON t.content_id = c.content_id "
+                   "WHERE p.name IN ('Q1', 'F1A') ORDER BY p.name DESC, c.sequenceNo", 3);
+        const auto inOneLibrary = [](const char *name) { return "/Contents/" + Files.at(name) + "\n"; };
+        check(numbered == "Q1|1|" + inOneLibrary("a01") + "Q1|2|" + inOneLibrary("a03") + "Q1|3|" + inOneLibrary("a04")
+                              + "Q1|4|" + inOneLibrary("a05") + "F1A|1|" + inOneLibrary("b01") + "F1A|2|"
+                              + inOneLibrary("c01") + "F1A|3|" + inOneLibrary("a05"),
+              "2: by hand, OneLibrary's entries:\n" + numbered);
     }
     std::cout << "case 2 (the same as one by one) OK" << std::endl;
 
