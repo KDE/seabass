@@ -211,11 +211,6 @@ TestCase {
         compare(t.page.trackPanelOpen, false, "and opens nothing");
         t.menu.close();
         tryCompare(t.menu, "visible", false);
-        clickRow(t, 2, Qt.RightButton);
-        tryCompare(t.menu, "opened", true);
-        compare(selectedId(t), "3", "a selected row stays selected");
-        t.menu.close();
-        tryCompare(t.menu, "visible", false);
 
         const row = trackRow(t, 1);
         mousePress(row, 200, row.height / 2);

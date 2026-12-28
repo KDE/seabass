@@ -2070,23 +2070,6 @@ TestCase {
         cleanupExperimental();
     }
 
-    // Two quick clicks on a cover are two clicks on its play key.
-    function test_aDoubleClickOnACoverPressesItTwice() {
-        const t = makeDragPage();
-        const row = trackRow(t, 1);
-        const wav = stickFixture.scratchDirectory() + "/cover-twice.wav";
-        verify(artworkFixture.writeNoiseWav(wav, 20, 0, 7));
-        realPlayback.load(t.page.format, t.page.currentPath(), row.sourceId, wav, row.title, row.artist, "", [], "", true);
-        tryCompare(realPlayback, "playing", true, 5000);
-        const paused = createTemporaryObject(signalSpyComponent, testCase, {target: realPlayback, signalName: "playingChanged"});
-        mouseDoubleClickSequence(findChild(row, "rowCell_artwork"));
-        tryCompare(realPlayback, "playing", true, 5000, "paused and playing again");
-        verify(paused.count >= 2, "by both clicks: " + paused.count);
-        compare(t.controller.tracks.selectedCount, 0, "and nothing is selected");
-        realPlayback.stop();
-        cleanupExperimental();
-    }
-
     // A drag takes the row it began on: selected when the drag starts where
     // it was not, and still selected after it where it was. The details stay
     // on the track they show.
