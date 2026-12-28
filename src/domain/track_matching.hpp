@@ -202,12 +202,12 @@ struct LabelsBrought
 // the ones there: they do where the DJ picked its side in a question. Without
 // a typed name (isTypedCueName()) or a chosen colour it never does. A colour
 // is chosen unless there is none, it is black, or it is Engine's default for
-// the pad, on Engine's side (`targetIsEngine`).
+// the pad, on Engine's side (`targetIsEngine`, `sourceIsEngine`).
 //
 // The last step of a plan: nothing compares names or colours, so what it
 // changes lists no track and settles none.
 std::vector<CuePoint> keepNamesAndColours(std::vector<CuePoint> written, const std::vector<CuePoint> &onTarget,
-                                          double toleranceMs, bool targetIsEngine,
+                                          double toleranceMs, bool targetIsEngine, bool sourceIsEngine,
                                           const std::function<LabelsBrought(const CuePoint &)> &brought);
 
 }  // namespace seabass::domain

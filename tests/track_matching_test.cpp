@@ -645,15 +645,15 @@ int main()
     // there. None, black and Engine's own colour for the pad are no choice.
     {
         const std::string engines = "#AA55C4";
-        const struct { const char *had; std::string written; bool brought; const char *kept; } rows[] = {
+        const struct { const char *had; std::string written; bool brought; const char *kept; bool engine = true; } rows[] = {
             {"#00FF00", "#0000FF", true, "#0000FF"}, {"#00FF00", "#0000FF", false, "#00FF00"},
             {"#00FF00", "", true, "#00FF00"},        {"#00FF00", "#000000", true, "#00FF00"},
             {"#00FF00", engines, true, "#00FF00"},   {"#000000", "", true, ""},
-            {"", "#0000FF", false, "#0000FF"},
+            {"", "#0000FF", false, "#0000FF"},       {"#00FF00", engines, true, engines.c_str(), false},
         };
         for (const auto &row : rows) {
             const std::vector<CuePoint> had = {{CuePoint::Kind::Hot, 3, 1000.0, row.had, ""}};
-            const auto kept = keepNamesAndColours({{CuePoint::Kind::Hot, 3, 1000.0, row.written, ""}}, had, 5.0, false,
+            const auto kept = keepNamesAndColours({{CuePoint::Kind::Hot, 3, 1000.0, row.written, ""}}, had, 5.0, false, row.engine,
                                                   [&](const CuePoint &) { return LabelsBrought{true, row.brought}; });
             if (kept.size() != 1 || kept[0].color != row.kept) {
                 std::cerr << "\"" << row.written << "\" over \"" << row.had << "\"" << (row.brought ? ", picked" : "")

@@ -17,6 +17,7 @@
 #include <utility>
 
 #include "domain/engine_cue_translation.hpp"
+#include "domain/engine_pad_colours.hpp"
 #include "domain/free_pad.hpp"
 #include "domain/junk_cue.hpp"
 #include "domain/playlist_sync.hpp"
@@ -4990,11 +4991,21 @@ private:
             if (samePad(bn, en)) {
                 if (!rn.empty()) {
                     tHot[pad] = rn;
+                    // A name typed on Engine goes with its place when the cue
+                    // that moved has none (#549).
+                    std::string nameGoes;
+                    if (std::none_of(rn.begin(), rn.end(), isTypedCueName)) {
+                        for (const CuePoint &cue : en) {
+                            if (isTypedCueName(cue) && within(rn, cue) == 0) {
+                                nameGoes += ", without its name in " + engineName + ", \"" + withoutTrailingNuls(cue.comment) + "\"";
+                            }
+                        }
+                    }
                     toEngine.push_back(bn.empty() ? Pending{item, EngineUpdateReason::RekordboxAdded,
                                                             "rekordbox set " + padName + " (" + places(rn) + ")"}
                                                   : Pending{item, EngineUpdateReason::RekordboxChanged,
                                                             "rekordbox set " + padName + " to " + places(rn)
-                                                                + " (was " + places(bn) + ")"});
+                                                                + " (was " + places(bn) + ")" + nameGoes});
                     continue;
                 }
                 switch (originOf(bnRows)) {
@@ -5151,8 +5162,12 @@ private:
             return items;
         };
         // rekordbox's cue that `cue` is on Engine, and which of its name and
-        // colour rekordbox changed since the last record. Its hot cue on
-        // that pad, or a memory cue at the place: Engine has those on pads.
+        // colour Engine takes: what rekordbox changed since the last record,
+        // unless Engine has one of the DJ's own by now, which stays. What
+        // Seabass wrote says nothing about rekordbox: an export that never
+        // saw it differs from the record without anybody changing it there.
+        // Its hot cue on that pad, or a memory cue at the place: Engine has
+        // those on pads.
         const auto changedInRekordbox = [&](const CuePoint &cue) -> std::pair<const CuePoint *, LabelsBrought> {
             const auto is = [&](const CuePoint &other, bool hot) {
                 return isHotCue(other) == hot && (!hot || (isHotCue(cue) && other.hotCueNumber == cue.hotCueNumber))
@@ -5165,14 +5180,20 @@ private:
                 }
                 const auto then =
                     std::find_if(b.cues.begin(), b.cues.end(), [&](const BaselineCue &c) { return is(c.cue, hot); });
-                if (then == b.cues.end()) {
+                if (then == b.cues.end() || then->origin == ValueOrigin::Seabass) {
                     return {&*now, LabelsBrought{}};
                 }
+                const auto had = std::find_if(e.cues.begin(), e.cues.end(), [&](const CuePoint &c) {
+                    return c.kind == cue.kind && c.hotCueNumber == cue.hotCueNumber && sameCuePlace(c, cue, tol);
+                });
                 const auto color = [](const CuePoint &c) { return c.color == "#000000" ? std::string() : c.color; };
-                return {&*now, LabelsBrought{isTypedCueName(*now)
-                                                 && withoutTrailingNuls(now->comment)
-                                                     != withoutTrailingNuls(then->cue.comment),
-                                             !color(*now).empty() && color(*now) != color(then->cue)}};
+                const std::string nameThen = withoutTrailingNuls(then->cue.comment);
+                const bool ownName = had != e.cues.end() && isTypedCueName(*had) && withoutTrailingNuls(had->comment) != nameThen;
+                const bool ownColor = had != e.cues.end() && !color(*had).empty() && color(*had) != color(then->cue)
+                    && !(isHotCue(*had) && isEngineDefaultPadColourHex(had->hotCueNumber, had->color))
+                    && had->color != engineShadeOfPaletteColour(then->cue.paletteCode);
+                return {&*now, LabelsBrought{!ownName && isTypedCueName(*now) && withoutTrailingNuls(now->comment) != nameThen,
+                                             !ownColor && !color(*now).empty() && color(*now) != color(then->cue)}};
             }
             return {nullptr, LabelsBrought{}};
         };
@@ -5193,8 +5214,8 @@ private:
                 return std::nullopt;
             }
             std::vector<CuePoint> written = withStartCues(keepExistingColours(translation.cues, eC, tol));
-            // Engine's names and colours stay, but where rekordbox changed
-            // its own since the last record (#549).
+            // Engine's names and colours stay, but where only rekordbox
+            // changed its own since the last record (#549).
             for (CuePoint &cue : written) {
                 const auto [now, brings] = changedInRekordbox(cue);
                 if (brings.name) {
@@ -5205,7 +5226,7 @@ private:
                     cue.paletteCode = now->paletteCode;
                 }
             }
-            written = keepNamesAndColours(std::move(written), e.cues, tol, true,
+            written = keepNamesAndColours(std::move(written), e.cues, tol, true, false,
                                           [&](const CuePoint &cue) { return changedInRekordbox(cue).second; });
             SyncPlan plan = cuePlan(r, e, SyncPlan::Direction::ToB, std::move(written), tol);
             plan.cuesLeftOut = translation.leftOut;

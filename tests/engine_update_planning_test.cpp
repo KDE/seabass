@@ -7613,18 +7613,39 @@ int main()
             CuePoint exportedMemory;
             std::string pad;
             std::string memory;
+            std::string engine = "Drop|#00FF00";  // pad 1 and the memory cue there; empty: automatic
+            seabass::domain::ValueOrigin origin = seabass::domain::ValueOrigin::Rekordbox;
         } const rows[] = {
-            {"nothing changed", was, wasMemory, "Drop|" + green, "Intro|" + green},
-            {"both changed", named(was, "New", blue), named(wasMemory, "New", blue), "New|" + blue, "New|" + blue},
-            {"the name", named(was, "New", red), wasMemory, "New|" + green, "Intro|" + green},
-            {"the colour", named(was, "Old", blue), wasMemory, "Drop|" + blue, "Intro|" + green},
-            {"taken away", named(was, "", ""), named(wasMemory, "", "#000000"), "Drop|" + green, "Intro|" + green},
+            {"nothing changed", was, wasMemory, "Drop|" + green, "Drop|" + green},
+            // Changed on both sides: the DJ's own in Engine stays.
+            {"both changed", named(was, "New", blue), named(wasMemory, "New", blue), "Drop|" + green, "Drop|" + green},
+            {"taken away", named(was, "", ""), named(wasMemory, "", "#000000"), "Drop|" + green, "Drop|" + green},
+            // In rekordbox alone: Engine still has the record's, or its own
+            // automatic ones.
+            {"both", named(was, "New", blue), named(wasMemory, "New", blue), "New|" + blue, "New|" + blue, "Old|" + red},
+            {"the name", named(was, "New", red), wasMemory, "New|" + red, "Old|" + red, "Old|" + red},
+            {"the colour", named(was, "Old", blue), wasMemory, "Old|" + blue, "Old|" + red, "Old|" + red},
+            {"a name of its own", named(was, "New", blue), wasMemory, "Drop|" + blue, "Drop|" + red, "Drop|" + red},
+            {"a colour of its own", named(was, "New", blue), wasMemory, "New|" + green, "Old|" + green, "Old|" + green},
+            {"automatic", named(was, "New", blue), named(wasMemory, "New", blue), "New|" + blue, "New|" + blue, ""},
+            // Seabass wrote the record's, and rekordbox never saw them.
+            {"Seabass's", named(was, "New", blue), named(wasMemory, "New", blue), "Old|" + red, "Old|" + red, "Old|" + red,
+             seabass::domain::ValueOrigin::Seabass},
         };
         // Engine has the memory cue as a hot cue, on pad 2.
-        const std::vector<CuePoint> onEngine = {named(hot(1, 5000.0), "Drop", green),
-                                                named(hot(2, 9000.0), "Intro", green)};
         for (const auto &row : rows) {
-            const auto base = baselineOf(cuePair({was, wasMemory}, onEngine));
+            const auto bar = row.engine.find('|');
+            const std::string name = row.engine.substr(0, bar);
+            const std::string colour = row.engine.empty() ? std::string() : row.engine.substr(bar + 1);
+            const std::vector<CuePoint> onEngine = {
+                named(hot(1, 5000.0), row.engine.empty() ? "Cue 1" : name, row.engine.empty() ? "#F4D338" : colour),
+                named(hot(2, 9000.0), row.engine.empty() ? "Cue 2" : name, row.engine.empty() ? "#EF8130" : colour)};
+            auto base = baselineOf(cuePair({was, wasMemory}, onEngine));
+            for (BaselineTrack &track : base.tracks) {
+                for (BaselineCue &cue : track.cues) {
+                    cue.origin = row.origin;
+                }
+            }
             // Pad 4 is new in the export: the track is written.
             const World w = cuePair({row.exported, row.exportedMemory, named(hot(4, 30000.0), "Fresh", blue)}, onEngine);
             const auto p = plan(w, base);
@@ -7663,6 +7684,32 @@ int main()
                    && label(answer->plan.cuesToApply, 30000.0) == "Fresh|" + blue,
                "#549: no record, rekordbox picked: "
                    + (answer ? label(answer->plan.cuesToApply, 5000.0) : std::string("no answer")));
+        // The shade Engine's own import gives rekordbox's colour is still the
+        // recorded one.
+        CuePoint palette = named(hot(1, 5000.0), "Old", "#00FF00");
+        palette.paletteCode = 0x15;
+        const auto shaded = plan(cuePair({named(was, "Old", blue), named(hot(4, 30000.0), "Fresh", blue)},
+                                         {named(hot(1, 5000.0), "Old", "#14FF14")}),
+                                 baselineOf(cuePair({palette}, {palette})));
+        expect(shaded.cuesToEngine.size() == 1 && label(shaded.cuesToEngine[0].plan.cuesToApply, 5000.0) == "Old|" + blue,
+               "#549: Engine's shade of the recorded colour");
+        // Moved in rekordbox and without a name there: the row says that the
+        // one typed in Engine goes.
+        for (const std::string moved : {"", "New"}) {
+            const auto row = plan(cuePair({named(hot(1, 7000.0), moved, red)}, {named(hot(1, 5000.0), "Drop", green)}),
+                                  baselineOf(cuePair({was}, {was})));
+            const std::string text = row.cuesToEngine.size() == 1 ? row.cuesToEngine[0].header.reasonText : "no row";
+            const std::string goes = "without its name in Engine DJ, \"Drop\"";
+            expect((text.find(goes) != std::string::npos) == moved.empty() && text != "no row", "#549, moved: " + text);
+        }
+        // A loop added on the pad of a cue that stayed: its name stays too.
+        const auto added = plan(cuePair({named(was, "", red), hotLoop(1, 30000.0, 32000.0)},
+                                        {named(hot(1, 5000.0), "Drop", green)}),
+                                baselineOf(cuePair({was}, {was})));
+        const std::string addedText = added.cuesToEngine.size() == 1 ? added.cuesToEngine[0].header.reasonText : "no row";
+        expect(addedText != "no row" && addedText.find("without its name") == std::string::npos
+                   && label(added.cuesToEngine[0].plan.cuesToApply, 5000.0) == "Drop|" + green,
+               "#549, a loop added: " + addedText);
         // Changed names alone list nothing.
         const World same = cuePair({named(was, "New", blue)}, {named(hot(1, 5000.0), "Drop", green)});
         expect(plan(same, baselineOf(cuePair({was}, {was}))).cuesToEngine.empty(), "#549: names alone list nothing");

@@ -409,7 +409,7 @@ std::vector<CuePoint> bringNamesAndColours(std::vector<CuePoint> written, const 
 }
 
 std::vector<CuePoint> keepNamesAndColours(std::vector<CuePoint> written, const std::vector<CuePoint> &onTarget,
-                                          double toleranceMs, bool targetIsEngine,
+                                          double toleranceMs, bool targetIsEngine, bool sourceIsEngine,
                                           const std::function<LabelsBrought(const CuePoint &)> &brought)
 {
     for (CuePoint &cue : written) {
@@ -420,7 +420,7 @@ std::vector<CuePoint> keepNamesAndColours(std::vector<CuePoint> written, const s
             continue;
         }
         cue.comment = keptCueName(*had, cue);
-        const bool takes = isChosenColour(cue, !targetIsEngine);
+        const bool takes = isChosenColour(cue, sourceIsEngine);
         if (isChosenColour(*had, targetIsEngine) ? !(takes && brings.color) : cue.color.empty()) {
             cue.color = had->color == "#000000" ? std::string() : had->color;  // black is none
             cue.paletteCode = had->paletteCode;

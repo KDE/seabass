@@ -1401,8 +1401,10 @@ void run()
         // loop or two loops: asked, three ways out, none preset.
         for (const char *what : {"displaced-loop-changed-on-engine", "unrelated-loops-on-both-sides"}) {
             const std::string name = what + order;
-            const Track x = side("rekordbox", {hot(1, 1000.0), loop(3, 5100.0, 9000.0)});
+            Track x = side("rekordbox", {hot(1, 1000.0), loop(3, 5100.0, 9000.0)});
             Track e = side("engine", {hot(1, 1000.0), loop(1, 20000.0, 22000.0)});
+            x.cues[1].comment = "Break";
+            e.cues[1].comment = "Drop";
             for (int round = 0; round < 2; ++round) {
                 const std::string at = name + " round " + std::to_string(round + 1);
                 const double start = round == 0 ? 20000.0 : 30000.0;
@@ -1418,6 +1420,12 @@ void run()
                 const std::vector<CuePoint> &replaceX = ontoX(plan, engineIsA);
                 check(loopsOf(replaceX).size() == 1 && hasLoop(replaceX, 3, start, start + 2000.0), at,
                       "Engine's answer: one loop, on pad 3, at the new place");
+                const auto nameOf = [&](const std::vector<CuePoint> &cues) {
+                    const std::vector<CuePoint> loops = loopsOf(cues);
+                    return loops.empty() ? std::string() : loops.front().comment;
+                };
+                check(nameOf(replaceX) == "Drop" && nameOf(ontoE(plan, engineIsA)) == "Break", at,
+                      "the side picked brings its name (#549): " + nameOf(replaceX) + ", " + nameOf(ontoE(plan, engineIsA)));
                 check(cueOnPad(replaceX, 1), at, "Engine's answer keeps rekordbox's hot cue 1");
                 // Replace on Engine: Engine's loop 1 at the pad 3 loop's place.
                 const std::vector<CuePoint> &replaceE = ontoE(plan, engineIsA);

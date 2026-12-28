@@ -1883,6 +1883,7 @@ SyncPlan choiceOfLoops(const SyncMatch &original, const SyncMatch &match, bool a
         if (isHotLoop(cue) && cue.hotCueNumber == m) {
             cue.positionMs = engineLoop.positionMs;
             cue.loopEndMs = engineLoop.loopEndMs;
+            cue.comment = isTypedCueName(engineLoop) ? engineLoop.comment : cue.comment;
         }
     }
     std::vector<CuePoint> ontoE = e.cues;
@@ -1890,6 +1891,7 @@ SyncPlan choiceOfLoops(const SyncMatch &original, const SyncMatch &match, bool a
         if (isHotLoop(cue) && cue.hotCueNumber == n) {
             cue.positionMs = ownLoop.positionMs;
             cue.loopEndMs = ownLoop.loopEndMs;
+            cue.comment = isTypedCueName(ownLoop) ? ownLoop.comment : cue.comment;
         }
     }
     std::vector<CuePoint> keepBoth = e.cues;
@@ -2666,7 +2668,7 @@ void keepLabels(SyncPlan &plan)
             cues = keepColoursOverEngineOwn(std::move(cues), target.cues);
         }
         cues = keepNamesAndColours(std::move(cues), target.cues, plan.positionToleranceMs, target.format == "engine",
-                                   [&](const CuePoint &) { return LabelsBrought{answer, answer}; });
+                                   source.format == "engine", [&](const CuePoint &) { return LabelsBrought{answer, answer}; });
     };
     if (plan.direction != SyncPlan::Direction::None) {
         plan.cuesIfPicked = plan.cuesToApply;
