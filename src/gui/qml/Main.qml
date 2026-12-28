@@ -1075,7 +1075,7 @@ ApplicationWindow {
     // A modal dialog is up: what dims the window is as large as it is. A
     // drag is not kept from what is behind it, as the mouse and the keys are.
     readonly property bool dialogInFront: Array.from(window.Overlay.overlay.visibleChildren).some(
-        item => item.width >= window.Overlay.overlay.width && item.height >= window.Overlay.overlay.height)
+        item => item && item.width >= window.Overlay.overlay.width && item.height >= window.Overlay.overlay.height)
     DropArea {
         id: musicDropArea
         objectName: "musicDropArea"
