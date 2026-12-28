@@ -51,6 +51,7 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/file_holders.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/sqlite_hold_shared.hpp"
 #include "infrastructure/undo_fingerprint.hpp"
@@ -222,8 +223,10 @@ private:
 class OtherProgram
 {
 public:
-    OtherProgram(std::vector<fs::path> held, std::vector<fs::path> shared, std::function<bool()> act)
-        : m_held(std::move(held)), m_shared(std::move(shared))
+    // `sharesFromAct`: it opens what it shares only as it acts, after
+    // Seabass's first look, and keeps it open for as long as it lives.
+    OtherProgram(std::vector<fs::path> held, std::vector<fs::path> shared, std::function<bool()> act, bool sharesFromAct = false)
+        : m_held(std::move(held)), m_shared(std::move(shared)), m_keepsShared(sharesFromAct), m_sharing(!sharesFromAct)
     {
         const auto answer = [this](const std::string &path) {
             const fs::path file = pathFromUtf8(path);
@@ -234,7 +237,7 @@ public:
         infrastructure::fileIsOpenForTesting() = answer;
         infrastructure::fileIsUnreadableForTesting() = answer;
         infrastructure::whoHasOpenForTesting() = [this](const std::string &path) -> std::optional<infrastructure::FileHolders> {
-            if (!m_open || std::find(m_shared.begin(), m_shared.end(), pathFromUtf8(path)) == m_shared.end()) {
+            if ((!m_open && !m_keepsShared) || !m_sharing || std::find(m_shared.begin(), m_shared.end(), pathFromUtf8(path)) == m_shared.end()) {
                 return std::nullopt;
             }
             return infrastructure::FileHolders{infrastructure::FileHolders::Answer::Others, {}};
@@ -245,6 +248,7 @@ public:
             }
             if (m_asked) {
                 std::this_thread::sleep_for(300ms);
+                m_sharing = true;
                 m_wrote = act && act();
                 std::this_thread::sleep_for(500ms);
             }
@@ -292,6 +296,8 @@ private:
     }
     std::vector<fs::path> m_held;
     std::vector<fs::path> m_shared;
+    const bool m_keepsShared;
+    std::atomic<bool> m_sharing;
     std::atomic<bool> m_open{true};
     std::atomic<bool> m_asked{false};
     std::atomic<bool> m_stop{false};
@@ -1136,6 +1142,95 @@ int main()
         check(result.warning.indexOf(QStringLiteral("Open the stick once in rekordbox"))
                   < result.warning.indexOf(QStringLiteral("Close rekordbox and Engine DJ")),
               what + ": first open the stick in rekordbox, then close it: " + result.warning.toStdString());
+    }
+
+    // 10. A program that opens m.db only after Seabass's first look, shares
+    //     it, and still has it as the wait ends (#543). Seabass can't tell
+    //     what m.db held: at the first look its time counted, so nothing was
+    //     read. Where it wrote m.db in place at the same size, its first
+    //     bytes and its time the same (as on FAT while it keeps the file
+    //     open), m.db is not as the save's own copy from before its first
+    //     write: it is held as the writers close, so that closing them plays
+    //     nothing of Seabass's log into it, the log stays beside it, and the
+    //     stick's log says so; nothing tells the person, as nobody is known
+    //     to have written it. Where it only had it open, m.db is as before
+    //     the save and the log is folded in as ever. With Cancel the save
+    //     goes back, and m.db, still open in that program, is not put back.
+    //     "breaks": its write leaves m.db so that the hold can't open it.
+    //     That is logged, and with Cancel nothing calls m.db damaged
+    //     either: nobody is known to have written it.
+    for (const auto &[how, cancel] : {std::pair{"writes", false}, std::pair{"open", false}, std::pair{"writes", true},
+                                      std::pair{"breaks", true}}) {
+        const bool writes = std::string(how) != "open";
+        const bool breaks = std::string(how) == "breaks";
+        const std::string what = std::string("WAL m.db ")
+                                 + (breaks ? "written in place so that it no longer opens" : writes ? "written in place" : "only open")
+                                 + " by a program that opened it after the first look" + (cancel ? ", then Cancel" : "");
+        const Stick stick(std::string("held_after_first_look_") + how + (cancel ? "_cancel" : ""), "wal");
+        std::string theirs;
+        bool keptHeadAndSize = false;
+        const auto other = [&] {
+            return std::make_unique<OtherProgram>(std::vector<fs::path>{stick.pdb}, std::vector<fs::path>{stick.db}, [&] {
+                if (!writes) {
+                    return true;
+                }
+                const std::string before = read(stick.db);
+                theirs = before;
+                if (breaks) {
+                    theirs.replace(100, 3996, std::string(3996, '\x5a'));
+                }
+                for (std::size_t at = theirs.find("before", 100); at != std::string::npos; at = theirs.find("before", at)) {
+                    theirs.replace(at, 6, "theirs");
+                }
+                keptHeadAndSize = theirs != before && theirs.size() == before.size() && theirs.compare(0, 100, before, 0, 100) == 0;
+                const auto time = infrastructure::lastWriteTime(stick.db);
+                writeInPlace(stick.db, theirs);
+                infrastructure::setLastWriteTime(stick.db, time);
+                return true;
+            }, true);
+        };
+        bool walHadOurs = false;
+        bool acted = false;
+        const SaveLoopResult result = cancel ? saveWithAWait(stick, ourEngineWrite(stick, &walHadOurs), other, true, &acted)
+                                             : saveWhileAnotherActs(stick, other, &walHadOurs);
+        const fs::path wal = pathFromUtf8(pathToUtf8(stick.db) + "-wal");
+        const bool logBeside = fs::exists(wal) && fs::file_size(wal) > 0;
+        const std::string saveLog = stickLog(stick.root);
+        const bool heldSaid = saveLog.find("save: held m.db while the writers closed") != std::string::npos;
+        std::cout << "info  " << what << ": " << result.error.toStdString() << " | " << result.warning.toStdString() << "\n";
+        check(walHadOurs, what + ": our write was in m.db-wal");
+        if (writes) {
+            check(keptHeadAndSize, what + ": their write left m.db's size and first 100 bytes as they were");
+        }
+        check(!result.warning.contains(QStringLiteral("Another program")) && !result.error.contains(QStringLiteral("Another program"))
+                  && !result.warning.contains(QStringLiteral("damaged")) && !result.error.contains(QStringLiteral("damaged")),
+              what + ": nothing says another program wrote it, nor that it may be damaged");
+        const bool notHeld = saveLog.find("save: could not hold m.db") != std::string::npos;
+        check(breaks ? notHeld : !notHeld, what + (breaks ? ": the stick's log says the hold failed" : ": the hold held"));
+        if (cancel) {
+            check(!result.error.isEmpty() && result.appliedIds.isEmpty(), what + ": the save went back");
+            check(breaks || heldSaid, what + ": the stick's log says m.db was held");
+            // Still open in that program, m.db is not put back: their write
+            // stays, and a log of ours beside it is said as what this save
+            // may still have left there.
+            check(read(stick.db) == theirs, what + ": m.db is as the other program left it");
+            check(!logBeside
+                      || result.error.contains(QStringLiteral(
+                          "The Engine library may still hold what this save wrote")),
+                  what + ": a log of ours left beside it is said: " + result.error.toStdString());
+            continue;
+        }
+        check(result.error.isEmpty() && result.appliedIds.size() == 2, what + ": the save landed: " + result.error.toStdString());
+        if (writes) {
+            check(read(stick.db) == theirs, what + ": m.db is as the other program left it, nothing of ours played into it");
+            check(logBeside && !fs::exists(pathFromUtf8(pathToUtf8(wal) + ".seabass-stale")),
+                  what + ": the log of the save stays beside it, for the program that shares m.db to play in");
+            check(heldSaid, what + ": and the stick's log says why");
+        } else {
+            check(!logBeside, what + ": the log of the save is folded into m.db as ever");
+            check(seenByTheNextProgram(stick.db, Title) == "ours", what + ": which has the save's write");
+            check(!heldSaid, what + ": and nothing was held");
+        }
     }
 
     std::cout << (failures == 0 ? "all passed" : std::to_string(failures) + " FAILED") << "\n";

@@ -1362,6 +1362,11 @@ private:
     bool isScratchCopy(const std::string &file) const;
     bool m_saveFailed = false;
     std::set<std::string> m_changedByOthers;  // normalizedPathKey, this save
+    // An m.db with a log of the save's beside it that a wait found held:
+    // another program has it, and what it holds can't be told (#543). Held
+    // as the writers close where it is not as before the save, as one
+    // changed by others is; not taken for changed.
+    std::set<std::string> m_heldBesideOurLog;  // normalizedPathKey, this save
     // A database whose scratch copy is not committed yet, as it was when
     // that was made.
     struct ScratchSource

@@ -2984,6 +2984,15 @@ bool SaveContext::WaitWatch::compare(const std::function<bool(const Stamp &)> &w
         // Not known to be changed (#418). One that could be looked at and no
         // longer can, or the other way round, is not tried on.
         m_cannotTell = m_cannotTell || (!neverLooked && since == infrastructure::ContentStamp::Since::CannotTell);
+        // Held, m.db may still have been written: by a program that opened
+        // it after the first look, where its time counted and nothing was
+        // read, at the same size and first bytes, its time left (#543). Not
+        // taken for changed; closeWritersBesideOthers() holds it where it is
+        // not as before the save.
+        if (since == infrastructure::ContentStamp::Since::Held && pathFromUtf8(stamp.path).filename() == "m.db"
+            && hasLog(stamp.path)) {
+            m_ctx.m_heldBesideOurLog.insert(application::normalizedPathKey(stamp.path));
+        }
         return since == infrastructure::ContentStamp::Since::Changed;
     };
     for (Stamp &stamp : m_stamps) {
@@ -3815,28 +3824,57 @@ std::vector<std::string> SaveContext::closeWritersBesideOthers(bool wholeSave)
     // that closes with nothing open writes nothing.
     std::vector<std::unique_ptr<infrastructure::SqliteHoldShared>> holds;
     for (const auto &[key, database] : databases) {
-        if (!changedByOthers(database)) {
+        // An m.db a wait found held beside a log of the save's may have been
+        // written unseen (#543): held too, but not said to be changed.
+        const bool onlyHeld = !changedByOthers(database);
+        if (!onlyHeld) {
+            changed.push_back(database);
+        } else if (!m_heldBesideOurLog.contains(key)) {
             continue;
         }
-        changed.push_back(database);
         if (!writersOpen) {
             continue;
         }
-        if (m_logKeepers.contains(key)) {
+        if (!onlyHeld && m_logKeepers.contains(key)) {
             leaveLogAloneOf(database);
             continue;
         }
         if (pathFromUtf8(database).filename() != "m.db" || !infrastructure::sidecarHasContent(pathFromUtf8(database + "-wal"))) {
             continue;
         }
+        if (onlyHeld) {
+            // As the save's own copy from before its first write: nobody
+            // wrote it, and the log is folded in as ever. One that can't be
+            // compared is held.
+            const auto copy = std::find_if(m_saveCheckpoints.begin(), m_saveCheckpoints.end(), [&key](const Checkpoint &c) {
+                return application::normalizedPathKey(c.original) == key;
+            });
+            if (copy != m_saveCheckpoints.end() && !copy->copy.empty()) {
+                if (!copy->copyHash) {
+                    copy->copyHash = infrastructure::stampWholeFile(pathFromUtf8(copy->copy), true).db.head;
+                }
+                const auto live = infrastructure::stampWholeFile(pathFromUtf8(database), true).db;
+                if (!copy->copyHash->empty() && live.headRead && live.head == *copy->copyHash) {
+                    continue;
+                }
+            }
+        }
         holds.push_back(std::make_unique<infrastructure::SqliteHoldShared>(database));
+        const std::string name = pathToUtf8(pathFromUtf8(database).filename());
         if (!holds.back()->error().empty()) {
-            m_logsNotKeptOut[key] = database;
+            // Not where it was only held: nobody is known to have written
+            // it, so nothing says it may be damaged.
+            if (!onlyHeld) {
+                m_logsNotKeptOut[key] = database;
+            }
             if (hasStick()) {
-                log().record("save: could not hold " + pathToUtf8(pathFromUtf8(database).filename())
+                log().record("save: could not hold " + name
                              + " while the writers closed, so closing them may have played this save's log into it: "
                              + holds.back()->error());
             }
+        } else if (onlyHeld && hasStick()) {
+            log().record("save: held " + name + " while the writers closed: another program had it open and it is not as "
+                         "before this save, so this save's log stays beside it");
         }
     }
     if (wholeSave) {
