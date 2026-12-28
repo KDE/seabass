@@ -4632,14 +4632,6 @@ private:
         (ontoEngine ? out.cuesToEngine : out.cuesToRekordbox).push_back(std::move(edit));
     }
 
-    // The three-way merge of one track's cues. Each pad is an item, each
-    // memory cue or loop another, named by the baseline's place. Engine is
-    // read in rekordbox's terms (cuesFromEngine against rekordbox's cues
-    // and the baseline's memory cues): a pad at a memory cue's place is
-    // that memory cue. What rekordbox changed is applied onto Engine's
-    // set, which is translated back (translateCuesForEngine against
-    // Engine's cues, so nothing shuffles pads) and written only when it
-    // differs from what Engine has.
     // The three-way merge (planTrackCuesMerged), its writes held to the
     // last check of Sync Cue Points (#516 round 5, review 4's M2): a track
     // Sync Cue Points held out was recorded at a save and then written
@@ -4731,6 +4723,14 @@ private:
             + catalogDisplayName(target.format) + "'s.";
     }
 
+    // The three-way merge of one track's cues. Each pad is an item, each
+    // memory cue or loop another, named by the baseline's place. Engine is
+    // read in rekordbox's terms (cuesFromEngine against rekordbox's cues
+    // and the baseline's memory cues): a pad at a memory cue's place is
+    // that memory cue. What rekordbox changed is applied onto Engine's
+    // set, which is translated back (translateCuesForEngine against
+    // Engine's cues, so nothing shuffles pads) and written only when it
+    // differs from what Engine has.
     void planTrackCuesMerged(const std::string &key, const Track &r, const Track &e, const BaselineTrack &b)
     {
         const std::string engineName = catalogDisplayName("engine");
