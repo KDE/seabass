@@ -20,9 +20,13 @@
 // 6. no loop of Engine's own renumbered.
 // Then the next Sync asks nothing, and is quiet after at most two writes
 // that ask nothing either (a plan writes one way, so what each side alone
-// has goes over in turn), each checked as the first. Tracks the last check
-// holds out, and answers it takes away, are counted and named; the aim is
-// none.
+// has goes over in turn), each checked as the first. Every shape that is
+// not held out is quiet after at most three answers on every path, the
+// writes that ask nothing counted apart (round 5). Tracks held out are
+// counted by kind: the same loop on two pads (held out before planning,
+// on purpose), or by the last check; tracks the last check holds out, and
+// answers it takes away, are named; the aim is none. TABLE_LONG=1 prints
+// the states asked again that need more than six answers.
 // A failing shape prints on one line, so it can be read back as a case;
 // TABLE_ALL=1 prints every one, else the first 60. TABLE_DUMP=<file>
 // writes the states asked again without a pad pair. About 60,000 shapes in
@@ -617,6 +621,55 @@ bool endsByAnswering(const Track &x, const Track &e, bool engineIsA, int depth)
     return true;
 }
 
+// The most answers, and apart from them the most writes that ask
+// nothing, any path from a plan takes until Sync is quiet (or holds the
+// track out). {-1, -1} when some path goes past `maxAnswers` answers or
+// `maxWrites` writes.
+std::pair<int, int> longestWayToQuiet(const Track &x, const Track &e, bool engineIsA, int maxAnswers, int maxWrites)
+{
+    const SyncPlan plan = planOf(x, e, engineIsA);
+    if (quiet(plan) || plan.reason == SyncPlan::Reason::LoopsHeldOut) {
+        return {0, 0};
+    }
+    const SyncPlan::Direction toE = engineIsA ? SyncPlan::Direction::ToA : SyncPlan::Direction::ToB;
+    std::vector<std::pair<bool, std::vector<CuePoint>>> ways;
+    if (!plan.needsChoice) {
+        if (maxWrites == 0) {
+            return {-1, -1};
+        }
+        ways.push_back({plan.direction == toE, plan.cuesToApply});
+    } else {
+        if (maxAnswers == 0) {
+            return {-1, -1};
+        }
+        if (engineIsA ? plan.offersA : plan.offersB) {
+            ways.push_back({false, engineIsA ? plan.cuesIfAWins : plan.cuesIfBWins});
+        }
+        if (engineIsA ? plan.offersB : plan.offersA) {
+            ways.push_back({true, engineIsA ? plan.cuesIfBWins : plan.cuesIfAWins});
+        }
+        if (!plan.cuesIfKeepBoth.empty()) {
+            ways.push_back({plan.keepBothDirection == toE, plan.cuesIfKeepBoth});
+        }
+    }
+    const int answer = plan.needsChoice ? 1 : 0;
+    std::pair<int, int> longest{answer, 1 - answer};
+    for (const auto &[ontoEngine, write] : ways) {
+        std::string ignored;
+        Track x2 = x;
+        Track e2 = e;
+        (ontoEngine ? e2 : x2).cues = saved(write, ontoEngine, ignored);
+        const auto [answers, writes] =
+            longestWayToQuiet(x2, e2, engineIsA, maxAnswers - answer, maxWrites - (1 - answer));
+        if (answers < 0) {
+            return {-1, -1};
+        }
+        longest.first = std::max(longest.first, answers + answer);
+        longest.second = std::max(longest.second, writes + 1 - answer);
+    }
+    return longest;
+}
+
 std::ofstream *dump = nullptr;
 
 void dumpCues(const std::vector<CuePoint> &cues)
@@ -680,6 +733,10 @@ void tryAnswer(const Shape &shape, bool engineIsA, const std::string &answer, co
         ++counts["asked again, " + group];
         if (!endsByAnswering(x2, e2, engineIsA, 6)) {
             ++counts["asked again, " + group + ", not ending within 6 answers"];
+            if (std::getenv("TABLE_LONG")) {
+                std::cout << "LONG " << group << ": " << where << ": then " << describe(x2.cues) << " / Engine "
+                          << describe(e2.cues) << " plans " << said(next) << "\n";
+            }
         }
         if (noPair && dump) {
             *dump << engineIsA << " " << where << "\n";
@@ -705,20 +762,20 @@ void tryAnswer(const Shape &shape, bool engineIsA, const std::string &answer, co
     }
 }
 
-// Engine DJ holds two cues of one kind (two loops, or two hot cues) at one
-// place on two pads, and rekordbox a memory cue or loop there. Which of the
-// two pads is that memory cue's translation (cuesFromEngine) nothing says,
-// so Sync asks "a translated memory cue or a new hot cue?", and after
-// Engine's answer it may ask again about the other pad. Older than #516
-// and none of its rules (no loop beside a hot cue decides it): such a
-// shape may ask again; every other check holds for it too.
+// Engine DJ holds two hot cues at one place on two pads, and rekordbox a
+// memory cue there. Which of the two pads is that memory cue's translation
+// (cuesFromEngine) nothing says, so Sync asks "a translated memory cue or a
+// new hot cue?", and after Engine's answer it may ask again about the other
+// pad. Older than #516 and none of its rules (no loop beside a hot cue
+// decides it): such a shape may ask again; every other check holds for it
+// too. Two loops at one place are held out before planning (round 5).
 bool twoEngineCuesAtAMemoryCue(const Shape &shape)
 {
     const Track x = rekordboxOf(shape);
     const Track e = engineOf(shape);
     for (const CuePoint &a : e.cues) {
         for (const CuePoint &b : e.cues) {
-            if (&a == &b || a.kind != CuePoint::Kind::Hot || b.kind != CuePoint::Kind::Hot || a.isLoop != b.isLoop
+            if (&a == &b || a.kind != CuePoint::Kind::Hot || b.kind != CuePoint::Kind::Hot || a.isLoop || b.isLoop
                 || a.hotCueNumber == b.hotCueNumber || std::abs(a.positionMs - b.positionMs) >= 1.0) {
                 continue;
             }
@@ -748,9 +805,26 @@ void tryShape(const Shape &shape, bool engineIsA)
     // A, the last check, held the track out: counted and named, nothing to
     // apply. The aim is none.
     if (plan.reason == SyncPlan::Reason::LoopsHeldOut) {
-        ++counts["held out by the last check"];
-        heldOutShapes[where] = plan.lastCheck;
+        // Round 5: held out by kind. A loop on two pads is held out before
+        // planning, on purpose (rare, and said); the last check's own
+        // hold-outs are named, the aim is none.
+        if (plan.lastCheck == "the same loop on two pads") {
+            ++counts[plan.reasonText.rfind("Engine DJ has", 0) == 0 ? "held out: the same loop on two Engine DJ pads"
+                                                                     : "held out: the same loop on two rekordbox pads"];
+        } else {
+            ++counts["held out by the last check, rule " + plan.lastCheck.substr(0, 1)];
+            heldOutShapes[where] = plan.lastCheck;
+        }
         return;
+    }
+    // Round 5: every shape not held out ends within three answers; the
+    // writes that ask nothing are counted apart (at most six followed).
+    const auto [answers, writes] = longestWayToQuiet(x, e, engineIsA, 3, 6);
+    if (answers < 0) {
+        fail("does-not-end", where + ": not quiet within 3 answers and 6 writes: " + said(plan));
+    } else {
+        ++counts["ends after at most " + std::to_string(answers) + " answers and " + std::to_string(writes)
+                 + " writes that ask nothing"];
     }
     const bool mayAskAgain = twoEngineCuesAtAMemoryCue(shape);
     if (!plan.needsChoice) {
@@ -760,7 +834,7 @@ void tryShape(const Shape &shape, bool engineIsA)
     const bool offersE = engineIsA ? plan.offersA : plan.offersB;
     const bool offersX = engineIsA ? plan.offersB : plan.offersA;
     if (!offersE || !offersX) {
-        ++counts["an answer taken away by the last check"];
+        ++counts["an answer taken away by the last check, rule " + plan.lastCheck.substr(0, 1)];
         heldOutShapes[where + " (one answer)"] = plan.lastCheck;
     }
     const std::vector<CuePoint> &ontoE = engineIsA ? plan.cuesIfBWins : plan.cuesIfAWins;
