@@ -5150,6 +5150,32 @@ private:
             }
             return items;
         };
+        // rekordbox's cue that `cue` is on Engine, and which of its name and
+        // colour rekordbox changed since the last record. Its hot cue on
+        // that pad, or a memory cue at the place: Engine has those on pads.
+        const auto changedInRekordbox = [&](const CuePoint &cue) -> std::pair<const CuePoint *, LabelsBrought> {
+            const auto is = [&](const CuePoint &other, bool hot) {
+                return isHotCue(other) == hot && (!hot || (isHotCue(cue) && other.hotCueNumber == cue.hotCueNumber))
+                    && sameCuePlace(other, cue, tol);
+            };
+            for (const bool hot : {true, false}) {
+                const auto now = std::find_if(r.cues.begin(), r.cues.end(), [&](const CuePoint &c) { return is(c, hot); });
+                if (now == r.cues.end()) {
+                    continue;
+                }
+                const auto then =
+                    std::find_if(b.cues.begin(), b.cues.end(), [&](const BaselineCue &c) { return is(c.cue, hot); });
+                if (then == b.cues.end()) {
+                    return {&*now, LabelsBrought{}};
+                }
+                const auto color = [](const CuePoint &c) { return c.color == "#000000" ? std::string() : c.color; };
+                return {&*now, LabelsBrought{isTypedCueName(*now)
+                                                 && withoutTrailingNuls(now->comment)
+                                                     != withoutTrailingNuls(then->cue.comment),
+                                             !color(*now).empty() && color(*now) != color(then->cue)}};
+            }
+            return {nullptr, LabelsBrought{}};
+        };
         // The target written onto Engine, or nothing when Engine already
         // holds it.
         const auto ontoEngine = [&](const std::map<int, std::vector<CuePoint>> &hot,
@@ -5166,8 +5192,22 @@ private:
             if (sameCuesForSync(withStartCues(translation.cues), withStartCues(eC), tol)) {
                 return std::nullopt;
             }
-            SyncPlan plan =
-                cuePlan(r, e, SyncPlan::Direction::ToB, withStartCues(keepExistingColours(translation.cues, eC, tol)), tol);
+            std::vector<CuePoint> written = withStartCues(keepExistingColours(translation.cues, eC, tol));
+            // Engine's names and colours stay, but where rekordbox changed
+            // its own since the last record (#549).
+            for (CuePoint &cue : written) {
+                const auto [now, brings] = changedInRekordbox(cue);
+                if (brings.name) {
+                    cue.comment = now->comment;
+                }
+                if (brings.color) {
+                    cue.color = now->color;
+                    cue.paletteCode = now->paletteCode;
+                }
+            }
+            written = keepNamesAndColours(std::move(written), e.cues, tol, true,
+                                          [&](const CuePoint &cue) { return changedInRekordbox(cue).second; });
+            SyncPlan plan = cuePlan(r, e, SyncPlan::Direction::ToB, std::move(written), tol);
             plan.cuesLeftOut = translation.leftOut;
             return plan;
         };

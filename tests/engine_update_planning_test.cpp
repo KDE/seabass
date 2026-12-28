@@ -7578,6 +7578,100 @@ int main()
                      "drop (#360 review) OK\n";
     }
 
+    // #549: Engine's names and colours stay on the cues it keeps, but where
+    // the export changed its own since the record.
+    {
+        int failed = 0;
+        const auto expect = [&failed](bool ok, const std::string &what) {
+            if (!ok) {
+                ++failed;
+                std::cerr << "FAILED " << what << "\n";
+            }
+        };
+        const auto named = [](CuePoint cue, const std::string &name, const std::string &colour) {
+            cue.comment = name;
+            cue.color = colour;
+            return cue;
+        };
+        const auto label = [](const std::vector<CuePoint> &cues, double ms) {
+            for (const CuePoint &cue : cues) {
+                if (cue.positionMs == ms) {
+                    return cue.comment + "|" + cue.color;
+                }
+            }
+            return std::string("no cue");
+        };
+        const std::string red = "#FF0000";
+        const std::string green = "#00FF00";
+        const std::string blue = "#0000FF";
+        const CuePoint was = named(hot(1, 5000.0), "Old", red);
+        const CuePoint wasMemory = named(mem(9000.0), "Old", red);
+        struct
+        {
+            const char *what;
+            CuePoint exported;
+            CuePoint exportedMemory;
+            std::string pad;
+            std::string memory;
+        } const rows[] = {
+            {"nothing changed", was, wasMemory, "Drop|" + green, "Intro|" + green},
+            {"both changed", named(was, "New", blue), named(wasMemory, "New", blue), "New|" + blue, "New|" + blue},
+            {"the name", named(was, "New", red), wasMemory, "New|" + green, "Intro|" + green},
+            {"the colour", named(was, "Old", blue), wasMemory, "Drop|" + blue, "Intro|" + green},
+            {"taken away", named(was, "", ""), named(wasMemory, "", "#000000"), "Drop|" + green, "Intro|" + green},
+        };
+        // Engine has the memory cue as a hot cue, on pad 2.
+        const std::vector<CuePoint> onEngine = {named(hot(1, 5000.0), "Drop", green),
+                                                named(hot(2, 9000.0), "Intro", green)};
+        for (const auto &row : rows) {
+            const auto base = baselineOf(cuePair({was, wasMemory}, onEngine));
+            // Pad 4 is new in the export: the track is written.
+            const World w = cuePair({row.exported, row.exportedMemory, named(hot(4, 30000.0), "Fresh", blue)}, onEngine);
+            const auto p = plan(w, base);
+            expect(p.cuesToEngine.size() == 1 && p.conflicts.empty(), std::string("#549, ") + row.what + ": one row");
+            if (p.cuesToEngine.size() != 1) {
+                continue;
+            }
+            const auto &cues = p.cuesToEngine[0].plan.cuesToApply;
+            expect(label(cues, 5000.0) == row.pad, std::string("#549, ") + row.what + ": pad 1 is " + label(cues, 5000.0));
+            expect(label(cues, 9000.0) == row.memory,
+                   std::string("#549, ") + row.what + ": the memory cue is " + label(cues, 9000.0));
+            expect(label(cues, 30000.0) == "Fresh|" + blue, std::string("#549, ") + row.what + ": the new pad");
+            // Saved, the record has the export's names: the next one is
+            // compared with them.
+            const auto after = recordAfterSave(base, w, p);
+            const BaselineTrack *recordedTrack = after.findTrack("music/a.mp3");
+            expect(recordedTrack && std::any_of(recordedTrack->cues.begin(), recordedTrack->cues.end(),
+                                                [&](const BaselineCue &c) {
+                                                    return c.cue.positionMs == 5000.0
+                                                        && c.cue.comment == row.exported.comment;
+                                                }),
+                   std::string("#549, ") + row.what + ": the record has the export's name");
+        }
+        // With no record nobody knows what the export changed: Engine's
+        // stay on what is only filled in, and an answer is an answer.
+        const CuePoint renamed = named(was, "New", blue);
+        const std::vector<CuePoint> drop = {named(hot(1, 5000.0), "Drop", green)};
+        const auto filled = plan(cuePair({renamed, mem(1500.0)}, drop), std::nullopt);
+        expect(filled.cuesToEngine.size() == 1
+                   && label(filled.cuesToEngine[0].plan.cuesToApply, 5000.0) == "Drop|" + green,
+               "#549: no record, Engine's stay (rows " + std::to_string(filled.cuesToEngine.size()) + ")");
+        const auto p = plan(cuePair({renamed, named(hot(4, 30000.0), "Fresh", blue)}, drop), std::nullopt);
+        const CueEdit *answer = p.conflicts.size() == 1 && p.conflicts[0].rekordboxChoice.size() == 1
+            ? std::get_if<CueEdit>(&p.conflicts[0].rekordboxChoice[0]) : nullptr;
+        expect(answer && label(answer->plan.cuesToApply, 5000.0) == "New|" + blue
+                   && label(answer->plan.cuesToApply, 30000.0) == "Fresh|" + blue,
+               "#549: no record, rekordbox picked: "
+                   + (answer ? label(answer->plan.cuesToApply, 5000.0) : std::string("no answer")));
+        // Changed names alone list nothing.
+        const World same = cuePair({named(was, "New", blue)}, {named(hot(1, 5000.0), "Drop", green)});
+        expect(plan(same, baselineOf(cuePair({was}, {was}))).cuesToEngine.empty(), "#549: names alone list nothing");
+        if (failed != 0) {
+            return 1;
+        }
+        std::cout << "a kept cue's name and colour stay in Engine unless the export changed them (#549) checked\n";
+    }
+
     std::cout << "engine_update_planning_test: all OK\n";
     return 0;
 }
