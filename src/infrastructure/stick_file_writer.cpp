@@ -5,6 +5,8 @@
 #include "infrastructure/stick_file_writer.hpp"
 
 #include <algorithm>
+#include <filesystem>
+#include <system_error>
 #include <utility>
 
 #include "infrastructure/durable_file_write.hpp"
@@ -42,6 +44,35 @@ void StickFileWriter::finish()
     closeLater(m_file->releaseFd(), m_name, m_firstBytes);
 #endif
     m_file.reset();
+}
+
+bool isStillAsWritten(const std::filesystem::path &temp, std::uint64_t size, std::error_code &error)
+{
+    if (beforePlacingWrittenFileForTesting) {
+        beforePlacingWrittenFileForTesting(temp);
+    }
+    error.clear();
+    // Not is_regular_file(), which follows a link.
+    const std::filesystem::file_type there = std::filesystem::symlink_status(temp, error).type();
+    if (there == std::filesystem::file_type::none) {
+        return false;
+    }
+    error.clear();  // set too where nothing is there
+    if (there != std::filesystem::file_type::regular) {
+        return false;
+    }
+    const std::uintmax_t sizeThere = std::filesystem::file_size(temp, error);
+    return !error && sizeThere == size;
+}
+
+WrittenFilePlaced placeWrittenFile(const std::filesystem::path &temp, const std::filesystem::path &name,
+                                   std::uint64_t size, std::error_code &error)
+{
+    if (!isStillAsWritten(temp, size, error)) {
+        return error ? WrittenFilePlaced::Refused : WrittenFilePlaced::NotOurs;
+    }
+    std::filesystem::rename(temp, name, error);
+    return error ? WrittenFilePlaced::Refused : WrittenFilePlaced::Yes;
 }
 
 }  // namespace seabass::infrastructure

@@ -195,7 +195,7 @@ const std::regex &rawWrite()
         R"(|\brename\(|\brenameEntry\(|\b_wrename\(|\bMoveFile(W|A)?\(|\bReplaceFile(W|A)?\(|\bCreateHardLink(W|A)?\()"
         R"(|\bcreate_(hard_link|symlink|directory_symlink)\(|\bQFile::link\b|\bresize_file\()"
         // The writer of a stick's files (#524).
-        R"(|\bStickFileWriter\b)"
+        R"(|\bStickFileWriter\b|\bplaceWrittenFile\()"
         // Qt's other ways to create or cut a file.
         R"(|QIODevice::Truncate|QIODevice::NewOnly|\bQTemporaryFile\b)"
         // A SQLite database opened to be written.

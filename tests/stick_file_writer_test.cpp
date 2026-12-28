@@ -18,6 +18,7 @@
 #include <iterator>
 #include <span>
 #include <string>
+#include <system_error>
 
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -155,6 +156,47 @@ int main()
         assert(deferredClosesPending() == 0);
         setDeferredCloseDelayForTesting(0);
         std::cout << "case closed later (or at once: given up, or a database) OK\n";
+    }
+
+    // ---- Given its name only while it is the file that was written ----
+    {
+        const fs::path temp = root / "track.mp3.tmp";
+        const fs::path name = root / "track.mp3";
+        const auto write = [&temp, &name] {
+            StickFileWriter out(temp, seabass::pathToUtf8(name));
+            give(out, "the new one", 100);
+            out.finish();
+        };
+        std::ofstream(name, std::ios::binary) << "the old one";
+        std::error_code error;
+        write();
+        assert(placeWrittenFile(temp, name, 11, error) == WrittenFilePlaced::Yes && !error);
+        assert(readAll(name) == "the new one" && !fs::exists(temp));
+
+        // A folder there, a file at the name or not: neither is touched.
+        fs::create_directory(temp);
+        assert(placeWrittenFile(temp, name, 11, error) == WrittenFilePlaced::NotOurs);
+        assert(readAll(name) == "the new one" && fs::is_directory(temp));
+        fs::remove(name);
+        assert(placeWrittenFile(temp, name, 11, error) == WrittenFilePlaced::NotOurs);
+        assert(!fs::exists(name) && fs::is_directory(temp));
+        fs::remove(temp);
+
+        // Another size; gone; a name that takes no file.
+        write();
+        assert(placeWrittenFile(temp, name, 12, error) == WrittenFilePlaced::NotOurs && !fs::exists(name));
+        assert(placeWrittenFile(root / "none.tmp", name, 0, error) == WrittenFilePlaced::NotOurs && !fs::exists(name));
+        fs::create_directories(name / "not empty");
+        assert(placeWrittenFile(temp, name, 11, error) == WrittenFilePlaced::Refused && error);
+        assert(readAll(temp) == "the new one" && fs::is_directory(name / "not empty"));
+#if !defined(_WIN32)
+        // A link, to a file of that size.
+        fs::remove_all(name);
+        fs::rename(temp, root / "elsewhere.mp3");
+        fs::create_symlink(root / "elsewhere.mp3", temp);
+        assert(placeWrittenFile(temp, name, 11, error) == WrittenFilePlaced::NotOurs && !fs::exists(name));
+#endif
+        std::cout << "case placed (a folder, a link or another size at the temporary name is not) OK\n";
     }
 
     fs::remove_all(root);

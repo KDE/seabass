@@ -1985,16 +1985,32 @@ std::string writeInPlace(const Zip64Reader &reader, const PlannedEntry &planned,
                    + (replacing ? "; the file on the drive was left as it was" : "");
         }
         if (replacing) {
-            fs::rename(longPathSafe(temp), longPathSafe(destination), ec);
-            if (ec) {
-                // Windows will not replace a read-only file: take it away first.
-                ec.clear();
-                fs::remove(longPathSafe(destination), ec);
-                ec.clear();
-                fs::rename(longPathSafe(temp), longPathSafe(destination), ec);
+            using infrastructure::WrittenFilePlaced;
+            const auto place = [&] {
+                return infrastructure::placeWrittenFile(longPathSafe(temp), longPathSafe(destination), entry.size, ec);
+            };
+            WrittenFilePlaced placed = place();
+            bool oldFileGone = false;
+            if (placed == WrittenFilePlaced::Refused) {
+                // Windows will not replace a read-only file: take it away
+                // first, but only with the new one still there to follow it.
+                const std::error_code refused = ec;
+                if (infrastructure::isStillAsWritten(longPathSafe(temp), entry.size, ec)) {
+                    oldFileGone = fs::remove(longPathSafe(destination), ec);
+                    placed = place();
+                } else if (!ec) {
+                    placed = WrittenFilePlaced::NotOurs;
+                } else {
+                    ec = refused;
+                }
             }
-            if (ec) {
-                // The old file is gone by now: the temporary file is the one copy left, and stays.
+            if (placed == WrittenFilePlaced::NotOurs) {
+                // Left where it is: it is not known whose it is.
+                return "could not replace " + entry.name + ": another program changed " + pathToUtf8(temp.filename())
+                       + " before it got its name" + (oldFileGone ? "" : "; the file on the drive was left as it was");
+            }
+            if (placed == WrittenFilePlaced::Refused) {
+                // The old file may be gone by now: the temporary file is the one copy left then, and stays.
                 // The leftover sweep of this same run must not take it: it is told of it here.
                 if (keptTemps != nullptr) {
                     keptTemps->push_back(normalizedPathKey(pathToGenericUtf8(temp)));

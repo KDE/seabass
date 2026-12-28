@@ -42,6 +42,7 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/stick_backup/stick_tree_walker.hpp"
 #include "infrastructure/stick_backup/zip_format.hpp"
+#include "infrastructure/stick_file_writer.hpp"
 #include "infrastructure/work_counters.hpp"
 #include "stick_fixture.hpp"
 
@@ -687,6 +688,58 @@ int main()
             assert(seabass::pathToUtf8(entry.path().filename()).find(".seabass-restore") == std::string::npos);
         }
         std::cout << "case replace (a longer, a shorter and a linked file hold only the backup's bytes) OK\n";
+    }
+
+    // ---- A folder comes to stand at the temporary name: the file on the stick stays ----
+    {
+        Fixture f("folderattemp", 3, 3);
+        assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
+        const fs::path song = f.target / "Contents" / "one.mp3";
+        const std::string old = pseudoRandom(5'000, 97);
+        writeFile(song, old, 1'600'000'000);
+        int swapped = 0;
+        seabass::infrastructure::beforePlacingWrittenFileForTesting = [&swapped](const fs::path &temp) {
+            if (seabass::pathToUtf8(temp.filename()).starts_with("one.mp3") && fs::is_regular_file(temp)) {
+                fs::remove(temp);
+                fs::create_directory(temp);
+                ++swapped;
+            }
+        };
+        const RestoreSummary summary = RestoreStickBackup::execute(f.restore);
+        seabass::infrastructure::beforePlacingWrittenFileForTesting = nullptr;
+        assert(swapped == 1);
+        assert(fs::is_regular_file(song) && readFile(song) == old && "no folder took the song's place");
+        assert(summary.status == RestoreSummary::Status::RestoredWithProblems);
+        assert(summary.writeErrors.size() == 1);
+        std::cout << "folder at the temporary name: " << summary.writeErrors[0] << "\n";
+        assert(summary.writeErrors[0].find("the file on the drive was left as it was") != std::string::npos);
+        // Restored again, it is the backup's.
+        assert(RestoreStickBackup::execute(f.restore).status == RestoreSummary::Status::Restored);
+        assertSameTree(f.stick, f.target);
+
+        // The same once the first rename has failed, which it does over a
+        // folder: what is at the song's name is not taken away for a second
+        // try when the new file is not there to follow it.
+        writeFile(song, old, 1'600'000'000);
+        int looks = 0;
+        seabass::infrastructure::beforePlacingWrittenFileForTesting = [&looks, &song](const fs::path &temp) {
+            if (!seabass::pathToUtf8(temp.filename()).starts_with("one.mp3")) {
+                return;
+            }
+            const fs::path &change = ++looks == 1 ? song : temp;
+            if (looks <= 2) {
+                fs::remove(change);
+                fs::create_directory(change);
+            }
+        };
+        const RestoreSummary second = RestoreStickBackup::execute(f.restore);
+        seabass::infrastructure::beforePlacingWrittenFileForTesting = nullptr;
+        assert(looks == 2);
+        assert(fs::is_directory(song) && "what was at the name is still there");
+        assert(second.writeErrors.size() == 1);
+        std::cout << "and after a failed rename: " << second.writeErrors[0] << "\n";
+        assert(second.writeErrors[0].find("another program changed") != std::string::npos);
+        std::cout << "case folder at the temporary name (the file stays, and it is said) OK\n";
     }
 
     return 0;

@@ -7,9 +7,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
+#include <system_error>
 
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
 
@@ -60,5 +62,28 @@ private:
     std::string m_firstBytes;  // what closeLater() is told the file starts with
     std::uint64_t m_sinceSettled = 0;
 };
+
+// Whether `temp` still is the file a StickFileWriter wrote there with `size`
+// bytes: by its kind and size, as the id of a file on a FAT stick can change
+// on Linux while nobody touches it. False with an `error` where it could not
+// be looked at.
+bool isStillAsWritten(const std::filesystem::path &temp, std::uint64_t size, std::error_code &error);
+
+enum class WrittenFilePlaced
+{
+    Yes,
+    NotOurs,  // something else is at the temporary name: nothing was renamed
+    Refused,  // the look or the rename failed, `error` says why
+};
+
+// Gives `temp`, which a StickFileWriter wrote with `size` bytes, its name,
+// over a file that is there. Asks isStillAsWritten() right before the
+// rename: Windows renames a folder over a file, and every system renames one
+// to a free name, so the name would hold an empty folder.
+WrittenFilePlaced placeWrittenFile(const std::filesystem::path &temp, const std::filesystem::path &name,
+                                   std::uint64_t size, std::error_code &error);
+
+// For tests only: called with `temp` before isStillAsWritten() looks at it.
+inline std::function<void(const std::filesystem::path &)> beforePlacingWrittenFileForTesting;
 
 }  // namespace seabass::infrastructure
