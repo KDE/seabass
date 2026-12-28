@@ -38,6 +38,7 @@
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
+#include "infrastructure/rekordbox/anlz_source_for_root.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include <sqlite3.h>
 #include "infrastructure/stick_backup/backup_manifest.hpp"
@@ -1763,6 +1764,10 @@ void browsedBackupSampleRateCase()
         assert(std::fabs(cueOf(inBackup, "mp3row") - atGuess) > 1000.0);
         assert(std::fabs(cueOf(inBackup, "flacrow") - atGuess) > 1000.0);
     }
+    // The archive stays open for the next read until it is let go of, as the
+    // app does on closing the backup. FAT and exFAT keep an open file's name
+    // until then, and the folder could not be removed.
+    seabass::infrastructure::rekordbox::forgetArchiveSource(seabass::pathToUtf8(archive));
     fs::remove_all(scratch);
     std::cout << "case 8b (a browsed backup's unanalysed rows read their file's rate out of the archive) OK\n";
 }
