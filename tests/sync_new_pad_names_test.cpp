@@ -26,6 +26,8 @@
 //   a memory cue new in the target, planned with the name "Mem": same rule
 //          for the memory list
 //
+// And the names of the pads both hold (#549), see keptNamesCase().
+//
 // The planted pad is written with the app's own writer and read back before
 // the sync runs, so "kept its name" is asserted against a name that is
 // really in the file, not against an assumption about the fixture.
@@ -37,6 +39,7 @@
 #include <cmath>
 #include <filesystem>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -50,7 +53,9 @@
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
+#include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 
@@ -495,6 +500,134 @@ int oneLibraryTargetCase()
     return 0;
 }
 
+// The names exportLibrary.db's own table gives a row's hot cues, by pad.
+std::map<int, std::string> tableNames(const fs::path &pioneerRoot, std::int64_t contentId)
+{
+    namespace ol = infrastructure::onelibrary;
+    const std::string path = ol::OneLibraryCueWriter::dbPathFor(seabass::pathToUtf8(pioneerRoot));
+    ol::SqlCipherLibrary lib;
+    ol::SqlCipherDb db(lib, path, /*readOnly=*/true);
+    db.exec(ol::oneLibraryKeyPragma(path));
+    ol::SqlCipherStatement rows(db, "SELECT kind, cueComment FROM cue WHERE content_id = ? AND kind > 0");
+    rows.bindInt64(1, contentId);
+    std::map<int, std::string> names;
+    while (rows.step()) {
+        names[static_cast<int>(rows.columnInt64(0))] = rows.columnText(1);
+    }
+    return names;
+}
+
+// #549: one sync writes the analysis files and OneLibrary's table, which can
+// name one cue differently. Each keeps a name of the DJ's it has, takes the
+// written one where it has none, and takes it anyway once it was decided on.
+// Onto a rekordbox row, whose table is the mirrored one, and onto a
+// OneLibrary row.
+int keptNamesCase(const std::string &format)
+{
+    struct
+    {
+        std::string inFile;
+        std::string inTable;
+        std::string written;
+        bool decided;
+        std::string fileAfter;
+        std::string tableAfter;
+    } const pads[] = {
+        {"InFile", "InTable", "InFile", false, "InFile", "InTable"},
+        {"", "InTable", "Theirs", false, "Theirs", "InTable"},
+        {"InFile", "", "InFile", false, "InFile", "InFile"},
+        {"", "InTable", "", false, "", "InTable"},
+        {"InFile", "InTable", "Theirs", true, "Theirs", "Theirs"},
+        {"1.1Bars", "Cue 6", "Theirs", false, "Theirs", "Theirs"},
+        {"InFile", "InTable", "InFile", false, "InFile", "InTable"},
+    };
+    const std::string scratchName = "seabass_sync_kept_names_" + format;
+    const fs::path root = freshCopy(scratchName);
+    const auto row = oneLibraryRowWithHotCue(root);
+    if (!row) {
+        std::cerr << "the fixture offers no OneLibrary row for this case\n";
+        return 1;
+    }
+    domain::Track target = *row;
+    if (format == "rekordbox") {
+        infrastructure::rekordbox::KaitaiRekordboxReader reader(seabass::pathToUtf8(root));
+        const auto all = reader.readAll();
+        const auto same = std::find_if(all.begin(), all.end(), [&](const domain::Track &track) {
+            return track.filePath == row->filePath;
+        });
+        if (same == all.end()) {
+            std::cerr << "the fixture's OneLibrary row has no rekordbox row of its file\n";
+            return 1;
+        }
+        target = *same;
+    }
+    const std::int64_t contentId = std::stoll(row->sourceId);
+
+    std::vector<domain::CuePoint> inFile;
+    std::vector<domain::CuePoint> inTable;
+    std::vector<domain::CuePoint> written;
+    int pad = 0;
+    for (const auto &p : pads) {
+        domain::CuePoint cue{domain::CuePoint::Kind::Hot, ++pad, 10000.0 * pad, "#FF0000", p.inFile};
+        inFile.push_back(cue);
+        cue.comment = p.inTable;
+        inTable.push_back(cue);
+        cue.comment = p.written;
+        cue.nameDecided = p.decided;
+        written.push_back(cue);
+    }
+    // The last pad's cue goes a millisecond on: still the same cue.
+    written.back().positionMs += 1.0;
+    written.push_back(domain::CuePoint{domain::CuePoint::Kind::Hot, 8, 95000.0, "#0000FF", "New"});
+
+    plantInTarget(root, *row, inFile);
+    {
+        infrastructure::onelibrary::OneLibraryCueWriter table(seabass::pathToUtf8(root));
+        table.writeCuesForContents({contentId}, inTable);
+    }
+    const auto check = [&](const std::string &when, bool after) {
+        int failed = 0;
+        const std::vector<domain::CuePoint> file = cuesOfOneLibraryRow(root, row->sourceId);
+        const std::map<int, std::string> table = tableNames(root, contentId);
+        int number = 0;
+        for (const auto &p : pads) {
+            const domain::CuePoint *cue = findHotCue(file, ++number);
+            const std::string wantFile = after ? p.fileAfter : p.inFile;
+            const std::string wantTable = after ? p.tableAfter : p.inTable;
+            const auto named = table.find(number);
+            if (!cue || cue->comment != wantFile || named == table.end() || named->second != wantTable) {
+                ++failed;
+                std::cerr << format << " target, " << when << ", pad " << number << ": the file has \""
+                          << (cue ? cue->comment : "<gone>") << "\", wanted \"" << wantFile << "\"; the table \""
+                          << (named == table.end() ? "<gone>" : named->second) << "\", wanted \"" << wantTable << "\"\n";
+            }
+        }
+        if (after) {
+            const auto named = table.find(8);
+            const domain::CuePoint *cue = findHotCue(file, 8);
+            if (!cue || cue->comment != "New" || named == table.end() || named->second != "New") {
+                ++failed;
+                std::cerr << format << " target: the new pad 8 has no name\n";
+            }
+        }
+        return failed;
+    };
+    if (check("before the sync", false) != 0) {
+        return 1;
+    }
+    target.cues = cuesOfTarget(root, target);
+    if (int failed = checkSyncResult(syncOnto(root, target, written))) {
+        return failed;
+    }
+    if (check("after the sync", true) != 0) {
+        return 1;
+    }
+    std::cout << "  " << format << " target: each side keeps the names it has (#549) OK\n";
+    std::error_code ec;
+    fs::remove_all(root.parent_path(), ec);
+    return 0;
+}
+
 }  // namespace
 
 int main()
@@ -502,6 +635,8 @@ int main()
     int failures = 0;
     failures += rekordboxTargetCase();
     failures += oneLibraryTargetCase();
+    failures += keptNamesCase("rekordbox");
+    failures += keptNamesCase("onelibrary");
     if (failures != 0) {
         std::cerr << failures << " case(s) failed\n";
         return 1;

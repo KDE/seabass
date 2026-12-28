@@ -2640,6 +2640,7 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
             // have gets the source's cue name and colour with it; a pad
             // rekordbox already has keeps its own name (#335), as in the app.
             writer.setNamesNewCues(true);
+            writer.setKeepsTypedNames(true);
             std::optional<seabass::infrastructure::onelibrary::OneLibraryCueWriter> mirror;
             if (hasOneLibrary) {
                 mirror.emplace(*resolved.rekordboxPath);

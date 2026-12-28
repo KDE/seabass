@@ -1242,6 +1242,7 @@ void OneLibraryCueWriter::writeCuesForRows(SqlCipherDb &db, const std::string &w
             writer.setWritesCueNames(m_writesCueNames);
             writer.setGivesLostNamesBack(m_givesLostNamesBack);
             writer.setNamesNewCues(m_namesNewCues);
+            writer.setKeepsTypedNames(m_keepsTypedNames);
             writer.writeCuesToAnalysisFile(analysisFile, cues, rekordbox::RekordboxCueWriter::Rewrite::OnlyIfChanged,
                                            beforeWrite, moved);
         },

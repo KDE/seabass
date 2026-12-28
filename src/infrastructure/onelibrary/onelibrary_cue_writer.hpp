@@ -449,7 +449,8 @@ public:
     // As RekordboxCueWriter::setNamesNewCues().
     void setNamesNewCues(bool on) { m_namesNewCues = on; }
     // On: a cue the table has keeps the name it has there, as
-    // domain::keptCueName() says. For a sync (#549).
+    // domain::keptCueName() says, and one of the analysis files too
+    // (RekordboxCueWriter::setKeepsTypedNames()). For a sync (#549).
     void setKeepsTypedNames(bool on) { m_keepsTypedNames = on; }
 
     // Removes a track's row entirely, along with its dependent cue/

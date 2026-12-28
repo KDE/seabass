@@ -194,6 +194,12 @@ public:
     // DJ's own cues from elsewhere: a backup, another copy (#281).
     void setNamesNewCues(bool on) { m_namesNewCues = on; }
 
+    // On: a carried entry gets the name domain::keptCueName() says: its own
+    // where the DJ typed it, unless the list's was decided on; otherwise the
+    // list's, where that one is typed. Never none for one it has. For a
+    // sync (#549).
+    void setKeepsTypedNames(bool on) { m_keepsTypedNames = on; }
+
     // Hot cue pad `pad` (1 to 8) alone, in the list newer players read and
     // in the one older players do (#102): `cue`'s entry in both, nothing for
     // a pad to be free. Every other entry and byte of the lists stays,
@@ -248,6 +254,7 @@ private:
     bool m_writesCueNames = false;
     bool m_givesLostNamesBack = false;
     bool m_namesNewCues = false;
+    bool m_keepsTypedNames = false;
 };
 
 // What a track's two analysis files have on one hot cue pad.

@@ -53,10 +53,12 @@ struct SyncFormatWriter
                                                                                             pathIndex);
             // A pad the sync creates in rekordbox that rekordbox did not
             // have gets the source's cue name and colour with it; a pad
-            // rekordbox already has keeps its own name (#335). This writer
-            // is shared by every sync change of the save, all of which want
-            // the same, so it is set here once.
+            // rekordbox already has keeps its own name (#335), unless the DJ
+            // picked the other side's or it has none of the DJ's (#549).
+            // This writer is shared by every sync change of the save, all of
+            // which want the same, so it is set here once.
             rekordbox->setNamesNewCues(true);
+            rekordbox->setKeepsTypedNames(true);
         } else if (format == "engine") {
             engine = std::make_unique<infrastructure::engine::LibdjinteropEngineCueWriter>(session.writeRoot());
             // The scratch copy holds the database, not the audio.

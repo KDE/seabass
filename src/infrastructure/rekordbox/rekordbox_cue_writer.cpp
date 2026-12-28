@@ -1214,6 +1214,13 @@ bool RekordboxCueWriter::writeCuesToAnalysisFile(const std::string &analyzePath,
                     if (!cue.comment.empty()) {
                         entry = withComment(std::move(entry), cue.comment);
                     }
+                } else if (m_keepsTypedNames) {
+                    domain::CuePoint had = cue;
+                    had.comment = commentOf(entry);
+                    const std::string name = domain::keptCueName(had, cue);
+                    if (!hasComment(entry, name)) {
+                        entry = withComment(std::move(entry), name);
+                    }
                 }
             }
             if (m_writesCueNames || (m_namesNewCues && !kept[k])) {
