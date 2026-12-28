@@ -2411,6 +2411,21 @@ QVariantMap ScanController::trackBySourceId(const QString &sourceId) const
     m["fallbackArtworkPath"] = m_model.fallbackArtworkFor(track);
     m["cues"] = cuesToVariant(track.cues);
     m["unreadable"] = m_model.isUnreadable(track);
+    // The rest of what the details pane shows, as the list's roles have it.
+    m["durationSeconds"] = track.durationSeconds;
+    m["playCount"] = track.playCount ? *track.playCount : -1;
+    m["bpm"] = track.bpm;
+    m["key"] = QString::fromStdString(track.key);
+    m["rating"] = track.rating ? *track.rating : -1;
+    m["bitrate"] = track.bitrate;
+    m["comment"] = QString::fromStdString(track.comment);
+    m["album"] = QString::fromStdString(track.album);
+    m["genre"] = QString::fromStdString(track.genre);
+    QStringList playlistNames;
+    for (const auto &p : track.playlists) {
+        playlistNames << aliasedPlaylistName(m_playlistAliases, QString::fromStdString(p.name));
+    }
+    m["playlistNames"] = playlistNames;
     return m;
 }
 

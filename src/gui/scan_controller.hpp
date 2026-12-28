@@ -702,7 +702,7 @@ public:
 
     // The whole library row for one track, by sourceId, whether or not
     // Browse's filter shows it: what a list row carries for playing it
-    // (file, art, cues, unreadable flag). Empty when the library holds no
+    // (file, art, cues, unreadable flag) and for the details pane. Empty when the library holds no
     // such track.
     Q_INVOKABLE QVariantMap trackBySourceId(const QString &sourceId) const;
     // The same tracks as light rows, in the order asked, for a queue:
