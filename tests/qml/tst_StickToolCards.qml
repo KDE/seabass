@@ -816,8 +816,11 @@ TestCase {
             {tag: "outdated, newer unknown", advice: {state: "outdated", newerUnknown: true, detail: "Seabass cannot tell which is newer."},
              expected: "Seabass cannot tell which is newer."},
             {tag: "current", advice: {state: "current"}, expected: "Full stick backup is up to date"},
+            // Backing up would replace the library in the backup (#537).
             {tag: "behind-backup", advice: {state: "behind-backup", detail: "The backup is newer than the stick."},
-             expected: "Back up the whole stick into one file on this computer"},
+             expected: "The backup is newer than the stick. Backing up can replace the one in the backup. To keep both, give the new backup a new name."},
+            {tag: "different-library", advice: {state: "different-library", detail: "The backup holds a different library."},
+             expected: "The backup holds a different library. Backing up can replace the one in the backup. To keep both, give the new backup a new name."},
             {tag: "no-backups", advice: {state: "no-backups"},
              expected: "Back up the whole stick into one file on this computer"},
             {tag: "not assessed", advice: null,

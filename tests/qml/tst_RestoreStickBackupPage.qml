@@ -483,7 +483,8 @@ TestCase {
         verify(banner !== null);
         compare(banner.visible, true);
         compare(banner.text, "Update the full stick backup: The library has changed since its last backup. "
-                + "Restoring now replaces those changes; back the stick up first to keep them.");
+                + "Restoring now replaces those changes. To keep them, first back the stick up under a new name: "
+                + "updating its backup would replace the one you may want to restore.");
         compare(findChild(page, "openConfirmButton").enabled, true, "a warning, not a block");
 
         // Not urged to update a backup that may hold the newer library.

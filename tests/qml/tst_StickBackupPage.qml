@@ -97,6 +97,38 @@ TestCase {
         });
     }
 
+    // Back Up Now updates the stick's backup in place: where the library in
+    // it is newer, or another, that is said before the press (#537).
+    function test_backingUpOverAnotherLibraryIsWarned_data() {
+        const own = "/home/u/Seabass Backups/STICK.zip";
+        const made = "2026-09-03T21:14:00";
+        return [
+            {tag: "newer", state: "behind-backup", path: own, made: made, says: "holds a newer library than this stick"},
+            {tag: "different", state: "different-library", path: own, made: made, says: "holds a different library"},
+            {tag: "cannot tell", state: "outdated", unknown: true, path: own, made: made, says: "cannot tell which is newer"},
+            {tag: "outdated", state: "outdated", path: own, made: made, says: ""},
+            {tag: "current", state: "current", path: own, made: made, says: ""},
+            {tag: "another file", state: "behind-backup", path: "/home/u/Seabass Backups/OLD.zip", made: made, says: ""},
+            {tag: "backed up since", state: "behind-backup", path: own, made: "2026-09-01T10:00:00", says: ""},
+            {tag: "a new name", state: "behind-backup", path: own, made: made, fresh: true, says: ""},
+        ];
+    }
+    function test_backingUpOverAnotherLibraryIsWarned(data) {
+        const page = makePage(data.fresh === true ? {lastBackup: {exists: false}, archivePath: "/home/u/Seabass Backups/NEW.zip"} : {});
+        page.backupAdvisor = {advice: {"/media/STICK": {state: data.state, newerUnknown: data.unknown === true,
+                                                       backupPath: data.path, backupCreatedAt: data.made}}};
+        const banner = findChild(page, "replacesLibraryBanner");
+        verify(banner !== null);
+        compare(banner.visible, data.says.length > 0);
+        verify(banner.text.indexOf(data.says) >= 0, banner.text);
+        if (data.says.length > 0) {
+            verify(banner.text.endsWith("Backing up now replaces the library in the backup. To keep both, give this backup a new name."));
+        }
+        compare(findChild(page, "backUpButton").enabled, true, "a warning, not a block");
+        page.backupAdvisor = null;
+        compare(banner.visible, false);
+    }
+
     // Backing up and restoring both graduated from experimental
     // (2026-09-17), so this page offers both with the flag off.
     // While the page is still working out what changed since the last
