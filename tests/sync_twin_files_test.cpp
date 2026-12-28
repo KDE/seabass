@@ -285,13 +285,13 @@ int main()
             // Left as it is, it is no surer the next time.
             const std::string item = p.membership[0].header.key;
             auto left = nextBaseline(&*in.baseline, {listed, r2}, peak, 6, {item}, {}, {}, in.stickRelativeOf, in.pathKeyOf);
-            settleItemOrigins(left, &*in.baseline, {});  // as the page records it (#559)
+            settleItemOrigins(left, &*in.baseline, {}, {}, nullptr);  // as the page records it (#559)
             const auto again = EngineUpdatePlanner::plan(inputOf({listed, r2}, {e, e2}, left, peak));
             require(again.membership.size() == 1 && !again.membership[0].header.checkedByDefault,
                     "nor is it ticked at the sync after" + way);
             // Put in, the record knows, and a later change is an ordinary one.
             auto put = nextBaseline(&*in.baseline, {listed, r2}, peak, 6, {item}, {item}, {}, in.stickRelativeOf, in.pathKeyOf);
-            settleItemOrigins(put, &*in.baseline, {item});
+            settleItemOrigins(put, &*in.baseline, {item}, {}, nullptr);
             const auto out = EngineUpdatePlanner::plan(
                 inputOf({row("rekordbox", "1", ours, 5), r2}, {e, row("engine", "11", ours, 5, {{"Peak", 1, 1}})}, put, peak));
             require(out.membership.size() == 1 && out.membership[0].kind == MembershipEdit::Kind::Remove

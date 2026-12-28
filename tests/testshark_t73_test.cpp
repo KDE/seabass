@@ -7202,6 +7202,128 @@ void testSeabassAddedChain()
     std::cout << "seabassadded: Browse's additions, an export without them, Sync asks, both answers hold OK\n";
 }
 
+// #559 review round 2, MUST 3b: rekordbox's export drops c from "T73
+// Order" and changes something else as well (an entry of another playlist
+// goes), which stays open for the next Sync. Before that Sync, Browse puts c
+// back into "T73 Order" on rekordbox's side (Engine has it all along). The
+// save's record marks c as Seabass's although nothing else of it changes;
+// the Sync after it keeps the mark, and the next export without c asks
+// about its removal instead of ticking it.
+void testPutBackWhileExportOpen()
+{
+    using namespace seabass::gui;
+    namespace local = seabass::infrastructure::local;
+    namespace rbx = seabass::infrastructure::rekordbox;
+    SyncAnalysisPolicy::reset();
+    int failed = 0;
+    const auto expect = [&failed](bool ok, const std::string &what) {
+        if (!ok) {
+            ++failed;
+            std::cerr << "FAIL #559 put back: " << what << "\n";
+        }
+    };
+    const auto stick = makeStick("t73_putback", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+    const auto readRows = [&] { return rbx::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll(); };
+    const auto inList = [](const d::Track &t, const std::string &list) {
+        return std::any_of(t.playlists.begin(), t.playlists.end(),
+                           [&](const d::PlaylistMembership &m) { return m.name == list; });
+    };
+    std::string error;
+    const auto record = local::readRekordboxBaseline(stick.root, &error);
+    assert(record && error.empty() && record->marksOwnAdditions);
+    const d::BaselinePlaylist *order = record->findPlaylistByPath("T73 Order");
+    assert(order && !order->members.empty());
+    const std::uint32_t orderId = order->id;
+    // Another playlist with an entry, whose removal stays open.
+    const d::BaselinePlaylist *other = nullptr;
+    for (const auto &playlist : record->playlists) {
+        if (!playlist.folder && playlist.id != orderId && !playlist.members.empty()) {
+            other = &playlist;
+            break;
+        }
+    }
+    assert(other);
+    const std::uint32_t otherId = other->id;
+    const std::string otherPath = other->path;
+    std::optional<d::Track> c;
+    std::optional<d::Track> elsewhere;
+    for (const auto &t : readRows()) {
+        if (!c && inList(t, "T73 Order")) {
+            c = t;
+        } else if (!elsewhere && inList(t, otherPath) && !inList(t, "T73 Order")) {
+            elsewhere = t;
+        }
+    }
+    assert(c && elsewhere);
+    std::string cMember;  // the record's key of c's entry
+    {
+        std::string file = c->filename;
+        std::transform(file.begin(), file.end(), file.begin(), [](unsigned char ch) { return std::tolower(ch); });
+        for (const auto &member : record->findPlaylist(orderId)->members) {
+            if (member.ends_with("/" + file)) {
+                cMember = member;
+            }
+        }
+    }
+    assert(!cMember.empty());
+    const std::string cKey = d::memberItemKey(orderId, cMember);
+    const auto dropC = [&](bool alsoOther) {
+        rbx::PdbRowWriter writer(pathToUtf8(stick.pioneer / "rekordbox" / "export.pdb"));
+        assert(writer.removePlaylistEntries(orderId, {static_cast<std::uint32_t>(std::stoul(c->sourceId))}) == 1);
+        if (alsoOther) {
+            assert(writer.removePlaylistEntries(otherId, {static_cast<std::uint32_t>(std::stoul(elsewhere->sourceId))})
+                   == 1);
+        }
+        assert(writer.commit());
+    };
+    dropC(true);
+    {
+        Changes changes;
+        changes.push_back(std::make_unique<AddToPlaylistChange>(stick.pioneerPath(), stick.enginePath(), "T73 Order",
+                                                                c->filePath, QString::fromStdString(c->title),
+                                                                QStringList{QStringLiteral("rekordbox")}));
+        saveOwn(stick, std::move(changes));
+    }
+    const auto afterSave = local::readRekordboxBaseline(stick.root, &error);
+    assert(afterSave && error.empty());
+    expect(d::itemOrigin(*afterSave, cKey) == d::ItemOrigin::Seabass,
+           "the save's record marks c, put back, as Seabass's (" + cKey + ")");
+
+    // The next Sync takes the other playlist's change; c stays Seabass's.
+    RekordboxExportSyncController page;
+    analyze(page, stick);
+    bool otherOffered = false;
+    for (const Row &row : page.rows()->rows()) {
+        std::cout << "  first: " << (row.included ? "[x] " : "[ ] ") << row.header.key << " " << row.header.reasonText
+                  << "\n";
+        otherOffered = otherOffered || (row.included && row.header.key.rfind("member:" + std::to_string(otherId) + ":", 0) == 0);
+    }
+    expect(otherOffered, "the other change is still open at the Sync");
+    page.stageSelected();
+    assert(page.errorMessage().isEmpty());
+    waitForSave(sessionOf(stick), page, false);
+    const auto afterSync = local::readRekordboxBaseline(stick.root, &error);
+    assert(afterSync && error.empty());
+    expect(d::itemOrigin(*afterSync, cKey) == d::ItemOrigin::Seabass, "after the Sync c is still Seabass's");
+
+    // rekordbox's next export, without c again.
+    dropC(false);
+    analyze(page, stick);
+    bool asked = false;
+    for (const Row &row : page.rows()->rows()) {
+        std::cout << "  then: " << (row.included ? "[x] " : "[ ] ") << row.header.key << " " << row.header.reasonText
+                  << "\n";
+        const auto *member = row.edit ? std::get_if<d::MembershipEdit>(&*row.edit) : nullptr;
+        if (member && member->kind == d::MembershipEdit::Kind::Remove && member->playlistPath == "T73 Order") {
+            expect(!row.included, "c's removal is not ticked: " + row.header.reasonText);
+        }
+        asked = asked || (row.section == Section::Conflicts && row.header.reasonText.find("T73 Order") != std::string::npos);
+    }
+    expect(asked, "c's removal is a question");
+    assert(failed == 0);
+    std::cout << "putback: an entry Browse put back while the export's other change was open stays Seabass's OK\n";
+}
+
 // The mark of a genre edited in Browse (#370) along the path it lives on:
 // the edit, a Sync save about another track that keeps the mark, then an
 // export that brings rekordbox's old genre back. Sync asks, and never ticks
@@ -7305,6 +7427,8 @@ int main(int argc, char **argv)
         testUnmarked();
     } else if (which == "masterids") {
         testMasterIds();
+    } else if (which == "putback") {
+        testPutBackWhileExportOpen();
     } else if (which == "seabassadded") {
         testSeabassAddedChain();
     } else if (which == "save") {

@@ -687,7 +687,7 @@ void testSettleItemOrigins()
         setItemOrigin(previous, "playlist:12", ItemOrigin::Seabass);
         RekordboxBaseline next =
             nextBaseline(&previous, in.now, in.playlists, 200, brought, brought, {}, stickRelative, lowerKey);
-        settleItemOrigins(next, &previous, brought);
+        settleItemOrigins(next, &previous, brought, {}, nullptr);
         expect(next.marksOwnAdditions, "a settled record knows");
         expect(itemOrigin(next, "member:11:" + Two) == ItemOrigin::Seabass, "a mark stays with its item");
         expect(itemOrigin(next, "member:11:" + One) == ItemOrigin::Rekordbox, "unmarked in a record that knows");
@@ -727,7 +727,7 @@ void testSettleItemOrigins()
         const std::set<std::string> reused = {seabass::domain::reusedPlaylistItemKey(11, "Peak")};
         RekordboxBaseline next =
             nextBaseline(&previous, in.now, in.playlists, 200, reused, {}, {}, stickRelative, lowerKey);
-        settleItemOrigins(next, &previous, {}, reused);
+        settleItemOrigins(next, &previous, {}, reused, nullptr);
         expect(itemOrigin(next, "playlist:11") == ItemOrigin::Unknown,
                "SHOULD 6: another playlist under a recorded id, not brought: unknown");
         expect(itemOrigin(next, "member:11:" + One) == ItemOrigin::Unknown,
@@ -736,7 +736,7 @@ void testSettleItemOrigins()
         created.insert("playlist:11");
         RekordboxBaseline made =
             nextBaseline(&previous, in.now, in.playlists, 200, created, {"playlist:11"}, {}, stickRelative, lowerKey);
-        settleItemOrigins(made, &previous, {"playlist:11"}, created);
+        settleItemOrigins(made, &previous, {"playlist:11"}, created, nullptr);
         expect(itemOrigin(made, "playlist:11") == ItemOrigin::Rekordbox
                    && itemOrigin(made, "member:11:" + Three) == ItemOrigin::Rekordbox,
                "a create under a reused id brings the playlist and its entries");
@@ -744,7 +744,7 @@ void testSettleItemOrigins()
         // the rename did not bring it.
         RekordboxBaseline renamed =
             nextBaseline(&previous, in.now, in.playlists, 200, {"playlist:11"}, {"playlist:11"}, {}, stickRelative, lowerKey);
-        settleItemOrigins(renamed, &previous, {"playlist:11"}, {"playlist:11"});
+        settleItemOrigins(renamed, &previous, {"playlist:11"}, {"playlist:11"}, nullptr);
         expect(itemOrigin(renamed, "member:11:" + Three) == ItemOrigin::Unknown,
                "MUST 4: a rename brings none of the playlist's entries");
         expect(itemOrigin(renamed, "member:11:" + One) == ItemOrigin::Rekordbox, "MUST 4: the recorded ones keep theirs");
@@ -754,7 +754,7 @@ void testSettleItemOrigins()
         const RekordboxBaseline previous = in.previous;
         RekordboxBaseline next =
             nextBaseline(&previous, in.now, in.playlists, 200, brought, brought, {}, stickRelative, lowerKey);
-        settleItemOrigins(next, &previous, brought);
+        settleItemOrigins(next, &previous, brought, {}, nullptr);
         expect(itemOrigin(next, "playlist:11") == ItemOrigin::Unknown
                    && itemOrigin(next, "member:11:" + One) == ItemOrigin::Unknown
                    && itemOrigin(next, "member:11:" + Two) == ItemOrigin::Unknown,
@@ -774,7 +774,7 @@ void testSettleItemOrigins()
     // was brought, so nothing is known.
     {
         RekordboxBaseline first = nextBaseline(nullptr, in.now, in.playlists, 200, {}, {}, {}, stickRelative, lowerKey);
-        settleItemOrigins(first, nullptr, {});
+        settleItemOrigins(first, nullptr, {}, {}, nullptr);
         expect(itemOrigin(first, "playlist:11") == ItemOrigin::Unknown
                    && itemOrigin(first, "member:13:" + Three) == ItemOrigin::Unknown,
                "a first record knows no maker of a playlist or entry");

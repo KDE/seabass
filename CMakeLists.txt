@@ -6372,7 +6372,7 @@ if(TARGET seabass_edit)
     # #559: the fixture's export against a record that marks nothing, the
     # master ids rekordbox's export holds, and the chain from a Browse save
     # to an export without its additions, a Sync and the one after it.
-    foreach(_t73_case unmarked masterids seabassadded)
+    foreach(_t73_case unmarked masterids seabassadded putback)
         add_test(NAME testshark_t73_${_t73_case}_test COMMAND testshark_t73_test
             ${CMAKE_SOURCE_DIR}/tests/fixtures/testshark_t73 ${_t73_case})
         set_tests_properties(testshark_t73_${_t73_case}_test PROPERTIES LABELS "integration"

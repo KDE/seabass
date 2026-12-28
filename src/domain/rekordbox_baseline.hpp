@@ -271,8 +271,8 @@ bool isItemOriginKey(const std::string &key);
 //   playlists by path to the keys of their tracks); without it, none.
 // Nothing is kept for an item `next` lacks.
 void settleItemOrigins(RekordboxBaseline &next, const RekordboxBaseline *previous,
-                       const std::set<std::string> &applied, const std::set<std::string> &offered = {},
-                       const std::map<std::string, std::set<std::string>> *engineMembers = nullptr);
+                       const std::set<std::string> &applied, const std::set<std::string> &offered,
+                       const std::map<std::string, std::set<std::string>> *engineMembers);
 
 // What baselineFrom could not place, so a caller can say so rather than
 // record a baseline that silently lacks it.
@@ -563,6 +563,10 @@ struct AdoptedChanges
 {
     int taken = 0;                  // items the record now has as both libraries have them
     std::vector<std::string> left;  // keys of the items rekordbox has otherwise than the record
+    // Who put an item there changed (#559), maybe with nothing else: a
+    // track, playlist or entry the save put back is Seabass's. The record is
+    // written for it too.
+    bool originsChanged = false;
 };
 
 // Whether a sync without a record of the track has nothing to settle about

@@ -3954,10 +3954,40 @@ private:
             out.conflicts.push_back(std::move(conflict));
         };
 
+        // The playlists Seabass made, or put a track into, by the track's
+        // key: a removal rekordbox made takes those entries along in Engine.
+        std::map<std::string, std::vector<std::string>> seabassListsOf;
+        if (base->marksOwnAdditions) {
+            for (const BaselinePlaylist &playlist : base->playlists) {
+                if (playlist.folder) {
+                    continue;
+                }
+                const bool mine = origins.of(playlistItemKey(playlist.id)) == ItemOrigin::Seabass;
+                std::set<std::string> seen;
+                for (const auto &member : playlist.members) {
+                    if (seen.insert(member).second
+                        && (mine || origins.of(memberItemKey(playlist.id, member)) == ItemOrigin::Seabass)) {
+                        seabassListsOf[member].push_back(playlist.path);
+                    }
+                }
+            }
+        }
         std::vector<TrackToRemove> tracks;
         for (auto &remove : out.tracksToRemove) {
             const ItemOrigin origin = originOf(remove.header.key);
             if (origin == ItemOrigin::Rekordbox) {
+                // Removed in rekordbox, but in a playlist of Seabass's: on
+                // offer, not ticked, and said (FMI, #559 review round 2).
+                if (const auto lists = seabassListsOf.find(remove.pathKey); lists != seabassListsOf.end()) {
+                    std::string names;
+                    for (std::size_t i = 0; i < lists->second.size(); ++i) {
+                        names += (i == 0 ? "" : i + 1 == lists->second.size() ? " and " : ", ")
+                            + quoted(std::as_const(lists->second[i]));
+                    }
+                    remove.header.checkedByDefault = false;
+                    remove.header.reasonText += std::string("; also in your playlist")
+                        + (lists->second.size() == 1 ? " " : "s ") + names + ", so it is not ticked";
+                }
                 tracks.push_back(std::move(remove));
                 continue;
             }

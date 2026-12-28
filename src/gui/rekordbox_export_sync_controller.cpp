@@ -1811,7 +1811,7 @@ void RekordboxExportSyncController::rememberExport()
         domain::nextBaseline(nullptr, analysis.rekordbox, analysis.rekordboxPlaylists, analysis.currentSequence,
                              record.offered, record.applied, record.declined, stickRelativeOf,
                              analysis.pathKeyOf);
-    domain::settleItemOrigins(next, nullptr, record.applied);  // #559
+    domain::settleItemOrigins(next, nullptr, record.applied, record.offered, &analysis.engineMembers);  // #559
     // Said as what the user knows of the export, not as "1 record".
     const auto tracks = static_cast<int>(next.tracks.size());
     const auto playlists = static_cast<int>(

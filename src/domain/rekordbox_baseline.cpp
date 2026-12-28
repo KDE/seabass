@@ -1518,6 +1518,16 @@ public:
 
     AdoptedChanges run()
     {
+        const auto origins = [&] {
+            std::map<std::string, std::string> out;
+            for (const auto &entry : m_record.declined) {
+                if (isItemOriginKey(entry.first)) {
+                    out.insert(entry);
+                }
+            }
+            return out;
+        };
+        const auto originsBefore = origins();
         newTracks();
         playlistsMadeOrRenamed();
         playlistsGone();
@@ -1529,6 +1539,7 @@ public:
         tracksGone();
         dropSettledAnswers();
         setItemOrigins(m_record, m_origins);
+        m_result.originsChanged = origins() != originsBefore;
         return std::move(m_result);
     }
 

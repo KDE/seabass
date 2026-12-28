@@ -916,6 +916,45 @@ void testSeabassAdditionsReview()
         expectAdditions(q.membership.empty(), "MUST 4: C's removal is not ticked");
         expectAdditions(conflictAbout(q, memberItemKey(1, "music/c.mp3")) != nullptr, "MUST 4: C's removal is asked");
     }
+    // Round 2 (FMI's decision): a track rekordbox removed that is in a
+    // playlist Seabass made, or that Seabass put into one, stays on offer
+    // unticked, and the row names the playlist. Not for unknown ones.
+    for (const std::string how : {"playlist", "entry", "unknown entry", "rekordbox's"}) {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"P", 0, 1}, {"Mine", 0, 2}}), rb("2", "Music/B.mp3", {{"P", 1, 1}})};
+        w.engine = {en("e1", "Music/A.mp3", {{"P", 0}, {"Mine", 0}}), en("e2", "Music/B.mp3", {{"P", 1}})};
+        w.rekordboxPlaylists = {{"P", false, 1}, {"Mine", false, 2}};
+        w.enginePlaylists = {{"P", false, 1}, {"Mine", false, 1}};
+        RekordboxBaseline base = baselineOf(w);
+        if (how == "playlist") {
+            setItemOrigin(base, "playlist:2", ItemOrigin::Seabass);
+        } else if (how == "entry") {
+            setItemOrigin(base, memberItemKey(1, "music/a.mp3"), ItemOrigin::Seabass);
+        } else if (how == "unknown entry") {
+            setItemOrigin(base, memberItemKey(1, "music/a.mp3"), ItemOrigin::Unknown);
+        }
+        w.rekordbox.erase(w.rekordbox.begin());
+        const auto p = plan(w, base);
+        const TrackToRemove *removal = nullptr;
+        for (const auto &remove : p.tracksToRemove) {
+            if (remove.header.key == "track:music/a.mp3") {
+                removal = &remove;
+            }
+        }
+        const std::string what = "Round 2, removed track, " + how;
+        expectAdditions(removal != nullptr, what + ": the removal is on offer");
+        if (!removal) {
+            continue;
+        }
+        const bool seabass = how == "playlist" || how == "entry";
+        const std::string also = std::string("; also in your playlist \"") + (how == "playlist" ? "Mine" : "P")
+            + "\", so it is not ticked";
+        expectAdditions(removal->header.checkedByDefault != seabass,
+                        what + (seabass ? ": not ticked" : ": ticked as before"));
+        expectAdditions((removal->header.reasonText.find(also) != std::string::npos) == seabass,
+                        what + ": the row " + (seabass ? "names" : "does not name") + " the playlist, got \""
+                            + removal->header.reasonText + "\"");
+    }
     assert(seabassAdditionsFailures == 0);
     std::cout << "#559 review: reused id, a deleted playlist's entries, a rename: asked OK\n";
 }
