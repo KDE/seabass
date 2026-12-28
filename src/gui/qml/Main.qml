@@ -1084,7 +1084,7 @@ ApplicationWindow {
             Label {
                 id: dropHintLabel
                 anchors.centerIn: parent
-                text: "Drop to play"
+                text: "Drop to open or play"
                 color: Theme.text
             }
         }
