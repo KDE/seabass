@@ -251,7 +251,7 @@ Manifest readManifest(const fs::path &dir)
     // reported success, with export.pdb left as it was. A line without a
     // tab is not something this build wrote either. Both make the
     // manifest unreadable rather than read around.
-    bool damaged = false;
+    bool damaged = in.peek() == std::ifstream::traits_type::eof();  // an empty one is cut short as well
     std::string line;
     while (std::getline(in, line)) {
         if (in.eof()) {
