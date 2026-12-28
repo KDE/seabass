@@ -159,6 +159,11 @@ bool leavesOutUndoCopy(const std::vector<std::shared_ptr<PendingChange>> &change
 // The same before the save, which has not collected them yet.
 bool wouldLeaveOutUndoCopy(const std::vector<std::shared_ptr<PendingChange>> &changes, SaveContext &ctx);
 
+// What is said of a save whose flush the stick did not take (#542): why, and
+// what to do. `hasBackups`: this save's are there to go back to.
+QString lostFlushText(const SaveContext &ctx, const std::vector<std::shared_ptr<PendingChange>> &changes, bool failed,
+                      bool hasBackups);
+
 SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &changes, SaveContext &ctx);
 
 // Tests: called on the save's thread right after each change of the loop

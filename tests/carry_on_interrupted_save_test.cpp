@@ -101,7 +101,9 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -5753,6 +5755,99 @@ int main(int argc, char **argv)
                       name + "backups: " + std::to_string(records) + " " + said(summary, "warning").toStdString()
                           + said(summary, "error").toStdString());
             }
+        }
+        // The save flushes twice, before its records may go and as its very
+        // last step (#523): whichever is lost, it is said once.
+        const auto loseFlushes = [](const Stick &stick, std::function<bool()> from, std::set<int> which, int &made) {
+            infrastructure::setFilesystemFlushForTests([root = pathToUtf8(stick.root), from = std::move(from),
+                                                        which = std::move(which), &made](const std::string &path,
+                                                                                         std::error_code &error) {
+                if (path != root || !from() || !which.contains(++made)) {
+                    return infrastructure::FilesystemFlush::Done;
+                }
+                error = std::make_error_code(std::errc::io_error);
+                return infrastructure::FilesystemFlush::Failed;
+            });
+        };
+        int round = 0;
+        for (const std::set<int> &which : {std::set<int>{1}, std::set<int>{2}, std::set<int>{1, 2}}) {
+            const std::string number = std::to_string(++round);
+            const std::string name = "case 39g, round " + number + ": ";
+            {
+                Stick stick(scratch / ("thirty-nine-g-in-" + number));
+                LibraryEditSession *session = open(QStringLiteral("lib-39g-in-") + QString::number(round), stick);
+                int made = 0;
+                loseFlushes(stick, [&] { return stick.lines() == std::vector<int>{1, 1, 1}; }, which, made);
+                const QVariantMap saved = saveLine(session, std::make_unique<LineChange>(stick.files(), false));
+                check(made == 2, name + "two flushes: " + std::to_string(made));
+                check(said(saved, "error").isEmpty() && said(saved, "warning").count(NotTaken) == 1
+                          && said(saved, "warning").contains(QStringLiteral("press Undo Last Save if")),
+                      name + "said once: " + said(saved, "error").toStdString() + said(saved, "warning").toStdString());
+                check(offered(session), name + "the undo and its note stay");
+                check(said(undoAnsweringYes(session), "error").isEmpty() && stick.asBefore(), name + "and it is undone");
+            }
+            {
+                // Failed and gone back: its records go only when the stick
+                // took what was put back.
+                Stick stick(scratch / ("thirty-nine-g-back-" + number));
+                LibraryEditSession *session = open(QStringLiteral("lib-39g-back-") + QString::number(round), stick);
+                std::atomic<bool> wrote{false};
+                class Fails : public RewriteAndFailChange
+                {
+                public:
+                    Fails(fs::path file, std::atomic<bool> &wrote) : RewriteAndFailChange(std::move(file)), m_wrote(wrote) {}
+                    ChangeOutcome apply(SaveContext &ctx) override
+                    {
+                        m_wrote = true;
+                        return RewriteAndFailChange::apply(ctx);
+                    }
+
+                private:
+                    std::atomic<bool> &m_wrote;
+                };
+                int made = 0;
+                loseFlushes(stick, [&] { return wrote && stick.asBefore(); }, which, made);
+                const QString error = said(saveLine(session, std::make_unique<Fails>(stick.standIns[1], wrote)), "error");
+                const bool kept = which.contains(1);
+                check(made == 2 && stick.asBefore(), name + "went back, flushes: " + std::to_string(made));
+                check(error.contains(QStringLiteral("on purpose")) && error.count(NotTaken) == 1
+                          && error.contains(kept ? QStringLiteral("press Discard and Undo Last Save")
+                                                 : QStringLiteral("then save again")),
+                      name + "said once: " + error.toStdString());
+                check(offered(session) == kept && session->canUndo() == kept, name + "its backup stays only for the first");
+            }
+        }
+        // Thrown out of the save: its one flush is told in the error.
+        {
+            class ThrowsAfter : public LineChange
+            {
+            public:
+                explicit ThrowsAfter(std::vector<std::string> files) : LineChange(std::move(files), false) {}
+                ChangeOutcome apply(SaveContext &ctx) override
+                {
+                    ChangeOutcome outcome = LineChange::apply(ctx);
+                    m_applied = true;
+                    return outcome;
+                }
+                QStringList unitKeys() const override
+                {
+                    if (m_applied.exchange(false)) {
+                        throw std::runtime_error("thrown by the test");
+                    }
+                    return {};
+                }
+
+            private:
+                mutable std::atomic<bool> m_applied{false};
+            };
+            Stick stick(scratch / "thirty-nine-h");
+            LibraryEditSession *session = open(QStringLiteral("lib-39h"), stick);
+            loseWhen(stick, [&] { return stick.lines() == std::vector<int>{1, 1, 1}; });
+            const QString error = said(saveLine(session, std::make_unique<ThrowsAfter>(stick.files())), "error");
+            check(error.contains(QStringLiteral("thrown by the test")) && error.count(NotTaken) == 1
+                      && error.contains(QStringLiteral("press Discard and Undo Last Save")),
+                  "case 39h: said in the error: " + error.toStdString());
+            check(offered(session), "case 39h: the undo and its note stay");
         }
         // No backup, so nothing to go back to: none is offered or named.
         {

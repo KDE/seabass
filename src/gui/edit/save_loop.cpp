@@ -140,14 +140,15 @@ QString keepImportLevel(SaveContext &ctx, bool wanted, bool roomCounted)
 
 // What to do after a flush the stick did not take (#542). Without the full
 // stop; empty where the session says it (Carry On's put-back).
-QString afterLostFlush(const SaveContext &ctx, const std::vector<std::shared_ptr<PendingChange>> &changes)
+QString afterLostFlush(const SaveContext &ctx, const std::vector<std::shared_ptr<PendingChange>> &changes, bool failed,
+                       bool hasBackups)
 {
     const QString replug = QString::fromStdString(ctx.replugText());
     if (const auto *undo = changes.empty() ? nullptr : dynamic_cast<const RestoreBackupsChange *>(changes.front().get())) {
         return undo->isCarryOnsPutBack() ? QString() : replug + QStringLiteral(", then press Undo Last Save again");
     }
-    const bool canUndo = ctx.hasBackups() && !ctx.removedWithoutUndoCopy();
-    if (ctx.saveFailed()) {
+    const bool canUndo = hasBackups && !ctx.removedWithoutUndoCopy();
+    if (failed) {
         return replug + (canUndo ? QStringLiteral(", then press Discard and Undo Last Save. It discards your changes and "
                                                   "restores this save's backup")
                                  : QStringLiteral(", then save again"));
@@ -255,6 +256,14 @@ bool allSaveWithoutUndoCopy(const std::vector<std::shared_ptr<PendingChange>> &c
 }
 
 }  // namespace
+
+QString lostFlushText(const SaveContext &ctx, const std::vector<std::shared_ptr<PendingChange>> &changes, bool failed,
+                      bool hasBackups)
+{
+    const QString why = QString::fromStdString(ctx.notTakenText());
+    const QString toDo = afterLostFlush(ctx, changes, failed, hasBackups);
+    return toDo.isEmpty() ? why : why + QStringLiteral(". ") + toDo + QLatin1Char('.');
+}
 
 bool leavesOutUndoCopy(const std::vector<std::shared_ptr<PendingChange>> &changes,
                        const std::vector<BackupTarget> &targets, const SaveContext &ctx)
@@ -1343,8 +1352,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                 afterCommitWarnings << why;
             }
         } else {
-            const QString toDo = afterLostFlush(ctx, changes);
-            afterCommitWarnings << (toDo.isEmpty() ? why : why + QStringLiteral(". ") + toDo + QLatin1Char('.'));
+            afterCommitWarnings << lostFlushText(ctx, changes, false, ctx.hasBackups());
         }
     }
     if (!importWarning.isEmpty() && !finish.error && result.error.isEmpty()) {
@@ -1485,7 +1493,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             // may hold something else: the records stay, and the note that
             // names them.
             ctx.log().record("save: its backup, where it made one, is kept: the stick may not hold what was put back");
-            if (const QString toDo = afterLostFlush(ctx, changes); !toDo.isEmpty() && !result.error.contains(toDo)) {
+            if (const QString toDo = afterLostFlush(ctx, changes, true, ctx.hasBackups()); !toDo.isEmpty() && !result.error.contains(toDo)) {
                 result.error += (result.error.endsWith(QLatin1Char('.')) ? QStringLiteral(" ") : QStringLiteral(". ")) + toDo
                     + QLatin1Char('.');
             }
@@ -1579,6 +1587,19 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     if (const std::string stick = ctx.stickRoot(); !stick.empty()) {
         ctx.status(QStringLiteral("Committing changes to the stick"));
         infrastructure::flushFilesystemOf(stick);
+    }
+    // Lost only here (#542). Nothing into the stick's log any more.
+    if (!inDoubt && ctx.aFlushWasLost()) {
+        result.inDoubt = true;
+        if (result.error.isEmpty()) {
+            const QString said = lostFlushText(ctx, changes, false, !result.backups.empty());
+            result.warning = result.warning.isEmpty() ? said : result.warning + QStringLiteral("; ") + said;
+        } else {
+            // One that left something behind has said what to do about it.
+            result.error += (result.error.endsWith(QLatin1Char('.')) ? QStringLiteral(" ") : QStringLiteral(". "))
+                + (result.unfinished ? QString::fromStdString(ctx.notTakenText()) + QLatin1Char('.')
+                                     : lostFlushText(ctx, changes, true, false));
+        }
     }
     return result;
 }

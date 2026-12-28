@@ -2256,6 +2256,10 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                 if (const std::string stick = ctx->stickRoot(); !stick.empty()) {
                     infrastructure::flushFilesystemOf(stick);
                 }
+                result.inDoubt = ctx->aFlushWasLost();
+                if (result.inDoubt && !result.error.contains(QString::fromUtf8(StickDidNotTakeIt::NotTaken))) {
+                    result.error += QStringLiteral(". ") + lostFlushText(*ctx, changes, true, ctx->hasBackups());
+                }
                 result.unfinished = ctx->noteStands();
                 result.backups = ctx->takeBackups();
                 result.carryOnStamps = ctx->carryOnStamps();
