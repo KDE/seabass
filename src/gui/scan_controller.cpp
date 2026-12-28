@@ -380,11 +380,98 @@ void TrackListModel::selectOnly(const QString &sourceId)
         return;
     }
     const domain::Track &track = m_tracks[static_cast<size_t>(row)];
-    if (m_selected.size() == 1 && m_selected.contains(track.sourceId) && m_currentId == track.sourceId) {
+    m_rangeStartId = track.sourceId;
+    takeSelection(Selection{{track.sourceId, importPathKey(track)}}, track.sourceId);
+}
+
+void TrackListModel::toggleSelected(const QString &sourceId)
+{
+    const int row = indexOfSourceId(sourceId);
+    if (row < 0) {
         return;
     }
-    const Selection before = std::exchange(m_selected, Selection{{track.sourceId, importPathKey(track)}});
-    m_currentId = track.sourceId;
+    const domain::Track &track = m_tracks[static_cast<size_t>(row)];
+    Selection selected = m_selected;
+    if (selected.erase(track.sourceId) == 0) {
+        selected.emplace(track.sourceId, importPathKey(track));
+    }
+    m_rangeStartId = track.sourceId;
+    takeSelection(std::move(selected), track.sourceId);
+}
+
+void TrackListModel::selectRangeTo(const QString &sourceId, bool add)
+{
+    const int to = indexOfSourceId(sourceId);
+    if (to < 0) {
+        return;
+    }
+    int from = indexOfSourceId(QString::fromStdString(m_rangeStartId));
+    if (from < 0) {
+        from = indexOfSourceId(QString::fromStdString(m_currentId));
+    }
+    if (from < 0) {
+        from = to;
+    }
+    m_rangeStartId = m_tracks[static_cast<size_t>(from)].sourceId;
+    Selection selected = add ? m_selected : Selection();
+    for (int row = std::min(from, to); row <= std::max(from, to); ++row) {
+        const domain::Track &track = m_tracks[static_cast<size_t>(row)];
+        selected.emplace(track.sourceId, importPathKey(track));
+    }
+    takeSelection(std::move(selected), m_tracks[static_cast<size_t>(to)].sourceId);
+}
+
+void TrackListModel::selectAll()
+{
+    if (m_tracks.empty()) {
+        return;
+    }
+    Selection selected;
+    selected.reserve(m_tracks.size());
+    for (const domain::Track &track : m_tracks) {
+        selected.emplace(track.sourceId, importPathKey(track));
+    }
+    const std::string current = selected.contains(m_currentId) ? m_currentId : m_tracks.front().sourceId;
+    takeSelection(std::move(selected), current);
+}
+
+QVariantList TrackListModel::selectedTracks() const
+{
+    static const std::vector<std::pair<int, QString>> given{
+        {SourceIdRole, QStringLiteral("sourceId")},
+        {FilePathRole, QStringLiteral("filePath")},
+        {TitleRole, QStringLiteral("title")},
+        {PlaylistNamesRole, QStringLiteral("playlistNames")},
+        {StreamingSourceRole, QStringLiteral("streamingSource")},
+        {PendingAdditionRole, QStringLiteral("pendingAddition")},
+        {PendingMoveRole, QStringLiteral("pendingMove")},
+        {PendingImportRole, QStringLiteral("pendingImport")},
+        {ImportChangeIdRole, QStringLiteral("importChangeId")},
+        {AwaitingReadRole, QStringLiteral("awaitingRead")},
+        {UnreadableRole, QStringLiteral("unreadable")},
+        {RecordingRole, QStringLiteral("recording")},
+    };
+    QVariantList tracks;
+    for (size_t i = 0; i < m_tracks.size(); ++i) {
+        if (!m_selected.contains(m_tracks[i].sourceId)) {
+            continue;
+        }
+        QVariantMap track;
+        for (const auto &[role, name] : given) {
+            track.insert(name, data(index(static_cast<int>(i)), role));
+        }
+        tracks.append(QVariant(track));
+    }
+    return tracks;
+}
+
+void TrackListModel::takeSelection(Selection selected, const std::string &current)
+{
+    if (selected == m_selected && current == m_currentId) {
+        return;
+    }
+    const Selection before = std::exchange(m_selected, std::move(selected));
+    m_currentId = current;
     repaintSelection(before);
     emit selectionChanged();
 }
@@ -414,6 +501,7 @@ void TrackListModel::setSelectionScope(const QString &scope)
     }
     const Selection before = std::exchange(m_selected, {});
     m_currentId.clear();
+    m_rangeStartId.clear();
     repaintSelection(before);
     emit selectionChanged();
 }
@@ -477,6 +565,9 @@ void TrackListModel::findImportedRows()
         if (m_currentId == it->second) {
             m_currentId = track.sourceId;
         }
+        if (m_rangeStartId == it->second) {
+            m_rangeStartId = track.sourceId;
+        }
         wanted.erase(it);
     }
 }
@@ -489,11 +580,13 @@ bool TrackListModel::cutSelectionToRows()
     }
     Selection listed;
     bool currentListed = m_currentId.empty();
+    bool rangeStartListed = m_rangeStartId.empty();
     for (const domain::Track &track : m_tracks) {
-        if (currentListed && listed.size() == m_selected.size()) {
+        if (currentListed && rangeStartListed && listed.size() == m_selected.size()) {
             break;
         }
         currentListed = currentListed || track.sourceId == m_currentId;
+        rangeStartListed = rangeStartListed || track.sourceId == m_rangeStartId;
         if (m_selected.contains(track.sourceId)) {
             listed.emplace(track.sourceId, importPathKey(track));
         }
@@ -502,6 +595,9 @@ bool TrackListModel::cutSelectionToRows()
     m_selected = std::move(listed);
     if (!currentListed) {
         m_currentId.clear();
+    }
+    if (!rangeStartListed) {
+        m_rangeStartId.clear();
     }
     return changed;
 }

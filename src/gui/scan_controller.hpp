@@ -189,6 +189,19 @@ public:
     // listed rows are ever selected: one that a search or a take-back takes
     // out of the list is deselected, and stays so when it comes back.
     Q_INVOKABLE void selectOnly(const QString &sourceId);
+    // This row in or out beside the others.
+    Q_INVOKABLE void toggleSelected(const QString &sourceId);
+    // The rows from the range's start to this one, as they are listed, in
+    // place of the others or (`add`) beside them. The start is the row last
+    // chosen by itself, and stays for the next range; once it has left the
+    // list, the row the keyboard is on.
+    Q_INVOKABLE void selectRangeTo(const QString &sourceId, bool add);
+    Q_INVOKABLE void selectAll();
+    // The selected rows in the list's order, each with what an action on
+    // several needs: sourceId, filePath, title, playlistNames,
+    // streamingSource, pendingAddition, pendingMove, pendingImport,
+    // importChangeId, awaitingRead, unreadable, recording. Never the cues.
+    Q_INVOKABLE QVariantList selectedTracks() const;
     Q_INVOKABLE void clearSelection();
     // Which list the rows are (its library, and the playlist, folder or
     // recordings shown), in words of the page's own. Another one clears the
@@ -230,10 +243,13 @@ private:
     // Tells the view of the rows whose selected role is not what it was in
     // `before`.
     void repaintSelection(const Selection &before);
+    // `selected` in place of what is selected, the keyboard on `current`.
+    void takeSelection(Selection selected, const std::string &current);
 
     std::vector<domain::Track> m_tracks;
     Selection m_selected;
     std::string m_currentId;
+    std::string m_rangeStartId;
     QString m_selectionScope;
     bool m_selectionScopeHeld = false;
     QString m_selectionScopeWhileHeld;

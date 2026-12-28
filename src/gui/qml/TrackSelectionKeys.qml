@@ -5,8 +5,9 @@
 import QtQuick
 
 // The keyboard of Browse's track list (#564): the arrow keys and their kin
-// move the selection, Enter opens the details, the Menu key and Shift+F10
-// the row's menu, Escape deselects. The
+// move the selection, with Shift they stretch it, Ctrl+A selects every row,
+// Enter opens the details, the Menu key and Shift+F10 the row's menu, Escape
+// deselects. The
 // selection itself is the model's (TrackListModel); this turns keys into it,
 // keeps the view's current row on it and brings it into view.
 //
@@ -47,14 +48,18 @@ Item {
         return root.tracks.isSelected(root.tracks.currentSourceId) ? root.currentRow() : -1;
     }
 
-    // One row, by its number in the list. The keyboard leaves a button of
-    // the row it was on first: that button is no Tab stop once another row
-    // is the current one.
-    function selectRow(row) {
+    // One row, by its number in the list, or (`stretch`) the rows from the
+    // range's start to it. The keyboard leaves a button of the row it was on
+    // first: that button is no Tab stop once another row is the current one.
+    function selectRow(row, stretch) {
         if (root.list.activeFocus && root.list.currentItem !== null) {
             root.list.currentItem.forceActiveFocus();
         }
-        root.tracks.selectOnly(root.tracks.sourceIdAt(row));
+        if (stretch === true) {
+            root.tracks.selectRangeTo(root.tracks.sourceIdAt(row), false);
+        } else {
+            root.tracks.selectOnly(root.tracks.sourceIdAt(row));
+        }
     }
 
     // By a click: the details follow at once.
@@ -150,11 +155,17 @@ Item {
         }
     }
 
-    // Accepts the key when it did something with it. Shift is no other key
-    // yet: a range comes with selecting several.
+    // Accepts the key when it did something with it.
     function press(event) {
         event.accepted = false;
         if (root.busy) {
+            return;
+        }
+        // On a Mac Command, which Qt calls Control.
+        if (event.key === Qt.Key_A && event.modifiers === Qt.ControlModifier && root.list.count > 0) {
+            followTimer.stop();
+            root.tracks.selectAll();
+            event.accepted = true;
             return;
         }
         if ((event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) !== 0 || root.list.count === 0) {
@@ -185,7 +196,7 @@ Item {
         if (row < 0) {
             return;
         }
-        root.selectRow(row);
+        root.selectRow(row, (event.modifiers & Qt.ShiftModifier) !== 0);
         root.showCurrentRow();
         followTimer.restart();
         event.accepted = true;

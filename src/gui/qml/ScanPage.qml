@@ -4486,10 +4486,28 @@ Page {
             trackListView.currentItem.forceActiveFocus(Qt.MouseFocusReason);
         }
     }
-    function clickRow(row) {
+    // With Ctrl it goes in or out beside the others, with Shift the rows
+    // from the range's start to it are selected, with both they are added.
+    function clickRow(row, modifiers) {
+        const add = (modifiers & Qt.ControlModifier) !== 0;
         root.focusTrackList();
-        scanController.tracks.selectOnly(row.sourceId);
+        if ((modifiers & Qt.ShiftModifier) !== 0) {
+            scanController.tracks.selectRangeTo(row.sourceId, add);
+        } else if (add) {
+            scanController.tracks.toggleSelected(row.sourceId);
+        } else {
+            scanController.tracks.selectOnly(row.sourceId);
+        }
         trackSelectionKeys.follow();
+    }
+    // The first of its two clicks has selected already. With Ctrl or Shift
+    // the second is one more click.
+    function doubleClickRow(row, modifiers) {
+        if ((modifiers & (Qt.ControlModifier | Qt.ShiftModifier)) !== 0) {
+            root.clickRow(row, modifiers);
+        } else {
+            root.openDetails(row);
+        }
     }
     // A menu or a drag is of the row it was asked on: selected first where
     // it was not. The details stay where they are; they are no part of it.
@@ -4503,12 +4521,14 @@ Page {
         root.selectForAction(row);
         root.openTrackMenu(row, row);
     }
-    // The open details on the selected track. Not while a cue is being
+    // The open details on the selected track; while several are selected
+    // they stay on the last one. Not while a cue is being
     // placed in them, as when the player moves on (onAdvanced below), nor
     // while the stick is read: the rows are the read's before.
     function followSelection() {
         const id = scanController.tracks.currentSourceId;
-        if (scanController.busy || !root.trackPanelOpen || !scanController.tracks.isSelected(id) || id === root.detailsSourceId
+        if (scanController.busy || !root.trackPanelOpen || scanController.tracks.selectedCount !== 1
+                || !scanController.tracks.isSelected(id) || id === root.detailsSourceId
                 || trackDetailPanel.pendingPositionMs >= 0) {
             return;
         }
@@ -7417,9 +7437,81 @@ Page {
                     onTapped: eventPoint => {
                         const at = eventPoint.position;
                         if (trackListView.indexAt(trackListView.width / 2, at.y + trackListView.contentY) < 0
-                                && !(trackListScrollBar.visible && at.x >= trackListScrollBar.x)) {
+                                && !(trackListScrollBar.visible && at.x >= trackListScrollBar.x)
+                                && !(selectionLine.visible
+                                     && selectionLine.contains(trackListView.mapToItem(selectionLine, at.x, at.y)))) {
                             root.focusTrackList();
                             scanController.tracks.clearSelection();
+                        }
+                    }
+                }
+
+                // How many are selected, from two on, over the list's end at
+                // the left, where nothing moves as it comes and goes.
+                Rectangle {
+                    id: selectionLine
+                    objectName: "selectionLine"
+                    readonly property int count: scanController.tracks.selectedCount
+                    readonly property string text: qsTr("%1 of %2 tracks selected").arg(selectionLine.count).arg(trackListView.count)
+                    parent: trackListView
+                    z: 5
+                    visible: selectionLine.count > 1
+                    anchors.left: parent.left
+                    anchors.bottom: parent.bottom
+                    anchors.leftMargin: Theme.tightSpacing
+                    // Clear of an open panel, and above the Save button where
+                    // the list is too narrow for both side by side.
+                    anchors.bottomMargin: playlistSidebar.coveredByPanel + Theme.tightSpacing
+                        + (trackListView.width < selectionLine.width + Theme.scaled(240) ? Theme.scaled(72) : 0)
+                    width: Math.min(selectionLineRow.implicitWidth + 2 * Theme.scaled(10), parent.width - 2 * Theme.tightSpacing)
+                    height: selectionLineRow.implicitHeight + 2 * Theme.tightSpacing
+                    radius: Theme.cornerRadius
+                    color: Theme.surface
+                    border.color: Theme.border
+                    border.width: 1
+                    // Said to a screen reader once it rests, not for every
+                    // row a held key passes.
+                    onTextChanged: selectionSaid.restart()
+                    Timer {
+                        id: selectionSaid
+                        interval: 400
+                        onTriggered: {
+                            if (selectionLine.visible) {
+                                selectionLine.Accessible.announce(selectionLine.text);
+                            }
+                        }
+                    }
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: selectionLine.text
+                    // A press on it is none on the row below.
+                    MouseArea {
+                        anchors.fill: parent
+                        acceptedButtons: Qt.AllButtons
+                        hoverEnabled: true
+                    }
+                    RowLayout {
+                        id: selectionLineRow
+                        anchors.fill: parent
+                        anchors.leftMargin: Theme.scaled(10)
+                        anchors.rightMargin: Theme.scaled(10)
+                        spacing: Theme.scaled(10)
+                        Label {
+                            objectName: "selectionLineText"
+                            textFormat: Text.PlainText
+                            text: selectionLine.text
+                            color: Theme.text
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                            Accessible.ignored: true
+                        }
+                        Button {
+                            objectName: "clearSelectionButton"
+                            text: qsTr("Clear Selection")
+                            flat: true
+                            onClicked: {
+                                root.focusTrackList();
+                                scanController.tracks.clearSelection();
+                            }
                         }
                     }
                 }
@@ -7629,9 +7721,8 @@ Page {
                     // for just that region, claims its own clicks
                     // first). Decided on release: a press that drags is no
                     // click. A double click opens the details, after the
-                    // first of the two has selected at once. Shift and Ctrl
-                    // are a plain click so far. Streaming tracks are fine
-                    // here: the details
+                    // first of the two has selected at once. Streaming
+                    // tracks are fine here: the details
                     // still show their cues and playlists, only Play
                     // itself (on the artwork) is unavailable for those.
                     // Press and move drags the track to a playlist (see
@@ -7649,11 +7740,11 @@ Page {
                                 root.openRowMenu(trackDelegate);
                                 return;
                             }
-                            root.clickRow(trackDelegate);
+                            root.clickRow(trackDelegate, mouse.modifiers);
                         }
                         onDoubleClicked: mouse => {
                             if (mouse.button === Qt.LeftButton) {
-                                root.openDetails(trackDelegate);
+                                root.doubleClickRow(trackDelegate, mouse.modifiers);
                             }
                         }
                         onPressAndHold: root.openRowMenu(trackDelegate)
@@ -7737,20 +7828,20 @@ Page {
                                 // loaded plays or pauses, any other plays,
                                 // and the selection stays. With nothing to
                                 // play the cover is a part of the row.
-                                onClicked: {
+                                onClicked: mouse => {
                                     if (artworkRect.playKey.enabled) {
                                         artworkRect.press();
                                     } else {
-                                        root.clickRow(trackDelegate);
+                                        root.clickRow(trackDelegate, mouse.modifiers);
                                     }
                                 }
                                 // Two quick clicks play and pause, as two
                                 // slow ones do.
-                                onDoubleClicked: {
+                                onDoubleClicked: mouse => {
                                     if (artworkRect.playKey.enabled) {
                                         artworkRect.press();
                                     } else {
-                                        root.openDetails(trackDelegate);
+                                        root.doubleClickRow(trackDelegate, mouse.modifiers);
                                     }
                                 }
                                 onDragStarting: root.selectForAction(trackDelegate)
