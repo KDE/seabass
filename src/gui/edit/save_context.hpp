@@ -729,9 +729,11 @@ public:
     bool putBackHeldOpen() const { return m_putBackHeldOpen; }
     // The libraries another program wrote that still have Seabass's log of
     // the older one beside them: it could not be moved. Empty for none.
-    QString olderLogsBeside() const;
-    // The same where the log may be that program's own, so it was left there.
-    QString maybeOlderLogsBeside() const;
+    QString olderLogsBeside(bool *plural = nullptr) const;
+    // The same where the log may be that program's own, so it was left there;
+    // not a library olderLogsBeside() names. Neither names one whose log was
+    // seen to be that program's.
+    QString maybeOlderLogsBeside(bool *plural = nullptr) const;
     // At the end of a save that landed (#514): the databases of this save
     // another program changed while one of its waits looked
     // (changedByOthers()). Seabass's own log is moved away from one as a
@@ -1399,6 +1401,11 @@ private:
     std::map<std::string, std::string> m_olderLogsStayed;             // key -> its database
     std::set<std::string> m_maybeOlderLogs;                           // normalizedPathKey: may be theirs
     std::map<std::string, std::string> m_maybeOlderLogsStayed;        // key -> its database
+    // olderLogsBeside() and maybeOlderLogsBeside(): the databases of
+    // `stayed`, each once, not in `besides`. `sure`: the logs of
+    // m_olderLogsStayed, else those of m_maybeOlderLogsStayed.
+    std::vector<std::string> logsStayedBeside(const std::map<std::string, std::string> &stayed,
+                                              const std::set<std::string> &besides, bool sure) const;
     bool m_putBackHeldOpen = false;
     // Whether a library folder is there. Not the stick's root: a mount
     // point can stay behind, empty.

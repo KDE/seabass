@@ -1339,15 +1339,29 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             // back, the session says what to press.
             const auto *undo = changes.empty() ? nullptr : dynamic_cast<const RestoreBackupsChange *>(changes.front().get());
             // Rare: the log stayed held, or the stick refused the move.
-            const QString beside = ctx.olderLogsBeside();
-            const QString maybeBeside = ctx.maybeOlderLogsBeside();
+            bool besidePlural = false;
+            bool maybePlural = false;
+            const QString beside = ctx.olderLogsBeside(&besidePlural);
+            const QString maybeBeside = ctx.maybeOlderLogsBeside(&maybePlural);
             const QString besideOthers = besideOthersSaid(ctx, true);
-            const QString olderLog = beside.isEmpty()
-                ? (maybeBeside.isEmpty() ? QString()
-                                         : QStringLiteral("The log beside %1 may be an older one, so the next program that opens it "
-                                                          "may call it damaged").arg(maybeBeside))
-                : QStringLiteral("Seabass could not move its own log away from %1, so the next program that opens it may "
-                                 "call it damaged").arg(beside);
+            // Both, the sure one first; a library is in one of them at most
+            // (#523). The way out comes once, after them.
+            QStringList olderLogs;
+            if (!beside.isEmpty()) {
+                olderLogs << (besidePlural ? QStringLiteral("Seabass could not move its own logs away from %1, so the next "
+                                                            "program that opens them may call them damaged")
+                                           : QStringLiteral("Seabass could not move its own log away from %1, so the next "
+                                                            "program that opens it may call it damaged"))
+                                 .arg(beside);
+            }
+            if (!maybeBeside.isEmpty()) {
+                olderLogs << (maybePlural ? QStringLiteral("The logs beside %1 may be older ones, so the next program that "
+                                                           "opens them may call them damaged")
+                                          : QStringLiteral("The log beside %1 may be an older one, so the next program that "
+                                                           "opens it may call it damaged"))
+                                 .arg(maybeBeside);
+            }
+            const QString olderLog = olderLogs.join(QStringLiteral(". "));
             if (const QString left = ctx.onlyLeftToOthers(); !left.isEmpty()) {
                 // An undo stopped by that has said it just now.
                 result.error += result.error.contains(left + QStringLiteral(" could not be put back: another program changed it"))

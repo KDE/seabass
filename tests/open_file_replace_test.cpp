@@ -2167,6 +2167,244 @@ int main()
               what + (forGood ? ", and that is said: " : ", and nothing is said of it: ") + result.error.toStdString());
         leftToThem(stick, result, "the Engine library", what);
     }
+    // Both in one save, each beside its own library: our log held for good
+    // beside m.db, and beside exportLibrary.db a log of theirs held from the
+    // start, which may be ours. Each is said, the sure one first, and the way
+    // out once (#523).
+    {
+        const std::string what = "a log of ours beside one library, and one that may be ours beside the other";
+        const testing::OneTimeStep step(1s);
+        const Stick stick("two_older_logs");
+        const fs::path log = pathFromUtf8(pathToUtf8(stick.db) + "-wal");
+        const fs::path one = stick.pioneer / "rekordbox" / "exportLibrary.db";
+        const fs::path oneLog = pathFromUtf8(pathToUtf8(one) + "-wal");
+        write(one, std::string(1024 * 1024, 'o'));
+        std::unique_ptr<HeldAndChanged> ofOne;
+        std::unique_ptr<HeldAndChanged> ofEngine;
+        infrastructure::backup::FilesystemBackupStore::setSettleHooksForTesting({}, {}, true);
+        const SaveLoopResult result = stick.save({
+            change(stick.db, [&](SaveContext &) {
+                (void)writes(log, "log after");
+                return writes(stick.db, "db after");
+            }),
+            change(one, [&](SaveContext &) {
+                write(oneLog, "their log");
+                ofOne = std::make_unique<HeldAndChanged>(one, one, 800ms, true, fs::path(), oneLog);
+                const auto heldOne = infrastructure::fileIsOpenForTesting();
+                ofEngine = std::make_unique<HeldAndChanged>(stick.db, stick.db, 800ms, true);
+                const auto heldEngine = infrastructure::fileIsOpenForTesting();
+                const auto either = [heldOne, heldEngine](const std::string &path) { return heldOne(path) || heldEngine(path); };
+                infrastructure::fileIsUnreadableForTesting() = either;
+                infrastructure::fileIsOpenForTesting() = [&, either](const std::string &path) {
+                    // Ours, once m.db is theirs: held for good.
+                    return (pathFromUtf8(path) == log && read(stick.db) == "theirs") || either(path);
+                };
+                (void)writes(one, "db after");
+                return ChangeOutcome::failure("refused on purpose");
+            }),
+        });
+        ofOne.reset();
+        ofEngine.reset();
+        infrastructure::backup::FilesystemBackupStore::setSettleHooksForTesting({}, {}, false);
+        const QString error = result.error;
+        check(read(stick.db) == "theirs" && read(one) == "theirs", what + ": both libraries stay theirs");
+        check(fs::exists(log) && fs::exists(oneLog), what + ": and both logs beside them: " + error.toStdString());
+        const qsizetype sure = error.indexOf(QStringLiteral("Seabass could not move its own log away from the Engine library"));
+        const qsizetype maybe = error.indexOf(QStringLiteral("The log beside the rekordbox library may be an older one"));
+        check(sure >= 0 && maybe > sure, what + ": both are said, the sure one first: " + error.toStdString());
+        check(error.count(QStringLiteral("may call it damaged")) == 2, what + ": each once: " + error.toStdString());
+        check(error.count(QStringLiteral("Undo Last Save")) == 1, what + ": the way out once: " + error.toStdString());
+    }
+    // A log that may be ours, beside m.db, turns out to be theirs after the
+    // rollback took it for that: they write it while the rollback waits for
+    // our log beside exportLibrary.db, which is held for a moment. Nothing
+    // is said of it then (#523).
+    {
+        const std::string what = "a log that may be ours, told as theirs after the rollback looked at it";
+        const testing::OneTimeStep step(1s);
+        const Stick stick("older_log_told_theirs");
+        const fs::path log = pathFromUtf8(pathToUtf8(stick.db) + "-wal");
+        const fs::path one = stick.pioneer / "rekordbox" / "exportLibrary.db";
+        const fs::path oneLog = pathFromUtf8(pathToUtf8(one) + "-wal");
+        write(one, std::string(1024 * 1024, 'o'));
+        std::unique_ptr<HeldAndChanged> ofOne;
+        std::unique_ptr<HeldAndChanged> ofEngine;
+        std::optional<Clock::time_point> since;
+        bool theyWroteIt = false;
+        infrastructure::backup::FilesystemBackupStore::setSettleHooksForTesting({}, {}, true);
+        const SaveLoopResult result = stick.save({
+            change(one, [&](SaveContext &) {
+                (void)writes(oneLog, "log after");
+                return writes(one, "db after");
+            }),
+            change(stick.db, [&](SaveContext &) {
+                write(log, "their log");
+                ofEngine = std::make_unique<HeldAndChanged>(stick.db, stick.db, 800ms, true, fs::path(), log);
+                const auto heldEngine = infrastructure::fileIsOpenForTesting();
+                ofOne = std::make_unique<HeldAndChanged>(one, one, 800ms, true);
+                const auto heldOne = infrastructure::fileIsOpenForTesting();
+                const auto either = [heldOne, heldEngine](const std::string &path) { return heldOne(path) || heldEngine(path); };
+                infrastructure::fileIsUnreadableForTesting() = either;
+                infrastructure::fileIsOpenForTesting() = [&, either](const std::string &path) {
+                    if (pathFromUtf8(path) != oneLog || read(one) != "theirs") {
+                        return either(path);
+                    }
+                    // Ours beside exportLibrary.db, held for a moment; during
+                    // the wait they write their log beside m.db.
+                    since = since.value_or(Clock::now());
+                    // Not at the first ask: the wait looks once that is refused.
+                    if (!theyWroteIt && Clock::now() - *since > 200ms) {
+                        theyWroteIt = true;
+                        write(log, "their later log");
+                    }
+                    return Clock::now() - *since < 700ms;
+                };
+                (void)writes(stick.db, "db after");
+                return ChangeOutcome::failure("refused on purpose");
+            }),
+        });
+        ofOne.reset();
+        ofEngine.reset();
+        infrastructure::backup::FilesystemBackupStore::setSettleHooksForTesting({}, {}, false);
+        const QString error = result.error;
+        check(theyWroteIt, what + ": the rollback waited for our log beside exportLibrary.db: " + error.toStdString());
+        check(read(stick.db) == "theirs" && fs::exists(log) && read(log) == "their later log",
+              what + ": m.db and their log beside it stay theirs");
+        check(!fs::exists(oneLog), what + ": ours beside exportLibrary.db is moved");
+        check(!error.contains(QStringLiteral("may be an older one")) && !error.contains(QStringLiteral("could not move its own log")),
+              what + ": nothing is said of a log of ours: " + error.toStdString());
+    }
+    // The same with our log beside m.db, which would not move, and that
+    // they write after the rollback took it for ours: it is theirs now, and
+    // holds what went back, so it is said as a log beside their library
+    // (#523).
+    {
+        const std::string what = "a log of ours that would not move, then written by them";
+        const testing::OneTimeStep step(1s);
+        const Stick stick("our_log_then_theirs");
+        const fs::path log = pathFromUtf8(pathToUtf8(stick.db) + "-wal");
+        const fs::path one = stick.pioneer / "rekordbox" / "exportLibrary.db";
+        const fs::path oneLog = pathFromUtf8(pathToUtf8(one) + "-wal");
+        write(one, std::string(1024 * 1024, 'o'));
+        std::unique_ptr<HeldAndChanged> ofOne;
+        std::unique_ptr<HeldAndChanged> ofEngine;
+        std::optional<Clock::time_point> since;
+        bool theyWroteIt = false;
+        infrastructure::backup::FilesystemBackupStore::setSettleHooksForTesting({}, {}, true);
+        const SaveLoopResult result = stick.save({
+            change(one, [&](SaveContext &) {
+                (void)writes(oneLog, "log after");
+                return writes(one, "db after");
+            }),
+            change(stick.db, [&](SaveContext &) {
+                (void)writes(log, "log after");
+                (void)writes(stick.db, "db after");
+                ofEngine = std::make_unique<HeldAndChanged>(stick.db, stick.db, 800ms, true);
+                const auto heldEngine = infrastructure::fileIsOpenForTesting();
+                ofOne = std::make_unique<HeldAndChanged>(one, one, 800ms, true);
+                const auto heldOne = infrastructure::fileIsOpenForTesting();
+                const auto either = [heldOne, heldEngine](const std::string &path) { return heldOne(path) || heldEngine(path); };
+                infrastructure::fileIsUnreadableForTesting() = either;
+                infrastructure::fileIsOpenForTesting() = [&, either](const std::string &path) {
+                    // Ours beside m.db, once m.db is theirs: held for good.
+                    if (pathFromUtf8(path) == log && read(stick.db) == "theirs") {
+                        return true;
+                    }
+                    if (pathFromUtf8(path) != oneLog || read(one) != "theirs") {
+                        return either(path);
+                    }
+                    // Ours beside exportLibrary.db, held for a moment; during
+                    // the wait they write the log beside m.db.
+                    since = since.value_or(Clock::now());
+                    if (!theyWroteIt && Clock::now() - *since > 200ms) {
+                        theyWroteIt = true;
+                        write(log, "their later log");
+                    }
+                    return Clock::now() - *since < 700ms;
+                };
+                return ChangeOutcome::failure("refused on purpose");
+            }),
+        });
+        ofOne.reset();
+        ofEngine.reset();
+        infrastructure::backup::FilesystemBackupStore::setSettleHooksForTesting({}, {}, false);
+        const QString error = result.error;
+        check(theyWroteIt, what + ": the rollback waited for our log beside exportLibrary.db: " + error.toStdString());
+        check(read(stick.db) == "theirs" && fs::exists(log) && read(log) == "their later log",
+              what + ": m.db and the log beside it stay theirs");
+        check(!error.contains(QStringLiteral("could not move its own log")), what + ": it is not said to be ours: " + error.toStdString());
+        check(error.contains(QStringLiteral("A change log is still beside the Engine library and may no longer fit it"))
+                  && error.contains(QStringLiteral("Don't save again before that")),
+              what + ": it is said as a log beside their library: " + error.toStdString());
+    }
+    // The same where m.db is first found changed while the whole save is put
+    // back: its change and exportLibrary.db's landed, a later one on
+    // export.pdb fails. No list asks of m.db what its log is, so the log is
+    // said as ours that would not move, not left unsaid (#523). The
+    // libraries go back last change first, m.db before exportLibrary.db,
+    // and they write its log while Seabass waits for ours beside
+    // exportLibrary.db.
+    {
+        const std::string what = "a log of ours that would not move, written by them, m.db found changed in the put-back";
+        const testing::OneTimeStep step(1s);
+        const Stick stick("our_log_then_theirs_landed");
+        const fs::path log = pathFromUtf8(pathToUtf8(stick.db) + "-wal");
+        const fs::path one = stick.pioneer / "rekordbox" / "exportLibrary.db";
+        const fs::path oneLog = pathFromUtf8(pathToUtf8(one) + "-wal");
+        write(one, std::string(1024 * 1024, 'o'));
+        std::unique_ptr<HeldAndChanged> ofOne;
+        std::unique_ptr<HeldAndChanged> ofEngine;
+        std::optional<Clock::time_point> since;
+        bool engineLogHeld = false;
+        bool theyWroteIt = false;
+        infrastructure::backup::FilesystemBackupStore::setSettleHooksForTesting({}, {}, true);
+        const SaveLoopResult result = stick.save({
+            change(one, [&](SaveContext &) {
+                (void)writes(oneLog, "log after");
+                return writes(one, "db after");
+            }),
+            change(stick.db, [&](SaveContext &) {
+                (void)writes(log, "log after");
+                return writes(stick.db, "db after");
+            }),
+            change(stick.pdb, [&](SaveContext &) {
+                (void)writes(stick.pdb, "pdb after");
+                ofEngine = std::make_unique<HeldAndChanged>(stick.db, stick.db, 800ms, true);
+                const auto heldEngine = infrastructure::fileIsOpenForTesting();
+                ofOne = std::make_unique<HeldAndChanged>(one, one, 800ms, true);
+                const auto heldOne = infrastructure::fileIsOpenForTesting();
+                const auto either = [heldOne, heldEngine](const std::string &path) { return heldOne(path) || heldEngine(path); };
+                infrastructure::fileIsUnreadableForTesting() = either;
+                infrastructure::fileIsOpenForTesting() = [&, either](const std::string &path) {
+                    if (pathFromUtf8(path) == log && read(stick.db) == "theirs") {
+                        engineLogHeld = true;
+                        return true;
+                    }
+                    if (pathFromUtf8(path) != oneLog || read(one) != "theirs" || !engineLogHeld) {
+                        return either(path);
+                    }
+                    since = since.value_or(Clock::now());
+                    if (!theyWroteIt && Clock::now() - *since > 200ms) {
+                        theyWroteIt = true;
+                        write(log, "their later log");
+                    }
+                    return Clock::now() - *since < 700ms;
+                };
+                return ChangeOutcome::failure("refused on purpose");
+            }),
+        });
+        ofOne.reset();
+        ofEngine.reset();
+        infrastructure::backup::FilesystemBackupStore::setSettleHooksForTesting({}, {}, false);
+        const QString error = result.error;
+        check(theyWroteIt, what + ": the rollback waited for our log beside exportLibrary.db after ours beside m.db: "
+                               + error.toStdString());
+        check(read(stick.db) == "theirs" && fs::exists(log) && read(log) == "their later log",
+              what + ": m.db and the log beside it stay theirs");
+        check(error.contains(QStringLiteral("could not move its own log away from the Engine library"))
+                  && !error.contains(QStringLiteral("A change log is still beside the Engine library")),
+              what + ": it is said as our log that would not move: " + error.toStdString());
+    }
 #endif
     // A stick that goes while the save waits for export.pdb, with m.db
     // written already, is no change by another program.

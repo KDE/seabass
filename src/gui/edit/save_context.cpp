@@ -3092,22 +3092,43 @@ QString SaveContext::leftToOthers() const
     return namedOnStick(files, stickRoot());
 }
 
-QString SaveContext::olderLogsBeside() const
+// Each library once (#523). `besides`: libraries named already, left out.
+// A log that would not move, and that was seen to be the other program's,
+// also where that was told after the rollback (a wait looks apart), is left
+// out only where noteLogsLeftBesideOthers() took it, and
+// logsStayBesideOthers() says it: one first found changed while the save
+// was put back is in no list the rollback asked that of, and is said here.
+// One that may be theirs, and was seen to be, is not said at all.
+std::vector<std::string> SaveContext::logsStayedBeside(const std::map<std::string, std::string> &stayed,
+                                                       const std::set<std::string> &besides, bool sure) const
 {
     std::vector<std::string> databases;
-    for (const auto &[key, database] : m_olderLogsStayed) {
-        databases.push_back(database);
+    std::set<std::string> named = besides;
+    for (const auto &[key, database] : stayed) {
+        const bool theirs = m_changedByOthers.contains(key);
+        const bool saidBesideOthers = m_logsLeftBesideOthers.contains(application::normalizedPathKey(database));
+        if ((sure ? !(theirs && saidBesideOthers) : !theirs) && named.insert(application::normalizedPathKey(database)).second) {
+            databases.push_back(database);
+        }
     }
-    return databases.empty() ? QString() : namedOnStick(databases, stickRoot());
+    return databases;
 }
 
-QString SaveContext::maybeOlderLogsBeside() const
+QString SaveContext::olderLogsBeside(bool *plural) const
 {
-    std::vector<std::string> databases;
-    for (const auto &[key, database] : m_maybeOlderLogsStayed) {
-        databases.push_back(database);
+    const std::vector<std::string> databases = logsStayedBeside(m_olderLogsStayed, {}, true);
+    return databases.empty() ? QString() : namedOnStick(databases, stickRoot(), plural);
+}
+
+QString SaveContext::maybeOlderLogsBeside(bool *plural) const
+{
+    // A library with a log Seabass is sure of is named for that one alone.
+    std::set<std::string> sure;
+    for (const std::string &database : logsStayedBeside(m_olderLogsStayed, {}, true)) {
+        sure.insert(application::normalizedPathKey(database));
     }
-    return databases.empty() ? QString() : namedOnStick(databases, stickRoot());
+    const std::vector<std::string> databases = logsStayedBeside(m_maybeOlderLogsStayed, sure, false);
+    return databases.empty() ? QString() : namedOnStick(databases, stickRoot(), plural);
 }
 
 std::optional<QString> SaveContext::withLeftToOthers(const std::optional<QString> &error) const
@@ -3899,8 +3920,9 @@ void SaveContext::noteLogsLeftBesideOthers(const std::vector<std::string> &datab
             continue;
         }
         // Said already, in the words of a log that would not move or may be
-        // that program's.
-        if (m_olderLogsStayed.contains(wal) || m_maybeOlderLogsStayed.contains(wal)) {
+        // that program's. Not one that would not move and was seen to be
+        // written by that program since: those words leave it out (#523).
+        if ((m_olderLogsStayed.contains(wal) && !m_changedByOthers.contains(wal)) || m_maybeOlderLogsStayed.contains(wal)) {
             continue;
         }
         // A log of the save's that stays beside a database that changed (it
@@ -3942,9 +3964,9 @@ QString SaveContext::logsStayBesideOthers(bool newOnly, bool *plural) const
 {
     std::map<std::string, std::string> databases;
     for (const auto &[key, database] : m_logsLeftBesideOthers) {
+        const std::string wal = application::normalizedPathKey(database + "-wal");
         if (!newOnly
-            || (!m_olderLogsStayed.contains(application::normalizedPathKey(database + "-wal"))
-                && !m_maybeOlderLogsStayed.contains(application::normalizedPathKey(database + "-wal")))) {
+            || ((!m_olderLogsStayed.contains(wal) || m_changedByOthers.contains(wal)) && !m_maybeOlderLogsStayed.contains(wal))) {
             databases.emplace(key, database);
         }
     }
