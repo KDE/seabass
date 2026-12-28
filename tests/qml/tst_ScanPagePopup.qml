@@ -2076,9 +2076,10 @@ TestCase {
     function test_aDragSelectsItsRow() {
         const t = makeDragPage();
         const target = playlistRow(t, "Held Playlist");
-        const row = trackRow(t, 1);
-        const start = grabPoint(row);
         for (const what of ["not selected before", "selected before"]) {
+            // The list may make its rows again after a drop.
+            const row = trackRow(t, 1);
+            const start = grabPoint(row);
             const before = t.controller.tracks.selectedCount;
             mousePress(row, start.x, start.y, Qt.LeftButton);
             compare(t.controller.tracks.selectedCount, before, what + ": nothing at the press");

@@ -7462,11 +7462,7 @@ Page {
                             }
                         }
                         onPressAndHold: root.openRowMenu(trackDelegate)
-                        drag.onActiveChanged: {
-                            if (rowMouseArea.drag.active) {
-                                root.selectForAction(trackDelegate);
-                            }
-                        }
+                        onDragStarting: root.selectForAction(trackDelegate)
                     }
 
                     // The page's column geometry, which the header row
@@ -7559,11 +7555,7 @@ Page {
                                         root.openDetails(trackDelegate);
                                     }
                                 }
-                                drag.onActiveChanged: {
-                                    if (coverMouseArea.drag.active) {
-                                        root.selectForAction(trackDelegate);
-                                    }
-                                }
+                                onDragStarting: root.selectForAction(trackDelegate)
                             }
                         }
 

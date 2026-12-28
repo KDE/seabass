@@ -35,6 +35,10 @@ MouseArea {
     // window system would wait for a real pointer).
     property bool systemDragLive: true
     signal systemDragStarted(string payload)
+    // The page's drag card is about to take the drag. For the row to act on:
+    // the card takes the grab as it starts, so drag.active is false again
+    // by the time a handler of the row's own hears of it.
+    signal dragStarting()
     readonly property bool draggable: area.trackDrag !== null && area.track !== null && area.trackDrag.canDrag(area.track)
     // A press held this long shows the closed hand before anything moves:
     // the track can be picked up. Longer than a click, shorter than a
@@ -112,6 +116,7 @@ MouseArea {
         }
         if (area.drag.active) {
             area.held = true;
+            area.dragStarting();
             area.trackDrag.start();
         } else {
             area.held = false;
