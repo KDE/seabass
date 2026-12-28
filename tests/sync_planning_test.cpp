@@ -802,6 +802,40 @@ void runReview5(bool engineIsA, const std::string &order)
 
 // Round 5, M1 and S2 of review 4: the last check itself, on writes made by
 // hand, so it is tested without the planner that it checks.
+// Round 4 of the review, N1 and S3: each finding of the last check reads
+// as what it is: a loop lost, a loop twice, a loop or hot cue moved.
+void runLastCheckSays()
+{
+    Track r;
+    r.format = "rekordbox";
+    Track e;
+    e.format = "engine";
+    const std::vector<std::tuple<std::string, std::string, bool, std::string>> cases{
+        {"twice", "3: the loop at 2:00.000 would be there 2 times", true,
+         "Engine DJ would get the loop at 2:00.000 twice. To use them, delete or move that loop in Browse Library, "
+         "then Sync again."},
+        {"lost", "4: the loop on pad 2 at 2:00.000 would go unsaid", true,
+         "Engine DJ's loop on pad 2 at 2:00.000 would go. To use them, delete or move that loop in Browse Library, "
+         "then Sync again."},
+        {"moved", "6: Engine's loop 3 would become pad 2", true,
+         "Engine DJ's loop 3 would move to pad 2. To use them, delete or move that loop in Browse Library, then "
+         "Sync again."},
+        {"hot cue moved", "6: Engine's hot cue 3 would become pad 2", true,
+         "Engine DJ's hot cue 3 would move to pad 2. To use them, delete or move that hot cue in Browse Library, "
+         "then Sync again."},
+        {"pair", "1: pad 4 would hold a hot cue and a loop", false,
+         "rekordbox's pad 4 would hold a hot cue and a loop. To use them, delete or move that hot cue or that loop "
+         "in rekordbox, export the track again, then Sync again."},
+        {"lost on rekordbox", "4: the cue on pad 5 at 0:50.000 would go unsaid", false,
+         "rekordbox's cue on pad 5 at 0:50.000 would go. To use them, delete or move that cue in rekordbox, export "
+         "the track again, then Sync again."},
+    };
+    for (const auto &[name, problem, ontoEngine, says] : cases) {
+        const std::string got = ontoEngine ? lastCheckSays(problem, r, e) : lastCheckSays(problem, e, r);
+        check(got == says, "last-check-says (" + name + ")", "\"" + says + "\", got \"" + got + "\"");
+    }
+}
+
 void runLastCheckRules()
 {
     const double tol = 234.0;  // half a beat at 128 BPM
@@ -869,6 +903,7 @@ void runLastCheckRules()
 void run()
 {
     runLastCheckRules();
+    runLastCheckSays();
     for (const bool engineIsA : {false, true}) {
         const std::string order = engineIsA ? " [Engine as A]" : " [Engine as B]";
         runReview2(engineIsA, order);

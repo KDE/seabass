@@ -378,6 +378,81 @@ void holdOutTrack(SyncPlan &plan, const std::string &text, const std::string &wh
     plan.lastCheck = why;
 }
 
+// The last check's finding, "3: the loop at 2:00.000 would be there 2
+// times", as the DJ reads it: what the answer not offered would do to
+// `target`, and what to change to have it back.
+std::string lastCheckSays(const std::string &problem, const Track &source, const Track &target,
+                          const std::string &toHaveIt)
+{
+    const std::string targetName = catalogDisplayName(target.format);
+    const std::string sourceName = catalogDisplayName(source.format);
+    const bool ontoEngine = target.format == "engine";
+    const std::string rest = problem.size() > 3 ? problem.substr(3) : problem;
+    const auto cut = [&](const std::string &tail) {
+        const std::size_t at = rest.rfind(tail);
+        return at == std::string::npos ? rest : rest.substr(0, at);
+    };
+    std::string what;
+    std::string thing = rest.rfind("the cue", 0) == 0 ? "that cue" : "that loop";
+    switch (problem.empty() ? '0' : problem.front()) {
+    case '1':
+        what = targetName + "'s " + rest;
+        thing = "that hot cue or that loop";
+        break;
+    case '3': {
+        const std::size_t at = rest.find(" would be there ");
+        const std::string times = at == std::string::npos ? "" : rest.substr(at + 16);
+        what = targetName + " would get " + rest.substr(0, at)
+            + (times.rfind("2 times", 0) == 0 ? " twice" : " " + times);
+        break;
+    }
+    case '4':
+        what = targetName + "'s " + cut(" would go unsaid").substr(4) + " would go";
+        break;
+    case '5':
+        what = sourceName + "'s " + cut(" would not arrive, unsaid").substr(4) + " would not reach " + targetName;
+        break;
+    case '6': {
+        std::string moved = cut("");
+        const std::string engine = "Engine's ";
+        if (moved.rfind(engine, 0) == 0) {
+            moved = std::string(product_names::kEngineDj) + "'s " + moved.substr(engine.size());
+        }
+        const std::size_t at = moved.find(" would become pad ");
+        what = at == std::string::npos ? moved : moved.substr(0, at) + " would move to pad " + moved.substr(at + 18);
+        thing = moved.find("'s loop ") != std::string::npos ? "that loop" : "that hot cue";
+        break;
+    }
+    default:
+        what = targetName + " would lose a loop or get one twice";
+        break;
+    }
+    return what + ". " + toHaveIt + ", delete or move " + thing + " in "
+        + (ontoEngine ? std::string("Browse Library, then Sync again.")
+                      : targetName + ", export the track again, then Sync again.");
+}
+
+namespace
+{
+
+// Takes the sentences about an answer that is not offered off a question:
+// "If rekordbox wins, ..." and "Choosing rekordbox also replaces ...".
+void dropSentencesAbout(std::string &text, const std::string &side)
+{
+    for (const std::string &head : {"If " + side + " wins, ", "Choosing " + side + " also "}) {
+        for (std::size_t at = text.find(head); at != std::string::npos; at = text.find(head, at)) {
+            std::size_t end = text.find(". ", at);
+            end = end == std::string::npos ? text.size() : end + 2;
+            text.erase(at, end - at);
+        }
+    }
+    while (!text.empty() && text.back() == ' ') {
+        text.pop_back();
+    }
+}
+
+}  // namespace
+
 void applyLastCheck(SyncPlan &plan)
 {
     const Track &a = plan.match.trackA;
@@ -387,7 +462,6 @@ void applyLastCheck(SyncPlan &plan)
         return;
     }
     const Track &engine = aIsEngine ? a : b;
-    const Track &other = aIsEngine ? b : a;
     const bool engineHasLoop = std::any_of(engine.cues.begin(), engine.cues.end(),
                                            [](const CuePoint &c) { return onPad(c) && c.isLoop; });
     if (!engineHasLoop) {
@@ -406,22 +480,25 @@ void applyLastCheck(SyncPlan &plan)
                                 placeMs);
     };
 
-    const std::string otherName = catalogDisplayName(other.format);
-    const auto holdOut = [&](const std::string &why) {
-        holdOutTrack(plan,
-                     "Seabass cannot place the loops of this track without losing one, so it leaves it alone. "
-                     "To sync it, move or delete a loop in Browse Library (or in "
-                         + otherName + ", then export the track again), and Sync again",
-                     why);
+    // Round 4 of the review, N1: the text says what the write would do
+    // (a loop lost, one twice, one moved, a hot cue moved), not always
+    // "losing one". `why` is the first finding; its write went onto A or
+    // onto B.
+    const auto holdOut = [&](const std::string &why, bool ontoA, const std::string &all) {
+        std::string text = "Seabass leaves the cues of this track alone: syncing them, "
+            + lastCheckSays(why, ontoA ? b : a, ontoA ? a : b, "To sync it");
+        text.pop_back();  // the held-out texts end without a period
+        holdOutTrack(plan, text, all);
     };
 
     if (!plan.needsChoice) {
         if (plan.direction == SyncPlan::Direction::None) {
             return;
         }
-        const std::string why = problem(plan.cuesToApply, plan.direction == SyncPlan::Direction::ToA);
+        const bool ontoA = plan.direction == SyncPlan::Direction::ToA;
+        const std::string why = problem(plan.cuesToApply, ontoA);
         if (!why.empty()) {
-            holdOut(why);
+            holdOut(why, ontoA, why);
         }
         return;
     }
@@ -433,7 +510,7 @@ void applyLastCheck(SyncPlan &plan)
     }
     const bool keepsBoth = !plan.cuesIfKeepBoth.empty() && whyBoth.empty();
     if (!whyA.empty() && !whyB.empty() && !keepsBoth) {
-        holdOut(whyA + "; " + whyB + (whyBoth.empty() ? "" : "; " + whyBoth));
+        holdOut(whyA, false, whyA + "; " + whyB + (whyBoth.empty() ? "" : "; " + whyBoth));
         return;
     }
     std::string why;
@@ -444,9 +521,13 @@ void applyLastCheck(SyncPlan &plan)
         }
         *offers = false;
         cues->clear();
+        // Round 4 of the review, S3: what that answer would do, and how
+        // to have it back; nothing more of what it would take.
+        const Track &target = side == &a ? b : a;
+        dropSentencesAbout(plan.reasonText, catalogDisplayName(side->format));
         const char last = plan.reasonText.empty() ? '.' : plan.reasonText.back();
         plan.reasonText += std::string(last == '.' || last == '?' ? " " : ". ") + catalogDisplayName(side->format)
-            + "'s cues are not offered here: Seabass cannot place them without losing a loop.";
+            + "'s cues are not offered here: " + lastCheckSays(*failing, *side, target);
         why += (why.empty() ? "" : "; ") + *failing;
     }
     if (!whyBoth.empty()) {

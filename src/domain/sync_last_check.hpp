@@ -32,6 +32,12 @@ namespace seabass::domain
 // 6. it renumbers nothing of Engine's own.
 // Positions compare within the pair's cue tolerance (cueToleranceFor).
 
+// lastCheckProblem's finding as the DJ reads it: what that write of
+// `source`'s cues onto `target` would do ("Engine DJ would get the loop at
+// 2:00.000 twice"), then `toHaveIt` and what to change to have it.
+std::string lastCheckSays(const std::string &problem, const Track &source, const Track &target,
+                          const std::string &toHaveIt = "To use them");
+
 // Why `written`, cues of `source` written onto `target` (both as scanned),
 // fails the check: the first rule it breaks, in a line for a log and a
 // test. Empty when it passes. `said` is what the plan tells the DJ,

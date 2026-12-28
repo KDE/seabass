@@ -641,8 +641,8 @@ std::string describeStartCuesReplaced(const std::vector<CuePoint> &written, cons
 
 // "If Engine wins, rekordbox's pads 2 and 5 go.": the hot pads of
 // `target` that `written`, a choice of `winner`, takes off it, but for
-// those the question, `said`, names itself. Three are named and the rest
-// counted, as plain pad choices do. Empty for none.
+// those the question, `said`, names itself. Every one is named. Empty for
+// none.
 std::string describePadsGone(const std::vector<CuePoint> &written, const Track &winner, const Track &target,
                              const std::string &said, double toleranceMs)
 {
