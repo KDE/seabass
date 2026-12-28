@@ -210,12 +210,33 @@ std::string lastCheckProblem(const Track &source, const Track &target, const std
     const std::set<int> named =
         padsNamed(said, catalogDisplayName(target.format), catalogDisplayName(source.format));
     const bool morePads = question && said.find(" more pad") != std::string::npos;
+    // #516: "rekordbox loop (2:00.000 to 2:02.000)" describes a pad's own
+    // loop in a row. For the target's loop it says what goes; for the
+    // source's loop it says nothing of what the target loses at that place.
+    std::string placesSaid = said;
+    const std::string sourceLoop = " " + catalogDisplayName(source.format) + " loop (";
+    for (std::size_t open = placesSaid.find(sourceLoop); open != std::string::npos; open = placesSaid.find(sourceLoop, open)) {
+        const std::size_t close = placesSaid.find(')', open);
+        if (close == std::string::npos) {
+            break;
+        }
+        placesSaid.erase(open, close - open + 1);
+    }
     const auto saysSo = [&](const CuePoint &cue) {
         // A loop whose length a question is about is named by its end.
-        if (namesPlace(said, place(cue.positionMs)) || (cue.isLoop && namesPlace(said, place(cue.loopEndMs)))) {
+        if (namesPlace(placesSaid, place(cue.positionMs))
+            || (cue.isLoop && namesPlace(placesSaid, place(cue.loopEndMs)))) {
             return true;
         }
         if (!onPad(cue)) {
+            return false;
+        }
+        // #516: where the source holds another loop on this pad, "pad 4"
+        // does not say which loop goes: only its place does.
+        if (cue.isLoop
+            && std::any_of(from.begin(), from.end(), [&](const CuePoint &c) {
+                   return c.isLoop && onPad(c) && c.hotCueNumber == cue.hotCueNumber && !atPlace(c, cue, placeMs);
+               })) {
             return false;
         }
         return named.count(cue.hotCueNumber) != 0

@@ -448,8 +448,8 @@ void runReview3(bool engineIsA, const std::string &order)
         const SyncPlan plan = planOf(x, e, engineIsA);
         check(plan.needsChoice, name, "asked" + said(plan));
         check(noWriteMakesAPair(plan, engineIsA), name, "no answer makes a pair" + said(plan));
-        check(contains(plan.reasonText, "If Engine DJ wins, pad 1's loop goes onto pad 2 in rekordbox, as pad 1 gets "
-                                        "Engine DJ's hot cue."),
+        check(contains(plan.reasonText, "If Engine DJ wins, Engine DJ's loop on pad 1 (2:30.000 to 2:32.000) goes onto "
+                                        "pad 2 in rekordbox, as pad 1 gets Engine DJ's hot cue."),
               name, "the question says the move" + said(plan));
         settlesAfterEveryAnswer(x, e, engineIsA, name);
         std::cout << name << " done\n";
@@ -982,6 +982,23 @@ void runLastCheckRules()
         expectPasses("r5-check-m1-one-for-one, pad 4 named",
                      problem(r, e, written, "Engine DJ's loop on pad 4 goes"));
     }
+    // #516: pad 4 holds a different loop on each side. "Pad 4" does not say
+    // which loop is lost: only its place does.
+    {
+        const Track e = side("engine", {hot(4, 89975.0), loop(4, 45414.0, 47381.0)});
+        const Track r = side("rekordbox", {loop(4, 90000.0, 94000.0)});
+        const std::vector<CuePoint> ontoR{hot(4, 89975.0), loop(1, 45414.0, 47381.0)};
+        expectFails("r5-check-516-pad-name-is-not-the-loop", problem(e, r, ontoR, "Pad 4: Engine DJ 1:29.975"), "4:");
+        expectPasses("r5-check-516-loop-named-by-place",
+                     problem(e, r, ontoR, "Pad 4: Engine DJ 1:29.975, rekordbox loop (1:30.000 to 1:34.000)"));
+        // The source's own label names its own loop, not the target's loss.
+        const std::vector<CuePoint> ontoE{loop(4, 90000.0, 94000.0)};
+        expectFails("r5-check-516-source-label-is-not-a-loss-said",
+                    problem(r, e, ontoE, "Pad 4: rekordbox loop (1:30.000 to 1:34.000), Engine DJ 1:29.975"), "4:");
+        expectPasses("r5-check-516-target-loop-named-by-place",
+                     problem(r, e, ontoE,
+                             "Pad 4: rekordbox loop (1:30.000 to 1:34.000), Engine DJ 1:29.975, loop (0:45.414 to 0:47.381)"));
+    }
     // S2: a hot cue of rekordbox's replaced by a memory cue at its place is
     // gone as a hot cue.
     {
@@ -1066,6 +1083,90 @@ void runLastCheckRules()
     std::cout << "r5-last-check-rules done\n";
 }
 
+// #516: a loop and a hot cue on one pad. Only the texts changed: the
+// writes of each answer are asserted entry by entry against what they were.
+bool sameWrites(const std::vector<CuePoint> &got, const std::vector<CuePoint> &want)
+{
+    if (got.size() != want.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < got.size(); ++i) {
+        const CuePoint &g = got[i];
+        const CuePoint &w = want[i];
+        if (g.kind != w.kind || g.hotCueNumber != w.hotCueNumber || g.isLoop != w.isLoop || g.positionMs != w.positionMs
+            || (g.isLoop && g.loopEndMs != w.loopEndMs)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void runBothLoops516(bool engineIsA, const std::string &order)
+{
+    const std::string rbx = "(rekordbox 1:30.000 to 1:34.000, Engine DJ 0:45.414 to 0:47.381), and each side's cues "
+                            "replace the other's loop.";
+    const std::string moved = "Engine DJ's loop on pad 4 (0:45.414 to 0:47.381) goes onto pad 1 in rekordbox, as pad 4 "
+                              "gets Engine DJ's hot cue.";
+    // The real case: one free pad.
+    {
+        const std::string name = "516-real-case" + order;
+        const Track x = side("rekordbox", {loop(4, 90000.0, 94000.0)});
+        const Track e = side("engine", {hot(4, 89975.0), loop(4, 45414.0, 47381.0)});
+        const SyncPlan plan = planOf(x, e, engineIsA);
+        const std::string own = engineIsA ? "Pad 4: Engine DJ 1:29.975, rekordbox loop (1:30.000 to 1:34.000). "
+                                          : "Pad 4: rekordbox loop (1:30.000 to 1:34.000), Engine DJ 1:29.975. ";
+        check(plan.reasonText == own + "If Engine DJ wins, " + moved + " Pad 4 holds a different loop on each side " + rbx,
+              name, "the question names both loops, the move and where it lands" + said(plan));
+        check(plan.needsChoice && plan.direction == SyncPlan::Direction::None && plan.cuesToApply.empty()
+                  && plan.padNote.empty(),
+              name, "still a choice, nothing applied" + said(plan));
+        const std::vector<CuePoint> rekordboxWins{loop(4, 90000.0, 94000.0)};
+        const std::vector<CuePoint> engineWins{hot(4, 89975.0), loop(1, 45414.0, 47381.0)};
+        check(sameWrites(engineIsA ? plan.cuesIfBWins : plan.cuesIfAWins, rekordboxWins), name,
+              "rekordbox wins writes what it did" + said(plan));
+        check(sameWrites(engineIsA ? plan.cuesIfAWins : plan.cuesIfBWins, engineWins), name,
+              "Engine DJ wins writes what it did" + said(plan));
+    }
+    // No free pad, and another loop on pad 1.
+    {
+        const std::string name = "516-no-free-pad" + order;
+        std::vector<CuePoint> xc{loop(4, 90000.0, 94000.0)};
+        std::vector<CuePoint> ec{hot(4, 89975.0), loop(4, 45414.0, 47381.0)};
+        for (const int pad : {2, 3, 5, 6, 7, 8}) {
+            xc.push_back(hot(pad, 1000.0 * pad));
+            ec.push_back(hot(pad, 1000.0 * pad));
+        }
+        xc.push_back(loop(1, 150000.0, 152000.0));
+        const SyncPlan plan = planOf(side("rekordbox", xc), side("engine", ec), engineIsA);
+        const std::string both = "Pad 4 holds a different loop on each side " + rbx;
+        check(contains(plan.reasonText, engineIsA ? "Pad 4: Engine DJ 1:29.975, rekordbox loop (1:30.000 to 1:34.000)."
+                                                  : "Pad 4: rekordbox loop (1:30.000 to 1:34.000), Engine DJ 1:29.975.")
+                  && plan.reasonText.size() > both.size()
+                  && plan.reasonText.compare(plan.reasonText.size() - both.size(), std::string::npos, both) == 0,
+              name, "names both loops, nothing renumbered" + said(plan));
+        std::vector<CuePoint> rekordboxWins{loop(4, 90000.0, 94000.0)};
+        std::vector<CuePoint> engineWins{hot(4, 89975.0)};
+        for (const int pad : {2, 3, 5, 6, 7, 8}) {
+            rekordboxWins.push_back(hot(pad, 1000.0 * pad));
+            engineWins.push_back(hot(pad, 1000.0 * pad));
+        }
+        rekordboxWins.push_back(loop(1, 150000.0, 152000.0));
+        check(plan.needsChoice && plan.cuesToApply.empty(), name, "a choice" + said(plan));
+        check(sameWrites(engineIsA ? plan.cuesIfBWins : plan.cuesIfAWins, rekordboxWins), name,
+              "rekordbox wins writes what it did" + said(plan));
+        check(sameWrites(engineIsA ? plan.cuesIfAWins : plan.cuesIfBWins, engineWins), name,
+              "Engine DJ wins writes what it did" + said(plan));
+    }
+    // A pad whose loops differ only in their end keeps its own text.
+    {
+        const std::string name = "516-ends-differ-unchanged" + order;
+        const SyncPlan plan = planOf(side("rekordbox", {loop(2, 15000.0, 23265.0)}),
+                                     side("engine", {loop(2, 15000.0, 24000.0)}), engineIsA);
+        check(!contains(plan.reasonText, "different loop on each side"), name, "no both-loops sentence" + said(plan));
+    }
+    std::cout << "516-both-loops" << order << " done\n";
+}
+
 void run()
 {
     runLastCheckRules();
@@ -1076,6 +1177,7 @@ void run()
         runReview3(engineIsA, order);
         runReview4(engineIsA, order);
         runReview5(engineIsA, order);
+        runBothLoops516(engineIsA, order);
 
         // 1. displaced-loop-same: Engine's loop 1 is rekordbox's loop 3, at
         // the same place: agreement, nothing written. Colour never decides.
