@@ -12,6 +12,7 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "domain/track.hpp"
@@ -62,10 +63,10 @@ struct BaselineTrack
     std::int64_t durationMs = 0;
     std::vector<BaselineCue> cues;
     // Who made the row in export.pdb, by its master ids (#559): Rekordbox
-    // with both, Seabass with neither, Unknown with one, or where they were
-    // not read. Only of a baseline built from a read: the record's file
+    // with both, Seabass with neither, Mixed with one, Unknown where they
+    // were not read. Only of a baseline built from a read: the record's file
     // keeps no such field, and a row read from it is Unknown.
-    enum class Maker { Unknown, Rekordbox, Seabass };
+    enum class Maker { Unknown, Rekordbox, Seabass, Mixed };
     Maker maker = Maker::Unknown;
 };
 
@@ -220,6 +221,32 @@ std::string seabassMarkKey(const std::string &itemKey);
 ItemOrigin itemOrigin(const RekordboxBaseline &record, const std::string &itemKey);
 // Puts the item down as `origin`, out of the other kind of entry.
 void setItemOrigin(RekordboxBaseline &record, const std::string &itemKey, ItemOrigin origin);
+// setItemOrigin for many items, in order (a later one for a key wins), each
+// playlist's seabass-unknown line read and written once: one call for a
+// whole playlist's entries, not one an entry, which reads the line each.
+void setItemOrigins(RekordboxBaseline &record, const std::vector<std::pair<std::string, ItemOrigin>> &origins);
+// itemOrigin for many items of one record, each playlist's seabass-unknown
+// line read once. `record` must outlive it and not change while it is used.
+class ItemOrigins
+{
+public:
+    explicit ItemOrigins(const RekordboxBaseline &record)
+        : m_record(record)
+    {
+    }
+    ItemOrigin of(const std::string &itemKey) const;
+
+private:
+    struct Line
+    {
+        bool playlist = false;
+        std::unordered_set<std::string> entries;
+    };
+    const Line &lineOf(std::uint32_t playlistId) const;
+
+    const RekordboxBaseline &m_record;
+    mutable std::map<std::uint32_t, Line> m_lines;
+};
 // Whether a declined entry's key is one of these, which are no answer.
 bool isItemOriginKey(const std::string &key);
 
@@ -230,14 +257,22 @@ bool isItemOriginKey(const std::string &key);
 //   marksOwnAdditions and can say it. Where it cannot (a record of a build
 //   before #559, or authorUnknown), a track goes by its row's maker, and a
 //   playlist or an entry onto the seabass-unknown list: the one-time list of
-//   what nothing says the maker of.
+//   what nothing says the maker of. A track whose rows now have Seabass's
+//   ids, or mixed ones, is Seabass's or Unknown whatever previous says: a
+//   Seabass save put it back after an export dropped it.
 // - and `previous` lacks: a track by its row's maker, Unknown when its rows
 //   disagree; a playlist or an entry rekordbox's when this save writes it
 //   to Engine (`applied`), else Unknown: Engine had it already, and Seabass
-//   may have put it into both.
+//   may have put it into both. A playlist under an id `offered` names in a
+//   reused: key (#99) is another than previous's of the id, so new; only
+//   its create, applied, brings its entries along. A rename applied
+//   brings, of the entries new to the record, those Engine's playlist at
+//   the recorded path lacked before the save (`engineMembers`, Engine's
+//   playlists by path to the keys of their tracks); without it, none.
 // Nothing is kept for an item `next` lacks.
 void settleItemOrigins(RekordboxBaseline &next, const RekordboxBaseline *previous,
-                       const std::set<std::string> &applied);
+                       const std::set<std::string> &applied, const std::set<std::string> &offered = {},
+                       const std::map<std::string, std::set<std::string>> *engineMembers = nullptr);
 
 // What baselineFrom could not place, so a caller can say so rather than
 // record a baseline that silently lacks it.

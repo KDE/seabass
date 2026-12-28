@@ -3932,8 +3932,9 @@ private:
         if (!base || authorUnknown()) {
             return;
         }
+        const ItemOrigins origins(*base);  // each playlist's line read once, not once an entry
         const auto originOf = [&](const std::string &key) {
-            return base->marksOwnAdditions ? itemOrigin(*base, key) : ItemOrigin::Unknown;
+            return base->marksOwnAdditions ? origins.of(key) : ItemOrigin::Unknown;
         };
         const std::string engineName = catalogDisplayName("engine");
         const auto ask = [&](EngineUpdateItemHeader header, const std::string &pathKey, std::string text,
@@ -3970,22 +3971,51 @@ private:
         }
         out.tracksToRemove = std::move(tracks);
 
+        // A delete goes by the record's playlist of the id, also under the
+        // plan's reused: key (#99), and takes the entries the record has
+        // in it along: one that Seabass added, or that nothing says the
+        // maker of, makes the delete a question too, with how many.
         std::vector<PlaylistDelete> deletes;
         for (auto &del : out.playlistsToDelete) {
-            const ItemOrigin origin = originOf(del.header.key);
-            if (origin == ItemOrigin::Rekordbox) {
+            const ItemOrigin origin = originOf(playlistItemKey(del.pdbId));
+            std::size_t seabassEntries = 0;
+            std::size_t unknownEntries = 0;
+            if (const BaselinePlaylist *recorded = base->findPlaylist(del.pdbId); recorded && !del.folder) {
+                std::set<std::string> seen;
+                for (const auto &member : recorded->members) {
+                    if (!seen.insert(member).second) {
+                        continue;
+                    }
+                    const ItemOrigin entry = originOf(memberItemKey(del.pdbId, member));
+                    seabassEntries += entry == ItemOrigin::Seabass ? 1 : 0;
+                    unknownEntries += entry == ItemOrigin::Unknown ? 1 : 0;
+                }
+            }
+            if (origin == ItemOrigin::Rekordbox && seabassEntries == 0 && unknownEntries == 0) {
                 deletes.push_back(std::move(del));
                 continue;
             }
             const std::string what = del.folder ? "folder" : "playlist";
             const std::string path = quoted(std::as_const(del.path));
             const auto header = del.header;
-            ask(header, {},
-                origin == ItemOrigin::Seabass ? "Seabass added this " + what + "; rekordbox doesn't have it."
-                                              : "rekordbox no longer has this " + what
-                        + ". Seabass can't tell whether it was removed in rekordbox or made in Seabass.",
-                "Delete " + path + " from " + engineName, "Keep " + path + " in " + engineName, {std::move(del)},
-                {});
+            std::string text;
+            if (origin == ItemOrigin::Seabass) {
+                text = "Seabass added this " + what + "; rekordbox doesn't have it.";
+            } else if (origin == ItemOrigin::Unknown) {
+                text = "rekordbox no longer has this " + what
+                    + ". Seabass can't tell whether it was removed in rekordbox or made in Seabass.";
+            } else if (unknownEntries == 0) {
+                text = "rekordbox no longer has this playlist, and Seabass added " + std::to_string(seabassEntries)
+                    + " of the tracks in it.";
+            } else if (seabassEntries == 0) {
+                text = "rekordbox no longer has this playlist, and Seabass can't tell whether "
+                    + std::to_string(unknownEntries) + " of the tracks in it were put there in rekordbox or in Seabass.";
+            } else {
+                text = "rekordbox no longer has this playlist, and Seabass added " + std::to_string(seabassEntries)
+                    + " of the tracks in it and can't tell who put " + std::to_string(unknownEntries) + " more there.";
+            }
+            ask(header, {}, std::move(text), "Delete " + path + " from " + engineName,
+                "Keep " + path + " in " + engineName, {std::move(del)}, {});
         }
         out.playlistsToDelete = std::move(deletes);
 

@@ -691,8 +691,11 @@ void testSettleItemOrigins()
         expect(next.marksOwnAdditions, "a settled record knows");
         expect(itemOrigin(next, "member:11:" + Two) == ItemOrigin::Seabass, "a mark stays with its item");
         expect(itemOrigin(next, "member:11:" + One) == ItemOrigin::Rekordbox, "unmarked in a record that knows");
-        expect(itemOrigin(next, "track:" + One) == ItemOrigin::Rekordbox,
-               "a track the record knows goes by the record, not its ids");
+        // Review MUST 3: Seabass's ids (or mixed ones) win over the record's
+        // "rekordbox": the row is Seabass's now.
+        expect(itemOrigin(next, "track:" + One) == ItemOrigin::Seabass,
+               "a track the record has as rekordbox's, with Seabass's ids now, is Seabass's");
+        expect(itemOrigin(next, "track:" + Two) == ItemOrigin::Rekordbox, "rekordbox's ids keep rekordbox's");
         expect(!next.findPlaylist(12) && !next.declined.contains("seabass:playlist:12"),
                "a playlist gone takes its mark with it");
         // Condition 1: only rekordbox had it, and this Sync brought it.
@@ -713,6 +716,38 @@ void testSettleItemOrigins()
         expect(next.findPlaylist(12) && itemOrigin(next, "playlist:12") == ItemOrigin::Seabass,
                "a playlist put back has its mark again");
         expect(!next.findPlaylist(13) && unknownLines(next, 13) == 0, "a playlist taken out has no origin left");
+    }
+    // Review SHOULD 6 and MUST 4: id 11 given to another playlist (#99, a
+    // reused: key among what the Sync offered) is a new playlist, whatever
+    // the record said of "Peak"; only its create brings its entries. A
+    // rename (no reused: key) brings none of them.
+    {
+        RekordboxBaseline previous = in.previous;
+        previous.marksOwnAdditions = true;
+        const std::set<std::string> reused = {seabass::domain::reusedPlaylistItemKey(11, "Peak")};
+        RekordboxBaseline next =
+            nextBaseline(&previous, in.now, in.playlists, 200, reused, {}, {}, stickRelative, lowerKey);
+        settleItemOrigins(next, &previous, {}, reused);
+        expect(itemOrigin(next, "playlist:11") == ItemOrigin::Unknown,
+               "SHOULD 6: another playlist under a recorded id, not brought: unknown");
+        expect(itemOrigin(next, "member:11:" + One) == ItemOrigin::Unknown,
+               "SHOULD 6: its entries, not brought: unknown");
+        std::set<std::string> created = reused;
+        created.insert("playlist:11");
+        RekordboxBaseline made =
+            nextBaseline(&previous, in.now, in.playlists, 200, created, {"playlist:11"}, {}, stickRelative, lowerKey);
+        settleItemOrigins(made, &previous, {"playlist:11"}, created);
+        expect(itemOrigin(made, "playlist:11") == ItemOrigin::Rekordbox
+                   && itemOrigin(made, "member:11:" + Three) == ItemOrigin::Rekordbox,
+               "a create under a reused id brings the playlist and its entries");
+        // The same as a rename of Peak: Three is new to the record, and
+        // the rename did not bring it.
+        RekordboxBaseline renamed =
+            nextBaseline(&previous, in.now, in.playlists, 200, {"playlist:11"}, {"playlist:11"}, {}, stickRelative, lowerKey);
+        settleItemOrigins(renamed, &previous, {"playlist:11"}, {"playlist:11"});
+        expect(itemOrigin(renamed, "member:11:" + Three) == ItemOrigin::Unknown,
+               "MUST 4: a rename brings none of the playlist's entries");
+        expect(itemOrigin(renamed, "member:11:" + One) == ItemOrigin::Rekordbox, "MUST 4: the recorded ones keep theirs");
     }
     // A record that does not know (written before #559).
     {

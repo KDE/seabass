@@ -205,7 +205,7 @@ RekordboxBaseline baselineFrom(const std::vector<Track> &rekordbox, const std::v
         if (track.masterIdsRead) {
             row.maker = track.masterContentId != 0 && track.masterDbId != 0 ? BaselineTrack::Maker::Rekordbox
                 : track.masterContentId == 0 && track.masterDbId == 0      ? BaselineTrack::Maker::Seabass
-                                                                            : BaselineTrack::Maker::Unknown;
+                                                                            : BaselineTrack::Maker::Mixed;
         }
         row.cues.reserve(track.cues.size());
         for (const auto &cue : track.cues) {
@@ -609,9 +609,15 @@ bool knowsOrigins(const RekordboxBaseline *record)
 // longer has: an item's origin goes with it.
 void pruneItemOrigins(RekordboxBaseline &record)
 {
+    std::map<std::uint32_t, std::unordered_set<std::string>> members;  // each playlist's, built once
     const auto hasMember = [&](std::uint32_t id, const std::string &pathKey) {
-        const BaselinePlaylist *playlist = record.findPlaylist(id);
-        return playlist && std::find(playlist->members.begin(), playlist->members.end(), pathKey) != playlist->members.end();
+        const auto [it, fresh] = members.try_emplace(id);
+        if (fresh) {
+            if (const BaselinePlaylist *playlist = record.findPlaylist(id)) {
+                it->second.insert(playlist->members.begin(), playlist->members.end());
+            }
+        }
+        return it->second.contains(pathKey);
     };
     for (auto it = record.declined.begin(); it != record.declined.end();) {
         const std::string &key = it->first;
@@ -702,69 +708,110 @@ bool isItemOriginKey(const std::string &key)
     return key.starts_with(SeabassHead) || key.starts_with(UnknownHead);
 }
 
-ItemOrigin itemOrigin(const RekordboxBaseline &record, const std::string &itemKey)
+const ItemOrigins::Line &ItemOrigins::lineOf(std::uint32_t playlistId) const
+{
+    const auto [it, fresh] = m_lines.try_emplace(playlistId);
+    if (fresh) {
+        if (const auto line = m_record.declined.find(unknownPlaylistKey(playlistId)); line != m_record.declined.end()) {
+            UnknownOfPlaylist unknown = parseUnknownOfPlaylist(line->second);
+            it->second.playlist = unknown.playlist;
+            it->second.entries.insert(std::make_move_iterator(unknown.entries.begin()),
+                                      std::make_move_iterator(unknown.entries.end()));
+        }
+    }
+    return it->second;
+}
+
+ItemOrigin ItemOrigins::of(const std::string &itemKey) const
 {
     const auto item = parseItemKey(itemKey);
     if (!item || !structureKind(item->kind)) {
         return ItemOrigin::Rekordbox;
     }
-    if (record.declined.contains(seabassMarkKey(itemKey))) {
+    if (m_record.declined.contains(seabassMarkKey(itemKey))) {
         return ItemOrigin::Seabass;
     }
     if (item->kind == ItemKey::Kind::Track) {
-        return record.declined.contains(unknownTrackKey(item->pathKey)) ? ItemOrigin::Unknown : ItemOrigin::Rekordbox;
+        return m_record.declined.contains(unknownTrackKey(item->pathKey)) ? ItemOrigin::Unknown : ItemOrigin::Rekordbox;
     }
-    const auto line = record.declined.find(unknownPlaylistKey(item->playlistId));
-    if (line == record.declined.end()) {
-        return ItemOrigin::Rekordbox;
-    }
-    const UnknownOfPlaylist unknown = parseUnknownOfPlaylist(line->second);
-    const bool listed = item->kind == ItemKey::Kind::Playlist
-        ? unknown.playlist
-        : std::find(unknown.entries.begin(), unknown.entries.end(), item->pathKey) != unknown.entries.end();
+    const Line &line = lineOf(item->playlistId);
+    const bool listed = item->kind == ItemKey::Kind::Playlist ? line.playlist : line.entries.contains(item->pathKey);
     return listed ? ItemOrigin::Unknown : ItemOrigin::Rekordbox;
+}
+
+ItemOrigin itemOrigin(const RekordboxBaseline &record, const std::string &itemKey)
+{
+    return ItemOrigins(record).of(itemKey);
 }
 
 void setItemOrigin(RekordboxBaseline &record, const std::string &itemKey, ItemOrigin origin)
 {
-    const auto item = parseItemKey(itemKey);
-    if (!item || !structureKind(item->kind)) {
-        return;
-    }
-    record.declined.erase(seabassMarkKey(itemKey));
-    if (item->kind == ItemKey::Kind::Track) {
-        record.declined.erase(unknownTrackKey(item->pathKey));
-    } else {
-        const std::string lineKey = unknownPlaylistKey(item->playlistId);
-        const auto line = record.declined.find(lineKey);
-        UnknownOfPlaylist unknown = line == record.declined.end() ? UnknownOfPlaylist() : parseUnknownOfPlaylist(line->second);
-        if (item->kind == ItemKey::Kind::Playlist) {
-            unknown.playlist = origin == ItemOrigin::Unknown;
-        } else {
-            std::erase(unknown.entries, item->pathKey);
-            if (origin == ItemOrigin::Unknown) {
-                unknown.entries.push_back(item->pathKey);
+    setItemOrigins(record, {{itemKey, origin}});
+}
+
+void setItemOrigins(RekordboxBaseline &record, const std::vector<std::pair<std::string, ItemOrigin>> &origins)
+{
+    struct Line
+    {
+        UnknownOfPlaylist unknown;
+        std::unordered_set<std::string> listed;
+    };
+    std::map<std::uint32_t, Line> lines;  // each playlist's, read once
+    const auto lineOf = [&](std::uint32_t id) -> Line & {
+        const auto [it, fresh] = lines.try_emplace(id);
+        if (fresh) {
+            if (const auto line = record.declined.find(unknownPlaylistKey(id)); line != record.declined.end()) {
+                it->second.unknown = parseUnknownOfPlaylist(line->second);
+                it->second.listed.insert(it->second.unknown.entries.begin(), it->second.unknown.entries.end());
             }
         }
-        if (unknown.empty()) {
-            record.declined.erase(lineKey);
+        return it->second;
+    };
+    for (const auto &[itemKey, origin] : origins) {
+        const auto item = parseItemKey(itemKey);
+        if (!item || !structureKind(item->kind)) {
+            continue;
+        }
+        record.declined.erase(seabassMarkKey(itemKey));
+        if (item->kind == ItemKey::Kind::Track) {
+            record.declined.erase(unknownTrackKey(item->pathKey));
+            if (origin == ItemOrigin::Unknown) {
+                record.declined[unknownTrackKey(item->pathKey)] = std::string(UnknownTrackMark);
+            }
         } else {
-            record.declined[lineKey] = unknownOfPlaylistText(unknown);
+            Line &line = lineOf(item->playlistId);
+            if (item->kind == ItemKey::Kind::Playlist) {
+                line.unknown.playlist = origin == ItemOrigin::Unknown;
+            } else if (origin == ItemOrigin::Unknown) {
+                if (line.listed.insert(item->pathKey).second) {
+                    line.unknown.entries.push_back(item->pathKey);
+                }
+            } else {
+                line.listed.erase(item->pathKey);
+            }
         }
         if (origin == ItemOrigin::Seabass) {
             record.declined[seabassMarkKey(itemKey)] = SeabassAddedMark;
         }
-        return;
     }
-    if (origin == ItemOrigin::Seabass) {
-        record.declined[seabassMarkKey(itemKey)] = SeabassAddedMark;
-    } else if (origin == ItemOrigin::Unknown) {
-        record.declined[unknownTrackKey(item->pathKey)] = std::string(UnknownTrackMark);
+    for (auto &[id, line] : lines) {
+        // Each listed entry once, where it was first written.
+        std::unordered_set<std::string> written;
+        std::erase_if(line.unknown.entries, [&](const std::string &entry) {
+            return !line.listed.contains(entry) || !written.insert(entry).second;
+        });
+        const std::string lineKey = unknownPlaylistKey(id);
+        if (line.unknown.empty()) {
+            record.declined.erase(lineKey);
+        } else {
+            record.declined[lineKey] = unknownOfPlaylistText(line.unknown);
+        }
     }
 }
 
 void settleItemOrigins(RekordboxBaseline &next, const RekordboxBaseline *previous,
-                       const std::set<std::string> &applied)
+                       const std::set<std::string> &applied, const std::set<std::string> &offered,
+                       const std::map<std::string, std::set<std::string>> *engineMembers)
 {
     const bool previousKnows = knowsOrigins(previous);
     std::erase_if(next.declined, [](const auto &entry) { return isItemOriginKey(entry.first); });
@@ -777,19 +824,24 @@ void settleItemOrigins(RekordboxBaseline &next, const RekordboxBaseline *previou
                                                         : ItemOrigin::Unknown;
     };
 
-    std::map<std::string, BaselineTrack::Maker> makers;  // a key's rows' one maker, Unknown where they disagree
+    std::map<std::string, BaselineTrack::Maker> makers;  // a key's rows' one maker, Mixed where they disagree
     for (const auto &row : next.tracks) {
         const auto [it, first] = makers.emplace(row.pathKey, row.maker);
         if (!first && it->second != row.maker) {
-            it->second = BaselineTrack::Maker::Unknown;
+            it->second = BaselineTrack::Maker::Mixed;
         }
     }
     for (const auto &[pathKey, maker] : makers) {
         const std::string key = trackItemKey(pathKey);
         ItemOrigin origin = byMaker(maker);
+        // Seabass's or mixed ids say more than a record's "rekordbox": a
+        // Seabass save put the row back after an export dropped it.
+        const bool idsSay = maker == BaselineTrack::Maker::Seabass || maker == BaselineTrack::Maker::Mixed;
         if (previous && previous->findTrack(pathKey)) {
             if (markOf(key)) {
                 origin = ItemOrigin::Seabass;
+            } else if (idsSay) {
+                // by the ids
             } else if (previous->declined.contains(unknownTrackKey(pathKey))) {
                 origin = ItemOrigin::Unknown;
             } else if (previousKnows) {
@@ -803,8 +855,17 @@ void settleItemOrigins(RekordboxBaseline &next, const RekordboxBaseline *previou
         }
     }
 
+    // Ids rekordbox gave to another playlist (#99): previous's of the id is
+    // not the one `next` has.
+    std::set<std::uint32_t> reusedIds;
+    for (const auto &key : offered) {
+        if (const auto reused = parseReusedPlaylistItemKey(key)) {
+            reusedIds.insert(reused->id);
+        }
+    }
     for (const auto &playlist : next.playlists) {
-        const BaselinePlaylist *before = previous ? previous->findPlaylist(playlist.id) : nullptr;
+        const bool reused = reusedIds.contains(playlist.id);
+        const BaselinePlaylist *before = previous && !reused ? previous->findPlaylist(playlist.id) : nullptr;
         UnknownOfPlaylist recorded;
         if (before) {
             if (const auto line = previous->declined.find(unknownPlaylistKey(playlist.id));
@@ -815,15 +876,28 @@ void settleItemOrigins(RekordboxBaseline &next, const RekordboxBaseline *previou
         const std::set<std::string> recordedUnknown(recorded.entries.begin(), recorded.entries.end());
         const std::set<std::string> recordedMembers =
             before ? std::set<std::string>(before->members.begin(), before->members.end()) : std::set<std::string>();
-        // Under an id the record held another playlist at (#125's reused
-        // id, a rename), this Sync's answer for the playlist brought its
-        // entries too: their rows carry the playlist's key.
-        const bool broughtWhole = before && before->path != playlist.path && applied.contains(playlistItemKey(playlist.id));
-        const auto originOf = [&](const std::string &key, bool inPrevious, bool listedUnknown) {
+        // This Sync's answer for the playlist can bring its entries too:
+        // their rows carry the playlist's key. Created under an id the
+        // record held another playlist at (#99), all of them; renamed, the
+        // ones Engine lacked (#125's answer that renames and gives Engine
+        // rekordbox's tracks). An entry both sides already had may be
+        // Seabass's.
+        const bool answered = applied.contains(playlistItemKey(playlist.id));
+        const bool broughtWhole = reused && answered;
+        const std::set<std::string> *engineHad = nullptr;
+        if (answered && before && before->path != playlist.path && engineMembers) {
+            static const std::set<std::string> none;
+            const auto at = engineMembers->find(before->path);
+            engineHad = at == engineMembers->end() ? &none : &at->second;
+        }
+        const auto brought = [&](const std::string &member) {
+            return broughtWhole || (engineHad && !engineHad->contains(member));
+        };
+        const auto originOf = [&](const std::string &key, bool inPrevious, bool listedUnknown,
+                                  const std::string &member = {}) {
             if (!inPrevious) {
-                return applied.contains(key) || (broughtWhole && key != playlistItemKey(playlist.id))
-                    ? ItemOrigin::Rekordbox
-                    : ItemOrigin::Unknown;
+                return applied.contains(key) || (!member.empty() && brought(member)) ? ItemOrigin::Rekordbox
+                                                                                     : ItemOrigin::Unknown;
             }
             if (markOf(key)) {
                 return ItemOrigin::Seabass;
@@ -848,7 +922,7 @@ void settleItemOrigins(RekordboxBaseline &next, const RekordboxBaseline *previou
                 continue;
             }
             const std::string memberKey = memberItemKey(playlist.id, member);
-            switch (originOf(memberKey, recordedMembers.contains(member), recordedUnknown.contains(member))) {
+            switch (originOf(memberKey, recordedMembers.contains(member), recordedUnknown.contains(member), member)) {
             case ItemOrigin::Seabass:
                 next.declined[seabassMarkKey(memberKey)] = SeabassAddedMark;
                 break;
@@ -1167,6 +1241,11 @@ void keepPreviousItems(RekordboxBaseline &next, const RekordboxBaseline *previou
     // An item put back has previous's origin, and one taken out none. Put
     // back into a record that keeps origins from one that did not, nothing
     // says who made it.
+    std::optional<ItemOrigins> was;
+    if (previous) {
+        was.emplace(*previous);
+    }
+    std::vector<std::pair<std::string, ItemOrigin>> origins;
     for (const auto &[text, before] : wasThere) {
         const ItemKey key = *parseItemKey(text);
         const bool now = present(next, key);
@@ -1175,13 +1254,14 @@ void keepPreviousItems(RekordboxBaseline &next, const RekordboxBaseline *previou
         }
         ItemOrigin origin = ItemOrigin::Rekordbox;
         if (now) {
-            origin = previous ? itemOrigin(*previous, text) : ItemOrigin::Unknown;
+            origin = was ? was->of(text) : ItemOrigin::Unknown;
             if (origin == ItemOrigin::Rekordbox && next.marksOwnAdditions && !knowsOrigins(previous)) {
                 origin = ItemOrigin::Unknown;
             }
         }
-        setItemOrigin(next, text, origin);
+        origins.emplace_back(text, origin);
     }
+    setItemOrigins(next, origins);
     pruneItemOrigins(next);
 }
 
@@ -1448,6 +1528,7 @@ public:
         }
         tracksGone();
         dropSettledAnswers();
+        setItemOrigins(m_record, m_origins);
         return std::move(m_result);
     }
 
@@ -1489,6 +1570,12 @@ private:
             return false;
         });
     }
+
+    // Who put a playlist or an entry there (#559), written all at once when
+    // the run ends: one setItemOrigin an entry reads and writes the
+    // playlist's whole seabass-unknown line each time. Nothing in the run
+    // reads them back.
+    void origin(const std::string &key, ItemOrigin who) { m_origins.emplace_back(key, who); }
 
     void note(bool taken, const std::string &key)
     {
@@ -1628,6 +1715,7 @@ private:
                 note(settled, trackItemKey(row.pathKey));
                 continue;
             }
+            putBackByIds(row.pathKey);
             const std::vector<std::size_t> rows = m_record.trackRowsOf(row.pathKey);
             for (const std::size_t i : rows) {
                 BaselineTrack &mine = m_record.tracks[i];
@@ -1662,20 +1750,43 @@ private:
         m_record.trackIndex.invalidate();
     }
 
-    // Who made a track that comes into the record, by its rows' master ids
-    // (#559): Unknown where they disagree or were not read.
-    static ItemOrigin makerOrigin(const RekordboxBaseline &side, const std::string &pathKey)
+    // The one maker of a track's rows by their master ids (#559): Mixed
+    // where they disagree.
+    static BaselineTrack::Maker makerOf(const RekordboxBaseline &side, const std::string &pathKey)
     {
         std::optional<BaselineTrack::Maker> maker;
         for (const std::size_t i : side.trackRowsOf(pathKey)) {
             if (maker && *maker != side.tracks[i].maker) {
-                return ItemOrigin::Unknown;
+                return BaselineTrack::Maker::Mixed;
             }
             maker = side.tracks[i].maker;
         }
+        return maker.value_or(BaselineTrack::Maker::Unknown);
+    }
+
+    // Who made a track that comes into the record, by its rows' master ids
+    // (#559): Unknown where they disagree or were not read.
+    static ItemOrigin makerOrigin(const RekordboxBaseline &side, const std::string &pathKey)
+    {
+        const BaselineTrack::Maker maker = makerOf(side, pathKey);
         return maker == BaselineTrack::Maker::Rekordbox ? ItemOrigin::Rekordbox
             : maker == BaselineTrack::Maker::Seabass    ? ItemOrigin::Seabass
                                                         : ItemOrigin::Unknown;
+    }
+
+    // A track the record has whose rows now carry Seabass's ids, or mixed
+    // ones (#559, review MUST 3): a Seabass save wrote the row, maybe after
+    // an export dropped rekordbox's, so the record's "rekordbox" no longer
+    // holds.
+    void putBackByIds(const std::string &pathKey)
+    {
+        const std::string key = trackItemKey(pathKey);
+        const BaselineTrack::Maker maker = makerOf(m_after, pathKey);
+        if (maker == BaselineTrack::Maker::Seabass && itemOrigin(m_record, key) != ItemOrigin::Seabass) {
+            setItemOrigin(m_record, key, ItemOrigin::Seabass);
+        } else if (maker == BaselineTrack::Maker::Mixed && itemOrigin(m_record, key) == ItemOrigin::Rekordbox) {
+            setItemOrigin(m_record, key, ItemOrigin::Unknown);
+        }
     }
 
     // An item both libraries have now that the record takes (#559): the
@@ -1683,7 +1794,7 @@ private:
     // rekordbox's or an earlier Seabass's.
     void taken(const std::string &key, bool beforeHadIt)
     {
-        setItemOrigin(m_record, key, beforeHadIt ? ItemOrigin::Unknown : ItemOrigin::Seabass);
+        origin(key, beforeHadIt ? ItemOrigin::Unknown : ItemOrigin::Seabass);
     }
 
     void tracksGone()
@@ -1767,6 +1878,11 @@ private:
             const bool own = !was || titleOf(m_before, *was) != title || was->parentId != playlist->parentId
                 || was->folder != playlist->folder;
             BaselinePlaylist *mine = recorded(playlist->id);
+            if (mine && !was) {
+                // The record's, which export.pdb had lost: the save put it
+                // back (#559, review MUST 3).
+                origin(key, ItemOrigin::Seabass);
+            }
             const bool sameName = mine && titleOf(m_record, *mine) == title && mine->parentId == playlist->parentId;
             if (sameName && mine->folder == playlist->folder) {
                 continue;  // at most moved along with a folder
@@ -1834,9 +1950,9 @@ private:
         for (const auto &mine : m_record.playlists) {
             if (gone.contains(mine.id)) {
                 for (const auto &member : mine.members) {
-                    setItemOrigin(m_record, memberItemKey(mine.id, member), ItemOrigin::Rekordbox);
+                    origin(memberItemKey(mine.id, member), ItemOrigin::Rekordbox);
                 }
-                setItemOrigin(m_record, playlistItemKey(mine.id), ItemOrigin::Rekordbox);
+                origin(playlistItemKey(mine.id), ItemOrigin::Rekordbox);
             }
         }
         std::erase_if(m_record.playlists, [&](const BaselinePlaylist &p) { return gone.contains(p.id); });
@@ -1861,10 +1977,22 @@ private:
     void members(const BaselinePlaylist &playlist)
     {
         BaselinePlaylist *mine = recorded(playlist.id);
+        const BaselinePlaylist *was = m_before.findPlaylist(playlist.id);
+        if (mine && !mine->folder) {
+            // An entry the record has that export.pdb had lost: the save put
+            // it back (#559, review MUST 3).
+            const std::set<std::string> exported =
+                was ? std::set<std::string>(was->members.begin(), was->members.end()) : std::set<std::string>();
+            const std::set<std::string> had(mine->members.begin(), mine->members.end());
+            for (const auto &key : playlist.members) {
+                if (had.contains(key) && !exported.contains(key)) {
+                    origin(memberItemKey(playlist.id, key), ItemOrigin::Seabass);
+                }
+            }
+        }
         if (!mine || mine->folder || mine->members == playlist.members) {
             return;  // its own item said so, or nothing to say
         }
-        const BaselinePlaylist *was = m_before.findPlaylist(playlist.id);
         const bool open = m_open.contains(playlist.id) && maybeAnother(*mine, playlist);
         if (open && (!was || titleOf(m_before, *was) != titleOf(m_after, playlist))) {
             return;
@@ -1877,7 +2005,7 @@ private:
                 was ? std::set<std::string>(was->members.begin(), was->members.end()) : std::set<std::string>();
             for (const auto &key : had) {
                 if (!list.contains(key)) {
-                    setItemOrigin(m_record, memberItemKey(playlist.id, key), ItemOrigin::Rekordbox);
+                    origin(memberItemKey(playlist.id, key), ItemOrigin::Rekordbox);
                 }
             }
             for (const auto &key : list) {
@@ -1907,7 +2035,7 @@ private:
                 node && !theirSet.contains(key) && !twiceInEngine(key) && (!open || wasSet.contains(key));
             if (gone) {
                 std::erase(mine->members, key);
-                setItemOrigin(m_record, memberItemKey(playlist.id, key), ItemOrigin::Rekordbox);
+                origin(memberItemKey(playlist.id, key), ItemOrigin::Rekordbox);
             }
             note(gone, memberItemKey(playlist.id, key));
         }
@@ -1988,6 +2116,7 @@ private:
     const std::set<std::string> &m_held;
     std::set<std::uint32_t> m_open;  // playlists whose name or place is still to be synced
     AdoptedChanges m_result;
+    std::vector<std::pair<std::string, ItemOrigin>> m_origins;
 };
 
 }  // namespace

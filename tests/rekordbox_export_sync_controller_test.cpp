@@ -1538,9 +1538,15 @@ void testReusedPlaylistId(const fs::path &fixture, ReusedSave how)
     // (but f, which declines the old item's rename to the new name, g,
     // whose one decline under the id is a member's, and i to l, which
     // plant an order's).
+    // The old playlist and its tracks are rekordbox's: no line of the
+    // first Sync's says otherwise of id N (#559, a delete goes by the
+    // record's origin of the id, also under the plan's reused: key).
+    assert(baseline->marksOwnAdditions);
     for (auto it = baseline->declined.begin(); it != baseline->declined.end();) {
         const bool ofReused = it->first == key || it->first == "order:" + std::to_string(id)
-            || it->first.rfind("member:" + std::to_string(id) + ":", 0) == 0;
+            || it->first.rfind("member:" + std::to_string(id) + ":", 0) == 0
+            || it->first == "seabass:" + key || it->first == "seabass-unknown:" + key
+            || it->first.rfind("seabass:member:" + std::to_string(id) + ":", 0) == 0;
         it = ofReused ? baseline->declined.erase(it) : std::next(it);
     }
     if (beforeBoth) {

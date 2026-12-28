@@ -121,6 +121,9 @@ struct RekordboxExportSyncAnalysis
     // Engine's names its row there. A track added in the same save gets
     // rekordbox's file, which is the one AddEngineTrackChange writes.
     std::map<std::string, std::string> engineFileByKey;
+    // Engine's playlists as read, by path, to the keys of the paired
+    // tracks in them: who brought an entry (#559, settleItemOrigins).
+    std::map<std::string, std::set<std::string>> engineMembers;
     // The grids and waveforms the save's rider leaves to an answer (#136),
     // by rekordbox track id: the ones the record says were answered with
     // Engine's side, unchanged since (not asked), and the ones asked again
@@ -1026,6 +1029,11 @@ RekordboxExportSyncAnalysis runAnalysis(const QString &rekordboxPath, const QStr
             // written to is the row the planner compared (#337).
             std::set<std::string> notCompared;
             for (const auto &[r, e] : application::engineUpdatePairs(result.rekordbox, engineTracks, facts)) {
+                if (const std::string key = keyOf(*r); !key.empty()) {
+                    for (const auto &membership : e->playlists) {
+                        result.engineMembers[membership.name].insert(key);
+                    }
+                }
                 if (const std::string key = keyOf(*r); !key.empty() && !e->filePath.empty()) {
                     result.engineFileByKey[key] = e->filePath;
                     if (const domain::Track *unread = domain::unreadAmong({r, e})) {
@@ -2760,7 +2768,8 @@ void RekordboxExportSyncController::stageSelected()
     const int changeCount = static_cast<int>(changes.size() - riderCount);
     std::set<std::string> reusedIds;
     // Who put each track, playlist and entry there (#559).
-    domain::settleItemOrigins(next, analysis.baseline ? &*analysis.baseline : nullptr, applied);
+    domain::settleItemOrigins(next, analysis.baseline ? &*analysis.baseline : nullptr, applied, offered,
+                              &analysis.engineMembers);
     for (const auto &key : offered) {
         if (domain::parseReusedPlaylistItemKey(key)) {
             reusedIds.insert(key);
