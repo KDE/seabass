@@ -114,6 +114,8 @@ int main(int argc, char **argv)
     seabass::tests::assumeNothingElseRunning();
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
     const fs::path scratch = seabass::testing::scratchRoot() / "stick_backup_name_test";
+    // On such a disk each case with a link leaves the link out and says so.
+    const bool noLinks = seabass::testing::diskHoldsNoLinks(scratch.parent_path());
     std::error_code ec;
     fs::remove_all(scratch, ec);
     fs::create_directories(scratch);
@@ -502,7 +504,13 @@ int main(int argc, char **argv)
         const fs::path elsewhere = scratch / "elsewhere";
         fs::create_directories(elsewhere);
         fs::rename(third, elsewhere / "THIRD.zip");
+        if (noLinks) {
+            std::cout << "a link in the place of a backup to replace: NOT CHECKED here, this disk holds no links\n";
+        }
         for (const bool refuseFileLink : {false, true}) {
+            if (noLinks) {
+                break;
+            }
             const auto made =
                 seabass::testing::linkFileOrFolder(elsewhere / "THIRD.zip", elsewhere, third, refuseFileLink);
             assert(made.error.empty());
@@ -576,6 +584,11 @@ int main(int argc, char **argv)
         };
         enum class Usual { WriteProtected, Link, DeadLink };
         for (const Usual kind : {Usual::WriteProtected, Usual::Link, Usual::DeadLink}) {
+            if (noLinks && kind != Usual::WriteProtected) {
+                std::cout << (kind == Usual::Link ? "a link" : "a dead link")
+                          << " as the usual backup: NOT CHECKED here, this disk holds no links\n";
+                continue;
+            }
             for (const Beside &other : others) {
                 fs::remove_all(target, ec);
                 fs::create_directories(target);
@@ -704,21 +717,28 @@ int main(int argc, char **argv)
         };
         stays();
         archiveCheckErrorForTesting = nullptr;
-        fs::rename(a, elsewhere / "REAL.zip");
-        const auto made = seabass::testing::linkFileOrFolder(elsewhere / "REAL.zip", elsewhere, a);
-        assert(made.error.empty());
-        std::cout << "rename: made a " << made.kind << "\n";
-        open();
-        assert(seabass::infrastructure::isSymlinkOrJunction(a, ec) && !fs::exists(b) && "the link keeps its name");
-        assert(sha(elsewhere / "REAL.zip") == storedBSha);
-        if (made.kind == "file symlink") {
-            fs::remove(a);
+        if (noLinks) {
+            std::cout << "rename: a link, and a dead link in the way: NOT CHECKED here, this disk holds no links\n";
         } else {
-            assert(seabass::testing::unlinkFolder(a).empty());
+            fs::rename(a, elsewhere / "REAL.zip");
+            const auto made = seabass::testing::linkFileOrFolder(elsewhere / "REAL.zip", elsewhere, a);
+            assert(made.error.empty());
+            std::cout << "rename: made a " << made.kind << "\n";
+            open();
+            assert(seabass::infrastructure::isSymlinkOrJunction(a, ec) && !fs::exists(b) && "the link keeps its name");
+            assert(sha(elsewhere / "REAL.zip") == storedBSha);
+            if (made.kind == "file symlink") {
+                fs::remove(a);
+            } else {
+                assert(seabass::testing::unlinkFolder(a).empty());
+            }
+            fs::rename(elsewhere / "REAL.zip", a);
         }
-        fs::rename(elsewhere / "REAL.zip", a);
         // The new name is taken by a dead link, or by a journal.
         for (const bool refuseFileLink : {false, true}) {
+            if (noLinks) {
+                break;
+            }
             const auto dead = seabass::testing::linkFileOrFolder(scratch / "nowhere.zip", scratch / "nowhere", b, refuseFileLink);
             assert(dead.error.empty());
             stays();
