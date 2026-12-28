@@ -499,6 +499,10 @@ public:
     // each scanned track once per change of either, not per rebuild.
     Q_INVOKABLE int importPathKeysComputed() const { return m_importPathKeysComputed; }
 
+    // For tests: how often the index of the scan's files (trackWithFile())
+    // was made. Once for each read of the stick that a staged add meets.
+    Q_INVOKABLE int filePathIndexesMade() const { return m_filePathIndexesMade; }
+
     // format is "rekordbox" or "engine"; path is the corresponding
     // DetectedStick.rekordboxPath / .enginePath. siblingRekordboxPath (only
     // used when format is "engine") gives Engine tracks the same song's
@@ -863,6 +867,12 @@ private:
     mutable std::unordered_map<std::string, std::size_t> m_indexBySourceId;
     mutable bool m_indexBySourceIdMade = false;
     const domain::Track *trackWithSourceId(const std::string &sourceId) const;
+    // The same by the file, spelled exactly so; the first of several rows.
+    mutable std::unordered_map<std::string, std::size_t> m_indexByFile;
+    mutable bool m_indexByFileMade = false;
+    mutable int m_filePathIndexesMade = 0;
+    void dropFileIndex();
+    const domain::Track *trackWithFile(const std::string &filePath) const;
     QStringList m_playlistNames;
     QVariantMap m_playlistTrackCounts;
     // The names and counts as scanned, before the aliases.

@@ -1004,6 +1004,7 @@ void ScanController::takeRows(std::vector<domain::Track> &&rows)
             m_allTracks[static_cast<std::size_t>(listed - m_allTracks.data())] = std::move(row);
         }
     }
+    dropFileIndex();
     applyFilters(true);
     emit tracksPublished(true);
 }
@@ -1728,6 +1729,7 @@ void ScanController::dropImportPathKeys()
     // Every replacement of m_allTracks comes through here.
     m_indexBySourceId = {};
     m_indexBySourceIdMade = false;
+    dropFileIndex();
     if (!m_importPathKeysMade) {
         return;
     }
@@ -1896,12 +1898,11 @@ void ScanController::applyStagedPlaylistEdits(std::vector<domain::Track> &result
             if (listed.count(path) > 0) {
                 continue;
             }
-            const auto it = std::find_if(m_allTracks.begin(), m_allTracks.end(),
-                                         [&](const domain::Track &t) { return t.filePath == path; });
-            if (it == m_allTracks.end()) {
+            const domain::Track *found = trackWithFile(path);
+            if (found == nullptr) {
                 continue;
             }
-            domain::Track track = *it;
+            domain::Track track = *found;
             domain::PlaylistMembership membership;
             membership.name = playlistFilter;
             membership.position = ++last;
@@ -2558,6 +2559,26 @@ const domain::Track *ScanController::trackWithSourceId(const std::string &source
     }
     const auto it = m_indexBySourceId.find(sourceId);
     return it == m_indexBySourceId.end() ? nullptr : &m_allTracks[it->second];
+}
+
+void ScanController::dropFileIndex()
+{
+    m_indexByFile = {};
+    m_indexByFileMade = false;
+}
+
+const domain::Track *ScanController::trackWithFile(const std::string &filePath) const
+{
+    if (!m_indexByFileMade) {
+        m_indexByFile.reserve(m_allTracks.size());
+        for (std::size_t i = 0; i < m_allTracks.size(); ++i) {
+            m_indexByFile.emplace(m_allTracks[i].filePath, i);
+        }
+        m_indexByFileMade = true;
+        ++m_filePathIndexesMade;
+    }
+    const auto it = m_indexByFile.find(filePath);
+    return it == m_indexByFile.end() ? nullptr : &m_allTracks[it->second];
 }
 
 QVariantMap ScanController::trackBySourceId(const QString &sourceId) const
