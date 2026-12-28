@@ -1040,6 +1040,9 @@ int main()
                                                      "the stick once in rekordbox before you play from it.")),
               what + ": the save says to open it in rekordbox first: " + result.warning.toStdString());
         check(!result.warning.contains(QStringLiteral("damaged")), what + ": not that it is damaged");
+        check(result.warning.indexOf(QStringLiteral("Open the stick once in rekordbox"))
+                  < result.warning.indexOf(QStringLiteral("Close rekordbox and Engine DJ")),
+              what + ": first open the stick in rekordbox, then close it: " + result.warning.toStdString());
     }
 
     std::cout << (failures == 0 ? "all passed" : std::to_string(failures) + " FAILED") << "\n";

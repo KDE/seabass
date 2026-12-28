@@ -1223,6 +1223,14 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                                   .arg(which);
             const QString close = QStringLiteral("Close %1 and %2").arg(productName(domain::product_names::kRekordbox),
                                                                         productName(domain::product_names::kEngineDj));
+            // Where a log both wrote stays, rows are in it a player does not
+            // read until rekordbox folds them: said first, as opening the
+            // stick in rekordbox comes before closing it.
+            if (const QString shared = ctx.sharedLogsBesideOthers(); !shared.isEmpty()) {
+                warning += QStringLiteral(" The change log beside %1 holds what both programs wrote, and a player does "
+                                          "not read it. Open the stick once in %2 before you play from it.")
+                               .arg(shared, productName(domain::product_names::kRekordbox));
+            }
             const QString facts = besideOthersSaid(ctx);
             if (facts.isEmpty()) {
                 warning += QStringLiteral(" %1 before you save again. Undo Last Save brings back %2 from before this "
@@ -1230,13 +1238,6 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                                .arg(close, plural ? QStringLiteral("the libraries") : QStringLiteral("the library"));
             } else {
                 warning += QStringLiteral(" %1.").arg(close) + facts;
-            }
-            // Where a log both wrote stays, rows are in it a player does not
-            // read until rekordbox folds them.
-            if (const QString shared = ctx.sharedLogsBesideOthers(); !shared.isEmpty()) {
-                warning += QStringLiteral(" The change log beside %1 holds what both programs wrote, and a player does "
-                                          "not read it. Open the stick once in %2 before you play from it.")
-                               .arg(shared, productName(domain::product_names::kRekordbox));
             }
             result.warning = result.warning.isEmpty() ? warning : result.warning + QStringLiteral("; ") + warning;
             if (!changed.setAside.empty()) {

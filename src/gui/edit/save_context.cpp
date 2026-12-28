@@ -3784,6 +3784,10 @@ void SaveContext::leaveLogAloneOf(const std::string &dbPath)
     }
 }
 
+// Only at the close: SQLite's automatic checkpoint (1000 pages) stays on, as
+// with it off the log would grow through a whole large save, and on an almost
+// full stick that is a new way to fail; a wait in its middle is very rare, and
+// a log that stays is said anyway.
 std::vector<std::string> SaveContext::closeWritersBesideOthers(bool wholeSave)
 {
     std::map<std::string, std::string> databases;
@@ -3794,7 +3798,10 @@ std::vector<std::string> SaveContext::closeWritersBesideOthers(bool wholeSave)
         databases.emplace(key, keeper.first);
     }
     std::vector<std::string> changed;
-    const bool writersOpen = !m_shared.empty() || (wholeSave && !m_wholeSaveShared.empty());
+    // Not again after rollBackChange() closed the change's writers this way:
+    // a hold then holds nothing, and one that failed would be said.
+    const bool writersOpen =
+        !m_shared.empty() || (wholeSave && !m_wholeSaveShared.empty() && !m_changeWritersClosedBesideOthers);
     // A -wal with frames in it: a connection of the save's may still have
     // them to checkpoint as it closes, into the other program's database.
     // SQLite checkpoints on close only under an exclusive lock, which it
@@ -3836,6 +3843,7 @@ std::vector<std::string> SaveContext::closeWritersBesideOthers(bool wholeSave)
         closeWriters();
     } else {
         m_shared.clear();
+        m_changeWritersClosedBesideOthers = true;
     }
     // Only now, with no connection of the save's open: Windows refuses to
     // rename a file that is open, and the holds have the -wal open.
