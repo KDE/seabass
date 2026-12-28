@@ -45,6 +45,7 @@
 #include "infrastructure/stick_backup/restore_aside_record.hpp"
 #include "infrastructure/stick_backup/zip64_reader.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
+#include "infrastructure/whole_file.hpp"
 #include "scratch_path.hpp"
 #include "stick_fixture.hpp"
 
@@ -1259,7 +1260,10 @@ void emptiedJournalHeldForAMoment(const Kind &kind)
 // the log where it is: that program may have been in the middle of using it
 // (a -journal that repairs a half-written database, a -wal partly folded in),
 // so it is not known to be of an older one.
-void sharedHolderKeepsItsLog(const Kind &kind)
+// `readFails`: while it has the database, a read of it fails for another
+// reason than sharing (a bad block, a byte range lock, a file that shrinks):
+// still a program that shares it.
+void sharedHolderKeepsItsLog(const Kind &kind, bool readFails)
 {
     using namespace seabass::infrastructure;
     Case c(kind);
@@ -1290,6 +1294,11 @@ void sharedHolderKeepsItsLog(const Kind &kind)
         }
         return FileHolders{FileHolders::Answer::Others, {{4242, "Engine DJ"}}};
     };
+    if (readFails) {
+        readStopsAtForTesting() = [&](const std::string &file) -> std::optional<std::size_t> {
+            return file == pathToUtf8(db) && asked <= 6 ? std::optional<std::size_t>(0) : std::nullopt;
+        };
+    }
     DatabasePutBack putBack;
     putBack.target = db;
     putBack.stickGone = [] { return false; };
@@ -1301,7 +1310,9 @@ void sharedHolderKeepsItsLog(const Kind &kind)
     std::function<MayReplace()> stillSame;
     const PutBackPrepared prepared = settleForPutBack(putBack, failure, stillSame);
     whoHasOpenForTesting() = nullptr;
-    const std::string what = kind.name + ", shared by another program that writes it and lets go: ";
+    readStopsAtForTesting() = nullptr;
+    const std::string what = kind.name + ", shared by another program that writes it and lets go"
+                             + (readFails ? ", its read failing meanwhile" : "") + ": ";
     expect(asked > 6, what + "it was asked " + std::to_string(asked) + " times, and let go");
     expect(prepared == PutBackPrepared::Failed, what + "not put back: " + failure);
     expect(readFile(db) == theirs, what + "the database is theirs");
@@ -1316,7 +1327,8 @@ int main()
     const Kind kinds[] = {{"m.db", fs::path("Engine Library") / "Database2" / "m.db", false},
                           {"exportLibrary.db", fs::path("PIONEER") / "rekordbox" / "exportLibrary.db", true}};
     emptiedJournalHeldForAMoment(kinds[0]);
-    sharedHolderKeepsItsLog(kinds[0]);
+    sharedHolderKeepsItsLog(kinds[0], false);
+    sharedHolderKeepsItsLog(kinds[0], true);
     for (const Kind &kind : kinds) {
         settledOnlyWithAYes(kind);
         for (const How how : {How::Restore, How::Exact, How::Clone}) {
