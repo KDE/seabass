@@ -1616,6 +1616,17 @@ if(UNIX)
     target_link_libraries(backup_bench PRIVATE seabass_core Threads::Threads ZLIB::ZLIB)
 endif()
 
+# XSPF through QXmlStreamReader and the disk facts of the playlist import:
+# Qt lives here, in infrastructure, never in seabass_core. Not under
+# SEABASS_TESTS: the app itself reads playlist files.
+if(TARGET Qt6::Core)
+    add_library(seabass_playlist_file_qt STATIC
+        src/infrastructure/playlist_file_reader.cpp
+    )
+    target_include_directories(seabass_playlist_file_qt PUBLIC src)
+    target_link_libraries(seabass_playlist_file_qt PUBLIC seabass_core Qt6::Core)
+endif()
+
 if(SEABASS_GUI AND Qt6_FOUND)
     qt_standard_project_setup(REQUIRES 6.8)
     if(WIN32)
@@ -1779,6 +1790,8 @@ if(SEABASS_GUI AND Qt6_FOUND)
         src/gui/edit/changes/cue_offset_repair_change.cpp
     )
     target_include_directories(seabass_edit PUBLIC src)
+    # The import reads playlist files (#461, playlist_import_look.cpp).
+    target_link_libraries(seabass_edit PUBLIC seabass_playlist_file_qt)
     target_link_libraries(seabass_edit PUBLIC seabass_core Qt6::Core)
     if(UNIX AND NOT APPLE)
         target_link_libraries(seabass_edit PUBLIC Qt6::DBus)
@@ -3349,24 +3362,11 @@ target_link_libraries(playlist_import_section_test PRIVATE seabass_core_testing)
 target_include_directories(playlist_import_section_test PRIVATE src)
 add_test(NAME playlist_import_section_test COMMAND playlist_import_section_test)
 
-# XSPF through QXmlStreamReader and the disk facts of the playlist import:
-# Qt lives here, in infrastructure, never in seabass_core.
-if(TARGET Qt6::Core)
-    add_library(seabass_playlist_file_qt STATIC
-        src/infrastructure/playlist_file_reader.cpp
-    )
-    target_include_directories(seabass_playlist_file_qt PUBLIC src)
-    target_link_libraries(seabass_playlist_file_qt PUBLIC seabass_core Qt6::Core)
-    # The import reads playlist files (#461, playlist_import_look.cpp).
-    if(TARGET seabass_edit)
-        target_link_libraries(seabass_edit PUBLIC seabass_playlist_file_qt)
-    endif()
-    if(SEABASS_TESTS)
-        add_executable(playlist_file_reader_test tests/playlist_file_reader_test.cpp)
-        target_link_libraries(playlist_file_reader_test PRIVATE seabass_playlist_file_qt seabass_core_testing)
-        target_include_directories(playlist_file_reader_test PRIVATE src)
-        add_test(NAME playlist_file_reader_test COMMAND playlist_file_reader_test)
-    endif()
+if(TARGET seabass_playlist_file_qt)
+    add_executable(playlist_file_reader_test tests/playlist_file_reader_test.cpp)
+    target_link_libraries(playlist_file_reader_test PRIVATE seabass_playlist_file_qt seabass_core_testing)
+    target_include_directories(playlist_file_reader_test PRIVATE src)
+    add_test(NAME playlist_file_reader_test COMMAND playlist_file_reader_test)
 endif()
 
 add_executable(imported_track_test tests/imported_track_test.cpp)
