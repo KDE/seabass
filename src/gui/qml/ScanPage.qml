@@ -8173,7 +8173,8 @@ Page {
                                 // A row without details says why itself, over
                                 // its whole width (waitTipShown above).
                                 enabled: root.hasDetails(trackDelegate)
-                                ToolTip.visible: hovered
+                                HoverHandler { id: rowDetailsHover }
+                                ToolTip.visible: rowDetailsHover.hovered
                                 ToolTip.delay: 400
                                 ToolTip.text: shown ? qsTr("Close track details") : qsTr("Show track details")
                                 onClicked: root.toggleDetails(trackDelegate)
