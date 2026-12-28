@@ -2239,6 +2239,32 @@ SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
         if (!result.cuesIfKeepBoth.empty()) {
             mapLoopsBackOntoEngine(result.cuesIfKeepBoth, loopPads);
         }
+        // The same question names what the other side winning takes off
+        // Engine: a cue whose place no pad of that write holds (one only
+        // moved to another pad stays).
+        if (result.needsChoice && !ontoE.empty()
+            && (result.reason == SyncPlan::Reason::TempoUnsure
+                || result.reason == SyncPlan::Reason::EngineMemoryOrHotCue)) {
+            const Track &scannedE = aIsEngine ? original.trackA : original.trackB;
+            const double within =
+                result.reason == SyncPlan::Reason::TempoUnsure ? tolerance.unsureUpToMs : tolerance.ms;
+            Track gone = scannedE;
+            gone.cues.clear();
+            for (const CuePoint &cue : withoutJunkCues(scannedE.cues)) {
+                const bool kept = std::any_of(ontoE.begin(), ontoE.end(), [&](const CuePoint &w) {
+                    return w.isLoop == cue.isLoop && sameCuePlace(w, cue, within);
+                });
+                if (cue.kind == CuePoint::Kind::Hot && !kept) {
+                    gone.cues.push_back(cue);
+                }
+            }
+            const std::string text =
+                describePadsGone({}, aIsEngine ? original.trackB : original.trackA, gone, result.reasonText, within);
+            if (!text.empty()) {
+                const char last = result.reasonText.empty() ? '.' : result.reasonText.back();
+                result.reasonText += (last == '?' || last == '.' ? " " : ". ") + text;
+            }
+        }
         // The last word: no write onto the other side holds a pad pair it
         // did not have (Engine's hot cue beside a loop there, or a loop
         // beside a hot cue). The loop moves to the next free pad, and the
