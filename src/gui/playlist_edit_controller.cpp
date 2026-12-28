@@ -4609,86 +4609,86 @@ void PlaylistEditController::renameNewPlaylist(const QString &playlist, const QS
     }
     std::sort(edits.begin(), edits.end(), [](const Edit &a, const Edit &b) { return a.sequence < b.sequence; });
     const auto remakeCreate = create->second;
-    for (const Edit &e : edits) {
-        m_staged.erase(e.id);
-        m_session->unstage(e.id);
-    }
-    m_staged.erase(CreatePlaylistChange::idFor(playlist.toStdString()));
-    m_session->unstage(CreatePlaylistChange::idFor(playlist.toStdString()));
-    forgetUnstagedNewPlaylists();
-
     const std::string name = renamed.toStdString();
-    if (m_session->stage(remakeCreate(name))) {
-        m_staged.insert(CreatePlaylistChange::idFor(name));
-        record(CreatePlaylistChange::idFor(name), {QStringLiteral("create"), renamed});
-        m_creates[renamed] = remakeCreate;
-        // A rename moves a staged create to the end of the list.
-        m_newPlaylists << renamed;
-        // A removal moving a track into it still belongs to its add.
-        for (auto &[id, request] : m_requests) {
-            if (!request.moveTo.isEmpty() && request.moveTo == playlist) {
-                request.moveTo = renamed;
+    const QString createId = CreatePlaylistChange::idFor(name);
+
+    std::vector<std::unique_ptr<PendingChange>> changes;
+    changes.push_back(remakeCreate(name));
+    std::set<QString> staged{createId};
+    QStringList dropped{CreatePlaylistChange::idFor(playlist.toStdString())};
+    std::vector<std::pair<QString, StagedEditRequest>> requests;
+    requests.push_back({createId, {QStringLiteral("create"), renamed}});
+    for (Edit &e : edits) {
+        const auto kept = m_requests.find(e.id);
+        auto change = changeOf(e, kept == m_requests.end() ? StagedEditRequest() : kept->second, renamed);
+        dropped << e.id;
+        e.id = change->id();
+        e.playlist = renamed;
+        staged.insert(e.id);
+        changes.push_back(std::move(change));
+        // The call made again under the new name, as the page would ask for
+        // it now.
+        if (kept != m_requests.end()) {
+            StagedEditRequest request = kept->second;
+            request.playlist = renamed;
+            request.titles.clear();
+            // Under its new name it is an ordinary playlist.
+            if (request.kind == QLatin1String("add-where-missing")) {
+                request.kind = QStringLiteral("add");
             }
-        }
-        for (Edit e : edits) {
-            const auto kept = m_requests.find(e.id);
-            auto change = changeOf(e, kept == m_requests.end() ? StagedEditRequest() : kept->second, renamed);
-            const QString id = change->id();
-            if (!m_session->stage(std::move(change))) {
-                continue;
-            }
-            m_staged.insert(id);
-            // The call made again under the new name, as the page would
-            // ask for it now.
-            if (const auto asked = m_requests.find(e.id); asked != m_requests.end()) {
-                StagedEditRequest request = asked->second;
-                request.playlist = renamed;
-                request.titles.clear();
-                // Under its new name it is an ordinary playlist.
-                if (request.kind == QLatin1String("add-where-missing")) {
-                    request.kind = QStringLiteral("add");
-                }
-                record(id, request);
-            }
-            e.id = id;
-            e.playlist = renamed;
-            // By its kind: an add at a place is an add, not a move.
-            auto &list = id.startsWith(QStringLiteral("addcue:add-to-playlist:"))    ? m_additions
-                         : id.startsWith(QStringLiteral("addcue:move-in-playlist:")) ? m_moves
-                                                                                     : m_removals;
-            list.push_back(e);
+            requests.push_back({e.id, std::move(request)});
         }
     }
     // The removals of its moves behind their adds again. One goes where its
-    // add could not be staged again, and where the track was put back since.
-    std::vector<StagedTrack> outs;
-    QStringList alone;
+    // add is not staged, and where the track was put back since.
+    std::vector<Edit> outs;
+    std::set<QString> again;
     for (const Edit &r : m_removals) {
         const auto kept = m_requests.find(r.id);
-        if (kept == m_requests.end() || m_staged.count(r.id) == 0 || kept->second.moveTo.isEmpty()
-            || (kept->second.moveTo != playlist && kept->second.moveTo != renamed)) {
+        if (kept == m_requests.end() || m_staged.count(r.id) == 0 || kept->second.moveTo != playlist) {
             continue;
         }
-        const QString addId = AddToPlaylistChange::idFor(kept->second.moveTo.toStdString(), r.file.toStdString());
-        if (m_staged.count(addId) == 0 || addedSince(r)) {
-            alone << r.id;
-        } else {
-            outs.push_back({false, r, kept->second});
+        if (staged.count(AddToPlaylistChange::idFor(name, r.file.toStdString())) == 0 || addedSince(r)) {
+            dropped << r.id;
+            continue;
         }
+        StagedEditRequest request = kept->second;
+        request.moveTo = renamed;
+        changes.push_back(changeOf(r, request, r.playlist));
+        requests.push_back({r.id, std::move(request)});
+        again.insert(r.id);
+        outs.push_back(r);
     }
-    if (!outs.empty()) {
-        QStringList ids;
-        for (const StagedTrack &out : outs) {
-            ids << out.edit.id;
-        }
-        if (!stageTracks(std::move(outs))) {
-            alone << ids;
-        }
+
+    // All of it in one step, and the old ones taken back only once the new
+    // ones are staged: refused, everything is as it was.
+    if (!m_session->stageAll(std::move(changes))) {
+        return;  // the session reported why
     }
-    for (const QString &id : alone) {
+    m_session->unstageAll(dropped);
+    for (const QString &id : dropped) {
         m_staged.erase(id);
     }
-    m_session->unstageAll(alone);
+    m_staged.insert(staged.begin(), staged.end());
+    m_creates[renamed] = remakeCreate;
+    // A rename moves a staged create to the end of the list.
+    m_newPlaylists << renamed;
+    forgetUnstagedNewPlaylists();
+    for (auto &[id, request] : requests) {
+        record(id, std::move(request));
+    }
+    for (Edit &e : edits) {
+        // By its kind: an add at a place is an add, not a move.
+        auto &list = e.id.startsWith(QStringLiteral("addcue:add-to-playlist:"))    ? m_additions
+                     : e.id.startsWith(QStringLiteral("addcue:move-in-playlist:")) ? m_moves
+                                                                                   : m_removals;
+        list.push_back(std::move(e));
+    }
+    std::erase_if(m_removals, [&again](const Edit &r) { return again.count(r.id) > 0; });
+    for (Edit &r : outs) {
+        r.sequence = ++m_sequence;
+        m_removals.push_back(std::move(r));
+    }
     ++m_pendingRevision;
     emit pendingChanged();
 }
