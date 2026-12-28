@@ -122,8 +122,9 @@ public:
         if (!now.present) {
             return Since::Same;
         }
-        const FileHolders::Answer who = asksWhoHasOpen(pathToUtf8(file)) ? whoHasOpen(pathToUtf8(file)).answer : FileHolders::Answer::Nobody;
-        const bool timeCounts = who != FileHolders::Answer::Others && who != FileHolders::Answer::CannotTell;
+        const FileHolders holders = asksWhoHasOpen(pathToUtf8(file)) ? whoHasOpen(pathToUtf8(file)) : FileHolders{FileHolders::Answer::Nobody, {}};
+        const FileHolders::Answer who = holders.answer;
+        const bool timeCounts = timeCountsBy(holders);
         if (!m_hidden && timeCounts) {
             return Since::Same;
         }

@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -35,7 +36,18 @@ struct FileHolders {
     // The other programs: process id, and the name to show for it, empty
     // where Windows did not give it (another user's program, an elevated one).
     std::vector<std::pair<std::uint32_t, std::string>> others;
+    // Windows gave no answer, and this is what the open shared with nobody
+    // found in a HeldOpenQuestion: who has it in that instant, not whether a
+    // program that opens it later moves its time.
+    bool byOneLook = false;
 };
+
+// Whether a write by another program shows in the time of the file these
+// were told of: nobody else has it, as Windows itself says.
+inline bool timeCountsBy(const FileHolders &holders)
+{
+    return !holders.byOneLook && (holders.answer == FileHolders::Answer::Nobody || holders.answer == FileHolders::Answer::OnlyUs);
+}
 
 // Asks once and never waits. Off Windows it is Nobody, unless the test hook
 // answers. Within a HeldOpenQuestion a file the system can't tell about is
@@ -70,12 +82,15 @@ bool fileIsHeldOpenByAnswer(const std::string &path);
 bool fileIsHeldOpenForAPerson(const std::string &path);
 
 // One question a person waits for: a save or an Undo. Within it, a library
-// file the system can't tell about is looked at once with the open that
-// shares it with nobody (fileIsHeldOpenForAPerson()), and that answer stays
-// for the rest of the question. That open keeps any program from opening the
-// file in that instant, so it is never asked from a loop: everywhere else
-// a file that can't be told about counts as held, and its content, not its
-// time, tells whether it changed. Per thread; questions nest.
+// file the system can't tell about is looked at with the open that shares
+// it with nobody (fileIsHeldOpenForAPerson()), and that answer stays for the
+// rest of the question, for whether it is held; its time still does not
+// count by it. While the person waits on, that look is made again, at most
+// every LookAgainAfter: a save then goes on once the program lets go. That
+// open keeps any program from opening the file in that instant, so it is
+// never asked from a loop: everywhere else a file that can't be told about
+// counts as held, and its content, not its time, tells whether it changed.
+// Per thread; questions nest.
 class HeldOpenQuestion
 {
 public:
@@ -84,15 +99,21 @@ public:
     HeldOpenQuestion(const HeldOpenQuestion &) = delete;
     HeldOpenQuestion &operator=(const HeldOpenQuestion &) = delete;
 
+    static constexpr std::chrono::seconds LookAgainAfter{2};
+    struct Look {
+        bool held = false;
+        std::chrono::steady_clock::time_point at;
+    };
+
     // The question this one is asked within, if any.
     const HeldOpenQuestion *outer() const { return m_outer; }
-    // What the one look found, by normalizedPathKey: held or not.
-    const std::map<std::string, bool> &looked() const { return m_looked; }
+    // What the last look found, by normalizedPathKey.
+    const std::map<std::string, Look> &looked() const { return m_looked; }
 
 private:
     friend bool fileIsHeldOpenForAPerson(const std::string &path);
     HeldOpenQuestion *m_outer;
-    std::map<std::string, bool> m_looked;  // by normalizedPathKey: held
+    std::map<std::string, Look> m_looked;
 };
 
 // Today's look, before the question to Windows: open `path` shared with

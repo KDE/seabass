@@ -193,7 +193,7 @@ FileHolders askTheSystem(const std::string &)
 
 #endif
 
-std::optional<bool> lookedInQuestion(const std::string &key)
+std::optional<HeldOpenQuestion::Look> lookedInQuestion(const std::string &key)
 {
     for (const HeldOpenQuestion *at = question; at; at = at->outer()) {
         if (const auto found = at->looked().find(key); found != at->looked().end()) {
@@ -214,11 +214,12 @@ FileHolders whoHasOpen(const std::string &path)
     }
     holders = told ? std::move(*told) : askTheSystem(path);
     if (holders.answer == FileHolders::Answer::CannotTell && question) {
-        if (const auto held = lookedInQuestion(application::normalizedPathKey(path))) {
+        if (const auto look = lookedInQuestion(application::normalizedPathKey(path))) {
             // Somebody, unnamed: the open shared with nobody tells no more.
-            holders.answer = *held ? FileHolders::Answer::Others : FileHolders::Answer::Nobody;
+            holders.answer = look->held ? FileHolders::Answer::Others : FileHolders::Answer::Nobody;
+            holders.byOneLook = true;
             holders.others.clear();
-            if (*held) {
+            if (look->held) {
                 holders.others.emplace_back(0, std::string());
             }
         }
@@ -267,8 +268,7 @@ bool mayTrustTimeOf(const std::string &path)
     if (!asksWhoHasOpen(path)) {
         return true;
     }
-    const FileHolders::Answer answer = whoHasOpen(path).answer;
-    return answer == FileHolders::Answer::Nobody || answer == FileHolders::Answer::OnlyUs;
+    return timeCountsBy(whoHasOpen(path));
 }
 
 bool fileIsHeldOpenByAnswer(const std::string &path)
@@ -285,9 +285,15 @@ bool fileIsHeldOpenForAPerson(const std::string &path)
         return openWithoutSharingRefused(path);
     }
     const FileHolders holders = whoHasOpen(path);
-    if (holders.answer == FileHolders::Answer::CannotTell && question && isRegularFile(path)) {
+    if (holders.byOneLook || (holders.answer == FileHolders::Answer::CannotTell && question && isRegularFile(path))) {
+        const std::string key = application::normalizedPathKey(path);
+        const auto now = std::chrono::steady_clock::now();
+        if (const auto look = lookedInQuestion(key); look && now - look->at < HeldOpenQuestion::LookAgainAfter) {
+            return look->held;
+        }
+        // Not looked at yet, or a while ago: the person still waits.
         const bool held = openWithoutSharingRefused(path);
-        question->m_looked[application::normalizedPathKey(path)] = held;
+        question->m_looked[key] = {held, now};
         return held;
     }
     return heldAsTold(holders, path);
