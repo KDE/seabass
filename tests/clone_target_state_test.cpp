@@ -509,6 +509,24 @@ int main()
         std::cout << "case 3k (a clone's later backup does not go over the source's edits) OK\n";
     }
 
+    // ---- The source written once since: its backup has the fingerprint of the one a clone's clone was made of ----
+    {
+        Fixture f("clonesclone");
+        assert(f.clone().status == CloneStickOutcome::Status::Cloned);
+        const fs::path third = f.cloneOnto(f.target, "THIRD");
+        const std::string added = f.writeSource(1);
+        const auto databaseOf = [&f](const char *backup) {
+            const auto described = RestoreStickBackup::describe(f.backups / backup);
+            assert(described.databaseFingerprints.size() == 1);
+            return described.databaseFingerprints[0].second;
+        };
+        f.cloneOnto(f.source, "NEWER");
+        assert(databaseOf("SOURCE.zip") == databaseOf("TARGET.zip") && "two databases with one fingerprint");
+        f.cloneOnto(f.source, "THIRD");
+        assert(readFile(Fixture::mdb(third)).find(added) != std::string::npos && "the newer library went onto the clone's clone");
+        std::cout << "case 3l (a restore does not take another backup's library for this one's) OK\n";
+    }
+
     // ---- What a backup says its database's content was is what the stick has, its log with it ----
     {
         Fixture f("contents");
