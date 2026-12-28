@@ -427,6 +427,86 @@ UndoFingerprints keptForUndo(const SaveLoopResult &result)
     return kept;
 }
 
+// The change that writes m.db through Seabass's own connection, kept open as
+// its writers are.
+std::shared_ptr<PendingChange> ourEngineWrite(const Stick &stick, bool *walHadOurs)
+{
+    return std::make_shared<ScriptedChange>("engine", "engine", pathToUtf8(stick.db), [&stick, walHadOurs](SaveContext &ctx) {
+        auto &ours = ctx.shared<OurConnection>("changed-by-others-test:m.db", [&] {
+            auto made = std::make_unique<OurConnection>();
+            made->handle = open(stick.db);
+            return made;
+        });
+        const bool wrote =
+            sqlite3_exec(ours.handle, "UPDATE Track SET title = 'ours' WHERE id = 1;", nullptr, nullptr, nullptr) == SQLITE_OK;
+        const fs::path wal = pathFromUtf8(pathToUtf8(stick.db) + "-wal");
+        *walHadOurs = fs::exists(wal) && fs::file_size(wal) > 0;
+        return wrote ? ChangeOutcome::success() : ChangeOutcome::failure("m.db not written");
+    });
+}
+
+// A save of `first`, then of export.pdb, which `other` holds; `other` is made
+// when that wait begins. `cancel`: the person presses Cancel once `other` has
+// acted, which ends the wait as the session's does (LibraryEditSession), so
+// export.pdb is not written, that change fails and the save goes back.
+SaveLoopResult saveWithAWait(const Stick &stick, std::shared_ptr<PendingChange> first,
+                             const std::function<std::unique_ptr<OtherProgram>()> &other, bool cancel, bool *acted)
+{
+    std::unique_ptr<OtherProgram> running;
+    SaveLoopResult result = stick.save({
+        std::move(first),
+        std::make_shared<ScriptedChange>("pdb", "rekordbox", pathToUtf8(stick.pdb), [&](SaveContext &) {
+            running = other();
+            std::optional<infrastructure::WaitForOpenFiles> cancelled;
+            if (cancel) {
+                cancelled.emplace([&](const std::string &) { return !running->wrote(); }, [] {});
+            }
+            return infrastructure::writeFileDurablyAtomic(pathToUtf8(stick.pdb), "pdb after")
+                ? ChangeOutcome::success()
+                : ChangeOutcome::failure("export.pdb not written: the wait for it was cancelled");
+        }),
+    });
+    *acted = running && running->wrote();
+    running.reset();
+    return result;
+}
+
+// #514's own warning out of all a save says, which other warnings join
+// with "; ".
+QString warning514(const QString &said)
+{
+    const qsizetype from = said.indexOf(QStringLiteral("Another program changed"));
+    return from < 0 ? QString() : said.mid(from).section(QStringLiteral("; "), 0, 0);
+}
+
+// The sentences of #514's warning (review round 2, S2), for `library`.
+QString logStays(const QString &library)
+{
+    return QStringLiteral("A change log is still beside %1 and may no longer fit it.").arg(library);
+}
+const QString undoToBeSafe = QStringLiteral(
+    "To be safe, press Undo Last Save before you save again; it also removes what the other program wrote.");
+
+// A copy of exportLibrary.db with its -wal, read as the next program that
+// opens it reads it.
+std::string oneLibrarySeenNext(const fs::path &library, const std::string &sql)
+{
+    const fs::path dir = library.parent_path().parent_path() / "seen";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    for (const char *suffix : {"", "-wal"}) {
+        const fs::path from = pathFromUtf8(pathToUtf8(library) + suffix);
+        if (fs::exists(from)) {
+            fs::copy_file(from, pathFromUtf8(pathToUtf8(dir / library.filename()) + suffix));
+        }
+    }
+    const std::string db = pathToUtf8(dir / library.filename());
+    const std::string integrity = testing::oneLibrarySqlApart(db, "PRAGMA integrity_check;", false);
+    const std::string answer = testing::oneLibrarySqlApart(db, sql, false);
+    fs::remove_all(dir);
+    return integrity == "ok" ? answer : "damaged: " + integrity;
+}
+
 }  // namespace
 
 int main()
@@ -501,20 +581,24 @@ int main()
                 continue;
             }
             check(wrote, what + ": the other program wrote m.db in the wait");
-            const QString expected = QStringLiteral(
+            const QString happened = QStringLiteral(
                 "Another program changed the Engine library during this save, so some of these changes may be missing "
-                "there. Close rekordbox and Engine DJ, then check the library in Library Health. Undo Last Save brings "
-                "back the library from before this save, but also removes what the other program wrote.");
-            check(said.contains(expected), what + ": the save says so: " + said.toStdString());
+                "there.");
+            const QString expected = happened + QStringLiteral(
+                " Close rekordbox and Engine DJ before you save again. Undo Last Save brings back the library from "
+                "before this save, but also removes what the other program wrote.");
+            check(!warning514(said).contains(QStringLiteral("Library Health")),
+                  what + ": nothing sends the person to Library Health, which does not look for damage: " + said.toStdString());
             check(read(stick.db) == theirs, what + ": m.db is as the other program left it");
             if (logHeld) {
                 check(fs::exists(wal) && fs::file_size(wal) > 0 && !fs::exists(stale), what + ": the log stays beside it");
-                check(said.contains(QStringLiteral(
-                          "The log beside the Engine library may be an older one, so the next program that opens it may "
-                          "call it damaged.")),
-                      what + ": and that is said: " + said.toStdString());
+                check(said.contains(happened + QStringLiteral(" Close rekordbox and Engine DJ. ")
+                                    + logStays(QStringLiteral("the Engine library")) + QLatin1Char(' ') + undoToBeSafe),
+                      what + ": and that is said, with Undo once: " + said.toStdString());
+                check(warning514(said).count(QStringLiteral("Undo Last Save")) == 1, what + ": Undo Last Save named once");
                 continue;
             }
+            check(said.contains(expected), what + ": the save says so: " + said.toStdString());
             check(seenByTheNextProgram(stick.db, Title) == "theirs", what + ": and the next program to open it finds their write");
             const bool logBeside = (fs::exists(wal) && fs::file_size(wal) > 0) || fs::exists(journal);
             check(!logBeside, what + ": no log of ours is left beside it");
@@ -549,8 +633,7 @@ int main()
     }
 
 
-    const QString maybeOlder = QStringLiteral(
-        "The log beside the Engine library may be an older one, so the next program that opens it may call it damaged.");
+    const QString maybeOlder = logStays(QStringLiteral("the Engine library")) + QLatin1Char(' ') + undoToBeSafe;
 
     // 3. The other program shares m.db through SQLite (#514 review, M1). Its
     //    write goes through the log beside it, or it only checkpoints, which
@@ -609,10 +692,13 @@ int main()
         });
         check(result.error.isEmpty() && result.appliedIds.size() == 2, what + ": the save landed: " + result.error.toStdString());
         check(result.warning.contains(QStringLiteral(
-                  "Seabass could not keep its own log of the Engine library out of it as it closed it, so the library "
-                  "may be damaged. Check it in Library Health; the backup taken before this save still holds it as it "
-                  "was.")),
+                  "Seabass may have written its own change log into the Engine library as it closed it, so the library "
+                  "may be damaged.")),
               what + ": the save says the library may be damaged: " + result.warning.toStdString());
+        check(result.warning.contains(undoToBeSafe) && warning514(result.warning).count(QStringLiteral("Undo Last Save")) == 1,
+              what + ": and what to do, once: " + result.warning.toStdString());
+        check(!warning514(result.warning).contains(QStringLiteral("Library Health")),
+              what + ": not Library Health, which does not look for damage: " + result.warning.toStdString());
     }
 
     // 5. The import counter is not settled into a library another program
@@ -696,7 +782,8 @@ int main()
         check(fs::exists(wal) && fs::file_size(wal) > 0, what + ": our log stays beside it, not played in");
         check(result.warning.contains(QStringLiteral("Another program changed")),
               what + ": the save says so: " + result.warning.toStdString());
-        check(result.warning.contains(QStringLiteral("may be an older one")),
+        check(result.warning.contains(QStringLiteral("A change log is still beside "))
+                  && result.warning.contains(QStringLiteral(" and may no longer fit it. ") + undoToBeSafe),
               what + ": and that the log stays beside it: " + result.warning.toStdString());
         check(!result.warning.contains(QStringLiteral("write-ahead log")),
               what + ": not that the fold failed: " + result.warning.toStdString());
@@ -741,6 +828,180 @@ int main()
         check(error.empty(), "busy: the hold waits for the other connection to let go: " + error);
         std::error_code ec;
         fs::remove_all(dir, ec);
+    }
+
+    // 8. Cancel in the wait for export.pdb, after another program changed a
+    //    library (#514 review round 2, M1): the save goes back, and the
+    //    rollback closes the writers no differently from the end of a save
+    //    that lands. Nothing of Seabass's log is played into their database.
+    {
+        const std::string what = "Cancel in the wait, WAL m.db written in place meanwhile";
+        const Stick stick("cancel_in_place", "wal");
+        const std::string theirs = theirBytes(stick.db);
+        bool walHadOurs = false;
+        bool acted = false;
+        const SaveLoopResult result = saveWithAWait(stick, ourEngineWrite(stick, &walHadOurs), [&] {
+            return std::make_unique<OtherProgram>(stick.pdb, stick.db, theirs);
+        }, true, &acted);
+        const fs::path wal = pathFromUtf8(pathToUtf8(stick.db) + "-wal");
+        std::cout << "info  " << what << ": " << result.error.toStdString() << "\n";
+        check(!result.error.isEmpty() && result.appliedIds.isEmpty(), what + ": the save went back");
+        check(walHadOurs && acted, what + ": our write was in m.db-wal, and they wrote m.db");
+        check(read(stick.pdb) == "pdb before", what + ": export.pdb is not written");
+        check(read(stick.db) == theirs, what + ": m.db is as the other program left it, nothing of ours played into it");
+        const bool logBeside = fs::exists(wal) && fs::file_size(wal) > 0;
+        check(!logBeside || result.error.contains(logStays(QStringLiteral("the Engine library"))),
+              what + ": a log of ours left beside it is said: " + result.error.toStdString());
+        if (!logBeside) {
+            check(seenByTheNextProgram(stick.db, Title) == "theirs", what + ": the next program finds their write");
+        }
+        check(!result.error.contains(QStringLiteral("damaged")), what + ": the library is not called damaged");
+    }
+    {
+        const std::string what = "Cancel in the wait, WAL m.db written by a second connection meanwhile";
+        const Stick stick("cancel_shares", "wal");
+        bool walHadOurs = false;
+        bool acted = false;
+        std::string theirDb;
+        const SaveLoopResult result = saveWithAWait(stick, ourEngineWrite(stick, &walHadOurs), [&] {
+            return std::make_unique<OtherProgram>(std::vector<fs::path>{stick.pdb}, [&] {
+                const bool done = throughSqlite(stick.db, "UPDATE Track SET artist = 'theirs' WHERE id = 1;");
+                theirDb = read(stick.db);
+                return done;
+            });
+        }, true, &acted);
+        const fs::path wal = pathFromUtf8(pathToUtf8(stick.db) + "-wal");
+        std::cout << "info  " << what << ": " << result.error.toStdString() << "\n";
+        check(!result.error.isEmpty() && result.appliedIds.isEmpty(), what + ": the save went back");
+        check(walHadOurs && acted, what + ": our write was in m.db-wal, and theirs went through it");
+        check(read(stick.db) == theirDb, what + ": no connection of ours checkpointed into m.db as it closed");
+        check(fs::exists(wal) && fs::file_size(wal) > 0 && !fs::exists(pathFromUtf8(pathToUtf8(wal) + ".seabass-stale")),
+              what + ": the log both share stays where it is");
+        check(result.error.contains(logStays(QStringLiteral("the Engine library"))),
+              what + ": and that it stays is said: " + result.error.toStdString());
+        const std::string seen = seenByTheNextProgram(stick.db, "SELECT ifnull(artist, '') FROM Track WHERE id = 1;");
+        check(seen == "theirs", what + ": the next program finds the database whole, with their write: \"" + seen + "\"");
+    }
+    {
+        const std::string what = "Cancel in the wait, exportLibrary.db written in place meanwhile";
+        const Stick stick("cancel_onelibrary");
+        const fs::path library = pathFromUtf8(testing::oneLibraryDbApart(pathToUtf8(stick.pioneer)));
+        const fs::path wal = pathFromUtf8(pathToUtf8(library) + "-wal");
+        const std::vector<std::int64_t> playlists = testing::oneLibraryPlaylistsApart(pathToUtf8(stick.pioneer));
+        std::string theirs;
+        if (playlists.size() >= 2) {
+            const fs::path copy = library.parent_path() / "theirs.db";
+            fs::copy_file(library, copy);
+            check(testing::oneLibrarySqlApart(pathToUtf8(copy),
+                                              "UPDATE playlist SET name = 'theirs' WHERE playlist_id = "
+                                                  + std::to_string(playlists[1]) + ";",
+                                              false)
+                      .empty(),
+                  what + ": their copy has their rename");
+            theirs = read(copy);
+            fs::remove(copy);
+        }
+        bool walHadOurs = false;
+        bool acted = false;
+        const auto ours = std::make_shared<ScriptedChange>("onelibrary", "onelibrary", pathToUtf8(library), [&](SaveContext &ctx) {
+            const bool wrote = playlists.size() >= 2
+                && testing::renameOneLibraryPlaylistInSaveApart(ctx, pathToUtf8(stick.pioneer), playlists[0], "ours");
+            walHadOurs = fs::exists(wal) && fs::file_size(wal) > 0;
+            return wrote ? ChangeOutcome::success() : ChangeOutcome::failure("exportLibrary.db not written");
+        });
+        const SaveLoopResult result = saveWithAWait(stick, ours, [&] {
+            return std::make_unique<OtherProgram>(std::vector<fs::path>{stick.pdb}, [&] {
+                writeInPlace(library, theirs);
+                return true;
+            });
+        }, true, &acted);
+        std::cout << "info  " << what << ": " << result.error.toStdString() << "\n";
+        check(!result.error.isEmpty() && result.appliedIds.isEmpty(), what + ": the save went back");
+        check(walHadOurs && acted, what + ": our rename was in its log, and they wrote the database");
+        check(read(library) == theirs, what + ": exportLibrary.db is as the other program left it, nothing of ours played into it");
+        check(fs::exists(wal) && fs::file_size(wal) > 0, what + ": our log stays beside it");
+        check(result.error.contains(QStringLiteral("A change log is still beside "))
+                  && result.error.contains(QStringLiteral(" and may no longer fit it.")),
+              what + ": and that is said: " + result.error.toStdString());
+        check(!result.error.contains(QStringLiteral("damaged")), what + ": the library is not called damaged");
+    }
+
+    // 9. A change that declares exportLibrary.db and writes nothing there, so
+    //    no writer of Seabass's is made on it; rekordbox writes it through its
+    //    own log in the wait (#514 review round 2, M2). Nothing of Seabass's
+    //    was near it: it is not called damaged.
+    {
+        const std::string what = "exportLibrary.db declared, not written, and written by rekordbox in the wait";
+        const Stick stick("declared_only");
+        const fs::path library = pathFromUtf8(testing::oneLibraryDbApart(pathToUtf8(stick.pioneer)));
+        const fs::path wal = pathFromUtf8(pathToUtf8(library) + "-wal");
+        const std::vector<std::int64_t> playlists = testing::oneLibraryPlaylistsApart(pathToUtf8(stick.pioneer));
+        bool acted = false;
+        std::string theirWrite = "no playlist";
+        const SaveLoopResult result = saveWithAWait(
+            stick,
+            std::make_shared<ScriptedChange>("onelibrary", "onelibrary", pathToUtf8(library),
+                                             [](SaveContext &) { return ChangeOutcome::success(); }),
+            [&] {
+                return std::make_unique<OtherProgram>(std::vector<fs::path>{stick.pdb}, [&] {
+                    theirWrite = playlists.empty() ? theirWrite
+                                                   : testing::oneLibraryWriteLeavingLogApart(
+                                                         pathToUtf8(library), "UPDATE playlist SET name = 'theirs' WHERE playlist_id = "
+                                                                                  + std::to_string(playlists[0]) + ";");
+                    return theirWrite.empty();
+                });
+            },
+            false, &acted);
+        check(result.error.isEmpty() && result.appliedIds.size() == 2, what + ": the save landed: " + result.error.toStdString());
+        check(acted && fs::exists(wal) && fs::file_size(wal) > 0, what + ": their write is in the log beside it: " + theirWrite);
+        check(result.warning.contains(QStringLiteral("Another program changed")), what + ": the save says so: " + result.warning.toStdString());
+        check(!result.warning.contains(QStringLiteral("damaged")) && !result.warning.contains(QStringLiteral("own change log")),
+              what + ": and does not call it damaged: " + result.warning.toStdString());
+    }
+
+    // 10. rekordbox writes exportLibrary.db through the log Seabass's writer
+    //     wrote too (#514 review round 2, S1): the log stays, as both
+    //     programs' rows are in it, and a player does not read it, so the
+    //     person is told to open the stick once in rekordbox.
+    {
+        const std::string what = "exportLibrary.db written by Seabass and by rekordbox through one log";
+        const Stick stick("shared_onelibrary_log");
+        const fs::path library = pathFromUtf8(testing::oneLibraryDbApart(pathToUtf8(stick.pioneer)));
+        const fs::path wal = pathFromUtf8(pathToUtf8(library) + "-wal");
+        const std::vector<std::int64_t> playlists = testing::oneLibraryPlaylistsApart(pathToUtf8(stick.pioneer));
+        const std::string dbBefore = read(library);
+        bool acted = false;
+        std::string theirWrite = "no playlists";
+        const auto ours = std::make_shared<ScriptedChange>("onelibrary", "onelibrary", pathToUtf8(library), [&](SaveContext &ctx) {
+            return playlists.size() >= 2
+                    && testing::renameOneLibraryPlaylistInSaveApart(ctx, pathToUtf8(stick.pioneer), playlists[0], "ours")
+                ? ChangeOutcome::success()
+                : ChangeOutcome::failure("exportLibrary.db not written");
+        });
+        const SaveLoopResult result = saveWithAWait(stick, ours, [&] {
+            return std::make_unique<OtherProgram>(std::vector<fs::path>{stick.pdb}, [&] {
+                theirWrite = playlists.size() < 2 ? theirWrite
+                                                  : testing::oneLibraryWriteLeavingLogApart(
+                                                        pathToUtf8(library), "PRAGMA busy_timeout = 2000; UPDATE playlist SET name = 'theirs' "
+                                                                             "WHERE playlist_id = " + std::to_string(playlists[1]) + ";");
+                return theirWrite.empty();
+            });
+        }, false, &acted);
+        check(result.error.isEmpty() && result.appliedIds.size() == 2, what + ": the save landed: " + result.error.toStdString());
+        check(acted, what + ": rekordbox wrote through the log: " + theirWrite);
+        check(read(library) == dbBefore && fs::exists(wal) && fs::file_size(wal) > 0,
+              what + ": nothing is folded into the database, the log stays");
+        const std::string seen = playlists.size() < 2 ? std::string()
+                                                       : oneLibrarySeenNext(library, "SELECT group_concat(name, '/') FROM (SELECT name FROM "
+                                                                                     "playlist WHERE playlist_id IN ("
+                                                                                         + std::to_string(playlists[0]) + ", "
+                                                                                         + std::to_string(playlists[1])
+                                                                                         + ") ORDER BY playlist_id);");
+        check(seen == "ours/theirs" || seen == "theirs/ours", what + ": the next program finds both renames: \"" + seen + "\"");
+        check(result.warning.contains(QStringLiteral(" holds what both programs wrote, and a player does not read it. Open "
+                                                     "the stick once in rekordbox before you play from it.")),
+              what + ": the save says to open it in rekordbox first: " + result.warning.toStdString());
+        check(!result.warning.contains(QStringLiteral("damaged")), what + ": not that it is damaged");
     }
 
     std::cout << (failures == 0 ? "all passed" : std::to_string(failures) + " FAILED") << "\n";

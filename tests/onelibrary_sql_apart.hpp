@@ -25,6 +25,11 @@ namespace seabass::testing
 // "error: " and what went wrong.
 std::string oneLibrarySqlApart(const std::string &db, const std::string &sql, bool readOnly);
 
+// Runs `sql` on `db` as rekordbox does while it keeps the library open: its
+// write goes into the -wal beside the database, which stays as it closes
+// (#514). Empty, or "error: " and what went wrong.
+std::string oneLibraryWriteLeavingLogApart(const std::string &db, const std::string &sql);
+
 // OneLibraryCueWriter::dbPathFor().
 std::string oneLibraryDbApart(const std::string &pioneerRoot);
 

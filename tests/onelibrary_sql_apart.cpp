@@ -28,6 +28,23 @@ std::string oneLibrarySqlApart(const std::string &db, const std::string &sql, bo
     }
 }
 
+std::string oneLibraryWriteLeavingLogApart(const std::string &db, const std::string &sql)
+{
+    using namespace seabass::infrastructure::onelibrary;
+    try {
+        SqlCipherLibrary lib;
+        SqlCipherDb connection(lib, db, false);
+        connection.exec(oneLibraryKeyPragma(db));
+        if (lib.noCheckpointOnClose(connection.handle()) != SQLITE_OK) {
+            return "error: no checkpoint on close could not be set";
+        }
+        connection.exec(sql);
+        return {};
+    } catch (const std::exception &e) {
+        return std::string("error: ") + e.what();
+    }
+}
+
 std::string oneLibraryDbApart(const std::string &pioneerRoot)
 {
     return seabass::infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneerRoot);
