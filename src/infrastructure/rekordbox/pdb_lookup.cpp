@@ -10,6 +10,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <set>
 #include <stdexcept>
 #include <utility>
@@ -69,9 +70,10 @@ void refuseForeignPage(const Pdb::table_t &table, std::uint32_t index)
 {
     const bool ext = table._root()->is_ext();
     const int type = ext ? static_cast<int>(table.type_ext()) : static_cast<int>(table.type());
-    throw ForeignPage(std::string(ext ? "exportExt.pdb" : "export.pdb") + " is damaged: page " + std::to_string(index) + " is listed as one of table "
-                             + std::to_string(type)
-                             + " but is not, so what it held is unknown. Export your library from rekordbox again");
+    std::cerr << "warning: " << (ext ? "exportExt.pdb" : "export.pdb") << ": page " << index
+              << " is listed as one of table " << type << " but is not\n";
+    throw ForeignPage("Part of the rekordbox library on this stick is damaged, so nothing was changed in it. Export to "
+                      "the stick again from rekordbox.");
 }
 
 std::optional<std::int64_t> pageRowsEnd(Pdb::page_t &page)

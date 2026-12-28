@@ -576,7 +576,7 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
         }
         if (pdbChanged) {
             if (!pdb->commit()) {
-                return ChangeOutcome::failure(QStringLiteral("could not write export.pdb"));
+                return ChangeOutcome::failure(QString::fromStdString(pdb->notWrittenText()));
             }
             pdbSession->noteItemApplied();
         }

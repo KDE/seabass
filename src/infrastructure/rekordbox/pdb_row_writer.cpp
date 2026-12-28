@@ -3153,6 +3153,8 @@ PdbRowWriter::NameTableIndex &PdbRowWriter::nameIndex(uint32_t tableType) const
                                     const auto [id, name] = lookupRowName(body);
                                     noteNameRow(index, id, name, {page, row});
                                 });
+        } catch (const ForeignPage &) {
+            throw;  // says what to do itself
         } catch (const std::exception &) {
             throwIfDamagedBefore(m_pdbPath, tableType, [](kaitai::kstruct *body) { (void)lookupRowName(body); });
             throw;
@@ -3173,6 +3175,8 @@ PdbRowWriter::AlbumTableIndex &PdbRowWriter::albumIndex() const
                     noteAlbumRow(index, album->id(), album->artist_id(), sqlText(album->name()), {page, row});
                 }
             });
+        } catch (const ForeignPage &) {
+            throw;  // says what to do itself
         } catch (const std::exception &) {
             throwIfDamagedBefore(m_pdbPath, AlbumsTableType, [](kaitai::kstruct *body) {
                 if (auto *album = dynamic_cast<Pdb::album_row_t *>(body)) {
@@ -5069,6 +5073,17 @@ std::string PdbRowWriter::addedRowsRefusal() const
         }
     }
     return {};
+}
+
+std::string PdbRowWriter::notWrittenText(const std::string &forWhat) const
+{
+    std::string text = "Could not write " + pathToUtf8(pathFromUtf8(m_pdbPath).filename());
+    text += (forWhat.empty() ? "" : " for " + forWhat) + ". ";
+    text += m_commitRefusal;
+    if (text.back() != '.') {
+        text += '.';
+    }
+    return text;
 }
 
 bool PdbRowWriter::commit()

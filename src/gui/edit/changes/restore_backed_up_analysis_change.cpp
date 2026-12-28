@@ -708,7 +708,7 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
         }
         if (!pdbTempoRows.empty()) {
             if (!pdbRows->commit()) {
-                return ChangeOutcome::failure(QStringLiteral("Could not write export.pdb for %1.").arg(subject()));
+                return ChangeOutcome::failure(QString::fromStdString(pdbRows->notWrittenText(subject().toStdString())));
             }
             rekordboxSession->noteItemApplied();
             catalogs.invalidate("rekordbox", pioneer);

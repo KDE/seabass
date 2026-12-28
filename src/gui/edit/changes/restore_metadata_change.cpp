@@ -385,8 +385,10 @@ AnnotationOutcome applyAnnotation(SaveContext &ctx, RestoreWriterContext &writer
                                  " (\"" + proposal.stickTrack.title + "\"); its rating was not written");
             } else if (!rows.commit()) {
                 ctx.log().record(std::string(LogTag) + ": FAILED to write the restored rating into " + pdbPath +
-                                 " for \"" + proposal.stickTrack.title + "\"");
+                                 " for \"" + proposal.stickTrack.title + "\": " + rows.commitRefusal());
                 outcome.ok = false;
+                outcome.error = QString::fromStdString(
+                    rows.notWrittenText("the restored rating of \"" + proposal.stickTrack.title + "\""));
             } else {
                 // Into the session's write root -- the scratch copy of
                 // export.pdb when this save has one. It has to be
@@ -407,6 +409,8 @@ AnnotationOutcome applyAnnotation(SaveContext &ctx, RestoreWriterContext &writer
             ctx.log().record(std::string(LogTag) + ": DeviceLibrary rating write failed for \"" +
                              proposal.stickTrack.title + "\": " + e.what());
             outcome.ok = false;
+            outcome.error = QStringLiteral("The restored rating could not be written into export.pdb for \"%1\": %2")
+                                .arg(QString::fromStdString(proposal.stickTrack.title), QString::fromUtf8(e.what()));
           }
         }
         // The mirror is the other half of the same library, and it is

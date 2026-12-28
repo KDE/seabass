@@ -1450,7 +1450,7 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
             };
             if (pdbBack && pdbBack->values) {
                 if (!pdbRows->commit()) {
-                    return ChangeOutcome::failure(QStringLiteral("Could not write export.pdb for %1.").arg(subject()));
+                    return ChangeOutcome::failure(QString::fromStdString(pdbRows->notWrittenText(subject().toStdString())));
                 }
                 const infrastructure::rekordbox::PdbRowWriter back(exportPdbUnder(rekordboxSession->writeRoot()));
                 for (const std::int64_t row : pdbBack->ids) {

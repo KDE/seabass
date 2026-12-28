@@ -843,7 +843,7 @@ ChangeOutcome RelinkMovedFileChange::apply(SaveContext &ctx)
                 }
             }
             if (!pdb.commit()) {
-                return ChangeOutcome::failure(QStringLiteral("could not write export.pdb"));
+                return ChangeOutcome::failure(QString::fromStdString(pdb.notWrittenText()));
             }
             session.noteItemApplied();
         }

@@ -30,7 +30,7 @@ void RekordboxCleanupWriter::removeTrackReplacingWith(const std::string &doomedT
     writer.reassignPlaylistMemberships(doomedId, survivorId);
     writer.removeTrack(doomedId);
     if (!writer.commit()) {
-        throw std::runtime_error("failed to write " + pdbPath);
+        throw std::runtime_error(writer.notWrittenText());
     }
 }
 

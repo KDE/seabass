@@ -778,6 +778,9 @@ public:
     // Why the last commit() returned false, in a plain sentence; empty
     // after one that wrote the file.
     const std::string &commitRefusal() const { return m_commitRefusal; }
+    // The same as whole sentences for the DJ: "Could not write export.pdb
+    // for X. Why, and what to do." `forWhat` empty: without the "for X".
+    std::string notWrittenText(const std::string &forWhat = {}) const;
 
     // Closes one edit of a writer that several edits share, as a save's
     // changes share one (sharedPdbRows()): does to the pages written since

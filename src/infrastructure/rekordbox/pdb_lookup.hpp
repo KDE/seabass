@@ -73,8 +73,8 @@ void forEachDataPage(rekordbox_pdb_t::table_t &table, Visitor visitDataPage, For
     }
 }
 
-// A page listed as one of a table's is not. Its message says what happened
-// and what to do.
+// A page listed as one of a table's is not. Its message is for the DJ: what
+// happened and what to do. Which page of which table goes to stderr.
 class ForeignPage : public std::runtime_error
 {
 public:

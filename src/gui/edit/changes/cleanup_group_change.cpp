@@ -1082,7 +1082,7 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
                            + " had every field the plan would fill already");
             } else {
                 if (!fieldWriter.commit()) {
-                    return ChangeOutcome::failure("failed to write " + QString::fromStdString(pdbPath));
+                    return ChangeOutcome::failure(QString::fromStdString(fieldWriter.notWrittenText()));
                 }
                 w.session.noteItemApplied();
                 log.record("cleanup: propagated missing bpm/key/artwork onto survivor track id=" + survivorId);
@@ -1392,10 +1392,12 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
             if (secondaryFormat == "rekordbox" && plan.playCountForSurvivor) {
                 infrastructure::rekordbox::PdbRowWriter playWriter(sw.effectiveRoot + "/rekordbox/export.pdb");
                 if (!playWriter.setTrackPlayCount(static_cast<uint32_t>(std::stoul(targets.survivorSourceId)),
-                                                  *plan.playCountForSurvivor)
-                    || !playWriter.commit()) {
+                                                  *plan.playCountForSurvivor)) {
                     throw std::runtime_error("no rekordbox row id=" + targets.survivorSourceId
                                              + " took the play count");
+                }
+                if (!playWriter.commit()) {
+                    throw std::runtime_error(playWriter.notWrittenText());
                 }
                 sw.session.noteItemApplied();
                 log.record("cleanup: merged the play count onto the rekordbox survivor row id="

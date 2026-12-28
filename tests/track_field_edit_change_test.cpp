@@ -1953,5 +1953,43 @@ int main(int argc, char **argv)
         std::cout << "case 33 (a genre edit over a damaged genres table is left alone, the rest saves) OK\n";
     }
 
+    // 34. A page of export.pdb's artists that says it is of another table
+    //     (#568): nothing is written into the file, a rating neither, and
+    //     the page says why and what to do, not only that it failed.
+    if (runs(34)) {
+        FixtureStick s(fixture, "seabass_track_edit_page_of_another_table");
+        const std::string file = s.threeCatalogTrack().filePath;
+        const auto change = ratingChange(s, file, 2);
+        std::string bytes = fileBytes(s.pdb());
+        const auto u32 = [&](std::size_t at) {
+            std::size_t value = 0;
+            for (std::size_t i = 4; i-- > 0;) {
+                value = value << 8 | static_cast<unsigned char>(bytes[at + i]);
+            }
+            return value;
+        };
+        const std::size_t pageSize = u32(4);
+        bool damaged = false;
+        for (std::size_t t = 0; t < u32(8); ++t) {
+            const std::size_t entry = 28 + 16 * t;
+            if (u32(entry) == 2) {  // the artists; its first page holds no rows
+                bytes[u32(u32(entry + 8) * pageSize + 12) * pageSize + 8] = '\x63';
+                damaged = true;
+                break;
+            }
+        }
+        assert(damaged);
+        write(s.pdb(), bytes);
+        const auto result = saveChanges({change}, s.pioneerQ(), s.engineQ());
+        if (!result.error.contains(QStringLiteral("Could not write export.pdb. Part of the rekordbox library on this "
+                                                  "stick is damaged, so nothing was changed in it. Export to the stick "
+                                                  "again from rekordbox."))) {
+            std::cerr << "error: \"" << result.error.toStdString() << "\"\n";
+            assert(false && "the save says why and what to do");
+        }
+        assert(result.rolledBack && fileBytes(s.pdb()) == bytes);
+        std::cout << "case 34 (a page of another table: the save says why) OK\n";
+    }
+
     return 0;
 }

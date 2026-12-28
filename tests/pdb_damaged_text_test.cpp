@@ -30,6 +30,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "infrastructure/rekordbox/rekordbox_cleanup_writer.hpp"
 #include "infrastructure/rekordbox/track_files.hpp"
 #include "scratch_path.hpp"
 
@@ -553,13 +554,33 @@ void foreignPageCase(const fs::path &pdb, const std::string &bytes, const Read &
         PdbRowWriter writer(pathToUtf8(pdb));
         (void)writer.createPlaylist(0, "Zzother", false);
         assert(!writer.commit());
-        if (writer.commitRefusal().find("is damaged") == std::string::npos
-            || writer.commitRefusal().find("Export your library from rekordbox again") == std::string::npos) {
+        const std::string why = "Part of the rekordbox library on this stick is damaged, so nothing was changed in "
+                                "it. Export to the stick again from rekordbox.";
+        if (writer.commitRefusal() != why || writer.notWrittenText() != "Could not write export.pdb. " + why
+            || writer.notWrittenText("\"T\"") != "Could not write export.pdb for \"T\". " + why) {
             std::cerr << "said: " << writer.commitRefusal() << "\n";
             assert(false && "the refusal says what is wrong and what to do");
         }
     }
     assert(bytesOf(pdb) == damaged);
+    {
+        // The removal of Clean Up, stopped by a page of a table it has no
+        // use for.
+        const std::string artistsDamaged = ofAnotherTable(bytes, placeOf(bytes, "Zzartist03"));
+        write(pdb, artistsDamaged);
+        std::string said;
+        try {
+            infrastructure::rekordbox::RekordboxCleanupWriter(pioneer).removeTrackReplacingWith(
+                whole.added(4)->sourceId, whole.added(5)->sourceId);
+        } catch (const std::exception &e) {
+            said = e.what();
+        }
+        if (said.find("Could not write export.pdb. Part of the rekordbox library on this stick is damaged") != 0) {
+            std::cerr << "said: " << said << "\n";
+            assert(false && "Clean Up says why");
+        }
+        assert(bytesOf(pdb) == artistsDamaged);
+    }
     std::cout << "a page of another table OK\n";
 }
 

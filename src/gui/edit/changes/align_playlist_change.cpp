@@ -744,7 +744,7 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                 }
                 if (cleared + appended > 0) {
                     if (!rows.commit()) {
-                        return ChangeOutcome::failure(QStringLiteral("could not write export.pdb"));
+                        return ChangeOutcome::failure(QString::fromStdString(rows.notWrittenText()));
                     }
                     session.noteItemApplied();
                     removed += static_cast<int>(cleared);

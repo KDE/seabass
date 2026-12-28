@@ -2276,7 +2276,7 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
             }
             if (!ids.empty()) {
                 if (!rows.commit()) {
-                    return ChangeOutcome::failure(QStringLiteral("Could not write export.pdb for %1.").arg(subject()));
+                    return ChangeOutcome::failure(QString::fromStdString(rows.notWrittenText(subject().toStdString())));
                 }
                 session.noteItemApplied();
                 catalogs.invalidate("rekordbox", pioneer);

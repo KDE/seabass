@@ -869,7 +869,7 @@ ChangeOutcome TrackFieldEditChange::apply(SaveContext &ctx)
                 }
             }
             if (!pdb->commit()) {
-                return ChangeOutcome::failure(QStringLiteral("Could not write export.pdb."));
+                return ChangeOutcome::failure(QString::fromStdString(pdb->notWrittenText()));
             }
             pdbSession->noteItemApplied();
             // The origin ledger records export.pdb's ratings and comments
