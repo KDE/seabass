@@ -91,7 +91,7 @@ LibraryCatalogCache::CatalogStamp realMtime(const std::string &format, const std
 {
     const fs::path file = LibraryCatalogCache::catalogFile(format, path);
     const auto time = infrastructure::toSystemClock(seabass::infrastructure::lastWriteTime(file));
-    return {time, infrastructure::StickDatabaseStamp::of(file)};
+    return {time, infrastructure::StickDatabaseStamp::ofRead(file)};
 }
 
 // The analysis files a cue pass over `tracks` reads: each row's .DAT and

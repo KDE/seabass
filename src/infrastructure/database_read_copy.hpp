@@ -26,6 +26,7 @@
 #include <thread>
 
 #include "application/ports/cancellation_token.hpp"
+#include "infrastructure/file_holders.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/paths/shared_read_stream.hpp"
@@ -488,6 +489,49 @@ struct StickDatabaseStamp
         journal += "-journal";
         return {fileStamp(db, 100), fileStamp(wal, 32), fileStamp(journal, 32)};
     }
+
+    // Past this a file another program has open keeps its first bytes in
+    // ofRead(): a page does not wait on its hash.
+    static constexpr std::uintmax_t HeldWholeBudget = 32u << 20;
+
+    // As of(), for a read that shows what it read (#522): the read copies,
+    // the catalog cache. On FAT and exFAT under Windows a program that has
+    // a file open writes it without moving its time until it lets go
+    // (mayTrustTimeOf(), #520). A commit in rollback mode still changes the
+    // database's first bytes (its change counter), but a WAL commit after
+    // the -wal started over leaves the -wal's size and first bytes as they
+    // were, and a write inside export.pdb leaves its size and first page.
+    // So while another program has one of those open, or that can't be
+    // told, it is stamped by all of its content: a -wal is a few MB, a
+    // journal less, export.pdb ~1 ms a MB. The database itself never is: a
+    // whole m.db can be hundreds of MB, read at every read. Not past
+    // HeldWholeBudget either. Off Windows nobody has it, as Windows would
+    // say, and this is of(). Not for a save's comparisons, which have
+    // their own (stampCatalog(), ContentStamp).
+    static StickDatabaseStamp ofRead(const std::filesystem::path &db)
+    {
+        StickDatabaseStamp stamp = of(db);
+        // A library file that is not SQLite: export.pdb.
+        const bool sqlite = db.extension() != ".pdb" && db.extension() != ".PDB";
+        for (const auto &[member, suffix] : {std::pair{&StickDatabaseStamp::db, ""}, std::pair{&StickDatabaseStamp::wal, "-wal"},
+                                             std::pair{&StickDatabaseStamp::journal, "-journal"}}) {
+            File &is = stamp.*member;
+            if ((sqlite && member == &StickDatabaseStamp::db) || !is.looked || !is.present || !is.headRead
+                || is.size > HeldWholeBudget) {
+                continue;
+            }
+            std::filesystem::path file = db;
+            file += suffix;
+            if (mayTrustTimeOf(pathToUtf8(file))) {
+                continue;
+            }
+            // Where it can't be read whole, its first bytes stand, as before.
+            if (auto whole = undoWholeHashOfFile(file)) {
+                is.head = "whole:" + *whole;
+            }
+        }
+        return stamp;
+    }
 };
 
 // No copy could be taken: the database was written to during every try.
@@ -533,6 +577,11 @@ inline std::function<bool(const std::string &database, std::chrono::milliseconds
 // read a moment before; reads that wait for each other share one.
 // A save's own reads of what it writes never come here (ReadFor::Writing
 // in StickDatabaseRead): they read the live file.
+//
+// The stamp is StickDatabaseStamp::ofRead(): while another program has
+// the -wal open, whose writes may leave its time, size and first bytes as
+// they were (#522), the -wal is stamped by all of its content, at every
+// look, for as long as that program has it.
 //
 // A copy is taken -wal first and database last (DatabaseReadCopy), so a
 // checkpoint between the two leaves pages in both, which reads the same,
@@ -596,13 +645,13 @@ private:
         const Clock::time_point asked = now();
         // Not later than `before` was taken: its time is at least that old.
         Clock::time_point seen = asked;
-        StickDatabaseStamp before = StickDatabaseStamp::of(db);
+        StickDatabaseStamp before = StickDatabaseStamp::ofRead(db);
         // Whether a write from here on may leave `before` as it is: asked
         // when it is taken, as a slow stick's copy outlasts the answer.
         bool mayHide = timeMayHide(before);
         const auto lookAgain = [&] {
             seen = now();
-            before = StickDatabaseStamp::of(db);
+            before = StickDatabaseStamp::ofRead(db);
             mayHide = timeMayHide(before);
         };
         std::optional<Snapshot> unsure;
@@ -665,7 +714,7 @@ private:
                 } catch (const std::filesystem::filesystem_error &e) {
                     // A journal removed, or the database replaced, between
                     // looking and copying is a change like any other.
-                    if (e.code() != std::errc::no_such_file_or_directory || StickDatabaseStamp::of(db) == before) {
+                    if (e.code() != std::errc::no_such_file_or_directory || StickDatabaseStamp::ofRead(db) == before) {
                         throw;
                     }
                 } catch (const StickFileUnlookable &) {
@@ -677,7 +726,7 @@ private:
                     copyHookForTesting()();
                 }
                 const Clock::time_point lookedAgain = now();
-                const StickDatabaseStamp after = StickDatabaseStamp::of(db);
+                const StickDatabaseStamp after = StickDatabaseStamp::ofRead(db);
                 const bool afterMayHide = timeMayHide(after);
                 looked = after.db.looked && after.wal.looked && after.journal.looked;
                 bool good = copy && after == before;

@@ -79,12 +79,14 @@ namespace
 // keys its rows on (#422), the file's size, time and head and those of its
 // -wal and -journal. A rewrite that keeps the time (FAT32 keeps it to two
 // seconds) is still another file, and so is a commit a player left in the
-// -wal alone. A file that is not there stamps as not there.
+// -wal alone. A file that is not there stamps as not there. While another
+// program has a -wal or export.pdb open, by its whole content (ofRead(),
+// #522).
 using CatalogStamp = infrastructure::StickDatabaseStamp;
 
 CatalogStamp catalogStampOf(const std::string &path)
 {
-    return CatalogStamp::of(pathFromUtf8(path));
+    return CatalogStamp::ofRead(pathFromUtf8(path));
 }
 
 // What the planner is handed as the catalog's time: its database file's.

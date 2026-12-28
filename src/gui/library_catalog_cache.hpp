@@ -158,8 +158,11 @@ public:
     // another program committing while Seabass reads, which Seabass does
     // not guard against (it assumes it is the stick's only writer while
     // mounted); a player cannot, as a stick is not pulled, written and
-    // put back within two seconds. A test's fake stamps carry the mtime
-    // alone.
+    // put back within two seconds. While another program has the -wal or
+    // export.pdb open (Engine DJ, rekordbox), they are stamped by their
+    // whole content: its writes may not move their time until it lets go
+    // (StickDatabaseStamp::ofRead(), #522). A test's fake stamps carry the
+    // mtime alone.
     struct CatalogStamp
     {
         std::chrono::system_clock::time_point mtime;
