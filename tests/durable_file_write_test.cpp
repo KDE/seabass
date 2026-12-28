@@ -282,6 +282,88 @@ int main()
         std::cout << "case 8 (a directory flush left for later happens exactly once) OK\n";
     }
 
+#if defined(__linux__)
+    // On FAT a renamed file's entry is empty until the filesystem is flushed
+    // (#542): flushed once the file has its name, then the folder.
+    {
+        using seabass::infrastructure::FolderFlushStep;
+        using seabass::infrastructure::setFolderFlushForTests;
+        const fs::path dir = root / "fat";
+        fs::create_directories(dir);
+        const std::string folder = seabass::pathToUtf8(dir);
+        const fs::path library = dir / "export.pdb";
+        const std::string libraryPath = seabass::pathToUtf8(library);
+        writeFile(library, "old");
+        std::string steps;
+        bool fat = true;
+        int lost = 0;
+        std::string expected = "new";
+        const auto watch = [&](FolderFlushStep step, const std::string &asked) {
+            assert(asked == folder);
+            if (step == FolderFlushStep::IsFat) {
+                return fat ? 1 : 0;
+            }
+            for (const auto &entry : fs::directory_iterator(dir)) {
+                assert(seabass::pathToUtf8(entry.path()).find(".tmp-") == std::string::npos && "flushed after the rename");
+            }
+            assert(readFile(library) == expected && "flushed after the rename");
+            steps += step == FolderFlushStep::Filesystem ? "filesystem " : "folder ";
+            return step == FolderFlushStep::Filesystem ? lost : 0;
+        };
+        setFolderFlushForTests(watch);
+        assert(writeFileDurablyAtomic(libraryPath, "new"));
+        assert(steps == "filesystem folder ");
+
+        // Not on FAT: the folder alone, as ever.
+        fat = false;
+        steps.clear();
+        expected = "newer";
+        assert(writeFileDurablyAtomic(libraryPath, "newer"));
+        assert(steps == "folder ");
+        fat = true;
+
+        // A batch: after its last rename.
+        steps.clear();
+        expected = "newest";
+        {
+            seabass::infrastructure::DeferredDurableWrites batch;
+            std::string error;
+            assert(batch.write(seabass::pathToUtf8(dir / "cover.jpg"), "a cover") && batch.write(libraryPath, "newest"));
+            assert(steps.empty() && batch.commit(error));
+        }
+        assert(steps == "filesystem folder ");
+
+        // A pair whose first file leaves the flush to the second: once.
+        steps.clear();
+        {
+            const std::string ext = seabass::pathToUtf8(dir / "ANLZ0000.EXT");
+            const std::string dat = seabass::pathToUtf8(dir / "ANLZ0000.DAT");
+            PendingDirectorySync pending(ext);
+            assert(writeFileDurablyAtomicDirectoryLater(ext, "ext") && steps.empty());
+            assert(writeFileDurablyAtomic(dat, "dat"));
+            pending.coveredBy(dat);
+        }
+        assert(steps == "filesystem folder ");
+
+        // It fails: answered, with why, and the folder is flushed all the same.
+        lost = EIO;
+        steps.clear();
+        // The system says a lost write once: a writer that flushes its files
+        // later still hears of it, one on another filesystem does not.
+        const seabass::infrastructure::LateCloses sameStick(seabass::pathToUtf8(root / "elsewhere"));
+        const seabass::infrastructure::LateCloses otherStick("/proc");
+        std::error_code why;
+        assert(!seabass::infrastructure::fsyncDirectoryContaining(libraryPath, &why));
+        assert(why == std::errc::io_error && steps == "filesystem folder ");
+        assert(sameStick.failure() == std::errc::io_error && !otherStick.failure());
+        std::error_code later;
+        assert(seabass::infrastructure::flushFilesystemOfChecked(seabass::pathToUtf8(root), later, &sameStick)
+               == FilesystemFlush::Failed);
+        setFolderFlushForTests({});
+        std::cout << "case 8b (on FAT the filesystem is flushed after a rename) OK\n";
+    }
+#endif
+
     // A durable write closes its file later and on another thread (on a FAT
     // stick mounted with "flush" every close sleeps a tenth of a second),
     // never an SQLite file's, and flushFilesystemOf() waits for the closes.
