@@ -247,22 +247,26 @@ std::string lastCheckProblem(const Track &source, const Track &target, const std
     }
     // 3. Nothing twice at a place either side holds once. Engine holds a
     // memory cue as a pad and as its cue point, so only its pads count;
-    // the other side's pads and memory cues count apart.
+    // the other side's pads and memory cues count apart. Twice is within
+    // the fallback tolerance (60 ms, which holds the 52 ms an MP3 decoder
+    // shifts by), not half a beat: two hot cues 100 ms apart on two pads
+    // are two cues (round 4 of the review, S1).
+    const double twiceMs = std::min(placeMs, CueFallbackToleranceMs);
     for (const CuePoint &cue : after) {
         if (ontoEngine && !onPad(cue)) {
             continue;
         }
-        const int now = countAt(after, cue, placeMs, ontoEngine, !ontoEngine);
-        const int before = countAt(had, cue, placeMs, ontoEngine, !ontoEngine);
+        const int now = countAt(after, cue, twiceMs, ontoEngine, !ontoEngine);
+        const int before = countAt(had, cue, twiceMs, ontoEngine, !ontoEngine);
         // Onto Engine, as often as the source holds it as one kind: a loop
         // rekordbox holds as a hot loop and as a memory loop is one loop
         // (Engine's import gives that memory loop no slot of its own).
-        int there = countAt(from, cue, placeMs, true, false);
+        int there = countAt(from, cue, twiceMs, true, false);
         if (ontoEngine) {
             there = 0;
             for (const CuePoint &own : from) {
-                if (atPlace(own, cue, placeMs)) {
-                    there = std::max(there, countOfKind(from, own, placeMs));
+                if (atPlace(own, cue, twiceMs)) {
+                    there = std::max(there, countOfKind(from, own, twiceMs));
                 }
             }
         }
@@ -291,6 +295,16 @@ std::string lastCheckProblem(const Track &source, const Track &target, const std
     // or is said to stay out.
     for (const CuePoint &cue : from) {
         if (!onPad(cue) && !cue.isLoop) {
+            continue;
+        }
+        // Engine DJ's import keeps one loop a start: a memory loop that
+        // starts where a hot loop of the source starts is held by it, and
+        // never arrives on its own (as translateCuesForEngine does; round 4
+        // of the review, S1).
+        const bool heldByHotLoop = ontoEngine && !onPad(cue) && std::any_of(from.begin(), from.end(), [&](const CuePoint &c) {
+            return onPad(c) && c.isLoop && std::abs(c.positionMs - cue.positionMs) < 1.0;
+        });
+        if (heldByHotLoop) {
             continue;
         }
         if (!holdsAt(after, cue, toleranceMs) && !holdsAt(saidOut, cue, toleranceMs) && !saysSo(cue)) {

@@ -684,14 +684,12 @@ std::string describePadsGone(const std::vector<CuePoint> &written, const Track &
     std::vector<std::size_t> order(pads.size());
     std::iota(order.begin(), order.end(), std::size_t{0});
     std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return pads[a] < pads[b]; });
-    const std::size_t shown = pads.size() > 3 ? 3 : pads.size();
+    // Every one: at most eight, and "and 2 more" would name neither
+    // (round 4 of the review, S1).
     std::string list;
-    for (std::size_t i = 0; i < shown; ++i) {
-        list += (i == 0 ? "" : (i + 1 == shown && shown == pads.size() ? " and " : ", "))
-            + std::to_string(pads[order[i]]) + " (" + formatCuePosition(places[order[i]]) + ")";
-    }
-    if (pads.size() > shown) {
-        list += " and " + std::to_string(pads.size() - shown) + " more";
+    for (std::size_t i = 0; i < pads.size(); ++i) {
+        list += (i == 0 ? "" : (i + 1 == pads.size() ? " and " : ", ")) + std::to_string(pads[order[i]]) + " ("
+            + formatCuePosition(places[order[i]]) + ")";
     }
     return "If " + catalogDisplayName(winner.format) + " wins, " + catalogDisplayName(target.format) + "'s "
         + (pads.size() == 1 ? "pad " + list + " goes." : "pads " + list + " go.");
