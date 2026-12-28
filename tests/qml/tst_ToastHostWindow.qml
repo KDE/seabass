@@ -135,6 +135,36 @@ TestCase {
 
     // A mounted stick holds the path: the window's own lookup names it,
     // and a whole save says "Saved to <stick>" with its text under it.
+    // "Your staged changes are still there" is untrue once the stick is
+    // pulled again: the removed notice takes it off the card, up or
+    // waiting (the notice holds the card, and Discard Changes may follow).
+    function test_theStickBackNoticeGoesWhenTheStickIsPulledAgain() {
+        const win = makeWindow();
+        const host = findChild(win, "toastHost");
+        const removed = findChild(win, "stickRemovedDialog");
+        verify(removed !== null);
+        const back = "USB Stick WS is back. Your staged changes are still there.";
+        EditSessionRegistry.stickReturnedQuietly("WS", true);
+        compare(host.title, back);
+        removed.open();
+        tryCompare(removed, "opened", true);
+        verify(!(host.showing && host.title === back), "not up: " + host.showing + " " + host.title);
+        removed.close();
+        tryCompare(removed, "visible", false);
+
+        host.clear();
+        win.sayDone("The track stopped.", {kind: "warning"});
+        EditSessionRegistry.stickReturnedQuietly("WS", true);
+        compare(host.queue.length, 1, "it waits");
+        removed.open();
+        tryCompare(removed, "opened", true);
+        compare(host.queue.length, 0, "nor waiting");
+        compare(host.title, "The track stopped.", "what else is up stays");
+        removed.close();
+        tryCompare(removed, "visible", false);
+        host.clear();
+    }
+
     function test_aMountedStickIsNamed() {
         const win = makeWindow();
         const root = controllerFixture.jobStick("TOASTNAMED");

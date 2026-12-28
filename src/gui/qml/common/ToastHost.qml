@@ -26,14 +26,16 @@ import SeabassGui
 //   title, line: the card's two lines. Without a title, `text` is the
 //         title alone; with one, `text` is the second line unless `line`
 //         is given.
+//   tag: a name to take it off the card again with forget(tag), up or
+//         waiting (a notice that a later event makes untrue).
 //   savedTo: the catalog path a whole save went to. Where stickNameFor()
 //         names the stick for certain, the title says "Saved to <stick>"
 //         and `text` goes under it; a folder or a computer library is no
 //         stick and keeps `text` as the title.
 //
 // Nothing pushes away what is up: a new message waits in one queue,
-// warnings first, then in the order said, and a text that is up or waiting
-// is not queued again. A done or an info gives way after 3 s when another
+// warnings first, then in the order said. A text said again goes to the
+// end of that order, also when it is up, so the last word is the last said. A done or an info gives way after 3 s when another
 // waits; a warning keeps its own time. A warning stays 10 s, the others
 // 6 s, and a long text longer (60 ms a character, up to 20 s). The pointer
 // resting on the card, the keyboard on its close button or a modal dialog
@@ -103,7 +105,7 @@ Item {
         }
         const whole = line.length > 0 ? title + "\n" + line : title;
         return {kind: kind, title: title, line: line, text: said, whole: whole,
-                duration: host.durationFor(kind, whole)};
+                tag: typeof o.tag === "string" ? o.tag : "", duration: host.durationFor(kind, whole)};
     }
 
     function say(text, options) {
@@ -112,10 +114,8 @@ Item {
             internal.show(message);
             return;
         }
-        if (internal.current.whole === message.whole || internal.queue.some((m) => m.whole === message.whole)) {
-            return;
-        }
-        const queue = internal.queue.slice();
+        // Said again: to the end, not dropped (and not twice in line).
+        const queue = internal.queue.filter((m) => m.whole !== message.whole);
         if (message.kind === "warning") {
             const firstOther = queue.findIndex((m) => m.kind !== "warning");
             queue.splice(firstOther < 0 ? queue.length : firstOther, 0, message);
@@ -140,6 +140,23 @@ Item {
             internal.show(next);
         } else {
             internal.shown = false;
+            // Space on the X keeps its focus while disabled; the next
+            // message would give it the active focus back and be held.
+            closeButton.focus = false;
+        }
+    }
+
+    // Takes what was said with this tag off the card: waiting, or up (the
+    // next one then takes over, as when it is dismissed).
+    function forget(tag) {
+        if (typeof tag !== "string" || tag.length === 0) {
+            return;
+        }
+        if (internal.queue.some((m) => m.tag === tag)) {
+            internal.queue = internal.queue.filter((m) => m.tag !== tag);
+        }
+        if (internal.shown && internal.current.tag === tag) {
+            host.dismiss();
         }
     }
 
@@ -165,9 +182,10 @@ Item {
             return WindowToast.modals.some((p) => p !== inside && p.visible);
         }
         // A done or an info that has been up its giveWayAfter, counted
-        // while not held, goes for what waits.
+        // while not held, goes for what waits; never while held (the
+        // text would change under the pointer, and a click close it unread).
         function giveWayIfDue() {
-            if (internal.shown && internal.queue.length > 0 && internal.current.kind !== "warning"
+            if (internal.shown && !host.held && internal.queue.length > 0 && internal.current.kind !== "warning"
                     && (1 - internal.remaining) * internal.current.duration >= host.giveWayAfter) {
                 host.dismiss();
             }
@@ -221,6 +239,7 @@ Item {
             countdown.pause();
         } else {
             countdown.resume();
+            internal.giveWayIfDue();
         }
     }
 
@@ -398,7 +417,9 @@ Item {
         MouseArea {
             objectName: "toastClickArea"
             anchors.fill: parent
-            enabled: internal.shown
+            // While it fades too: a double click's second click is the
+            // card's, not the row's under it.
+            enabled: card.visible
             acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
             onClicked: host.dismiss()
         }

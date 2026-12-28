@@ -770,6 +770,7 @@ ApplicationWindow {
     // The stick a library is being edited on was pulled: global, so it
     // shows whatever page is up.
     StickRemovedDialog {
+        objectName: "stickRemovedDialog"
         session: EditSessionRegistry.stickRemovedSession
         onDiscardRequested: {
             var removed = EditSessionRegistry.stickRemovedSession;
@@ -780,6 +781,8 @@ ApplicationWindow {
             stackView.pop(null);
         }
         onUnderstood: EditSessionRegistry.acknowledgeStickReturned()
+        // "Your staged changes are still there" is no longer certain.
+        onAboutToShow: toastHost.forget("stickBack")
     }
 
     // The same stick came back, verified by its hardware identity: the
@@ -788,7 +791,8 @@ ApplicationWindow {
         target: EditSessionRegistry
         function onStickReturnedQuietly(stickLabel, staged) {
             window.sayDone((stickLabel.length > 0 ? "USB Stick " + stickLabel : "The USB Stick")
-                           + " is back." + (staged ? " Your staged changes are still there." : ""), {kind: "info"});
+                           + " is back." + (staged ? " Your staged changes are still there." : ""),
+                           {kind: "info", tag: "stickBack"});
         }
         // A task pulled before it wrote anything runs again on its own.
         // It runs again by itself and nothing is asked of anyone: a notice.

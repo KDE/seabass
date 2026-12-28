@@ -1527,6 +1527,18 @@ TestCase {
         verify(findChild(page, "mergeTrackItem").visible && findChild(page, "findMatchingItem").visible);
         compare(findChild(page, "removeFromPlaylistItem").visible, true);
         menu.close();
+        // Merge's two popups stay open long: the window's card holds its
+        // time under them as under a dialog (#546).
+        for (const name of ["mergePickerPopup", "mergeReviewPopup"]) {
+            const popup = findChild(page, name);
+            verify(popup !== null, name);
+            popup.open();
+            tryCompare(popup, "opened", true);
+            verify(WindowToast.modals.includes(popup), name + " holds the card");
+            popup.close();
+            tryCompare(popup, "visible", false);
+            verify(!WindowToast.modals.includes(popup), name + " lets it go");
+        }
         cleanupExperimental();
     }
 

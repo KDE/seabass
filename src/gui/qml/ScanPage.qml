@@ -9487,7 +9487,11 @@ Page {
             // underneath once this closes.
             PanelPopup {
                 id: mergePickerPopup
+                objectName: "mergePickerPopup"
                 modal: true
+                // Open long: the window's card holds its time (#546).
+                onVisibleChanged: visible ? WindowToast.modalOpened(mergePickerPopup) : WindowToast.modalClosed(mergePickerPopup)
+                Component.onDestruction: WindowToast.modalClosed(mergePickerPopup)
                 focus: true
                 // Centred on the window, like every dialog.
                 parent: Overlay.overlay
@@ -9599,7 +9603,11 @@ Page {
             // this one manually-chosen pair via planManualMerge().
             PanelPopup {
                 id: mergeReviewPopup
+                objectName: "mergeReviewPopup"
                 modal: true
+                // Open long: the window's card holds its time (#546).
+                onVisibleChanged: visible ? WindowToast.modalOpened(mergeReviewPopup) : WindowToast.modalClosed(mergeReviewPopup)
+                Component.onDestruction: WindowToast.modalClosed(mergeReviewPopup)
                 focus: true
                 // Centred on the window, like every dialog.
                 parent: Overlay.overlay

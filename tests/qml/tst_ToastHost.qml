@@ -286,8 +286,7 @@ TestCase {
     }
 
     // One queue (#546): warnings first, then in the order said. Nothing
-    // pushes the card up away at once, and a text that is up or waiting
-    // is not queued again.
+    // pushes the card up away at once, and nothing is in line twice.
     function test_whatWaitsForWhat() {
         const host = makeHost(0, 0, {giveWayAfter: 600000});
         const titles = () => host.queue.map((m) => m.title);
@@ -296,9 +295,8 @@ TestCase {
         compare(host.title, "first done", "a done does not push a done away");
         compare(titles(), ["second done"], "it waits");
         compare(host.waiting.title, "second done");
-        host.say("first done");
         host.say("second done");
-        compare(titles(), ["second done"], "what is up or waiting is not queued twice");
+        compare(titles(), ["second done"], "what waits is not in line twice");
 
         host.say("The track stopped.", {kind: "warning"});
         compare(host.title, "first done", "nor does a warning push it away");
@@ -308,7 +306,7 @@ TestCase {
         host.say("USB Stick WS is back.", {kind: "info"});
         compare(titles(), ["The track stopped.", "Not played.", "second done", "USB Stick WS is back."]);
         host.say("Not played.", {kind: "warning"});
-        compare(titles().length, 4, "a waiting warning is not queued twice either");
+        compare(titles().length, 4, "a waiting warning is not in line twice either");
 
         const shown = [];
         while (host.showing) {
@@ -451,6 +449,7 @@ TestCase {
         compare(tapUnder.taps, 0, "a tap handler under it heard nothing");
         compare(button.clicks, 0, "the button under it heard nothing");
         compare(under.clicks, 0, "nor did the page");
+        tryCompare(host.cardItem, "visible", false, 3000, "faded out");
         mouseClick(testCase, e.left + e.width / 2, e.top + e.height / 2);
         compare(button.clicks, 1, "with the card gone, the button takes it");
     }
@@ -475,6 +474,86 @@ TestCase {
         compare(host.showing, true, "held while the close button has the focus");
         keyClick(Qt.Key_Space);
         compare(host.showing, false, "and Space on it closes it");
+        // The next one does not give the keyboard back to the X, and so
+        // is not held by it.
+        host.say("2 tracks changed");
+        settled(host);
+        verify(!close.activeFocus, "the close button did not take the focus back");
+        tryCompare(host, "showing", false, 3000, "and its time ran");
+    }
+
+    // A resting pointer holds what is up: it does not give way under it,
+    // and a click then closes what was read. It gives way once the
+    // pointer has left.
+    function test_thePointerHoldsItAgainstWhatWaits() {
+        const host = makeHost(0, 0, {doneDuration: 600000, perCharacter: 0, giveWayAfter: 200});
+        host.say("3 tracks changed");
+        settled(host);
+        const e = edges(host);
+        mouseMove(host, e.left + 20, e.top + e.height / 2);
+        tryCompare(host, "held", true);
+        wait(400);
+        host.say("6 settings saved");
+        wait(400);
+        compare(host.title, "3 tracks changed", "it stays under the pointer");
+        mouseMove(testCase, 2, 2);
+        tryCompare(host, "held", false);
+        tryCompare(host, "title", "6 settings saved", 2000, "and gives way once the pointer left");
+    }
+
+    // A text said again goes to the end of the queue, so the last word is
+    // the last said: a save said again after an undo is not lost.
+    function test_aTextSaidAgainGoesToTheEnd() {
+        const host = makeHost(0, 0, {giveWayAfter: 600000});
+        const titles = () => host.queue.map((m) => m.title);
+        host.say("first done");
+        host.say("Saved to X: 1 track changed");
+        host.say("Changes undone.");
+        host.say("Saved to X: 1 track changed");
+        compare(titles(), ["Changes undone.", "Saved to X: 1 track changed"], "moved to the end, not dropped");
+        host.say("first done");
+        compare(titles(), ["Changes undone.", "Saved to X: 1 track changed", "first done"],
+                "what is up and said again comes again at the end");
+        host.say("Not played.", {kind: "warning"});
+        host.say("The track stopped.", {kind: "warning"});
+        host.say("Not played.", {kind: "warning"});
+        compare(titles(), ["The track stopped.", "Not played.", "Changes undone.", "Saved to X: 1 track changed",
+                           "first done"], "a warning to the end of the warnings");
+    }
+
+    // The second click of a double click on the card, while it fades, is
+    // the card's too: not the row's under it.
+    function test_aDoubleClickStaysOnTheCard() {
+        const host = makeHost();
+        host.say("3 tracks changed");
+        settled(host);
+        const e = edges(host);
+        const button = createTemporaryObject(buttonComponent, testCase,
+                                             {x: e.left, y: e.top, width: e.width, height: e.height});
+        host.z = 1;
+        mouseClick(testCase, e.left + e.width / 2, e.top + e.height / 2);
+        compare(host.showing, false);
+        verify(host.cardItem.visible, "it is fading");
+        mouseClick(testCase, e.left + e.width / 2, e.top + e.height / 2);
+        compare(button.clicks, 0, "the row under it heard nothing");
+        tryCompare(host.cardItem, "visible", false, 3000);
+        mouseClick(testCase, e.left + e.width / 2, e.top + e.height / 2);
+        compare(button.clicks, 1, "once it has gone, the row hears it");
+    }
+
+    // A message said with a tag goes with forget(tag), up or waiting.
+    function test_forgetATag() {
+        const host = makeHost(0, 0, {giveWayAfter: 600000});
+        host.say("USB Stick WS is back. Your staged changes are still there.", {kind: "info", tag: "stickBack"});
+        host.say("3 tracks changed");
+        host.forget("stickBack");
+        compare(host.title, "3 tracks changed", "the one up went, the next came");
+        host.say("USB Stick WS is back. Your staged changes are still there.", {kind: "info", tag: "stickBack"});
+        compare(host.queue.length, 1);
+        host.forget("stickBack");
+        compare(host.queue.length, 0, "and a waiting one");
+        host.forget("stickBack");
+        compare(host.title, "3 tracks changed", "nothing else goes");
     }
 
     // A screen reader hears the whole of it, and finds nothing while it
