@@ -471,6 +471,7 @@ Page {
                     bytesPerSecond: root.controller.bytesPerSecond
                     etaSeconds: root.controller.etaSeconds
                     waiting: root.controller.waiting
+                    workFraction: root.controller.progressFraction
                     currentFile: root.controller.currentFile
                     cancelButtonObjectName: "cancelCloneButton"
                     onCancelRequested: root.controller.cancel()

@@ -41,7 +41,7 @@ TestCase {
             bytesTotal: 0,
             bytesPerSecond: 0,
             etaSeconds: -1,
-            waiting: false,
+            waiting: false, progressFraction: -1,
             currentFile: "",
             lastBackup: {exists: true, status: "complete", createdAt: "2026-09-03T21:14:00",
                          archiveBytes: 25 * 1024 * 1024 * 1024, entries: 1161, identifierMismatch: false},

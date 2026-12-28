@@ -50,6 +50,7 @@ TestCase {
             property real bytesPerSecond: 0
             property real etaSeconds: -1
             property bool waiting: false
+            property real progressFraction: -1
             property string currentFile: ""
             property string errorMessage: ""
             property string statusMessage: ""
@@ -149,7 +150,7 @@ TestCase {
             bytesTotal: 0,
             bytesPerSecond: 0,
             etaSeconds: -1,
-            waiting: false,
+            waiting: false, progressFraction: -1,
             currentFile: "",
             errorMessage: "",
             statusMessage: "",

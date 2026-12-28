@@ -39,6 +39,17 @@ namespace seabass::domain
 // (seconds, while the files are small). Time left =
 // bytesLeft / rate + filesLeft * cost.
 //
+// The bar: fraction() is the share of the WORK done, where a file counts as
+// costInBytes() bytes (the cost per file times the rate; a fixed guess
+// before a rate is learned, so the bar is sensible from the first second).
+// Without it a bar by bytes stands near 99 % while the small files go.
+// It never goes back within a phase: a changed cost per file changes what
+// is left, so each step advances (1 - shown) * step / work left instead of
+// counting from the start again. 1.0 only when bytes and files are both
+// done; -1 until the first update. While waiting() it stands. A phase
+// continued on a half written drive starts at the share already there
+// (setBytesBefore() for the bytes; the files come with filesDone).
+//
 // Bytes and files are the amounts this phase MOVED / DONE, not the totals: a
 // restore run again onto a half restored drive starts with bytesDone high.
 // update() wants calling now and then even when nothing moved (the waiting
@@ -63,6 +74,10 @@ public:
     static constexpr double readCostPerFile = 0.002;
     static constexpr double minCostPerFile = 0.0005;
     static constexpr double maxCostPerFile = 0.2;
+    // What a file is worth in bytes before a rate is learned: the cost per
+    // file at the 22 MB/s the same measurement had.
+    static constexpr double assumedBytesPerSecond = 22.0e6;
+    static constexpr double fractionCeiling = 0.9999; // below 1 until all is done
     static constexpr double largeFileBytes = 1000000.0; // average above: learn the rate
     static constexpr double smallFileBytes = 100000.0;  // average below: learn the cost
 
@@ -87,7 +102,14 @@ public:
         m_speed = 0.0;
         m_eta = -1;
         m_started = true;
+        m_shown = -1.0;
+        m_lastBytes = bytesMoved;
+        m_lastFiles = filesDone;
     }
+
+    // Bytes a drive already had when this phase began (a restore continued).
+    // Not forgotten by restart(); say it again whenever it is known.
+    void setBytesBefore(std::int64_t bytes) { m_before = std::max<std::int64_t>(bytes, 0); }
 
     void update(std::int64_t nowMs, std::int64_t bytesMoved, std::int64_t bytesLeft, std::int64_t filesDone = 0, std::int64_t filesLeft = 0)
     {
@@ -130,6 +152,7 @@ public:
         if (!idleSince(nowMs, bytesMoved, filesDone)) {
             learn(static_cast<double>(bytesMoved - front.bytes), static_cast<double>(filesDone - front.files), learnSeconds(span));
         }
+        advanceFraction(bytesMoved, bytesLeft, filesDone, filesLeft);
         if (m_waiting || (bytesLeft <= 0 && filesLeft <= 0) || (bytesLeft > 0 && m_rate <= 0.0) || nowMs - m_start < firstEtaMs) {
             m_eta = -1;
             return;
@@ -154,6 +177,10 @@ public:
     std::size_t sampleCount() const { return m_samples.size(); }
 
     double bytesPerSecond() const { return m_speed; }
+    // Share of the work done, 0 to 1; -1 for unknown (use the bytes).
+    double fraction() const { return m_shown; }
+    // What one file is worth in bytes now.
+    double costInBytes() const { return m_learnedRate && m_rate > 0.0 ? m_cost * m_rate : m_assumedCost * assumedBytesPerSecond; }
     // Seconds left, rounded as above; -1 for unknown.
     int etaSeconds() const { return m_eta; }
 
@@ -178,6 +205,30 @@ private:
         std::int64_t bytes;
         std::int64_t files;
     };
+
+    void advanceFraction(std::int64_t bytesMoved, std::int64_t bytesLeft, std::int64_t filesDone, std::int64_t filesLeft)
+    {
+        if (bytesLeft <= 0 && filesLeft <= 0) {
+            m_shown = 1.0;
+            m_lastBytes = bytesMoved;
+            m_lastFiles = filesDone;
+            return;
+        }
+        // Files are counted only where the files still to come are known.
+        const double c = filesLeft > 0 ? costInBytes() : 0.0;
+        const double left = static_cast<double>(std::max<std::int64_t>(bytesLeft, 0)) + static_cast<double>(std::max<std::int64_t>(filesLeft, 0)) * c;
+        if (m_shown < 0.0) {
+            const double done = static_cast<double>(m_before + bytesMoved) + static_cast<double>(filesDone) * c;
+            m_shown = std::min(fractionCeiling, done / (done + left));
+        } else if (!m_waiting) {
+            const double step = static_cast<double>(bytesMoved - m_lastBytes) + static_cast<double>(filesDone - m_lastFiles) * c;
+            if (step > 0.0 && left + step > 0.0) {
+                m_shown = std::min(fractionCeiling, std::max(m_shown, m_shown + (1.0 - m_shown) * step / (left + step)));
+            }
+        }
+        m_lastBytes = bytesMoved;
+        m_lastFiles = filesDone;
+    }
 
     // Nothing moved in the last few seconds.
     bool idleSince(std::int64_t nowMs, std::int64_t bytes, std::int64_t files) const
@@ -257,6 +308,10 @@ private:
     double m_speed = 0.0;
     int m_eta = -1;
     bool m_started = false;
+    double m_shown = -1.0;
+    std::int64_t m_before = 0;
+    std::int64_t m_lastBytes = 0;
+    std::int64_t m_lastFiles = 0;
 };
 
 } // namespace seabass::domain

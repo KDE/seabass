@@ -400,6 +400,125 @@ int main()
         CHECK(fast.bytesPerSecond() > 0.0 && std::abs(fast.bytesPerSecond() - slow.bytesPerSecond()) < 0.02 * slow.bytesPerSecond(),
               "the same speed as one update a second");
     }
+    // The bar by work (#566 follow-up): the measured restore, 700 s of songs
+    // and then about 7,000 covers and analysis files at 71 files a second.
+    // Its speed in the last part is within a factor of 2 of that in the
+    // first, it never goes back and it ends at 1.0 only at the end.
+    {
+        Restore r(22.0, 0.014, 1340, 7000);
+        double previous = 0.0;
+        double atSongsEnd = -1.0;
+        double at100 = -1.0;
+        double atLastStart = -1.0;
+        int seconds = 0;
+        while (!r.done()) {
+            r.second();
+            ++seconds;
+            const double f = r.est.fraction();
+            CHECK(f >= previous, "the bar never goes back");
+            CHECK(f < 1.0 || r.done(), "1.0 only at the end");
+            previous = f;
+            if (seconds == 100) {
+                at100 = f;
+            }
+            if (atSongsEnd < 0.0 && r.next > 1340) {
+                atSongsEnd = f;
+                atLastStart = f;
+            }
+        }
+        CHECK(r.est.fraction() < 1.0 || r.moved == r.totalBytes, "not 1.0 while bytes are left");
+        r.est.update(r.now + 1000, r.totalBytes, 0, static_cast<std::int64_t>(r.sizes.size()), 0);
+        CHECK(r.est.fraction() == 1.0, "ends at 1.0");
+        const double firstPerSecond = at100 / 100.0;
+        const double lastPerSecond = (1.0 - atLastStart) / (seconds - 700.0);
+        CHECK(lastPerSecond > firstPerSecond / 2.0 && lastPerSecond < firstPerSecond * 2.0, "the small files move the bar as fast as the songs");
+        CHECK(atSongsEnd < 0.95 && atSongsEnd > 0.7, "the songs are not all of it");
+    }
+    // Many tiny files only: the files carry the bar.
+    {
+        TransferEstimate est;
+        est.restart(0, 0);
+        const std::int64_t files = 10000;
+        double previous = 0.0;
+        std::int64_t now = 0;
+        for (std::int64_t i = 1; i <= files; ++i) {
+            now += 14;
+            est.update(now, i * 1000, (files - i) * 1000, i, files - i);
+            CHECK(est.fraction() >= previous, "tiny files: never back");
+            previous = est.fraction();
+            if (i == files / 2) {
+                CHECK(est.fraction() > 0.45 && est.fraction() < 0.55, "tiny files: half the files, half the bar");
+            }
+        }
+        CHECK(est.fraction() == 1.0, "tiny files: ends at 1.0");
+    }
+    // One huge file only: the bytes carry the bar.
+    {
+        TransferEstimate est;
+        est.restart(0, 0);
+        const std::int64_t total = 8000 * MB;
+        double previous = 0.0;
+        for (int s = 1; s <= 400; ++s) {
+            const std::int64_t moved = s * 20 * MB;
+            est.update(s * 1000, moved, total - moved, 0, 1);
+            CHECK(est.fraction() >= previous, "one file: never back");
+            previous = est.fraction();
+        }
+        CHECK(est.fraction() > 0.99 && est.fraction() < 1.0, "one file: just under 1.0 until it is done");
+        est.update(401000, total, 0, 1, 0);
+        CHECK(est.fraction() == 1.0, "one file: 1.0 when done");
+    }
+    // The small files first, then the songs: never back although the
+    // learned cost changes what is left.
+    {
+        TransferEstimate est;
+        est.restart(0, 0);
+        const std::int64_t smallFiles = 3000;
+        const std::int64_t songs = 300;
+        const std::int64_t totalBytes = smallFiles * 10000 + songs * 11500000;
+        std::int64_t now = 0, moved = 0, done = 0;
+        double previous = 0.0;
+        while (done < smallFiles + songs) {
+            now += 1000;
+            if (done < smallFiles) {
+                const std::int64_t n = std::min<std::int64_t>(71, smallFiles - done);
+                done += n;
+                moved += n * 10000;
+            } else {
+                moved += 22 * MB;
+                done = smallFiles + std::min<std::int64_t>(songs, (moved - smallFiles * 10000) / 11500000);
+            }
+            if (moved > totalBytes) {
+                moved = totalBytes;
+            }
+            est.update(now, moved, totalBytes - moved, done, smallFiles + songs - done);
+            CHECK(est.fraction() >= previous, "small first: never back");
+            previous = est.fraction();
+        }
+        CHECK(est.fraction() == 1.0, "small first: ends at 1.0");
+    }
+    // A run continued on a half restored drive starts at the share there;
+    // while waiting the bar stands.
+    {
+        TransferEstimate est;
+        est.restart(0, 0, 500);
+        est.setBytesBefore(5000 * MB);
+        est.update(1000, 100 * MB, 4900 * MB, 500, 500);
+        CHECK(est.fraction() > 0.45 && est.fraction() < 0.6, "continued: starts at the share already there");
+        est.update(2000, 120 * MB, 4880 * MB, 502, 498);
+        const double shown = est.fraction();
+        for (int s = 3; s <= 80; ++s) {
+            est.update(s * 1000, 120 * MB, 4880 * MB, 502, 498);
+            CHECK(est.fraction() == shown, "waiting: the bar stands");
+        }
+        CHECK(est.waiting(), "waiting is said");
+    }
+    // Before anything is learned a file is worth about 300 KB.
+    {
+        TransferEstimate est;
+        CHECK(est.fraction() < 0.0, "no fraction before the first update");
+        CHECK(est.costInBytes() > 250000 && est.costInBytes() < 350000, "a file is worth about 300 KB at first");
+    }
     std::puts("ok");
     return 0;
 }

@@ -122,7 +122,7 @@ TestCase {
             result: {filesWritten: 14, filesUnchanged: 1147, directoriesCreated: 3, extrasRemoved: 0, rejected: [],
                      writeErrors: [], warnings: [], missingTracks: [], databaseChecked: true},
             busy: false, restoring: false, analyzing: false, phase: "",
-            filesDone: 0, filesTotal: 0, bytesDone: 0, bytesTotal: 0, bytesPerSecond: 0, etaSeconds: -1, waiting: false,
+            filesDone: 0, filesTotal: 0, bytesDone: 0, bytesTotal: 0, bytesPerSecond: 0, etaSeconds: -1, waiting: false, progressFraction: -1,
             currentFile: "", errorMessage: "", statusMessage: "Restored STICK from its backup.",
             knownBackups: [], listingBackups: false,
             refresh: function() {}, refreshKnownBackups: function() {}, analyze: function() {},

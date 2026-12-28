@@ -69,6 +69,7 @@ class RestoreStickBackupController : public QObject
     Q_PROPERTY(qlonglong bytesTotal READ bytesTotal NOTIFY progressChanged)
     Q_PROPERTY(double bytesPerSecond READ bytesPerSecond NOTIFY progressChanged)
     Q_PROPERTY(int etaSeconds READ etaSeconds NOTIFY progressChanged)  // -1: unknown yet
+    Q_PROPERTY(double progressFraction READ progressFraction NOTIFY progressChanged)  // share of the work done, -1 = not known: use the bytes
     Q_PROPERTY(bool waiting READ waiting NOTIFY progressChanged)  // nothing moved for a whole window
     Q_PROPERTY(QString currentFile READ currentFile NOTIFY progressChanged)
     Q_PROPERTY(QVariantMap result READ result NOTIFY resultChanged)
@@ -144,6 +145,7 @@ public:
     qlonglong bytesTotal() const { return m_bytesTotal; }
     double bytesPerSecond() const { return m_bytesPerSecond; }
     int etaSeconds() const { return m_etaSeconds; }
+    double progressFraction() const { return m_progressFraction; }
     bool waiting() const { return m_waiting; }
     QString currentFile() const { return m_currentFile; }
     QVariantMap result() const { return m_result; }
@@ -325,6 +327,7 @@ private:
     QElapsedTimer m_progressClock;
     seabass::domain::TransferEstimate m_estimate;
     bool m_waiting = false;
+    double m_progressFraction = -1.0;
     // Looks at the estimate again once a second while the transfer runs, so
     // a stick that stands still shows "waiting" (#565).
     seabass::gui::TransferKeepAlive m_keepAlive{[this]() { keepEstimateAlive(); }};

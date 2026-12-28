@@ -625,6 +625,7 @@ void RestoreStickBackupController::applyProgress(const RestoreProgress &progress
     if (phaseChanged) {
         // Reading the drive says nothing about how fast it is written.
         m_estimate.restart(now, static_cast<qint64>(progress.bytesMoved), static_cast<qint64>(progress.filesDone));
+        m_estimate.setBytesBefore(static_cast<qint64>(progress.bytesDone) - static_cast<qint64>(progress.bytesMoved));
     }
     if (phaseHasBytes(progress.phase) && progress.bytesLeft.has_value()) {
         // Only the writing phase knows the files still to write; while
@@ -636,6 +637,9 @@ void RestoreStickBackupController::applyProgress(const RestoreProgress &progress
         m_bytesPerSecond = m_estimate.bytesPerSecond();
         m_etaSeconds = m_estimate.etaSeconds();
         m_waiting = m_estimate.waiting();
+        // The bar goes by the work (bytes and files) while writing. What
+        // was already on the drive counts as done from the start.
+        m_progressFraction = writing ? m_estimate.fraction() : -1.0;
         m_keepAlive.feed({static_cast<qint64>(progress.bytesMoved), static_cast<qint64>(*progress.bytesLeft),
                           static_cast<qint64>(progress.filesDone), filesLeft});
     } else {
@@ -643,6 +647,7 @@ void RestoreStickBackupController::applyProgress(const RestoreProgress &progress
         m_bytesPerSecond = 0;
         m_etaSeconds = -1;
         m_waiting = false;
+        m_progressFraction = -1.0;
     }
     emit progressChanged();
 }
@@ -662,9 +667,11 @@ void RestoreStickBackupController::keepEstimateAlive()
     const double bytesPerSecond = m_estimate.bytesPerSecond();
     const int etaSeconds = static_cast<int>(m_estimate.etaSeconds());
     const bool waiting = m_estimate.waiting();
-    if (bytesPerSecond == m_bytesPerSecond && etaSeconds == m_etaSeconds && waiting == m_waiting) {
+    const double fraction = m_progressFraction < 0.0 ? -1.0 : m_estimate.fraction();
+    if (bytesPerSecond == m_bytesPerSecond && etaSeconds == m_etaSeconds && waiting == m_waiting && fraction == m_progressFraction) {
         return;
     }
+    m_progressFraction = fraction;
     m_bytesPerSecond = bytesPerSecond;
     m_etaSeconds = etaSeconds;
     m_waiting = waiting;
@@ -848,6 +855,7 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     m_bytesPerSecond = 0.0;
     m_etaSeconds = -1;
     m_waiting = false;
+    m_progressFraction = -1.0;
     m_keepAlive.stop();
     m_progressClock.start();
     m_estimate.restart(0, 0);

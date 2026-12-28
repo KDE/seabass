@@ -306,6 +306,7 @@ void CloneStickController::resetProgress()
     m_bytesPerSecond = 0.0;
     m_etaSeconds = -1;
     m_waiting = false;
+    m_progressFraction = -1.0;
     m_keepAlive.stop();
     m_progressClock.start();
     m_estimate.restart(0, 0);
@@ -373,12 +374,14 @@ void CloneStickController::applyProgress(const CloneProgress &progress)
         m_bytesPerSecond = m_estimate.bytesPerSecond();
         m_etaSeconds = m_estimate.etaSeconds();
         m_waiting = m_estimate.waiting();
+        m_progressFraction = writing ? m_estimate.fraction() : -1.0;
         m_keepAlive.feed({moved, std::max<qlonglong>(0, left), m_filesDone, filesLeft});
     } else {
         m_keepAlive.stop();
         m_bytesPerSecond = 0.0;
         m_etaSeconds = -1;
         m_waiting = false;
+        m_progressFraction = -1.0;
     }
     emit progressChanged();
 }
@@ -398,9 +401,11 @@ void CloneStickController::keepEstimateAlive()
     const double bytesPerSecond = m_estimate.bytesPerSecond();
     const int etaSeconds = static_cast<int>(m_estimate.etaSeconds());
     const bool waiting = m_estimate.waiting();
-    if (bytesPerSecond == m_bytesPerSecond && etaSeconds == m_etaSeconds && waiting == m_waiting) {
+    const double fraction = m_progressFraction < 0.0 ? -1.0 : m_estimate.fraction();
+    if (bytesPerSecond == m_bytesPerSecond && etaSeconds == m_etaSeconds && waiting == m_waiting && fraction == m_progressFraction) {
         return;
     }
+    m_progressFraction = fraction;
     m_bytesPerSecond = bytesPerSecond;
     m_etaSeconds = etaSeconds;
     m_waiting = waiting;

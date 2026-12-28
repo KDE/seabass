@@ -54,6 +54,10 @@ ColumnLayout {
     // True when nothing at all has moved for a whole window: the label says
     // so instead of showing a time.
     property bool waiting: false
+    // The share of the work done (bytes and files together), 0 to 1, when
+    // the caller knows it; below 0 it is not known and the bar goes by the
+    // bytes. Many small files take time that bytes alone do not show.
+    property real workFraction: -1
 
     // The time left, worded coarsely: the controllers already round and hold
     // it steady, and a guess to the second would promise more than we know.
@@ -101,7 +105,8 @@ ColumnLayout {
         report.phases.length === 0 || report.determinatePhases.length === 0
             || report.determinatePhases.indexOf(report.phase) >= 0
     readonly property bool indeterminate: !phaseIsDeterminate || (!report.hasBytes && !report.hasUnits)
-    readonly property real fraction: report.hasBytes ? report.bytesDone / report.bytesTotal
+    readonly property real fraction: report.workFraction >= 0 ? Math.min(1, report.workFraction)
+        : report.hasBytes ? report.bytesDone / report.bytesTotal
         : report.hasUnits ? report.unitsDone / report.unitsTotal : 0
 
     spacing: 8

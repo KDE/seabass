@@ -153,4 +153,20 @@ TestCase {
         verify(!cancel.activeFocus, "Shift+Tab moves the focus off Cancel");
         tryVerify(() => !cancel.ToolTip.visible, 3000, "the tooltip hides when the focus leaves");
     }
+
+    // The bar goes by the share of the work when the caller gives one: a
+    // restore at 99 % of the bytes still has thousands of small files to
+    // write. Without it the bar goes by the bytes.
+    function test_barUsesTheWorkFractionWhenGiven() {
+        const report = createTemporaryObject(reportComponent, testCase, {
+            width: 600, phase: "writing", bytesDone: 99, bytesTotal: 100});
+        verify(report);
+        compare(report.fraction, 0.99, "by bytes when no fraction is given");
+        report.workFraction = 0.6;
+        compare(report.fraction, 0.6, "by the work when it is given");
+        report.workFraction = 0;
+        compare(report.fraction, 0, "a fraction of 0 is a fraction");
+        report.workFraction = -1;
+        compare(report.fraction, 0.99, "by bytes again when it is not known");
+    }
 }
