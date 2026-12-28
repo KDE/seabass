@@ -635,6 +635,34 @@ int main()
         std::cout << "case 5e (a read copy while another program has the library open) OK\n";
     }
 
+    // Case 5f (#522): a journal its first bytes hold whole, such as the empty
+    // one SQLite leaves in TRUNCATE mode, stamps the same whether a program
+    // has it open or not: one that keeps it open between two commits only
+    // sometimes takes no new copy each time.
+    {
+        using seabass::infrastructure::FileHolders;
+        const fs::path m = root / "empty journal" / "m.db";
+        fs::create_directories(m.parent_path());
+        std::ofstream(m, std::ios::binary) << std::string(4096, 'd');
+        bool same = true;
+        for (const std::string &journal : {std::string(), std::string(20, 'j')}) {
+            std::ofstream(pathToUtf8(m) + "-journal", std::ios::binary | std::ios::trunc) << journal;
+            std::optional<FileHolders> answer;
+            seabass::infrastructure::whoHasOpenForTesting() = [&answer](const std::string &) { return answer; };
+            const StickDatabaseStamp free = StickDatabaseStamp::ofRead(m);
+            answer = FileHolders{FileHolders::Answer::Others, {{4242, "Engine DJ"}}};
+            if (!(StickDatabaseStamp::ofRead(m) == free)) {
+                std::cerr << "FAILED: case 5f, a journal of " << journal.size()
+                          << " bytes stamps otherwise while a program has it open\n";
+                same = false;
+            }
+            seabass::infrastructure::whoHasOpenForTesting() = nullptr;
+        }
+        assert(same && "a journal its first bytes hold whole stamps the same, held or not");
+        fs::remove_all(m.parent_path());
+        std::cout << "case 5f (a journal its first bytes hold whole) OK\n";
+    }
+
     // Case 6: a database written to during every try says so, not that the
     // temporary folder may be full (#371).
     {
