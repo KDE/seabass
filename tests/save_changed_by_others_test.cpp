@@ -59,6 +59,7 @@
 #include "nothing_else_running.hpp"
 #include "one_time_step.hpp"
 #include "onelibrary_sql_apart.hpp"
+#include "read_stops.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass;
@@ -1231,6 +1232,91 @@ int main()
             check(seenByTheNextProgram(stick.db, Title) == "ours", what + ": which has the save's write");
             check(!heldSaid, what + ": and nothing was held");
         }
+    }
+
+    // 11. #514's question, then #527's (review of #527, N2). The save writes
+    //     m.db, which another program writes too while the save waits, and
+    //     imports a song, which is then damaged in its middle: its ends and
+    //     its time, all the first check reads of it, are as the save left
+    //     them. Undo Last Save asks about the library the other program
+    //     changed alone; after that yes the copy aside finds the damaged song,
+    //     and the second question names both; after that yes it is undone.
+    //     Two questions at most: a third would mean the yes to the second did
+    //     not cover what it named.
+    {
+        const std::string what = "#514's question, then #527's";
+        const Stick stick("asked_twice", "delete");
+        const std::string theirs = theirBytes(stick.db);
+        const fs::path song = stick.root / "Contents" / "new.mp3";
+        const std::string songBytes(3 * infrastructure::UndoEndsBytes, 's');
+        bool walHadOurs = false;
+        std::unique_ptr<OtherProgram> other;
+        const SaveLoopResult result = stick.save({
+            ourEngineWrite(stick, &walHadOurs),
+            std::make_shared<ScriptedChange>("song", "engine", pathToUtf8(song), [&](SaveContext &) {
+                fs::create_directories(song.parent_path());
+                return infrastructure::writeFileDurablyAtomic(pathToUtf8(song), songBytes)
+                    ? ChangeOutcome::success()
+                    : ChangeOutcome::failure("the song not written");
+            }),
+            std::make_shared<ScriptedChange>("pdb", "rekordbox", pathToUtf8(stick.pdb), [&](SaveContext &) {
+                other = std::make_unique<OtherProgram>(stick.pdb, stick.db, theirs);
+                return infrastructure::writeFileDurablyAtomic(pathToUtf8(stick.pdb), "pdb after")
+                    ? ChangeOutcome::success()
+                    : ChangeOutcome::failure("export.pdb not written");
+            }),
+        });
+        const bool wrote = other && other->wrote();
+        other.reset();
+        check(result.error.isEmpty() && result.appliedIds.size() == 3, what + ": the save landed: " + result.error.toStdString());
+        check(wrote && read(stick.db) == theirs, what + ": the other program wrote m.db in the wait");
+        check(read(song) == songBytes, what + ": the song imported");
+        const UndoFingerprints kept = keptForUndo(result);
+        const std::string dbKey = application::normalizedPathKey(pathToUtf8(stick.db));
+        const std::string songKey = application::normalizedPathKey(pathToUtf8(song));
+        check(kept.contains(songKey) && kept.at(songKey).kind == infrastructure::UndoFingerprintKind::Ends
+                  && infrastructure::compareUndoFingerprintWithFile(kept.at(songKey), song)
+                         == infrastructure::UndoFingerprintVerdict::Same,
+              what + ": the song is known by its ends");
+        // Its ends read; between them it does not.
+        const testing::ReadStops stops(song, 3 * infrastructure::UndoEndsBytes / 2);
+        const auto untouched = [&] {
+            return read(stick.db) == theirs && read(song) == songBytes && read(stick.pdb) == "pdb after";
+        };
+        int questions = 0;
+        const SaveLoopResult first = stick.save({std::make_shared<RestoreBackupsChange>(result.backups, kept)});
+        questions += first.undoAsk.empty() ? 0 : 1;
+        check(first.undoAsk.size() == 1 && first.undoAsk.contains(dbKey)
+                  && first.error.startsWith(QStringLiteral("The Engine library was changed after that save"))
+                  && !first.error.contains(QStringLiteral("new.mp3")),
+              what + ": first #514's question, of m.db alone: " + first.error.toStdString());
+        check(untouched(), what + ": nothing written before the first yes");
+        auto second = std::make_shared<RestoreBackupsChange>(result.backups, kept);
+        second->allowOver(first.undoAsk);
+        const SaveLoopResult secondResult = stick.save({second});
+        questions += secondResult.undoAsk.empty() ? 0 : 1;
+        std::string askedKeys;
+        for (const auto &[key, file] : secondResult.undoAsk) {
+            askedKeys += key + (file.damaged ? " (damaged)" : "") + "; ";
+        }
+        check(secondResult.undoAsk.size() == 2 && secondResult.undoAsk.contains(dbKey) && secondResult.undoAsk.contains(songKey)
+                  && secondResult.undoAsk.at(songKey).damaged,
+              what + ": after that yes, #527's question covers both: " + askedKeys);
+        check(secondResult.error.contains(QStringLiteral("the file Contents/new.mp3"))
+                  && secondResult.error.contains(QStringLiteral("or remove it if that save added it"))
+                  && secondResult.error.contains(QStringLiteral("\n\nThe Engine library was changed after that save")),
+              what + ": and names both, the damaged song and the library changed: " + secondResult.error.toStdString());
+        std::cout << "info  " << what << ", the second question: " << secondResult.error.toStdString() << "\n";
+        check(untouched(), what + ": nothing written before the second yes");
+        auto third = std::make_shared<RestoreBackupsChange>(result.backups, kept);
+        third->allowOver(secondResult.undoAsk);
+        const SaveLoopResult undone = stick.save({third});
+        questions += undone.undoAsk.empty() ? 0 : 1;
+        check(undone.error.isEmpty() && undone.undoAsk.empty(),
+              what + ": after the second yes, undone: " + undone.error.toStdString());
+        check(questions == 2, what + ": two questions in all (" + std::to_string(questions) + ")");
+        check(ask(stick.db, Title) == "before" && !fs::exists(song) && read(stick.pdb) == "pdb before",
+              what + ": m.db and export.pdb as before the save, the song removed");
     }
 
     std::cout << (failures == 0 ? "all passed" : std::to_string(failures) + " FAILED") << "\n";

@@ -3276,7 +3276,10 @@ void LibraryEditSession::undoLastSave()
     if (m_interruptedSave) {
         restore->compareAfterCutOff(m_cutOffWrites, m_undoWasCutOff);
     }
-    // After a finished save it asks about damaged files alone (#519).
+    // After a finished save it asks about a library another program changed
+    // during that save (#514), about damaged files (#519), and about a file
+    // that could not be copied aside before the undo writes (#527). The yes
+    // to such a question comes back here as allowedOver.
     restore->allowOver(std::move(allowedOver));
     m_undoAsked.clear();
     // The undo is staged alone; the dropped ones come back when it cannot be.

@@ -4760,8 +4760,13 @@ int main(int argc, char **argv)
         //      the yes still stops the undo there, which is then no longer
         //      offered. A stick that does not read
         //      elsewhere, or whose backup does not, refuses. A damaged analysis
-        //      file is asked about as that, not as a library.
-        for (const std::string part : {"asked", "the stick", "the backup", "written after the yes", "analysis"}) {
+        //      file is asked about as that, not as a library; outside a test the
+        //      first check reads it whole and finds that damage itself (#519),
+        //      so that part comes here only through the test's hook. A song the
+        //      save imported, damaged in its middle, is the other file the
+        //      first check takes by less than all of it (its ends and its time):
+        //      asked about as one the undo may remove, then removed.
+        for (const std::string part : {"asked", "the stick", "the backup", "written after the yes", "analysis", "a song"}) {
             const std::string what = "case 35t, " + part;
             Stick stick(scratch / ("thirty-five-t-" + part.substr(0, 6)));
             LibraryEditSession *session = open(QStringLiteral("lib-s5-35t-") + QString::fromStdString(part), stick);
@@ -4781,12 +4786,28 @@ int main(int argc, char **argv)
                 write(analysis, "analysis\n");
                 texts.push_back(pathToUtf8(analysis));
             }
+            // Not on the stick before the save, which imports it.
+            const fs::path source = scratch / "thirty-five-t-source.mp3";
+            const fs::path song = stick.root / "Contents" / "House" / "new.mp3";
+            if (part == "a song") {
+                write(source, std::string(3 * infrastructure::UndoEndsBytes, 's'));
+            }
             QSignalSpy finished(session, &LibraryEditSession::saveFinished);
             pulled = false;
-            session->stage(std::make_unique<HalfChange>(QStringLiteral("test:35t"), false, db, texts, false, false));
+            if (part == "a song") {
+                session->stage(std::make_unique<BulkChange>(std::vector<std::pair<fs::path, fs::path>>{{source, song}},
+                                                            std::vector<fs::path>{}, std::string(), texts));
+            } else {
+                session->stage(std::make_unique<HalfChange>(QStringLiteral("test:35t"), false, db, texts, false, false));
+            }
             session->save();
             check(finishOne(finished).value("error").toString().isEmpty() && !session->interruptedSave() && session->canUndo(),
                   what + ": saved");
+            if (part == "a song") {
+                fs::remove(source);
+                check(fs::exists(song), what + ": the song imported");
+            }
+            const std::string savedSong = part == "a song" ? read(song) : std::string();
             const std::string saved = read(db);
             const std::string savedPdb = read(pdb);
             const std::string savedAnalysis = part == "analysis" ? read(analysis) : std::string();
@@ -4806,6 +4827,11 @@ int main(int argc, char **argv)
             std::atomic<bool> wrote{false};
             const testing::ReadStops stops([&](const fs::path &asked) -> std::optional<std::size_t> {
                 std::error_code ec;
+                // The song's ends read; between them it does not.
+                if (part == "a song") {
+                    return fs::equivalent(asked, song, ec) ? std::optional<std::size_t>(3 * infrastructure::UndoEndsBytes / 2)
+                                                           : std::nullopt;
+                }
                 if (part == "analysis") {
                     return fs::equivalent(asked, analysis, ec) && read(analysis) == savedAnalysis ? std::optional<std::size_t>(3)
                                                                                                     : std::nullopt;
@@ -4828,7 +4854,8 @@ int main(int argc, char **argv)
             const QString question = first.value("undoQuestion").toString();
             const QString error = first.value("error").toString();
             check(read(db) == saved && stick.lines() == std::vector<int>{1, 1, 1}
-                      && (part != "analysis" || read(analysis) == savedAnalysis),
+                      && (part != "analysis" || read(analysis) == savedAnalysis)
+                      && (part != "a song" || read(song) == savedSong),
                   what + ": nothing is written before a yes");
             if (part == "the stick" || part == "the backup") {
                 check(question.isEmpty() && error.contains(StickFails) && session->canUndo(),
@@ -4839,6 +4866,10 @@ int main(int argc, char **argv)
             const QString damaged = part == "analysis"
                 ? QStringLiteral("Seabass can't read an analysis file any more. It is damaged. Seabass can replace it from the "
                                  "backup, but can't keep a copy of what is there now.")
+                : part == "a song"
+                ? QStringLiteral("Seabass can't read the file Contents/House/new.mp3 any more. It is damaged. Seabass can "
+                                 "replace it from the backup, or remove it if that save added it, but can't keep a copy of "
+                                 "what is there now.")
                 : QStringLiteral("Seabass can't read the Engine library any more. It is damaged. Seabass can replace it from "
                                  "the backup, but can't keep a copy of what is there now.");
             check(question == damaged + LosesSince, what + ": the question: " + question.toStdString() + " / " + error.toStdString());
@@ -4869,12 +4900,13 @@ int main(int argc, char **argv)
                 continue;
             }
             check(undone.value("undoQuestion").toString().isEmpty() && after.isEmpty() && rowsOf(db) == "before "
-                      && stick.asBefore() && (part != "analysis" || read(analysis) == "analysis\n") && !session->canUndo(),
+                      && stick.asBefore() && (part != "analysis" || read(analysis) == "analysis\n")
+                      && (part != "a song" || !fs::exists(song)) && !session->canUndo(),
                   what + ": yes: undone, not asked again: " + undone.value("undoQuestion").toString().toStdString() + " / "
                       + after.toStdString());
-            check(undone.value("notes").toString().contains(part == "analysis"
-                                                                ? QStringLiteral("One file was damaged on the stick (ANLZ0000.DAT)")
-                                                                : QStringLiteral("One file was damaged on the stick (m.db)")),
+            check(undone.value("notes").toString().contains(part == "analysis" ? QStringLiteral("One file was damaged on the stick (ANLZ0000.DAT)")
+                                                            : part == "a song"   ? QStringLiteral("One file was damaged on the stick (new.mp3)")
+                                                                                 : QStringLiteral("One file was damaged on the stick (m.db)")),
                   what + ": and says so: " + undone.value("notes").toString().toStdString());
             std::cout << what << " (damaged past its first page after a finished save: asked, then replaced) done\n";
         }

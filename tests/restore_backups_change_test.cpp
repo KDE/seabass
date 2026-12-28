@@ -1907,9 +1907,14 @@ int main()
 
     // 28. A damaged file is asked about only once the rest of the stick is
     //     read, the backup whole among it, which can take a while: that is
-    //     said (#527). After a cut-off save, and after one that finished,
-    //     where export.pdb reads as far as the fingerprint looks and only the
-    //     undo's own copy of it finds the damage.
+    //     said (#527). After a cut-off save, and after one that finished.
+    //     After a finished save this reaches the new path only through the
+    //     test's hook: the first check reads export.pdb whole, and real damage
+    //     in it would be found there and go the way of #519. The hook is not
+    //     asked for a file the fingerprint reads whole (undo_fingerprint.cpp),
+    //     so export.pdb passes that check here and only the undo's own copy of
+    //     it finds the damage. On a stick that copy finds it in a database
+    //     known by its first page or a song known by its ends (carry on, 35t).
     for (const bool afterCutOff : {true, false}) {
         const std::string what = std::string("case 28, ") + (afterCutOff ? "after a cut-off save" : "after a finished save");
         const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_rest_of_stick_said");
