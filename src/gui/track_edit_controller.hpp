@@ -144,6 +144,12 @@ public:
     // is no edit, unless the libraries hold different genres.
     Q_INVOKABLE bool setGenre(const QString &rekordboxPath, const QString &enginePath, const QString &filePath,
                               const QString &title, const QString &original, const QString &genre);
+    // Why the last setComment() or setGenre() (or a staging that found the
+    // session busy) was refused; empty when it was not (#538).
+    Q_INVOKABLE QString lastRefusal() const
+    {
+        return m_lastRefusal;
+    }
     Q_INVOKABLE bool hasStagedRating(const QString &filePath) const;
     // -1 for "no stars".
     Q_INVOKABLE int stagedRating(const QString &filePath) const;

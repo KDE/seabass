@@ -196,6 +196,13 @@ TestCase {
         }
         const field = findChild(editor, kind === "comment" ? "commentField" : "genreField");
         tryCompare(field, "visible", true);
+        if (kind === "comment" && text.length > 200) {
+            // The field itself never takes more than the catalogs can
+            // store, so a too-long comment can only come from a field that
+            // was opened under a looser limit than the controller's: open
+            // it unlimited, the controller still refuses what it is given.
+            editor.editLimit = ({known: true, editable: true, limited: false, units: 0, asciiOnly: false, reason: ""});
+        }
         if (!field.activeFocus) {
             field.forceActiveFocus();
         }
@@ -376,5 +383,85 @@ TestCase {
         verify(dialog === null || !dialog.opened, "Back asks nothing");
         compare(env.stack.depth, 1, "Back left the page");
         verify(!env.session.dirty, "nothing was staged");
+    }
+
+    // Text the field cannot take: longer than a comment or a genre may be.
+    function tooLong(kind) {
+        return "y".repeat(kind === "comment" ? 5000 : 400);
+    }
+    function reasonOf(env) {
+        const reason = env.controller.lastRefusal();
+        verify(reason.length > 0, "the controller knows why it refused");
+        return reason;
+    }
+
+    // Save with text the controller refuses: nothing is saved, the text is
+    // still in its field, and the dialog says why (the controller's reason,
+    // not a guess) and that nothing was saved. Escape drops the text and
+    // Save then goes on without it.
+    function test_saveRefused_data() { return kinds(); }
+    function test_saveRefused(data) {
+        const env = openPage(false);
+        const other = data.kind === "comment" ? "genre" : "comment";
+        typeInto(env, other, "zz other staged");
+        keyClick(Qt.Key_Return);
+        tryVerify(() => hasStaged(env, other, env.rows[0].filePath), 10000, "the other change is staged");
+        waitForPolish(testCase.Window.window);
+        mouseMove(testCase, 1, 1);
+        const text = tooLong(data.kind);
+        const field = typeInto(env, data.kind, text);
+        const done = [];
+        env.session.saveFinished.connect(r => done.push(r));
+        mouseClick(findChild(env.page, "saveButton"));
+        const dialog = findChild(env.page, "saveRefusedDialog");
+        verify(dialog !== null, "the page has a dialog for a refused Save");
+        tryVerify(() => dialog.opened, 10000, "Save says why it did not save");
+        const reason = reasonOf(env);
+        verify(dialog.headline.indexOf(reason) >= 0, "the dialog gives the controller's reason: " + dialog.headline);
+        verify(dialog.headline.indexOf("nothing was saved") >= 0, "it says nothing was saved: " + dialog.headline);
+        verify(dialog.headline.indexOf("for example") < 0, "it does not guess: " + dialog.headline);
+        compare(done.length, 0, "nothing was saved");
+        compare(field.text, text, "the text is still in its field");
+        dialog.close();
+        tryVerify(() => !dialog.opened);
+        field.forceActiveFocus();
+        keyClick(Qt.Key_Escape);
+        tryVerify(() => !field.visible, 5000, "Escape closes the field");
+        mouseClick(findChild(env.page, "saveButton"));
+        tryVerify(() => done.length > 0, 120000, "Save goes on without the text");
+        verify(!dialog.opened, "no second refusal");
+        const scan = createTemporaryObject(scanComponent, testCase);
+        scan.scan("rekordbox", env.stick + "/PIONEER");
+        tryVerify(() => !scan.busy && scan.tracks.trackCount() > 0, 120000);
+        compare(storedText(scan, env.rows[0].filePath, other), "zz other staged");
+        verify(storedText(scan, env.rows[0].filePath, data.kind) !== text, "the refused text was not saved");
+    }
+
+    // Closing the window over text the controller refuses: the window stays,
+    // the text stays, the dialog gives the controller's reason and says
+    // nothing was closed. After Escape the window closes.
+    function test_closeRefused_data() { return kinds(); }
+    function test_closeRefused(data) {
+        const env = openPage(true);
+        const text = tooLong(data.kind);
+        const field = typeInto(env, data.kind, text);
+        env.window.close();
+        const dialog = findChild(env.window, "openEditsRefusedDialog");
+        verify(dialog !== null);
+        tryVerify(() => dialog.opened, 10000, "closing says why it did not close");
+        verify(env.window.visible, "the window stayed open");
+        const reason = reasonOf(env);
+        verify(dialog.headline.indexOf(reason) >= 0, "the dialog gives the controller's reason: " + dialog.headline);
+        verify(dialog.headline.indexOf("nothing was closed") >= 0, "it says nothing was closed: " + dialog.headline);
+        verify(dialog.headline.indexOf("for example") < 0, "it does not guess: " + dialog.headline);
+        compare(field.text, text, "the text is still in its field");
+        dialog.close();
+        tryVerify(() => !dialog.opened);
+        // The offscreen window gets no key events: Escape is the field's
+        // own handler, called.
+        const editor = findChild(env.panel, data.kind === "comment" ? "trackCommentEditor" : "trackGenreEditor");
+        editor.finish(false);
+        env.window.close();
+        tryVerify(() => !env.window.visible, 10000, "the window closes without the text");
     }
 }
