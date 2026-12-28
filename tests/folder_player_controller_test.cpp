@@ -533,6 +533,10 @@ void saysWhatItCannotRead(const fs::path &scratch)
 
 void survivesALinkLoop(const fs::path &scratch)
 {
+    if (seabass::testing::diskHoldsNoLinks(scratch)) {
+        std::cout << "a link in the folder and a link as the folder: NOT CHECKED here, this disk holds no links\n";
+        return;
+    }
     const fs::path root = scratch / "loop";
     audio::writeFile(root / "in" / "one.mp3", "x");
     const std::string why = seabass::testing::linkFolder(root, root / "in" / "round");
