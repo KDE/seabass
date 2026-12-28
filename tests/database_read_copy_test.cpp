@@ -525,6 +525,116 @@ int main()
     }
     std::cout << "case 5c (a read after a commit in the same step of the stick's time) OK\n";
 
+    // Case 5e (#522): a read copy while another program has the library
+    // open. On FAT and exFAT under Windows its writes leave the time as it
+    // was until it lets go. In WAL mode a commit after the -wal started over
+    // leaves the -wal's size and first bytes as they were too, and the
+    // database's: only the -wal's content tells. Held, the -wal is compared
+    // by all of its content; held by nobody, nothing is read whole; held
+    // past 32 MiB, it is not read whole either, so no read waits on a hash.
+    // Never an open shared with nobody: these stamps are taken in loops.
+    {
+        using seabass::infrastructure::FileHolders;
+        const fs::path library = root / "held read";
+        const fs::path relative = fs::path("Database2") / "m.db";
+        const fs::path m = library / relative;
+        const fs::path wal = pathToUtf8(m) + "-wal";
+        fs::create_directories(m.parent_path());
+        const auto rowIn = [](const std::shared_ptr<const DatabaseReadCopy> &copy) {
+            sqlite3 *handle = open(copy->path(), SQLITE_OPEN_READONLY);
+            sqlite3_stmt *stmt = nullptr;
+            assert(sqlite3_prepare_v2(handle, "SELECT path FROM Track WHERE id = 1", -1, &stmt, nullptr) == SQLITE_OK
+                   && sqlite3_step(stmt) == SQLITE_ROW);
+            const std::string row = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0));
+            sqlite3_finalize(stmt);
+            sqlite3_close(handle);
+            return row;
+        };
+        const auto old = fs::file_time_type::clock::now() - std::chrono::hours(1);
+        bool allSeen = true;
+        const auto fail = [&allSeen](const std::string &what) {
+            std::cerr << "FAILED: case 5e, " << what << "\n";
+            allSeen = false;
+        };
+        for (const auto holder : {FileHolders::Answer::Others, FileHolders::Answer::CannotTell, FileHolders::Answer::Nobody}) {
+            const std::string who = holder == FileHolders::Answer::Others ? "Engine DJ has it"
+                                  : holder == FileHolders::Answer::CannotTell ? "nobody can tell who has it"
+                                                                              : "nobody has it";
+            fs::remove_all(library);
+            fs::create_directories(m.parent_path());
+            // The other program: a connection kept open, its -wal checkpointed
+            // so that the next commit starts it over from the front.
+            sqlite3 *held = open(m, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE);
+            exec(held, "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; "
+                       "CREATE TABLE Track (id INTEGER PRIMARY KEY, path TEXT, pad BLOB)");
+            exec(held, "BEGIN; WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200) "
+                       "INSERT INTO Track (path, pad) SELECT 'zero.mp3', randomblob(3000) FROM n; COMMIT");
+            exec(held, "PRAGMA wal_checkpoint(PASSIVE)");
+            exec(held, "UPDATE Track SET path = 'one.mp3' WHERE id = 1");
+            seabass::infrastructure::fileTimeHooksForTesting() = {[old](const fs::path &, fs::file_time_type) { return old; }, {}};
+            seabass::infrastructure::whoHasOpenForTesting() = [holder](const std::string &) -> std::optional<FileHolders> {
+                FileHolders answer{holder, {}};
+                if (holder == FileHolders::Answer::Others) {
+                    answer.others = {{4242, "Engine DJ"}};
+                }
+                return answer;
+            };
+            const std::uint64_t opens = opensWithoutSharing();
+            StickReadSnapshots &cache = StickReadSnapshots::instance();
+            cache.forget();
+            const auto first = cache.snapshotOf(m, relative);
+            if (rowIn(first) != "one.mp3") {
+                fail(who + ": the first copy does not have the first commit");
+            }
+            const StickDatabaseStamp was = StickDatabaseStamp::of(m);
+            const auto walSize = fs::file_size(wal);
+            exec(held, "UPDATE Track SET path = 'two.mp3' WHERE id = 1");
+            // The case: size, time and first bytes all as they were.
+            assert(was == StickDatabaseStamp::of(m) && fs::file_size(wal) == walSize);
+            const std::uint64_t read = undoFingerprintBytesRead();
+            const auto second = cache.snapshotOf(m, relative);
+            const std::uint64_t readWhole = undoFingerprintBytesRead() - read;
+            if (holder != FileHolders::Answer::Nobody) {
+                if (rowIn(second) != "two.mp3") {
+                    fail(who + ", a second commit with the -wal's size and time kept: the read copy is the old one");
+                }
+            } else if (second != first || readWhole != 0) {
+                // Held by nobody the time counts, as it always did: nothing
+                // read whole, and the copy by the stamp alone.
+                fail(who + ": " + std::to_string(readWhole) + " bytes read whole, or another copy taken");
+            }
+            // Nothing written since: the same copy, also for a row's read
+            // that does not wait for a copy.
+            const auto third = cache.snapshotOf(m, relative);
+            if (third != second || cache.snapshotOf(m, relative, false) != second) {
+                fail(who + ": nothing written since, and yet another copy");
+            }
+            if (opensWithoutSharing() != opens) {
+                fail(who + ": opened shared with nobody " + std::to_string(opensWithoutSharing() - opens) + " times");
+            }
+            if (holder == FileHolders::Answer::Others) {
+                // A -wal past 32 MiB is not read whole: its first bytes, as
+                // before, rather than a page waiting on its hash.
+                exec(held, "BEGIN; WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 9000) "
+                           "INSERT INTO Track (path, pad) SELECT 'big.mp3', randomblob(4000) FROM n; COMMIT");
+                assert(fs::file_size(wal) > (32u << 20));
+                cache.snapshotOf(m, relative);
+                const std::uint64_t before = undoFingerprintBytesRead();
+                cache.snapshotOf(m, relative);
+                if (undoFingerprintBytesRead() != before) {
+                    fail(who + ": a -wal past 32 MiB was read whole");
+                }
+            }
+            cache.forget();
+            seabass::infrastructure::whoHasOpenForTesting() = nullptr;
+            seabass::infrastructure::fileTimeHooksForTesting() = {};
+            sqlite3_close(held);
+        }
+        assert(allSeen && "a read copy taken while another program has the library open is never older than it");
+        fs::remove_all(library);
+        std::cout << "case 5e (a read copy while another program has the library open) OK\n";
+    }
+
     // Case 6: a database written to during every try says so, not that the
     // temporary folder may be full (#371).
     {

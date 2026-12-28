@@ -31,6 +31,9 @@
 #include "domain/matching_policy.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/file_holders.hpp"
+#include "infrastructure/paths/file_times.hpp"
+#include "infrastructure/undo_fingerprint.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
@@ -1131,6 +1134,114 @@ void commitInTheLogCases(const std::filesystem::path &fixture)
 // that is not there, and a stamp with it equals none, not even one taken
 // the same way, so nothing read is kept on it. A -wal that is a link to
 // itself fails every look with ELOOP, with no permission changed.
+// #522: the freshness stamp while another program has the catalog open.
+// On FAT and exFAT under Windows such a program's writes leave the file's
+// time as it was until it lets go. A commit in rollback mode still moves
+// the database's change counter, in its first bytes; a commit after the
+// -wal started over leaves the -wal's size and first bytes as they were,
+// and a write inside export.pdb leaves its size and first page. Held, those
+// two are compared by all of their content; held by nobody, the time
+// counts as it always did and nothing is read whole.
+void heldCatalogCases(const std::filesystem::path &fixture)
+{
+    namespace fs = std::filesystem;
+    using seabass::infrastructure::FileHolders;
+    const fs::path root = seabass::testing::scratchRoot() / "library_catalog_cache_test_held";
+    const auto old = fs::file_time_type::clock::now() - std::chrono::hours(1);
+    const auto stamp = LibraryCatalogCache::realMtimeForTesting();
+    bool allRight = true;
+    const auto fail = [&allRight](const std::string &what) {
+        std::cerr << "FAILED: held catalog, " << what << "\n";
+        allRight = false;
+    };
+    const auto exec = [](sqlite3 *db, const char *sql) {
+        char *message = nullptr;
+        if (sqlite3_exec(db, sql, nullptr, nullptr, &message) != SQLITE_OK) {
+            std::cerr << sql << ": " << (message ? message : "") << "\n";
+            sqlite3_free(message);
+            assert(false && "the statement ran");
+        }
+    };
+    for (const auto holder : {FileHolders::Answer::Others, FileHolders::Answer::CannotTell, FileHolders::Answer::Nobody}) {
+        const bool held = holder != FileHolders::Answer::Nobody;
+        const std::string who = holder == FileHolders::Answer::Others ? "Engine DJ has it"
+                              : holder == FileHolders::Answer::CannotTell ? "nobody can tell who has it"
+                                                                          : "nobody has it";
+        fs::remove_all(root);
+        fs::create_directories(root);
+        fs::copy(fixture / "rekordbox", root / "PIONEER", fs::copy_options::recursive);
+        fs::copy(fixture / "engine", root / "Engine Library", fs::copy_options::recursive);
+        const std::string pioneer = seabass::pathToUtf8(root / "PIONEER");
+        const std::string engine = seabass::pathToUtf8(root / "Engine Library");
+        const fs::path m = root / "Engine Library" / "Database2" / "m.db";
+        const fs::path pdb = root / "PIONEER" / "rekordbox" / "export.pdb";
+        seabass::infrastructure::fileTimeHooksForTesting() = {[old](const fs::path &, fs::file_time_type) { return old; }, {}};
+        seabass::infrastructure::whoHasOpenForTesting() = [holder](const std::string &) -> std::optional<FileHolders> {
+            FileHolders answer{holder, {}};
+            if (holder == FileHolders::Answer::Others) {
+                answer.others = {{4242, "Engine DJ"}};
+            }
+            return answer;
+        };
+
+        // m.db in rollback mode: the change counter tells, nothing is read whole.
+        sqlite3 *other = nullptr;
+        assert(sqlite3_open_v2(seabass::pathToUtf8(m).c_str(), &other, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK);
+        exec(other, "PRAGMA journal_mode=DELETE; CREATE TABLE Held522 (a)");
+        std::uint64_t read = seabass::infrastructure::undoFingerprintBytesRead();
+        const auto rollbackWas = stamp("engine", engine);
+        exec(other, "INSERT INTO Held522 VALUES (1)");
+        if (stamp("engine", engine) == rollbackWas) {
+            fail(who + ", m.db in rollback mode committed with its time kept: the stamp is the same");
+        }
+        if (seabass::infrastructure::undoFingerprintBytesRead() != read) {
+            fail(who + ", m.db in rollback mode: read whole");
+        }
+
+        // m.db in WAL mode, the -wal started over: only its content tells.
+        exec(other, "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0");
+        exec(other, "BEGIN; WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200) "
+                    "INSERT INTO Held522 SELECT randomblob(3000) FROM n; COMMIT");
+        exec(other, "PRAGMA wal_checkpoint(PASSIVE)");
+        exec(other, "INSERT INTO Held522 VALUES (2)");
+        const auto walWas = stamp("engine", engine);
+        exec(other, "INSERT INTO Held522 VALUES (3)");
+        read = seabass::infrastructure::undoFingerprintBytesRead();
+        const bool walSame = stamp("engine", engine) == walWas;
+        if (held && walSame) {
+            fail(who + ", m.db in WAL mode committed after the -wal started over, its size and time kept: the stamp is the same");
+        }
+        if (!held && (!walSame || seabass::infrastructure::undoFingerprintBytesRead() != read)) {
+            fail(who + ", m.db in WAL mode: not stamped by its size and time alone");
+        }
+        sqlite3_close(other);
+
+        // export.pdb written inside, its size and time kept.
+        const auto pdbWas = stamp("rekordbox", pioneer);
+        {
+            std::fstream out(pdb, std::ios::binary | std::ios::in | std::ios::out);
+            out.seekg(static_cast<std::streamoff>(fs::file_size(pdb) / 2));
+            char byte = 0;
+            out.get(byte);
+            out.seekp(static_cast<std::streamoff>(fs::file_size(pdb) / 2));
+            out.put(static_cast<char>(byte ^ 0x5a));
+        }
+        read = seabass::infrastructure::undoFingerprintBytesRead();
+        const bool pdbSame = stamp("rekordbox", pioneer) == pdbWas;
+        if (held && pdbSame) {
+            fail(who + ", export.pdb written inside with its size and time kept: the stamp is the same");
+        }
+        if (!held && (!pdbSame || seabass::infrastructure::undoFingerprintBytesRead() != read)) {
+            fail(who + ", export.pdb: not stamped by its size and time alone");
+        }
+        seabass::infrastructure::whoHasOpenForTesting() = nullptr;
+        seabass::infrastructure::fileTimeHooksForTesting() = {};
+    }
+    fs::remove_all(root);
+    assert(allRight && "a catalog another program has open is not taken for the one cached by its time");
+    std::cout << "case 522 (the freshness stamp while another program has the catalog open) OK\n";
+}
+
 void lookFailedCase()
 {
     namespace fs = std::filesystem;
@@ -2103,6 +2214,7 @@ int main(int argc, char **argv)
     browsedBackupSampleRateCase();
     if (argc > 1) {
         commitInTheLogCases(seabass::pathFromUtf8(argv[1]));
+        heldCatalogCases(seabass::pathFromUtf8(argv[1]));
         lookFailedCase();
         analysisFileFreshnessCases(seabass::pathFromUtf8(argv[1]));
         plannedUnitsMatchThePassesCases(seabass::pathFromUtf8(argv[1]));
