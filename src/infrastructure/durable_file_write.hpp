@@ -78,18 +78,26 @@ public:
     DeviceWriteErrorWatch &operator=(const DeviceWriteErrorWatch &) = delete;
     std::size_t count() const { return m_count.load(); }
     std::size_t landed() const { return m_landed.load(); }
+    // Of the folders flushed after a rename, how many were not taken (an I/O
+    // error, or no room): the file has its name and its new content for
+    // this computer, and nobody knows what the stick has. The write itself
+    // answered true, since the old file is gone.
+    std::size_t lostFlushes() const { return m_lostFlushes.load(); }
 
 private:
+    friend void noteLostFlush(const std::filesystem::path &path, const std::error_code &error) noexcept;
     friend void noteDeviceWriteError(const std::filesystem::path &path, const std::error_code &error) noexcept;
     friend void noteDurableWriteLanded(const std::string &path) noexcept;
     bool covers(const std::string &file) const;
     std::string m_prefix;
     std::atomic<std::size_t> m_count{0};
     std::atomic<std::size_t> m_landed{0};
+    std::atomic<std::size_t> m_lostFlushes{0};
 };
 // Called by the durable writes; throws nothing, as a descriptor is open.
 void noteDeviceWriteError(const std::filesystem::path &path, const std::error_code &error) noexcept;
 void noteDurableWriteLanded(const std::string &path) noexcept;
+void noteLostFlush(const std::filesystem::path &path, const std::error_code &error) noexcept;
 
 // Why the last writeFileDurablyAtomic() on this thread failed, as far as
 // the device said (#416): empty after one that landed, or one whose

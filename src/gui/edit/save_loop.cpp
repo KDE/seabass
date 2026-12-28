@@ -591,12 +591,20 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                 save_activity::stage(QStringLiteral("loop: undo copy runs alongside the changes"));
             } else {
                 ctx.backupAllNow(upfront, /*tickProgress=*/true, backupUnits);
+                ctx.stopIfAFlushWasLost(/*nothingWritten=*/true);
                 qCInfo(lcSave) << "loop: undo copy done";
                 save_activity::stage(QStringLiteral("loop: undo copy done"));
                 if (refusedForRoom()) {
                     return result;
                 }
             }
+        } catch (const StickDidNotTakeIt &e) {
+            ctx.log().record(std::string("save: ") + e.what());
+            ctx.discardBackupsTakenThisSave();
+            ctx.noteAsBeforeSave();
+            result.error = QString::fromUtf8(e.what());
+            ctx.progress().finish();
+            return result;
         } catch (const std::exception &e) {
             // Nothing has been written yet, so refusing here costs the
             // user nothing and protects everything.
@@ -827,6 +835,9 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             ctx.setUnitBegun([&] { return sharesAKey(change->unitKeys(), landedKeys); });
             outcome = change->apply(ctx);
             ctx.setUnitBegun({});
+            if (outcome.ok) {
+                ctx.stopIfAFlushWasLost();
+            }
             if (outcome.ok) {
                 ctx.noteChangeMeasured(static_cast<double>(applyTimer.nsecsElapsed()) / 1e9);
             }
@@ -1299,8 +1310,21 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     // discards or releases records: what a rollback or an undo removed and
     // moved is on the stick before the backup that could put it right goes
     // (#523). See flushFilesystemOf().
+    bool inDoubt = false;  // what the stick holds of this save, or of what put it back
     if (const std::string stick = ctx.stickRoot(); !stick.empty()) {
-        infrastructure::flushFilesystemOf(stick);
+        std::error_code why;
+        const bool notTaken = infrastructure::flushFilesystemOfChecked(stick, why) == infrastructure::FilesystemFlush::Failed
+            && (why == std::errc::io_error || infrastructure::meansNoRoom(why));
+        // The one place it is said: the changes are in place, and nobody
+        // knows what the stick has of them.
+        const QString said = QString::fromUtf8(StickDidNotTakeIt::NotTaken);
+        inDoubt = notTaken || ctx.aFlushWasLost();
+        if (inDoubt && !result.error.contains(said)) {
+            afterCommitWarnings << said
+                    + QStringLiteral(", so some files may be missing or damaged. Unplug it, plug it in again, then check "
+                                     "it in Library Health.");
+            ctx.log().record("save: " + said.toStdString());
+        }
     }
     if (!importWarning.isEmpty() && !finish.error && result.error.isEmpty()) {
         result.warning = result.warning.isEmpty() ? importWarning : result.warning + QStringLiteral("; ") + importWarning;
@@ -1435,6 +1459,11 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                 }
             }
             result.error += QLatin1Char('.');
+        } else if (inDoubt) {
+            // Everything went back as far as this computer knows. The stick
+            // may hold something else: the records stay, and the note that
+            // names them.
+            ctx.log().record("save: this save's backup is kept, as the stick may not hold what was put back");
         } else {
             // Everything went back, so the records this save took are
             // copies of a stick that never changed. Round 5 found one left
@@ -1443,7 +1472,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             ctx.discardBackupsTakenThisSave();
             ctx.noteAsBeforeSave();
         }
-    } else if (nothingRun) {
+    } else if (nothingRun && !inDoubt) {
         // Nothing was written: its undo copy is of no use to anybody.
         ctx.discardBackupsTakenThisSave();
         ctx.noteAsBeforeSave();
@@ -1456,7 +1485,10 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     // Deliberately not reported as a step or an error: this is Seabass
     // tidying up after itself, and a save that succeeded must not look
     // like it half-failed because a cleanup could not get the lock.
-    if (result.error.isEmpty() && !result.cancelled) {
+    //
+    // Nor when the stick did not take everything: an old backup may be the
+    // last that is whole there.
+    if (result.error.isEmpty() && !result.cancelled && !inDoubt) {
         result.bytesReleased = ctx.releaseAutomaticBackupsIfTight();
     }
     result.undoRecordsGone = ctx.undoRefusal() == SaveContext::UndoRefusal::RecordsGone;

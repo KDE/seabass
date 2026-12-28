@@ -70,6 +70,26 @@ SaveContext::SaveContext(application::CancellationToken cancel, application::Pro
       m_enginePath(std::move(enginePath))
 {
     m_hadLibrary = hasStick() && stickIsThere();
+    if (hasStick()) {
+        m_stickWrites.emplace(stickRoot());
+    }
+}
+
+const char *const StickDidNotTakeIt::NotTaken = "This USB Stick did not take everything written to it";
+
+StickDidNotTakeIt::StickDidNotTakeIt(bool nothingWritten)
+    : std::runtime_error(std::string(NotTaken) + " and may be failing."
+                         + (nothingWritten ? " Nothing was changed. Unplug it, plug it in again, then save again."
+                                           : " This save's backup is kept. Unplug the stick, plug it in again, then "
+                                             "check it in Library Health before you save again."))
+{
+}
+
+void SaveContext::stopIfAFlushWasLost(bool nothingWritten) const
+{
+    if (!m_saveFailed && !infrastructure::puttingBackOnThisThread() && aFlushWasLost()) {
+        throw StickDidNotTakeIt(nothingWritten);
+    }
 }
 
 // Shared resources die here, after the finish hooks ran (see
@@ -1645,6 +1665,13 @@ void SaveContext::collectUndoCopy()
     // Before the first catalog file is written, as backupAllNow() notes it:
     // nothing of the stick's own is written before this join.
     noteSaveInProgress();
+    try {
+        stopIfAFlushWasLost(true);
+    } catch (const StickDidNotTakeIt &e) {
+        m_undoCopyFailed = e.what();  // for every later join
+        log().record("save: " + *m_undoCopyFailed);
+        throw;
+    }
     log().record("save: undo copy of " + std::to_string(m_undoCopyFiles)
                  + " file(s) taken while the changes were applied to local copies");
     noteChangeTimeNotEdit(secondsSince(joinStarted));
@@ -2283,6 +2310,7 @@ void SaveContext::stopIfCopiedFilesChanged()
 
 void SaveContext::protectFiles(const std::vector<std::string> &files, std::vector<std::string> *damaged)
 {
+    stopIfAFlushWasLost();  // what these may name, and their backup
     const Copies before = copiesSoFar();
     try {
         for (const std::string &file : files) {
@@ -3298,7 +3326,9 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
             }
             // Byte for byte, not by mtime: FAT keeps two-second mtimes, so
             // a same-size rewrite inside that window looks untouched.
-            if (fs::exists(pathFromUtf8(it->original), ec) && sameBytes(it->copy, it->original)) {
+            // And not once a flush was lost (#542): what is read then may be
+            // this computer's memory, and not what the stick holds.
+            if (!aFlushWasLost() && fs::exists(pathFromUtf8(it->original), ec) && sameBytes(it->copy, it->original)) {
                 // Its bytes from before the save under a time of now (a
                 // database whose own transaction went back): noted as a
                 // put-back, for the earlier save's Undo.
@@ -4093,6 +4123,9 @@ SaveContext::FinishOutcome SaveContext::runFinishHooks(bool ok)
     for (auto &hook : hooks) {
         try {
             hook(ok);
+            if (ok) {
+                stopIfAFlushWasLost();
+            }
         } catch (const SaveTidyUpFailed &e) {
             // Same shape as the fold below: what the save wrote is on the
             // stick, and something beside it is not. The hook has already

@@ -1253,6 +1253,24 @@ void noteDeviceWriteError(const fs::path &path, const std::error_code &error) no
     }
 }
 
+void noteLostFlush(const fs::path &path, const std::error_code &error) noexcept
+{
+    noteDeviceWriteError(path, error);
+    if (error != std::errc::io_error && !meansNoRoom(error)) {
+        return;  // a folder that cannot be flushed at all is not one that was not taken
+    }
+    try {
+        const std::string file = pathToUtf8(path);
+        DeviceWriteErrorWatches &watches = deviceWriteErrorWatches();
+        const std::lock_guard<std::mutex> guard(watches.lock);
+        for (DeviceWriteErrorWatch *watch : watches.all) {
+            watch->m_lostFlushes += watch->covers(file) ? 1 : 0;
+        }
+    } catch (...) {
+        // Not counted; the flush itself still answers that it failed.
+    }
+}
+
 bool DeviceWriteErrorWatch::covers(const std::string &file) const
 {
     return !m_prefix.empty() && file.rfind(m_prefix, 0) == 0;
@@ -1390,7 +1408,7 @@ bool fsyncDirectoryContaining(const std::string &filePath, std::error_code *erro
 {
     WorkCounters::instance().noteDirectorySync();
     if (const std::error_code failed = injectedDirectorySyncFailure(filePath)) {
-        noteDeviceWriteError(pathFromUtf8(filePath), failed);
+        noteLostFlush(pathFromUtf8(filePath), failed);
         if (error) {
             *error = failed;
         }
@@ -1428,7 +1446,7 @@ bool fsyncDirectoryContaining(const std::string &filePath, std::error_code *erro
     ::close(dirFd);
     if (why != 0) {
         const std::error_code failed(why, std::generic_category());
-        noteDeviceWriteError(dir / "entry", failed);
+        noteLostFlush(dir / "entry", failed);
         if (error) {
             *error = failed;
         }

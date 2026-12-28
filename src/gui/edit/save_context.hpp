@@ -63,6 +63,18 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+// The stick did not take a file this save flushed (#542): its name and its
+// content are in this computer's memory, and may never be on the stick. The
+// save stops and goes back, rather than write a library over it.
+class StickDidNotTakeIt : public std::runtime_error
+{
+public:
+    // `nothingWritten`: no file of the stick's own was written yet.
+    explicit StickDidNotTakeIt(bool nothingWritten);
+    // Said by a restore too (#532), in the same words.
+    static const char *const NotTaken;
+};
+
 // Everything one Save shares across the changes it applies. Lives on the
 // worker thread for exactly one save loop; never touched by the GUI.
 //
@@ -683,6 +695,11 @@ public:
     // loop when a change failed, or when a finish hook's commit did.
     void markSaveFailed() { m_saveFailed = true; }
     bool saveFailed() const { return m_saveFailed; }
+    // Throws StickDidNotTakeIt when a flush on this save's stick failed
+    // since the save began. Not for one that failed or goes back already.
+    void stopIfAFlushWasLost(bool nothingWritten = false) const;
+    // Whether one did, the rollback's own included.
+    bool aFlushWasLost() const { return m_stickWrites && m_stickWrites->lostFlushes() > 0; }
     // Why an undo refused before writing (RestoreBackupsChange::apply()),
     // carried into SaveLoopResult.
     // NewerWork: a file the undo would put back holds what was written
@@ -1363,6 +1380,8 @@ private:
     // A scratch copy (a redirectWrites() target) or one of its sidecars.
     bool isScratchCopy(const std::string &file) const;
     bool m_saveFailed = false;
+    // From before the save's first backup, for its stick alone.
+    std::optional<infrastructure::DeviceWriteErrorWatch> m_stickWrites;
     std::set<std::string> m_changedByOthers;  // normalizedPathKey, this save
     // An m.db with a log of the save's beside it that a wait found held:
     // another program has it, and what it holds can't be told (#543). Held
