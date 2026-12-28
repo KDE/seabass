@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "infrastructure/audio/embedded_artwork.hpp"
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "audio_file_fixture.hpp"
 #include "scratch_path.hpp"
@@ -175,6 +176,40 @@ int main()
         assert(readEmbeddedArtwork(at("cover.aif")) == Png1x1);
         assert(readEmbeddedArtwork(at("cover.wav")) == Png1x1);
         std::cout << "case 13 (AIFF and WAV ID3 chunk) OK\n";
+    }
+
+    // Case 13b: the other names of the same three. The lists of music have
+    // them, so a cover told of in one is read out of it as well.
+    {
+        const std::string tag = id3Tag({apicFrame(3, Png1x1)});
+        writeFile(root / "cover.aifc", aiffFile(tag));
+        writeFile(root / "cover.wave", wavFile(tag));
+        writeFile(root / "cover.aac", tag + mp3Frames(4));
+        for (const char *name : {"cover.aifc", "cover.wave", "cover.aac"}) {
+            assert(seabass::infrastructure::audio::canHoldArtwork(at(name)));
+            assert(readEmbeddedArtwork(at(name)) == Png1x1);
+        }
+        std::cout << "case 13b (.aifc, .wave and .aac) OK\n";
+    }
+
+    // Case 13c: a path longer than Windows takes without its long form.
+    {
+        using seabass::infrastructure::longPathSafe;
+        fs::path deep = root / "long";
+        fs::create_directories(deep);
+        for (int i = 0; i < 6; ++i) {
+            deep /= std::string(50, static_cast<char>('a' + i));
+            fs::create_directory(longPathSafe(deep));
+        }
+        const fs::path file = deep / "cover.mp3";
+        {
+            const std::string bytes = id3Tag({apicFrame(3, Png1x1)}) + mp3Frames(4);
+            std::ofstream out(longPathSafe(file), std::ios::binary);
+            out << bytes;
+        }
+        assert(seabass::pathToUtf8(file).size() > 260);
+        assert(readEmbeddedArtwork(seabass::pathToUtf8(file)) == Png1x1);
+        std::cout << "case 13c (a path of more than 260 characters) OK\n";
     }
 
     // Case 14: Ogg Vorbis and Opus carry the cover as a base64

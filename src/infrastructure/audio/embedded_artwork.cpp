@@ -153,8 +153,10 @@ bool hasPicture(TagLib::File &file)
 
 bool canHoldArtwork(const std::string &file)
 {
-    static const std::set<std::string> extensions{".mp3", ".aiff", ".aif", ".wav",  ".flac",
-                                                  ".m4a", ".mp4",  ".m4b", ".ogg", ".opus"};
+    // Whatever TagLib's own choice by name (TagLib::FileRef) opens with
+    // tags that hold a picture: a file told to have a cover is read here.
+    static const std::set<std::string> extensions{".mp3",  ".aac", ".aiff", ".aif", ".aifc", ".wav", ".wave",
+                                                  ".flac", ".m4a", ".mp4",  ".m4b", ".ogg",  ".opus"};
     return extensions.contains(extensionOf(file));
 }
 
@@ -171,17 +173,17 @@ std::string readEmbeddedArtwork(const std::string &audioFile)
     // fs::path's c_str() is the wchar_t* its other constructor takes.
     ReadOnlyTagLibStream stream(longPathSafe(pathFromUtf8(audioFile)));
     const auto pictureIn = [](TagLib::File &&file) { return toStdString(pictureOf(file)); };
-    if (extension == ".mp3") {
+    if (extension == ".mp3" || extension == ".aac") {
 #if TAGLIB_MAJOR_VERSION >= 2
         return pictureIn(TagLib::MPEG::File(stream.get(), false));
 #else
         return pictureIn(TagLib::MPEG::File(stream.get(), TagLib::ID3v2::FrameFactory::instance(), false));
 #endif
     }
-    if (extension == ".aiff" || extension == ".aif") {
+    if (extension == ".aiff" || extension == ".aif" || extension == ".aifc") {
         return pictureIn(TagLib::RIFF::AIFF::File(stream.get(), false));
     }
-    if (extension == ".wav") {
+    if (extension == ".wav" || extension == ".wave") {
         return pictureIn(TagLib::RIFF::WAV::File(stream.get(), false));
     }
     if (extension == ".flac") {

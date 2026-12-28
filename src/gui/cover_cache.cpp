@@ -43,6 +43,7 @@ constexpr int SchemaVersion = 1;
 // How stale a cover's last use may get before a hit writes it again: one
 // write per cover per minute at most, not one per row drawn.
 constexpr qint64 TouchAfterSeconds = 60;
+constexpr qsizetype MostBrokenPictures = 10000;
 
 enum Kind : int
 {
@@ -362,12 +363,12 @@ QImage CoverCache::cover(const QString &localPath, int side)
             return {};
         }
     }
-    const QString key = archiveEntry
-        ? localPath + QLatin1Char('|') + QString::number(archiveEntry->size) + QLatin1Char('|')
-              + QString::number(archiveEntry->archiveMtimeUnix) + QLatin1Char('|') + QString::number(side)
-        : localPath + QLatin1Char('|') + QString::number(info.size()) + QLatin1Char('|')
-              + QString::number(info.lastModified().toMSecsSinceEpoch()) + QLatin1Char('|')
-              + QString::number(side);
+    const QString fileKey = localPath + QLatin1Char('|')
+        + (archiveEntry
+               ? QString::number(archiveEntry->size) + QLatin1Char('|') + QString::number(archiveEntry->archiveMtimeUnix)
+               : QString::number(info.size()) + QLatin1Char('|')
+                   + QString::number(info.lastModified().toMSecsSinceEpoch()));
+    const QString key = fileKey + QLatin1Char('|') + QString::number(side);
     if (side > 0) {
         const std::lock_guard<std::mutex> guard(m_lock);
         if (const QImage *kept = m_memory.object(key)) {
@@ -385,6 +386,7 @@ QImage CoverCache::cover(const QString &localPath, int side)
     // The read and the decode outside the lock: they are the slow part,
     // and other covers can be served from the cache meanwhile.
     QByteArray bytes;
+    bool inAudioFile = false;
     if (archiveEntry) {
         const auto entryBytes = infrastructure::local::readBrowsedBackupFile(*archiveEntry);
         if (!entryBytes) {
@@ -392,7 +394,14 @@ QImage CoverCache::cover(const QString &localPath, int side)
         }
         bytes = QByteArray(entryBytes->data(), static_cast<qsizetype>(entryBytes->size()));
     } else if (isAudioFile(localPath)) {
+        {
+            const std::lock_guard<std::mutex> guard(m_lock);
+            if (m_brokenPictures.contains(fileKey)) {
+                return {};
+            }
+        }
         bytes = embeddedPicture(localPath);
+        inAudioFile = true;
     } else {
         QFile file(localPath);
         if (!file.open(QIODevice::ReadOnly)) {
@@ -406,6 +415,13 @@ QImage CoverCache::cover(const QString &localPath, int side)
     {
         const std::lock_guard<std::mutex> guard(m_lock);
         m_counters.fileReads++;
+        // No bytes may be a file that could not be read just now.
+        if (image.isNull() && inAudioFile && !bytes.isEmpty()) {
+            if (m_brokenPictures.size() >= MostBrokenPictures) {
+                m_brokenPictures.clear();
+            }
+            m_brokenPictures.insert(fileKey);
+        }
         if (!image.isNull() && side > 0) {
             m_memory.insert(key, new QImage(image), static_cast<qsizetype>(image.sizeInBytes() / 1024 + 1));
             store(key, image, bytes, scaled);

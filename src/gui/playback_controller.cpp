@@ -625,6 +625,7 @@ void PlaybackController::readFolderDetails([[maybe_unused]] const QString &fileP
              if (title == m_title && artist == m_artist && artwork == m_artworkPath) {
                  return;
              }
+             emit trackAboutToChange();
              m_title = title;
              m_artist = artist;
              m_artworkPath = artwork;
@@ -983,12 +984,19 @@ void PlaybackController::load(const QString &format, const QString &libraryPath,
     // A row of the queue that stands for no track the library has read (a
     // track an import has not saved yet, or one it saved before the stick
     // was read again) is nothing to play: its id is no library's.
-    if (const Queue &queue = followed(); queue.of(format, libraryPath)) {
-        const int role = queue.model->roleNames().key("sourceId", -1);
-        const int rows = queue.model->rowCount();
-        for (int row = 0; role >= 0 && row < rows; ++row) {
-            if (queue.model->data(queue.model->index(row, 0), role).toString() == sourceId) {
-                if (queueValue(row, "unreadable").toBool()) {
+    // Asked of both lists: a library's own waits while a kept one plays.
+    for (const Queue *queue : {&m_kept, &m_queue}) {
+        if (!queue->of(format, libraryPath)) {
+            continue;
+        }
+        const QHash<int, QByteArray> roles = queue->model->roleNames();
+        const int role = roles.key("sourceId", -1);
+        const int unreadable = roles.key("unreadable", -1);
+        const int rows = queue->model->rowCount();
+        for (int row = 0; role >= 0 && unreadable >= 0 && row < rows; ++row) {
+            const QModelIndex at = queue->model->index(row, 0);
+            if (queue->model->data(at, role).toString() == sourceId) {
+                if (queue->model->data(at, unreadable).toBool()) {
                     return;
                 }
                 break;
@@ -1367,6 +1375,7 @@ void PlaybackController::loadFile(const QString &format, const QString &libraryP
     m_title = title;
     m_artist = artist;
     m_artworkPath.clear();
+    m_playerCoverFile.clear();
     m_fallbackArtworkPath.clear();
     m_bpm = 0.0;
     m_musicKey.clear();
@@ -2461,6 +2470,15 @@ void PlaybackController::skipBeats(int beats)
         grid, static_cast<double>(position()), beats, static_cast<double>(duration()))));
 }
 
+void PlaybackController::wantArtworkFile()
+{
+    m_wantsArtworkFile = true;
+    // The track loaded already was read without its picture being wanted.
+    if (m_hasTrack && isFolder(m_currentFormat) && !m_playableFilePath.isEmpty()) {
+        readFolderDetails(m_playableFilePath);
+    }
+}
+
 void PlaybackController::setDesktopMediaControls(bool enabled)
 {
     if (enabled == m_desktopMediaControls) {
@@ -2474,7 +2492,7 @@ void PlaybackController::setDesktopMediaControls(bool enabled)
         // service, rather than one that looks alive and hears nothing.
         if (service->start()) {
             m_mpris = service;
-            m_wantsArtworkFile = true;
+            wantArtworkFile();
         } else {
             delete service;
         }
@@ -2612,6 +2630,7 @@ void PlaybackController::stop()
     m_currentSourceId.clear();
     m_loadedAs.clear();
     m_currentFilePath.clear();
+    m_playerCoverFile.clear();
     dropExtractedAudioFile();
     clearLoadedAnalysis();
     ++m_trackSerial;

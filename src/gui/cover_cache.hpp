@@ -7,6 +7,7 @@
 #include <QByteArray>
 #include <QCache>
 #include <QImage>
+#include <QSet>
 #include <QString>
 
 #include <cstdint>
@@ -153,6 +154,9 @@ private:
     sqlite3 *m_db = nullptr;
     std::int64_t m_storedBytes = 0;
     QCache<QString, QImage> m_memory;
+    // Audio files whose picture is no image, by path, size and time: not
+    // taken out of the file again each time their row comes into sight.
+    QSet<QString> m_brokenPictures;
     Counters m_counters;
 };
 

@@ -76,14 +76,29 @@ Page {
             root.playbackController.keepQueue(list, root.playerFormat, "");
         }
     }
+    // Other rows: the track playing may have gone out of sight.
     function listChanged() {
-        if (!root.playsFolder) {
-            return;
-        }
-        if (root.controller.rowOf(root.playbackController.currentSourceId) < 0) {
+        root.keepListIfHidden();
+        root.offerIfInSight();
+    }
+    // A copy of the whole list, so not for each of the rows that come in
+    // while tags are read: those hide no track.
+    function keepListIfHidden() {
+        if (root.playsFolder && root.controller.rowOf(root.playbackController.currentSourceId) < 0) {
             root.keepList();
-        } else if (!root.followed) {
+        }
+    }
+    function offerIfInSight() {
+        if (root.playsFolder && !root.followed
+                && root.controller.rowOf(root.playbackController.currentSourceId) >= 0) {
             root.offerQueue();
+        }
+    }
+    // The last tags settle a sort, also when the rows in sight stay as they are.
+    readonly property bool allRead: root.controller.fileCount > 0 && root.controller.tagsDone >= root.controller.fileCount
+    onAllReadChanged: {
+        if (root.allRead && root.controller.sortField.length > 0) {
+            root.keepListIfHidden();
         }
     }
     // Before the list goes, with this page or for another folder's.
@@ -101,17 +116,19 @@ Page {
     Connections {
         target: root.controller.tracks
         function onModelReset() { root.listChanged(); }
-        function onLayoutChanged() { root.listChanged(); }
-        function onRowsInserted() { root.listChanged(); }
+        function onLayoutChanged() { root.offerIfInSight(); }
+        function onRowsInserted() { root.offerIfInSight(); }
+    }
+    Connections {
+        target: root.controller
+        // A new order counts too when no row in sight moves for it.
+        function onSortChanged() { root.keepListIfHidden(); }
     }
     Connections {
         target: root.playbackController
         // On to a track that is in sight: the list shown counts again.
         function onTrackChanged() {
-            if (!root.followed && root.playsFolder
-                    && root.controller.rowOf(root.playbackController.currentSourceId) >= 0) {
-                root.offerQueue();
-            }
+            root.offerIfInSight();
         }
         // The list follows the player while the track it left is in sight;
         // scrolled elsewhere, it stays.

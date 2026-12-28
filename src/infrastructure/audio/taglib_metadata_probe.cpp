@@ -81,7 +81,8 @@ std::optional<application::FileMetadata> TagLibMetadataProbe::read(const std::st
         metadata.album = toStdString(tag->album());
     }
 
-    metadata.hasArtwork = hasPicture(*file.file());
+    // Only what readEmbeddedArtwork() would give.
+    metadata.hasArtwork = canHoldArtwork(absoluteFilePath) && hasPicture(*file.file());
 
     TagLib::AudioProperties *properties = file.audioProperties();
     const int lengthMs = properties != nullptr ? properties->lengthInMilliseconds() : 0;

@@ -322,6 +322,13 @@ void anAudioFileGivesTheCoverInsideIt()
     music::writeTaggedMp3(broken, "Title", "Artist", "Album", "not an image");
     assert(cache.cover(pathToQString(broken), 40).isNull());
     assert(cache.counters().stores == 2);
+    // Taken out of the file once, at any size, and again when it has changed.
+    const auto reads = cache.counters().fileReads;
+    assert(cache.cover(pathToQString(broken), 40).isNull() && cache.cover(pathToQString(broken), 80).isNull());
+    assert(cache.counters().fileReads == reads);
+    music::writeTaggedMp3(broken, "Title", "Artist", "Album", pictureOf(Qt::blue));
+    setModified(pathToQString(broken), then.addSecs(9));
+    assert(cache.cover(pathToQString(broken), 40).pixelColor(20, 20) == QColor(Qt::blue));
 }
 #endif
 

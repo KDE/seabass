@@ -296,7 +296,7 @@ public:
         m_folderFileExists = std::move(exists);
     }
     // As with the desktop's media controls on, without going on the bus.
-    void wantArtworkFileForTesting() { m_wantsArtworkFile = true; }
+    void wantArtworkFileForTesting() { wantArtworkFile(); }
     QString errorMessage() const { return m_errorMessage; }
 
     // format is "rekordbox" or "engine"; libraryPath is the corresponding
@@ -663,6 +663,7 @@ private:
     QString m_musicKey;
     QString m_artworkPath;
     bool m_artworkIsFile = false;
+    void wantArtworkFile();
     QString m_playerCoverFile;  // a URL; see writePlayerCover()
     QString m_fallbackArtworkPath;
     QVariantList m_waveform;

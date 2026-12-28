@@ -18,7 +18,13 @@
 #include <string>
 #include <thread>
 
+#include <QBuffer>
+#include <QColor>
 #include <QCoreApplication>
+#include <QDateTime>
+#include <QFile>
+#include <QFileInfo>
+#include <QImage>
 #include <QStandardItemModel>
 #include <QStringList>
 #include <QUrl>
@@ -97,6 +103,18 @@ void load(PlaybackController &player, const QString &format, const QString &file
 bool playsOn(PlaybackController &player, const QString &file)
 {
     return waitUntil([&] { return player.currentSourceId() == file && player.playing() && player.position() > 0; });
+}
+
+// A small PNG, another for each number.
+QByteArray pictureNumber(int number)
+{
+    QImage image(QSize(4, 4), QImage::Format_RGB32);
+    image.fill(QColor(number, 40, 80));
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::WriteOnly);
+    check(image.save(&buffer, "PNG"), "the test's picture cannot be made");
+    return bytes;
 }
 
 }  // namespace
@@ -289,7 +307,8 @@ int main(int argc, char **argv)
     // What the list has not read of a file, the player reads when it plays
     // it, and says so once, as of the same track.
     const QString tagged = at("tagged.mp3");
-    seabass::test_fixture::folder_music::writeTaggedMp3(scratch / "tagged.mp3", "The Title", "The Artist", "", "a picture");
+    seabass::test_fixture::folder_music::writeTaggedMp3(scratch / "tagged.mp3", "The Title", "The Artist", "",
+                                                       pictureNumber(200).toStdString());
     int told = 0;
     int toldOfTheSame = 0;
     const auto telling = QObject::connect(&player, &PlaybackController::trackChanged, &player, [&] {
@@ -313,26 +332,115 @@ int main(int argc, char **argv)
     check(waitUntil([&] { return !player.artworkFile().isEmpty(); }), "the desktop gets no picture");
     check(pictures == 1, "the desktop is not told of the picture");
     const fs::path picture = seabass::pathFromUtf8(QUrl(player.artworkFile()).toLocalFile().toStdString());
-    check(fs::file_size(picture) == std::string("a picture").size(), "the picture is not the file's");
+    check(fs::file_size(picture) == static_cast<std::uintmax_t>(pictureNumber(200).size()), "the picture is not the file's");
     check(picture.parent_path().filename() == "player-covers", "the picture is not in the cache folder");
     load(player, Folder, one);
     check(player.artworkFile().isEmpty(), "the next track starts with the last one's picture");
     check(playsOn(player, one) && player.artworkFile().isEmpty() && player.artworkPath().isEmpty(),
           "a track without a cover shows the last one's");
+    // A recording is no track of a folder, and has no cover.
+    load(player, Folder, tagged);
+    check(waitUntil([&] { return !player.artworkFile().isEmpty(); }), "the desktop gets no picture");
+    player.loadFile(QString(), QString(), one, QStringLiteral("A recording"), QString());
+    check(player.artworkFile().isEmpty(), "a recording shows the last track's picture");
+    load(player, Folder, tagged);
+    check(waitUntil([&] { return !player.artworkFile().isEmpty(); }), "the desktop gets no picture");
+    player.stop();
+    check(player.artworkFile().isEmpty(), "a picture stays with nothing loaded");
     QObject::disconnect(picturesTold);
     QObject::disconnect(telling);
+
+    // Its words change as a track does: the player bar is told before.
+    {
+        QStringList seen;
+        QObject context;
+        QObject::connect(&player, &PlaybackController::trackAboutToChange, &context,
+                         [&] { seen << QStringLiteral("before ") + player.title(); });
+        QObject::connect(&player, &PlaybackController::trackChanged, &context,
+                         [&] { seen << QStringLiteral("after ") + player.title(); });
+        load(player, Folder, tagged);
+        seen.clear();
+        check(waitUntil([&] { return player.title() == QStringLiteral("The Title"); }), "the title is never read");
+        check(seen == QStringList({QStringLiteral("before tagged.mp3"), QStringLiteral("after The Title")}),
+              "the bar is not told before the words change");
+    }
+
+    // The next track is loaded while this one's words are being read: they
+    // are not laid on it. Asked for as the file goes to the player, so it
+    // runs before any answer, and the drive then keeps the next track waiting.
+    {
+        QObject context;
+        QObject::connect(mediaOf(player), &QMediaPlayer::sourceChanged, &context, [&](const QUrl &source) {
+            if (source == QUrl::fromLocalFile(tagged)) {
+                QMetaObject::invokeMethod(&context, [&] {
+                    drive->awake = false;
+                    load(player, Folder, one);
+                }, Qt::QueuedConnection);
+            }
+        });
+        player.stop();
+        load(player, Folder, tagged);
+        check(waitUntil([&] { return player.currentSourceId() == one; }), "the next track is never loaded");
+        waitUntil([] { return false; }, 500);
+        check(player.title() == QStringLiteral("one.wav") && player.artworkPath().isEmpty() && player.artworkFile().isEmpty(),
+              "a track has the title or cover of the one before it");
+        drive->awake = true;
+        check(playsOn(player, one), "the next track never plays");
+    }
+
+    // The desktop's controls switched on while a track plays.
+    {
+        PlaybackController late;
+        load(late, Folder, tagged);
+        check(waitUntil([&] { return !late.artworkPath().isEmpty(); }), "the cover inside the file is not found");
+        late.wantArtworkFileForTesting();
+        check(waitUntil([&] { return !late.artworkFile().isEmpty(); }), "the desktop has no picture until the next track");
+        late.stop();
+    }
     // One cut short, by a full disk say, is written again; and the folder
     // does not grow with every track ever played.
     fs::resize_file(picture, 3);
-    const fs::path again = seabass::pathFromUtf8(seabass::gui::writePlayerCover("a picture").toStdString());
-    check(again == picture && fs::file_size(picture) == std::string("a picture").size(), "a damaged picture stays");
+    const fs::path again = seabass::pathFromUtf8(seabass::gui::writePlayerCover(pictureNumber(200)).toStdString());
+    check(again == picture && fs::file_size(picture) == static_cast<std::uintmax_t>(pictureNumber(200).size()),
+          "a damaged picture stays");
+    // Used again, it is among the newest: another window's clean-up leaves it.
+    const QString pictureName = QString::fromStdString(seabass::pathToUtf8(picture));
+    {
+        QFile file(pictureName);
+        check(file.open(QIODevice::ReadWrite)
+                  && file.setFileTime(QDateTime::currentDateTime().addDays(-1), QFileDevice::FileModificationTime),
+              "the picture's time cannot be set");
+    }
+    seabass::gui::writePlayerCover(pictureNumber(200));
+    check(QFileInfo(pictureName).lastModified() > QDateTime::currentDateTime().addSecs(-3600),
+          "a picture used again counts as an old one");
+    check(seabass::gui::writePlayerCover("no image at all").isEmpty(), "the desktop is given what is no image");
+    check(seabass::gui::writePlayerCover(pictureNumber(1) + QByteArray(seabass::gui::LargestPlayerCover, 'x')).isEmpty(),
+          "the desktop is given a huge picture");
     fs::path last;
     for (int i = 0; i < seabass::gui::KeptPlayerCovers + 5; ++i) {
-        last = seabass::pathFromUtf8(seabass::gui::writePlayerCover("picture " + QByteArray::number(i)).toStdString());
+        last = seabass::pathFromUtf8(seabass::gui::writePlayerCover(pictureNumber(i)).toStdString());
     }
     const auto kept = std::distance(fs::directory_iterator(picture.parent_path()), fs::directory_iterator());
     check(kept == seabass::gui::KeptPlayerCovers && fs::exists(last), "the pictures kept: " + std::to_string(kept));
 #endif
+
+    // A row its library has not read, in a list that waits while a folder's
+    // plays on: refused as in any other.
+    {
+        auto *kept = new QStandardItemModel;
+        fill(*kept, {one, three});
+        load(player, Folder, one);
+        player.keepQueue(kept, Folder, QString());
+        QStandardItemModel library;
+        fill(library, {two});
+        library.setItemRoleNames({{Qt::UserRole, "sourceId"}, {Qt::UserRole + 1, "filePath"}, {Qt::UserRole + 3, "unreadable"}});
+        library.item(0)->setData(true, Qt::UserRole + 3);
+        player.setQueue(&library, Rekordbox, QString());
+        load(player, Rekordbox, two);
+        check(player.currentSourceId() == one, "a row its library has not read is played");
+        player.stop();
+    }
 
     // A library's broken file stays, with the player's own words, as ever.
     fill(queue, {one, broken, two});

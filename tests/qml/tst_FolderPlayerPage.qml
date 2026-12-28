@@ -281,6 +281,42 @@ TestCase {
         compare(player.title, "charlie.wav");
     }
 
+    // Also with one row in sight, which stays where it is.
+    function test_sortingCountsWithOneRowInSight() {
+        const page = makeListedPage();
+        rowFor(page, "alpha.wav").play();
+        findChild(page, "searchField").text = "bra";
+        compare(titles(page).join(), "bravo.wav");
+        const header = findChild(page, "durationHeader");
+        mouseClick(header);
+        mouseClick(header);
+        compare(player.hasPrevious, false, "alpha is the longest");
+        player.next();
+        compare(player.title, "charlie.wav");
+    }
+
+    // A list of its own is a copy of the whole folder: not one more for the
+    // rows that come in while the playing track stays hidden.
+    SignalSpy { id: lists; target: player; signalName: "queueChanged" }
+    SignalSpy { id: inserts; signalName: "rowsInserted" }
+    function test_newRowsTakeNoCopyOfTheList() {
+        const page = makeListedPage();
+        inserts.target = page.controller.tracks;
+        rowFor(page, "alpha.wav").play();
+        const field = findChild(page, "searchField");
+        field.text = "bra";
+        compare(titles(page).join(), "bravo.wav");
+        lists.clear();
+        inserts.clear();
+        field.text = "r";
+        compare(titles(page).join(), "bravo.wav,charlie.wav");
+        compare(inserts.count, 1);
+        compare(lists.count, 0, "lists handed to the player");
+        inserts.target = null;
+        player.next();
+        compare(player.title, "bravo.wav");
+    }
+
     // A wider search that brings the playing track back adds rows only: the
     // list shown is walked from then on.
     function test_aWiderSearchCountsAgain() {
