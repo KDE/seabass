@@ -96,6 +96,7 @@
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/changes/track_field_edit_change.hpp"
 #include "gui/edit/playlist_export_prepare.hpp"
+#include "gui/edit/save_loop.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/stick_catalogs.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
@@ -2268,6 +2269,191 @@ int main(int argc, char **argv)
         }
     }
     std::cout << "case 25b (every copy left out, B's tracks not going in: no empty playlist, the refusal names it) done\n";
+
+    // 25c.-25f. (#528) The playlist is made with the first track that goes
+    //      into it, so no save that ends without one leaves it empty.
+    {
+        const auto made = [&](const std::string &name) {
+            const QString pioneer = b.pioneerPath();
+            return playlistWhereabouts(pioneer, b.enginePath(), name).having;
+        };
+        const QString makes = CreatePlaylistChange::importIdFor(playlist);
+
+        // 25c. The first track gone from A, and Cancel once that is found,
+        //      or straight after the playlist's own turn.
+        for (const bool atOnce : {false, true}) {
+            const std::string when = atOnce ? "25c (cancelled at the playlist's turn)" : "25c (cancelled after the first track)";
+            bareAgain();
+            const PreparedPlaylistExport ready = staged();
+            const auto gone = deleteOnA({first});
+            QString last = makes;
+            if (!atOnce) {
+                bool after = false;
+                for (const auto &change : ready.staging.changes) {
+                    if (after && dynamic_cast<const AddToPlaylistChange *>(change.get()) != nullptr) {
+                        last = change->id();
+                        break;
+                    }
+                    after = after || change->id() == makes;
+                }
+                require(last != makes, when + ": the first track's entry is staged after the playlist");
+            }
+            bool pressed = false;
+            setChangeAppliedHookForTesting([&](const QString &id, SaveContext &ctx) {
+                if (id == last) {
+                    application::CancellationToken press = ctx.cancel();
+                    press.cancel();
+                    pressed = true;
+                }
+            });
+            const auto done = saveOnB(ready);
+            setChangeAppliedHookForTesting({});
+            expect(pressed && done.cancelled && done.error.isEmpty(), when + ": a cancel, no failure: " + done.error.toStdString());
+            expect(made(playlist).isEmpty(), when + ": no empty playlist on B ("
+                                                 + made(playlist).join(QStringLiteral(", ")).toStdString() + ")");
+            expect(done.leftAloneIds.size() == 2, when + ": the first track left out, with its entry");
+            expect(!done.appliedIds.contains(makes), when + ": the playlist still waits with its tracks");
+            // The rest saved later, as the session keeps it: the playlist
+            // comes with the first track of it.
+            undoOnA(gone);
+            PreparedPlaylistExport rest = ready;
+            std::erase_if(rest.staging.changes, [&](const auto &change) { return done.appliedIds.contains(change->id()); });
+            const auto later = saveOnB(rest);
+            expect(later.error.isEmpty() && later.skippedIds.isEmpty(), when + ": the rest saves: " + later.error.toStdString());
+            expectPlaylistOnB(playlist, without(first), when + ", the rest saved");
+        }
+
+        // 25d. Two of the tracks are on B when the export is staged and gone
+        //      from it at the save, and the two copies are left out: nothing
+        //      goes in, the others of the save would go on.
+        {
+            bareAgain();
+            PlaylistExportRequest seeding = requestFor(a, b, seed, probe, tags);
+            PreparedPlaylistExport seeded = prepare(seeding, b);
+            copyTheUnsure(seeding, seeded, std::set<std::string>(seedPlaces.begin(), seedPlaces.end()), 0, 0);
+            const auto saved = testing::saveChanges(seeded.staging.changes, b.pioneerPath(), b.enginePath());
+            require(saved.error.isEmpty() && saved.skippedIds.isEmpty(), "25d: the seed saves on B: " + saved.error.toStdString());
+            const PreparedPlaylistExport ready = staged();
+            require(ready.staging.addedToPlaylist.size() == 2, "25d: B's two tracks are to go in");
+            bareAgain();
+            std::set<std::string> copies(inOrder.begin(), inOrder.end());
+            for (const std::string &place : seedPlaces) {
+                copies.erase(place);
+            }
+            const auto gone = deleteOnA(copies);
+            const auto done = saveOnB(ready);
+            expect(done.error.isEmpty() && !done.cancelled, "25d: no failure: " + done.error.toStdString());
+            expect(made(playlist).isEmpty(), "25d: no empty playlist on B ("
+                                                 + made(playlist).join(QStringLiteral(", ")).toStdString() + ")");
+            expect(done.appliedIds.contains(makes) && done.leftAloneIds.contains(makes) && done.skippedIds.contains(makes),
+                   "25d: the playlist counts as not made, and waits for nothing");
+            expect(done.notes.filter(QStringLiteral("\"Export Check\" was not made, as it would be empty")).size() == 1,
+                   "25d: one note says so: " + done.notes.join(QStringLiteral(" | ")).toStdString());
+            expect(done.notes.filter(QStringLiteral("no longer on the stick")).isEmpty(),
+                   "25d: none says the playlist was there: " + done.notes.join(QStringLiteral(" | ")).toStdString());
+            undoOnA(gone);
+        }
+
+        // 25e. A track Engine has no row for: the playlist is made in the two
+        //      libraries that have one, and in Engine only by a later track.
+        {
+            bareAgain();
+            const Libraries now = readBack(b);
+            const auto engineRows = byPlace(now.engine, b.root);
+            const auto oneRows = byPlace(now.oneLibrary, b.root);
+            std::string ownFile;
+            std::string ownPlace;
+            for (const auto &track : now.rekordbox) {
+                const std::string place = track.filePath.empty() ? std::string() : placeOf(track.filePath, b.root);
+                if (!place.empty() && oneRows.count(key(place)) && !engineRows.count(key(place))) {
+                    ownFile = track.filePath;
+                    ownPlace = place;
+                    break;
+                }
+            }
+            require(!ownFile.empty(), "25e: B has a track in its rekordbox libraries alone");
+            const auto create = std::make_shared<CreatePlaylistChange>(b.pioneerPath(), b.enginePath(), playlist, allLibraries);
+            create->stageForImport();
+            const auto add = std::make_shared<AddToPlaylistChange>(b.pioneerPath(), b.enginePath(), playlist, ownFile,
+                                                                   QStringLiteral("Own"), allLibraries);
+            add->stageForImport();
+            const auto done = testing::saveChanges({create, add}, b.pioneerPath(), b.enginePath());
+            expect(done.error.isEmpty() && done.skippedIds.isEmpty(), "25e: saved: " + done.error.toStdString());
+            const Libraries after = readBack(b);
+            expect(playlistOf(after.rekordbox, playlist, b.root) == std::vector<std::string>{ownPlace}
+                       && playlistOf(after.oneLibrary, playlist, b.root) == std::vector<std::string>{ownPlace},
+                   "25e: the track is in the playlist in both rekordbox libraries");
+            expect(!made(playlist).contains(QStringLiteral("engine")), "25e: no empty playlist in Engine");
+            expect(done.notes.size() == 1 && done.notes.front().contains(QStringLiteral("was not made in Engine DJ, as it would be empty there")),
+                   "25e: one note says so: " + done.notes.join(QStringLiteral(" | ")).toStdString());
+
+            // The playlist of that name made by hand after it, in the same
+            // save: that one is the person's own, empty as it is, and
+            // nothing says it is not there.
+            bareAgain();
+            const auto byHand = std::make_shared<CreatePlaylistChange>(b.pioneerPath(), b.enginePath(), playlist, allLibraries);
+            const auto both = testing::saveChanges({create, add, byHand}, b.pioneerPath(), b.enginePath());
+            expect(both.error.isEmpty() && both.notes.isEmpty() && made(playlist).size() == 3,
+                   "25e: made by hand too: " + both.error.toStdString() + both.notes.join(QStringLiteral(" | ")).toStdString());
+        }
+
+        // 25f. In a folder made for it: no track goes in, and neither is
+        //      made. One does, and both are, once each; Undo takes them away.
+        //      The playlists stand in the order they were given, also where
+        //      the first one's first track is left alone.
+        {
+            bareAgain();
+            const Libraries now = readBack(b);
+            std::string ownFile;
+            for (const auto &track : now.rekordbox) {
+                if (!track.filePath.empty()) {
+                    ownFile = track.filePath;
+                    break;
+                }
+            }
+            require(!ownFile.empty(), "25f: B has a track of its own");
+            const std::string gone = pathToUtf8(b.root / "Contents" / "gone from B.mp3");
+            const auto making = [&](const std::string &name) {
+                const auto change = std::make_shared<CreatePlaylistChange>(b.pioneerPath(), b.enginePath(), "Made For It/" + name,
+                                                                           allLibraries);
+                change->stageForImport();
+                change->makeFoldersFrom({"Made For It", name});
+                return change;
+            };
+            const auto adding = [&](const std::string &name, const std::string &file) {
+                const auto change = std::make_shared<AddToPlaylistChange>(b.pioneerPath(), b.enginePath(), "Made For It/" + name,
+                                                                          file, QStringLiteral("Own"), allLibraries);
+                change->stageForImport();
+                change->findByTitles({"Made For It", name});
+                return change;
+            };
+            const auto bWas = databaseBytes(b);
+            const auto none = testing::saveChanges({making("One"), adding("One", gone)}, b.pioneerPath(), b.enginePath());
+            expect(none.error.isEmpty() && none.notes.size() == 1, "25f: nothing goes in: " + none.error.toStdString());
+            expect(made("Made For It/One").isEmpty() && made("Made For It").isEmpty(), "25f: no playlist and no folder made");
+
+            bareAgain();
+            const auto done = testing::saveChanges(
+                {making("Two"), making("One"), adding("One", gone), adding("One", ownFile), adding("Two", ownFile)},
+                b.pioneerPath(), b.enginePath());
+            expect(done.error.isEmpty() && done.skippedIds.size() == 1, "25f: saved but for the one gone: " + done.error.toStdString());
+            expect(made("Made For It/One").contains(QStringLiteral("rekordbox")), "25f: made in its folder");
+            std::vector<std::string> order;
+            for (const auto &node : playlistPathsIn("rekordbox", b.pioneerPath().toStdString()).nodes) {
+                if (node.path.starts_with("Made For It")) {
+                    order.push_back(node.path);
+                }
+            }
+            std::erase(order, "Made For It");
+            expect(order == std::vector<std::string>{"Made For It/One", "Made For It/Two"}, "25f: in the order of their tracks");
+            const auto back = testing::undoSave(done, b.pioneerPath(), b.enginePath());
+            expect(back.error.isEmpty() && made("Made For It/One").isEmpty() && made("Made For It/Two").isEmpty()
+                       && made("Made For It").isEmpty(),
+                   "25f: Undo takes the playlists and their folder away: " + back.error.toStdString());
+            expect(databaseBytes(b) == bWas, "25f: B's libraries as they were before it");
+        }
+    }
+    std::cout << "case 25c-25f (no save leaves the playlist empty) done\n";
 
     // 26. A as a whole: pulled, then a library of it unreadable. Nothing is
     //     written to B, and the export saves once A reads again.

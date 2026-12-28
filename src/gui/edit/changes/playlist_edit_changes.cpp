@@ -3192,7 +3192,7 @@ std::int64_t oneLibraryMakeFolders(infrastructure::onelibrary::OneLibraryCueWrit
 // the same path is another node, left alone (#347).
 QStringList createPlaylistByTitlesIn(SaveContext &ctx, const QString &pioneerRoot, const QString &enginePath,
                                      const std::vector<std::string> &titles, const QStringList &libraries,
-                                     int itemCountHint, const char *label)
+                                     int itemCountHint, const char *label, bool onlyLook)
 {
     const std::string pioneer = pioneerRoot.toStdString();
     const std::string spelled = joinedTitles(titles);
@@ -3208,7 +3208,9 @@ QStringList createPlaylistByTitlesIn(SaveContext &ctx, const QString &pioneerRoo
         if (there.size() > 1) {
             throw twice("rekordbox");
         }
-        if (there.empty()) {
+        if (there.empty() && onlyLook) {
+            created << QStringLiteral("rekordbox");
+        } else if (there.empty()) {
             rows.createPlaylist(pdbMakeFolders(rows, titles), titles.back(), false, std::nullopt,
                                 /*titleMayHoldSlash=*/true);
             rows.endEdit();
@@ -3224,7 +3226,9 @@ QStringList createPlaylistByTitlesIn(SaveContext &ctx, const QString &pioneerRoo
         if (there.size() > 1) {
             throw twice("OneLibrary");
         }
-        if (there.empty()) {
+        if (there.empty() && onlyLook) {
+            created << QStringLiteral("onelibrary");
+        } else if (there.empty()) {
             const std::int64_t parent = oneLibraryMakeFolders(writer, titles);
             writer.createPlaylistUnder(parent, titles.back(), false);
             created << QStringLiteral("onelibrary");
@@ -3237,7 +3241,9 @@ QStringList createPlaylistByTitlesIn(SaveContext &ctx, const QString &pioneerRoo
         if (there.size() > 1) {
             throw twice(productName(domain::product_names::kEngineDj).toUtf8().constData());
         }
-        if (there.empty()) {
+        if (there.empty() && onlyLook) {
+            created << QStringLiteral("engine");
+        } else if (there.empty()) {
             createEnginePlaylistMarkingFolders(ctx, enginePath.toStdString(), session.writeRoot(), titles,
                                                /*spellingMayRepeat=*/true, /*folderLast=*/false, label);
             session.noteItemApplied();
@@ -3449,7 +3455,8 @@ std::runtime_error parentIsPlaylist(const std::string &library, const std::strin
 
 QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const QString &enginePath,
                              const std::string &playlist, const QStringList &libraries, int itemCountHint,
-                             const char *label, const std::vector<std::string> &titles, bool makeFolders)
+                             const char *label, const std::vector<std::string> &titles, bool makeFolders,
+                             bool onlyLook)
 {
     const std::string pioneer = pioneerRoot.toStdString();
     // The titles, when they are given and spell this playlist, tell the
@@ -3466,7 +3473,7 @@ QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const
     const std::string name = byTitles ? titles.back() : playlist;
     QStringList created;
     if (makeFolders && byTitles) {
-        return createPlaylistByTitlesIn(ctx, pioneerRoot, enginePath, titles, libraries, itemCountHint, label);
+        return createPlaylistByTitlesIn(ctx, pioneerRoot, enginePath, titles, libraries, itemCountHint, label, onlyLook);
     }
     if (libraries.contains(QStringLiteral("rekordbox"))) {
         FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, itemCountHint, label);
@@ -3483,11 +3490,13 @@ QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const
                 }
                 parentId = *folder;
             }
-            rows.createPlaylist(parentId, name, false);
-            // Where a writer of its own was committed: the edit closed as
-            // that commit closed it (PdbRowWriter::endEdit()).
-            rows.endEdit();
-            session.noteItemApplied();
+            if (!onlyLook) {
+                rows.createPlaylist(parentId, name, false);
+                // Where a writer of its own was committed: the edit closed
+                // as that commit closed it (PdbRowWriter::endEdit()).
+                rows.endEdit();
+                session.noteItemApplied();
+            }
             created << QStringLiteral("rekordbox");
         }
     }
@@ -3499,7 +3508,9 @@ QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const
             if (!parent.empty() && writer.playlistCountAtPath(parent) == 1 && !folderAt(writer.playlistTree(), parent)) {
                 throw parentIsPlaylist("OneLibrary", parent, name);
             }
-            writer.createPlaylist(parent, name, false);
+            if (!onlyLook) {
+                writer.createPlaylist(parent, name, false);
+            }
             created << QStringLiteral("onelibrary");
         }
     }
@@ -3510,7 +3521,9 @@ QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const
         // playlist spelled so is looked for by its id: none creates, one
         // skips, several throw (twins are refused, nothing is written).
         const bool there = engineListIdOf(session.writeRoot(), playlist).has_value();
-        if (!there && byTitles) {
+        if (!there && onlyLook) {
+            created << QStringLiteral("engine");
+        } else if (!there && byTitles) {
             // Engine builds the folders it lacks, each from its own title
             // as the library this playlist is followed from has it, so a
             // title with a "/" stays one playlist (#327).
@@ -3661,6 +3674,61 @@ QString importIdOf(const QString &id)
 }
 }  // namespace
 
+namespace
+{
+// #528: the playlists the save's imports are to make, by path. Each is made
+// in a library when the first of its tracks goes into it there
+// (AddToPlaylistChange::apply()), so that none is left empty by a cancel
+// or by tracks left out.
+struct PlaylistsToMake
+{
+    struct One
+    {
+        QString pioneerRoot;
+        QString enginePath;
+        std::vector<std::string> folderTitles;
+        int itemCountHint = 1;
+        QStringList missing;  // the libraries still without it
+        QStringList made;
+    };
+    std::map<std::string, One> byPath;
+};
+const std::string PlaylistsToMakeKey = "playlist-create:to-make";
+
+PlaylistsToMake::One *playlistToMake(SaveContext &ctx, const std::string &playlist)
+{
+    auto *all = ctx.sharedForWholeSaveIfPresent<PlaylistsToMake>(PlaylistsToMakeKey);
+    if (all == nullptr) {
+        return nullptr;
+    }
+    const auto found = all->byPath.find(playlist);
+    return found == all->byPath.end() ? nullptr : &found->second;
+}
+
+QStringList missingIn(SaveContext &ctx, const std::string &playlist, const PlaylistsToMake::One &one,
+                      const QStringList &libraries)
+{
+    return createPlaylistIn(ctx, one.pioneerRoot, one.enginePath, playlist, libraries, one.itemCountHint, CreateLabel,
+                            one.folderTitles, !one.folderTitles.empty(), /*onlyLook=*/true);
+}
+
+// Makes it in `libraries`; one that has it by now is left as it is.
+void makeNow(SaveContext &ctx, const std::string &playlist, PlaylistsToMake::One &one, const QStringList &libraries)
+{
+    const QStringList made =
+        createPlaylistIn(ctx, one.pioneerRoot, one.enginePath, playlist, libraries, one.itemCountHint, CreateLabel,
+                         one.folderTitles, !one.folderTitles.empty());
+    for (const QString &library : libraries) {
+        one.missing.removeAll(library);
+    }
+    one.made << made;
+    if (!made.isEmpty()) {
+        ctx.log().record("playlist-create: created \"" + playlist + "\" for its first track in "
+                         + spokenLibraries(made).toStdString());
+    }
+}
+}  // namespace
+
 QString CreatePlaylistChange::importIdFor(const std::string &playlist)
 {
     return importIdOf(idFor(playlist));
@@ -3796,8 +3864,21 @@ ChangeOutcome CreatePlaylistChange::apply(SaveContext &ctx)
         // staged first; otherwise the whole save goes back all the same.
         return ChangeOutcome::failure(m_notNewRefusal);
     }
+    m_saidWhyNotMade = false;
     int created = 0;
     try {
+        if (m_forImport) {
+            // Looked at now, so that a name it cannot take is refused before
+            // a track is written; made with its first track (#528).
+            PlaylistsToMake::One one{m_pioneerRoot, m_enginePath, m_folderTitles, m_itemCountHint, {}, {}};
+            one.missing = missingIn(ctx, m_playlist, one, m_libraries);
+            if (!one.missing.isEmpty()) {
+                ctx.sharedForWholeSave<PlaylistsToMake>(PlaylistsToMakeKey,
+                                                        [] { return std::make_unique<PlaylistsToMake>(); })
+                    .byPath[m_playlist] = std::move(one);
+                return ChangeOutcome::success();
+            }
+        }
         created = static_cast<int>(
             createPlaylistIn(ctx, m_pioneerRoot, m_enginePath, m_playlist, m_libraries, m_itemCountHint, CreateLabel,
                              m_folderTitles, !m_folderTitles.empty())
@@ -3811,6 +3892,49 @@ ChangeOutcome CreatePlaylistChange::apply(SaveContext &ctx)
     }
     ctx.log().record("playlist-create: created \"" + m_playlist + "\" in " + std::to_string(created) + " libraries");
     return ChangeOutcome::success();
+}
+
+PendingChange::AtTheEnd CreatePlaylistChange::atTheEnd(SaveContext &ctx, const QStringList &notReached)
+{
+    PlaylistsToMake::One *one = m_forImport ? playlistToMake(ctx, m_playlist) : nullptr;
+    if (one == nullptr || one->missing.isEmpty()) {
+        return one == nullptr || !one->made.isEmpty() ? AtTheEnd::AsApplied : AtTheEnd::Skipped;
+    }
+    // Tracks of it still wait after a cancel: so does the playlist.
+    const QString entries = AddToPlaylistChange::idFor(m_playlist, std::string());
+    const QString importEntries = importIdOf(entries);
+    if (std::any_of(notReached.begin(), notReached.end(), [&](const QString &id) {
+            return id.startsWith(entries) || id.startsWith(importEntries);
+        })) {
+        ctx.log().record("playlist-create: \"" + m_playlist + "\" waits with its tracks, not made in "
+                         + spokenLibraries(one->missing).toStdString());
+        return AtTheEnd::StillToDo;
+    }
+    // Another change of the save may have made it since.
+    try {
+        one->missing = missingIn(ctx, m_playlist, *one, one->missing);
+    } catch (const std::exception &e) {
+        ctx.log().record("playlist-create: \"" + m_playlist + "\" could not be looked for again: " + e.what());
+    }
+    if (one->missing.isEmpty()) {
+        return one->made.isEmpty() ? AtTheEnd::Skipped : AtTheEnd::AsApplied;
+    }
+    const QString name = QString::fromStdString(m_playlist);
+    ctx.log().record("playlist-create: \"" + m_playlist + "\" not made in " + spokenLibraries(one->missing).toStdString()
+                     + ": none of its tracks went into it there");
+    m_saidWhyNotMade = true;
+    if (one->made.isEmpty() && one->missing.size() == m_libraries.size()) {
+        noteLeftAlone(ctx, id(),
+                      QStringLiteral("The playlist \"%1\" was not made, as it would be empty: none of its tracks could go "
+                                     "into it.")
+                          .arg(name));
+    } else {
+        noteLeftAlone(ctx, id(),
+                      QStringLiteral("The playlist \"%1\" was not made in %2, as it would be empty there: none of its "
+                                     "tracks could go into it.")
+                          .arg(name, spokenLibraries(one->missing)));
+    }
+    return one->made.isEmpty() ? AtTheEnd::LeftAlone : AtTheEnd::AsApplied;
 }
 
 DeletePlaylistChange::DeletePlaylistChange(QString pioneerRoot, QString enginePath, std::string playlist, QStringList libraries,
@@ -4488,11 +4612,43 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
     };
     const bool engineToo = libraries.contains(QStringLiteral("engine"));
     const std::string stickRoot = stickRootOfPioneer(m_pioneerRoot);
+    // #528: the libraries where the playlist the import is to make waits for
+    // a first track, less those that get this one: made there now.
+    QStringList notMadeYet;
     const auto oneLibraryHasRow = [&](infrastructure::onelibrary::OneLibraryCueWriter &writer) {
         try {
             return !writer.contentIdsForFile(m_filePath).empty();
         } catch (const infrastructure::onelibrary::OneLibraryRowMissing &) {
             return false;
+        }
+    };
+    const auto hasRowIn = [&](const QString &library) {
+        if (library == QLatin1String("rekordbox")) {
+            FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, AddLabel);
+            return !sharedPdbRows(ctx, session).trackIdsForFile(pioneer, m_filePath, &askWhoseRow(ctx)).empty();
+        }
+        if (library == QLatin1String("onelibrary")) {
+            ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), AddLabel);
+            return oneLibraryHasRow(sharedOneLibraryWriter(ctx, pioneer));
+        }
+        FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 1, AddLabel);
+        infrastructure::engine::EngineTrackFileIndex::Spellings spellings;
+        const auto ids = sharedEngineTrackFiles(ctx, session).idsForFile(m_filePath, spellings, &askWhoseRow(ctx));
+        return ids.size() == 1 || spellings.spelledAlike.size() == 1;
+    };
+    const auto makeWaitingPlaylist = [&] {
+        PlaylistsToMake::One *one = playlistToMake(ctx, m_playlist);
+        if (one == nullptr) {
+            return;
+        }
+        QStringList now;
+        for (const QString &library : libraries) {
+            if (one->missing.contains(library)) {
+                (hasRowIn(library) ? now : notMadeYet) << library;
+            }
+        }
+        if (!now.isEmpty()) {
+            makeNow(ctx, m_playlist, *one, now);
         }
     };
     std::optional<TracksChildren> children;
@@ -4552,6 +4708,7 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
         return child;
     };
     try {
+        makeWaitingPlaylist();
         if (libraries.contains(QStringLiteral("rekordbox"))) {
             // This library's spelling (#512).
             const std::vector<std::string> &titles = titlesIn(QStringLiteral("rekordbox"));
@@ -4603,8 +4760,9 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
                     folders << QStringLiteral("rekordbox");
                 }
             } else if (!playlist || ids.empty()) {
-                leftAlone.push_back(playlist ? "rekordbox has no row for the file" : "rekordbox has no such playlist");
-                if (playlist) {
+                const bool noRow = playlist || notMadeYet.contains(QStringLiteral("rekordbox"));
+                leftAlone.push_back(noRow ? "rekordbox has no row for the file" : "rekordbox has no such playlist");
+                if (noRow) {
                     withoutRow << QStringLiteral("rekordbox");
                 }
             } else if (rows.appendPlaylistEntries(*playlist, {ids.front()}) == 0) {
@@ -4694,7 +4852,10 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
                     }
                 }
             }
-            if (none) {
+            if (none && notMadeYet.contains(QStringLiteral("onelibrary"))) {
+                leftAlone.push_back("OneLibrary has no row for the file");
+                withoutRow << QStringLiteral("onelibrary");
+            } else if (none) {
                 leftAlone.push_back("OneLibrary has no such playlist");
             } else if (isFolder) {
                 leftAlone.push_back("OneLibrary's \"" + playlistPath + "\" is a folder, not a playlist");
@@ -4761,7 +4922,7 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
                     return std::find(sameFileElsewhere.begin(), sameFileElsewhere.end(), member) != sameFileElsewhere.end();
                 });
             };
-            if (!listId) {
+            if (!listId && !notMadeYet.contains(QStringLiteral("engine"))) {
                 leftAlone.push_back("Engine has no such playlist");
             } else if (ids.size() != 1) {
                 // None: Engine does not have the track. Two: which one the

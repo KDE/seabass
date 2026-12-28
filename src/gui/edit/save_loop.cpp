@@ -309,6 +309,43 @@ void setChangeAppliedHookForTesting(std::function<void(const QString &changeId, 
     changeAppliedHookForTesting() = std::move(hook);
 }
 
+namespace
+{
+// PendingChange::atTheEnd() of the changes that applied, before anything
+// goes by what the save did.
+void settleAtTheEnd(const std::vector<std::shared_ptr<PendingChange>> &changes, SaveContext &ctx, SaveLoopResult &result)
+{
+    const QSet<QString> applied(result.appliedIds.begin(), result.appliedIds.end());
+    const QSet<QString> skipped(result.skippedIds.begin(), result.skippedIds.end());
+    QStringList notReached;
+    for (const auto &change : changes) {
+        if (!applied.contains(change->id())) {
+            notReached << change->id();
+        }
+    }
+    for (const auto &change : changes) {
+        const QString id = change->id();
+        if (!applied.contains(id) || skipped.contains(id)) {
+            continue;
+        }
+        switch (change->atTheEnd(ctx, notReached)) {
+        case PendingChange::AtTheEnd::AsApplied:
+            break;
+        case PendingChange::AtTheEnd::LeftAlone:
+            result.leftAloneIds << id;
+            result.skippedIds << id;
+            break;
+        case PendingChange::AtTheEnd::Skipped:
+            result.skippedIds << id;
+            break;
+        case PendingChange::AtTheEnd::StillToDo:
+            result.appliedIds.removeAll(id);
+            break;
+        }
+    }
+}
+}  // namespace
+
 SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &changes, SaveContext &ctx)
 {
     SaveLoopResult result;
@@ -950,6 +987,9 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             result.changedSinceStagedIds << change->id();
         }
         ctx.progress().tick(itemsTick(++done));
+    }
+    if (!ctx.saveFailed()) {
+        settleAtTheEnd(changes, ctx, result);
     }
 
     // After a cancel: the changes that did land are committed by the

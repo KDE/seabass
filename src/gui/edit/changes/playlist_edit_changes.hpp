@@ -638,10 +638,12 @@ std::string createRefusalFor(const std::string &playlist, const std::vector<std:
 // export.pdb's rows go into the save's shared buffer (sharedPdbRows()): a
 // caller that opens the file itself afterwards lands them first
 // (SaveContext::landHeldWrites()).
+// onlyLook: makes nothing, and returns the libraries it would be made in;
+// throws where one of them cannot take it.
 QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const QString &enginePath,
                              const std::string &playlist, const QStringList &libraries, int itemCountHint,
                              const char *label, const std::vector<std::string> &titles = {},
-                             bool makeFolders = false);
+                             bool makeFolders = false, bool onlyLook = false);
 
 // Creates the playlist at `titles` in the Engine library whose write
 // session root is `writeRoot` (createEnginePlaylist), then marks in
@@ -706,6 +708,9 @@ public:
     // tie above, and take the editor's change away with the import's).
     // Both may stand in one save: a playlist that is there by its turn is
     // not made again.
+    // And such a playlist is made in each library with the first track that
+    // goes into it there, never before (#528): a save that ends without one,
+    // cancelled or with every track left out, leaves no empty playlist.
     void stageForImport() { m_forImport = true; }
     // Beside tracks imported in the same save, which its summary counts.
     void notAUnit() { m_countsAsUnit = false; }
@@ -746,6 +751,8 @@ public:
     QStringList targetPaths() const override { return {m_pioneerRoot, m_enginePath}; }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     ChangeOutcome apply(SaveContext &ctx) override;
+    AtTheEnd atTheEnd(SaveContext &ctx, const QStringList &notReached) override;
+    bool notesWhyLeftAlone() const override { return m_saidWhyNotMade; }
     // export.pdb only through sharedPdbRows().
     bool sharesHeldWrites() const override { return true; }
 
@@ -755,6 +762,7 @@ private:
     std::string m_playlist;
     QStringList m_libraries;
     int m_itemCountHint = 1;
+    bool m_saidWhyNotMade = false;
     QString m_unitKey;
     bool m_countsAsUnit = true;
     bool m_forImport = false;

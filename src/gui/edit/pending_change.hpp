@@ -415,6 +415,22 @@ public:
     };
     virtual SourceStick sourceStick() const { return {}; }
     virtual ChangeOutcome apply(SaveContext &ctx) = 0;
+    // Asked once the loop has ended, of every change that applied and was
+    // not skipped, before anything is committed; not after a failure. For a
+    // change whose work was left to later ones: what came of it.
+    // `notReached`: the ids of the changes a cancel left staged.
+    enum class AtTheEnd {
+        AsApplied,
+        Skipped,    // as ChangeOutcome::skip()
+        LeftAlone,  // as ChangeOutcome::leaveAlone()
+        StillToDo,  // stays staged with the changes not reached
+    };
+    virtual AtTheEnd atTheEnd(SaveContext &ctx, const QStringList &notReached)
+    {
+        (void)ctx;
+        (void)notReached;
+        return AtTheEnd::AsApplied;
+    }
 };
 
 }  // namespace seabass::gui
