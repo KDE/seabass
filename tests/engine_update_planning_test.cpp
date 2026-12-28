@@ -7702,6 +7702,32 @@ int main()
             const std::string goes = "without its name in Engine DJ, \"Drop\"";
             expect((text.find(goes) != std::string::npos) == moved.empty() && text != "no row", "#549, moved: " + text);
         }
+        // Seabass wrote Engine's cue with its fraction and rekordbox's file
+        // cut it: the record still knows that Seabass did.
+        {
+            const CuePoint fraction = named(hot(1, 5026.1), "Drop", green);
+            CuePoint loop = named(hotLoop(2, 30000.4, 32000.7), "Round", green);
+            auto base = baselineOf(cuePair({fraction, loop}, {fraction, loop}));
+            for (BaselineTrack &track : base.tracks) {
+                for (BaselineCue &cue : track.cues) {
+                    cue.origin = seabass::domain::ValueOrigin::Seabass;
+                }
+            }
+            const auto originsAfter = [&](double at, double loopAt, double loopEnd) {
+                const World read = cuePair({named(hot(1, at), "Drop", green), named(hotLoop(2, loopAt, loopEnd), "Round", green)},
+                                           {fraction, loop});
+                const auto next = nextBaseline(&base, read.rekordbox, read.rekordboxPlaylists, 14205, {}, {}, {}, stickRelative,
+                                               lowerKey);
+                const BaselineTrack *track = next.findTrack("music/a.mp3");
+                std::string text;
+                for (const BaselineCue &cue : track ? track->cues : std::vector<BaselineCue>{}) {
+                    text += cue.origin == seabass::domain::ValueOrigin::Seabass ? "S" : "-";
+                }
+                return text;
+            };
+            expect(originsAfter(5026.0, 30000.0, 32000.0) == "SS", "#549, read back whole: " + originsAfter(5026.0, 30000.0, 32000.0));
+            expect(originsAfter(5027.0, 30000.0, 32001.0) == "--", "#549, moved: " + originsAfter(5027.0, 30000.0, 32001.0));
+        }
         // A loop added on the pad of a cue that stayed: its name stays too.
         const auto added = plan(cuePair({named(was, "", red), hotLoop(1, 30000.0, 32000.0)},
                                         {named(hot(1, 5000.0), "Drop", green)}),

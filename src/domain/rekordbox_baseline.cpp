@@ -4,6 +4,8 @@
 
 #include "domain/rekordbox_baseline.hpp"
 
+#include "domain/cue_tolerance.hpp"
+
 #include <algorithm>
 #include <concepts>
 #include <cstdio>
@@ -524,11 +526,14 @@ namespace
 {
 
 // Colour and comment do not decide a cue's identity (the rule everywhere
-// in Seabass): two cues are the same when they sit at the same place.
+// in Seabass): two cues are the same when they sit at the same place. As
+// rekordbox's files hold it: what Seabass wrote is recorded to the
+// fraction Engine has, and read back in whole milliseconds (#549).
 bool sameCue(const CuePoint &a, const CuePoint &b)
 {
-    return a.kind == b.kind && a.hotCueNumber == b.hotCueNumber && a.positionMs == b.positionMs
-        && a.isLoop == b.isLoop && (!a.isLoop || a.loopEndMs == b.loopEndMs);
+    return a.kind == b.kind && a.hotCueNumber == b.hotCueNumber
+        && storedCueMs(a.positionMs) == storedCueMs(b.positionMs) && a.isLoop == b.isLoop
+        && (!a.isLoop || storedCueMs(a.loopEndMs) == storedCueMs(b.loopEndMs));
 }
 
 int keyOrder(ItemKey::Kind kind)
