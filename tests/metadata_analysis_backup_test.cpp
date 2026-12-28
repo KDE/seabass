@@ -649,6 +649,29 @@ void reviewAnlzCases(const Stick &s, const std::string &library, const TwoRows &
         }
         check(plan.refusal.empty() && plan.files.size() == kept.anlzFiles.size() && !cueLists,
               library + ": a set put back where there is none comes without the kept cue lists");
+        // Cues in the .DAT alone are left out as well, and said to be (#574);
+        // not where the stick's own .DAT is there with its lists.
+        if (kept.anlzFiles.count("EXT")) {
+            auto inTheDat = kept;
+            auto ext = AnlzFile::fromBytes(kept.anlzFiles.at("EXT"), "the kept .EXT");
+            std::erase_if(ext.sections, [](const auto &section) {
+                return infrastructure::rekordbox::isCueListSection(section.fourcc);
+            });
+            inTheDat.anlzFiles["EXT"] = ext.toBytes();
+            inTheDat.anlzFiles["DAT"] = infrastructure::rekordbox::withLegacyCues(kept.anlzFiles.at("DAT"), {});
+            check(!local::planAnlzPutBack(s.pioneer, path, inTheDat, false).extWithoutItsCues,
+                  library + ": a backup without a cue leaves none out");
+            domain::CuePoint cue;
+            cue.kind = domain::CuePoint::Kind::Hot;
+            cue.hotCueNumber = 1;
+            cue.positionMs = 4000.0;
+            inTheDat.anlzFiles["DAT"] = infrastructure::rekordbox::withLegacyCues(kept.anlzFiles.at("DAT"), {cue});
+            check(local::planAnlzPutBack(s.pioneer, path, inTheDat, false).extWithoutItsCues,
+                  library + ": cues in the backup's .DAT alone are said to stay out");
+            replaceFile(anlzFile(s, path, "DAT"), *originalSet.at("DAT"));
+            check(!local::planAnlzPutBack(s.pioneer, path, inTheDat, false).extWithoutItsCues,
+                  library + ": not where the stick's .DAT keeps its own");
+        }
         writeSet(s, path, originalSet);
     }
 

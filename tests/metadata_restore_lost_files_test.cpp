@@ -74,11 +74,15 @@
 //     gone (#574): the cues go back with the beat grid, names too, into the
 //     files that were lost and nowhere else. The page's read is one the
 //     catalog cache still held, or the files went while the page was open,
-//     also where the page lists the track for its rating.
+//     also where the page lists the track for its rating, with other cues
+//     than the backup's, or for the cues Engine lost before.
 // 37. The other way about: cues taken off on a player while the page is
-//     open, no file lost. The beat grid ticked alone leaves them off.
+//     open, no file lost. The beat grid ticked alone leaves them off. And
+//     both at once: the files lost, and a cue set in Engine that the backup
+//     has not. Engine stays as it is, rekordbox alone gets the backup's.
 // 38. Lost files put back with the cues not ticked: the summary says that
-//     the cue points stayed out, and what to do.
+//     the cue points stayed out, and what to do, with Sync Cue Points only
+//     where the stick has an Engine library.
 //
 // To run one alone, the test takes its place in main()'s list: one more
 // than the number here for 3 to 28, its number for 30, 33 and 34 for 31
@@ -436,7 +440,8 @@ struct Case
         waitFor([&] { return !controller->busy(); }, name + ": the scan");
         auto *registry = gui::EditSessionRegistry::instance();
         session = registry->sessionFor(registry->libraryIdForPath(libraryPath));
-        session->setLibraryPaths(libraryPath, gui::pathToQString(root / "Engine Library"));
+        const fs::path engine = root / "Engine Library";
+        session->setLibraryPaths(libraryPath, fs::exists(engine) ? gui::pathToQString(engine) : QString());
     }
     void choose()
     {
@@ -1828,15 +1833,86 @@ void addCueEngineLacks(Case &c, const Picked &track)
     c.tracks = tracksOf(c.root);
 }
 
-enum class LostWhen { BeforeAHeldRead, PageOpen, PageOpenListedForItsRating };
+// A place in the track, in whole milliseconds, with none of its cues near.
+double freePlace(const Case &c, const Picked &track)
+{
+    std::vector<domain::CuePoint> all;
+    for (const char *format : {Rekordbox, local::AnalysisLibraryOneLibrary, Engine}) {
+        const auto cues = cuesOf(c.tracks, track.file, format);
+        all.insert(all.end(), cues.begin(), cues.end());
+    }
+    double place = 12'000.0;
+    while (std::any_of(all.begin(), all.end(), [&](const auto &cue) { return std::abs(cue.positionMs - place) < 2'000.0; })) {
+        place += 1'500.0;
+    }
+    return place;
+}
+
+domain::CuePoint memoryCueAt(double positionMs)
+{
+    domain::CuePoint cue;
+    cue.kind = domain::CuePoint::Kind::Memory;
+    cue.positionMs = positionMs;
+    return cue;
+}
+
+// `change` made to the cues Engine has of the track, on its own timeline.
+void changeEngineCues(const Case &c, const Picked &track, const std::function<void(std::vector<domain::CuePoint> &)> &change)
+{
+    infrastructure::engine::LibdjinteropEngineCueWriter writer(pathToUtf8(c.root / "Engine Library"));
+    auto cues = writer.storedCues(track.engineId).value_or(std::vector<domain::CuePoint>{});
+    change(cues);
+    writer.writeEngineStoredCues(track.engineId, cues);
+}
+
+// Engine's main cue, where no library has another cue: the backup then
+// knows it as one that Engine alone had.
+void giveEngineItsOwnMainCue(Case &c, const Picked &track)
+{
+    const double place = freePlace(c, track);
+    changeEngineCues(c, track, [&](auto &cues) {
+        std::erase_if(cues, [](const auto &cue) { return cue.kind == domain::CuePoint::Kind::Memory; });
+        cues.push_back(memoryCueAt(place));
+    });
+    c.tracks = tracksOf(c.root);
+}
+
+std::vector<double> memoryCuesOf(const std::vector<domain::CuePoint> &cues)
+{
+    std::vector<double> places;
+    for (const auto &cue : cues) {
+        if (cue.kind == domain::CuePoint::Kind::Memory) {
+            places.push_back(cue.positionMs);
+        }
+    }
+    return places;
+}
+
+enum class LostWhen
+{
+    BeforeAHeldRead,
+    PageOpen,
+    PageOpenListedForItsRating,
+    // And the cues it had there were not the backup's.
+    PageOpenListedWithOtherCues,
+    // The page lists it for the cues Engine lost before.
+    PageOpenEngineLostItsBefore
+};
 
 void filesLostBetweenTheReads(LostWhen when)
 {
     const std::string at = when == LostWhen::BeforeAHeldRead ? "36, before the page's read, which the cache answers"
         : when == LostWhen::PageOpen                         ? "36, while the page is open"
-                                                             : "36, while the page is open and lists it";
+        : when == LostWhen::PageOpenListedForItsRating       ? "36, while the page is open and lists it"
+        : when == LostWhen::PageOpenListedWithOtherCues      ? "36, while the page is open and lists it with other cues"
+                                                             : "36, while the page is open and lists Engine's lost cues";
     Case c("between-the-reads-" + std::to_string(static_cast<int>(when)));
     const Picked lost = c.picked[0];
+    const bool engineLost = when == LostWhen::PageOpenEngineLostItsBefore;
+    const bool otherCues = when == LostWhen::PageOpenListedWithOtherCues;
+    if (engineLost) {
+        giveEngineItsOwnMainCue(c, lost);
+    }
     addCueEngineLacks(c, lost);
     const auto rekordboxWas = cuesOf(c.tracks, lost.file, Rekordbox);
     const auto oneLibraryWas = cuesOf(c.tracks, lost.file, local::AnalysisLibraryOneLibrary);
@@ -1845,11 +1921,28 @@ void filesLostBetweenTheReads(LostWhen when)
     check(hasCueMore(c.tracks, lost.file, Rekordbox) && !hasCueMore(c.tracks, lost.file, Engine) && !engineWas.empty()
               && !datWas.empty(),
           at + ": rekordbox has a cue that Engine lacks");
-    const bool listed = when == LostWhen::PageOpenListedForItsRating;
-    if (listed) {
+    const bool rated = when == LostWhen::PageOpenListedForItsRating || otherCues;
+    const bool listed = rated || engineLost;
+    if (rated) {
         c.ratedFile = lost.file;
     }
     c.backUp(false);
+    if (engineLost) {
+        check(memoryCuesOf(engineWas).size() == 1, at + ": Engine has a main cue of its own");
+        changeEngineCues(c, lost, [](auto &cues) { cues.clear(); });
+    }
+    if (otherCues) {
+        // One moved and one more, so the stick's are the ones to keep.
+        const double place = freePlace(c, lost);
+        auto cues = rekordboxWas;
+        for (auto &cue : cues) {
+            if (cue.kind == domain::CuePoint::Kind::Hot && cue.hotCueNumber == 7) {
+                cue.positionMs = place;
+            }
+        }
+        cues.push_back(memoryCueAt(place + 700.0));
+        writeRekordboxCues(c, lost, cues);
+    }
 
     HeldClock clock;
     if (when == LostWhen::BeforeAHeldRead) {
@@ -1861,12 +1954,24 @@ void filesLostBetweenTheReads(LostWhen when)
         lost.lose({"DAT", "EXT", "2EX"});
     }
     check((c.indexOf(lost) >= 0) == listed, at + ": the page's read saw the cues, so it offers none");
+    if (c.indexOf(lost) >= 0) {
+        const auto &proposal = c.model->proposals()[static_cast<std::size_t>(c.indexOf(lost))];
+        check(proposal.cuesOffered == engineLost && proposal.cuesConflict == otherCues,
+              at + ": what the list offers of the cues, and whether they differ");
+    }
     clock.pastTheWindow();
     c.choose();
     check(c.kindOf(lost) == Kind::FillsAGap && c.model->isAnalysisStaged(c.indexOf(lost)),
           at + ": the lost files are offered and ticked: " + c.refusals());
+    if (c.indexOf(lost) >= 0) {
+        // The cues that went with the files are not there to be replaced.
+        const auto &proposal = c.model->proposals()[static_cast<std::size_t>(c.indexOf(lost))];
+        const auto gone = proposal.replaced(true);
+        check(gone.cues == 0 && gone.cueNames == 0 && !proposal.cuesConflict,
+              at + ": no cue is said to be replaced (" + std::to_string(gone.cues) + ")");
+    }
     // Select All leaves a track whose rating would be replaced to the DJ.
-    if (listed) {
+    if (rated) {
         c.controller->stage(c.rowOf(lost));
     } else {
         c.controller->stageAll();
@@ -1874,6 +1979,9 @@ void filesLostBetweenTheReads(LostWhen when)
     const QString staged = c.model->stagedChanges(c.indexOf(lost)).join(QLatin1Char(' '));
     check(staged.contains(QStringLiteral("metadata-restore:rekordbox:")),
           at + ": the cues are ticked with them: " + staged.toStdString());
+    // A rating goes into Engine too.
+    check(rated || staged.contains(QStringLiteral("metadata-restore:engine:")) == engineLost,
+          at + ": and Engine only for what the list offers it: " + staged.toStdString());
     const std::string notes = c.save().value(QStringLiteral("notes")).toString().toStdString();
 
     const auto now = tracksOf(c.root);
@@ -1893,19 +2001,85 @@ void filesLostBetweenTheReads(LostWhen when)
     check(datNow == datWas, at + ": the .DAT's older lists too (" + std::to_string(datNow.size()) + " of "
                                 + std::to_string(datWas.size()) + ")");
     const auto engineNow = cuesOf(now, lost.file, Engine);
+    if (engineLost) {
+        const auto main = memoryCuesOf(engineNow);
+        check(engineNow.size() >= engineWas.size() && main.size() == 1 && memoryCuesOf(engineWas).size() == 1
+                  && std::abs(main.front() - memoryCuesOf(engineWas).front()) < 2.0,
+              at + ": Engine has its cues again, its main cue too (" + std::to_string(engineNow.size()) + " of "
+                  + std::to_string(engineWas.size()) + ")");
+        return;
+    }
     check(engineNow.size() == engineWas.size() && !hasCueMore(now, lost.file, Engine),
           at + ": Engine's cues are as they were");
 }
 
 void cuesLostBetweenTheReads()
 {
-    for (const LostWhen when : {LostWhen::BeforeAHeldRead, LostWhen::PageOpen, LostWhen::PageOpenListedForItsRating}) {
+    for (const LostWhen when : {LostWhen::BeforeAHeldRead, LostWhen::PageOpen, LostWhen::PageOpenListedForItsRating,
+                                LostWhen::PageOpenListedWithOtherCues, LostWhen::PageOpenEngineLostItsBefore}) {
         filesLostBetweenTheReads(when);
     }
 }
 
+void filesLostWhileEngineGotACue()
+{
+    Case c("lost-and-newer-in-engine");
+    const Picked lost = c.picked[0];
+    addCueEngineLacks(c, lost);
+    // Two cues more than Engine, so that with its new one Engine still has
+    // fewer than the backup.
+    auto cues = cuesOf(c.tracks, lost.file, Rekordbox);
+    cues.push_back(memoryCueAt(freePlace(c, lost)));
+    writeRekordboxCues(c, lost, cues);
+    c.tracks = tracksOf(c.root);
+    const auto rekordboxWas = cuesOf(c.tracks, lost.file, Rekordbox);
+    const auto engineWas = cuesOf(c.tracks, lost.file, Engine);
+    domain::CuePoint newer;
+    newer.kind = domain::CuePoint::Kind::Hot;
+    newer.positionMs = freePlace(c, lost);
+    const auto taken = [&](int pad) {
+        const auto onPad = [&](const auto &cue) { return cue.kind == domain::CuePoint::Kind::Hot && cue.hotCueNumber == pad; };
+        return std::any_of(rekordboxWas.begin(), rekordboxWas.end(), onPad)
+            || std::any_of(engineWas.begin(), engineWas.end(), onPad);
+    };
+    newer.hotCueNumber = 8;
+    while (newer.hotCueNumber > 0 && taken(newer.hotCueNumber)) {
+        --newer.hotCueNumber;
+    }
+    check(newer.hotCueNumber > 0, "37, a cue new in Engine: there is a free pad");
+    c.backUp(false);
+
+    HeldClock clock;
+    c.scan();
+    lost.lose({"DAT", "EXT", "2EX"});
+    changeEngineCues(c, lost, [&](auto &engines) { engines.push_back(newer); });
+    clock.pastTheWindow();
+    c.choose();
+    check(c.kindOf(lost) == Kind::FillsAGap, "37, a cue new in Engine: the lost files are offered: " + c.refusals());
+    c.controller->stageAll();
+    const std::string staged = c.model->stagedChanges(c.indexOf(lost)).join(QLatin1Char(' ')).toStdString();
+    check(staged.find("metadata-restore:rekordbox:") != std::string::npos
+              && staged.find("metadata-restore:engine:") == std::string::npos,
+          "37, a cue new in Engine: the backup's cues are for rekordbox alone: " + staged);
+    c.save();
+    const auto now = tracksOf(c.root);
+    const auto rekordboxNow = cuesOf(now, lost.file, Rekordbox);
+    const auto engineNow = cuesOf(now, lost.file, Engine);
+    const auto isNewer = [&](const auto &cue) {
+        return cue.kind == domain::CuePoint::Kind::Hot && cue.hotCueNumber == newer.hotCueNumber;
+    };
+    check(rekordboxNow.size() == rekordboxWas.size() && hasCueMore(now, lost.file, Rekordbox)
+              && std::none_of(rekordboxNow.begin(), rekordboxNow.end(), isNewer),
+          "37, a cue new in Engine: rekordbox has the backup's cues (" + std::to_string(rekordboxNow.size()) + " of "
+              + std::to_string(rekordboxWas.size()) + ")");
+    check(engineNow.size() == engineWas.size() + 1 && !hasCueMore(now, lost.file, Engine)
+              && std::any_of(engineNow.begin(), engineNow.end(), isNewer),
+          "37, a cue new in Engine: Engine has its own and the new one (" + std::to_string(engineNow.size()) + ")");
+}
+
 void cuesTakenOffWhileThePageIsOpen()
 {
+    filesLostWhileEngineGotACue();
     Case c("taken-off");
     const Picked track = c.picked[0];
     const auto without = cuesOf(c.tracks, track.file, Rekordbox);
@@ -1935,11 +2109,14 @@ void cuesTakenOffWhileThePageIsOpen()
               + std::to_string(without.size()) + ")");
 }
 
-void cuesLeftUntickedAreSaid()
+void cuesLeftUnticked(bool engineOnTheStick)
 {
-    Case c("cues-unticked");
+    Case c(engineOnTheStick ? "cues-unticked" : "cues-unticked-no-engine");
     const Picked lost = c.picked[0];
     c.backUp(false);
+    if (!engineOnTheStick) {
+        fs::remove_all(c.root / "Engine Library");
+    }
     lost.lose({"DAT", "EXT", "2EX"});
     c.scan();
     c.choose();
@@ -1948,9 +2125,20 @@ void cuesLeftUntickedAreSaid()
     const std::string notes = c.save().value(QStringLiteral("notes")).toString().toStdString();
     check(fs::exists(lost.part("EXT")) && cuesIn(tracksOf(c.root), lost.file, Rekordbox) == 0,
           "38: the files are back, without cues");
-    check(notes.find("without the backup's cue points") != std::string::npos
-              && notes.find("Undo Last Save") != std::string::npos,
-          "38: the summary says so, and what to do: " + notes);
+    // Undo Last Save takes back every track of the save, so it comes last.
+    const auto again = notes.find("still listed in Restore Metadata");
+    const auto undo = notes.find("Undo Last Save");
+    check(notes.find("without the backup's cue points") != std::string::npos && again != std::string::npos
+              && undo != std::string::npos && again < undo,
+          "38: the summary says so, and what to do, the least first: " + notes);
+    check((notes.find("Sync Cue Points") != std::string::npos) == engineOnTheStick,
+          "38: Sync Cue Points only where the stick has an Engine library: " + notes);
+}
+
+void cuesLeftUntickedAreSaid()
+{
+    cuesLeftUnticked(true);
+    cuesLeftUnticked(false);
 }
 
 int main(int argc, char **argv)

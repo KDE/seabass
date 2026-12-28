@@ -575,5 +575,118 @@ int main(int argc, char **argv)
         std::cout << "case 10 (a genre goes into Engine DJ alone, and is said so) OK\n";
     }
 
+    // rekordbox's files as the comparison finds them: gone, with one to put
+    // back. The offer is made for every library, as the planner makes it.
+    using Cues = std::vector<seabass::domain::CuePoint>;
+    const auto hot = [](int pad, double positionMs) {
+        seabass::domain::CuePoint cue;
+        cue.kind = seabass::domain::CuePoint::Kind::Hot;
+        cue.hotCueNumber = pad;
+        cue.positionMs = positionMs;
+        return cue;
+    };
+    const Cues backedUp{hot(1, 30000.0), hot(2, 60000.0)};
+    const auto rekordboxLost = [&](MetadataRestoreProposal later) {
+        using Offer = seabass::domain::RestoreAnalysisOffer;
+        auto &row = later.stickTrack.catalogRows[0];
+        row.cues.clear();
+        later.stickTrack.cues = later.stickTrack.catalogRows[1].cues;
+        later.cuesOffered = true;
+        later.cuesConflict = !later.stickTrack.cues.empty();
+        later.cuesFillAGap = later.stickTrack.cues.empty();
+        later.cues = backedUp;
+        later.cuesOnlyTo.clear();
+        later.cueFileGone = {MetadataRestoreProposal::rowKey(row)};
+        later.analysis.kind = Offer::Kind::FillsAGap;
+        Offer::Part part;
+        part.library = "rekordbox";
+        part.analyzePath = row.analysisFile;
+        part.cueFile = true;
+        later.analysis.parts = {part};
+        return later;
+    };
+    const auto withFiles = [&](const char *file, const Cues &rekordbox, const Cues &engine) {
+        MetadataRestoreProposal p = proposal("20", file, {"rekordbox", "engine"});
+        p.stickTrack.catalogRows[0].analysisFile = "/PIONEER/USBANLZ/P001/0000/ANLZ0000.DAT";
+        p.stickTrack.catalogRows[0].cues = rekordbox;
+        p.stickTrack.catalogRows[1].cues = engine;
+        p.stickTrack.cues = rekordbox.empty() ? engine : rekordbox;
+        p.cuesToleranceMs = 10.0;
+        return p;
+    };
+
+    // ---- case 11 (#574): a row that offers cues already gets those the
+    // comparison finds lost as well, and is as before without the choice
+    {
+        for (const bool engineAlone : {true, false}) {
+            // Offered to Engine by name, or to every library where
+            // rekordbox has them all and so keeps its own.
+            MetadataRestoreProposal listed = withFiles("Lost.mp3", backedUp, engineAlone ? Cues{} : Cues{backedUp[0]});
+            listed.cuesOffered = true;
+            listed.cues = backedUp;
+            if (engineAlone) {
+                listed.cuesOnlyTo = {MetadataRestoreProposal::rowKey(listed.stickTrack.catalogRows[1])};
+            }
+            const auto only = listed.cuesOnlyTo;
+            assert(!listed.takesCues(listed.stickTrack.catalogRows[0]) && listed.takesCues(listed.stickTrack.catalogRows[1]));
+            RestoreProposalListModel model;
+            model.setProposals({listed});
+            // Compared twice, as with another stick picked: nothing piles up.
+            for (int times = 0; times < 2; ++times) {
+                model.setAnalysisOffers({rekordboxLost(listed)});
+                assert(model.totalCount() == 1);
+                const MetadataRestoreProposal &now = model.proposals()[0];
+                const auto &rows = now.stickTrack.catalogRows;
+                assert(now.cuesGoTo(rows[0], true) && "rekordbox gets the cues it lost with its files");
+                assert(!now.cuesGoTo(rows[0], false) && "with the files only");
+                assert(now.cuesGoTo(rows[1], false) && "and Engine the ones the list offered it");
+                assert(now.cuesOnlyTo.size() == (engineAlone ? 2u : 0u));
+            }
+            model.setAnalysisOffers({});
+            assert(model.totalCount() == 1);
+            const MetadataRestoreProposal &after = model.proposals()[0];
+            assert(after.cuesOffered && after.cues.size() == 2 && after.cuesOnlyTo == only && "the list's own offer stays");
+            assert(after.stickTrack.catalogRows[0].cues.size() == 2);
+        }
+
+        // One not listed, with an offer for named rows: those, and the ones
+        // that lost their files.
+        MetadataRestoreProposal named = rekordboxLost(withFiles("Named.mp3", {}, {}));
+        named.cuesOnlyTo = {MetadataRestoreProposal::rowKey(named.stickTrack.catalogRows[1])};
+        RestoreProposalListModel model;
+        model.setProposals({});
+        model.setAnalysisOffers({named});
+        assert(model.totalCount() == 1);
+        assert(model.proposals()[0].cuesGoTo(named.stickTrack.catalogRows[0], true));
+        assert(model.proposals()[0].cuesGoTo(named.stickTrack.catalogRows[1], false));
+        std::cout << "case 11 (cues found lost join the ones a row offers already) OK\n";
+    }
+
+    // ---- case 12 (#574): cues that went with the files are neither replaced
+    // nor other ones than the backup's
+    {
+        MetadataRestoreProposal listed = withFiles("Rated.mp3", {hot(1, 90000.0), hot(3, 120000.0)}, {backedUp[1]});
+        listed.ratingOffered = true;
+        listed.rating = 4;
+        listed.cuesConflict = true;
+        MetadataRestoreProposal later = rekordboxLost(listed);
+        later.ratingOffered = false;
+        // A rating set since: the save compares with the one the list saw.
+        later.stickTrack.catalogRows[0].annotation.rating = 2;
+        RestoreProposalListModel model;
+        model.setProposals({listed});
+        model.setAnalysisOffers({later});
+        const MetadataRestoreProposal &now = model.proposals()[0];
+        assert(now.cuesGoTo(now.stickTrack.catalogRows[0], true));
+        assert(!now.cuesConflict && now.replaced(true).cues == 0);
+        assert(!now.replaced(true).conflict && "Select All takes it");
+        assert(!now.stickTrack.catalogRows[0].annotation.rating);
+        model.setAnalysisOffers({});
+        const MetadataRestoreProposal &after = model.proposals()[0];
+        assert(after.ratingOffered && !after.cuesOffered && after.cuesConflict && after.cues.empty());
+        assert(after.stickTrack.catalogRows[0].cues.size() == 2);
+        std::cout << "case 12 (cues that went with the files are not replaced) OK\n";
+    }
+
     return 0;
 }
