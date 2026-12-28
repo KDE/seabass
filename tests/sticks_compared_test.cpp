@@ -92,9 +92,21 @@ struct TwoSticks
     }
 };
 
+std::string slashed(const std::string &path)
+{
+    return pathToGenericUtf8(pathFromUtf8(path));
+}
+
+bool isOnStick(const gui::StickToCompare &stick, const std::string &file)
+{
+    return slashed(file).starts_with(slashed(stick.root) + "/");
+}
+
+// From the stick's root, as OneLibrary writes it: a reader names a file with
+// the system's own separators.
 std::string onStick(const gui::StickToCompare &stick, const std::string &file)
 {
-    return file.substr(stick.root.size());
+    return slashed(file).substr(slashed(stick.root).size());
 }
 
 void writeFile(const fs::path &file, std::size_t bytes)
@@ -187,7 +199,7 @@ void run(const fs::path &fixture)
 
     std::size_t bytes = 1000;
     for (const domain::Track &file : now.main.files) {
-        if (file.filePath.starts_with(now.main.root + "/") && file.streamingSource.empty()) {
+        if (isOnStick(now.main, file.filePath) && file.streamingSource.empty()) {
             ++bytes;
             writeFile(pathFromUtf8(now.main.root + onStick(now.main, file.filePath)), bytes);
             writeFile(pathFromUtf8(now.backup.root + onStick(now.main, file.filePath)), bytes);
@@ -267,7 +279,7 @@ void run(const fs::path &fixture)
     std::string contentId;
     std::string analysisFile;
     for (const domain::Track &row : infrastructure::onelibrary::OneLibraryReader(pathToUtf8(sticks.a.pioneer)).readTracks()) {
-        if (row.filePath == now.main.root + song) {
+        if (isOnStick(now.main, row.filePath) && onStick(now.main, row.filePath) == song) {
             contentId = row.sourceId;
             analysisFile = row.analysisFile;
         }
@@ -309,7 +321,7 @@ void run(const fs::path &fixture)
     {
         TwoSticks others(fixture, "sticks_compared_engine");
         for (const domain::Track &file : now.main.files) {
-            if (file.filePath.starts_with(now.main.root + "/") && file.streamingSource.empty()) {
+            if (isOnStick(now.main, file.filePath) && file.streamingSource.empty()) {
                 for (const auto *stick : {&others.a, &others.b}) {
                     writeFile(pathFromUtf8(pathToUtf8(stick->root) + onStick(now.main, file.filePath)), 1000);
                 }

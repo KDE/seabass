@@ -1225,7 +1225,7 @@ public:
                                                                seabass::application::CancellationToken::none());
             std::size_t bytes = 1000;
             for (const seabass::domain::Track &song : read.files) {
-                if (!song.filePath.starts_with(read.root + "/") || !song.streamingSource.empty()) {
+                if (!seabass::application::pathIsAtOrUnder(song.filePath, read.root) || !song.streamingSource.empty()) {
                     continue;
                 }
                 const auto file = seabass::pathFromUtf8(song.filePath);
