@@ -17,7 +17,10 @@
 #include <stdexcept>
 #include <string_view>
 #include <set>
+#include <tuple>
 #include <type_traits>
+#include <utility>
+#include <vector>
 
 #include "application/path_key.hpp"
 #include "application/playlist_name_rule.hpp"
@@ -4615,6 +4618,67 @@ int followShownOrder(SaveContext &ctx, const QString &changeId, const QString &s
     }
     return written;
 }
+
+// #564: where each add of this save left its file in the playlist, by the
+// change's id: added, or in it already. What the other half of a move goes by.
+struct AddsApplied
+{
+    std::map<QString, QStringList> in;
+};
+const std::string AddsAppliedKey = "playlist-edits:adds-applied";
+
+// The removals of moves left alone because the add did not get there, for
+// the save's summary: one sentence for all the tracks of one move.
+struct NotMoved
+{
+    using Move = std::tuple<std::string, QString, QString>;  // from, to, the libraries as spoken
+    std::map<Move, std::vector<std::pair<QString, QString>>> tracks;  // change id, title
+};
+
+void noteNotMoved(SaveContext &ctx, const QString &changeId, const QString &title, const std::string &from,
+                  const QString &to, const QStringList &libraries)
+{
+    static const std::string key = "playlist-edits:not-moved";
+    ctx.log().record("playlist-remove: \"" + title.toStdString() + "\" stays in \"" + from + "\" in "
+                     + spokenLibraries(libraries).toStdString() + ": this save did not put it into \"" + to.toStdString()
+                     + "\" there");
+    bool created = false;
+    auto &notMoved = ctx.sharedForWholeSave<NotMoved>(key, [&]() {
+        created = true;
+        return std::make_unique<NotMoved>();
+    });
+    notMoved.tracks[{from, to, spokenLibraries(libraries)}].emplace_back(changeId, title);
+    if (!created) {
+        return;
+    }
+    ctx.onAfterCommit([&ctx](const SaveContext::AfterCommit &after) {
+        const auto *landed = ctx.sharedForWholeSaveIfPresent<NotMoved>(key);
+        if (landed == nullptr) {
+            return;
+        }
+        for (const auto &[move, tracks] : landed->tracks) {
+            QStringList titles;
+            for (const auto &[id, title] : tracks) {
+                if (after.appliedIds.contains(id)) {
+                    titles << title;
+                }
+            }
+            if (titles.isEmpty()) {
+                continue;
+            }
+            const auto &[from, to, libraries] = move;
+            const QString source = QString::fromStdString(from);
+            ctx.addSummaryNote(
+                titles.size() == 1
+                    ? QStringLiteral("\"%1\" was not taken out of \"%2\" in %3, because it was not added to \"%4\" "
+                                     "there. To move it, add it to \"%4\" there first.")
+                          .arg(titles.first(), source, libraries, to)
+                    : QStringLiteral("%1 tracks were not taken out of \"%2\" in %3, because they were not added to "
+                                     "\"%4\" there. To move them, add them to \"%4\" there first.")
+                          .arg(QString::number(titles.size()), source, libraries, to));
+        }
+    });
+}
 }  // namespace
 
 ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
@@ -4650,6 +4714,7 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
     // writer added nothing), and those with no row for it, which the
     // stager asked about before it staged the add.
     QStringList alreadyIn;
+    QStringList addedIn;
     QStringList withoutRow;
     // The libraries where the node at that path is a folder: said in the
     // save's summary too.
@@ -4845,6 +4910,7 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
                 rows.endEdit();
                 session.noteItemApplied();
                 ++added;
+                addedIn << QStringLiteral("rekordbox");
                 // At its place: the entries rewritten in the new order, as
                 // a move within the playlist writes them (MoveInPlaylistChange).
                 if (m_toIndex) {
@@ -4952,6 +5018,7 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
                 }
                 if (addedHere) {
                     ++added;
+                    addedIn << QStringLiteral("onelibrary");
                     const std::string placedPath = childPath ? *childPath : playlistPath;
                     if (m_toIndex && byTitles && !childPath) {
                         notPlaced.push_back("OneLibrary's playlist is found by its titles, and placing goes by path");
@@ -5028,6 +5095,7 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
             } else {
                 session.noteItemApplied();
                 ++added;
+                addedIn << QStringLiteral("engine");
                 if (m_toIndex) {
                     // Relinked after the entry before its place, or first.
                     const auto order = infrastructure::engine::engineTrackIdsInPlaylistById(session.writeRoot(), *listId);
@@ -5050,6 +5118,10 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
         aligned = followShownOrder(ctx, id(), m_shownIn, libraries, m_pioneerRoot, m_enginePath, m_playlist, AddLabel);
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(QString::fromStdString(e.what()));
+    }
+    if (!m_forImport) {
+        ctx.sharedForWholeSave<AddsApplied>(AddsAppliedKey, [] { return std::make_unique<AddsApplied>(); }).in[id()] =
+            alreadyIn + addedIn;
     }
     // Deleted since the add was staged (another page, or a player): said
     // in the save's summary, not only in the log (#461).
@@ -5128,6 +5200,11 @@ QString RemoveFromPlaylistChange::id() const
     return idFor(m_playlist, m_filePath);
 }
 
+QStringList RemoveFromPlaylistChange::unitKeys() const
+{
+    return m_addId.isEmpty() ? QStringList{id()} : QStringList{id(), m_addId};
+}
+
 QString RemoveFromPlaylistChange::owner() const
 {
     return QStringLiteral("addcue");
@@ -5170,10 +5247,32 @@ std::vector<BackupTarget> RemoveFromPlaylistChange::filesToBackup(SaveContext &)
 
 ChangeOutcome RemoveFromPlaylistChange::apply(SaveContext &ctx)
 {
+    QStringList wanted = m_libraries;
+    if (!m_addId.isEmpty()) {
+        // Nothing is known of an add that was left alone, or had no turn
+        // before this one: taken out nowhere then.
+        QStringList in;
+        if (const auto *adds = ctx.sharedForWholeSaveIfPresent<AddsApplied>(AddsAppliedKey)) {
+            if (const auto add = adds->in.find(m_addId); add != adds->in.end()) {
+                in = add->second;
+            }
+        }
+        QStringList stays;
+        wanted.clear();
+        for (const QString &library : m_libraries) {
+            (in.contains(library) ? wanted : stays) << library;
+        }
+        if (!stays.isEmpty()) {
+            noteNotMoved(ctx, id(), m_title, m_playlist, m_moveTo, stays);
+        }
+        if (wanted.isEmpty()) {
+            return ChangeOutcome::leaveAlone();
+        }
+    }
     QStringList libraries;
     RowsNotTold notTold;
     try {
-        libraries = onlyWhereItIs(ctx, id(), m_libraries, m_pioneerRoot, m_enginePath, m_playlist, m_only, RemoveLabel);
+        libraries = onlyWhereItIs(ctx, id(), wanted, m_pioneerRoot, m_enginePath, m_playlist, m_only, RemoveLabel);
         notTold = rowsNotTold(ctx, libraries, m_pioneerRoot, m_enginePath, {m_filePath}, RemoveLabel);
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(QString::fromStdString(e.what()));

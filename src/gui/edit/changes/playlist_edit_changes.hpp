@@ -992,7 +992,8 @@ private:
 // Takes one file out of a playlist in every library on the stick that has
 // both, by path: export.pdb's entries rewritten as rekordbox does, the
 // OneLibrary rows renumbered, the Engine entry unlinked. A library whose
-// playlist does not hold the file is left alone.
+// playlist does not hold the file is left alone. Half of a move
+// (moveWith()), only where the file is in the other playlist by then.
 class RemoveFromPlaylistChange : public PendingChange
 {
 public:
@@ -1017,6 +1018,16 @@ public:
     // export.pdb only through sharedPdbRows().
     bool sharesHeldWrites() const override { return true; }
     bool restagedGoesLast() const override { return true; }
+    // Makes this half of a move to `playlist`, the other half being the add
+    // `addId`: one unit with it, and applied only in the libraries where
+    // that add left the file in the playlist in the same save. To be
+    // staged behind it.
+    void moveWith(QString addId, QString playlist)
+    {
+        m_addId = std::move(addId);
+        m_moveTo = std::move(playlist);
+    }
+    QStringList unitKeys() const override;
     // Leaves a library alone where the path is another playlist by now.
     void onlyOf(OnlyPlaylist only) { m_only = std::move(only); }
 
@@ -1037,6 +1048,8 @@ private:
     QStringList m_libraries;
     OnlyPlaylist m_only;
     QString m_shownIn;
+    QString m_addId;
+    QString m_moveTo;
 };
 
 // Moves one file within a playlist to `toIndex` (from 0, its place in
