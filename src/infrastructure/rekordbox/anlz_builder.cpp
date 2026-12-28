@@ -535,39 +535,53 @@ NewAnlzFiles buildAnlzFiles(const NewAnlzInput &input)
     return files;
 }
 
+std::string anlzFolderFor(const std::string &trackPath)
+{
+    // The same checks, and the same UTF-16 code units, as the PPTH the
+    // files carry.
+    (void)anlzPathSection(trackPath);
+    const std::string units = utf16BigEndian(trackPath);
+    std::uint32_t v = 0;
+    for (std::size_t i = 0; i + 1 < units.size(); i += 2) {
+        const auto c = static_cast<std::uint32_t>((static_cast<unsigned char>(units[i]) << 8) | static_cast<unsigned char>(units[i + 1]));
+        v = c * 0x93B6u + v * 0x34F5501Du;
+    }
+    const std::uint32_t second = v % 0x30D43u;
+    std::uint32_t first = 0;
+    int bit = 0;
+    for (const int from : {0, 2, 6, 7, 9, 13, 16}) {
+        first |= ((second >> from) & 1u) << bit++;
+    }
+    char buffer[64];
+    std::snprintf(buffer, sizeof buffer, "/PIONEER/USBANLZ/P%03X/%08X", static_cast<unsigned>(first), static_cast<unsigned>(second));
+    return buffer;
+}
+
 std::string newAnlzPathFor(const std::string &trackPath, const std::unordered_set<std::string> &analyzePathsInUse)
 {
-    constexpr std::uint32_t Directories = 0x80;
-    constexpr std::uint32_t Names = 0x30000;
-    // FNV-1a over the path's bytes: any spread will do, this only picks
-    // where the search starts.
-    std::uint32_t hash = 0x811C9DC5u;
-    for (const unsigned char c : trackPath) {
-        hash = (hash ^ c) * 0x01000193u;
-    }
-    // A folder is taken when any file in it is named, whatever its number
-    // (rekordbox puts a second track's analysis in ANLZ0001) and however
-    // the hex digits are cased.
-    std::unordered_set<std::string> takenFolders;
+    const std::string folder = anlzFolderFor(trackPath);
+    const auto upper = [](std::string text) {
+        std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+        return text;
+    };
+    // A number is taken when any file of it is named, .DAT, .EXT or .2EX.
+    const std::string prefix = folder + "/ANLZ";
+    std::unordered_set<std::string> takenStems;
     for (const auto &used : analyzePathsInUse) {
-        std::string folder = used.substr(0, used.rfind('/') == std::string::npos ? 0 : used.rfind('/'));
-        std::transform(folder.begin(), folder.end(), folder.begin(),
-                       [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
-        takenFolders.insert(std::move(folder));
-    }
-    const std::uint64_t slots = static_cast<std::uint64_t>(Directories) * Names;
-    const std::uint64_t start = hash % slots;
-    for (std::uint64_t k = 0; k < slots; ++k) {
-        const std::uint64_t slot = (start + k) % slots;
-        char buffer[64];
-        std::snprintf(buffer, sizeof buffer, "/PIONEER/USBANLZ/P%03X/%08X", static_cast<unsigned>(slot % Directories),
-                      static_cast<unsigned>(slot / Directories));
-        const std::string folder(buffer);
-        if (!takenFolders.contains(folder)) {
-            return folder + "/ANLZ0000.DAT";
+        const std::string name = upper(used);
+        const std::size_t dot = name.rfind('.');
+        if (name.starts_with(prefix) && dot != std::string::npos && dot > prefix.size()) {
+            takenStems.insert(name.substr(0, dot));
         }
     }
-    throw std::runtime_error("every analysis folder is taken");
+    for (unsigned number = 0; number < 10000; ++number) {
+        char stem[96];
+        std::snprintf(stem, sizeof stem, "%s%04u", prefix.c_str(), number);
+        if (!takenStems.contains(stem)) {
+            return std::string(stem) + ".DAT";
+        }
+    }
+    throw std::runtime_error("every analysis file number in " + folder + " is taken");
 }
 
 }  // namespace seabass::infrastructure::rekordbox

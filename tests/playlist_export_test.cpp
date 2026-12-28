@@ -99,6 +99,7 @@
 #include "gui/edit/save_loop.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/stick_catalogs.hpp"
+#include "infrastructure/rekordbox/anlz_builder.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
@@ -585,6 +586,14 @@ int main(int argc, char **argv)
             const domain::Track &rb = *rowsOfB.at(place).front();
             require(!ra.analysisFile.empty(), "A's copy names its analysis file");
             require(!rb.analysisFile.empty(), "a copy names its analysis file");
+            // In the folder the players compute from its path on B (#550),
+            // wherever A has it.
+            {
+                const std::string onB = "/" + placeOf(rb.filePath, b.root);
+                const std::string folder = infrastructure::rekordbox::anlzFolderFor(onB);
+                require(rb.analysisFile.substr(0, rb.analysisFile.rfind('/')) == folder,
+                        "a copy's analysis is in the folder of its path on B: " + rb.analysisFile + ", not in " + folder);
+            }
             const fs::path analysisOfA = a.root / pathFromUtf8(ra.analysisFile).relative_path();
             const fs::path analysisOfB = b.root / pathFromUtf8(rb.analysisFile).relative_path();
             for (const char *extension : {".DAT", ".EXT", ".2EX"}) {

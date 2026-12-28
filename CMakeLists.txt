@@ -658,6 +658,7 @@ add_library(seabass_core STATIC
     src/infrastructure/rekordbox/anlz_salvage.cpp
     src/infrastructure/rekordbox/anlz_scan.cpp
     src/infrastructure/rekordbox/anlz_builder.cpp
+    src/infrastructure/rekordbox/anlz_player_stub.cpp
     src/infrastructure/rekordbox/anlz_cue_codec.cpp
     src/infrastructure/rekordbox/anlz_legacy_cue_codec.cpp
     src/infrastructure/rekordbox/anlz_file.cpp

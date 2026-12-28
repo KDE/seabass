@@ -40,6 +40,7 @@
 #include "infrastructure/backup/interrupted_save.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/whole_file.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/engine/libdjinterop_beat_grid_reader.hpp"
 #include "infrastructure/fs_remove.hpp"
@@ -52,6 +53,9 @@
 #include "infrastructure/rekordbox/anlz_builder.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/rekordbox/anlz_path_index.hpp"
+#include "infrastructure/rekordbox/anlz_legacy_cue_codec.hpp"
+#include "infrastructure/rekordbox/anlz_player_stub.hpp"
+#include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #ifdef SEABASS_HAVE_TAGLIB
 #include "infrastructure/audio/exact_sample_count.hpp"
 #endif
@@ -371,6 +375,37 @@ struct AnalysisFoldersInUse
     // is then not known, and no new analysis file is placed.
     bool complete = true;
 };
+
+// The cues of a .DAT's legacy lists, hot and memory: what the import's
+// own analysis file holds, held against a player's (#550). None when
+// there are none, or the file does not read.
+std::vector<domain::CuePoint> legacyCuesOf(const std::string &datBytes)
+{
+    std::vector<domain::CuePoint> cues;
+    if (datBytes.empty()) {
+        return cues;
+    }
+    try {
+        const auto file = infrastructure::rekordbox::AnlzFile::fromBytes(datBytes, "the import's analysis file");
+        for (const auto &section : file.sections) {
+            if (section.fourcc != 0x50434F42) {  // PCOB
+                continue;
+            }
+            for (const auto &entry : infrastructure::rekordbox::AnlzLegacyCueCodec::decodeCues(section.rawBytes)) {
+                domain::CuePoint cue;
+                cue.kind = entry.hotCueNumber > 0 ? domain::CuePoint::Kind::Hot : domain::CuePoint::Kind::Memory;
+                cue.hotCueNumber = static_cast<int>(entry.hotCueNumber);
+                cue.positionMs = entry.timeMs;
+                cue.isLoop = entry.isLoop;
+                cue.loopEndMs = entry.loopEndMs;
+                cues.push_back(cue);
+            }
+        }
+    } catch (const std::exception &) {
+        return {};
+    }
+    return cues;
+}
 
 // "..../a7.jpg" to "..../a7_m.jpg".
 std::string mediumPictureOf(const std::string &small)
@@ -1984,41 +2019,144 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
         }
     }
     std::string analysisFile;  // "/PIONEER/USBANLZ/.../ANLZ0000.DAT"
+    // The cues a player saved into a file of its own for this track, in
+    // the place the track's files now take (#550): written into them.
+    std::vector<domain::CuePoint> playerCues;
     if ((anlz || stickAnlz) && (toDeviceLibrary || toOneLibrary)) {
         auto &inUse = ctx.sharedForWholeSave<AnalysisFoldersInUse>(
             "track-import:anlz:" + application::normalizedPathKey(pioneer),
             [&]() { return std::make_unique<AnalysisFoldersInUse>(pioneer); });
-        // A folder nothing is in: not in the list, and not on the stick
-        // either (the list is from one pass, and never an excuse to
-        // write over a file).
-        for (int attempt = 0; inUse.complete && analysisFile.empty() && attempt < 8; ++attempt) {
-            const std::string candidate = infrastructure::rekordbox::newAnlzPathFor(track.stickPath, inUse.paths);
-            inUse.paths.insert(candidate);
-            const std::string stem = candidate.substr(0, candidate.size() - 3);
-            bool taken = false;
-            for (const char *extension : {"DAT", "EXT", "2EX"}) {
-                std::error_code missing;
-                taken = taken
-                        || fs::symlink_status(infrastructure::longPathSafe(stickRoot / pathFromUtf8((stem + extension).substr(1))), missing).type()
-                               != fs::file_type::not_found;
+        // The folder is the players': the one they compute from the
+        // track's path, and look in whatever the rows say (#550). Within
+        // it, the lowest number nothing is in: not in the list, not on
+        // the stick either (the list is from one pass, and never an
+        // excuse to write over a file), and named by no row. A player's
+        // own file for this very track, named by no row, is the one
+        // place a file is written over (playerAnlzStubFor()).
+        std::string folder;
+        try {
+            folder = infrastructure::rekordbox::anlzFolderFor(track.stickPath);
+        } catch (const std::exception &) {
+            // A path the files cannot hold: no analysis files, said below.
+        }
+        const auto rowNames = [&](const std::string &candidate) {
+            if (toDeviceLibrary) {
+                const auto *index = sharedAnlzPathIndex(ctx, m_pioneerRoot);
+                if (index != nullptr && index->names(candidate)) {
+                    return true;
+                }
             }
+            if (toOneLibrary) {
+                ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), Label);
+                if (sharedOneLibraryWriter(ctx, pioneer).namesAnalysisFile(candidate)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        const auto onStick = [&](const std::string &file) {
+            std::error_code missing;
+            return fs::symlink_status(infrastructure::longPathSafe(stickRoot / pathFromUtf8(file.substr(1))), missing).type()
+                   != fs::file_type::not_found;
+        };
+        std::unordered_set<std::string> inFolder;
+        if (!folder.empty() && inUse.complete) {
+            const auto upper = [](std::string text) {
+                std::transform(text.begin(), text.end(), text.begin(),
+                               [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+                return text;
+            };
+            const std::string prefix = upper(folder + "/");
+            for (const std::string &used : inUse.paths) {
+                if (upper(used).starts_with(prefix)) {
+                    inFolder.insert(used);
+                }
+            }
+        }
+        // A player's file for this track: the number it has, unless a
+        // row names it or an .EXT or .2EX of that number is there.
+        std::optional<std::string> stub;
+        for (const std::string &used : inFolder) {
+            if (stub || used.size() < 4 || used.substr(used.size() - 4) != ".DAT") {
+                continue;
+            }
+            const std::string stem = used.substr(0, used.size() - 3);
+            if (onStick(stem + "EXT") || onStick(stem + "2EX") || rowNames(used)) {
+                continue;
+            }
+            const std::optional<std::string> bytes = infrastructure::readWholeFile(stickRoot / pathFromUtf8(used.substr(1)));
+            if (!bytes) {
+                continue;  // not known to be the player's: taken
+            }
+            const auto found = infrastructure::rekordbox::playerAnlzStubFor(*bytes, track.stickPath);
+            if (found.kind == infrastructure::rekordbox::PlayerAnlzStub::Kind::NotTheTrack) {
+                continue;
+            }
+            const std::vector<domain::CuePoint> ours =
+                found.cues.empty() ? std::vector<domain::CuePoint>{}
+                                   : legacyCuesOf(stickAnlz ? (stickAnlz->anlzFiles.contains("DAT") ? stickAnlz->anlzFiles.at("DAT")
+                                                                                                   : std::string())
+                                                            : anlz->dat);
+            if (found.kind == infrastructure::rekordbox::PlayerAnlzStub::Kind::StubCuesUnreadable
+                || infrastructure::rekordbox::cuesClash(ours, found.cues)) {
+                // Kept, and the track goes in without analysis files:
+                // the player's cues are the DJ's, and cannot be carried
+                // over without losing some.
+                const QString note =
+                    QStringLiteral("%1 was imported without its waveform and beat grid for Pioneer players: a player "
+                                   "saved cue points for it on this stick, and Seabass did not replace them.")
+                        .arg(subject());
+                ctx.addSummaryNote(note);
+                ctx.log().record(std::string(Label) + ": " + used + " holds cues a player saved for " + track.stickPath
+                                 + (found.kind == infrastructure::rekordbox::PlayerAnlzStub::Kind::StubCuesUnreadable
+                                        ? " that do not decode"
+                                        : " where the import has its own")
+                                 + "; kept, and imported without analysis files");
+                folder.clear();
+                break;
+            }
+            stub = used;
+            playerCues = found.cues;
+        }
+        if (stub) {
+            analysisFile = *stub;
+            ctx.log().record(std::string(Label) + ": " + *stub + " is a player's own analysis file for " + track.stickPath
+                             + (playerCues.empty() ? std::string()
+                                                   : " with " + std::to_string(playerCues.size()) + " cue point(s), carried over")
+                             + "; replaced, with a backup Undo Last Save puts back");
+        }
+        for (int attempt = 0; !folder.empty() && inUse.complete && analysisFile.empty() && attempt < 64; ++attempt) {
+            std::string candidate;
+            try {
+                candidate = infrastructure::rekordbox::newAnlzPathFor(track.stickPath, inFolder);
+            } catch (const std::exception &) {
+                break;
+            }
+            inFolder.insert(candidate);
+            const std::string stem = candidate.substr(0, candidate.size() - 3);
             // Nor one a row names whose files are gone: either library
             // refuses a second row for an analysis file.
-            if (!taken && toDeviceLibrary) {
-                const auto *index = sharedAnlzPathIndex(ctx, m_pioneerRoot);
-                taken = index != nullptr && index->names(candidate);
-            }
-            if (!taken && toOneLibrary) {
-                ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), Label);
-                taken = sharedOneLibraryWriter(ctx, pioneer).namesAnalysisFile(candidate);
-            }
-            if (!taken) {
+            if (!onStick(stem + "DAT") && !onStick(stem + "EXT") && !onStick(stem + "2EX") && !rowNames(candidate)) {
                 analysisFile = candidate;
             }
         }
-        if (analysisFile.empty()) {
-            ctx.log().record(std::string(Label) + ": no free analysis folder found for " + track.stickPath
+        if (!analysisFile.empty()) {
+            inUse.paths.insert(analysisFile);
+        }
+        if (!analysisFile.empty() && !analysisFile.ends_with("/ANLZ0000.DAT") && !stub) {
+            // Another track's files are in the folder: beside them, as
+            // rekordbox numbers them. Whether every player then finds
+            // this one is not measured yet.
+            ctx.log().record(std::string(Label) + ": the analysis folder of " + track.stickPath
+                             + " holds another track's files; this one's are " + analysisFile);
+        }
+        if (analysisFile.empty() && !folder.empty()) {
+            ctx.log().record(std::string(Label) + ": no free analysis file found for " + track.stickPath
                              + "; imported without analysis files");
+            const QString note = QStringLiteral("%1 was imported without its waveform and beat grid for Pioneer players: "
+                                                "the place for them on this stick is taken.")
+                                     .arg(subject());
+            ctx.addSummaryNote(note);
         }
         if (analysisFile.empty()) {
             // Neither library names a file.
@@ -2258,6 +2396,20 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                             .arg(QString::fromStdString(stem + extension),
                                  QString::fromStdString(infrastructure::lastReplaceNote())));
                 }
+            }
+            // The cues a player saved for this track into its own file,
+            // which this one replaced: beside the import's own, which
+            // take no place of theirs (checked when the file was chosen),
+            // in both kinds of list.
+            if (!playerCues.empty()) {
+                std::vector<domain::CuePoint> cues;
+                for (const auto &[extension, bytes] : files) {
+                    if (extension == "DAT") {
+                        cues = legacyCuesOf(*bytes);
+                    }
+                }
+                cues.insert(cues.end(), playerCues.begin(), playerCues.end());
+                infrastructure::rekordbox::RekordboxCueWriter(pioneer).writeCuesToAnalysisFile(analysisFile, cues);
             }
         }
         if (toDeviceLibrary) {

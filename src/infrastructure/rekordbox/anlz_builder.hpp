@@ -96,22 +96,31 @@ NewAnlzFiles buildAnlzFiles(const NewAnlzInput &input);
 // or with a NUL in it.
 std::string anlzPathSection(const std::string &trackPath);
 
-// Where a new track's files go: "/PIONEER/USBANLZ/Pxxx/xxxxxxxx/ANLZ0000.DAT",
-// as export.pdb's analyze_path spells it.
-//
-// rekordbox derives the two folder names from the track somehow, but not
-// from its path by any hash tried (CRC-32, CRC-32C, Adler-32, FNV-1 and
-// 1a, djb2, sdbm, Java's string hash, MD5, SHA-1, over the path in UTF-8,
-// UTF-16LE and UTF-16BE, with and without the leading slash, a NUL, case
-// folding or /PIONEER in front; any bit window and a few moduli; against
-// 100 tracks of a real stick). So this picks a folder of the same shape
-// with no file of `analyzePathsInUse` in it: P000 to P07F and 00000000 to
-// 0002FFFF, the ranges every real stick measured stays within. Pass the
-// analyze paths of export.pdb (and exportLibrary.db, where there is one)
-// and of every ANLZ file found under USBANLZ, spelled the same way, so a
-// folder left behind without a row is not reused either. The start is a
-// hash of the track path, so one path asks for the same folder every
-// time, and the search walks on from there until it finds one free.
+// The folder a player looks in for a track's analysis files,
+// "/PIONEER/USBANLZ/Pxxx/xxxxxxxx", computed from the track's path on the
+// stick as its row and the files' PPTH spell it ("/Contents/..."). The
+// players (XDJ-RX2, OMNIS-DUO) go by this and not by the row's
+// analyze_path: files anywhere else play without waveform and beat grid
+// (#550). Over the path's UTF-16 code units c, v = c * 0x93B6 +
+// v * 0x34F5501D in 32 bits; the second name is v % 0x30D43 as eight
+// hex digits, the first "P" and three hex digits made of that number's
+// bits 0, 2, 6, 7, 9, 13 and 16, the lowest first. It fits every
+// rekordbox track measured: 100 on a real stick, the 11 of
+// tests/fixtures/testshark_t73, and on the 1,992 of a real library
+// whose paths were changed afterwards, the first name from the second.
+// std::invalid_argument as anlzPathSection() gives it.
+std::string anlzFolderFor(const std::string &trackPath);
+
+// Where a new track's files go: "<anlzFolderFor()>/ANLZnnnn.DAT", the
+// lowest number with no file of `analyzePathsInUse` under it, whatever
+// its extension and however the hex digits are cased. Two tracks whose
+// paths give one folder share it: rekordbox numbers the second track's
+// files ANLZ0001 (nine such folders in a library of 1,992 tracks, about
+// as many as chance gives), and so does this. Pass the analyze paths of
+// export.pdb and exportLibrary.db and of every file found under USBANLZ,
+// spelled as the rows spell them, so a number whose files are gone but
+// a row names is not taken, nor one whose files no row names. Throws
+// std::runtime_error when all 10,000 numbers are taken.
 std::string newAnlzPathFor(const std::string &trackPath, const std::unordered_set<std::string> &analyzePathsInUse);
 
 }  // namespace seabass::infrastructure::rekordbox

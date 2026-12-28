@@ -43,6 +43,8 @@
 #include "infrastructure/rekordbox/anlz_cue_codec.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/rekordbox/anlz_legacy_cue_codec.hpp"
+#include "infrastructure/rekordbox/anlz_player_stub.hpp"
+#include "infrastructure/rekordbox/big_endian.hpp"
 #include "infrastructure/rekordbox/generated/rekordbox_anlz.h"
 #include "infrastructure/rekordbox/rekordbox_waveform_reader.hpp"
 #include "scratch_path.hpp"
@@ -54,6 +56,35 @@ using Anlz = rekordbox_anlz_t;
 
 namespace
 {
+
+// UTF-16 units (PPTH's spelling of a path) as UTF-8.
+std::string utf8Of(const std::u16string &units)
+{
+    std::string out;
+    for (std::size_t i = 0; i < units.size(); ++i) {
+        char32_t c = units[i];
+        if (c >= 0xD800 && c < 0xDC00 && i + 1 < units.size()) {
+            c = 0x10000 + ((c - 0xD800) << 10) + (units[++i] - 0xDC00);
+        }
+        if (c < 0x80) {
+            out += static_cast<char>(c);
+        } else if (c < 0x800) {
+            out += static_cast<char>(0xC0 | (c >> 6));
+            out += static_cast<char>(0x80 | (c & 0x3F));
+        } else if (c < 0x10000) {
+            out += static_cast<char>(0xE0 | (c >> 12));
+            out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (c & 0x3F));
+        } else {
+            out += static_cast<char>(0xF0 | (c >> 18));
+            out += static_cast<char>(0x80 | ((c >> 12) & 0x3F));
+            out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (c & 0x3F));
+        }
+    }
+    return out;
+}
+
 
 constexpr int Rate = 44100;
 const std::string AnalyzePath = "/PIONEER/USBANLZ/P001/00000001/ANLZ0000.DAT";
@@ -629,30 +660,145 @@ int main()
     }
 
     // ---- where the files go -------------------------------------------------------
+    // The players' folder, from the track's path (#550): every analysis file
+    // rekordbox wrote in testshark_t73 lies in the folder its own PPTH gives.
     {
-        const std::regex shape("/PIONEER/USBANLZ/P0[0-7][0-9A-F]/000[0-2][0-9A-F]{4}/ANLZ0000\\.DAT");
-        const std::string first = rekordbox::newAnlzPathFor(TrackPath, {});
-        assert(std::regex_match(first, shape));
-        assert(rekordbox::newAnlzPathFor(TrackPath, {}) == first);
-        assert(rekordbox::newAnlzPathFor("/Contents/Other/track.wav", {}) != first);
+        const fs::path usbanlz = fs::path(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "testshark_t73" / "stick" / "PIONEER" / "USBANLZ";
+        int files = 0;
+        for (const auto &entry : fs::recursive_directory_iterator(usbanlz)) {
+            if (entry.path().extension() != ".DAT") {
+                continue;
+            }
+            const rekordbox::AnlzFile file = rekordbox::AnlzFile::readRaw(seabass::pathToUtf8(entry.path()));
+            std::string path;
+            for (const auto &section : file.sections) {
+                if (section.fourcc == 0x50505448) {  // PPTH
+                    const std::uint32_t header = seabass::infrastructure::rekordbox::readU32BE(section.rawBytes, 4);
+                    const std::uint32_t length = seabass::infrastructure::rekordbox::readU32BE(section.rawBytes, 12);
+                    std::u16string units;
+                    for (std::uint32_t i = 0; i + 1 < length; i += 2) {
+                        const auto unit = static_cast<char16_t>((static_cast<unsigned char>(section.rawBytes[header + i]) << 8)
+                                                                | static_cast<unsigned char>(section.rawBytes[header + i + 1]));
+                        if (unit != 0) {
+                            units.push_back(unit);
+                        }
+                    }
+                    path = utf8Of(units);
+                }
+            }
+            const std::string folder = "/PIONEER/USBANLZ/" + seabass::pathToGenericUtf8(entry.path().parent_path().lexically_relative(usbanlz));
+            if (rekordbox::anlzFolderFor(path) != folder) {
+                std::cerr << path << ": " << rekordbox::anlzFolderFor(path) << ", rekordbox put it in " << folder << "\n";
+            }
+            assert(rekordbox::anlzFolderFor(path) == folder);
+            ++files;
+        }
+        assert(files == 11);
 
-        // A folder with any file named in it is taken, however cased.
-        const std::string folder = first.substr(0, first.rfind('/'));
-        std::string lower = folder + "/ANLZ0001.DAT";
+        // Pinned: ASCII, and a path with accents, a dash and a character
+        // outside the BMP (two UTF-16 units).
+        assert(rekordbox::anlzFolderFor("/Contents/a.mp3") == "/PIONEER/USBANLZ/P068/000124BA");
+        assert(rekordbox::anlzFolderFor("/Contents/Caf\u00e9 \u00dcn\u00efcode/\u00c6r\u00f8 \U0001D11E \u2013 \u65e5\u672c.mp3")
+               == "/PIONEER/USBANLZ/P009/00025981");
+        bool refused = false;
+        try {
+            (void)rekordbox::anlzFolderFor("Contents/a.mp3");
+        } catch (const std::invalid_argument &) {
+            refused = true;
+        }
+        assert(refused);
+
+        // In the folder, the lowest number nothing of is in use, however
+        // cased; files of other folders don't count.
+        const std::string folder = rekordbox::anlzFolderFor(TrackPath);
+        assert(rekordbox::newAnlzPathFor(TrackPath, {}) == folder + "/ANLZ0000.DAT");
+        std::string lower = folder + "/ANLZ0000.ext";
         std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return std::tolower(c); });
-        const std::unordered_set<std::string> taken{lower};
-        const std::string second = rekordbox::newAnlzPathFor(TrackPath, taken);
-        assert(std::regex_match(second, shape));
-        assert(second.substr(0, second.rfind('/')) != folder);
+        assert(rekordbox::newAnlzPathFor(TrackPath, {lower}) == folder + "/ANLZ0001.DAT");
+        assert(rekordbox::newAnlzPathFor(TrackPath, {folder + "/ANLZ0000.DAT", folder + "/ANLZ0001.2EX"}) == folder + "/ANLZ0002.DAT");
+        assert(rekordbox::newAnlzPathFor(TrackPath, {folder + "/ANLZ0001.DAT"}) == folder + "/ANLZ0000.DAT");
+        assert(rekordbox::newAnlzPathFor(TrackPath, {"/PIONEER/USBANLZ/P000/00000000/ANLZ0000.DAT"}) == folder + "/ANLZ0000.DAT");
 
-        // Many tracks, no two in one folder.
+        // Tracks whose paths give one folder share it, numbered.
         std::unordered_set<std::string> used;
-        for (int i = 0; i < 2000; ++i) {
-            const std::string p = rekordbox::newAnlzPathFor("/Contents/A/" + std::to_string(i % 50) + ".wav", used);
-            assert(std::regex_match(p, shape));
+        for (int i = 0; i < 200; ++i) {
+            const std::string path = "/Contents/A/" + std::to_string(i % 5) + ".wav";
+            const std::string p = rekordbox::newAnlzPathFor(path, used);
+            assert(p.substr(0, p.rfind('/')) == rekordbox::anlzFolderFor(path));
             assert(used.insert(p).second);
         }
-        std::cout << "case 9 (a free folder of rekordbox's shape, stable per path, never one in use) OK\n";
+        std::cout << "case 9 (the players' folder from the path, the lowest free number in it) OK\n";
+    }
+
+    // ---- a player's own file in the folder ------------------------------------------
+    {
+        const fs::path stubs = fs::path(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "player_anlz_stubs";
+        const std::string one = "/Contents/Seabass Test/Invented Artist/Stub One.mp3";
+        const std::string two = "/Contents/Seabass Test/Invented Artist/Stub Two.mp3";
+        const auto bytesOf = [&](const std::string &path) {
+            std::ifstream in(stubs / seabass::pathFromUtf8(rekordbox::anlzFolderFor(path).substr(17)) / "ANLZ0000.DAT", std::ios::binary);
+            return std::string((std::istreambuf_iterator<char>(in)), {});
+        };
+        using Kind = rekordbox::PlayerAnlzStub::Kind;
+        for (const std::string &path : {one, two}) {
+            const std::string bytes = bytesOf(path);
+            assert(!bytes.empty());
+            const auto stub = rekordbox::playerAnlzStubFor(bytes, path);
+            assert(stub.kind == Kind::Stub && stub.cues.empty());
+            assert(rekordbox::playerAnlzStubFor(bytes, path == one ? two : one).kind == Kind::NotTheTrack);
+        }
+        // With a hot cue and a memory cue the DJ set on the player.
+        rekordbox::AnlzFile file = rekordbox::AnlzFile::fromBytes(bytesOf(one), "stub one");
+        for (auto &section : file.sections) {
+            if (section.fourcc == 0x50434F42) {
+                const std::uint32_t type = seabass::infrastructure::rekordbox::readU32BE(section.rawBytes, 12);
+                rekordbox::LegacyCueEntry entry;
+                entry.hotCueNumber = type == rekordbox::CueListTypeHot ? 2 : 0;
+                entry.timeMs = type == rekordbox::CueListTypeHot ? 5000 : 9000;
+                section.rawBytes = rekordbox::AnlzLegacyCueCodec::encodeCues({entry}, type);
+            }
+        }
+        const std::string withCues = file.toBytes();
+        const auto cued = rekordbox::playerAnlzStubFor(withCues, one);
+        assert(cued.kind == Kind::Stub && cued.cues.size() == 2);
+        std::size_t hot = 0;
+        for (const domain::CuePoint &cue : cued.cues) {
+            hot += cue.kind == domain::CuePoint::Kind::Hot && cue.hotCueNumber == 2 && cue.positionMs == 5000.0 ? 1 : 0;
+        }
+        assert(hot == 1);
+        // A cue list that does not decode.
+        {
+            rekordbox::AnlzFile damaged = rekordbox::AnlzFile::fromBytes(withCues, "stub one");
+            for (auto &section : damaged.sections) {
+                if (section.fourcc == 0x50434F42 && seabass::infrastructure::rekordbox::readU32BE(section.rawBytes, 12) == rekordbox::CueListTypeHot) {
+                    const std::size_t entry = section.rawBytes.find("PCPT");
+                    assert(entry != std::string::npos);
+                    section.rawBytes[entry + 1] = 'X';
+                }
+            }
+            assert(rekordbox::playerAnlzStubFor(damaged.toBytes(), one).kind == Kind::StubCuesUnreadable);
+        }
+        // A section a player's file does not have: not taken for one.
+        {
+            rekordbox::AnlzFile more = rekordbox::AnlzFile::fromBytes(bytesOf(one), "stub one");
+            rekordbox::AnlzRawSection extra = more.sections.back();
+            extra.fourcc = 0x50515432;  // PQT2
+            extra.rawBytes.replace(0, 4, "PQT2");
+            more.sections.push_back(extra);
+            assert(rekordbox::playerAnlzStubFor(more.toBytes(), one).kind == Kind::NotTheTrack);
+        }
+        assert(rekordbox::playerAnlzStubFor("not an analysis file", one).kind == Kind::NotTheTrack);
+
+        // Two lists clash on a pad, or at a place.
+        domain::CuePoint pad2{domain::CuePoint::Kind::Hot, 2, 5000.0, "", ""};
+        domain::CuePoint pad3far{domain::CuePoint::Kind::Hot, 3, 60000.0, "", ""};
+        domain::CuePoint pad2far{domain::CuePoint::Kind::Hot, 2, 90000.0, "", ""};
+        domain::CuePoint memoryNear{domain::CuePoint::Kind::Memory, 0, 5010.0, "", ""};
+        assert(!rekordbox::cuesClash({}, {pad2}));
+        assert(!rekordbox::cuesClash({pad3far}, {pad2}));
+        assert(rekordbox::cuesClash({pad2far}, {pad2}));
+        assert(rekordbox::cuesClash({memoryNear}, {pad2}));
+        std::cout << "case 10 (a player's own file: this track's, its cues; another's, or more, is not) OK\n";
     }
 
     std::cout << "anlz_builder_test: all cases passed\n";

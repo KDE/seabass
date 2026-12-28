@@ -127,6 +127,8 @@
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/rekordbox/anlz_analysis_merge.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
+#include "infrastructure/rekordbox/anlz_cue_codec.hpp"
+#include "infrastructure/rekordbox/anlz_legacy_cue_codec.hpp"
 #include "infrastructure/stick_backup/stick_tree_walker.hpp"
 #include "musicanalyze/version.hpp"
 #include "hand_flac.hpp"
@@ -1096,6 +1098,10 @@ int main(int argc, char **argv)
             };
             const domain::Track rekordboxRow = rowOf(infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)));
             const domain::Track oneRow = rowOf(infrastructure::onelibrary::OneLibraryReader(pathToUtf8(stick.pioneer)));
+            // In the players' folder, beside the file nothing names, as
+            // rekordbox numbers a second track's (#550).
+            assert(rekordboxRow.analysisFile == first.substr(0, first.rfind('/')) + "/ANLZ0001.DAT");
+            assert(oneRow.analysisFile == rekordboxRow.analysisFile);
             const domain::Track engineRow = rowOf(infrastructure::engine::LibdjinteropEngineReader(stick.engineUtf8()));
             std::cerr << "  bpm " << rekordboxRow.bpm << " | " << oneRow.bpm << " | " << engineRow.bpm << std::endl;
             assert(std::abs(rekordboxRow.bpm - 125.0) < 0.3 && std::abs(oneRow.bpm - 125.0) < 0.3
@@ -1124,6 +1130,138 @@ int main(int argc, char **argv)
             assert(analysisFiles() == analysisBefore);
             std::cout << "case 10 (a 125 BPM click track: analysed, the grid on the kicks in rekordbox's files and in Engine, "
                          "the tempo in all three rows, a bass-heavy preview; Undo takes the analysis files away) OK\n";
+        }
+
+        // 10b. A player's own file for the track in the players' folder
+        //      (#550): replaced by the track's, the cue a DJ saved on the
+        //      player carried over, and Undo puts the player's file back.
+        //      Made from one a player wrote (tests/fixtures/player_anlz_stubs),
+        //      its PPTH this track's.
+        {
+            const std::string path = "/Contents/UnknownArtist/track_import_controller_computer/s stub.wav";
+            const std::string folder = infrastructure::rekordbox::anlzFolderFor(path);
+            assert(folder == "/PIONEER/USBANLZ/P01A/0002CF8E");
+            infrastructure::rekordbox::AnlzFile stub = infrastructure::rekordbox::AnlzFile::readRaw(
+                pathToUtf8(fixture.parent_path() / "player_anlz_stubs" / "P076" / "0001FF6E" / "ANLZ0000.DAT"));
+            for (auto &section : stub.sections) {
+                if (section.fourcc == 0x50505448) {  // PPTH
+                    section.rawBytes = infrastructure::rekordbox::anlzPathSection(path);
+                } else if (section.fourcc == 0x50434F42
+                           && infrastructure::rekordbox::readU32BE(section.rawBytes, 12) == infrastructure::rekordbox::CueListTypeHot) {
+                    infrastructure::rekordbox::LegacyCueEntry entry;
+                    entry.hotCueNumber = 3;
+                    entry.timeMs = 7000;
+                    section.rawBytes = infrastructure::rekordbox::AnlzLegacyCueCodec::encodeCues({entry}, infrastructure::rekordbox::CueListTypeHot);
+                }
+            }
+            const std::string stubBytes = stub.toBytes();
+            const fs::path planted = stick.root / pathFromUtf8(folder.substr(1)) / "ANLZ0000.DAT";
+            fs::create_directories(planted.parent_path());
+            {
+                std::ofstream(planted, std::ios::binary) << stubBytes;
+            }
+            writeBeatWav(computer / "s stub.wav", 30, 125.0);
+            assert(offer(QVariantList{pathToQString(computer / "s stub.wav")}, QString(), false));
+            finished.clear();
+            session->save();
+            assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+            if (!session->lastSummary().value("error").toString().isEmpty()) {
+                std::cerr << "save: " << session->lastSummary().value("error").toString().toStdString() << "\n";
+            }
+            assert(session->lastSummary().value("written").toInt() == 1);
+            domain::Track row;
+            for (const auto &track : infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll()) {
+                if (pathToUtf8(pathFromUtf8(track.filePath).filename()) == "s stub.wav") {
+                    row = track;
+                }
+            }
+            assert(row.analysisFile == folder + "/ANLZ0000.DAT");
+            assert(infrastructure::readWholeFile(planted) != stubBytes);
+            assert(fs::is_regular_file(planted.parent_path() / "ANLZ0000.EXT") && fs::is_regular_file(planted.parent_path() / "ANLZ0000.2EX"));
+            assert(!infrastructure::rekordbox::readBeatGrid(pathToUtf8(stick.pioneer), row.sourceId).empty());
+            std::size_t carried = 0;
+            for (const domain::CuePoint &cue : row.cues) {
+                std::cerr << "  cue " << (cue.kind == domain::CuePoint::Kind::Hot ? "hot " : "memory ") << cue.hotCueNumber << " at "
+                          << cue.positionMs << std::endl;
+                carried += cue.kind == domain::CuePoint::Kind::Hot && cue.hotCueNumber == 3 && std::abs(cue.positionMs - 7000.0) < 1.0 ? 1 : 0;
+            }
+            assert(carried == 1);
+            finished.clear();
+            session->undoLastSave();
+            assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+            assert(infrastructure::readWholeFile(planted) == stubBytes);
+            assert(!fs::exists(planted.parent_path() / "ANLZ0000.EXT") && !fs::exists(planted.parent_path() / "ANLZ0000.2EX"));
+            fs::remove(planted);
+            std::cout << "case 10b (a player's own file in the players' folder: replaced, its cue carried over, put back by Undo) OK\n";
+        }
+
+        // 10c. A track whose path gives the folder of another track's
+        //      files (#550): it takes the next number, ANLZ0001, and leaves
+        //      theirs as they are; also where their files are gone and only
+        //      their row names ANLZ0000. The other track is one of the
+        //      fixture's, the name found by trying.
+        {
+            std::map<std::string, std::string> theirs;  // folder -> their .DAT
+            for (const auto &track : infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll()) {
+                if (track.analysisFile.ends_with("/ANLZ0000.DAT")) {
+                    theirs[track.analysisFile.substr(0, track.analysisFile.rfind('/'))] = track.analysisFile;
+                }
+            }
+            std::string name, folder;
+            for (int n = 0; name.empty() && n < 1000000; ++n) {
+                const std::string candidate = "c" + std::to_string(n) + ".wav";
+                const std::string f =
+                    infrastructure::rekordbox::anlzFolderFor("/Contents/UnknownArtist/track_import_controller_computer/" + candidate);
+                if (theirs.contains(f) && !fs::exists(stick.root / pathFromUtf8(f.substr(1)) / "ANLZ0001.DAT")) {
+                    name = candidate;
+                    folder = f;
+                }
+            }
+            assert(!name.empty());
+            std::cerr << "  " << name << " gives " << folder << ", the folder of a track of the fixture" << std::endl;
+            const fs::path theirStem = stick.root / pathFromUtf8(folder.substr(1)) / "ANLZ0000";
+            std::map<std::string, std::string> theirBytes;
+            for (const char *extension : {".DAT", ".EXT", ".2EX"}) {
+                const fs::path file = fs::path(theirStem).replace_extension(extension);
+                if (fs::exists(file)) {
+                    theirBytes[extension] = *infrastructure::readWholeFile(file);
+                }
+            }
+            assert(theirBytes.contains(".DAT"));
+            const auto importOnce = [&](double bpm) {
+                writeBeatWav(computer / name, 30, bpm);
+                assert(offer(QVariantList{pathToQString(computer / name)}, QString(), false));
+                assert(controller.lastResult().value("staged").toInt() == 1);
+                finished.clear();
+                session->save();
+                assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+                assert(session->lastSummary().value("written").toInt() == 1);
+                domain::Track found;
+                for (const auto &track : infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll()) {
+                    if (pathToUtf8(pathFromUtf8(track.filePath).filename()) == name) {
+                        found = track;
+                    }
+                }
+                assert(found.analysisFile == folder + "/ANLZ0001.DAT");
+                assert(!infrastructure::rekordbox::readBeatGrid(pathToUtf8(stick.pioneer), found.sourceId).empty());
+                finished.clear();
+                session->undoLastSave();
+                assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+                assert(!fs::exists(fs::path(theirStem).replace_filename("ANLZ0001.DAT")));
+            };
+            importOnce(125.0);
+            for (const auto &[extension, bytes] : theirBytes) {
+                assert(infrastructure::readWholeFile(fs::path(theirStem).replace_extension(extension)) == bytes);
+            }
+            for (const auto &[extension, bytes] : theirBytes) {
+                fs::remove(fs::path(theirStem).replace_extension(extension));
+            }
+            importOnce(128.0);
+            assert(!fs::exists(fs::path(theirStem).replace_extension(".DAT")));
+            for (const auto &[extension, bytes] : theirBytes) {
+                std::ofstream(fs::path(theirStem).replace_extension(extension), std::ios::binary) << bytes;
+            }
+            std::cout << "case 10c (another track's folder: ANLZ0001 beside theirs, untouched; also where only their row names ANLZ0000) OK\n";
         }
 
         // 11. An MP3: rekordbox counts the decoder's lead-in as audio, so
