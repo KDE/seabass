@@ -118,6 +118,7 @@ public:
     // time tells.
     Since contentSince(const std::filesystem::path &file, const StickDatabaseStamp::File &now)
     {
+        m_unreadNow = false;
         if (!now.present) {
             return Since::Same;
         }
@@ -138,6 +139,7 @@ public:
         bool stillHidden = timeMayHideAWrite(now.modified);
         auto whole = undoWholeHashOfFile(file);
         if (!whole && fileIsHeldOpen(pathToUtf8(file))) {
+            m_unreadNow = true;
             return Since::Held;
         }
         if (whole && stillHidden && !timeMayHideAWrite(now.modified)) {
@@ -170,6 +172,10 @@ public:
     // Its content was asked for and could not be had: another program had it
     // open with no sharing.
     bool wasHeld() const { return m_held; }
+    // As last asked, Held since its content could not be read: another
+    // program has it with no sharing. Not where one that shares it only
+    // keeps its time from counting (#520).
+    bool heldUnreadNow() const { return m_unreadNow; }
 
     // The SHA-256 (hex) of all of it, where it was read.
     const std::optional<std::string> &whole() const { return m_whole; }
@@ -194,6 +200,7 @@ private:
     bool m_writtenSince = false;
     bool m_hidden = false;
     bool m_held = false;
+    bool m_unreadNow = false;
     bool m_tellsAhead = false;
     std::optional<std::string> m_whole;
 };

@@ -234,8 +234,11 @@ private:
             const Since one = sinceOf(i, now);
             // Also one written already and not yet let go of.
             if (i == 0) {
-                m_databaseHeldNow = one == Since::Held || (now.present && !now.headRead && fileIsHeldOpen(pathToUtf8(m_database)));
-                m_databaseWasHeld = m_databaseWasHeld || m_databaseHeldNow;
+                // Was held only with no sharing: one that shares it may still be using its log (#520).
+                const bool noSharing = (now.present && !now.headRead && fileIsHeldOpen(pathToUtf8(m_database)))
+                                       || (one == Since::Held && m_before.front().heldUnreadNow());
+                m_databaseHeldNow = one == Since::Held || noSharing;
+                m_databaseWasHeld = m_databaseWasHeld || noSharing;
             }
             if (one == Since::Changed) {
                 return one;
