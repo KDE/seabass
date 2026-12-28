@@ -909,8 +909,10 @@ int main()
         const auto keptPad = [](const EngineUpdateProposal &p, int pad) {
             const std::string key = "cue:hot:" + std::to_string(pad) + ":music/a.mp3";
             return std::any_of(p.engineOwnKept.begin(), p.engineOwnKept.end(), [&](const EngineOwnItem &kept) {
-                return std::any_of(kept.header.cueItems.begin(), kept.header.cueItems.end(),
-                                   [&](const CueItemState &item) { return item.key == key; });
+                return kept.header.reason == EngineUpdateReason::EngineOwn
+                    && (kept.header.key == key
+                        || std::any_of(kept.header.cueItems.begin(), kept.header.cueItems.end(),
+                                       [&](const CueItemState &item) { return item.key == key; }));
             });
         };
 
