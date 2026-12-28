@@ -206,6 +206,11 @@ TestCase {
             function addAnyway(playlist, filePath) { calls.push(["addAnyway", playlist, filePath]); }
             function dropAddition(playlist, filePath) { calls.push(["dropAddition", playlist, filePath]); }
             function dropWaitingAdditions() { calls.push(["dropWaiting"]); }
+            // The question for several tracks at once, and its answers.
+            signal additionsNeedLibraries(var question)
+            function addAllAnyway(ask) { calls.push(["addAllAnyway", ask]); }
+            function addOnlyThoseEverywhere(ask) { calls.push(["addOnlyEverywhere", ask]); }
+            function dropAdditions(ask) { calls.push(["dropAdditions", ask]); }
             signal waitingAdditionsDropped()
             // Staged a moment later, with pendingChanged alone to say so
             // (as the real controller does): the add and its removal both.
@@ -1200,6 +1205,97 @@ TestCase {
                 + "a folder, not a playlist, so it is not added there either. Run Sync after rekordbox Export first to "
                 + "bring the track into the Engine DJ library.");
         verify(text.text.indexOf("\u2014") < 0 && text.text.indexOf("--") < 0, "no dashes on screen");
+        findChild(page, "dontAddButton").clicked();
+        tryCompare(dialog, "visible", false);
+        cleanupExperimental();
+    }
+    // Several tracks added at once, some of which a library lacks (#564):
+    // one question for them all, with its own two ways to add.
+    function test_theDialogAsksOnceForSeveralTracks() {
+        const page = makeEditingPage();
+        const fake = page.playlistEditController;
+        const dialog = findChild(page, "missingLibrariesDialog");
+        const text = findChild(page, "missingLibrariesText");
+        const all = findChild(page, "addAnywayButton");
+        const only = findChild(page, "addEverywhereButton");
+        verify(only !== null, "the button for those in every library");
+        const ask = (number, more) => {
+            fake.calls = [];
+            fake.additionsNeedLibraries(Object.assign({
+                ask: number, playlist: "Peak", tracks: 50, lacking: 5, everywhere: 45, nowhere: 0, alike: true,
+                missingLibraries: ["Engine DJ"], addedLibraries: ["rekordbox", "OneLibrary"], folderLibraries: []}, more));
+            tryCompare(dialog, "opened", true);
+        };
+        const answered = (expected) => {
+            tryCompare(dialog, "visible", false);
+            compare(JSON.stringify(fake.calls), JSON.stringify(expected));
+        };
+        ask(1, {});
+        compare(dialog.title, "Not in every library");
+        compare(text.text, "5 of the 50 tracks are not in Engine DJ, so they would be added to \"Peak\" in rekordbox and "
+                + "OneLibrary only.");
+        verify(all.visible && only.visible && findChild(page, "openSyncButton").visible);
+        compare(all.text, "Add all 50 anyway");
+        compare(only.text, "Add only the 45 in every library");
+        all.clicked();
+        answered([["addAllAnyway", 1]]);
+
+        ask(2, {});
+        only.clicked();
+        answered([["addOnlyEverywhere", 2]]);
+
+        ask(3, {});
+        findChild(page, "dontAddButton").clicked();
+        answered([["dropAdditions", 3]]);
+
+        // Escape is "Don't add".
+        ask(4, {});
+        keyClick(Qt.Key_Escape);
+        answered([["dropAdditions", 4]]);
+
+        // None is in every library.
+        ask(5, {tracks: 5, everywhere: 0});
+        verify(!only.visible);
+        compare(all.text, "Add all 5 anyway");
+        all.clicked();
+        answered([["addAllAnyway", 5]]);
+
+        // Each lacks another library, and two are in none.
+        ask(6, {lacking: 7, everywhere: 43, nowhere: 2, alike: false, missingLibraries: ["rekordbox", "Engine DJ"],
+                addedLibraries: ["OneLibrary"]});
+        compare(text.text, "7 of the 50 tracks are not in every library (rekordbox and Engine DJ), so each would be added "
+                + "to \"Peak\" only in the libraries that have it. 2 of the 50 tracks are in no library that has \"Peak\", "
+                + "so they cannot be added.");
+        compare(all.text, "Add all 48 anyway");
+        findChild(page, "dontAddButton").clicked();
+        answered([["dropAdditions", 6]]);
+
+        // Those that are not everywhere are nowhere: nothing to add anyway.
+        ask(7, {lacking: 1, everywhere: 49, nowhere: 1, missingLibraries: ["rekordbox", "OneLibrary", "Engine DJ"],
+                addedLibraries: []});
+        compare(text.text, "1 of the 50 tracks is in no library that has \"Peak\", so it cannot be added.");
+        verify(!all.visible && only.visible);
+        only.clicked();
+        answered([["addOnlyEverywhere", 7]]);
+
+        // A folder of that name takes no tracks.
+        ask(8, {lacking: 0, everywhere: 0, missingLibraries: [], folderLibraries: ["rekordbox"],
+                addedLibraries: ["OneLibrary", "Engine DJ"]});
+        compare(text.text, "In rekordbox, \"Peak\" is a folder, not a playlist, so the tracks would be added to the "
+                + "playlist \"Peak\" in OneLibrary and Engine DJ only.");
+        verify(!only.visible);
+        verify(text.text.indexOf("\u2014") < 0 && text.text.indexOf("--") < 0, "no dashes on screen");
+        // Void once the controller dropped it: closed, and not answered.
+        fake.waitingAdditionsDropped();
+        answered([]);
+
+        // One track's question after it has its own words and buttons.
+        fake.missingForNextAdd = ["Engine DJ"];
+        fake.addToPlaylist(page.rekordboxPath, page.enginePath, "Peak", "/nonexistent/a.mp3", "A Track", -1);
+        tryCompare(dialog, "opened", true);
+        verify(text.text.indexOf("\"A Track\" is not in") === 0, text.text);
+        compare(all.text, "Add anyway");
+        verify(all.visible && !only.visible);
         findChild(page, "dontAddButton").clicked();
         tryCompare(dialog, "visible", false);
         cleanupExperimental();
