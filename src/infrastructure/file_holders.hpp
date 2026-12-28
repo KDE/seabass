@@ -128,4 +128,8 @@ std::uint64_t opensWithoutSharing();
 // Answers for whoHasOpen() where it returns a value.
 std::function<std::optional<FileHolders>(const std::string &path)> &whoHasOpenForTesting();
 
+// Answers for openWithoutSharingRefused() where it returns a value: whether
+// that open was refused. Still counted by opensWithoutSharing().
+std::function<std::optional<bool>(const std::string &path)> &openWithoutSharingForTesting();
+
 }  // namespace seabass::infrastructure

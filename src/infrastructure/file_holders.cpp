@@ -327,6 +327,11 @@ bool openWithoutSharingRefused(const std::string &path)
     if (asksWhoHasOpen(path)) {
         ++opensShared;
     }
+    if (const auto &hook = openWithoutSharingForTesting()) {
+        if (const std::optional<bool> refused = hook(path)) {
+            return *refused;
+        }
+    }
 #if defined(_WIN32)
     // Shared with nobody, so refused while anybody has it open. A folder, a
     // file this user may not read and one that is not there give another
@@ -352,6 +357,12 @@ std::uint64_t opensWithoutSharing()
 std::function<std::optional<FileHolders>(const std::string &path)> &whoHasOpenForTesting()
 {
     static std::function<std::optional<FileHolders>(const std::string &)> hook;
+    return hook;
+}
+
+std::function<std::optional<bool>(const std::string &path)> &openWithoutSharingForTesting()
+{
+    static std::function<std::optional<bool>(const std::string &)> hook;
     return hook;
 }
 

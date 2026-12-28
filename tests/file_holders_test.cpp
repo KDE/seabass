@@ -244,18 +244,46 @@ int main(int argc, char **argv)
             const HeldOpenQuestion inner;
             check(fileIsHeldOpen(file) == held && opensWithoutSharing() == before + 1, "a question within it keeps the answer");
         }
-        // A person waits on: after a while the open is made again, so a save
-        // goes on once the program lets go, and waits for one that came since.
+        // A person waits on: a file that look found free is not opened
+        // again. Such an open in the instant a program starts can make it
+        // open the library read-only; at a file somebody has it is refused
+        // and holds nothing.
         std::this_thread::sleep_for(std::chrono::milliseconds(2100));
         (void)fileIsHeldOpenForAPerson(file);
-        check(opensWithoutSharing() == before + 2, "looked at again after two seconds: opened " + std::to_string(opensWithoutSharing() - before) + " times");
         (void)fileIsHeldOpenForAPerson(file);
-        check(opensWithoutSharing() == before + 2, "and not again right after");
+        check(held || opensWithoutSharing() == before + 1,
+              "a free file is looked at once in the question, also two seconds on: opened " + std::to_string(opensWithoutSharing() - before)
+                  + " times");
         for (int i = 0; i < 5; ++i) {
             (void)fileIsHeldOpen(file);
             (void)mayTrustTimeOf(file);
         }
-        check(opensWithoutSharing() == before + 2, "nor ever from what loops ask");
+        check(held || opensWithoutSharing() == before + 1, "nor ever from what loops ask");
+    }
+    // A file that look found held is looked at again after a while, so a save
+    // goes on once the program lets go; then free stays.
+    {
+        bool holding = true;
+        openWithoutSharingForTesting() = [&](const std::string &path) -> std::optional<bool> {
+            return path == file ? std::optional<bool>(holding) : std::nullopt;
+        };
+        const HeldOpenQuestion question;
+        const std::uint64_t before = opensWithoutSharing();
+        check(fileIsHeldOpenForAPerson(file) && opensWithoutSharing() == before + 1, "held at the look: held, opened once");
+        check(fileIsHeldOpenForAPerson(file) && fileIsHeldOpen(file) && opensWithoutSharing() == before + 1,
+              "and right after: still held, not opened again");
+        holding = false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2100));
+        check(!fileIsHeldOpenForAPerson(file) && opensWithoutSharing() == before + 2,
+              "two seconds on: looked at again, and free once the program let go: opened " + std::to_string(opensWithoutSharing() - before)
+                  + " times");
+        holding = true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2100));
+        const bool heldLater = fileIsHeldOpenForAPerson(file);
+        check(!heldLater && opensWithoutSharing() == before + 2,
+              "found free, it stays free for the rest of the question: opened " + std::to_string(opensWithoutSharing() - before) + " times");
+        check(!mayTrustTimeOf(file), "and its time still does not count");
+        openWithoutSharingForTesting() = nullptr;
     }
     {
         const std::uint64_t before = opensWithoutSharing();
