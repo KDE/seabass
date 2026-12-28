@@ -15,6 +15,7 @@
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -167,6 +168,41 @@ int main()
         }
         fs::remove(destination);
         std::cout << "case 1c (a file that comes right before the rename is not replaced) OK\n";
+    }
+
+    // 1d. A song nobody else flushes is on the medium, whole, before it gets
+    //     its name: a library may name it from then on.
+    {
+        using seabass::infrastructure::stick_backup::archiveBarrierHookForTesting;
+        const std::string song = pattern(5000);
+        write(computer / "flushed.mp3", song);
+        const fs::path destination = stick / "Contents" / "flushed.mp3";
+        fs::path temporary = destination;
+        temporary += ImportTempSuffix;
+        int flushes = 0;
+        archiveBarrierHookForTesting() = [&](const fs::path &file) {
+            assert(file == temporary && read(temporary) == song);
+            assert(!fs::exists(destination) && "not at its name before it is on the medium");
+            ++flushes;
+        };
+        assert(copyFileVerified(computer / "flushed.mp3", destination, {}).copied);
+        assert(flushes == 1 && read(destination) == song);
+
+        // Flushed with the others by the caller: not here.
+        fs::remove(destination);
+        FileCopyOptions together;
+        together.flushEach = false;
+        assert(copyFileVerified(computer / "flushed.mp3", destination, together).copied);
+        assert(flushes == 1);
+
+        // The stick refuses the flush: no song, and nothing left of it.
+        fs::remove(destination);
+        archiveBarrierHookForTesting() = [](const fs::path &) { throw std::runtime_error("the stick said no"); };
+        const FileCopyResult refused = copyFileVerified(computer / "flushed.mp3", destination, {});
+        archiveBarrierHookForTesting() = nullptr;
+        assert(!refused.copied && refused.error.find("could not copy") != std::string::npos);
+        assert(!fs::exists(destination) && !fs::exists(temporary));
+        std::cout << "case 1d (a song is on the medium before it gets its name) OK\n";
     }
 
     // 2. A file that is there is never replaced, and is as it was.

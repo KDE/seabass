@@ -26,3 +26,4 @@ stick_performance_probe_test          measures how fast a stick writes
 stick_performance_live_test           measures how fast a stick writes
 stick_speed_answer_test               slow stick: what the stick's card says
 slow_write_badge_test                 slow stick: the badge
+verified_file_copy_test               order: an imported song is on the medium before it gets its name
