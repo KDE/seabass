@@ -650,25 +650,66 @@ Page {
     // track then in it in every library; any other as it always was.
     // False when refused at once (said already).
     function addTrackToPlaylist(playlist, filePath, title, toIndex, moveFrom) {
-        if (playlist === root.ownRecordingsPlaylist && root.ownRecordingsEnabled) {
-            const refusal = root.ownRecordingsRefusal();
-            // Made by the import that waits: the add would find it only
-            // where it is already, and be left out of the others.
-            const why = refusal.length > 0 ? refusal : root.ownRecordingsMadeByImport
-                ? qsTr("\"%1\" is made by the import waiting for Save. Save first, then add tracks to it.")
-                    .arg(playlist)
-                : "";
-            if (why.length > 0) {
-                playlistEditMessage.show(why, true, qsTr("Not added"));
-                return false;
-            }
-            return root.playlistEditController.addToPlaylistMakingItWhereMissing(
+        if (root.isOwnRecordings(playlist)) {
+            return !root.refusesIntoOwnRecordings() && root.playlistEditController.addToPlaylistMakingItWhereMissing(
                 root.rekordboxPath, root.enginePath, playlist, filePath, title, toIndex, moveFrom,
                 root.playlistTitles(moveFrom));
         }
         return root.playlistEditController.addToPlaylist(root.rekordboxPath, root.enginePath, playlist, filePath, title,
                                                          toIndex, moveFrom, root.playlistTitles(playlist),
                                                          root.playlistTitles(moveFrom));
+    }
+    // The same for several (#564), at the end: one look at the stick, all
+    // staged or none.
+    function addTracksToPlaylist(playlist, tracks, moveFrom) {
+        const given = root.asGiven(tracks);
+        if (root.isOwnRecordings(playlist)) {
+            return !root.refusesIntoOwnRecordings()
+                && root.playlistEditController.addTracksToPlaylistMakingItWhereMissing(
+                    root.rekordboxPath, root.enginePath, playlist, given, moveFrom, root.playlistTitles(moveFrom));
+        }
+        return root.playlistEditController.addTracksToPlaylist(root.rekordboxPath, root.enginePath, playlist, given,
+                                                               moveFrom, root.playlistTitles(playlist),
+                                                               root.playlistTitles(moveFrom));
+    }
+    // What the controller takes of a track.
+    function asGiven(tracks) {
+        return tracks.map(track => ({filePath: track.filePath, title: track.title}));
+    }
+    function isOwnRecordings(playlist) {
+        return playlist === root.ownRecordingsPlaylist && root.ownRecordingsEnabled;
+    }
+    // Nothing goes into it now, and why is said.
+    function refusesIntoOwnRecordings() {
+        const refusal = root.ownRecordingsRefusal();
+        // Made by the import that waits: the add would find it only
+        // where it is already, and be left out of the others.
+        const why = refusal.length > 0 ? refusal : root.ownRecordingsMadeByImport
+            ? qsTr("\"%1\" is made by the import waiting for Save. Save first, then add tracks to it.")
+                .arg(root.ownRecordingsPlaylist)
+            : "";
+        if (why.length > 0) {
+            playlistEditMessage.show(why, true, qsTr("Not added"));
+        }
+        return why.length > 0;
+    }
+    // Those of the tracks that can be taken out of the playlist shown: the
+    // rule of trackMenu.canRemove.
+    function removableTracks(tracks) {
+        return root.shownPlaylist.length === 0 ? [] : tracks.filter(track => track.filePath.length > 0
+            && (track.importChangeId ?? "").length === 0 && track.awaitingRead !== true && track.recording !== true
+            && (track.playlistNames ?? []).indexOf(root.shownPlaylist) >= 0);
+    }
+    // Out of the playlist shown. Tracks that are in it only because they are
+    // staged to be added have that taken back.
+    function removeTracks(tracks) {
+        const given = root.asGiven(tracks);
+        if (tracks.every(track => track.pendingAddition === true)) {
+            root.playlistEditController.keepTracksOutOfPlaylist(root.shownPlaylist, given);
+        } else {
+            root.playlistEditController.removeTracksFromPlaylist(root.rekordboxPath, root.enginePath, root.shownPlaylist,
+                                                                 given, root.playlistTitles(root.shownPlaylist));
+        }
     }
     readonly property var sidebarFixedRows: [{kind: "all", name: "All tracks"}]
         .concat(root.ownRecordingsListed
@@ -4388,8 +4429,17 @@ Page {
     // Takes the row out of the waiting import: a track of the stick's in
     // several of its playlists out of each of them.
     function dropStagedRow(changeId) {
-        const staged = root.stagedRowOf(changeId);
-        const ids = staged && staged.existing === true && (staged.changeIds ?? []).length > 0 ? staged.changeIds : [changeId];
+        root.dropStagedRows([changeId]);
+    }
+    function dropStagedRows(changeIds) {
+        const ids = new Set();
+        for (const changeId of changeIds) {
+            const staged = root.stagedRowOf(changeId);
+            for (const id of staged && staged.existing === true && (staged.changeIds ?? []).length > 0
+                    ? staged.changeIds : [changeId]) {
+                ids.add(id);
+            }
+        }
         root.takenBackNotes = [];
         for (const id of ids) {
             root.trackImportController.dropStagedTrack(id);
@@ -4519,7 +4569,32 @@ Page {
     }
     function openRowMenu(row) {
         root.selectForAction(row);
-        root.openTrackMenu(row, row);
+        root.openMenuOf(row, row);
+    }
+    // The menu of the row, or, where it is one of several selected, of all
+    // of those.
+    function openMenuOf(row, at, place) {
+        const tracks = scanController.tracks;
+        if (row.awaitingRead === true || tracks.selectedCount < 2 || !tracks.isSelected(row.sourceId)) {
+            root.openTrackMenu(row, at, place);
+            return;
+        }
+        tracksMenu.tracks = tracks.selectedTracks();
+        root.popUpAt(tracksMenu, at, place);
+    }
+    function popUpAt(menu, at, place) {
+        if (place === undefined) {
+            menu.popup(at);
+        } else {
+            menu.popup(at, place.x, place.y);
+        }
+    }
+    TracksMenu {
+        id: tracksMenu
+        objectName: "tracksMenu"
+        page: root
+        entryHome: addToEntryHome
+        playlistNames: scanController.playlistNames
     }
     // The open details on the selected track; while several are selected
     // they stay on the last one. Not while a cue is being
@@ -4543,7 +4618,7 @@ Page {
         busy: scanController.busy
         onFollowRequested: root.followSelection()
         // Under the row, beside its cover: the pointer may be anywhere.
-        onMenuRequested: row => root.openTrackMenu(row, row, Qt.point(root.trackRowInset + root.artworkColumnWidth, row.height))
+        onMenuRequested: row => root.openMenuOf(row, row, Qt.point(root.trackRowInset + root.artworkColumnWidth, row.height))
         onDetailsRequested: sourceId => {
             if (!scanController.busy && sourceId !== root.detailsSourceId) {
                 root.openDetails(scanController.tracks.trackAt(scanController.tracks.indexOfSourceId(sourceId)));
@@ -4629,13 +4704,7 @@ Page {
     // for a right click): where the pointer is, or at the point `place` of
     // `at`, for the keyboard.
     function openTrackMenu(row, at, place) {
-        const popUp = menu => {
-            if (place === undefined) {
-                menu.popup(at);
-            } else {
-                menu.popup(at, place.x, place.y);
-            }
-        };
+        const popUp = menu => root.popUpAt(menu, at, place);
         // A row the save wrote has nothing to offer until it is read.
         if (row.awaitingRead === true) {
             return;
@@ -8414,7 +8483,7 @@ Page {
                                 : trackDelegate.importChangeId.length > 0 ? root.dontImportText(trackDelegate)
                                 : "Merge, find matching tracks" + (root.shownPlaylist.length > 0
                                 ? ", remove from this playlist" : "")
-                            onClicked: root.openTrackMenu(trackDelegate, rowMenuButton)
+                            onClicked: root.openMenuOf(trackDelegate, rowMenuButton)
                             // Where the list is too narrow for the Cues
                             // column; on the arrow where it is too narrow
                             // for this button.
