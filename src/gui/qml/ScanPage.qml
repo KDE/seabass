@@ -3171,6 +3171,9 @@ Page {
         // Several tracks at once (additionsNeedLibraries), one question for
         // them all; null for one track.
         property var batch: null
+        // Of a move: where the tracks stay in the playlist they come from,
+        // because the one they go to is not there.
+        property string stays: ""
         // How many can go anywhere, and how many of those everywhere.
         readonly property int addable: batch === null ? 1 : batch.tracks - batch.nowhere
         readonly property int everywhere: batch === null ? 0 : batch.everywhere
@@ -3219,7 +3222,7 @@ Page {
             }
             return lines.join(" ");
         }
-        readonly property string text: batch === null ? trackText : batchText
+        readonly property string text: (batch === null ? trackText : batchText) + (stays.length > 0 ? " " + stays : "")
         readonly property string trackText: {
             const players = engineLeftOut && pioneerLeftOut ? qsTr("Denon and Pioneer players")
                 : engineLeftOut ? qsTr("a Denon player") : qsTr("a Pioneer player");
@@ -3337,6 +3340,7 @@ Page {
             added = next.added;
             folders = next.folders;
             batch = next.batch ?? null;
+            stays = next.stays ?? "";
             open();
         }
         onClosed: Qt.callLater(askNext)
@@ -3378,13 +3382,15 @@ Page {
         function onAdditionNeedsLibraries(playlist, filePath, title, missing, toIndex, added, folders) {
             missingLibrariesDialog.waitingAsks = missingLibrariesDialog.waitingAsks.concat([{
                 playlist: playlist, filePath: filePath, title: title, missing: missing, added: added ?? [],
-                folders: folders ?? []}]);
+                folders: folders ?? [], stays: ("stayingNote" in root.playlistEditController)
+                    ? root.playlistEditController.stayingNote(playlist, filePath) : ""}]);
             missingLibrariesDialog.askNext();
         }
         function onAdditionsNeedLibraries(question) {
             missingLibrariesDialog.waitingAsks = missingLibrariesDialog.waitingAsks.concat([{
                 playlist: question.playlist, filePath: "", title: "", missing: question.missingLibraries,
-                added: question.addedLibraries, folders: question.folderLibraries, batch: question}]);
+                added: question.addedLibraries, folders: question.folderLibraries, batch: question,
+                stays: question.stays}]);
             missingLibrariesDialog.askNext();
         }
         function onDeleteWithTracksPlanned(plan) {
