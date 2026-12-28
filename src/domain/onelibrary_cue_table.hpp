@@ -104,8 +104,11 @@ std::vector<CuePoint> cuesOf(const std::vector<CueTableEntry> &entries);
 // hot cue pads its own cue table (`tableOf`) holds a row on, and every
 // DeviceLibrary row naming the same analysis file gets them too, as that
 // file is one cue source for both. A pad a table row holds is never free
-// for a loop Sync moves, whatever the analysis file says.
+// for a loop Sync moves, whatever the analysis file says. `pathKey` folds
+// an analysis path the way the caller compares paths (the application's
+// normalizedPathKey); left empty, paths compare as they are.
 void notePadsInCueTables(std::vector<Track> &deviceLibraryRows, std::vector<Track> &oneLibraryRows,
-                         const std::function<std::vector<CueTableEntry>(const Track &)> &tableOf);
+                         const std::function<std::vector<CueTableEntry>(const Track &)> &tableOf,
+                         const std::function<std::string(const std::string &)> &pathKey = {});
 
 }  // namespace seabass::domain

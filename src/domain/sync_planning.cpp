@@ -1438,7 +1438,6 @@ std::string describeNoPadLeft(const std::vector<CuePoint> &noPad, const std::vec
     return head + (stays.empty() ? "" : stays + ", and ") + "no pad is left for " + what + ".";
 }
 
-// askWhenTempoUnsure off: the plan the fallback tolerance alone makes.
 // #516: Engine keeps a loop beside a hot cue on one pad; rekordbox (and
 // OneLibrary) hold one of the two per pad, or a player shows only one.
 // Before the pads are compared, each Engine loop N beside Engine's hot cue
@@ -1472,6 +1471,7 @@ struct LoopPadPass
     std::vector<CuePoint> leftOut;           // Engine's, in Engine's numbering
     std::optional<std::pair<CuePoint, CuePoint>> partner;  // Engine's loop, the other side's
     std::vector<CuePoint> keptLoops;         // the other side's, kept by every write onto it
+    std::vector<LoopRenumbered> comparedWith;  // a partner compared on its pad, beside other differences
 };
 
 bool isHotLoop(const CuePoint &cue)
@@ -1705,7 +1705,18 @@ std::string padList(const std::vector<int> &pads)
     return out;
 }
 
-std::string describeLoopPads(const LoopPadPass &pass, const std::string &other)
+std::vector<const CuePoint *> padsHoldingAt(const std::vector<CuePoint> &cues, int pad)
+{
+    std::vector<const CuePoint *> out;
+    for (const CuePoint &cue : cues) {
+        if (cue.kind == CuePoint::Kind::Hot && cue.hotCueNumber == pad) {
+            out.push_back(&cue);
+        }
+    }
+    return out;
+}
+
+std::string describeLoopPads(const LoopPadPass &pass, const std::string &other, const PadSides &sides)
 {
     std::string text;
     for (const LoopRenumbered &moved : pass.toFreePad) {
@@ -1717,8 +1728,32 @@ std::string describeLoopPads(const LoopPadPass &pass, const std::string &other)
         const std::size_t count = pass.leftOut.size();
         text += (text.empty() ? "" : " ") + std::to_string(count) + (count == 1 ? " loop of " : " loops of ")
             + std::string(product_names::kEngineDj) + (count == 1 ? " was" : " were") + " not copied to " + other
-            + ": every other pad holds a cue point. Clear one in Browse Library (or in rekordbox, then export the "
-              "track again), then Sync again.";
+            + ": every other pad holds a cue point";
+        // Which of the pads the DJ can clear where: one only Engine holds
+        // (its own loop) or only OneLibrary's cue table, not in rekordbox.
+        std::vector<int> engineOnly;
+        std::vector<int> tableOnly;
+        for (int pad = 1; pad <= FreePadCount; ++pad) {
+            const bool inOther = !padsHoldingAt(sides.scannedX.cues, pad).empty();
+            const bool inEngine = !padsHoldingAt(sides.scannedE.cues, pad).empty();
+            const bool inTable = std::find(sides.scannedX.padsTakenElsewhere.begin(),
+                                           sides.scannedX.padsTakenElsewhere.end(), pad)
+                != sides.scannedX.padsTakenElsewhere.end();
+            if (!inOther && inEngine) {
+                engineOnly.push_back(pad);
+            } else if (!inOther && inTable) {
+                tableOnly.push_back(pad);
+            }
+        }
+        if (!engineOnly.empty()) {
+            text += ", pad" + std::string(engineOnly.size() == 1 ? " " : "s ") + padList(engineOnly) + " in "
+                + std::string(product_names::kEngineDj) + " only";
+        }
+        if (!tableOnly.empty()) {
+            text += std::string(engineOnly.empty() ? ", pad" : " and pad") + (tableOnly.size() == 1 ? " " : "s ")
+                + padList(tableOnly) + " in OneLibrary's cue table only";
+        }
+        text += ". Clear one in Browse Library (or in rekordbox, then export the track again), then Sync again.";
     }
     return text;
 }
@@ -1794,6 +1829,7 @@ SyncPlan choiceOfLoops(const SyncMatch &original, const SyncMatch &match, bool a
     return result;
 }
 
+// askWhenTempoUnsure off: the plan the fallback tolerance alone makes.
 SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
 {
     // Preferences -> "Ignore cues at 0:00": a cue the preference
@@ -1881,21 +1917,17 @@ SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
             const SyncPlan others = planBetween(original, rest, tolerance.ms, tolerance);
             partnerOnly = others.kind == SyncPlan::Kind::AlreadyConsistent || others.kind == SyncPlan::Kind::NoCues;
             if (!partnerOnly) {
-                // More differs than the two loops: neither is lost. The pad
-                // M loop stays, Engine's goes to a free pad.
+                // More differs than the two loops: Engine's loop is
+                // compared with the pad M loop, as one pad of the usual
+                // question, whose either answer settles both (Engine's
+                // puts its loop's place on pad M, the other side's puts
+                // the pad M loop's place on Engine's loop N). Said.
                 loopPads.partner.reset();
-                loopPads.keptLoops.push_back(ownLoop);
-                const int free = freePadFor(sides, {}, engineLoop.hotCueNumber);
-                if (free == 0) {
-                    loopPads.leftOut.push_back(engineLoop);
-                    withoutLoop(e.cues, engineLoop.hotCueNumber);
-                } else {
-                    loopPads.renumbered.push_back({engineLoop.hotCueNumber, free});
-                    loopPads.toFreePad.push_back({engineLoop.hotCueNumber, free});
-                    for (CuePoint &cue : e.cues) {
-                        if (isHotLoop(cue) && cue.hotCueNumber == engineLoop.hotCueNumber) {
-                            cue.hotCueNumber = free;
-                        }
+                loopPads.renumbered.push_back({engineLoop.hotCueNumber, ownLoop.hotCueNumber});
+                loopPads.comparedWith.push_back({engineLoop.hotCueNumber, ownLoop.hotCueNumber});
+                for (CuePoint &cue : e.cues) {
+                    if (isHotLoop(cue) && cue.hotCueNumber == engineLoop.hotCueNumber) {
+                        cue.hotCueNumber = ownLoop.hotCueNumber;
                     }
                 }
             }
@@ -2226,9 +2258,22 @@ SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
             (aIsEngine ? result.cuesIfBWins : result.cuesIfAWins) = std::move(otherWins);
         }
         result.engineLoopsLeftOut = loopPads.leftOut;
-        result.padNote = describeLoopPads(loopPads, other);
+        const PadSides padSides{x, aIsEngine ? match.trackA : match.trackB, scannedX, scannedE};
+        result.padNote = describeLoopPads(loopPads, other, padSides);
         if (!pairNote.empty()) {
             result.padNote += (result.padNote.empty() ? "" : " ") + pairNote;
+        }
+        if (result.needsChoice) {
+            for (const LoopRenumbered &pair : loopPads.comparedWith) {
+                const std::string engineName(product_names::kEngineDj);
+                const char last = result.reasonText.empty() ? '.' : result.reasonText.back();
+                result.reasonText += std::string(last == '?' || last == '.' ? " " : ". ") + engineName + "'s loop "
+                    + std::to_string(pair.enginePad) + " is compared with the loop on pad " + std::to_string(pair.otherPad)
+                    + " in " + other + ": pad " + std::to_string(pair.enginePad) + " there holds a hot cue. "
+                    + engineName + "'s cues put its loop on pad " + std::to_string(pair.otherPad) + "; " + other
+                    + "'s cues give " + engineName + "'s loop the place of the one on pad "
+                    + std::to_string(pair.otherPad);
+            }
         }
         result.padPairs = padPairsOf((aIsEngine ? original.trackB : original.trackA).cues);
     } else if (result.reason == SyncPlan::Reason::PadsDiffer) {

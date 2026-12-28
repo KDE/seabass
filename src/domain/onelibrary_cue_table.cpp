@@ -121,8 +121,10 @@ std::vector<CuePoint> cuesOf(const std::vector<CueTableEntry> &entries)
 }
 
 void notePadsInCueTables(std::vector<Track> &deviceLibraryRows, std::vector<Track> &oneLibraryRows,
-                         const std::function<std::vector<CueTableEntry>(const Track &)> &tableOf)
+                         const std::function<std::vector<CueTableEntry>(const Track &)> &tableOf,
+                         const std::function<std::string(const std::string &)> &pathKey)
 {
+    const auto keyOf = [&pathKey](const std::string &path) { return pathKey ? pathKey(path) : path; };
     std::map<std::string, std::vector<int>> padsByFile;
     for (Track &row : oneLibraryRows) {
         std::vector<int> pads;
@@ -138,12 +140,12 @@ void notePadsInCueTables(std::vector<Track> &deviceLibraryRows, std::vector<Trac
         }
         row.padsTakenElsewhere = pads;
         if (!row.analysisFile.empty()) {
-            std::vector<int> &file = padsByFile[row.analysisFile];
+            std::vector<int> &file = padsByFile[keyOf(row.analysisFile)];
             file.insert(file.end(), pads.begin(), pads.end());
         }
     }
     for (Track &row : deviceLibraryRows) {
-        const auto found = padsByFile.find(row.analysisFile);
+        const auto found = row.analysisFile.empty() ? padsByFile.end() : padsByFile.find(keyOf(row.analysisFile));
         if (row.analysisFile.empty() || found == padsByFile.end()) {
             continue;
         }

@@ -242,7 +242,10 @@ Page {
                         + "Engine DJ's own loop on a free pad in " + other + ". "
                     : row.keepBothLabel + " gives Engine DJ the loop on " + other + "'s pad as well, and Engine DJ's "
                         + "own loop stays off " + other + ". ";
-                return row.reason + ". Replacing puts one loop in place of the other. " + both
+                const engineLabel = row.optionLabels.find(l => l.startsWith("Replace Engine")) || "";
+                const ownLabel = row.optionLabels.find(l => l.length > 0 && !l.startsWith("Replace Engine")) || "";
+                return row.reason + ". " + engineLabel + " gives Engine DJ's loop the place of the loop in " + other
+                    + "; " + ownLabel + " gives the loop in " + other + " the place of Engine DJ's. " + both
                     + "Nothing is written until Save.";
             }
             if (row.samePair) {
@@ -961,7 +964,7 @@ Page {
             text: {
                 const count = syncController.padPairTrackCount;
                 return count + (count === 1 ? " track has" : " tracks have")
-                    + " a hot cue and a loop on one pad in rekordbox, and a player shows only one. "
+                    + " a hot cue and a loop on one pad in rekordbox or OneLibrary, and a player shows only one. "
                     + "Separate them in the pad's menu in Browse Library.";
             }
         }
@@ -974,7 +977,7 @@ Page {
             text: {
                 const count = syncController.loopsLeftOutTrackCount;
                 return count + (count === 1 ? " track has" : " tracks have")
-                    + " a loop of Engine DJ that found no free pad in rekordbox, so it was not copied. "
+                    + " a loop of Engine DJ that found no free pad in rekordbox or OneLibrary, so it was not copied. "
                     + "Clear a pad in Browse Library, then Sync again.";
             }
         }
@@ -1294,19 +1297,25 @@ Page {
                             }
 
                             // #516: a decision between two loops has a third
-                                // way out, keeping both (or, with no free pad,
-                                // the loop on rekordbox's pad).
-                                Button {
-                                    objectName: "keepBothButton"
-                                    visible: row.needsDecision && row.keepBothLabel.length > 0
-                                    text: row.keepBothLabel
-                                    enabled: !syncController.busy && !syncController.writing
-                                    HoverHandler { id: keepBothHover }
-                                    ToolTip.visible: keepBothHover.hovered
-                                    ToolTip.text: "Stage keeping both loops: Engine DJ gets the loop on rekordbox's pad, "
-                                        + "and keeps its own; Save writes it"
-                                    onClicked: syncController.keepBoth(row.conflictIndex)
+                            // way out, keeping both (or, with no free pad,
+                            // the loop on the other side's pad).
+                            Button {
+                                objectName: "keepBothButton"
+                                visible: row.needsDecision && row.keepBothLabel.length > 0
+                                text: row.keepBothLabel
+                                enabled: !syncController.busy && !syncController.writing
+                                HoverHandler { id: keepBothHover }
+                                ToolTip.visible: keepBothHover.hovered
+                                ToolTip.text: {
+                                    const own = row.tracks.find(t => t.side !== "engine");
+                                    const other = root.formatLabel(own ? own.side : "rekordbox");
+                                    return "Stage giving Engine DJ the loop on " + other + "'s pad as well; "
+                                        + (row.keepBothLabel === "Keep Both" ? "Engine DJ keeps its own loop too"
+                                                                             : "Engine DJ's own loop stays off " + other)
+                                        + ". Save writes it";
                                 }
+                                onClicked: syncController.keepBoth(row.conflictIndex)
+                            }
 
                             Label {
                                 objectName: "panelSentence"

@@ -6396,11 +6396,13 @@ public:
             conflict.samePair = true;
             conflict.reason = SyncPlan::Reason::LoopOnOtherPad;
             conflict.reasonText = freePad
-                ? "Replace the loop on pad 3 (0:05.100 to 0:09.000) with Engine DJ's loop 1 (0:20.000 to 0:22.000), "
-                  "or keep both"
-                : "Replace the loop on pad 3 (0:05.100 to 0:09.000) with Engine DJ's loop 1 (0:20.000 to 0:22.000), "
-                  "or keep the pad 3 loop: every other pad holds a cue point, so Engine DJ's loop has no pad of its own "
-                  "in rekordbox";
+                ? "Engine DJ's loop 1 (0:20.000 to 0:22.000) and the loop on pad 3 in rekordbox (0:05.100 to 0:09."
+                  "000) differ. They may be one loop that was changed, or two loops; pad 1 in rekordbox holds a ho"
+                  "t cue, so Engine DJ's loop cannot go there"
+                : "Engine DJ's loop 1 (0:20.000 to 0:22.000) and the loop on pad 3 in rekordbox (0:05.100 to 0:09."
+                  "000) differ. They may be one loop that was changed, or two loops; pad 1 in rekordbox holds a ho"
+                  "t cue, so Engine DJ's loop cannot go there, and every other pad holds a cue point, so keeping b"
+                  "oth leaves Engine DJ's loop off rekordbox";
             conflict.sourceA = track("rekordbox", id, title, std::move(rekordbox));
             conflict.sourceB = track("engine", (std::string("1") + id).c_str(), title, std::move(engine));
             conflict.target = conflict.sourceA;

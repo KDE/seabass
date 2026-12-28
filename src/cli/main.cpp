@@ -76,6 +76,7 @@
 #include "infrastructure/engine/rekordbox_key_parser.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/fs_remove.hpp"
+#include "domain/onelibrary_cue_table.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "application/catalog_digest.hpp"
 #include "cli/damage_filesystem.hpp"
@@ -1909,6 +1910,25 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         Console::error(e.what());
         return 1;
     }
+    // #516: a row of OneLibrary's cue table holds its pad as much as the
+    // analysis file does, so an Engine loop sync moves never lands on one
+    // (as the app's Sync page). Unreadable tables count nothing.
+    if (hasOneLibrary && !oneLibraryTracks.empty()) {
+        try {
+            const seabass::infrastructure::onelibrary::OneLibraryCueTables tables(*resolved.rekordboxPath);
+            seabass::domain::notePadsInCueTables(
+                rekordboxTracks, oneLibraryTracks,
+                [&tables](const seabass::domain::Track &t) {
+                    try {
+                        return tables.of(std::stoll(t.sourceId));
+                    } catch (const std::exception &) {
+                        return std::vector<seabass::domain::CueTableEntry>{};
+                    }
+                },
+                [](const std::string &path) { return seabass::application::normalizedPathKey(path); });
+        } catch (const std::exception &) {
+        }
+    }
 
     // Only for catalogs that are actually present: fileMtime() throws on a
     // path that is not there, and an absent catalog has no mtime to compare.
@@ -2167,6 +2187,25 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         for (const auto *plan : withLeftOut) {
             const auto &named = plan->match.trackA.format == "engine" ? plan->match.trackB : plan->match.trackA;
             Console::info("  \"" + named.filename + "\": " + seabass::domain::describeCuesLeftOut(plan->cuesLeftOut));
+        }
+    }
+
+    // #516: Engine's loops beside its own hot cues, on a pad of their own
+    // in rekordbox or OneLibrary, or left out there for want of one.
+    std::vector<const SyncPlan *> withPadNote;
+    for (const auto &plan : plans) {
+        if (!plan.padNote.empty()) {
+            withPadNote.push_back(&plan);
+        }
+    }
+    if (!withPadNote.empty()) {
+        Console::info("");
+        Console::info("A player shows one cue per pad in rekordbox and OneLibrary, so " + std::to_string(withPadNote.size())
+                      + " track(s) get their loop of " + seabass::domain::catalogDisplayName("engine")
+                      + " on a pad of its own, or not at all:");
+        for (const auto *plan : withPadNote) {
+            const auto &named = plan->match.trackA.format == "engine" ? plan->match.trackB : plan->match.trackA;
+            Console::info("  \"" + named.filename + "\" (" + named.format + "): " + plan->padNote);
         }
     }
 

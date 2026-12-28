@@ -3156,6 +3156,69 @@ void syncMovedLoop()
         check(!quiet.needsChoice && quiet.direction == domain::SyncPlan::Direction::None,
               round + ": then nothing: " + quiet.reasonText);
     }
+
+    // rekordbox's answer, saved onto Engine: the pad 7 loop's place goes on
+    // Engine's loop 1 (not as a loop 7), and the track settles.
+    const auto engineLoopAt = [&stick](int pad) -> std::optional<std::pair<double, double>> {
+        const auto loop = engineLoops(stick)[static_cast<std::size_t>(pad - 1)];
+        if (!loop) {
+            return std::nullopt;
+        }
+        return std::pair{loop->start_sample_offset / 44.1, loop->end_sample_offset / 44.1};
+    };
+    const auto near = [](const std::optional<std::pair<double, double>> &loop, double ms, double endMs) {
+        return loop && std::fabs(loop->first - ms) < 2.0 && std::fabs(loop->second - endMs) < 2.0;
+    };
+    {
+        const std::string round = what + ", rekordbox's answer";
+        setEngineLoops(stick, {{1, {40000.0, 42000.0}}, {4, {3352.0, 5007.0}}});
+        const domain::SyncPlan choice = syncPlanOf(stick);
+        check(choice.needsChoice && choice.reason == domain::SyncPlan::Reason::LoopOnOtherPad,
+              round + ": a choice: " + choice.reasonText);
+        domain::SyncPlan keep = choice;
+        keep.needsChoice = false;
+        keep.direction = domain::SyncPlan::Direction::ToB;
+        keep.cuesToApply = choice.cuesIfAWins;
+        (void)saved(stick, {syncChange(stick, keep)}, round);
+        check(near(engineLoopAt(1), 30000.0, 32000.0) && !engineLoopAt(7) && near(engineLoopAt(4), 3352.0, 5007.0),
+              round + ": Engine's loop 1 at the pad 7 loop's place, no loop 7");
+        loopOnPadEverywhere(stick, 7, 30000.0, 32000.0, round);
+        const domain::SyncPlan quiet = syncPlanOf(stick);
+        check(!quiet.needsChoice && quiet.direction == domain::SyncPlan::Direction::None,
+              round + ": then nothing: " + quiet.reasonText);
+    }
+    // Keep both, saved onto Engine: Engine keeps its loop 1 and gets the
+    // pad 7 loop as its loop 7 (name and colour from rekordbox); the next
+    // Sync puts Engine's loop 1 on a free pad in rekordbox, then settles.
+    {
+        const std::string round = what + ", keep both";
+        setEngineLoops(stick, {{1, {50000.0, 52000.0}}, {4, {3352.0, 5007.0}}});
+        const domain::SyncPlan choice = syncPlanOf(stick);
+        check(choice.needsChoice && !choice.cuesIfKeepBoth.empty()
+                  && choice.keepBothDirection == domain::SyncPlan::Direction::ToB,
+              round + ": a choice with a third way out: " + choice.reasonText);
+        domain::SyncPlan both = choice;
+        both.needsChoice = false;
+        both.direction = choice.keepBothDirection;
+        both.cuesToApply = choice.cuesIfKeepBoth;
+        (void)saved(stick, {syncChange(stick, both)}, round);
+        check(near(engineLoopAt(1), 50000.0, 52000.0) && near(engineLoopAt(7), 30000.0, 32000.0)
+                  && near(engineLoopAt(4), 3352.0, 5007.0),
+              round + ": Engine holds loops 1, 4 and 7");
+        const auto seven = engineLoops(stick)[6];
+        const auto ownSeven = stick.held(7).rekordbox.newer;
+        check(seven && ownSeven && (ownSeven->comment.empty() || seven->label == ownSeven->comment),
+              round + ": loop 7 carries rekordbox's name");
+        const domain::SyncPlan next = syncPlanOf(stick);
+        check(!next.needsChoice && next.direction == domain::SyncPlan::Direction::ToA && !next.padNote.empty(),
+              round + ": the next Sync puts Engine's loop 1 on a free pad: " + next.reasonText + " / " + next.padNote);
+        (void)saved(stick, {syncChange(stick, next)}, round + ", next");
+        check(!stick.held(1).rekordbox.twice, round + ": nothing beside pad 1's hot cue");
+        memoryListEnds(stick, round);
+        const domain::SyncPlan quiet = syncPlanOf(stick);
+        check(!quiet.needsChoice && quiet.direction == domain::SyncPlan::Direction::None,
+              round + ": then nothing: " + quiet.reasonText + " / " + quiet.padNote);
+    }
 }
 
 // 9. Slice 1's Move the Loop, with Engine keeping its loop 1 (as when

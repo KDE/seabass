@@ -1350,8 +1350,9 @@ TestCase {
 
         const choice = list.itemAtIndex(0);
         compare(findChild(choice, "rowNote").text,
-                "Replace the loop on pad 3 (0:05.100 to 0:09.000) with Engine DJ's loop 1 (0:20.000 to 0:22.000), "
-                + "or keep both");
+                "Engine DJ's loop 1 (0:20.000 to 0:22.000) and the loop on pad 3 in rekordbox (0:05.100 to 0:09."
+                + "000) differ. They may be one loop that was changed, or two loops; pad 1 in rekordbox holds a ho"
+                + "t cue, so Engine DJ's loop cannot go there");
         choice.expanded = true;
         waitForRendering(page);
         const buttons = collect(choice, "useTheseCuesButton");
@@ -1372,11 +1373,14 @@ TestCase {
         compare(keepPad3[0].text, "Keep the Pad 3 Loop");
 
         compare(findChild(full, "panelSentence").text,
-                "Replace the loop on pad 3 (0:05.100 to 0:09.000) with Engine DJ's loop 1 (0:20.000 to 0:22.000), "
-                + "or keep the pad 3 loop: every other pad holds a cue point, so Engine DJ's loop has no pad of its "
-                + "own in rekordbox. Replacing puts one loop in place of the other. Keep the Pad 3 Loop gives Engine "
-                + "DJ the loop on DeviceLibrary's pad as well, and Engine DJ's own loop stays off DeviceLibrary. "
-                + "Nothing is written until Save.", "the panel says the reason in full and what each way out does");
+                "Engine DJ's loop 1 (0:20.000 to 0:22.000) and the loop on pad 3 in rekordbox (0:05.100 to 0:09."
+                + "000) differ. They may be one loop that was changed, or two loops; pad 1 in rekordbox holds a ho"
+                + "t cue, so Engine DJ's loop cannot go there, and every other pad holds a cue point, so keeping b"
+                + "oth leaves Engine DJ's loop off rekordbox. Replace Engine DJ's Loop 1 gives Engine DJ's loop th"
+                + "e place of the loop in DeviceLibrary; Replace the Loop on Pad 3 gives the loop in DeviceLibrary"
+                + " the place of Engine DJ's. Keep the Pad 3 Loop gives Engine DJ the loop on DeviceLibrary's pad "
+                + "as well, and Engine DJ's own loop stays off DeviceLibrary. Nothing is written until Save.",
+                "the panel says the reason in full and what each way out does");
 
         const pairs = findChild(page, "padPairsNote");
         const leftOut = findChild(page, "loopsLeftOutNote");
@@ -1386,9 +1390,9 @@ TestCase {
         controller.setPadCountsForTesting(4, 2);
         tryCompare(pairs, "visible", true, 2000);
         tryCompare(leftOut, "visible", true, 2000);
-        compare(pairs.text, "4 tracks have a hot cue and a loop on one pad in rekordbox, and a player shows only one. "
+        compare(pairs.text, "4 tracks have a hot cue and a loop on one pad in rekordbox or OneLibrary, and a player shows only one. "
                 + "Separate them in the pad's menu in Browse Library.");
-        compare(leftOut.text, "2 tracks have a loop of Engine DJ that found no free pad in rekordbox, so it was not "
+        compare(leftOut.text, "2 tracks have a loop of Engine DJ that found no free pad in rekordbox or OneLibrary, so it was not "
                 + "copied. Clear a pad in Browse Library, then Sync again.");
         for (const text of [pairs.text, leftOut.text, readyNote.text, keepPad3[0].text]) {
             verify(text.indexOf("--") < 0 && text.indexOf("\u2014") < 0, "no dashes: " + text);
@@ -1414,9 +1418,9 @@ TestCase {
         }
 
         controller.setPadCountsForTesting(1, 1);
-        compare(pairs.text, "1 track has a hot cue and a loop on one pad in rekordbox, and a player shows only one. "
+        compare(pairs.text, "1 track has a hot cue and a loop on one pad in rekordbox or OneLibrary, and a player shows only one. "
                 + "Separate them in the pad's menu in Browse Library.");
-        compare(leftOut.text, "1 track has a loop of Engine DJ that found no free pad in rekordbox, so it was not "
+        compare(leftOut.text, "1 track has a loop of Engine DJ that found no free pad in rekordbox or OneLibrary, so it was not "
                 + "copied. Clear a pad in Browse Library, then Sync again.");
         controller.setPadCountsForTesting(0, 0);
         tryCompare(pairs, "visible", false, 2000);

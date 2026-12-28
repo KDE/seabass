@@ -755,7 +755,7 @@ SyncTaskResult runAnalyzeTask(QString rekordboxPath, QString enginePath, QString
                     } catch (const std::exception &) {
                         return std::vector<domain::CueTableEntry>{};
                     }
-                });
+                }, [](const std::string &path) { return application::normalizedPathKey(path); });
             } catch (const std::exception &) {
             }
         }

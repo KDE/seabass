@@ -272,6 +272,62 @@ void runReview2(bool engineIsA, const std::string &order)
         std::cout << name << " done\n";
     }
 
+    // S1: the partner beside another difference (hot cue 5 set on the
+    // Prime): Engine's loop is compared with the pad 3 loop as one pad of
+    // the question, said, and either answer settles the track.
+    {
+        const std::string name = "s1-partner-beside-other-difference" + order;
+        const Track x = side("rekordbox", {hot(1, 1000.0), loop(3, 5100.0, 9000.0), hot(2, 60000.0)});
+        const Track e = side("engine", {hot(1, 1000.0), loop(1, 20000.0, 22000.0), hot(2, 61000.0)});
+        const SyncPlan plan = planOf(x, e, engineIsA);
+        check(plan.needsChoice, name, "asked" + said(plan));
+        check(contains(plan.reasonText, "Engine DJ's loop 1 is compared with the loop on pad 3 in rekordbox"), name,
+              "says which loops are compared" + said(plan));
+        check(noWriteMakesAPair(plan, engineIsA), name, "no answer makes a pair" + said(plan));
+        Track afterEngine = x;
+        afterEngine.cues = ontoX(plan, engineIsA);
+        const SyncPlan e1 = planOf(afterEngine, e, engineIsA);
+        check(quiet(e1), name + " after Engine's answer", "quiet" + said(e1));
+        check(loopsOf(afterEngine.cues).size() == 1 && hasLoop(afterEngine.cues, 3, 20000.0, 22000.0), name,
+              "Engine's answer: its loop on pad 3, once");
+        Track afterOther = e;
+        afterOther.cues = ontoE(plan, engineIsA);
+        const SyncPlan x1 = planOf(x, afterOther, engineIsA);
+        check(quiet(x1), name + " after rekordbox's answer", "quiet" + said(x1));
+        check(hasLoop(afterOther.cues, 1, 5100.0, 9000.0) && !loopOnPad(afterOther.cues, 3), name,
+              "rekordbox's answer: the pad 3 loop's place on Engine's loop 1");
+        std::cout << name << " done\n";
+    }
+    // S2: the loop question says what differs and why.
+    {
+        const std::string name = "s2-question-says-what-and-why" + order;
+        const Track x = side("rekordbox", {hot(1, 1000.0), loop(3, 5100.0, 9000.0)});
+        const Track e = side("engine", {hot(1, 1000.0), loop(1, 20000.0, 22000.0)});
+        const SyncPlan plan = planOf(x, e, engineIsA);
+        check(contains(plan.reasonText, "Engine DJ's loop 1 (0:20.000 to 0:22.000) and the loop on pad 3 in rekordbox "
+                                        "(0:05.100 to 0:09.000) differ. They may be one loop that was changed, or two "
+                                        "loops; pad 1 in rekordbox holds a hot cue, so Engine DJ's loop cannot go there"),
+              name, "what and why" + said(plan));
+        std::cout << name << " done\n";
+    }
+    // N5: the left-out line names the pads that cannot be cleared in
+    // rekordbox (Engine's own loop, OneLibrary's cue table).
+    {
+        const std::string name = "n5-left-out-names-pads-elsewhere" + order;
+        std::vector<CuePoint> xCues{hot(1, 1000.0)};
+        std::vector<CuePoint> eCues{hot(1, 1000.0), loop(1, 2268.0, 2721.0), loop(8, 90000.0, 92000.0)};
+        for (int pad = 2; pad <= 6; ++pad) {
+            xCues.push_back(hot(pad, 10000.0 * pad));
+            eCues.push_back(hot(pad, 10000.0 * pad));
+        }
+        Track x = side("rekordbox", xCues);
+        x.padsTakenElsewhere = {7};
+        const SyncPlan plan = planOf(x, side("engine", eCues), engineIsA);
+        check(contains(plan.padNote, "pad 8 in Engine DJ only and pad 7 in OneLibrary's cue table only"), name,
+              "names pads 8 and 7" + said(plan));
+        std::cout << name << " done\n";
+    }
+
     // M2: a hot cue in the first second (ignored by the preference) holds
     // its pad: never the loop's "free" pad, never written over.
     {
@@ -709,6 +765,25 @@ void run()
         check(rows[0].padsTakenElsewhere == std::vector<int>{3}, name, "the row's own table");
         check(deviceRows[0].padsTakenElsewhere == std::vector<int>{3}, name, "the DeviceLibrary row of that file");
         check(deviceRows[1].padsTakenElsewhere.empty(), name, "not another file's row");
+        // Paths compared as the caller folds them (N2).
+        std::vector<Track> folded{device};
+        folded[0].analysisFile = "/pioneer/usbanlz/p001/0001/anlz0000.dat";
+        std::vector<Track> rows2{row};
+        notePadsInCueTables(
+            folded, rows2,
+            [](const Track &) {
+                CueTableEntry entry;
+                entry.cueId = 1;
+                entry.kind = 5;
+                entry.cue = hot(5, 4000.0);
+                return std::vector<CueTableEntry>{entry};
+            },
+            [](const std::string &path) {
+                std::string key = path;
+                std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) { return std::tolower(c); });
+                return key;
+            });
+        check(folded[0].padsTakenElsewhere == std::vector<int>{5}, name, "the same file in another case");
         std::cout << name << " done\n";
     }
 }
