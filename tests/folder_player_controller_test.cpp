@@ -702,6 +702,8 @@ void findsWhatLiesWithAPlaylist(const fs::path &scratch)
     const QString notes = folder.notes().join(QLatin1Char('|'));
     check(notes.contains(QStringLiteral("1 track was not found: gone.mp3.")) && notes.contains(QStringLiteral("1 file was left out")),
           "what is not with it is said: " + notes.toStdString());
+    check(notes.contains(QStringLiteral("|4 tracks were found by their file names in the playlist's folder.")),
+          "found by name only is said: " + notes.toStdString());
 
     folder.openFolder(asQString(root));
     check(finished(folder) && folder.fileCount() == 5, "the folder is never listed");
@@ -709,6 +711,16 @@ void findsWhatLiesWithAPlaylist(const fs::path &scratch)
     check(playlistRead(folder), "the playlist is never read");
     check(titles(folder) == expected && twoIsTheDeepOne() && folder.fileCount() == 5,
           "and chosen in its folder: " + titles(folder).join(QLatin1Char('|')).toStdString());
+
+    // One file by two names that differ in capitals: a disk that knows no
+    // capitals does it by itself, here a second name of the file does.
+    std::error_code ec;
+    fs::create_hard_link(root / "one.mp3", root / "ONE.mp3", ec);
+    audio::writeFile(root / "capitals.m3u8", "C:\\Set\\one.mp3\nC:\\Set\\ONE.mp3\n");
+    folder.openDropped({asQString(root / "capitals.m3u8")});
+    check(finished(folder) && titles(folder).size() == 1
+              && folder.notes().join(QLatin1Char('|')).contains(QStringLiteral("1 track was found by its file name in the playlist's folder.")),
+          "one file is listed twice: " + titles(folder).join(QLatin1Char('|')).toStdString());
 }
 
 // The system's dialog reads its folder in the window's own thread.

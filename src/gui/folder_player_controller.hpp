@@ -286,6 +286,7 @@ private:
         std::size_t streams = 0;
         std::size_t notMusic = 0;
         std::size_t again = 0;
+        std::size_t byName = 0;  // not where the playlist says, but with it
     };
     // What a drop came to: one folder, or tracks.
     struct Drop

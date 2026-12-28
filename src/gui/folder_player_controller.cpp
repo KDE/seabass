@@ -625,6 +625,11 @@ QStringList FolderPlayerController::leftOutNotes() const
         notes << QStringLiteral("%1 in this playlist more than once and listed once.")
                      .arg(countOf(read.again, "track is", "tracks are"));
     }
+    if (read.byName > 0) {
+        // Another file of that name would play as well.
+        notes << QStringLiteral("%1 in the playlist's folder.")
+                     .arg(countOf(read.byName, "track was found by its file name", "tracks were found by their file names"));
+    }
     return notes;
 }
 
@@ -846,18 +851,43 @@ FolderPlayerController::PlaylistRead FolderPlayerController::readPlaylist(const 
         return exists(path);
     };
     std::set<std::string> taken;
+    std::map<std::string, std::vector<std::string>> known;  // by the key that ignores capitals
     const std::set<std::string> inFolder(facts.candidates.begin(), facts.candidates.end());
-    const auto take = [&](const std::string &file) {
-        if (!isPlayedHere(file)) {
-            ++read.notMusic;
-        } else if (!taken.insert(file).second) {
-            ++read.again;
-        } else {
-            read.filePaths << QString::fromStdString(file);
-            if (!inFolder.contains(file)) {
-                read.outside.push_back(folderTrackFor(file));
+    for (const std::string &file : facts.candidates) {
+        known[facts.pathKey(file)].push_back(file);
+    }
+    // "A.MP3" is the listed "a.mp3" where the disk makes no difference
+    // between capitals, and a file of its own where it does: the disk says.
+    const auto asListed = [&](const std::string &file) {
+        std::vector<std::string> &same = known[facts.pathKey(file)];
+        if (std::find(same.begin(), same.end(), file) != same.end()) {
+            return file;
+        }
+        for (const std::string &one : same) {
+            std::error_code ec;
+            if (std::filesystem::equivalent(infrastructure::longPathSafe(pathFromUtf8(one)), infrastructure::longPathSafe(pathFromUtf8(file)), ec)) {
+                return one;
             }
         }
+        same.push_back(file);
+        return file;
+    };
+    // False: not listed for it.
+    const auto take = [&](const std::string &named) {
+        if (!isPlayedHere(named)) {
+            ++read.notMusic;
+            return false;
+        }
+        const std::string file = asListed(named);
+        if (!taken.insert(file).second) {
+            ++read.again;
+            return false;
+        }
+        read.filePaths << QString::fromStdString(file);
+        if (!inFolder.contains(file)) {
+            read.outside.push_back(folderTrackFor(file));
+        }
+        return true;
     };
     read.missingCount = parsed.entriesWithoutFile;
     for (const domain::ResolvedEntry &entry : domain::resolvePlaylist(playlistPath, parsed, facts).entries) {
@@ -866,8 +896,7 @@ FolderPlayerController::PlaylistRead FolderPlayerController::readPlaylist(const 
         case EntryMatch::Folded:
         case EntryMatch::ViaLink:
         case EntryMatch::Rebased:
-            read.filePaths << QString::fromStdString(entry.sourceFile);
-            taken.insert(entry.sourceFile);
+            take(entry.sourceFile);
             break;
         case EntryMatch::Unsure:
             // Files whose names differ in capitals or accents only: for
@@ -889,7 +918,7 @@ FolderPlayerController::PlaylistRead FolderPlayerController::readPlaylist(const 
         case EntryMatch::Missing: {
             const domain::Location location = domain::classifyLocation(entry.entry.location);
             if (const std::string here = foundWithPlaylist(folderOf(playlistPath), location.path, facts.exists); !here.empty()) {
-                take(here);
+                read.byName += take(here) ? 1 : 0;
                 break;
             }
             // On a server a name like "../other/a.mp3" leads to the server
@@ -963,6 +992,7 @@ FolderPlayerController::Drop FolderPlayerController::readDrop(const std::vector<
             }
             drop.left.missingCount += read.missingCount;
             drop.left.onServers += read.onServers;
+            drop.left.byName += read.byName;
             drop.left.streams += read.streams;
             drop.left.notMusic += read.notMusic;
         } else if (isPlayedHere(path)) {
