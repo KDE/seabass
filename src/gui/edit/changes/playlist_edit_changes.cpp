@@ -4754,7 +4754,7 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
                     isFolder = false;
                 }
             }
-            if (playlist && isFolder) {
+            if (playlist && isFolder && !ids.empty()) {
                 leftAlone.push_back("rekordbox's \"" + playlistPath + "\" is a folder, not a playlist");
                 if (childNotes.size() == notesBefore) {
                     folders << QStringLiteral("rekordbox");
@@ -4815,7 +4815,9 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
             // path too (for the placing) where that path names it alone.
             std::optional<std::string> childPath;
             const auto notesBefore = childNotes.size();
-            if (!none && isFolder && oneLibraryHasRow(writer)) {
+            // A folder is no obstacle where the track has a row (#361).
+            const bool folderButNoRow = !none && isFolder && !oneLibraryHasRow(writer);
+            if (!none && isFolder && !folderButNoRow) {
                 const auto tree = writer.playlistTree();
                 std::optional<std::int64_t> folderId = byTitles;
                 if (!folderId) {
@@ -4852,7 +4854,7 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
                     }
                 }
             }
-            if (none && notMadeYet.contains(QStringLiteral("onelibrary"))) {
+            if (folderButNoRow || (none && notMadeYet.contains(QStringLiteral("onelibrary")))) {
                 leftAlone.push_back("OneLibrary has no row for the file");
                 withoutRow << QStringLiteral("onelibrary");
             } else if (none) {

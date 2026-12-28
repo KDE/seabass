@@ -3422,6 +3422,7 @@ int main(int argc, char **argv)
         const auto result = save(std::make_shared<AddToPlaylistChange>(pioneerQ, libraryQ, "F27", file(A04),
                                                                        QStringLiteral("Tone A04"), all));
         assert(result.appliedIds.size() == 1 && result.skippedIds.isEmpty());
+        assert(result.notes.filter(QStringLiteral("there it is a folder")).isEmpty() && "the folder is not why");
         assert(engineMembers(library, "F27") == std::vector<std::int64_t>{engineId[A04.relative]} && "Engine takes it");
         infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(pioneer / "rekordbox" / "export.pdb"));
         uint32_t child = 0;
@@ -3431,6 +3432,10 @@ int main(int argc, char **argv)
         assert(child != 0 && rows.playlistTrackIds(child) == std::vector<uint32_t>{A04.pdbId} && "rekordbox takes it");
         infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
         assert(w.playlistCountAtPath("F27/F27 tracks") == 0 && "nothing made in OneLibrary");
+        const auto again = save(std::make_shared<AddToPlaylistChange>(pioneerQ, libraryQ, "F27", file(A04),
+                                                                      QStringLiteral("Tone A04"), all));
+        assert(again.skippedIds.size() == 1 && again.leftAloneIds.isEmpty() && again.notes.isEmpty()
+               && "added again, it is found where it can be");
     }
     std::cout << "case 27 (an add of a track OneLibrary has no row for, where the playlist is a folder) OK\n";
 
