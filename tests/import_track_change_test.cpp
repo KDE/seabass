@@ -108,7 +108,7 @@ namespace
 fs::path makeSource(const fs::path &folder, const std::string &name)
 {
     fs::create_directories(folder);
-    const fs::path file = folder / name;
+    const fs::path file = folder / pathFromUtf8(name);
     std::string bytes;
     for (int i = 0; i < 300 * 1024; ++i) {
         bytes.push_back(static_cast<char>((i * 31 + i / 251) & 0xFF));
