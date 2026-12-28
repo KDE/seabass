@@ -34,6 +34,7 @@ struct FolderTrack
     QString artist;
     QString album;
     double durationSeconds = 0.0;  // 0: not known (yet)
+    bool hasArtwork = false;       // a cover inside the file
     std::string foldedTitle;       // of the title shown
     std::string foldedArtist;
     std::string foldedAlbum;

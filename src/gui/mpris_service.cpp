@@ -64,8 +64,11 @@ MprisService::MprisService(PlaybackController *controller) : QObject(controller)
     connect(controller, &PlaybackController::seeked, player,
             [player](qint64 positionMs) { emit player->Seeked(positionMs * 1000); });
     // The length is only known once the file is open, after trackChanged.
-    connect(controller, &PlaybackController::durationChanged, this,
-            [this, player] { announce(kPlayerInterface, {{QStringLiteral("Metadata"), player->metadata()}}); });
+    // So is the cover of a folder's track.
+    for (const auto told : {&PlaybackController::durationChanged, &PlaybackController::artworkFileChanged}) {
+        connect(controller, told, this,
+                [this, player] { announce(kPlayerInterface, {{QStringLiteral("Metadata"), player->metadata()}}); });
+    }
     connect(controller, &PlaybackController::queueChanged, this, [this, player] {
         announce(kPlayerInterface, {{QStringLiteral("CanGoNext"), player->canGoNext()},
                                     {QStringLiteral("CanGoPrevious"), player->canGoPrevious()}});
@@ -145,8 +148,8 @@ QVariantMap MprisPlayerAdaptor::metadata() const
     if (m_controller->duration() > 0) {
         map.insert(QStringLiteral("mpris:length"), static_cast<qlonglong>(m_controller->duration()) * 1000);
     }
-    if (!m_controller->artworkPath().isEmpty() && m_controller->artworkIsFile()) {
-        map.insert(QStringLiteral("mpris:artUrl"), m_controller->artworkPath());
+    if (!m_controller->artworkFile().isEmpty()) {
+        map.insert(QStringLiteral("mpris:artUrl"), m_controller->artworkFile());
     }
     return map;
 }

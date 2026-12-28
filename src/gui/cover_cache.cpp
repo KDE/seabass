@@ -19,6 +19,9 @@
 #include <sqlite3.h>
 
 #include "gui/qt_path.hpp"
+#ifdef SEABASS_HAVE_TAGLIB
+#include "infrastructure/audio/embedded_artwork.hpp"
+#endif
 #include "infrastructure/local/browsed_backup_file.hpp"
 #include "infrastructure/local/sqlite_statement.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -51,6 +54,25 @@ bool damaged(sqlite3 *db)
 {
     const int code = sqlite3_errcode(db) & 0xff;
     return code == SQLITE_CORRUPT || code == SQLITE_NOTADB;
+}
+
+// Without TagLib no cover is read out of an audio file, and none is drawn.
+bool isAudioFile([[maybe_unused]] const QString &path)
+{
+#ifdef SEABASS_HAVE_TAGLIB
+    return infrastructure::audio::canHoldArtwork(path.toStdString());
+#else
+    return false;
+#endif
+}
+
+QByteArray embeddedPicture([[maybe_unused]] const QString &path)
+{
+#ifdef SEABASS_HAVE_TAGLIB
+    return QByteArray::fromStdString(infrastructure::audio::readEmbeddedArtwork(path.toStdString()));
+#else
+    return {};
+#endif
 }
 
 // `scaled` says whether it came out smaller than the file's own image.
@@ -369,6 +391,8 @@ QImage CoverCache::cover(const QString &localPath, int side)
             return {};
         }
         bytes = QByteArray(entryBytes->data(), static_cast<qsizetype>(entryBytes->size()));
+    } else if (isAudioFile(localPath)) {
+        bytes = embeddedPicture(localPath);
     } else {
         QFile file(localPath);
         if (!file.open(QIODevice::ReadOnly)) {

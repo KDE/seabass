@@ -24,6 +24,9 @@ struct FileMetadata
     double durationSeconds = 0.0;
     int bitrate = 0;     // kbps, 0 if unknown
     int sampleRate = 0;  // Hz, 0 if unknown
+    // A cover inside the file. Not kept by MetadataCache: false from there
+    // says nothing.
+    bool hasArtwork = false;
 
     // True when the backend could not read a real length and computed
     // one from the stream size and bitrate instead -- a VBR MP3 with no

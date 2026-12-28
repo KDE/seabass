@@ -5,6 +5,7 @@
 #include "infrastructure/audio/embedded_artwork.hpp"
 #include "infrastructure/audio/read_only_taglib_stream.hpp"
 
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 #include <taglib/aifffile.h>
@@ -23,7 +24,8 @@
 #include <taglib/xiphcomment.h>
 
 #include <algorithm>
-#include <filesystem>
+#include <cctype>
+#include <set>
 
 namespace seabass::infrastructure::audio
 {
@@ -39,123 +41,76 @@ std::string toStdString(const TagLib::ByteVector &bytes)
 // A file can carry several pictures -- front cover, back cover, a photo
 // of the artist. A player shows the front cover, so that is what a
 // rebuilt library should hold; anything else only if there is no front.
-std::string fromId3(TagLib::ID3v2::Tag *tag)
+TagLib::ByteVector fromId3(TagLib::ID3v2::Tag *tag)
 {
     if (tag == nullptr) {
         return {};
     }
     const TagLib::ID3v2::FrameList &frames = tag->frameList("APIC");
-    std::string fallback;
+    TagLib::ByteVector fallback;
     for (const TagLib::ID3v2::Frame *frame : frames) {
         const auto *picture = dynamic_cast<const TagLib::ID3v2::AttachedPictureFrame *>(frame);
         if (picture == nullptr || picture->picture().isEmpty()) {
             continue;
         }
         if (picture->type() == TagLib::ID3v2::AttachedPictureFrame::FrontCover) {
-            return toStdString(picture->picture());
+            return picture->picture();
         }
-        if (fallback.empty()) {
-            fallback = toStdString(picture->picture());
+        if (fallback.isEmpty()) {
+            fallback = picture->picture();
         }
     }
     return fallback;
 }
 
-std::string fromPictures(const TagLib::List<TagLib::FLAC::Picture *> &pictures)
+TagLib::ByteVector fromPictures(const TagLib::List<TagLib::FLAC::Picture *> &pictures)
 {
-    std::string fallback;
+    TagLib::ByteVector fallback;
     for (const TagLib::FLAC::Picture *picture : pictures) {
         if (picture == nullptr || picture->data().isEmpty()) {
             continue;
         }
         if (picture->type() == TagLib::FLAC::Picture::FrontCover) {
-            return toStdString(picture->data());
+            return picture->data();
         }
-        if (fallback.empty()) {
-            fallback = toStdString(picture->data());
+        if (fallback.isEmpty()) {
+            fallback = picture->data();
         }
     }
     return fallback;
 }
 
-}  // namespace
-
-std::string readEmbeddedArtwork(const std::string &audioFile)
+// By the file's type rather than by TagLib::FileRef: the picture lives in a
+// format-specific place, and TagLib 1.x has no format-agnostic way to ask
+// for it. The bytes are shared with the file's tag, not copied.
+TagLib::ByteVector pictureOf(TagLib::File &file)
 {
-    if (audioFile.empty()) {
+    if (!file.isValid()) {
         return {};
     }
-    // By extension rather than by TagLib::FileRef: the picture lives in a
-    // format-specific place, so the concrete type is needed anyway, and
-    // TagLib 1.x has no format-agnostic way to ask for it.
-    std::string lower = audioFile;
-    std::transform(lower.begin(), lower.end(), lower.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    const auto endsWith = [&lower](std::string_view suffix) {
-        return lower.size() >= suffix.size() && lower.compare(lower.size() - suffix.size(), suffix.size(), suffix) == 0;
-    };
-
-    // TagLib::FileName is const char* on POSIX and, on Windows, a class
-    // whose const char* constructor reads the ANSI code page; the
-    // fs::path's c_str() is the wchar_t* its other constructor takes.
-    const std::filesystem::path path = pathFromUtf8(audioFile);
-
-    if (endsWith(".mp3")) {
-        ReadOnlyTagLibStream stream(path);
-#if TAGLIB_MAJOR_VERSION >= 2
-        TagLib::MPEG::File file(stream.get(), false);
-#else
-        TagLib::MPEG::File file(stream.get(), TagLib::ID3v2::FrameFactory::instance(), false);
-#endif
-        if (file.isValid()) {
-            return fromId3(file.ID3v2Tag());
-        }
-        return {};
+    if (auto *mp3 = dynamic_cast<TagLib::MPEG::File *>(&file)) {
+        return fromId3(mp3->ID3v2Tag());
     }
     // AIFF and WAV keep their ID3v2 tag in a chunk of the file ("ID3 " /
     // "id3 "), not at its start, so each needs its own container reader.
     // Read through MPEG::File, as they were, an AIFF's cover was never
     // found (embedded_artwork_test, case 13); a WAV's was, but by way of
     // a reader for a different format.
-    if (endsWith(".aiff") || endsWith(".aif")) {
-        ReadOnlyTagLibStream stream(path);
-        TagLib::RIFF::AIFF::File file(stream.get(), false);
-        if (file.isValid() && file.hasID3v2Tag()) {
-            return fromId3(file.tag());
-        }
-        return {};
+    if (auto *aiff = dynamic_cast<TagLib::RIFF::AIFF::File *>(&file)) {
+        return aiff->hasID3v2Tag() ? fromId3(aiff->tag()) : TagLib::ByteVector();
     }
-    if (endsWith(".wav")) {
-        ReadOnlyTagLibStream stream(path);
-        TagLib::RIFF::WAV::File file(stream.get(), false);
-        if (file.isValid() && file.hasID3v2Tag()) {
-            return fromId3(file.ID3v2Tag());
-        }
-        return {};
+    if (auto *wav = dynamic_cast<TagLib::RIFF::WAV::File *>(&file)) {
+        return wav->hasID3v2Tag() ? fromId3(wav->ID3v2Tag()) : TagLib::ByteVector();
     }
-    if (endsWith(".flac")) {
-        ReadOnlyTagLibStream stream(path);
-#if TAGLIB_MAJOR_VERSION >= 2
-        TagLib::FLAC::File file(stream.get(), false);
-#else
-        TagLib::FLAC::File file(stream.get(), TagLib::ID3v2::FrameFactory::instance(), false);
-#endif
-        if (!file.isValid()) {
+    if (auto *flac = dynamic_cast<TagLib::FLAC::File *>(&file)) {
+        const TagLib::ByteVector picture = fromPictures(flac->pictureList());
+        return picture.isEmpty() && flac->hasID3v2Tag() ? fromId3(flac->ID3v2Tag()) : picture;
+    }
+    if (auto *mp4 = dynamic_cast<TagLib::MP4::File *>(&file)) {
+        if (mp4->tag() == nullptr) {
             return {};
         }
-        std::string picture = fromPictures(file.pictureList());
-        if (picture.empty() && file.hasID3v2Tag()) {
-            picture = fromId3(file.ID3v2Tag());
-        }
-        return picture;
-    }
-    if (endsWith(".m4a") || endsWith(".mp4") || endsWith(".m4b")) {
-        ReadOnlyTagLibStream stream(path);
-        TagLib::MP4::File file(stream.get(), false);
-        if (!file.isValid() || file.tag() == nullptr) {
-            return {};
-        }
-        const TagLib::MP4::ItemMap &items = file.tag()->itemMap();
+        const TagLib::MP4::ItemMap &items = mp4->tag()->itemMap();
         const auto cover = items.find("covr");
         if (cover == items.end()) {
             return {};
@@ -163,7 +118,7 @@ std::string readEmbeddedArtwork(const std::string &audioFile)
         const TagLib::MP4::CoverArtList covers = cover->second.toCoverArtList();
         for (const TagLib::MP4::CoverArt &art : covers) {
             if (!art.data().isEmpty()) {
-                return toStdString(art.data());
+                return art.data();
             }
         }
         return {};
@@ -171,23 +126,78 @@ std::string readEmbeddedArtwork(const std::string &audioFile)
     // Ogg Vorbis and Opus carry the cover as a METADATA_BLOCK_PICTURE
     // comment. These were opened as FLAC::File, which looks for "fLaC"
     // where an Ogg stream has "OggS", so no Ogg file ever gave a cover.
-    if (endsWith(".ogg")) {
-        ReadOnlyTagLibStream stream(path);
-        TagLib::Ogg::Vorbis::File file(stream.get(), false);
-        if (file.isValid() && file.tag() != nullptr) {
-            return fromPictures(file.tag()->pictureList());
-        }
-        return {};
+    if (auto *vorbis = dynamic_cast<TagLib::Ogg::Vorbis::File *>(&file)) {
+        return vorbis->tag() != nullptr ? fromPictures(vorbis->tag()->pictureList()) : TagLib::ByteVector();
     }
-    if (endsWith(".opus")) {
-        ReadOnlyTagLibStream stream(path);
-        TagLib::Ogg::Opus::File file(stream.get(), false);
-        if (file.isValid() && file.tag() != nullptr) {
-            return fromPictures(file.tag()->pictureList());
-        }
-        return {};
+    if (auto *opus = dynamic_cast<TagLib::Ogg::Opus::File *>(&file)) {
+        return opus->tag() != nullptr ? fromPictures(opus->tag()->pictureList()) : TagLib::ByteVector();
     }
     return {};
+}
+
+// The extension in lower case, with its dot.
+std::string extensionOf(const std::string &audioFile)
+{
+    std::string extension = audioFile.substr(std::min(audioFile.size(), audioFile.find_last_of("./\\")));
+    std::transform(extension.begin(), extension.end(), extension.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return extension;
+}
+
+}  // namespace
+
+bool hasPicture(TagLib::File &file)
+{
+    return !pictureOf(file).isEmpty();
+}
+
+bool canHoldArtwork(const std::string &file)
+{
+    static const std::set<std::string> extensions{".mp3", ".aiff", ".aif", ".wav",  ".flac",
+                                                  ".m4a", ".mp4",  ".m4b", ".ogg", ".opus"};
+    return extensions.contains(extensionOf(file));
+}
+
+std::string readEmbeddedArtwork(const std::string &audioFile)
+{
+    // The concrete type by extension, and without the audio properties,
+    // which FileRef would have to be told to leave out for each type.
+    const std::string extension = extensionOf(audioFile);
+    if (!canHoldArtwork(audioFile)) {
+        return {};
+    }
+    // TagLib::FileName is const char* on POSIX and, on Windows, a class
+    // whose const char* constructor reads the ANSI code page; the
+    // fs::path's c_str() is the wchar_t* its other constructor takes.
+    ReadOnlyTagLibStream stream(longPathSafe(pathFromUtf8(audioFile)));
+    const auto pictureIn = [](TagLib::File &&file) { return toStdString(pictureOf(file)); };
+    if (extension == ".mp3") {
+#if TAGLIB_MAJOR_VERSION >= 2
+        return pictureIn(TagLib::MPEG::File(stream.get(), false));
+#else
+        return pictureIn(TagLib::MPEG::File(stream.get(), TagLib::ID3v2::FrameFactory::instance(), false));
+#endif
+    }
+    if (extension == ".aiff" || extension == ".aif") {
+        return pictureIn(TagLib::RIFF::AIFF::File(stream.get(), false));
+    }
+    if (extension == ".wav") {
+        return pictureIn(TagLib::RIFF::WAV::File(stream.get(), false));
+    }
+    if (extension == ".flac") {
+#if TAGLIB_MAJOR_VERSION >= 2
+        return pictureIn(TagLib::FLAC::File(stream.get(), false));
+#else
+        return pictureIn(TagLib::FLAC::File(stream.get(), TagLib::ID3v2::FrameFactory::instance(), false));
+#endif
+    }
+    if (extension == ".ogg") {
+        return pictureIn(TagLib::Ogg::Vorbis::File(stream.get(), false));
+    }
+    if (extension == ".opus") {
+        return pictureIn(TagLib::Ogg::Opus::File(stream.get(), false));
+    }
+    return pictureIn(TagLib::MP4::File(stream.get(), false));
 }
 
 bool hasEmbeddedArtwork(const std::string &audioFile)

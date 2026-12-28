@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "application/path_key.hpp"
+#include "gui/local_file_url.hpp"
 #include "infrastructure/cleanup/audio_file_walk.hpp"
 #include "infrastructure/paths/online_only.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -127,6 +128,7 @@ void takeTags(FolderTrack &track, const application::FileMetadata &tags)
     track.artist = QString::fromStdString(tags.artist).trimmed();
     track.album = QString::fromStdString(tags.album).trimmed();
     track.durationSeconds = tags.durationSeconds;
+    track.hasArtwork = tags.hasArtwork;
     track.foldedTitle = track.title.isEmpty() ? track.foldedName : application::foldedText(track.title.toStdString());
     track.foldedArtist = application::foldedText(track.artist.toStdString());
     track.foldedAlbum = application::foldedText(track.album.toStdString());
@@ -156,6 +158,9 @@ QVariant FolderTrackListModel::data(const QModelIndex &index, int role) const
     case DurationSecondsRole:
         return track.durationSeconds;
     case ArtworkPathRole:
+        // The file itself: its cover is read out of it when it is drawn
+        // (CoverCache). Asked for only where there is one.
+        return track.hasArtwork ? toLocalFileUrl(track.filePath.toStdString()) : QString();
     case FallbackArtworkPathRole:
     case StreamingSourceRole:
         return QString();
@@ -240,7 +245,7 @@ void FolderTrackListModel::fill(std::size_t first, std::vector<FolderTrack> trac
         }
     }
     std::sort(rows.begin(), rows.end());
-    static const QList<int> changed{TitleRole, ArtistRole, AlbumRole, DurationSecondsRole};
+    static const QList<int> changed{TitleRole, ArtistRole, AlbumRole, DurationSecondsRole, ArtworkPathRole};
     for (std::size_t i = 0; i < rows.size();) {
         std::size_t end = i + 1;
         while (end < rows.size() && rows[end] == rows[end - 1] + 1) {

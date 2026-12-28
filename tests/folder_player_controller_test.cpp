@@ -131,7 +131,7 @@ void listsRealFiles(const fs::path &scratch)
 {
     const fs::path root = scratch / "real";
     music::writeTaggedMp3(root / "z.mp3", "Alpha", "Zed", "One");
-    music::writeTaggedMp3(root / "sub" / "y.mp3", "Beta", "Young", "Two");
+    music::writeTaggedMp3(root / "sub" / "y.mp3", "Beta", "Young", "Two", "a picture");
     music::writePlayableWav(root / "no tags.wav");
     audio::writeFile(root / "broken.mp3", "this is no music at all");
     audio::writeFile(root / "o.opus", "not even Opus");
@@ -158,6 +158,10 @@ void listsRealFiles(const fs::path &scratch)
     check(value(folder, alpha, "artist").toString() == QStringLiteral("Zed"), "the artist");
     check(value(folder, alpha, "album").toString() == QStringLiteral("One"), "the album");
     check(value(folder, alpha, "durationSeconds").toDouble() > 5.0, "the length");
+    check(value(folder, 3, "artworkPath").toString() == QUrl::fromLocalFile(asQString(root / "sub" / "y.mp3")).toString(),
+          "a file with a cover inside stands for its cover");
+    check(value(folder, alpha, "artworkPath").toString().isEmpty() && value(folder, 0, "artworkPath").toString().isEmpty(),
+          "a file without one is asked for none");
     check(value(folder, 1, "durationSeconds").toDouble() > 50.0, "the length of a file without tags");
     check(value(folder, 0, "durationSeconds").toDouble() == 0.0, "a broken file has no length");
     check(folder.tagsDone() == 5, "every file was looked at");

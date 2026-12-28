@@ -10,6 +10,7 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QFile>
+#include <QBuffer>
 #include <QImage>
 #include <QProcess>
 #include <QString>
@@ -21,6 +22,7 @@
 #include <iostream>
 #include <string>
 
+#include "folder_music_fixture.hpp"
 #include "gui/cover_cache.hpp"
 #include "gui/qt_path.hpp"
 #include "hang_limit.hpp"
@@ -280,6 +282,49 @@ void missingAndBrokenCoversAreNull()
     assert(cache.counters().stores == 0);
 }
 
+#ifdef SEABASS_HAVE_TAGLIB
+std::string pictureOf(QColor colour)
+{
+    QImage image(QSize(200, 200), QImage::Format_RGB32);
+    image.fill(colour);
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::WriteOnly);
+    const bool saved = image.save(&buffer, "PNG");
+    assert(saved);
+    return bytes.toStdString();
+}
+
+// The cover inside an audio file (#458): taken out once, again when the
+// file has changed, and nothing where there is none.
+void anAudioFileGivesTheCoverInsideIt()
+{
+    namespace music = seabass::test_fixture::folder_music;
+    const fs::path file = g_scratch / "music" / "a #1 100%.MP3";
+    const QString track = pathToQString(file);
+    music::writeTaggedMp3(file, "Title", "Artist", "Album", pictureOf(Qt::red));
+    const QDateTime then = QDateTime::currentDateTimeUtc().addSecs(-3600);
+    setModified(track, then);
+    CoverCache cache(database("music"));
+    assert(cache.cover(track, 40).pixelColor(20, 20) == QColor(Qt::red));
+    cache.dropMemory();
+    assert(cache.cover(track, 40).pixelColor(20, 20) == QColor(Qt::red));
+    assert(cache.counters().fileReads == 1 && cache.counters().diskHits == 1);
+
+    music::writeTaggedMp3(file, "Title", "Artist", "Album", pictureOf(Qt::green));
+    setModified(track, then.addSecs(5));
+    assert(cache.cover(track, 40).pixelColor(20, 20) == QColor(Qt::green));
+
+    const fs::path none = g_scratch / "music" / "none.mp3";
+    music::writeTaggedMp3(none, "Title", "Artist", "Album");
+    assert(cache.cover(pathToQString(none), 40).isNull());
+    const fs::path broken = g_scratch / "music" / "broken.mp3";
+    music::writeTaggedMp3(broken, "Title", "Artist", "Album", "not an image");
+    assert(cache.cover(pathToQString(broken), 40).isNull());
+    assert(cache.counters().stores == 2);
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -301,6 +346,9 @@ int main(int argc, char **argv)
     aDamagedFileIsMadeAgain();
     anUnusableFileCostsNoCover();
     missingAndBrokenCoversAreNull();
+#ifdef SEABASS_HAVE_TAGLIB
+    anAudioFileGivesTheCoverInsideIt();
+#endif
 
     std::cout << "cover_cache_test: all cases passed\n";
     return 0;

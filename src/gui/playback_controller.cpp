@@ -41,6 +41,12 @@
 #if defined(Q_OS_LINUX)
 #include "mpris_service.hpp"
 #endif
+#ifdef SEABASS_HAVE_TAGLIB
+#include "gui/local_file_url.hpp"
+#include "gui/player_cover_file.hpp"
+#include "infrastructure/audio/embedded_artwork.hpp"
+#include "infrastructure/audio/taglib_metadata_probe.hpp"
+#endif
 #include "infrastructure/audio/default_output_follower.hpp"
 #include "infrastructure/audio/playback_timeline.hpp"
 #include "infrastructure/audio/player_start_guard.hpp"
@@ -395,6 +401,7 @@ void PlaybackController::dropExtractedAudioFile()
 {
     m_extractRequest.cancel();
     m_folderCheck.cancel();
+    m_folderDetails.cancel();
     // Paths that could not be removed the last time (on Windows the
     // player's decoder may still have held the file open): tried again
     // now -- every track change and stop() come through here, and so does
@@ -576,6 +583,7 @@ void PlaybackController::startFolderCheck(const QString &filePath, bool startPla
                  m_playableFilePath = filePath;
                  m_folderWantsPlay = m_playWhenExtracted;
                  beginPlayback(filePath, m_playWhenExtracted, check.startMs);
+                 readFolderDetails(filePath);
              } else if (step != 0) {
                  stepOverMissingFiles(filePath, step);
              } else {
@@ -583,6 +591,51 @@ void PlaybackController::startFolderCheck(const QString &filePath, bool startPla
              }
          },
          [this](const QString &message) { audioExtractFailed(message); }, {}});
+}
+
+void PlaybackController::readFolderDetails([[maybe_unused]] const QString &filePath)
+{
+#ifdef SEABASS_HAVE_TAGLIB
+    m_folderDetails.restart(
+        QString::number(m_trackSerial), QString(),
+        [path = filePath.toStdString(), coverAsFile = m_wantsArtworkFile](const application::CancellationToken &cancel) {
+            FolderDetails details;
+            if (const auto tags = infrastructure::audio::TagLibMetadataProbe().read(path)) {
+                details.title = QString::fromStdString(tags->title).trimmed();
+                details.artist = QString::fromStdString(tags->artist).trimmed();
+                details.hasArtwork = tags->hasArtwork;
+            }
+            cancel.throwIfCancelled();
+            if (details.hasArtwork && coverAsFile) {
+                const QString file =
+                    writePlayerCover(QByteArray::fromStdString(infrastructure::audio::readEmbeddedArtwork(path)));
+                details.coverFile = file.isEmpty() ? QString() : toLocalFileUrl(file.toStdString());
+            }
+            return details;
+        },
+        {[this, filePath](FolderDetails &&details) {
+             const QString title = details.title.isEmpty() ? m_title : details.title;
+             const QString artist = details.artist.isEmpty() ? m_artist : details.artist;
+             const QString artwork = details.hasArtwork ? toLocalFileUrl(filePath.toStdString()) : QString();
+             // Told apart: the bar blends over to what trackChanged() names.
+             if (details.coverFile != m_playerCoverFile) {
+                 m_playerCoverFile = details.coverFile;
+                 emit artworkFileChanged();
+             }
+             if (title == m_title && artist == m_artist && artwork == m_artworkPath) {
+                 return;
+             }
+             m_title = title;
+             m_artist = artist;
+             m_artworkPath = artwork;
+             // The same audio, playing on.
+             m_switchingSide = true;
+             emit trackChanged();
+             m_switchingSide = false;
+         },
+         // What the list said stands.
+         [](const QString &) {}, {}});
+#endif
 }
 
 void PlaybackController::stepOverMissingFiles(const QString &missingPath, int step)
@@ -1082,6 +1135,12 @@ void PlaybackController::takeTrackInfo(const QString &format, const QString &lib
         ? queueValue(row, "fallbackArtworkPath").toString() : fallbackArtworkPath;
     m_bpm = bpm > 0.0 ? bpm : queueValue(row, "bpm").toDouble();
     m_musicKey = key.isEmpty() ? queueValue(row, "key").toString() : key;
+    m_playerCoverFile.clear();
+    if (isFolder(format)) {
+        // Inside the audio file, which is looked at in the background.
+        m_artworkIsFile = false;
+        return;
+    }
     // A catalog names its artwork without checking it is on the stick
     // (that check is a stage of the catalog cache no page asks for just
     // to play a track). Settled here, once, with one stat: the player
@@ -2415,12 +2474,14 @@ void PlaybackController::setDesktopMediaControls(bool enabled)
         // service, rather than one that looks alive and hears nothing.
         if (service->start()) {
             m_mpris = service;
+            m_wantsArtworkFile = true;
         } else {
             delete service;
         }
     } else {
         delete m_mpris;
         m_mpris = nullptr;
+        m_wantsArtworkFile = false;
     }
 #endif
     emit desktopMediaControlsChanged();

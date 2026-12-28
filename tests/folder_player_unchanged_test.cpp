@@ -119,7 +119,7 @@ int main(int argc, char **argv)
     const fs::path root = parent / "Music";
     music::writePlayableWav(root / "b first.wav");
     music::writePlayableWav(root / "sets" / "a second.wav");
-    music::writeTaggedMp3(root / "sets" / "deep" / "c.mp3", "Alpha", "Zed", "One");
+    music::writeTaggedMp3(root / "sets" / "deep" / "c.mp3", "Alpha", "Zed", "One", "a picture");
     audio::writeFile(root / "d.flac", audio::flacFile({}));
     audio::writeFile(root / "e.opus", audio::oggOpusFile({"TITLE=Omega"}));
     audio::writeFile(root / "broken.mp3", "this is no music at all");
@@ -137,6 +137,7 @@ int main(int argc, char **argv)
 
     {
         PlaybackController player;
+        player.wantArtworkFileForTesting();
         auto folder = std::make_unique<FolderPlayerController>();
         folder->openFolder(QString::fromStdString(seabass::pathToGenericUtf8(root)));
         check(waitUntil([&] { return !folder->scanning() && !folder->readingTags(); }), "the reading never ended");

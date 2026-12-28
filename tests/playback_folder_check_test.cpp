@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <thread>
@@ -25,6 +26,7 @@
 
 #include "folder_music_fixture.hpp"
 #include "gui/playback_controller.hpp"
+#include "gui/player_cover_file.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "player_heard.hpp"
 #include "scratch_path.hpp"
@@ -282,6 +284,55 @@ int main(int argc, char **argv)
     check(left.size() == 2, "a file that will not play is tried again");
     QObject::disconnect(turning);
     check(drive->askedOnTheWindowsThread == 0, "a folder's file was looked at on the window's own thread");
+
+#ifdef SEABASS_HAVE_TAGLIB
+    // What the list has not read of a file, the player reads when it plays
+    // it, and says so once, as of the same track.
+    const QString tagged = at("tagged.mp3");
+    seabass::test_fixture::folder_music::writeTaggedMp3(scratch / "tagged.mp3", "The Title", "The Artist", "", "a picture");
+    int told = 0;
+    int toldOfTheSame = 0;
+    const auto telling = QObject::connect(&player, &PlaybackController::trackChanged, &player, [&] {
+        ++told;
+        toldOfTheSame += player.switchingSide() ? 1 : 0;
+    });
+    load(player, Folder, tagged);
+    check(player.title() == QStringLiteral("tagged.mp3") && player.artworkPath().isEmpty(), "the list's words come first");
+    check(waitUntil([&] { return !player.artworkPath().isEmpty(); }), "the cover inside the file is not found");
+    check(player.title() == QStringLiteral("The Title") && player.artist() == QStringLiteral("The Artist"),
+          "the title in the file is not shown");
+    check(player.artworkPath() == QUrl::fromLocalFile(tagged).toString(), "the cover is the file's own");
+    check(told == 2 && toldOfTheSame == 1, "the same track is told as another");
+    check(!player.artworkIsFile() && player.artworkFile().isEmpty(), "an audio file is no image for the desktop");
+    // With the desktop's controls on, the picture is a file of the cache.
+    player.wantArtworkFileForTesting();
+    int pictures = 0;
+    const auto picturesTold = QObject::connect(&player, &PlaybackController::artworkFileChanged, &player, [&] { ++pictures; });
+    load(player, Folder, tagged);
+    check(player.artworkFile().isEmpty(), "the last track's picture stays");
+    check(waitUntil([&] { return !player.artworkFile().isEmpty(); }), "the desktop gets no picture");
+    check(pictures == 1, "the desktop is not told of the picture");
+    const fs::path picture = seabass::pathFromUtf8(QUrl(player.artworkFile()).toLocalFile().toStdString());
+    check(fs::file_size(picture) == std::string("a picture").size(), "the picture is not the file's");
+    check(picture.parent_path().filename() == "player-covers", "the picture is not in the cache folder");
+    load(player, Folder, one);
+    check(player.artworkFile().isEmpty(), "the next track starts with the last one's picture");
+    check(playsOn(player, one) && player.artworkFile().isEmpty() && player.artworkPath().isEmpty(),
+          "a track without a cover shows the last one's");
+    QObject::disconnect(picturesTold);
+    QObject::disconnect(telling);
+    // One cut short, by a full disk say, is written again; and the folder
+    // does not grow with every track ever played.
+    fs::resize_file(picture, 3);
+    const fs::path again = seabass::pathFromUtf8(seabass::gui::writePlayerCover("a picture").toStdString());
+    check(again == picture && fs::file_size(picture) == std::string("a picture").size(), "a damaged picture stays");
+    fs::path last;
+    for (int i = 0; i < seabass::gui::KeptPlayerCovers + 5; ++i) {
+        last = seabass::pathFromUtf8(seabass::gui::writePlayerCover("picture " + QByteArray::number(i)).toStdString());
+    }
+    const auto kept = std::distance(fs::directory_iterator(picture.parent_path()), fs::directory_iterator());
+    check(kept == seabass::gui::KeptPlayerCovers && fs::exists(last), "the pictures kept: " + std::to_string(kept));
+#endif
 
     // A library's broken file stays, with the player's own words, as ever.
     fill(queue, {one, broken, two});

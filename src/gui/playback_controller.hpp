@@ -251,6 +251,9 @@ public:
     QString artworkPath() const { return m_artworkPath; }
     // False for artwork that is only in a browsed backup's archive (#226).
     bool artworkIsFile() const { return m_artworkIsFile; }
+    // The cover as an image file, for the desktop's media applet; empty
+    // where there is none.
+    QString artworkFile() const { return m_artworkIsFile ? m_artworkPath : m_playerCoverFile; }
     QString fallbackArtworkPath() const { return m_fallbackArtworkPath; }
     QVariantList waveform() const { return m_waveform; }
     QString waveformLook() const { return m_waveformLook; }
@@ -292,6 +295,8 @@ public:
     {
         m_folderFileExists = std::move(exists);
     }
+    // As with the desktop's media controls on, without going on the bus.
+    void wantArtworkFileForTesting() { m_wantsArtworkFile = true; }
     QString errorMessage() const { return m_errorMessage; }
 
     // format is "rekordbox" or "engine"; libraryPath is the corresponding
@@ -583,6 +588,7 @@ signals:
     void extractingAudioChanged();
     void playWhenExtractedChanged();
     void damagedInBackupChanged();
+    void artworkFileChanged();
 
 private:
     friend struct PlaybackTestAccess;
@@ -657,6 +663,7 @@ private:
     QString m_musicKey;
     QString m_artworkPath;
     bool m_artworkIsFile = false;
+    QString m_playerCoverFile;  // a URL; see writePlayerCover()
     QString m_fallbackArtworkPath;
     QVariantList m_waveform;
     QString m_waveformLook;
@@ -910,6 +917,19 @@ private:
     int m_folderStep = 0;
     void startFolderCheck(const QString &filePath, bool startPlaying, int step);
     void stepOverMissingFiles(const QString &missingPath, int step);
+    // What the file itself says of the track. The list may not have read it
+    // yet, or never will (its page was left; the file was only online until
+    // it was played), and the desktop's applet needs the cover as a file.
+    struct FolderDetails
+    {
+        QString title;
+        QString artist;
+        bool hasArtwork = false;
+        QString coverFile;
+    };
+    bool m_wantsArtworkFile = false;  // there is an applet to show it
+    AsyncRequest<FolderDetails> m_folderDetails{this, [] {}};
+    void readFolderDetails(const QString &filePath);
     // The loaded track's own step, and whether it is to play once it can.
     int m_loadedFolderStep = 0;
     bool m_folderWantsPlay = false;

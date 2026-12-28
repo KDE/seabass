@@ -93,9 +93,9 @@ Page {
         }
         root.controller.stop();
     }
-    function playTrack(sourceId, filePath, title, artist) {
+    function playTrack(sourceId, filePath, title, artist, artworkPath) {
         root.offerQueue();
-        root.playbackController.load(root.playerFormat, "", sourceId, filePath, title, artist, "", [], "");
+        root.playbackController.load(root.playerFormat, "", sourceId, filePath, title, artist, artworkPath, [], "");
     }
 
     Connections {
@@ -345,10 +345,11 @@ Page {
                     required property string title
                     required property string artist
                     required property string album
+                    required property string artworkPath
                     required property double durationSeconds
                     readonly property bool hasCursor: ListView.isCurrentItem && trackList.activeFocus
                     function play() {
-                        root.playTrack(row.sourceId, row.filePath, row.title, row.artist);
+                        root.playTrack(row.sourceId, row.filePath, row.title, row.artist, row.artworkPath);
                     }
 
                     width: ListView.view.width
@@ -382,6 +383,7 @@ Page {
                         PlayableCover {
                             id: rowCover
                             objectName: "folderTrackCover"
+                            source: row.artworkPath
                             implicitWidth: root.coverSize
                             implicitHeight: root.coverSize
                             playbackController: root.playbackController

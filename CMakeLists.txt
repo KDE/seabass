@@ -4955,8 +4955,11 @@ if(TARGET seabass_edit)
         src/gui/cover_cache.cpp
         tests/cover_cache_test.cpp
     )
-    target_include_directories(cover_cache_test PRIVATE src)
+    target_include_directories(cover_cache_test PRIVATE src tests)
     target_link_libraries(cover_cache_test PRIVATE seabass_core Qt6::Core Qt6::Gui)
+    if(TARGET seabass_taglib)
+        target_link_libraries(cover_cache_test PRIVATE seabass_taglib)
+    endif()
     add_test(NAME cover_cache_test COMMAND cover_cache_test)
     # The Extra large row's waveform strip: drawn once, kept in its own
     # cache file, a cancelled request drawn never.
@@ -9901,6 +9904,9 @@ if(TARGET seabass_audio_qt AND SEABASS_TESTS)
     add_executable(playback_folder_check_test tests/playback_folder_check_test.cpp ${SEABASS_SWITCH_SIDE_TEST_SOURCES})
     target_include_directories(playback_folder_check_test PRIVATE src tests)
     target_compile_options(playback_folder_check_test PRIVATE ${SEABASS_TESTING_LIBRARY_OPTIONS})
+    if(TARGET seabass_taglib)
+        target_link_libraries(playback_folder_check_test PRIVATE seabass_taglib)
+    endif()
     target_link_libraries(playback_folder_check_test PRIVATE
         seabass_core_testing seabass_audio_qt
         Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml Qt6::Concurrent)

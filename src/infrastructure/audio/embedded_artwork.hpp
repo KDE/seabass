@@ -6,6 +6,11 @@
 
 #include <string>
 
+namespace TagLib
+{
+class File;
+}
+
 namespace seabass::infrastructure::audio
 {
 
@@ -24,5 +29,11 @@ std::string readEmbeddedArtwork(const std::string &audioFile);
 // bytes: what a scan asks, so a page can promise a repair it can deliver
 // before anything is read into memory.
 bool hasEmbeddedArtwork(const std::string &audioFile);
+
+// The same of a file TagLib has open already.
+bool hasPicture(TagLib::File &file);
+
+// Whether `file` is, by its extension, an audio file a cover is read out of.
+bool canHoldArtwork(const std::string &file);
 
 }  // namespace seabass::infrastructure::audio

@@ -145,6 +145,7 @@
 #include <QQmlApplicationEngine>
 #include <cstring>
 #include <optional>
+#include <QBuffer>
 #include <QColor>
 #include <QDebug>
 #include <QFile>
@@ -179,6 +180,7 @@
 #include <sqlite3.h>
 #include <iterator>
 #include "../engine_rates_fixture.hpp"
+#include "../folder_music_fixture.hpp"
 #include "../twin_files_fixture.hpp"
 #include "infrastructure/long_paths.hpp"
 // Last: on Windows it brings in windows.h's macros, which the headers
@@ -415,6 +417,36 @@ public:
         sqlite3_finalize(stmt);
         sqlite3_close(db);
         return ok;
+    }
+
+    // Ten seconds of silence with tags and, unless `colour` is empty, a
+    // front cover of it with a darker ring.
+    Q_INVOKABLE bool writeTaggedMp3(const QString &file, const QString &title, const QString &artist, const QString &album,
+                                    const QString &colour)
+    {
+        std::string picture;
+        if (!colour.isEmpty()) {
+            QImage image(400, 400, QImage::Format_RGB32);
+            const QColor base(colour);
+            for (int y = 0; y < image.height(); ++y) {
+                for (int x = 0; x < image.width(); ++x) {
+                    const double r = std::hypot(x - 200.0, y - 200.0);
+                    image.setPixelColor(x, y, r > 90.0 && r < 150.0 ? base.darker(180) : base);
+                }
+            }
+            QByteArray bytes;
+            QBuffer buffer(&bytes);
+            buffer.open(QIODevice::WriteOnly);
+            if (!image.save(&buffer, "PNG")) {
+                return false;
+            }
+            picture = bytes.toStdString();
+        }
+        const std::filesystem::path path = seabass::gui::pathFromQString(file);
+        seabass::test_fixture::folder_music::writeTaggedMp3(path, title.toStdString(), artist.toStdString(),
+                                                            album.toStdString(), picture);
+        std::error_code ec;
+        return std::filesystem::file_size(path, ec) > 0 && !ec;
     }
 
     // A mono 16-bit WAV at 22050 Hz with a beat in it: `seconds` long, a

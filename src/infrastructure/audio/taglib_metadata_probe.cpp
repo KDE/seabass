@@ -5,6 +5,7 @@
 #include "infrastructure/audio/taglib_metadata_probe.hpp"
 
 #include "domain/mp3_lead_in.hpp"
+#include "infrastructure/audio/embedded_artwork.hpp"
 #include "infrastructure/audio/mp3_lead_in_reader.hpp"
 #include "infrastructure/audio/read_only_taglib_stream.hpp"
 #include "infrastructure/long_paths.hpp"
@@ -79,6 +80,8 @@ std::optional<application::FileMetadata> TagLibMetadataProbe::read(const std::st
         metadata.artist = toStdString(tag->artist());
         metadata.album = toStdString(tag->album());
     }
+
+    metadata.hasArtwork = hasPicture(*file.file());
 
     TagLib::AudioProperties *properties = file.audioProperties();
     const int lengthMs = properties != nullptr ? properties->lengthInMilliseconds() : 0;

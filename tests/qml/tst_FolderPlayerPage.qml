@@ -192,6 +192,27 @@ TestCase {
         compare(player.hasPrevious, true);
     }
 
+    // The covers inside the files, on the rows and on the player.
+    function test_coversAreShown() {
+        const covers = stickFixture.scratchDirectory();
+        verify(artworkFixture.writeTaggedMp3(covers + "/1.mp3", "First Light", "Ada", "Mornings", "#c0392b"));
+        verify(artworkFixture.writeTaggedMp3(covers + "/2 #a 50%.mp3", "Low Tide", "Bo", "Evenings", "#2980b9"));
+        verify(artworkFixture.writeTaggedMp3(covers + "/3.mp3", "No Cover", "Cy", "Nights", ""));
+        const page = makePage(covers);
+        tryVerify(() => page.controller.listed && !page.controller.readingTags, 10000);
+        const cover = (title) => findChild(rowFor(page, title), "artworkImage");
+        tryCompare(cover("First Light"), "status", Image.Ready, 10000);
+        tryCompare(cover("Low Tide"), "status", Image.Ready, 10000);
+        compare(cover("No Cover").status, Image.Null);
+        rowFor(page, "Low Tide").play();
+        compare(player.artworkPath, rowFor(page, "Low Tide").artworkPath);
+        player.next();
+        compare(player.artworkPath, "");
+        tryCompare(findChild(rowFor(page, "Low Tide"), "folderTrackCover"), "opacity", 1, 1000);
+        wait(300);  // the covers fade in
+        saveScreenshot(page, "folder-player-covers");
+    }
+
     function test_anEmptyFolderSaysSo() {
         const page = makePage(stickFixture.scratchDirectory());
         const state = findChild(page, "noMusicState");

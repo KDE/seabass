@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include "audio_file_fixture.hpp"
 
@@ -22,12 +23,16 @@ inline std::string textFrame(const std::string &id, const std::string &text)
     return id + audio::be32(static_cast<std::uint32_t>(body.size())) + std::string(2, '\0') + body;
 }
 
-// About ten seconds of silence with a title, an artist and an album.
+// About ten seconds of silence with a title, an artist and an album, and
+// a front cover when `picture` is one.
 inline void writeTaggedMp3(const std::filesystem::path &path, const std::string &title, const std::string &artist,
-                           const std::string &album)
+                           const std::string &album, const std::string &picture = {})
 {
-    audio::writeFile(path, audio::id3Tag({textFrame("TIT2", title), textFrame("TPE1", artist), textFrame("TALB", album)})
-                               + audio::mp3Frames(400));
+    std::vector<std::string> frames{textFrame("TIT2", title), textFrame("TPE1", artist), textFrame("TALB", album)};
+    if (!picture.empty()) {
+        frames.push_back(audio::apicFrame(3, picture));
+    }
+    audio::writeFile(path, audio::id3Tag(frames) + audio::mp3Frames(400));
 }
 
 // A minute of 8 kHz mono without a tag: it plays anywhere, and no stall of

@@ -42,6 +42,10 @@ namespace seabass::gui
 // alpha. The file is capped (about 200 MB) and the least
 // recently used covers go first.
 //
+// A path that is an audio file stands for the cover inside it (#458, a
+// folder's tracks): only the picture is taken out of it, and the same key
+// holds for it.
+//
 // A cache and never a source of truth: a database that cannot be opened,
 // is not a database, or is damaged is deleted and made again, and if
 // that fails too the covers are read from the stick as before. Nothing
