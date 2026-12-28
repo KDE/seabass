@@ -55,12 +55,13 @@ Item {
     Text {
         id: label
         textFormat: Text.PlainText
-        visible: root.hasText
+        visible: root.hasText && height > 0
         text: root.text
         font: root.font
         color: root.color
         elide: Text.ElideRight
         verticalAlignment: Text.AlignVCenter
+        horizontalAlignment: (root.flushRight || root.flushLeft) ? Text.AlignLeft : Text.AlignHCenter
         width: Math.min(implicitWidth, root.stacked
             ? root.availableWidth
             : Math.max(0, root.availableWidth - (root.hasIcon ? image.width + root.gap : 0)))
@@ -71,7 +72,7 @@ Item {
         ? Math.max(hasIcon ? image.width : 0, hasText ? label.width : 0)
         : (hasIcon ? image.width : 0) + gap + (hasText ? label.width : 0)
     readonly property real contentHeight: stacked
-        ? (hasIcon ? image.height : 0) + gap + (hasText ? label.height : 0)
+        ? (hasIcon ? image.height : 0) + gap + (hasText ? label.implicitHeight : 0)
         : Math.max(hasIcon ? image.height : 0, hasText ? label.height : 0)
     readonly property bool flushLeft: ((alignment & Qt.AlignLeft) !== 0 && !mirrored)
         || ((alignment & Qt.AlignRight) !== 0 && mirrored)
@@ -85,6 +86,7 @@ Item {
 
     onOriginXChanged: place()
     onOriginYChanged: place()
+    onHeightChanged: place()
     onContentWidthChanged: place()
     onGapChanged: place()
     onHasIconChanged: place()
@@ -95,18 +97,27 @@ Item {
 
     function place() {
         if (stacked) {
-            image.x = originX + (contentWidth - image.width) / 2
-            image.y = originY
+            const iconY = hasIcon && hasText ? Math.max(0, Math.floor(originY + 0.5)) : Math.round(originY)
+            image.x = Math.round(originX + (contentWidth - image.width) / 2)
+            image.y = iconY
             label.x = originX + (contentWidth - label.width) / 2
-            label.y = originY + (hasIcon ? image.height : 0) + gap
+            label.y = hasIcon && hasText ? Math.max(0, originY) + image.height + gap
+                : Math.round(originY + (hasIcon ? image.height : 0) + gap)
+            label.height = hasIcon && hasText
+                ? Math.min(label.implicitHeight, Math.max(0, height - label.y))
+                : label.implicitHeight
             return
         }
         const first = mirrored && hasText ? label : image
         const second = first === image ? label : image
         const firstW = first === image ? (hasIcon ? image.width : 0) : label.width
-        first.x = originX
-        second.x = originX + firstW + gap
-        image.y = originY + (contentHeight - image.height) / 2
+        // Like the old IconLabel: only the icon sits on whole pixels, the
+        // text keeps its exact place.
+        const firstX = originX
+        const secondX = originX + firstW + gap
+        image.x = Math.round(first === image ? firstX : secondX)
+        label.x = first === label ? firstX : secondX
+        image.y = Math.round(originY + (contentHeight - image.height) / 2)
         label.y = originY + (contentHeight - label.height) / 2
     }
 }
