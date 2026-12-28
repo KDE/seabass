@@ -498,6 +498,17 @@ int main()
         std::cout << "case 3j (a clone's backup is not newer than the source; a newer library is) OK\n";
     }
 
+    // ---- The source was edited after its backup, and its clone backed up after that: the older library ----
+    {
+        Fixture f("editedbefore");
+        assert(f.clone().status == CloneStickOutcome::Status::Cloned);
+        f.writeSource(2);
+        setMtime(Fixture::mdb(f.source), now() - 600);
+        f.cloneOnto(f.target, "THIRD");
+        f.expect(f.source, f.target, State::Outdated, Kind::None, false, "the source, edited before its clone was backed up");
+        std::cout << "case 3k (a clone's later backup does not go over the source's edits) OK\n";
+    }
+
     // ---- What a backup says its database's content was is what the stick has, its log with it ----
     {
         Fixture f("contents");
@@ -626,7 +637,8 @@ int main()
         seabass::infrastructure::setLastWriteTime(db, mtimeBefore);
         assert(seabass::infrastructure::lastWriteTime(db) == mtimeBefore && "the time is put back exactly");
         assert(sb::fingerprintDbSet(db) == before && "the fingerprint cannot see this change");
-        f.expect(f.target, f.source, State::BehindBackup, Kind::DiskBackup, false, "after a same-size change in place");
+        // Changed, with the time of the backup's library: not known which is newer.
+        f.expect(f.target, f.source, State::Outdated, Kind::None, false, "after a same-size change in place");
         const CloneStickPreview preview = CloneStick::preview(f.options);
         assert(preview.restore && preview.restore->filesToWrite >= 1 && "an update writes the database again");
         std::cout << "case 7 (same-size change in place, header restored: not current) OK\n";
@@ -645,7 +657,7 @@ int main()
         // links are TARGET's, so neither the stick list nor the planner
         // takes the database for the backup's.
         for (const std::string label : {"SOURCE", "THIRD"}) {
-            f.expect(f.target, f.source, State::BehindBackup, Kind::DiskBackup, false, "relabelled", label);
+            f.expect(f.target, f.source, State::Outdated, Kind::None, false, "relabelled", label);
             restore.targetLabel = label;
             const RestorePreview preview = RestoreStickBackup::preview(restore);
             assert(preview.filesToWrite >= 1 && "and a restore under that label writes m.db");
@@ -665,15 +677,15 @@ int main()
         const fs::file_time_type clonedAt = fs::last_write_time(Fixture::mdb(f.target));
         setMtime(copiedDb, now() + 60);
         f.expect(copy, f.source, State::Outdated, Kind::None, false, "a file manager copy, new mtimes");
-        // The clone's mtimes kept, every file's: older than the backup, so
-        // behind it.
+        // The clone's mtimes kept, every file's: the time of the backup's
+        // library, so neither is known to be newer.
         for (const auto &entry : fs::recursive_directory_iterator(f.target)) {
             if (entry.is_regular_file()) {
                 fs::last_write_time(copy / fs::relative(entry.path(), f.target), fs::last_write_time(entry.path()));
             }
         }
         assert(fs::last_write_time(copiedDb) == clonedAt);
-        f.expect(copy, f.source, State::BehindBackup, Kind::DiskBackup, false, "a file manager copy, mtimes kept");
+        f.expect(copy, f.source, State::Outdated, Kind::None, false, "a file manager copy, mtimes kept");
         restore.targetRoot = copy;
         restore.targetLabel = "COPY";
         assert(RestoreStickBackup::preview(restore).filesToWrite >= 1);

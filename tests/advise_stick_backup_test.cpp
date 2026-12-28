@@ -4,6 +4,7 @@
 
 #include <cassert>
 #include <chrono>
+#include <cstdint>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -46,6 +47,7 @@ StickBackupDescription makeBackup(const std::string &path, const std::string &id
     backup.stickIdentifier = identifier;
     backup.stickLabel = label;
     backup.createdAtUnix = createdAt;
+    backup.catalogModifiedAtUnix = createdAt;  // made right after the library was written
     backup.libraryFingerprint = fingerprintLibrary(library).serialize();
     backup.databaseFingerprints = {{"PIONEER/rekordbox/export.pdb", "db-" + path}};
     return backup;
@@ -105,7 +107,7 @@ void cancelledAndKeptIsNotNewer()
     StickBackupAdviceInput input;
     input.hasLibrary = true;
     input.stickIdentifier = "uuid-stick";
-    input.catalogModifiedAtUnix = static_cast<std::int64_t>(std::time(nullptr)) - 60;
+    input.catalogModifiedAtUnix = static_cast<std::int64_t>(std::time(nullptr)) - 120;
     input.liveFingerprint = fingerprintLibrary(makeLibrary(320, 1));
     input.backups = {RestoreStickBackup::describe(options.archivePath)};
     assert(input.backups[0].status == BackupStatus::Complete);
@@ -546,6 +548,85 @@ int main()
         assert(picks({newer, own}, StickBackupAdvice::State::Current) == "OWN");
         own.status = seabass::infrastructure::stick_backup::BackupStatus::PartialSkipped;
         assert(picks({clones, own}, StickBackupAdvice::State::Outdated) == "OWN");
+    }
+
+    // The stick was edited after its own backup, and an older clone of it was
+    // backed up after that: the backup made last holds the older library, and
+    // must not go over the edits (#526).
+    for (const bool cuesDiffer : {false, true}) {
+        std::vector<Track> edited = libraryB;
+        if (cuesDiffer) {
+            // Every cue: a few moved ones still read as the same state.
+            for (Track &track : edited) {
+                for (auto &cue : track.cues) {
+                    cue.positionMs += 500.0;
+                }
+            }
+        }
+        StickBackupAdviceInput input;
+        input.hasLibrary = true;
+        input.liveFingerprint = fingerprintLibrary(edited);
+        input.liveDatabaseFingerprints = {{"PIONEER/rekordbox/export.pdb", "db-edited"}};
+        input.catalogModifiedAtUnix = 1400;
+        StickBackupDescription clones = makeBackup("/b/clone.zip", "uuid-clone", "CLONE", 1500, libraryB);
+        clones.catalogModifiedAtUnix = 800;
+        StickBackupDescription own = makeBackup("/b/own.zip", "uuid-own", "OWN", 900, libraryB);
+        own.catalogModifiedAtUnix = 800;
+        input.backups = {clones, own};
+        StickBackupAdvice advice = adviseStickBackup(input);
+        std::cout << "edited, then its clone backed up" << (cuesDiffer ? ", other cues" : "") << ": "
+                  << toString(advice.state) << ", " << advice.detail << std::endl;
+        assert(advice.state == StickBackupAdvice::State::Outdated);
+        assert(advice.updateSource.kind == Kind::None);
+        assert(advice.detail.find(cuesDiffer ? "the cues differ" : "has changed since its last backup") != std::string::npos);
+
+        // The same time to within what FAT keeps, or not known: no update
+        // is offered, and that it cannot be told is said.
+        for (const std::int64_t libraryAt : {1400, 1402, 1398, 0}) {
+            input.backups[0].catalogModifiedAtUnix = libraryAt;
+            advice = adviseStickBackup(input);
+            assert(advice.state == StickBackupAdvice::State::Outdated);
+            assert(advice.updateSource.kind == Kind::None);
+            assert(advice.detail == "The library is not the one in its last backup, and Seabass cannot tell which is newer.");
+        }
+        input.backups[0].catalogModifiedAtUnix = 1403;
+        assert(adviseStickBackup(input).state == StickBackupAdvice::State::BehindBackup);
+        assert(adviseStickBackup(input).updateSource.kind == Kind::DiskBackup);
+
+        // Beside a stick with a newer library than that backup, which was
+        // made after it: the stick.
+        input.catalogModifiedAtUnix = 700;
+        input.backups[0].catalogModifiedAtUnix = 800;
+        input.peers = {makePeer("/m/peer", "PEER", libraryB, "db-peer", 1200, 0)};
+        advice = adviseStickBackup(input);
+        assert(advice.updateSource.kind == Kind::Stick);
+        assert(!advice.diverged);
+        // And with this stick edited since too, its changes would be lost:
+        // warned, though the backup was made after both.
+        input.catalogModifiedAtUnix = 1100;
+        advice = adviseStickBackup(input);
+        assert(advice.updateSource.kind == Kind::Stick);
+        assert(advice.diverged);
+    }
+
+    // The stick holds its backup of today; its library was written while the
+    // player's clock was wrong, and looks older than last week's.
+    {
+        StickBackupAdviceInput input;
+        input.hasLibrary = true;
+        input.liveFingerprint = fingerprintLibrary(libraryB);
+        input.liveDatabaseFingerprints = {{"PIONEER/rekordbox/export.pdb", "db-/b/today.zip"}};
+        input.catalogModifiedAtUnix = 500;
+        StickBackupDescription today = makeBackup("/b/today.zip", "uuid-own", "OWN", 3000, libraryB);
+        today.catalogModifiedAtUnix = 500;
+        StickBackupDescription lastWeek = makeBackup("/b/lastweek.zip", "uuid-own", "OWN", 2000, libraryB);
+        lastWeek.catalogModifiedAtUnix = 1900;
+        input.backups = {today, lastWeek};
+        assert(adviseStickBackup(input).state == StickBackupAdvice::State::Current);
+        assert(adviseStickBackup(input).backupPath == "/b/today.zip");
+        // Another stick's from then can be the newer one all the same.
+        input.backups[1].stickIdentifier = "uuid-clone";
+        assert(adviseStickBackup(input).state == StickBackupAdvice::State::BehindBackup);
     }
 
     // A stick a clone wrote, whose database the clone changed after
