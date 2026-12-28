@@ -2188,6 +2188,10 @@ void LibraryEditSession::onSaveFinished()
                 infrastructure::UndoFingerprint marked =
                     had != m_undoFingerprints.end() ? had->second : infrastructure::undoFingerprintUnknown();
                 marked.changedSince = true;
+                // Written by another program during this save too (#514):
+                // the save said Undo Last Save brings it back, so the undo
+                // asks rather than refuses.
+                marked.changedDuringSave = marked.changedDuringSave || result.changedDuringSave.contains(key);
                 m_undoFingerprints.insert_or_assign(key, marked);
                 if (cutOffSave) {
                     cutOffSave->fingerprints.insert_or_assign(key, marked);

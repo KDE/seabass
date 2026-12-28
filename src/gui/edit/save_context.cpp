@@ -3723,35 +3723,70 @@ SaveContext::ChangedByOthers SaveContext::setAsideLogsOfLibrariesChangedByOthers
     // them to checkpoint as it closes, into the other program's database.
     // SQLite checkpoints on close only under an exclusive lock, which it
     // does not get while another connection has the database shared: one
-    // is kept open here until the logs are aside. Read-only, and it never
-    // checkpoints itself. Not for a database in rollback mode: there a
-    // reader would roll a -journal back into it, and a connection that
-    // closes with nothing open writes nothing.
+    // is kept open here until the writers are closed. Read-only, and it
+    // never checkpoints, not even as it closes itself. Not for a database
+    // in rollback mode: there a reader would roll a -journal back into it,
+    // and a connection that closes with nothing open writes nothing. Nor
+    // for one whose writer folds its own log (exportLibrary.db): its finish
+    // hook has closed it already without a checkpoint
+    // (OneLibraryCueWriter::leaveLogAlone()).
     std::vector<std::unique_ptr<infrastructure::SqliteHoldShared>> holds;
     for (const std::string &database : changed.databases) {
-        if (!infrastructure::sidecarHasContent(pathFromUtf8(database + "-wal"))) {
+        if (!infrastructure::sidecarHasContent(pathFromUtf8(database + "-wal"))
+            || m_walDatabases.contains(application::normalizedPathKey(database))) {
             continue;
         }
         holds.push_back(std::make_unique<infrastructure::SqliteHoldShared>(database));
-        if (!holds.back()->error().empty() && hasStick()) {
-            log().record("save: could not hold " + pathToUtf8(pathFromUtf8(database).filename())
-                         + " while the writers closed: " + holds.back()->error());
+        if (!holds.back()->error().empty()) {
+            changed.notHeld.push_back(database);
+            if (hasStick()) {
+                log().record("save: could not hold " + pathToUtf8(pathFromUtf8(database).filename())
+                             + " while the writers closed, so closing them may have played this save's log into it: "
+                             + holds.back()->error());
+            }
         }
     }
     closeWriters();
+    // Only now, with no connection of the save's open: Windows refuses to
+    // rename a file that is open, and the holds have the -wal open.
+    holds.clear();
     const std::size_t before = m_setAsideThisSave.size();
-    if (settled()) {
+    const bool settledNow = settled();
+    if (settledNow) {
         for (const std::string &database : changed.databases) {
             setAsideMixedSidecars(database, {});
+            // A log of the save's that stays beside a database that changed
+            // (it was not seen to be theirs alone, so it was not moved): a
+            // program that shares the database through SQLite may have
+            // played the save's frames in already, or be about to, and
+            // taking the log away would lose pages. It stays and is said.
+            // One they wrote to is theirs as well, and stays unsaid.
+            const std::string key = application::normalizedPathKey(database + "-wal");
+            if (!m_changedByOthers.contains(key) && !m_olderLogsStayed.contains(key)
+                && infrastructure::sidecarHasContent(pathFromUtf8(database + "-wal"))) {
+                m_maybeOlderLogsStayed[key] = database;
+            }
         }
     }
-    holds.clear();
     changed.setAside.assign(m_setAsideThisSave.begin() + static_cast<std::ptrdiff_t>(before), m_setAsideThisSave.end());
     if (hasStick()) {
         for (const std::string &database : changed.databases) {
-            log().record("save: " + pathToUtf8(pathFromUtf8(database).filename())
-                         + " was changed by another program while this save waited; the save stands, and this "
-                           "save's own log is not left beside it");
+            const std::string name = pathToUtf8(pathFromUtf8(database).filename());
+            const std::string wal = application::normalizedPathKey(database + "-wal");
+            std::string logIs;
+            if (!settledNow) {
+                logIs = "the stick could not be looked at, so its logs were left as they were";
+            } else if (m_olderLogsStayed.contains(wal)) {
+                logIs = "this save's own log would not move and is still beside it";
+            } else if (m_maybeOlderLogsStayed.contains(wal)) {
+                logIs = "the log beside it stays, as it may hold this save's frames or be shared with that program";
+            } else if (m_changedByOthers.contains(wal)) {
+                logIs = "the log beside it was written by that program too, and stays";
+            } else {
+                logIs = "no log of this save's is left beside it";
+            }
+            log().record("save: " + name + " was changed by another program while this save waited; the save stands, and "
+                         + logIs);
         }
     }
     return changed;

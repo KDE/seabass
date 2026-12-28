@@ -734,19 +734,26 @@ public:
     QString maybeOlderLogsBeside() const;
     // At the end of a save that landed (#514): the databases of this save
     // another program changed while one of its waits looked
-    // (changedByOthers()), each with Seabass's own log moved away from it as
-    // a rollback does (setAsideMixedSidecars()); one that may be theirs stays
-    // (maybeOlderLogsBeside()), one that would not move is in
-    // olderLogsBeside(). Closes the writers first. In WAL mode the last
-    // connection to close plays its -wal into the database, also one moved
-    // aside, whose file it still has open: a connection of its own that
-    // never checkpoints keeps the database shared until the logs are aside,
-    // so the writers' closing leaves the database as that program wrote it.
-    // Looks at nothing anew: what the waits saw is what it acts on.
+    // (changedByOthers()). Seabass's own log is moved away from one as a
+    // rollback does (setAsideMixedSidecars()) only where it is sure the log
+    // is the save's and not the database's as it is now: where that program
+    // was seen to have the database to itself. Anywhere else a log of the
+    // save's stays, as a program that shares the database through SQLite may
+    // have played it in already, and is said (maybeOlderLogsBeside()); one
+    // that would not move is in olderLogsBeside(). Closes the writers first.
+    // In WAL mode the last connection to close plays its -wal into the
+    // database: a connection of its own that never checkpoints keeps the
+    // database shared until the writers are closed, then closes itself
+    // without a checkpoint, and only then is anything moved, as Windows
+    // refuses to rename an open file. Looks at nothing anew: what the waits
+    // saw is what it acts on.
     struct ChangedByOthers
     {
         std::vector<std::string> databases;
         std::vector<std::string> setAside;  // the .seabass-stale files made
+        // Of `databases`, those the hold could not hold as the writers
+        // closed: Seabass's log may have been played into them.
+        std::vector<std::string> notHeld;
     };
     ChangedByOthers setAsideLogsOfLibrariesChangedByOthers();
 

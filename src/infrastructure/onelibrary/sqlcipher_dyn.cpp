@@ -42,6 +42,7 @@ using ErrmsgFn = const char *(*)(sqlite3 *);
 using ExtendedErrcodeFn = int (*)(sqlite3 *);
 using BusyTimeoutFn = int (*)(sqlite3 *, int);
 using InitializeFn = int (*)();
+using DbConfigFn = int (*)(sqlite3 *, int, ...);
 
 // SQLite's own convention for "the string is only valid for the duration
 // of this call -- make your own copy" (as opposed to SQLITE_STATIC).
@@ -203,6 +204,7 @@ struct SqlCipherLibrary::Fns
     ExtendedErrcodeFn extendedErrcode;
     BusyTimeoutFn busyTimeout;
     InitializeFn initialize;
+    DbConfigFn dbConfig;
 };
 
 namespace
@@ -265,6 +267,7 @@ SqlCipherLibrary::SqlCipherLibrary()
                 resolve<ExtendedErrcodeFn>(mod, "sqlite3_extended_errcode"),
                 resolve<BusyTimeoutFn>(mod, "sqlite3_busy_timeout"),
                 resolve<InitializeFn>(mod, "sqlite3_initialize"),
+                resolve<DbConfigFn>(mod, "sqlite3_db_config"),
             };
         } catch (const std::exception &e) {
             missingSymbol = e.what();
@@ -408,6 +411,13 @@ int SqlCipherLibrary::extendedErrcode(sqlite3 *db) const
 int SqlCipherLibrary::busyTimeout(sqlite3 *db, int milliseconds) const
 {
     return m_fns->busyTimeout(db, milliseconds);
+}
+int SqlCipherLibrary::noCheckpointOnClose(sqlite3 *db) const
+{
+    // SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE (SQLite 3.16, older than any
+    // SQLCipher 4), spelled out as the rest of this file does.
+    constexpr int NoCheckpointOnClose = 1006;
+    return m_fns->dbConfig(db, NoCheckpointOnClose, 1, static_cast<int *>(nullptr));
 }
 
 SqlCipherDb::SqlCipherDb(const SqlCipherLibrary &lib, const std::string &path, bool readOnly) : m_lib(lib)

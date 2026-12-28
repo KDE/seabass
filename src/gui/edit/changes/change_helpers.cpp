@@ -917,6 +917,15 @@ infrastructure::onelibrary::OneLibraryCueWriter &sharedOneLibraryWriter(
                 // that did not happen is a warning the save carries either
                 // way. ok is unused now -- the answer does not depend on it.
                 (void)ok;
+                // Not into a database another program wrote while the save
+                // waited (#514): the log stays, and the end of the save says
+                // so. Asked here, before the fold, which is the moment this
+                // writer would play its log into theirs.
+                if (onLiveFile && ctx.changedByOthers(live->dbPath())) {
+                    live->leaveLogAlone();
+                    live->finishWriting();
+                    return;
+                }
                 // On the stick's own file the fold is a cost of writing
                 // edits one by one, which the next save plans with.
                 const bool measure = onLiveFile && live->hasWritten();

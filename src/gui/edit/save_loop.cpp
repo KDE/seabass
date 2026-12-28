@@ -148,7 +148,12 @@ QString keepImportLevel(SaveContext &ctx, bool wanted, bool roomCounted)
 // and, if they are apart, put Engine at the sequence the pdb really has.
 // Engine's database was backed up by the step above; this is a single
 // row of it.
-QString settleImportLevel(SaveContext &ctx)
+//
+// `mayWrite` false: another program changed Engine's database while the save
+// waited (#514). Nothing is written into it then, not even this row, which in
+// WAL mode would go into Seabass's log over that program's database; where
+// the two are apart, that is said.
+QString settleImportLevel(SaveContext &ctx, bool mayWrite)
 {
     // From a copy where a read-only open would write beside m.db, as in
     // keepImportLevel(): only markRekordboxLibraryImported() below writes.
@@ -169,6 +174,15 @@ QString settleImportLevel(SaveContext &ctx)
     if (!now.hasEngineLibrary || !now.hasRekordboxLibrary || !now.error.empty() || importLevel(now)) {
         return {};
     }
+    const QString notLevel = QStringLiteral(
+        "Engine's record of the rekordbox import does not match export.pdb after this save, so a Denon player may "
+        "offer to import the rekordbox library over the Engine one. Library Health can mark it imported (%1)");
+    if (!mayWrite) {
+        ctx.log().record("engine import counter: left at " + std::to_string(now.engineCounter)
+                         + ", apart from export.pdb's " + std::to_string(now.librarySequence)
+                         + ": another program changed m.db during this save");
+        return notLevel.arg(QStringLiteral("another program changed the Engine library during this save"));
+    }
     std::string error;
     if (infrastructure::engine::markRekordboxLibraryImported(ctx.enginePath().toStdString(), now.librarySequence,
                                                             &error)) {
@@ -185,10 +199,7 @@ QString settleImportLevel(SaveContext &ctx)
                          + " to match export.pdb as it landed");
         return {};
     }
-    return QStringLiteral("Engine's record of the rekordbox import does not match export.pdb after this save, so "
-                          "a Denon player may offer to import the rekordbox library over the Engine one. Library "
-                          "Health can mark it imported (%1)")
-        .arg(QString::fromStdString(error));
+    return notLevel.arg(QString::fromStdString(error));
 }
 
 bool allSaveWithoutUndoCopy(const std::vector<std::shared_ptr<PendingChange>> &changes)
@@ -954,7 +965,11 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     const bool nothingRun = result.cancelled && result.appliedIds.isEmpty();
     const bool levelImport = importLevelWanted && !nothingRun;
     save_activity::stage(QStringLiteral("loop: keeping the import level"));
-    QString importWarning = ctx.saveFailed() ? QString() : keepImportLevel(ctx, levelImport, engineCounted());
+    // Nothing into an Engine database another program changed while the save
+    // waited (#514): settleImportLevel() says where the two stay apart.
+    QString importWarning = ctx.saveFailed()
+        ? QString()
+        : keepImportLevel(ctx, levelImport && !ctx.changedByOthers(engineDatabase), engineCounted());
 
     // ok means "the whole batch went through". A cancel hands the hooks
     // false, so a scratch copy commits what completed; a failed save
@@ -1018,7 +1033,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         }
     }
     if (levelImport && importWarning.isEmpty() && !ctx.saveFailed()) {
-        importWarning = settleImportLevel(ctx);
+        importWarning = settleImportLevel(ctx, !ctx.changedByOthers(engineDatabase));
     }
 
     // The records of what the save did, read from the stick as the save
@@ -1180,6 +1195,18 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                                   .arg(which, productName(domain::product_names::kRekordbox),
                                        productName(domain::product_names::kEngineDj),
                                        plural ? QStringLiteral("the libraries") : QStringLiteral("the library"));
+            // The hold that keeps the writers from checkpointing as they
+            // closed did not hold: Seabass's log may be in their database.
+            if (!changed.notHeld.empty()) {
+                bool notHeldPlural = false;
+                const QString notHeld = namedOnStick(changed.notHeld, ctx.stickRoot(), &notHeldPlural);
+                warning += QStringLiteral(" Seabass could not keep its own log of %1 out of %2 as it closed %2, so %3 "
+                                          "may be damaged. Check %2 in Library Health; the backup taken before this "
+                                          "save still holds %2 as %4.")
+                               .arg(notHeld, notHeldPlural ? QStringLiteral("them") : QStringLiteral("it"),
+                                    notHeldPlural ? QStringLiteral("the libraries") : QStringLiteral("the library"),
+                                    notHeldPlural ? QStringLiteral("they were") : QStringLiteral("it was"));
+            }
             // Rare: the log would not move, or may be the other program's own.
             if (const QString beside = ctx.olderLogsBeside(); !beside.isEmpty()) {
                 warning += QStringLiteral(" Seabass could not move its own log away from %1, so the next program that "

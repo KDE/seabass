@@ -15,7 +15,8 @@ namespace seabass::infrastructure
 // there, no other connection of this process plays its -wal into the
 // database as it closes, and it leaves the -wal where it is. Opened only on
 // a database with a -wal: in rollback mode a reader would roll a -journal
-// back into the database.
+// back into the database. Plain SQLite only: exportLibrary.db's writer
+// closes without a checkpoint itself (OneLibraryCueWriter::leaveLogAlone()).
 class SqliteHoldShared
 {
 public:
@@ -23,8 +24,12 @@ public:
     ~SqliteHoldShared();
     SqliteHoldShared(const SqliteHoldShared &) = delete;
     SqliteHoldShared &operator=(const SqliteHoldShared &) = delete;
-    // Empty when it holds the database; else what SQLite said.
+    // Empty when it holds the database; else what SQLite said, and it may
+    // not: the caller says so (#514).
     const std::string &error() const { return m_error; }
+    // How long it waits for another connection to let go before it gives
+    // up: a few seconds, as the writers it outlives wait.
+    static constexpr int BusyTimeoutMs = 3000;
 
 private:
     void *m_handle = nullptr;  // sqlite3*, kept out of this header

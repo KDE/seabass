@@ -102,6 +102,9 @@ public:
     std::string errmsg(sqlite3 *db) const;
     int extendedErrcode(sqlite3 *db) const;
     int busyTimeout(sqlite3 *db, int milliseconds) const;
+    // From now on `db` never checkpoints as it closes, not even as the last
+    // connection: its -wal is left as it is (#514).
+    int noCheckpointOnClose(sqlite3 *db) const;
 
 private:
     // Empty when the loaded library reports at least this SQLCipher major

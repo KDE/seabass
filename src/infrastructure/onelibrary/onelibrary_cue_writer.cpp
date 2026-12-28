@@ -5325,6 +5325,20 @@ void OneLibraryCueWriter::finishWriting()
     // non-ROW result the same way, so every attempt at classifying ended up
     // either failing good saves or warning about them. What matters is not
     // why the fold did not happen but whether it did.
+    if (m_leaveLogAlone) {
+        // Not one checkpoint into a database another program wrote: neither
+        // the fold below nor the one SQLite makes as the last connection
+        // closes. Set on every connection of this writer before any closes.
+        for (const std::unique_ptr<SqlCipherDb> *db : {&m_verifyDb, &m_writeDb}) {
+            if (*db) {
+                (void)(*db)->lib().noCheckpointOnClose((*db)->handle());
+            }
+        }
+        m_verifyDb.reset();
+        m_writeDb.reset();
+        m_finished = true;
+        return;
+    }
     m_verifyDb.reset();
     // Advisory, and inside its own try: exec() throws on any non-OK rc,
     // and a throw here would reach runFinishHooks as an ERROR -- the one
