@@ -80,6 +80,11 @@ std::vector<std::vector<int>> sameLoopOnPads(const Track &track, const Track &ot
 //   loop is nothing tells either.
 // The text names the pads and what to do: "Engine DJ has the same loop on
 // pads 1 and 4. Delete one of them in Browse Library, then Sync again".
+// That only where the loops are within 60 ms of each other (the last
+// check's rule 3); loops farther apart (half and a quarter beat from one
+// start) are two loops: "Engine DJ's loops on pads 2 (2:00.000 to
+// 2:00.234) and 3 (2:00.000 to 2:00.117) are too close together for
+// Seabass to tell apart, so it leaves the cues of this track alone".
 std::string sameLoopHoldOut(const Track &engine, const Track &other, double withinMs);
 
 }  // namespace seabass::domain

@@ -567,7 +567,12 @@ bool holdsOnPad(const std::vector<CuePoint> &cues, const CuePoint &loop, double 
 
 }  // namespace
 
-std::vector<std::vector<int>> sameLoopOnPads(const Track &track, const Track &other, double withinMs)
+namespace
+{
+
+// The loops of `track` that are one loop on two pads or more (see
+// sameLoopOnPads), each group's loops one a pad, lowest pad first.
+std::vector<std::vector<CuePoint>> sameLoopGroups(const Track &track, const Track &other, double withinMs)
 {
     std::vector<CuePoint> loops;
     for (const CuePoint &cue : counted(track.cues)) {
@@ -605,58 +610,110 @@ std::vector<std::vector<int>> sameLoopOnPads(const Track &track, const Track &ot
             }
         }
     }
-    std::vector<std::vector<int>> out;
+    std::vector<std::vector<CuePoint>> out;
     for (std::size_t i = 0; i < loops.size(); ++i) {
         if (group[i] != static_cast<int>(i)) {
             continue;
         }
-        std::vector<int> pads;
+        std::vector<CuePoint> members;
         for (std::size_t j = 0; j < loops.size(); ++j) {
-            if (group[j] == static_cast<int>(i)
-                && std::find(pads.begin(), pads.end(), loops[j].hotCueNumber) == pads.end()) {
-                pads.push_back(loops[j].hotCueNumber);
+            const bool padListed = std::any_of(members.begin(), members.end(), [&](const CuePoint &c) {
+                return c.hotCueNumber == loops[j].hotCueNumber;
+            });
+            if (group[j] == static_cast<int>(i) && !padListed) {
+                members.push_back(loops[j]);
             }
         }
         // Held by `other` pad for pad, the same loop on the same pads, it
         // is one way to read and nothing to place: it is left to plan.
-        const bool padForPad = std::all_of(pads.begin(), pads.end(), [&](int pad) {
-            return std::any_of(loops.begin(), loops.end(), [&](const CuePoint &mine) {
-                return group[&mine - loops.data()] == static_cast<int>(i) && mine.hotCueNumber == pad
-                    && holdsOnPad(counted(other.cues), mine, withinMs);
-            });
+        const bool padForPad = std::all_of(members.begin(), members.end(), [&](const CuePoint &mine) {
+            return holdsOnPad(counted(other.cues), mine, withinMs);
         });
-        if (pads.size() > 1 && !padForPad) {
-            out.push_back(std::move(pads));
+        if (members.size() > 1 && !padForPad) {
+            out.push_back(std::move(members));
         }
+    }
+    return out;
+}
+
+}  // namespace
+
+std::vector<std::vector<int>> sameLoopOnPads(const Track &track, const Track &other, double withinMs)
+{
+    std::vector<std::vector<int>> out;
+    for (const std::vector<CuePoint> &loops : sameLoopGroups(track, other, withinMs)) {
+        std::vector<int> pads;
+        for (const CuePoint &loop : loops) {
+            pads.push_back(loop.hotCueNumber);
+        }
+        out.push_back(std::move(pads));
     }
     return out;
 }
 
 std::string sameLoopHoldOut(const Track &engine, const Track &other, double withinMs)
 {
-    const auto list = [](const std::vector<int> &numbers) {
+    const auto list = [](const std::vector<std::string> &items) {
         std::string text;
-        for (std::size_t i = 0; i < numbers.size(); ++i) {
-            text += (i == 0 ? "" : i + 1 == numbers.size() ? " and " : ", ") + std::to_string(numbers[i]);
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            text += (i == 0 ? "" : i + 1 == items.size() ? " and " : ", ") + items[i];
         }
         return text;
     };
-    const auto say = [&](const Track &side, const std::vector<std::vector<int>> &pads, const std::string &where) {
-        std::string text = catalogDisplayName(side.format) + " has the same loop on pads " + list(pads.front());
-        for (std::size_t i = 1; i < pads.size(); ++i) {
-            text += ", and another on pads " + list(pads[i]);
+    // Round 6 (review 5, M2): "the same loop" only where every two of the
+    // group are within the 60 ms of the last check's rule 3. Loops of half
+    // and a quarter beat from one start are two loops, too close together
+    // for Seabass to tell apart: named with their places, and no advice
+    // to delete either.
+    const double sameMs = std::min(withinMs, CueFallbackToleranceMs);
+    const auto say = [&](const Track &side, const std::vector<std::vector<CuePoint>> &groups, const std::string &where) {
+        std::vector<std::vector<CuePoint>> same;
+        std::vector<std::vector<CuePoint>> close;
+        for (const std::vector<CuePoint> &loops : groups) {
+            const bool allSame = std::all_of(loops.begin(), loops.end(), [&](const CuePoint &a) {
+                return std::all_of(loops.begin(), loops.end(), [&](const CuePoint &b) { return atPlace(a, b, sameMs); });
+            });
+            (allSame ? same : close).push_back(loops);
         }
-        const bool one = pads.size() == 1 && pads.front().size() == 2;
+        const std::string name = catalogDisplayName(side.format);
+        std::string text;
+        if (!close.empty()) {
+            text = name + "'s loops on pads ";
+            for (std::size_t i = 0; i < close.size(); ++i) {
+                std::vector<std::string> pads;
+                for (const CuePoint &loop : close[i]) {
+                    pads.push_back(std::to_string(loop.hotCueNumber) + " (" + place(loop.positionMs) + " to "
+                                   + place(loop.loopEndMs) + ")");
+                }
+                text += (i == 0 ? "" : ", and on pads ") + list(pads);
+            }
+            text += " are too close together for Seabass to tell apart, so it leaves the cues of this track alone";
+        }
+        if (same.empty()) {
+            return text;
+        }
+        text += close.empty() ? name + " has the same loop on pads " : ". " + name + " also has the same loop on pads ";
+        for (std::size_t i = 0; i < same.size(); ++i) {
+            std::vector<std::string> pads;
+            for (const CuePoint &loop : same[i]) {
+                pads.push_back(std::to_string(loop.hotCueNumber));
+            }
+            text += (i == 0 ? "" : ", and another on pads ") + list(pads);
+        }
+        if (!close.empty()) {
+            return text;  // deleting one would not let the track be synced
+        }
+        const bool one = same.size() == 1 && same.front().size() == 2;
         return text + (one ? ". Delete one of them" : ". Keep one pad of each loop and delete the others") + where;
     };
-    if (const auto pads = sameLoopOnPads(engine, other, withinMs); !pads.empty()) {
-        return say(engine, pads, " in Browse Library, then Sync again");
+    if (const auto groups = sameLoopGroups(engine, other, withinMs); !groups.empty()) {
+        return say(engine, groups, " in Browse Library, then Sync again");
     }
     const bool engineHasLoop = std::any_of(engine.cues.begin(), engine.cues.end(), [](const CuePoint &c) {
         return onPad(c) && c.isLoop && !isJunkCue(c);
     });
-    if (const auto pads = sameLoopOnPads(other, engine, withinMs); !pads.empty() && engineHasLoop) {
-        return say(other, pads, " in " + catalogDisplayName(other.format) + ", export the track again, then Sync again");
+    if (const auto groups = sameLoopGroups(other, engine, withinMs); !groups.empty() && engineHasLoop) {
+        return say(other, groups, " in " + catalogDisplayName(other.format) + ", export the track again, then Sync again");
     }
     return {};
 }

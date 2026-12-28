@@ -809,8 +809,11 @@ void tryShape(const Shape &shape, bool engineIsA)
         // planning, on purpose (rare, and said); the last check's own
         // hold-outs are named, the aim is none.
         if (plan.lastCheck == "the same loop on two pads") {
-            ++counts[plan.reasonText.rfind("Engine DJ has", 0) == 0 ? "held out: the same loop on two Engine DJ pads"
-                                                                     : "held out: the same loop on two rekordbox pads"];
+            // Round 6: loops within 60 ms are the same loop, farther
+            // apart they are too close together to tell apart.
+            const bool tooClose = plan.reasonText.find(" too close together ") != std::string::npos;
+            ++counts[std::string(tooClose ? "held out: loops too close to tell apart" : "held out: the same loop")
+                     + (plan.reasonText.rfind("Engine DJ", 0) == 0 ? " on two Engine DJ pads" : " on two rekordbox pads")];
         } else {
             ++counts["held out by the last check, rule " + plan.lastCheck.substr(0, 1)];
             heldOutShapes[where] = plan.lastCheck;

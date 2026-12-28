@@ -1018,8 +1018,14 @@ void run()
                 const SyncPlan plan = planOf(x, e, engineIsA);
                 check(plan.reason == SyncPlan::Reason::LoopsHeldOut && writesNothing(plan), name,
                       "held out, nothing offered" + said(plan));
-                check(contains(plan.reasonText, "rekordbox has the same loop on pads 3 and 6"), name,
-                      "names pads 3 and 6" + said(plan));
+                // Round 6 (review 5, M2): 100 ms apart, they are two loops
+                // too close together to tell apart, not the same loop.
+                const std::string says = three == 2268.0
+                    ? std::string("rekordbox has the same loop on pads 3 and 6")
+                    : std::string("rekordbox's loops on pads 3 (0:02.368 to 0:02.721) and 6 (0:02.268 to 0:02.721) are "
+                                  "too close together for Seabass to tell apart, so it leaves the cues of this track "
+                                  "alone");
+                check(contains(plan.reasonText, says), name, "says \"" + says + "\"" + said(plan));
             }
             std::cout << name << " done\n";
         }
