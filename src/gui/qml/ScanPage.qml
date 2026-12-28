@@ -4421,6 +4421,8 @@ Page {
         escapeWanted: root.importCancellableByEscape || root.dragging
         busy: scanController.busy
         onFollowRequested: root.followSelection()
+        // Under the row, beside its cover: the pointer may be anywhere.
+        onMenuRequested: row => root.openTrackMenu(row, row, Qt.point(root.trackRowInset + root.artworkColumnWidth, row.height))
         onDetailsRequested: sourceId => {
             if (!scanController.busy && sourceId !== root.detailsSourceId) {
                 root.openDetails(scanController.tracks.trackAt(scanController.tracks.indexOfSourceId(sourceId)));
@@ -4503,8 +4505,16 @@ Page {
     }
 
     // The row's menu, at `at` (the row's menu button, or the row itself
-    // for a right click).
-    function openTrackMenu(row, at) {
+    // for a right click): where the pointer is, or at the point `place` of
+    // `at`, for the keyboard.
+    function openTrackMenu(row, at, place) {
+        const popUp = menu => {
+            if (place === undefined) {
+                menu.popup(at);
+            } else {
+                menu.popup(at, place.x, place.y);
+            }
+        };
         // A row the save wrote has nothing to offer until it is read.
         if (row.awaitingRead === true) {
             return;
@@ -4512,7 +4522,7 @@ Page {
         // A recording none of a track's actions (recordingRowText): its own.
         if (row.recording === true) {
             recordingMenu.row = row;
-            recordingMenu.popup(at);
+            popUp(recordingMenu);
             return;
         }
         // Set Genre says of a track no library has that it cannot be.
@@ -4520,7 +4530,7 @@ Page {
             root.trackEditController.readIndex(root.rekordboxPath, root.enginePath);
         }
         trackMenu.row = row;
-        trackMenu.popup(at);
+        popUp(trackMenu);
     }
 
     // Own Recordings' row has no playlist menu (no rename, no delete):
@@ -7210,6 +7220,7 @@ Page {
                 // every column after it off its rows.
                 Item {
                     objectName: "headerCell_actions"
+                    visible: root.browseTier >= 1
                     Layout.preferredWidth: root.actionsColumnWidth
                 }
                 // Over the rows' details arrow, for the same reason.
@@ -8186,10 +8197,13 @@ Page {
                         // The row's actions in one menu: merging, finding
                         // matches, and (a playlist shown) taking the
                         // track out of that playlist. A right
-                        // click on the row opens the same menu.
+                        // click on the row, a press and hold and the Menu
+                        // key open the same menu, so the narrowest list
+                        // leaves the button out (#564).
                         IconToolButton {
                             id: rowMenuButton
                             objectName: "trackRowMenuButton"
+                            visible: root.browseTier >= 1
                             text: "Track actions"
                             iconName: "application-menu"
                             Layout.preferredWidth: root.actionsColumnWidth
@@ -8204,8 +8218,11 @@ Page {
                                 : "Merge, find matching tracks" + (root.shownPlaylist.length > 0
                                 ? ", remove from this playlist" : "")
                             onClicked: root.openTrackMenu(trackDelegate, rowMenuButton)
-                            // Where the list is too narrow for the Cues column.
+                            // Where the list is too narrow for the Cues
+                            // column; on the arrow where it is too narrow
+                            // for this button.
                             Rectangle {
+                                parent: root.browseTier >= 1 ? rowMenuButton : rowDetailsButton
                                 objectName: "rowCuesUnsavedNarrow"
                                 visible: trackDelegate.cuesUnsaved && root.browseTier < 2
                                 anchors.right: parent.right

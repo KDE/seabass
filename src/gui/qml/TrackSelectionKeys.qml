@@ -5,7 +5,8 @@
 import QtQuick
 
 // The keyboard of Browse's track list (#564): the arrow keys and their kin
-// move the selection, Enter opens the details, Escape deselects. The
+// move the selection, Enter opens the details, the Menu key and Shift+F10
+// the row's menu, Escape deselects. The
 // selection itself is the model's (TrackListModel); this turns keys into it,
 // keeps the view's current row on it and brings it into view.
 //
@@ -30,6 +31,8 @@ Item {
     // The details, where they are open, are to show the selected track.
     signal followRequested()
     signal detailsRequested(string sourceId)
+    // The current row's menu; `row` is its item in the list.
+    signal menuRequested(var row)
 
     visible: false
 
@@ -130,6 +133,23 @@ Item {
         return -1;
     }
 
+    // Of the row the keyboard is on, selected first where it was not, as a
+    // right click does.
+    function openMenu() {
+        const row = root.currentRow();
+        if (row < 0) {
+            return;
+        }
+        if (root.currentSelectedRow() !== row) {
+            root.selectRow(row);
+        }
+        root.showCurrentRow();
+        const item = root.list.itemAtIndex(row);
+        if (item !== null) {
+            root.menuRequested(item);
+        }
+    }
+
     // Accepts the key when it did something with it. Shift is no other key
     // yet: a range comes with selecting several.
     function press(event) {
@@ -154,6 +174,11 @@ Item {
                 root.detailsRequested(root.tracks.currentSourceId);
                 event.accepted = true;
             }
+            return;
+        }
+        if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier) !== 0)) {
+            root.openMenu();
+            event.accepted = true;
             return;
         }
         const row = root.rowFor(event.key);
