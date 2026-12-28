@@ -732,7 +732,18 @@ TestCase {
         // 2422 before the empty-pad rule (12391d90): the fixture's 17
         // "Engine set pad N" rows were kept then and are writes onto
         // rekordbox now, so they are no longer Engine's own.
-        compare(page.controller.sectionCounts["engineOwnKept"], 2405);
+        // 2406 since #516 round 3 (M1): one track whose Engine pad holds a
+        // hot cue and a loop, with a record, differs from rekordbox and is
+        // held out with a row naming Sync Cue Points.
+        compare(page.controller.sectionCounts["engineOwnKept"], 2406);
+        let heldOut = 0;
+        for (let i = 0; i < rowCount(page); ++i) {
+            if (String(rowData(page, i, "reason")).indexOf("Sync them in Sync Cue Points") >= 0) {
+                ++heldOut;
+                compare(rowData(page, i, "section"), "engineOwnKept", "held out among Engine DJ's own");
+            }
+        }
+        compare(heldOut, 1, "the one track with a hot cue and a loop on a pad is held out");
         compare(page.controller.sectionCounts["engineOnlyPlaylists"], 17);
         compare(page.controller.sectionCounts["playlists"], 0);
         compare(page.controller.sectionCounts["membership"], 0);
