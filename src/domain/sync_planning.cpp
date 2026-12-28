@@ -2403,6 +2403,11 @@ SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
             // Each with its place, so the DJ knows which cue and which loop.
             std::string hotPlaces;
             std::string loopPlaces;
+            std::string loopSpans;  // without brackets, for "loop (a to b)"
+            // Round 6 (review 5, S3): a loop Engine holds is named as
+            // Engine DJ's, not as "the loop on pad 1 in rekordbox", which
+            // may hold another loop there.
+            bool enginesLoops = true;
             for (const int pad : noRoom) {
                 for (const CuePoint &cue : withoutJunkCues(scannedE.cues)) {
                     if (cue.kind == CuePoint::Kind::Hot && !cue.isLoop && cue.hotCueNumber == pad) {
@@ -2412,13 +2417,27 @@ SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
                 const std::vector<CuePoint> &written = result.direction == toX ? result.cuesToApply : ontoX;
                 if (const CuePoint *loop = loopOn(written, pad)) {
                     loopPlaces += (loopPlaces.empty() ? "" : ", ") + loopSpan(*loop);
+                    loopSpans += (loopSpans.empty() ? "" : ", ") + formatCuePosition(loop->positionMs) + " to "
+                        + formatCuePosition(loop->loopEndMs);
+                    const std::vector<CuePoint> engineCues = withoutJunkCues(scannedE.cues);
+                    enginesLoops = enginesLoops
+                        && std::any_of(engineCues.begin(), engineCues.end(), [&](const CuePoint &cue) {
+                               return isHotLoop(cue) && sameCuePlace(cue, *loop, tolerance.ms)
+                                   && std::abs(cue.loopEndMs - loop->loopEndMs) < tolerance.ms;
+                           });
+                } else {
+                    enginesLoops = false;
                 }
             }
             const bool one = noRoom.size() == 1;
-            const std::string text = engineName + "'s hot cue" + (one ? "" : "s")
-                + (hotPlaces.empty() ? "" : " (" + hotPlaces + ")") + " and the loop" + (one ? "" : "s") + " on pad"
-                + (one ? " " : "s ") + pads + " in " + other + (loopPlaces.empty() ? "" : " " + loopPlaces)
-                + " would share " + (one ? "that pad" : "those pads")
+            const std::string hotCues =
+                engineName + "'s hot cue" + (one ? "" : "s") + (hotPlaces.empty() ? "" : " (" + hotPlaces + ")");
+            const std::string share = enginesLoops
+                ? hotCues + " and loop" + (one ? "" : "s") + " (" + loopSpans + ") would share pad" + (one ? " " : "s ")
+                    + pads + " in " + other
+                : hotCues + " and the loop" + (one ? "" : "s") + " on pad" + (one ? " " : "s ") + pads + " in " + other
+                    + (loopPlaces.empty() ? "" : " " + loopPlaces) + " would share " + (one ? "that pad" : "those pads");
+            const std::string text = share
                 + ", and a player shows only one; every other pad holds a cue point. " + engineName
                 + "'s cues put the hot cue there and take the loop off " + other + ", so it stays on " + engineName
                 + " only; " + other
