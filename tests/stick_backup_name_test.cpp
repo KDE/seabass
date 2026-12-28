@@ -19,11 +19,13 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <system_error>
 
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/manage_stick_backups.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_backup_controller.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
 
@@ -249,6 +251,43 @@ int main(int argc, char **argv)
         fs::remove(secondOther);
         fs::rename(kept, third);
         std::cout << "ok: Replace it deletes the backup it names, and no other\n";
+    }
+
+    // ---- a backup still under the stick's label is called after its name,
+    // and its folder flushed then: it may be on a FAT drive (#542) ----
+    {
+        const fs::path dir = scratch / "Renamed";
+        const fs::path named = dir / "GIG.zip";
+        const fs::path labelled = dir / "MYSTICK.zip";
+        const auto open = [&](StickBackupController &page, int &count) {
+            QObject::connect(&page, &StickBackupController::previewChanged, [&count] { ++count; });
+            page.configure(QStringLiteral("MYSTICK"), pathToQString(stick / "PIONEER"), QString(), pathToQString(dir));
+            settle(page, count);
+        };
+        {
+            StickBackupController page;
+            int count = 0;
+            open(page, count);
+            page.setBackupName(QStringLiteral("GIG"));
+            settle(page, count);
+            page.backUp();
+            settle(page, count);
+        }
+        fs::rename(named, labelled);
+        int flushes = 0;
+        seabass::infrastructure::setDirectorySyncFailureForTests([&](const std::string &folder) {
+            if (seabass::pathFromUtf8(folder) == dir && fs::exists(named) && !fs::exists(labelled)) {
+                ++flushes;
+            }
+            return std::error_code();
+        });
+        StickBackupController page;
+        int count = 0;
+        open(page, count);
+        seabass::infrastructure::setDirectorySyncFailureForTests({});
+        assert(fs::exists(named) && !fs::exists(labelled) && endsWith(page.archivePath(), "GIG.zip"));
+        assert(flushes == 1 && "the folder is flushed once, after the rename");
+        std::cout << "ok: a backup called after its name has its folder flushed\n";
     }
 
     fs::remove_all(scratch, ec);
