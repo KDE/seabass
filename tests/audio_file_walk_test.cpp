@@ -66,6 +66,8 @@ int main()
 
     fs::path root = seabass::testing::scratchRoot() / "seabass_audio_file_walk_test";
     fs::remove_all(root);
+    // On such a disk the cases with a link leave the link out and say so.
+    const bool noLinks = seabass::testing::diskHoldsNoLinks(root.parent_path());
 
     // Case 2: a real nested tree. Audio at several depths is found with
     // its size; non-audio is ignored entirely.
@@ -112,7 +114,9 @@ int main()
     // CreateSymbolicLinkW itself (MinGW's std::filesystem makes none) and
     // needs Developer Mode or the symbolic link right there. Either link
     // that cannot be made fails the test.
-    {
+    if (noLinks) {
+        std::cout << "case 4 (links neither followed nor reported) NOT CHECKED here: this disk holds no links\n";
+    } else {
         fs::path outside = root / "outside";
         writeFile(outside / "elsewhere.mp3", "0123456789");
         const std::string notLinked = seabass::testing::linkFolder(outside, root / "Contents" / "linked-dir");
@@ -155,7 +159,9 @@ int main()
     // on the computer had every file there named as if it were on the
     // stick. Refused: nothing listed, incomplete, and why. A walk that
     // only reads (the folders offered for import) may still follow it.
-    {
+    if (noLinks) {
+        std::cout << "case 6 (a linked root) NOT CHECKED here: this disk holds no links\n";
+    } else {
         const fs::path stick = root / "linked-stick";
         const fs::path music = root / "music";
         writeFile(music / "Album" / "original.flac", "the user's own file");
@@ -209,8 +215,14 @@ int main()
         writeFile(tree / "b" / "notes.txt", "no");
         writeFile(root / "import-outside" / "far.m3u", "x");
         writeFile(root / "import-outside" / "far.mp3", "x");
-        const std::string dirWhy = seabass::testing::linkFolder(root / "import-outside", tree / "linked-dir");
-        const std::string fileWhy = seabass::testing::linkFile(root / "import-outside" / "far.m3u", tree / "linked.m3u");
+        std::string dirWhy;
+        std::string fileWhy;
+        if (noLinks) {
+            std::cout << "case 7: its links NOT CHECKED here: this disk holds no links\n";
+        } else {
+            dirWhy = seabass::testing::linkFolder(root / "import-outside", tree / "linked-dir");
+            fileWhy = seabass::testing::linkFile(root / "import-outside" / "far.m3u", tree / "linked.m3u");
+        }
         assert(dirWhy.empty() && fileWhy.empty() && "a check that cannot make its link has checked nothing");
 
         const auto r = walkImportFiles(seabass::pathToGenericUtf8(tree), CancellationToken());
@@ -232,8 +244,8 @@ int main()
         assert(!listed(tree / "linked-dir" / "far.m3u"));
         // The audio-only walk still sees no playlist file as audio.
         assert(walkAudioFiles(seabass::pathToGenericUtf8(tree), CancellationToken()).files.size() == 1);
-        assert(r.tree.linksLeftOut == 2);
-        assert(seabass::testing::unlinkFolder(tree / "linked-dir").empty());
+        assert(r.tree.linksLeftOut == (noLinks ? 0 : 2));
+        assert(noLinks || seabass::testing::unlinkFolder(tree / "linked-dir").empty());
         std::cout << "case 7 (import walk: audio + playlist files, links neither followed nor reported) OK\n";
     }
 
@@ -260,20 +272,25 @@ int main()
         writeFile(cloud / "here.mp3", "0123");
         writeFile(cloud / "online.mp3", "0123");
         writeFile(cloud / "online folder" / "in it.mp3", "0123");
-        assert(seabass::testing::linkFolder(cloud / "online folder", cloud / "linked").empty());
+        if (noLinks) {
+            std::cout << "case 8: its link NOT CHECKED here: this disk holds no links\n";
+        } else {
+            assert(seabass::testing::linkFolder(cloud / "online folder", cloud / "linked").empty());
+        }
+        const int links = noLinks ? 0 : 1;
         seabass::infrastructure::cloudEntriesForTesting() = [](const fs::path &path) {
             return path.filename() == "online.mp3" || path.filename() == "online folder";
         };
         const std::string inCloud = seabass::pathToGenericUtf8(cloud);
         const auto asEver = walkImportFiles(inCloud, CancellationToken()).tree;
-        assert(asEver.files.size() == 1 && found(asEver, cloud / "here.mp3") && asEver.linksLeftOut == 3);
+        assert(asEver.files.size() == 1 && found(asEver, cloud / "here.mp3") && asEver.linksLeftOut == 2 + links);
         assert(walkAudioFiles(inCloud, CancellationToken()).files.size() == 1);
         const auto listed = walkImportFiles(inCloud, CancellationToken(), LinkedRoot::Follow, {},
                                             seabass::infrastructure::cleanup::CloudEntries::List).tree;
         seabass::infrastructure::cloudEntriesForTesting() = nullptr;
-        assert(listed.files.size() == 3 && listed.linksLeftOut == 1 && !listed.incomplete);
+        assert(listed.files.size() == 3 && listed.linksLeftOut == links && !listed.incomplete);
         assert(found(listed, cloud / "online.mp3") && found(listed, cloud / "online folder" / "in it.mp3"));
-        assert(seabass::testing::unlinkFolder(cloud / "linked").empty());
+        assert(noLinks || seabass::testing::unlinkFolder(cloud / "linked").empty());
         std::cout << "case 8 (Opus for the caller that asks for it, never in the shared list) OK\n";
     }
 
