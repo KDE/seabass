@@ -109,21 +109,23 @@ private:
 class NamedChange : public OrderedChange
 {
 public:
-    NamedChange(QString id, QString edits, QStringList removes, QStringList makes, QStringList keys = {})
+    NamedChange(QString id, QString edits, QStringList removes, QStringList makes, QStringList keys = {}, bool folder = false)
         : OrderedChange(std::move(id), false, std::make_shared<QStringList>(), true), m_edits(std::move(edits)),
-          m_removes(std::move(removes)), m_makes(std::move(makes)), m_keys(std::move(keys))
+          m_removes(std::move(removes)), m_makes(std::move(makes)), m_keys(std::move(keys)), m_folder(folder)
     {
     }
     QString playlistEdited() const override { return m_edits; }
     QStringList playlistNamesRemoved() const override { return m_removes; }
     QStringList playlistNamesMade() const override { return m_makes; }
     QStringList unitKeys() const override { return QStringList{id()} + m_keys; }
+    bool takesPlaylistsInsideAlong() const override { return m_folder; }
 
 private:
     QString m_edits;
     QStringList m_removes;
     QStringList m_makes;
     QStringList m_keys;
+    bool m_folder;
 };
 
 // A staged change that writes nothing. apply() waits for `release` when
@@ -3317,9 +3319,9 @@ int main(int argc, char **argv)
             return std::make_unique<NamedChange>(named(name), QLatin1String(playlist),
                                                  QStringList{QLatin1String(playlist)}, QStringList());
         };
-        const auto renamed = [&](const char *name, const char *from, const char *to) {
-            return std::make_unique<NamedChange>(named(name), QLatin1String(from),
-                                                 QStringList{QLatin1String(from)}, QStringList{QLatin1String(to)});
+        const auto renamed = [&](const char *name, const char *from, const char *to, bool folder = false) {
+            return std::make_unique<NamedChange>(named(name), QLatin1String(from), QStringList{QLatin1String(from)},
+                                                 QStringList{QLatin1String(to)}, QStringList(), folder);
         };
         const auto made = [&](const char *name, const char *playlist) {
             return std::make_unique<NamedChange>(named(name), QLatin1String(playlist), QStringList(),
@@ -3356,10 +3358,11 @@ int main(int argc, char **argv)
 
             // Inside a folder that is renamed.
             stage(edit("a", "F/P"));
-            stage(renamed("rename F", "F", "G"));
+            stage(renamed("rename F", "F", "G", true));
+            stage(edit("into G/P", "G/P"));
             stage(edit("b", "FF"));
             again(edit("a", "F/P"));
-            expect("the folder's rename follows", {"b", "a", "rename F"});
+            expect("the folder's rename follows", {"b", "a", "rename F", "into G/P"});
             session->discard();
 
             // A rename, and all that is said by the new name.

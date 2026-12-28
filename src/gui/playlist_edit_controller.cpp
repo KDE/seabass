@@ -4396,6 +4396,7 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath,
                                                                     name.toStdString(), libraries,
                                                                     toStdTitles(fromTitles));
                change->sayLeftAlone(folders, others);  // said by the save's summary as well
+               change->holdsOthers(!inside.isEmpty());
                if (!m_session->stage(std::move(change))) {
                    return;
                }

@@ -15,6 +15,7 @@
 
 #include <QDir>
 #include <QPointer>
+#include <QSet>
 #include <QTimer>
 #include <QUrl>
 #include <QtConcurrent>
@@ -487,33 +488,52 @@ bool LibraryEditSession::editsBrowsedBackup() const
 
 namespace
 {
-// By spelling, so that a doubt only keeps two changes in the order they
-// were staged.
-bool samePlaylistOrInside(const QString &a, const QString &b)
+// A playlist's path, and whether what is inside it is meant too. Only then
+// is another path inside it: a name may hold a "/" itself (#324).
+struct NamedPlaylist
 {
-    return a == b || a.startsWith(b + QLatin1Char('/')) || b.startsWith(a + QLatin1Char('/'));  // path-ok: see above
-}
+    QString path;
+    bool withInside = false;
+    bool operator==(const NamedPlaylist &) const = default;
+};
+using NamedPlaylists = std::vector<NamedPlaylist>;
 
-bool anyShared(const QStringList &some, const QStringList &others)
+bool shares(const NamedPlaylists &some, const NamedPlaylists &others)
 {
-    return std::any_of(some.begin(), some.end(), [&](const QString &a) {
-        return std::any_of(others.begin(), others.end(), [&](const QString &b) { return samePlaylistOrInside(a, b); });
+    const auto inside = [](const NamedPlaylist &a, const NamedPlaylist &b) {
+        return b.withInside && a.path.startsWith(b.path + QLatin1Char('/'));  // path-ok: a folder's, its contents go along
+    };
+    return std::any_of(some.begin(), some.end(), [&](const NamedPlaylist &a) {
+        return std::any_of(others.begin(), others.end(), [&](const NamedPlaylist &b) {
+            return a.path == b.path || inside(a, b) || inside(b, a);
+        });
     });
 }
 
-QStringList playlistsNamed(const PendingChange &change)
+NamedPlaylists namedIn(const PendingChange &change, const QStringList &paths)
 {
-    QStringList names = change.playlistNamesRemoved() + change.playlistNamesMade();
-    if (const QString edited = change.playlistEdited(); !edited.isEmpty()) {
-        names << edited;
+    NamedPlaylists named;
+    for (const QString &path : paths) {
+        named.push_back({path, change.takesPlaylistsInsideAlong()});
     }
-    return names;
+    return named;
+}
+
+NamedPlaylists playlistsNamed(const PendingChange &change)
+{
+    NamedPlaylists named = namedIn(change, change.playlistNamesRemoved() + change.playlistNamesMade());
+    if (const QString edited = change.playlistEdited(); !edited.isEmpty()) {
+        named.push_back({edited, false});
+    }
+    return named;
 }
 
 // `again` is staged again and goes last. Taken out of `changes` from
 // `from` on, to go behind it: what takes away the playlist it edits (a
 // delete, a rename), as that would leave it nothing to edit, and what then
-// has to stay behind those. In the order they are in.
+// has to stay behind those, each unit whole
+// (PendingChange::unitKeys()): a cancel lets the rest of a unit land, and
+// it must not need what the cancel stops. In the order they are in.
 std::vector<std::shared_ptr<PendingChange>> takeWhatFollows(std::vector<std::shared_ptr<PendingChange>> &changes,
                                                             std::size_t from, const PendingChange &again)
 {
@@ -523,28 +543,64 @@ std::vector<std::shared_ptr<PendingChange>> takeWhatFollows(std::vector<std::sha
     if (placedApart(again)) {
         return taken;
     }
-    const QStringList edited = playlistsNamed(again);
-    const QStringList made = again.playlistNamesMade();
-    QStringList takenNames;
-    QStringList takenIds;
+    const NamedPlaylists edited = playlistsNamed(again);
+    const NamedPlaylists made = namedIn(again, again.playlistNamesMade());
+    const auto takesItAway = [&](const PendingChange &c) { return shares(namedIn(c, c.playlistNamesRemoved()), edited); };
+    if (made.empty() && std::none_of(changes.begin() + static_cast<std::ptrdiff_t>(from), changes.end(), [&](const auto &c) {
+            return !placedApart(*c) && takesItAway(*c);
+        })) {
+        return taken;
+    }
+    // A removal's own add stays ahead of it, and so does what makes the
+    // playlist that add goes into.
+    const QStringList own = again.unitKeys();
+    QStringList ownPlaylists;
     for (std::size_t i = from; i < changes.size(); ++i) {
-        const PendingChange &c = *changes[i];
-        if (placedApart(c)) {
-            continue;
+        if (own.contains(changes[i]->id())) {
+            ownPlaylists << changes[i]->playlistEdited();
         }
-        bool follows = anyShared(c.playlistNamesRemoved(), edited);
-        if (!follows && (!made.isEmpty() || !taken.empty())) {
-            const QStringList names = playlistsNamed(c);
-            follows = anyShared(names, made) || anyShared(names, takenNames);
+    }
+    const auto staysAhead = [&](const PendingChange &c) {
+        if (own.contains(c.id())) {
+            return true;
         }
-        if (!follows && !taken.empty()) {
-            // The other half of a move stays behind its add.
-            const QStringList keys = c.unitKeys();
-            follows = std::any_of(keys.begin(), keys.end(), [&](const QString &key) { return takenIds.contains(key); });
+        const QStringList makes = c.playlistNamesMade();
+        return c.playlistNamesRemoved().isEmpty()
+            && std::any_of(makes.begin(), makes.end(), [&](const QString &path) { return ownPlaylists.contains(path); });
+    };
+    std::vector<bool> goes(changes.size(), false);
+    QSet<QString> units;
+    // Grown until nothing more joins: the first half of a unit stands
+    // before the second, and brings what stands behind it.
+    for (bool grew = true; grew;) {
+        grew = false;
+        NamedPlaylists named = made;
+        for (std::size_t i = from; i < changes.size(); ++i) {
+            const PendingChange &c = *changes[i];
+            if (placedApart(c) || staysAhead(c)) {
+                continue;
+            }
+            const NamedPlaylists its = playlistsNamed(c);
+            if (!goes[i]) {
+                const QStringList keys = c.unitKeys();
+                goes[i] = takesItAway(c) || shares(its, named)
+                    || std::any_of(keys.begin(), keys.end(), [&](const QString &key) { return units.contains(key); });
+                if (goes[i]) {
+                    grew = true;
+                    units.unite(QSet<QString>(keys.begin(), keys.end()));
+                }
+            }
+            if (goes[i]) {
+                for (const NamedPlaylist &one : its) {
+                    if (std::find(named.begin(), named.end(), one) == named.end()) {
+                        named.push_back(one);
+                    }
+                }
+            }
         }
-        if (follows) {
-            takenNames += playlistsNamed(c);
-            takenIds << c.id();
+    }
+    for (std::size_t i = from; i < changes.size(); ++i) {
+        if (goes[i]) {
             taken.push_back(std::move(changes[i]));
         }
     }

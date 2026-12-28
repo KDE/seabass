@@ -390,6 +390,11 @@ public:
     // and B in the folder A), which no library may hold twice (#324).
     virtual QStringList playlistNamesMade() const { return {}; }
     virtual QStringList playlistFoldersMoved() const { return {}; }
+    // Whether the playlists inside those go along with it: a folder's
+    // rename, or that of an Engine playlist holding others. Without it a
+    // path that starts with one of the names above is another playlist,
+    // whose own name holds a "/".
+    virtual bool takesPlaylistsInsideAlong() const { return false; }
 
     // Asked of a change still waiting after a save wrote other changes it
     // belongs with (`stillPending`: the ids of every change still

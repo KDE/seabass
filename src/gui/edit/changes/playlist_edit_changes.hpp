@@ -1396,6 +1396,9 @@ public:
     // Its old name: the new one is the editor's to check, as it stages.
     QStringList playlistNamesRemoved() const override { return {QString::fromStdString(m_playlist)}; }
     QStringList playlistNamesMade() const override;
+    // The stager found others inside it, in Engine.
+    void holdsOthers(bool holds) { m_holdsOthers = holds; }
+    bool takesPlaylistsInsideAlong() const override { return m_folder || m_holdsOthers; }
 
 protected:
     QString m_pioneerRoot;
@@ -1409,6 +1412,7 @@ protected:
     // RenameFolderChange: the node renamed in rekordbox and OneLibrary is
     // a folder, and a playlist of that path there is the one left alone.
     bool m_folder = false;
+    bool m_holdsOthers = false;
 };
 
 // Renames a folder, found by its titles from the top level (#405): a
