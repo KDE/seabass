@@ -359,6 +359,26 @@ int main()
         std::error_code later;
         assert(seabass::infrastructure::flushFilesystemOfChecked(seabass::pathToUtf8(root), later, &sameStick)
                == FilesystemFlush::Failed);
+
+        // The same for a flush of the whole filesystem that fails. Whose
+        // flush it was has the answer, and its next one starts anew.
+        lost = 0;
+        {
+            const std::string rootPath = seabass::pathToUtf8(root);
+            const seabass::infrastructure::LateCloses asker(rootPath);
+            const seabass::infrastructure::LateCloses beside(seabass::pathToUtf8(root / "elsewhere"));
+            seabass::infrastructure::LateCloses byFile;
+            byFile.add(libraryPath);
+            seabass::infrastructure::setFilesystemFlushForTests([](const std::string &, std::error_code &error) {
+                error = std::make_error_code(std::errc::io_error);
+                return FilesystemFlush::Failed;
+            });
+            assert(seabass::infrastructure::flushFilesystemOfChecked(rootPath, later, &asker) == FilesystemFlush::Failed);
+            seabass::infrastructure::setFilesystemFlushForTests({});
+            assert(byFile.failure() == std::errc::io_error && beside.failure() == std::errc::io_error);
+            assert(!asker.failure() && !otherStick.failure());
+            assert(seabass::infrastructure::flushFilesystemOfChecked(rootPath, later, &asker) == FilesystemFlush::Done);
+        }
         setFolderFlushForTests({});
         std::cout << "case 8b (on FAT the filesystem is flushed after a rename) OK\n";
     }
@@ -474,7 +494,7 @@ int main()
         DeferredDurableWrites batchTwo;
         assert(batchOne.write(one + "/cover.jpg", "jpeg") && batchTwo.write(two + "/cover.jpg", "jpeg"));
         assert(batchOne.commit(why) && fs::exists(seabass::pathFromUtf8(one + "/cover.jpg")));
-        assert(!batchTwo.commit(why) && why.find("a file could not be closed") != std::string::npos);
+        assert(!batchTwo.commit(why) && why.find(std::generic_category().message(EIO)) != std::string::npos);
         assert(!fs::exists(seabass::pathFromUtf8(two + "/cover.jpg")));
 
         // An SQLite file is closed at once, and its failure told all the same.

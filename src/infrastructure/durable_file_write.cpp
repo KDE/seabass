@@ -243,6 +243,7 @@ struct LateCloses::Told
 {
     std::string root;             // closeKey(), empty for none
     std::set<std::string> files;  // closeKey()
+    std::string folder;           // the root, or the first file's: tells the filesystem
     std::error_code error;
     std::string failed;
 
@@ -353,21 +354,33 @@ public:
 #if defined(__linux__)
     // Another writer's flush of the filesystem `folder` is on failed: told
     // to every writer with files there, as a close of theirs that failed is.
-    void flushFailed(const std::string &folder, const std::error_code &why)
+    // Not to `asker`, whose flush it was and who has the answer.
+    void flushFailed(const std::string &folder, const std::error_code &why, const LateCloses::Told *asker = nullptr)
     {
         const std::string key = closeKey(folder);
-        struct stat there {};
-        const bool known = ::stat(pathFromUtf8(folder).c_str(), &there) == 0;
+        std::set<std::string> folders;
+        {
+            const std::lock_guard<std::mutex> guard(m_lock);
+            for (const LateCloses::Told *told : m_told) {
+                folders.insert(told->folder);
+            }
+        }
+        // Without the lock: on a stick that hangs this can take long, and
+        // every close and every writer would wait for it. A writer that
+        // starts meanwhile lost nothing in this flush.
+        std::set<std::string> there;
+        struct stat of {};
+        if (::stat(pathFromUtf8(folder).c_str(), &of) == 0) {
+            for (const std::string &theirs : folders) {
+                struct stat its {};
+                if (!theirs.empty() && ::stat(pathFromUtf8(theirs).c_str(), &its) == 0 && its.st_dev == of.st_dev) {
+                    there.insert(theirs);
+                }
+            }
+        }
         const std::lock_guard<std::mutex> guard(m_lock);
         for (LateCloses::Told *told : m_told) {
-            if (told->error) {
-                continue;
-            }
-            const fs::path theirs = !told->root.empty()   ? pathFromUtf8(told->root)
-                                    : told->files.empty() ? fs::path()
-                                                          : pathFromUtf8(*told->files.begin()).parent_path();
-            struct stat its {};
-            if (told->concerns(key) || (known && ::stat(theirs.c_str(), &its) == 0 && its.st_dev == there.st_dev)) {
+            if (told != asker && !told->error && (told->concerns(key) || there.count(told->folder) != 0)) {
                 told->error = why;
                 told->failed = folder;
             }
@@ -392,6 +405,9 @@ public:
         const std::string key = closeKey(file);
         const std::lock_guard<std::mutex> guard(m_lock);
         told.files.insert(key);
+        if (told.folder.empty()) {
+            told.folder = pathToUtf8(pathFromUtf8(key).parent_path());
+        }
     }
 
     std::pair<std::error_code, std::string> failureOf(const LateCloses::Told &told)
@@ -1737,8 +1753,8 @@ bool DeferredDurableWrites::commit(std::string &error)
         }
     }
     // The data of a file whose close failed is in doubt.
-    if (m_lateCloses.failure()) {
-        return failWith(m_entries.front().path, "a file could not be closed");
+    if (const std::error_code failed = m_lateCloses.failure()) {
+        return failWith(m_entries.front().path, failed.message());
     }
     // Every temp is on the device: now the names. A rename that fails
     // leaves the ones before it at their names, whole; the caller's own
@@ -1929,6 +1945,7 @@ LateCloses::LateCloses(const std::string &root) : m_told(std::make_unique<Told>(
 {
     if (!root.empty()) {
         m_told->root = closeKey(root);
+        m_told->folder = m_told->root;
     }
     DeferredCloses::instance().tell(m_told.get());
 }
@@ -2079,11 +2096,18 @@ FilesystemFlush flushFilesystemOfChecked(const std::string &path, std::error_cod
     // nothing behind.
     if (closes == nullptr) {
         drainDeferredCloses();
-        return flushNow(path, error);
+    } else {
+        closes->wait();
     }
-    closes->wait();
     const FilesystemFlush flushed = flushNow(path, error);
-    if (flushed == FilesystemFlush::Failed) {
+#if defined(__linux__)
+    // The system says a lost write once, and this flush may have heard one
+    // of another writer's.
+    if (flushed == FilesystemFlush::Failed && (error == std::errc::io_error || meansNoRoom(error))) {
+        DeferredCloses::instance().flushFailed(path, error, closes != nullptr ? closes->m_told.get() : nullptr);
+    }
+#endif
+    if (closes == nullptr || flushed == FilesystemFlush::Failed) {
         return flushed;
     }
     // Asked after the flush, which still puts the other files out.

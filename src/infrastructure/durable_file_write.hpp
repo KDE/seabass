@@ -352,6 +352,8 @@ private:
     DurableWriteObserver *m_outer;
 };
 
+enum class FilesystemFlush;
+
 // Told of every close behind closeLater() that failed while it lives, for
 // the files under `root` and those named with add(). For a writer whose
 // files are flushed together after their closes: a file that could not be
@@ -367,7 +369,8 @@ private:
 // fsync(), which every flush here asks after the closes. A filesystem that
 // has the operation (FUSE, a network drive) may say it at the close, and
 // need not say it again; this is where that is kept. So is a lost write that
-// fsyncDirectoryContaining() was told of on a FAT stick: Linux says it once.
+// another writer's flush was told of, fsyncDirectoryContaining() on a FAT
+// stick or flushFilesystemOfChecked(): Linux says it once.
 class LateCloses
 {
 public:
@@ -388,6 +391,8 @@ public:
     struct Told;
 
 private:
+    friend FilesystemFlush flushFilesystemOfChecked(const std::string &path, std::error_code &error,
+                                                    const LateCloses *closes);
     std::unique_ptr<Told> m_told;
 };
 
