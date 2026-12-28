@@ -666,6 +666,42 @@ void endsWithEitherStickOfADrop(const fs::path &scratch)
     probe->letGo = true;
 }
 
+// Made on another computer: its tracks are looked for where the playlist is
+// now, whether it is dropped or chosen in its folder.
+void findsWhatLiesWithAPlaylist(const fs::path &scratch)
+{
+    const fs::path root = scratch / "from elsewhere";
+    for (const char *name : {"one.mp3", "deep/two.mp3", "two.mp3", "three.mp3", "four.mp3"}) {
+        audio::writeFile(root / name, "no tags");
+    }
+    audio::writeFile(root / "cover.jpg", "no music");
+    audio::writeFile(root / "set.m3u8", "C:\\Users\\dj\\Set\\one.mp3\n"
+                                        "C:\\Users\\dj\\Set\\deep\\two.mp3\n"
+                                        "/Users/dj/Set/three.mp3\n"
+                                        "\\\\server\\share\\four.mp3\n"
+                                        "D:\\other\\one.mp3\n"
+                                        "C:\\Users\\dj\\Set\\cover.jpg\n"
+                                        "C:\\Users\\dj\\Set\\gone.mp3\n");
+    const QStringList expected{QStringLiteral("one.mp3"), QStringLiteral("two.mp3"), QStringLiteral("three.mp3"),
+                               QStringLiteral("four.mp3")};
+    FolderPlayerController folder;
+    const auto twoIsTheDeepOne = [&] { return folder.rowOf(asQString(root / "deep" / "two.mp3")) == 1; };
+    folder.openDropped({asQString(root / "set.m3u8")});
+    check(finished(folder), "the playlist is never listed");
+    check(titles(folder) == expected && twoIsTheDeepOne(),
+          "a dropped playlist of another computer: " + titles(folder).join(QLatin1Char('|')).toStdString());
+    const QString notes = folder.notes().join(QLatin1Char('|'));
+    check(notes.contains(QStringLiteral("1 track was not found: gone.mp3.")) && notes.contains(QStringLiteral("1 file was left out")),
+          "what is not with it is said: " + notes.toStdString());
+
+    folder.openFolder(asQString(root));
+    check(finished(folder) && folder.fileCount() == 5, "the folder is never listed");
+    folder.choosePlaylist(asQString(root / "set.m3u8"));
+    check(playlistRead(folder), "the playlist is never read");
+    check(titles(folder) == expected && twoIsTheDeepOne() && folder.fileCount() == 5,
+          "and chosen in its folder: " + titles(folder).join(QLatin1Char('|')).toStdString());
+}
+
 // The system's dialog reads its folder in the window's own thread.
 void startsTheDialogWhereTheDiskAnswers(const fs::path &scratch)
 {
@@ -851,6 +887,7 @@ int main(int argc, char **argv)
     listsWhatIsDropped(scratch);
     endsWithEitherStickOfADrop(scratch);
     startsTheDialogWhereTheDiskAnswers(scratch);
+    findsWhatLiesWithAPlaylist(scratch);
 #if defined(__linux__)
     listsEitherOfTwo(scratch);
 #endif

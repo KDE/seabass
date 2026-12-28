@@ -155,6 +155,31 @@ std::string folderOf(const std::string &path)
     return path.substr(0, path.find_last_of("/\\"));
 }
 
+// A track of a playlist made on another computer, looked for where the
+// playlist is now: "C:/Music/Set/a.mp3" as Music/Set/a.mp3, Set/a.mp3 or a.mp3
+// in its folder. The longest end of the path that is there; empty: none is.
+std::string foundWithPlaylist(const std::string &playlistFolder, const std::string &path,
+                              const std::function<bool(const std::string &)> &exists)
+{
+    constexpr int MostNames = 8;
+    std::string found;
+    std::size_t cut = path.size();
+    for (int names = 0; names < MostNames && cut != std::string::npos && cut > 0; ++names) {
+        const std::size_t slash = path.rfind('/', cut - 1);  // path-ok: a file's path
+        const std::size_t first = slash == std::string::npos ? 0 : slash + 1;
+        const std::string name = path.substr(first, cut - first);
+        if (name.empty() || name == ".." || name.back() == ':') {
+            break;
+        }
+        const std::string here = playlistFolder + "/" + path.substr(first);
+        if (exists(here)) {
+            found = here;
+        }
+        cut = slash;
+    }
+    return found;
+}
+
 // Both normalized, with '/' between the names.
 bool isBelow(const std::string &path, const std::string &folder)
 {
@@ -814,7 +839,20 @@ FolderPlayerController::PlaylistRead FolderPlayerController::readPlaylist(const 
         cancel.throwIfCancelled();
         return exists(path);
     };
-    std::set<std::string> outside;
+    std::set<std::string> taken;
+    const std::set<std::string> inFolder(facts.candidates.begin(), facts.candidates.end());
+    const auto take = [&](const std::string &file) {
+        if (!isPlayedHere(file)) {
+            ++read.notMusic;
+        } else if (!taken.insert(file).second) {
+            ++read.again;
+        } else {
+            read.filePaths << QString::fromStdString(file);
+            if (!inFolder.contains(file)) {
+                read.outside.push_back(folderTrackFor(file));
+            }
+        }
+    };
     read.missingCount = parsed.entriesWithoutFile;
     for (const domain::ResolvedEntry &entry : domain::resolvePlaylist(playlistPath, parsed, facts).entries) {
         switch (entry.match) {
@@ -823,6 +861,7 @@ FolderPlayerController::PlaylistRead FolderPlayerController::readPlaylist(const 
         case EntryMatch::ViaLink:
         case EntryMatch::Rebased:
             read.filePaths << QString::fromStdString(entry.sourceFile);
+            taken.insert(entry.sourceFile);
             break;
         case EntryMatch::Unsure:
             // Files whose names differ in capitals or accents only: for
@@ -830,14 +869,7 @@ FolderPlayerController::PlaylistRead FolderPlayerController::readPlaylist(const 
             read.filePaths << QString::fromStdString(entry.unsureOf.front());
             break;
         case EntryMatch::Outside:
-            if (!isPlayedHere(entry.sourceFile)) {
-                ++read.notMusic;
-            } else if (!outside.insert(entry.sourceFile).second) {
-                ++read.again;
-            } else {
-                read.filePaths << QString::fromStdString(entry.sourceFile);
-                read.outside.push_back(folderTrackFor(entry.sourceFile));
-            }
+            take(entry.sourceFile);
             break;
         case EntryMatch::Duplicate:
             ++read.again;
@@ -850,6 +882,10 @@ FolderPlayerController::PlaylistRead FolderPlayerController::readPlaylist(const 
             break;
         case EntryMatch::Missing: {
             const domain::Location location = domain::classifyLocation(entry.entry.location);
+            if (const std::string here = foundWithPlaylist(folderOf(playlistPath), location.path, facts.exists); !here.empty()) {
+                take(here);
+                break;
+            }
             // On a server a name like "../other/a.mp3" leads to the server
             // too, and was never asked about.
             const bool leadsToServer = location.kind == domain::LocationKind::Relative && isOnServer(playlistPath)
