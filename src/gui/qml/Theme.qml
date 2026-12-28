@@ -109,6 +109,14 @@ QtObject {
     readonly property color dangerBorder: "#e74c3c"
     readonly property color dangerText: isLightBackground ? "#5c1a1a" : "#ffffff"
     readonly property color conflictText: isLightBackground ? "#a85300" : "#ffa500"
+    // The window's message card (#546, design A): a raised card a step
+    // lighter than any surface under it, with an edge, white words and a
+    // softer second line. Fixed, as the app is dark only.
+    readonly property color toastGround: "#2b333a"
+    readonly property color toastBorder: "#56626c"
+    readonly property color toastTitle: "#ffffff"
+    readonly property color toastLine: "#c3ccd3"
+    readonly property color toastShadow: "#000000"
     // The memory cue flag on a waveform: one colour for every memory cue,
     // not the cue's own. rekordbox reports an uncoloured memory cue as
     // black, which drew as nothing on the dark waveform (WHALESHARK2's

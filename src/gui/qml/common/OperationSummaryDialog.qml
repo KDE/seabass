@@ -170,7 +170,7 @@ SeabassDialog {
         // cancel, no rollback, nothing skipped or failed, no note or detail, and
         // everything staged written -- is said as a toast over the
         // window and the dialog stays shut (#316). The toast goes to the
-        // window's sayDone (Main.qml's windowToast), or to `toastSink`
+        // window's sayDone (Main.qml's toastHost, #546), or to `toastSink`
         // when a host or test sets one.
         if (dialog.cleanResult) {
             const sink = dialog.toastSink !== null ? dialog.toastSink : (dialog.parent ? dialog.parent.Window.window : null);

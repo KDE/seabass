@@ -1964,6 +1964,7 @@ if(SEABASS_GUI AND Qt6_FOUND)
         set_source_files_properties(src/gui/qml/ProgressAreas.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
         set_source_files_properties(src/gui/qml/OpenWaveform.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
         set_source_files_properties(src/gui/qml/OpenEdits.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+        set_source_files_properties(src/gui/qml/WindowToast.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
         # The rows' zoom stops: a plain type here left every size undefined.
         set_source_files_properties(src/gui/qml/RowSizes.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 

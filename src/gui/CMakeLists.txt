@@ -69,6 +69,8 @@ set_source_files_properties(qml/OpenWaveform.qml PROPERTIES QT_QML_SINGLETON_TYP
 set_source_files_properties(qml/OpenEdits.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 # Where progress is showing, which a toast stays clear of (#122).
 set_source_files_properties(qml/ProgressAreas.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+# The way to the window's one message card (#546).
+set_source_files_properties(qml/WindowToast.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 # The app's QML files and C++ sources, shared with seabass_qml_tests
 # (top-level CMakeLists.txt) so the test binary registers the very same
@@ -166,6 +168,7 @@ set(SEABASS_GUI_QML_FILES
     qml/common/OperationSummaryDialog.qml
     qml/common/CheckmarkCanvas.qml
     qml/common/ConfirmationToast.qml
+    qml/common/ToastHost.qml
     qml/common/FadeStackView.qml
     qml/common/ListenCloseGuard.qml
     qml/common/StickJobCloseGuard.qml
@@ -264,6 +267,7 @@ set(SEABASS_GUI_QML_FILES
     qml/CuePadPanel.qml
     qml/OpenWaveform.qml
     qml/OpenEdits.qml
+    qml/WindowToast.qml
     qml/SavePlace.qml
     qml/TrackTimeLabel.qml
     qml/SettingsPage.qml
@@ -565,6 +569,7 @@ set(SEABASS_GUI_ICONS
     qml/icons/breeze/checkmark.svg
     qml/icons/breeze/configure.svg
     qml/icons/breeze/deep-history.svg
+    qml/icons/breeze/dialog-information.svg
     qml/icons/breeze/dialog-warning.svg
     qml/icons/breeze/document-import.svg
     qml/icons/breeze/document-revert.svg

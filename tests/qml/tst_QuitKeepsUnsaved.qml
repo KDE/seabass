@@ -217,9 +217,10 @@ QuitTestCase {
         }
         verify(!w.quitting && !EditSessionRegistry.quitting, "Seabass stays open");
         compare(EditSessionRegistry.quitAfterSave, false, "no later save closes the window");
-        const toast = findChild(w, "windowToast");
+        const toast = findChild(w, "toastHost");
         tryVerify(() => toast.showing, 5000, "it is said");
         compare(toast.text, "Everything was already saved when you pressed Cancel. Seabass stays open.");
+        compare(toast.kind, "warning", "the close asked for did not happen (#546)");
         compare(said.length, 0, "not a count per stick as well: " + said);
         verify(!findChild(w, "quitNotSavedDialog").opened && !findChild(w, "quitSummaryDialog").opened);
         laterSaveStaysOpen(w, roots[0]);

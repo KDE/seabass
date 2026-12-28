@@ -6,8 +6,9 @@ pragma Singleton
 
 import QtQuick
 
-// The places on screen where an operation is showing its progress, so a
-// ConfirmationToast can stay clear of them (#122). A save's toast comes
+// The places on screen where an operation is showing its progress, so the
+// window's message card (ToastHost, #546) and a ConfirmationToast can stay
+// clear of them (#122). A save's toast comes
 // up as the page starts reading the stick again, and both used to be
 // centred on the page: the toast sat on the bar of the very refresh it
 // started, and for six seconds nobody could read how far it was.
@@ -38,6 +39,28 @@ QtObject {
             const rest = areas.items.slice();
             rest.splice(at, 1);
             areas.items = rest;
+        }
+    }
+
+    // The floating Save buttons (SaveOverlayButton) stand in the same
+    // lower right corner as the window's card (#546): the card keeps
+    // clear of the one that is up, so a click meant for Save never lands
+    // on the card instead. Kept apart from the progress areas, which a
+    // ConfirmationToast also keeps clear of.
+    property var saveButtons: []
+
+    function addSaveButton(item) {
+        if (item && areas.saveButtons.indexOf(item) < 0) {
+            areas.saveButtons = areas.saveButtons.concat([item]);
+        }
+    }
+
+    function removeSaveButton(item) {
+        const at = areas.saveButtons.indexOf(item);
+        if (at >= 0) {
+            const rest = areas.saveButtons.slice();
+            rest.splice(at, 1);
+            areas.saveButtons = rest;
         }
     }
 }

@@ -148,7 +148,7 @@ TestCase {
         startHeldBackup(opened.page);
         findChild(opened.page, "backButton").clicked();
         tryVerify(() => stackView.currentItem !== opened.page && !stackView.busy, 5000, "the page is left and gone");
-        const toast = findChild(win, "windowToast");
+        const toast = findChild(win, "toastHost");
         toast.text = "";
         controllerFixture.holdBackupRuns(false);
         tryCompare(StickJobs, "running", false, 30000);
@@ -823,7 +823,7 @@ TestCase {
         const player = windowPlayer(win);
         const stick = controllerFixture.jobStick("JOBPLAY");
         const other = controllerFixture.jobStick("JOBPLAYELSE");
-        const toast = findChild(win, "windowToast");
+        const toast = findChild(win, "toastHost");
 
         loadQueue(player, stick + "/PIONEER");
         verify(player.hasTrack, "a track from the stick is loaded");
@@ -841,6 +841,7 @@ TestCase {
         tryCompare(player, "hasTrack", false, 5000, "the track stops as the restore starts");
         compare(toast.text, "The track stopped. Seabass is restoring a backup to JOBSTICK right now. Play its tracks "
                 + "when the restore is done.");
+        compare(toast.kind, "warning", "what did not happen (#546)");
         controllerFixture.releaseStickJob(stick);
 
         // Its audio on the stick, its library elsewhere: stopped too.
@@ -857,6 +858,7 @@ TestCase {
         compare(player.hasTrack, false, "a track of the stick is not loaded");
         compare(toast.text, "Not played. Seabass is restoring a backup to JOBSTICK right now. Play its tracks "
                 + "when the restore is done.");
+        compare(toast.kind, "warning", "what did not happen (#546)");
         player.load("rekordbox", "/lib", "a", aFile, "Track a", "Artist", "", []);
         verify(player.hasTrack, "a track from elsewhere is");
         queue.clear();

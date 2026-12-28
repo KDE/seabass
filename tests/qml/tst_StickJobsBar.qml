@@ -246,7 +246,7 @@ TestCase {
 
     function test_d_doneSaysSoAndThePageDoesNotSayItAgain() {
         const win = makeWindow();
-        const toast = findChild(win, "windowToast");
+        const toast = findChild(win, "toastHost");
         const opened = openBackupPage(win, "BARE");
         startHeldBackup(opened.page);
         leave(win, opened.page);

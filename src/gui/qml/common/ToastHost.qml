@@ -1,0 +1,450 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import SeabassGui
+
+// The window's one message card (#546, design A): what a page did, or did
+// not do, said in the lower right corner of the window for a moment. Every
+// page says it here (WindowToast.say, Main.qml's sayDone), so a message
+// for a page that was just left still shows, and two pages never draw two.
+//
+// It fills the window's content item and takes nothing itself: only the
+// card takes the pointer. Dialogs are in the window's overlay, above it.
+// While a popup that has the page's Save button in it is open (the zoomed
+// waveform, a hot cue's name, #498), the card is there too, so a save made
+// from it is seen.
+//
+// say(text, options), options all optional:
+//   kind: "done" (as drawn: green, thumbs-up), "warning" (what did not
+//         happen or needs a hand: amber, the warning sign) or "info" (a
+//         notice that is neither); only the circle, its icon and the time
+//         line change with it.
+//   title, line: the card's two lines. Without a title, `text` is the
+//         title alone; with one, `text` is the second line unless `line`
+//         is given.
+//   savedTo: the catalog path a whole save went to. Where stickNameFor()
+//         names the stick for certain, the title says "Saved to <stick>"
+//         and `text` goes under it; a folder or a computer library is no
+//         stick and keeps `text` as the title.
+//
+// A new message replaces the one up, except that a done or an info never
+// pushes away a warning: it waits until the warning has gone, and only the
+// newest one waits. A warning replaces at once. A warning stays 10 s, the
+// others 6 s, and a long text longer (60 ms a character, up to 20 s). The
+// pointer resting on the card holds it; a click on it, or its close
+// button, sends it away.
+Item {
+    id: host
+
+    // Where the card stands on: the top of whatever is at the foot of the
+    // window (the background save bar, the player bar), in this item's
+    // coordinates. The card moves with it.
+    property real bottomEdge: host.height
+    // The gap to the window's right edge and to bottomEdge.
+    property real margin: Theme.scaled(20)
+    // The stick a catalog path is on, named for certain, or "" (Main.qml).
+    property var stickNameFor: null
+
+    property int doneDuration: 6000
+    property int warningDuration: 10000
+    property int perCharacter: 60
+    property int longestDuration: 20000
+
+    // What is up, or was up last.
+    readonly property bool showing: internal.shown
+    readonly property string kind: internal.current.kind
+    readonly property string title: internal.current.title
+    readonly property string line: internal.current.line
+    // The text it was said with, as given.
+    property string text: ""
+    readonly property int duration: internal.current.duration
+    // What waits for a warning to go, or null.
+    readonly property var waiting: internal.waiting
+    readonly property bool held: hover.hovered
+    // The card, wherever it is (it moves into a raised popup, see place).
+    readonly property Item cardItem: card
+    signal dismissed()
+
+    function durationFor(kind, text) {
+        return Math.min(host.longestDuration,
+                        Math.max(kind === "warning" ? host.warningDuration : host.doneDuration,
+                                 host.perCharacter * text.length));
+    }
+
+    function messageFor(text, options) {
+        const o = options || {};
+        const kind = o.kind === "warning" || o.kind === "info" ? o.kind : "done";
+        const said = String(text || "");
+        let title = typeof o.title === "string" && o.title.length > 0 ? o.title : "";
+        let line = typeof o.line === "string" ? o.line : "";
+        if (title.length === 0 && kind === "done" && typeof o.savedTo === "string" && o.savedTo.length > 0
+                && typeof host.stickNameFor === "function") {
+            const stick = host.stickNameFor(o.savedTo);
+            if (typeof stick === "string" && stick.length > 0) {
+                title = "Saved to " + stick;
+            }
+        }
+        if (title.length === 0) {
+            title = said;
+        } else if (line.length === 0 && title !== said) {
+            line = said;
+        }
+        const whole = line.length > 0 ? title + "\n" + line : title;
+        return {kind: kind, title: title, line: line, text: said, whole: whole,
+                duration: host.durationFor(kind, whole)};
+    }
+
+    function say(text, options) {
+        const message = host.messageFor(text, options);
+        if (internal.shown && internal.current.kind === "warning" && message.kind !== "warning") {
+            internal.waiting = message;
+            return;
+        }
+        internal.show(message);
+    }
+
+    function dismiss() {
+        if (!internal.shown) {
+            return;
+        }
+        countdown.stop();
+        internal.shown = false;
+        host.dismissed();
+        const next = internal.waiting;
+        if (next !== null) {
+            internal.waiting = null;
+            internal.show(next);
+        }
+    }
+
+    // Nothing up and nothing waiting, at once and without a word: for a
+    // test that starts over with the same window.
+    function clear() {
+        countdown.stop();
+        internal.waiting = null;
+        internal.shown = false;
+        internal.current = {kind: "done", title: "", line: "", text: "", whole: "", duration: 0};
+        host.text = "";
+    }
+
+    QtObject {
+        id: internal
+        property bool shown: false
+        property var current: ({kind: "done", title: "", line: "", text: "", whole: "", duration: 0})
+        property var waiting: null
+        function show(message) {
+            internal.current = message;
+            host.text = message.text;
+            if (!internal.shown) {
+                // Rises into place from a little below, each time it comes.
+                card.rise = Theme.scaled(16);
+            }
+            internal.shown = true;
+            card.Accessible.announce(message.whole);
+            countdown.restart();
+            if (host.held) {
+                countdown.pause();
+            }
+        }
+        // The circle's colour and icon, and the time line's colour.
+        readonly property color mark: internal.current.kind === "warning" ? Theme.warnIcon
+            : internal.current.kind === "info" ? Theme.accent : Theme.good
+        readonly property string icon: internal.current.kind === "warning" ? "dialog-warning"
+            : internal.current.kind === "info" ? "dialog-information" : "thumbs-up"
+        // 1 at show(), 0 when the card goes: the time line, and the card's
+        // clock.
+        property real remaining: 1
+        onRemainingChanged: {
+            // Not the animation's finished(): a restart stops it first.
+            if (internal.remaining <= 0 && internal.shown) {
+                host.dismiss();
+            }
+        }
+    }
+
+    NumberAnimation {
+        id: countdown
+        target: internal
+        property: "remaining"
+        from: 1
+        to: 0
+        duration: internal.current.duration
+    }
+
+    onHeldChanged: {
+        if (!countdown.running) {
+            return;
+        }
+        if (host.held) {
+            countdown.pause();
+        } else {
+            countdown.resume();
+        }
+    }
+
+    // A popup with the page's Save in it (OpenWaveform.savePlace, #498),
+    // open in this window: the card goes into it, above the popup.
+    readonly property Item place: {
+        const raised = OpenWaveform.savePlace;
+        return raised && raised.window && raised.window === host.Overlay.overlay ? raised : host;
+    }
+
+    // Where the card is in this item, before stepping clear of progress.
+    readonly property real cardX: host.width - host.margin - card.width
+    readonly property real cardY: host.bottomEdge - host.margin - card.height
+
+    // Never over an operation's progress (#122): a save's message comes up
+    // as the page reads the stick again. Where its place covers a progress
+    // area (ProgressAreas), it steps to the nearest place above or below
+    // that covers none, above first, and never below bottomEdge. A page's
+    // floating Save button that is up counts as such a place too.
+    readonly property real clearance: {
+        const areas = ProgressAreas.items.concat(ProgressAreas.saveButtons);
+        if (areas.length === 0) {
+            return 0;
+        }
+        const top = host.cardY;
+        const left = host.cardX;
+        const right = left + card.width;
+        const h = card.height;
+        const room = host.bottomEdge;
+        const gap = Theme.sectionSpacing;
+        const ownWindow = host.Window.window;
+        const blocks = [];
+        for (const area of areas) {
+            // x and y read here so the binding follows the area as it moves.
+            if (!area.visible || area.width <= 0 || area.height <= 0 || !isFinite(area.x + area.y)
+                    || area.Window.window !== ownWindow) {
+                continue;
+            }
+            const r = area.mapToItem(host, 0, 0, area.width, area.height);
+            if (r.x < right && left < r.x + r.width) {
+                blocks.push({top: r.y, bottom: r.y + r.height});
+            }
+        }
+        const free = (y) => blocks.every((b) => y + h <= b.top || y >= b.bottom);
+        if (free(top)) {
+            return 0;
+        }
+        let best = null;
+        for (const b of blocks) {
+            for (const y of [b.top - gap - h, b.bottom + gap]) {
+                if (y < 0 || y + h > room || !free(y)) {
+                    continue;
+                }
+                if (best === null || Math.abs(y - top) < Math.abs(best - top)
+                        || (Math.abs(y - top) === Math.abs(best - top) && y < best)) {
+                    best = y;
+                }
+            }
+        }
+        return best === null ? 0 : best - top;
+    }
+
+    Item {
+        id: card
+        objectName: "toastCard"
+        parent: host.place
+        // In the place's own coordinates; the raised place lies over the
+        // whole window, as this item does.
+        readonly property point at: {
+            const p = host.place;
+            const y = host.cardY + host.clearance;
+            return p === host ? Qt.point(host.cardX, y) : host.mapToItem(p, host.cardX, y);
+        }
+        x: Theme.snap(card.at.x)
+        // Placed by its bottom edge: a taller message grows the card
+        // upwards at once, its bottom staying on its line, and only the
+        // line itself glides.
+        property real bottomLine: card.at.y + card.height
+        y: Theme.snap(card.bottomLine - card.height)
+        z: 1100
+        width: Math.max(0, Math.min(Theme.scaled(380), host.width - 2 * host.margin))
+        height: Math.max(Theme.scaled(42), content.implicitHeight) + 2 * Theme.cardPadding
+        visible: opacity > 0
+        // A glide, not a jump, when a bar comes or goes under a card that
+        // is up; none while it is hidden.
+        Behavior on bottomLine {
+            enabled: card.visible && internal.shown
+            NumberAnimation { duration: 2 * Theme.shortTransitionDuration; easing.type: Easing.OutCubic }
+        }
+
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: internal.current.whole
+        Accessible.ignored: !internal.shown
+
+        // How far below its place it still is: a short rise as it comes.
+        property real rise: 0
+        opacity: 0
+        transform: Translate { y: card.rise }
+        states: State {
+            name: "shown"
+            when: internal.shown
+            PropertyChanges { card.opacity: 1; card.rise: 0 }
+        }
+        transitions: [
+            Transition {
+                to: "shown"
+                NumberAnimation {
+                    properties: "opacity,rise"
+                    duration: 2 * Theme.shortTransitionDuration
+                    easing.type: Easing.OutCubic
+                }
+            },
+            Transition {
+                from: "shown"
+                // It fades where it is, and is put back below only then.
+                SequentialAnimation {
+                    NumberAnimation {
+                        property: "opacity"
+                        duration: Theme.departureTransitionDuration
+                        easing.type: Easing.InCubic
+                    }
+                    PropertyAction { target: card; property: "rise" }
+                }
+            }
+        ]
+
+        HoverHandler {
+            id: hover
+        }
+        TapHandler {
+            enabled: internal.shown
+            onTapped: host.dismiss()
+        }
+
+        // A soft shadow under it, as stacked rounded rectangles: a wide one
+        // well below, a tight one just under (MultiEffect draws nothing in
+        // software rendering).
+        Repeater {
+            model: 8
+            Rectangle {
+                required property int index
+                readonly property real grow: Theme.scaled(2 * (index + 1))
+                x: -grow
+                y: Theme.scaled(12) - grow
+                width: card.width + 2 * grow
+                height: card.height + 2 * grow
+                radius: Theme.popupRadius + grow
+                color: Theme.toastShadow
+                opacity: 0.6 / 8
+            }
+        }
+        Repeater {
+            model: 3
+            Rectangle {
+                required property int index
+                readonly property real grow: Theme.scaled(index + 1)
+                x: -grow
+                y: Theme.scaled(2) - grow
+                width: card.width + 2 * grow
+                height: card.height + 2 * grow
+                radius: Theme.popupRadius + grow
+                color: Theme.toastShadow
+                opacity: 0.5 / 3
+            }
+        }
+
+        Rectangle {
+            objectName: "toastGround"
+            anchors.fill: parent
+            color: Theme.toastGround
+            border.width: 1
+            border.color: Theme.toastBorder
+            radius: Theme.popupRadius
+        }
+
+        RowLayout {
+            id: content
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.leftMargin: Theme.cardPadding
+            anchors.rightMargin: Theme.cardPadding
+            spacing: Theme.sectionSpacing
+
+            Rectangle {
+                objectName: "toastMark"
+                Layout.alignment: Qt.AlignVCenter
+                implicitWidth: Theme.scaled(42)
+                implicitHeight: Theme.scaled(42)
+                radius: width / 2
+                color: internal.mark
+                SeabassIcon {
+                    objectName: "toastIcon"
+                    anchors.centerIn: parent
+                    iconName: internal.icon
+                    size: Theme.scaled(26)
+                    color: Theme.accentInk
+                }
+                // SeabassIcon paints the whole icon one colour, the glyph
+                // inside it too: drawn again on top in the mark's colour,
+                // so a warning still reads "!" and a notice "i".
+                Label {
+                    objectName: "toastGlyph"
+                    anchors.centerIn: parent
+                    anchors.verticalCenterOffset: internal.current.kind === "warning" ? Theme.scaled(3) : 0
+                    visible: internal.current.kind !== "done"
+                    text: internal.current.kind === "warning" ? "!" : "i"
+                    color: internal.mark
+                    font.pixelSize: Theme.scaled(16)
+                    font.weight: Font.Bold
+                    textFormat: Text.PlainText
+                    Accessible.ignored: true
+                }
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignVCenter
+                spacing: 0
+                Label {
+                    objectName: "toastTitle"
+                    Layout.fillWidth: true
+                    text: internal.current.title
+                    // It may hold a comment or a name read from the stick.
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: Theme.toastTitle
+                    font.pointSize: Theme.fontMedium
+                    font.weight: Font.DemiBold
+                }
+                Label {
+                    objectName: "toastLine"
+                    Layout.fillWidth: true
+                    visible: text.length > 0
+                    text: internal.current.line
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: Theme.toastLine
+                    font.pointSize: Theme.fontNormal
+                }
+            }
+            IconToolButton {
+                objectName: "toastCloseButton"
+                Layout.alignment: Qt.AlignVCenter
+                iconName: "window-close"
+                iconSize: Theme.scaled(16)
+                iconColor: Theme.toastLine
+                enabled: internal.shown
+                Accessible.name: "Close"
+                onClicked: host.dismiss()
+            }
+        }
+
+        // The time left, along the bottom edge, running down. Inset from the
+        // corners so it stays inside the rounding.
+        Rectangle {
+            objectName: "toastTimeLine"
+            readonly property real inset: Theme.scaled(3)
+            x: inset
+            y: card.height - 1 - height
+            height: Theme.scaled(3)
+            width: Math.max(0, (card.width - 2 * inset) * internal.remaining)
+            color: internal.mark
+        }
+    }
+}

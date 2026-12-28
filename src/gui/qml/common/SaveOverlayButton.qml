@@ -136,6 +136,9 @@ Item {
     // page the user was only reading. Stays up while a save is running,
     // because that is when its progress matters most.
     visible: root.blocked || (root.hasSession && (root.pendingCount > 0 || OpenEdits.edited || root.session.state === "writing"))
+    // The window's card keeps clear of it while it is up (#546).
+    Component.onCompleted: ProgressAreas.addSaveButton(root)
+    Component.onDestruction: ProgressAreas.removeSaveButton(root)
 
     // Ctrl+S (Cmd+S on the Mac) saves whenever the button would: a DJ who
     // has just staged an edit should not have to reach for the mouse

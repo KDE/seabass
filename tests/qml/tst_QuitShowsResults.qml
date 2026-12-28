@@ -182,7 +182,7 @@ QuitTestCase {
         verify(save !== null && save.visible);
         mouseClick(save);
         tryVerify(() => w.quitting, 30000, "saved: Seabass closes by itself");
-        verify(findChild(w, "windowToast").text.indexOf("A save") !== 0,
-               "no toast about a save behind the question: " + findChild(w, "windowToast").text);
+        verify(findChild(w, "toastHost").text.indexOf("A save") !== 0,
+               "no toast about a save behind the question: " + findChild(w, "toastHost").text);
     }
 }

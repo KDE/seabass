@@ -91,8 +91,9 @@ QuitTestCase {
         stickFixture.runHeldSave(a);
         tryVerify(() => sessionOf(a).writing, 5000, "the owed save writes");
         tryVerify(() => !question.opened, 5000, "the question goes");
-        compare(findChild(w, "windowToast").text, "A save has started. Seabass closes once it is done.",
+        compare(findChild(w, "toastHost").text, "A save has started. Seabass closes once it is done.",
                 "and the window says what happens");
+        compare(findChild(w, "toastHost").kind, "info", "a notice (#546)");
         verify(!w.quitting, "not while it writes");
         stickFixture.letQuitChangesGo(true);
         tryVerify(() => !sessionOf(a).writing, 30000, "the save ends");

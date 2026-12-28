@@ -103,6 +103,8 @@ actions/22/arrow-right.svg
 actions/22/checkmark.svg
 actions/22/list-add.svg
 status/22/dialog-warning.svg
+# The window's message card (#546): a notice that is no warning
+status/22/dialog-information.svg
 actions/22/waveform.svg
 actions/22/go-jump.svg
 # Browse playlist list: the New Folder entry

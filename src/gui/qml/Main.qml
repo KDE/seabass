@@ -42,9 +42,11 @@ ApplicationWindow {
         // A track from a stick a restore begins on stops, saying why (#342).
         readRefusedPlaces: EditSessionRegistry.readRefusedPlaces
         onStoppedByRestore: (place) => window.sayDone("The track stopped. "
-                                                      + EditSessionRegistry.readRefusal(place, "play"))
+                                                      + EditSessionRegistry.readRefusal(place, "play"),
+                                                      {kind: "warning"})
         onLoadRefusedByRestore: (place) => window.sayDone("Not played. "
-                                                          + EditSessionRegistry.readRefusal(place, "play"))
+                                                          + EditSessionRegistry.readRefusal(place, "play"),
+                                                          {kind: "warning"})
     }
     // The hot cue pads of the zoomed waveform (#102). One for the app: Browse
     // Library says which stick's cues can be set, and the player bar's popup
@@ -205,20 +207,41 @@ ApplicationWindow {
         return queueCloseGuard.textFor(EditSessionRegistry.queuedImports);
     }
 
-    // A save that landed whole as its page was left (Save in the unsaved-
-    // changes dialog) and that the page now showing cannot say itself:
-    // said over the window, so a clean save always confirms somewhere.
-    ConfirmationToast {
-        id: windowToast
-        objectName: "windowToast"
-        // In the overlay, so a modal popup still open when the toast is
-        // said does not cover it.
-        parent: window.Overlay.overlay
-        z: 1100
-        anchors.centerIn: parent
+    // What a page did, or did not do, said on the window's one card in its
+    // lower right corner (#546, common/ToastHost.qml): every page says it
+    // here (WindowToast.say), so a save that landed as its page was left
+    // still confirms. options: {kind, title, line, savedTo} (ToastHost.say).
+    function sayDone(text, options) {
+        toastHost.say(text, options);
     }
-    function sayDone(text) {
-        windowToast.show(text);
+    // The stick a library path is on, named only where that is certain: one
+    // mounted stick holds it, and not a folder or a stick backup being
+    // browsed (the nearest of those that holds the path decides).
+    function stickNameFor(path) {
+        const sticks = mediaCtrl.sticks;
+        const wanted = String(path || "").replace(/\\/g, "/");
+        if (wanted.length === 0 || !sticks || typeof sticks.get !== "function") {
+            return "";
+        }
+        let best = null;
+        let tie = false;
+        for (let i = 0; i < sticks.count; ++i) {
+            const row = sticks.get(i);
+            const mount = String(row.mountPoint || "").replace(/\\/g, "/").replace(/\/+$/, "");
+            if (mount.length === 0 || row.mounted !== true || (wanted !== mount && !wanted.startsWith(mount + "/"))) { // path-ok: a file path, matched to the stick that holds it
+                continue;
+            }
+            if (best === null || mount.length > best.mount.length) {
+                best = {mount: mount, row: row};
+                tie = false;
+            } else if (mount.length === best.mount.length) {
+                tie = true;
+            }
+        }
+        if (best === null || tie || best.row.isFolder === true || best.row.isBrowsedBackup === true) {
+            return "";
+        }
+        return String(best.row.label || "");
     }
     // Free Up Space for a stick, over the page that asks for it
     // (EditSessionHost, when a save may not or does not fit).
@@ -236,8 +259,9 @@ ApplicationWindow {
     function showPlayingTrackDetails() {
         const page = stackView.find(item => item && typeof item.canShowPlayingTrackDetails === "function");
         if (!page || !page.canShowPlayingTrackDetails()) {
-            windowToast.show(page ? page.whyNoPlayingTrackDetails()
-                                  : qsTr("Open the library this track is from in Browse to see its details."));
+            window.sayDone(page ? page.whyNoPlayingTrackDetails()
+                                : qsTr("Open the library this track is from in Browse to see its details."),
+                           {kind: "warning"});
             return;
         }
         // Every page over it may hold changes that wait for Save, or be
@@ -247,7 +271,7 @@ ApplicationWindow {
         // as above, not left at nothing.
         StackLeave.leaveDownTo(stackView, page, () => {
             if (!page.showPlayingTrackDetails()) {
-                windowToast.show(page.whyNoPlayingTrackDetails());
+                window.sayDone(page.whyNoPlayingTrackDetails(), {kind: "warning"});
             }
         });
     }
@@ -446,7 +470,8 @@ ApplicationWindow {
             return;
         }
         if (window.quitStaysOpenLine.length > 0) {
-            window.sayDone(window.quitStaysOpenLine);
+            // The close asked for did not happen.
+            window.sayDone(window.quitStaysOpenLine, {kind: "warning"});
             window.quitStaysOpenLine = "";
         }
         if (window.quitAfterSummaries) {
@@ -645,9 +670,9 @@ ApplicationWindow {
         const stick = EditSessionRegistry.mountedStickFor(result.libraryId, result.strongId || "");
         if (stick.stickLabel === undefined) {
             // Gone, or another stick in its place (a look-alike).
-            windowToast.show((result.stickName && result.stickName.length > 0 ? result.stickName : "The stick")
-                             + " is not connected, or another stick is in its place. Plug it in, then press Open "
-                             + result.page + " again.");
+            window.sayDone((result.stickName && result.stickName.length > 0 ? result.stickName : "The stick")
+                           + " is not connected, or another stick is in its place. Plug it in, then press Open "
+                           + result.page + " again.", {kind: "warning"});
             return null;
         }
         const props = {stickLabel: stick.stickLabel, rekordboxPath: stick.rekordboxPath, enginePath: stick.enginePath};
@@ -702,9 +727,14 @@ ApplicationWindow {
                 quitDialog.close();
                 // What then happens: Save on quit, asked for before, still
                 // closes Seabass once it is done; otherwise it stays open.
-                windowToast.show(EditSessionRegistry.quitAfterSave
-                                 ? "A save has started. Seabass closes once it is done."
-                                 : "A save started, so Seabass stays open. Close the window again once it is done.");
+                // The first is a notice; the second says the close did
+                // not happen and asks for it again.
+                if (EditSessionRegistry.quitAfterSave) {
+                    window.sayDone("A save has started. Seabass closes once it is done.", {kind: "info"});
+                } else {
+                    window.sayDone("A save started, so Seabass stays open. Close the window again once it is done.",
+                                   {kind: "warning"});
+                }
             }
         }
         // The last of Save All's saves ended, or Save All stopped early.
@@ -754,11 +784,12 @@ ApplicationWindow {
         target: EditSessionRegistry
         function onStickReturnedQuietly(stickLabel, staged) {
             window.sayDone((stickLabel.length > 0 ? "USB Stick " + stickLabel : "The USB Stick")
-                           + " is back." + (staged ? " Your staged changes are still there." : ""));
+                           + " is back." + (staged ? " Your staged changes are still there." : ""), {kind: "info"});
         }
         // A task pulled before it wrote anything runs again on its own.
+        // It stopped (what did not happen), though nothing is asked of anyone.
         function onTaskRunsAgain(message) {
-            window.sayDone(message);
+            window.sayDone(message, {kind: "warning"});
         }
     }
 
@@ -1104,6 +1135,17 @@ ApplicationWindow {
         }
     }
 
+    // The window's one message card (#546), over the pages and above the
+    // bars at their foot, which it moves with; below every dialog.
+    ToastHost {
+        id: toastHost
+        objectName: "toastHost"
+        anchors.fill: parent
+        // The bottom of the pages is the top of whichever bar is up.
+        bottomEdge: stackView.y + stackView.height
+        stickNameFor: path => window.stickNameFor(path)
+    }
+
     Rectangle {
         objectName: "musicDropHint"
         anchors.fill: parent
@@ -1268,7 +1310,13 @@ ApplicationWindow {
                 stackView.pop(null);
             }
             stackView.get(0).showStick(mountPoint);
-            window.sayDone(next.length > 0 ? next : "You can hide them again in Preferences, Display.");
+            // What still needs a hand there is a warning; with nothing
+            // to do, the tools being shown is what it did.
+            if (next.length > 0) {
+                window.sayDone(next, {kind: "warning"});
+            } else {
+                window.sayDone("You can hide them again in Preferences, Display.");
+            }
         }
     }
 
