@@ -11,16 +11,26 @@
 
 #include <cerrno>
 #include <filesystem>
+#include <fstream>
+#include <functional>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
 #include <system_error>
+#include <utility>
+#include <vector>
 
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/pending_change.hpp"
+#include "gui/edit/save_context.hpp"
 #include "gui/edit/stick_trouble_notes.hpp"
+#include "infrastructure/backup/filesystem_backup_store.hpp"
+#include "infrastructure/backup/interrupted_save.hpp"
+#include "infrastructure/backup/stick_locks.hpp"
+#include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "infrastructure/local/stick_trouble_history.hpp"
@@ -73,6 +83,55 @@ private:
     std::string m_file;
     bool m_fails;
 };
+
+// Replaces a file that the save backs up first.
+class Replace : public gui::PendingChange
+{
+public:
+    Replace(std::string id, std::string file, std::string bytes) : m_id(std::move(id)), m_file(std::move(file)), m_bytes(std::move(bytes)) {}
+    QString id() const override { return QString::fromStdString(m_id); }
+    QString description() const override { return id(); }
+    QString unit() const override { return QStringLiteral("probes"); }
+    QStringList formatsTouched() const override
+    {
+        return playlistEdit ? QStringList{QStringLiteral("rekordbox")} : QStringList();
+    }
+    QString playlistEdited() const override { return playlistEdit ? QStringLiteral("a playlist") : QString(); }
+    std::vector<gui::BackupTarget> filesToBackup(gui::SaveContext &) const override
+    {
+        gui::BackupTarget target;
+        target.file = m_file;
+        target.label = "probe";
+        return {target};
+    }
+    gui::ChangeOutcome apply(gui::SaveContext &ctx) override
+    {
+        applied += m_id;
+        if (instead) {
+            instead(ctx);
+            return gui::ChangeOutcome::success();
+        }
+        return infrastructure::writeFileDurablyAtomic(m_file, m_bytes)
+            ? gui::ChangeOutcome::success()
+            : gui::ChangeOutcome::failure(QStringLiteral("it failed"));
+    }
+    static inline std::string applied;
+    // Runs in place of the write.
+    std::function<void(gui::SaveContext &)> instead;
+    // Its undo copy is made while it is applied.
+    bool playlistEdit = false;
+
+private:
+    std::string m_id;
+    std::string m_file;
+    std::string m_bytes;
+};
+
+std::string contentOf(const std::string &file)
+{
+    std::ifstream in(pathFromUtf8(file), std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
 
 }  // namespace
 
@@ -259,6 +318,167 @@ int main(int argc, char **argv)
     check(gui::readErrorsNoted(readStick), "a read error lately");
     check(!gui::readErrorsNoted(key), "on that stick, not this one");
     gui::setStickTroubleClockForTesting({});
+
+    // A flush the stick does not take after a rename (#542): the save stops
+    // before the next file and goes back.
+    {
+        const std::string one = stick + "/one.bin";
+        const std::string two = stick + "/Engine Library/two.bin";
+        const std::string *failing = nullptr;  // the content whose folder flush fails
+        const std::string *failingIn = nullptr;
+        std::string failFolder;  // or every flush of the folders under this one
+        int rewritten = 0;       // folder flushes after the failure with the old content in place
+        bool failed = false;
+        const auto watch = [&](const std::string &folder) -> std::error_code {
+            const bool now = !failFolder.empty()
+                ? folder.rfind(failFolder, 0) == 0
+                : failing != nullptr && pathFromUtf8(folder) == pathFromUtf8(*failingIn).parent_path()
+                    && contentOf(*failingIn) == *failing && !failed;
+            if (now) {
+                failed = true;
+                return std::make_error_code(std::errc::io_error);
+            }
+            rewritten += failed && folder == stick && contentOf(one) == "old one" ? 1 : 0;
+            return {};
+        };
+        std::function<void(gui::SaveContext &)> instead;
+        bool playlistEdit = false;
+        const auto run = [&](const std::string &bytes) {
+            infrastructure::writeFileDurablyAtomic(one, "old one");
+            infrastructure::writeFileDurablyAtomic(two, "old two");
+            Replace::applied.clear();
+            failed = false;
+            rewritten = 0;
+            infrastructure::setDirectorySyncFailureForTests(watch);
+            QSignalSpy finished(session, &gui::LibraryEditSession::saveFinished);
+            auto first = std::make_unique<Replace>("replace:1", one, bytes);
+            first->instead = instead;
+            first->playlistEdit = playlistEdit;
+            check(session->stage(std::move(first))
+                      && (playlistEdit || session->stage(std::make_unique<Replace>("replace:2", two, "new two"))),
+                  "both staged");
+            session->save();
+            check(seabass::tests::waitUntil([&] { return !finished.isEmpty(); }), "the save ended");
+            infrastructure::setDirectorySyncFailureForTests({});
+            session->discard();
+            return session->lastSummary();
+        };
+        const auto text = [](const QVariantMap &summary, const char *key) {
+            return summary.value(QLatin1String(key)).toString().toStdString();
+        };
+        const char *const notTaken = gui::StickDidNotTakeIt::NotTaken;
+        const std::string newOne = "new one";
+        const std::string backups = infrastructure::backup::backupDirForStickRoot(stick);
+        const auto records = [&] { return infrastructure::backup::FilesystemBackupStore(backups).list().size(); };
+        const auto noted = [&] { return infrastructure::backup::interruptedSaveRecords(backups).size(); };
+        fs::remove_all(pathFromUtf8(backups));
+        failing = &newOne;
+        failingIn = &one;
+        const std::string stopped = text(run(newOne), "error");
+        check(says(stopped, notTaken) && !says(stopped, "Nothing was changed") && Replace::applied == "replace:1",
+              "a lost flush stops the save before the next change: " + stopped + " " + Replace::applied);
+        check(contentOf(one) == "old one" && contentOf(two) == "old two", "and what it wrote goes back");
+        check(records() == 1 && noted() == 1 && says(stopped, "backup is kept"),
+              "its backup stays, and the note of it: " + std::to_string(records()) + " " + std::to_string(noted()));
+        // Reads as it was, from memory: written again all the same.
+        const std::string same = "old one";
+        failing = &same;
+        check(says(text(run(same), "error"), notTaken) && rewritten > 0,
+              "a file that reads as it was is put back too, " + std::to_string(rewritten));
+        // The last change's, with nothing after it that would stop.
+        const std::string newTwo = "new two";
+        failing = &newTwo;
+        failingIn = &two;
+        const std::string atLast = text(run(newOne), "error");
+        check(says(atLast, notTaken) && Replace::applied == "replace:1replace:2"
+                  && contentOf(one) == "old one" && contentOf(two) == "old two",
+              "a lost flush of the last change takes the save back: " + atLast + " " + Replace::applied);
+        failing = &newOne;
+        failingIn = &one;
+        // The backup and its note, before the first file.
+        failFolder = stick + "/Seabass/backups";
+        const auto recordsBefore = records();
+        const std::string early = text(run(newOne), "error");
+        check(records() == recordsBefore, "nothing written, no backup left");
+        check(failed && says(early, notTaken) && says(early, "Nothing was changed") && Replace::applied.empty()
+                  && contentOf(one) == "old one",
+              "a lost flush of the backup stops the save before the first file: " + early + " " + Replace::applied);
+        // The same of a backup made while the change is applied: before the
+        // first file, which waits for it.
+        bool wentOn = false;
+        playlistEdit = true;
+        instead = [&](gui::SaveContext &ctx) {
+            ctx.joinUndoCopy();
+            wentOn = true;
+        };
+        const std::string alongside = text(run(newOne), "error");
+        check(failed && says(alongside, notTaken) && says(alongside, "Nothing was changed") && !wentOn,
+              "a lost flush of a backup made meanwhile: " + alongside);
+        playlistEdit = false;
+        failFolder.clear();
+        // In the middle of a change: before it writes the next file.
+        instead = [&](gui::SaveContext &ctx) {
+            infrastructure::writeFileDurablyAtomic(one, newOne);
+            ctx.backupOnce(two, "probe");
+            wentOn = true;
+        };
+        const std::string within = text(run(newOne), "error");
+        check(failed && says(within, notTaken) && !wentOn && contentOf(one) == "old one",
+              "a lost flush stops a change before its next file: " + within);
+        // At the end, where a save writes its libraries.
+        instead = [&](gui::SaveContext &ctx) {
+            ctx.onFinish([&](bool ok) {
+                if (ok) {
+                    infrastructure::writeFileDurablyAtomic(one, newOne);
+                }
+            });
+        };
+        const std::string atEnd = text(run(newOne), "error");
+        check(failed && says(atEnd, notTaken) && contentOf(one) == "old one" && contentOf(two) == "old two",
+              "a lost flush at the end of a save takes it back: " + atEnd);
+        instead = {};
+        // Another stick's, or this computer's.
+        failFolder.clear();
+        failing = nullptr;
+        {
+            infrastructure::setDirectorySyncFailureForTests(
+                [](const std::string &) { return std::make_error_code(std::errc::io_error); });
+            infrastructure::writeFileDurablyAtomic(other + "/elsewhere.bin", "x");
+        }
+        failFolder = other;
+        instead = [&](gui::SaveContext &) {
+            infrastructure::writeFileDurablyAtomic(one, newOne);
+            infrastructure::writeFileDurablyAtomic(other + "/elsewhere.bin", "y");
+        };
+        const QVariantMap good = run(newOne);
+        instead = {};
+        check(failed && text(good, "error").empty() && text(good, "warning").empty() && contentOf(one) == newOne
+                  && contentOf(two) == "new two",
+              "one that failed elsewhere stops nothing: " + text(good, "error") + text(good, "warning"));
+        // The last flush of all.
+        failFolder.clear();
+        infrastructure::setFilesystemFlushForTests([&](const std::string &path, std::error_code &error) {
+            if (path == stick && contentOf(two) == "new two") {
+                error = std::make_error_code(std::errc::io_error);
+                return infrastructure::FilesystemFlush::Failed;
+            }
+            return infrastructure::FilesystemFlush::Done;
+        });
+        // Short of room, where a save lets old backups go.
+        infrastructure::backup::StickSpace tight;
+        tight.capacityBytes = 32'000'000'000;
+        tight.freeBytes = tight.headroomBytes() - 1;
+        gui::SaveContext::setDefaultMeasuredSpaceForTesting(tight);
+        const auto oldRecords = records();
+        const QVariantMap last = run(newOne);
+        infrastructure::setFilesystemFlushForTests({});
+        check(records() == oldRecords + 1, "and no backup goes: " + std::to_string(oldRecords) + " to " + std::to_string(records()));
+        check(text(run(newOne), "error").empty() && records() < oldRecords + 2,
+              "as they do otherwise: " + std::to_string(records()));
+        gui::SaveContext::setDefaultMeasuredSpaceForTesting(std::nullopt);
+        check(text(last, "error").empty() && says(text(last, "warning"), notTaken) && contentOf(one) == newOne,
+              "the last flush that fails is said, and the save stays: " + text(last, "error") + text(last, "warning"));
+    }
 
     gui::setMountedDeviceForTesting({});
     gui::setStickWriteKeyLookupForTesting({});
