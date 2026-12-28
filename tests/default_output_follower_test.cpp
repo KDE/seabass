@@ -62,7 +62,8 @@ struct Stopped
 
 // Qt never learned of the new default (setDefaultUntilQtKnows()): nothing
 // is said about the follower. A Qt that missed one change may miss all that
-// follow, so another process has to try: the script runs it once more.
+// follow, so another process has to try: the script runs it again, on a new
+// PipeWire.
 struct QtNeverKnew
 {
 };
@@ -110,7 +111,8 @@ void setDefault(const char *sink, const char *what)
 // Makes `sink` the default in place of `old`, until Qt knows. Its PulseAudio
 // backend can miss a change (1 of 400 runs on a busy machine): the server
 // has the new default, no signal comes, and QMediaDevices names the old one
-// for good. Playback then stays on the old output, and the follower cannot
+// for good. Its PipeWire backend (6.10.2) has done the same, for reasons not
+// known yet; the script shows what it heard. Playback then stays on the old output, and the follower cannot
 // know. That case alone is let through, by making the change again, and
 // when Qt misses that as well, by ending here.
 void setDefaultUntilQtKnows(const char *sink, const char *old, const char *what)
