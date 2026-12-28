@@ -4034,7 +4034,10 @@ Page {
         ignoreUnknownSignals: true
         function onAboutToSave() {
             const names = root.newPlaylistNames;
-            root.createdBySave = names.length > 0 ? names[names.length - 1] : "";
+            // The playlist shown, when it is one of the new ones (an import of
+            // several shows its first, #547); else the one staged last.
+            root.createdBySave = names.indexOf(root.shownPlaylist) >= 0
+                ? root.shownPlaylist : (names.length > 0 ? names[names.length - 1] : "");
             root.playlistToKeep = root.playlistAfterSave();
         }
         // A save that wrote nothing, or another stick: no reveal to keep.

@@ -4396,8 +4396,9 @@ TestCase {
     // folder with a playlist (one entry found by its folder's name, not
     // where it says) and a file that is no playlist. Asked, imported with
     // its playlist, a row a track naming it.
-    function importedWithPlaylistsPage(listName) {
+    function importedWithPlaylistsPage(listName, secondName) {
         const name = listName === undefined ? "Set Real" : listName;
+        const two = secondName !== undefined;
         realAppSettings.experimentalFeaturesEnabled = true;
         const stick = stickFixture.stickCopy(testCase.fixtureRoot);
         verify(stick.length > 0, "the fixture stick copies");
@@ -4419,18 +4420,26 @@ TestCase {
         }
         verify(stickFixture.writeText(folder + "/" + name + ".m3u",
                                       "set 0.wav\n/old/place/Sub/set 1.wav\n/old/place/Sub/set 2.wav\ngone.wav\n"));
+        if (two) {
+            verify(stickFixture.writeText(folder + "/" + secondName + ".m3u",
+                                          "set 0.wav\n/old/place/Sub/set 1.wav\n/old/place/Sub/set 2.wav\ngone.wav\n"));
+        }
         verify(stickFixture.writeText(folder + "/Broken.pls", "no playlist here\n"));
         const url = folder.startsWith("/") ? "file://" + folder : "file:///" + folder;
         page.importFiles([url], "", false, -1);
         verify(page.playlistLookOffer.length === 1, controller.errorMessage);
         const dialog = findChild(page, "playlistImportDialog");
         tryCompare(dialog, "opened", true, 120000);
-        tryCompare(dialog, "tickable", 1);
-        compare(dialog.headline, "The folder holds 2 playlists, 1 of them can be imported. Import it as well?");
+        tryCompare(dialog, "tickable", two ? 2 : 1);
+        if (!two) {
+            compare(dialog.headline, "The folder holds 2 playlists, 1 of them can be imported. Import it as well?");
+        }
         const rows = rowsOfDialog(dialog);
-        compare(rows.length, 2);
+        compare(rows.length, two ? 3 : 2);
         const ticks = rows.map(row => findChild(row, "playlistImportTick").text).sort();
-        compare(JSON.stringify(ticks), JSON.stringify(["Broken.pls: can't be read", name + ", 3 tracks"]));
+        if (!two) {
+            compare(JSON.stringify(ticks), JSON.stringify(["Broken.pls: can't be read", name + ", 3 tracks"]));
+        }
         const set = rows.find(row => findChild(row, "playlistImportTick").text === name + ", 3 tracks");
         // One missing entry: counted once, as not found.
         compare(findChild(set, "playlistImportRowNote").text, "1 track not found: left out.");
@@ -4442,7 +4451,9 @@ TestCase {
         compare(controller.errorMessage, "");
         const result = findChild(page, "importResultDialog");
         tryCompare(result, "opened", true);
-        verify(result.detailText.indexOf("They go into the playlist \"" + name + "\".") >= 0, result.detailText);
+        if (!two) {
+            verify(result.detailText.indexOf("They go into the playlist \"" + name + "\".") >= 0, result.detailText);
+        }
         result.close();
         tryCompare(result, "visible", false);
         return page;
@@ -4477,6 +4488,20 @@ TestCase {
         compare(page.selectedPlaylistIndex, -1);
         controller.dropStaged();
         tryVerify(() => findRowNamed(list, "Set Real") === null, 5000, "taken back, it is gone from the list");
+    }
+
+    // An import of several playlists shows the first of them (#547): the
+    // save reveals that one, not the last imported.
+    function test_theSaveRevealsTheShownImportedPlaylist() {
+        const page = importedWithPlaylistsPage("Set A", "Set B");
+        const names = page.newPlaylistNames;
+        verify(names.length >= 2, JSON.stringify(names));
+        const shown = page.shownPlaylist;
+        verify(names.indexOf(shown) >= 0, "the shown playlist is an imported one: " + shown);
+        verify(shown !== names[names.length - 1], "the shown one is not the last: " + JSON.stringify(names));
+        page.playlistEditController.aboutToSave();
+        compare(page.createdBySave, shown);
+        page.trackImportController.dropStaged();
     }
 
     // The staged playlist opens and lists its tracks in the staged order,
