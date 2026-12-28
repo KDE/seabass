@@ -479,7 +479,9 @@ Item {
                 objectName: "interruptedSaveText"
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: "The last save to this stick did not finish. Undo Last Save puts back everything it had "
+                // Also after one that finished, or an undo, where the stick
+                // did not take everything (#542).
+                text: "The last save may not be complete on this stick. Undo Last Save puts back everything it had "
                     + "written, from the backup it made first."
                     // Only a save this session saw cut off has its changes
                     // still staged; after one found on the stick, what is

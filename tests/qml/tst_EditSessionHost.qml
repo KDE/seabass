@@ -781,6 +781,9 @@ TestCase {
         // about whatever it cannot prove is Seabass's own.
         const words = findByObjectName(host, "interruptedSaveText");
         verify(words.text.indexOf("If the stick was used in a player") < 0, words.text);
+        // Also of one that finished, and of an undo, where the stick did
+        // not take everything (#542).
+        verify(words.text.startsWith("The last save may not be complete on this stick."), words.text);
         // The offer does not stay for ever (#418).
         const ends = "The next save that finishes ends this offer and keeps the stick as it is.";
         verify(words.text.endsWith(ends), words.text);

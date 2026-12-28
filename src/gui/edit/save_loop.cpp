@@ -145,6 +145,10 @@ QString afterLostFlush(const SaveContext &ctx, const std::vector<std::shared_ptr
 {
     const QString replug = QString::fromStdString(ctx.replugText());
     if (const auto *undo = changes.empty() ? nullptr : dynamic_cast<const RestoreBackupsChange *>(changes.front().get())) {
+        if (ctx.undoRecordsReleased()) {
+            return replug + QStringLiteral(", then check that nothing is missing")
+                + (undo->isCarryOnsPutBack() ? QStringLiteral(" before you save again") : QString());
+        }
         return undo->isCarryOnsPutBack() ? QString() : replug + QStringLiteral(", then press Undo Last Save again");
     }
     const bool canUndo = hasBackups && !ctx.removedWithoutUndoCopy();
@@ -153,8 +157,8 @@ QString afterLostFlush(const SaveContext &ctx, const std::vector<std::shared_ptr
                                                   "restores this save's backup")
                                  : QStringLiteral(", then save again"));
     }
-    return replug + (canUndo ? QStringLiteral(", then press Undo Last Save if something is missing or damaged")
-                             : QStringLiteral(", then check that nothing is missing"));
+    return replug + QStringLiteral(", ")
+        + (canUndo ? QString::fromUtf8(PressUndo) : QStringLiteral("then check that nothing is missing"));
 }
 
 // After the finish hooks: the stick itself, not the scratch copies. The
@@ -1590,7 +1594,8 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     }
     // Lost only here (#542). Nothing into the stick's log any more.
     if (!inDoubt && ctx.aFlushWasLost()) {
-        result.inDoubt = true;
+        result.undoneInDoubt = ctx.undoRecordsReleased();
+        result.inDoubt = !result.undoneInDoubt;
         if (result.error.isEmpty()) {
             const QString said = lostFlushText(ctx, changes, false, !result.backups.empty());
             result.warning = result.warning.isEmpty() ? said : result.warning + QStringLiteral("; ") + said;

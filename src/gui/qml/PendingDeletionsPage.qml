@@ -131,7 +131,7 @@ Page {
                   + "the stick has no room for the copy it needs."
                 : "Undo Last Save cannot bring these back.");
             if (noUndoCopy && editHost.session.interruptedSave === true) {
-                parts.push("The last save to this stick did not finish. Undo Last Save cannot repair it after this: "
+                parts.push("The last save may not be complete on this stick. Undo Last Save cannot repair it after this: "
                            + "undo it first if you want that.");
             }
             if ((root.cleanupController.pendingDeletionsIncludedCount ?? 0) > 0) {

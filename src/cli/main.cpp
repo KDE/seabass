@@ -4272,11 +4272,13 @@ int main(int argc, char **argv)
                     + " has a damaged or empty analysis file for cue points, so the copies of this song were left alone. "
                       "Analyse again in the Seabass app repairs it; then run the command again";
             };
-            if (handleDuplicates(heading, seabass::pathToUtf8(stickRoot), tracks, &writer, guard, &log,
-                                 filesToBackUpFor, autoMode, takeLocks, verbose, mirrorCopy, damagedCopy)) {
+            const bool copied = handleDuplicates(heading, seabass::pathToUtf8(stickRoot), tracks, &writer, guard, &log,
+                                                 filesToBackUpFor, autoMode, takeLocks, verbose, mirrorCopy, damagedCopy);
+            // First: of a library the stick did not take, it is not said that its cues stay.
+            requireStickTookAll(putBackSaid);
+            if (copied) {
                 finished.push_back(placeOf(mirrored ? "rekordbox and OneLibrary" : "rekordbox", target.path).in());
             }
-            requireStickTookAll(putBackSaid);
             if (oneLibraryUnchecked > 0) {
                 Console::warn(std::to_string(oneLibraryUnchecked) + " written but not checked (to OneLibrary)");
                 log.record("rekordbox: " + std::to_string(oneLibraryUnchecked)
@@ -4314,12 +4316,14 @@ int main(int argc, char **argv)
             };
             EngineFileRates files(target.path);
             writer.setSampleRateSource(files.source());
-            if (handleDuplicates(heading, seabass::pathToUtf8(stickRoot), tracks, &writer, guard, &log,
-                                 filesToBackUpFor, autoMode, takeLocks, verbose, {},
-                                 [&writer](const Track &track, bool into) { return engineCuesUnplaceable(writer, track, into); })) {
+            const bool copied = handleDuplicates(heading, seabass::pathToUtf8(stickRoot), tracks, &writer, guard, &log,
+                                                 filesToBackUpFor, autoMode, takeLocks, verbose, {},
+                                                 [&writer](const Track &track, bool into) { return engineCuesUnplaceable(writer, track, into); });
+            // First: of a library the stick did not take, it is not said that its cues stay.
+            requireStickTookAll(putBackSaid);
+            if (copied) {
                 finished.push_back(placeOf("Engine DJ", target.path).in());
             }
-            requireStickTookAll(putBackSaid);
         }
     } catch (const std::exception &e) {
         if (!finished.empty()) {

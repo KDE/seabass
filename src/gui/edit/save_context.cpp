@@ -724,7 +724,8 @@ std::uint64_t SaveContext::releaseAutomaticBackupsIfTight(const infrastructure::
         for (const UndoableBackup &backup : m_backups) {
             thisSave.insert(backup.id.toStdString());
         }
-        const bool undone = !m_undoRecords.empty();
+        const std::set<std::string> restoredFrom(m_undoRecords.begin(), m_undoRecords.end());
+        const bool undone = !restoredFrom.empty();
         // Carry On's put-back, gone through: the records it restored from
         // are no longer needed and may be released. The note stops naming
         // them first, so a pull in between does not leave it naming a
@@ -777,6 +778,8 @@ std::uint64_t SaveContext::releaseAutomaticBackupsIfTight(const infrastructure::
         }
         std::vector<std::string> released;
         const std::uint64_t freed = archiveStore().releaseAutomaticBackups(headroom - space.freeBytes, thisSave, &released);
+        m_undoRecordsReleased = std::any_of(released.begin(), released.end(),
+                                            [&](const std::string &id) { return restoredFrom.contains(id); });
         // A record that goes is an undo that is gone, so the stick says so,
         // as Free Up Space does for each one it deletes.
         if (hasStick()) {

@@ -175,6 +175,9 @@ public:
     bool removedWithoutUndoCopy() const { return m_removedWithoutUndoCopy; }
     // The note names this save: it may have left something on the stick.
     bool noteStands() const { return m_noteStands; }
+    // releaseAutomaticBackupsIfTight() let a record go that this undo
+    // restored from: it cannot be pressed again.
+    bool undoRecordsReleased() const { return m_undoRecordsReleased; }
     // The note this save found could not be read, and this save's has
     // replaced it: what it named is not known.
     bool replacedUnreadableNote() const { return m_replacedUnreadableNote; }
@@ -1457,6 +1460,7 @@ private:
     // The note's records when this save first wrote it.
     std::optional<std::vector<std::string>> m_noteBefore;
     bool m_noteStands = false;
+    bool m_undoRecordsReleased = false;
     bool m_withoutUndoCopy = false;
     bool m_removedWithoutUndoCopy = false;
     bool m_replacedUnreadableNote = false;

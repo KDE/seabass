@@ -2664,6 +2664,9 @@ void LibraryEditSession::onSaveFinished()
     // The undo asks before it goes on over files it cannot match (#413):
     // the page opens the question, not the summary.
     m_undoAsked = result.undoAsk;
+    if (inDoubt && !m_changes.empty() && !m_discardAfterWrite) {
+        result.warning.replace(QString::fromUtf8(PressUndo), QString::fromUtf8(PressUndoOverEdits));
+    }
     QVariantMap summary = {
         {"undoQuestion", result.undoAsk.empty() ? QString() : result.error},
         {"written", writtenUnits},
@@ -2733,7 +2736,8 @@ void LibraryEditSession::onSaveFinished()
         });
         const bool stopped =
             result.cancelled || m_cancelRequested || m_discardAfterWrite || !m_discardPartAfterWrite.isEmpty();
-        if (finished && !stopped && !otherEditsLeft && !inDoubt) {
+        // Nor over a half the stick did not take, backup or not (#542).
+        if (finished && !stopped && !otherEditsLeft && !result.inDoubt) {
             m_firstHalfSummary = summary;
             m_firstHalfSkippedIds = skippedIds;
             m_firstHalfChangedSinceStagedIds = changedSinceStagedIds;
@@ -2805,7 +2809,7 @@ void LibraryEditSession::onSaveFinished()
             if (treeUnitsWaiting > 0 && !m_discardAfterWrite && m_discardPartAfterWrite.isEmpty()) {
                 const bool userStopped = result.cancelled || m_cancelRequested;
                 addTreeEditsNotTriedNote(summary, userStopped ? TreeEditsNotTried::Cancelled
-                                                  : !finished || inDoubt ? TreeEditsNotTried::Failed
+                                                  : !finished || result.inDoubt ? TreeEditsNotTried::Failed
                                                               : TreeEditsNotTried::OtherEditsLeft);
                 // What the part of the first half that landed left half done.
                 if (const QString left = leftByOtherEdits().trimmed(); !left.isEmpty()) {
@@ -2884,6 +2888,13 @@ void LibraryEditSession::onSaveFinished()
                 }
             }
             emit canUndoChanged();
+        }
+        if (restored && result.undoneInDoubt) {
+            // Put back, but the stick did not take all of it (#542), and it
+            // cannot be done again: the user looks before anything is saved
+            // on top.
+            endCarryOn(result.warning, result.cancelled || m_cancelRequested, true);
+            return;
         }
         if (restored && !m_cancelRequested) {
             checkBeforeCarryingOn();

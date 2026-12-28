@@ -5657,7 +5657,8 @@ int main(int argc, char **argv)
             loseWhen(stick, [&] { return stick.lines() == std::vector<int>{1, 1, 1}; });
             const QVariantMap saved = saveLine(session, std::make_unique<LineChange>(stick.files(), false));
             check(said(saved, "error").isEmpty() && said(saved, "warning").contains(NotTaken)
-                      && said(saved, "warning").contains(QStringLiteral("press Undo Last Save if")),
+                      && said(saved, "warning").contains(QStringLiteral(
+                          "then press Undo Last Save if something is missing or damaged, before you save again.")),
                   "case 39a: said, and what to do: " + said(saved, "error").toStdString() + said(saved, "warning").toStdString());
             check(offered(session) && session->pendingCount() == 0, "case 39a: the undo and its note stay");
             write(stick.standIns[1], "");  // what the replug shows
@@ -5714,9 +5715,13 @@ int main(int argc, char **argv)
             check(session->stage(std::make_unique<LineChange>(stick.files(), false, TreeLine, QStringLiteral("test:tree"), true)),
                   "case 39d: the tree edit stages");
             loseWhen(stick, [&] { return stick.lines() == std::vector<int>{1, 1, 1}; });
-            saveLine(session, std::make_unique<LineChange>(stick.files(), false, Line, QStringLiteral("test:first")));
+            const QVariantMap saved = saveLine(session, std::make_unique<LineChange>(stick.files(), false, Line, QStringLiteral("test:first")));
             check(stick.lines(TreeLine) == std::vector<int>{0, 0, 0} && session->pendingCount() == 1 && offered(session),
                   "case 39d: the second half waits (lines " + ::said(stick.lines(TreeLine)) + ")");
+            // As the button is called while something is staged.
+            check(said(saved, "warning").contains(QStringLiteral("then press Discard and Undo Last Save if something is missing or "
+                                                                 "damaged, before you save again")),
+                  "case 39d: said with an edit waiting: " + said(saved, "warning").toStdString());
             session->discard();
             check(said(undoAnsweringYes(session), "error").isEmpty() && stick.asBefore(), "case 39d: and the first is undone");
         }
@@ -5912,6 +5917,108 @@ int main(int argc, char **argv)
                 check(infrastructure::backup::interruptedSaveRecords(backups).empty(),
                       name + "nor after a restart, by the note on the stick");
             }
+            // As the first half of a click: the second does not follow.
+            const std::string TreeLine = "the tree edit\n";
+            Stick stick(scratch / "thirty-nine-f-half");
+            LibraryEditSession *session = open(QStringLiteral("lib-39f-half"), stick);
+            check(session->stage(std::make_unique<LineChange>(stick.files(), false, TreeLine, QStringLiteral("test:tree"), true)),
+                  "case 39f, a half: the tree edit stages");
+            loseWhen(stick, [&] { return stick.lines() == std::vector<int>{1, 1, 1}; });
+            const QVariantMap saved = saveLine(session, std::make_unique<NamesNoFile>(stick.files()));
+            check(said(saved, "error").isEmpty() && said(saved, "warning").contains(NotTaken),
+                  "case 39f, a half: " + said(saved, "error").toStdString() + said(saved, "warning").toStdString());
+            check(stick.lines(TreeLine) == std::vector<int>{0, 0, 0} && session->pendingCount() == 1,
+                  "case 39f, a half: the second half waits (lines " + ::said(stick.lines(TreeLine)) + ")");
+            session->discard();
+        }
+        // Short of room, an undo gone through releases old records before the
+        // last flush. Where one it restored from went, it cannot be pressed
+        // again; where only an older one did, it can.
+        {
+            class TwoRecords : public LineChange
+            {
+            public:
+                TwoRecords(std::vector<std::string> files, bool pullAfterFirst) : LineChange(std::move(files), pullAfterFirst) {}
+                std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override
+                {
+                    std::vector<BackupTarget> targets = LineChange::filesToBackup(ctx);
+                    targets.front().label = "carry-on-test-first";
+                    return targets;
+                }
+            };
+            std::atomic<int> released{0};
+            const auto tight = [&](bool on) {
+                infrastructure::backup::StickSpace space;
+                space.capacityBytes = std::uint64_t{64} << 30;
+                space.freeBytes = on ? 1 : std::uint64_t{60} << 30;
+                SaveContext::setDefaultMeasuredSpaceForTesting(space);
+                released = 0;
+                infrastructure::backup::FilesystemBackupStore::setAfterReleaseForTesting([&](const std::string &) { ++released; });
+            };
+            const auto roomAgain = [] {
+                infrastructure::setFilesystemFlushForTests({});
+                infrastructure::backup::FilesystemBackupStore::setAfterReleaseForTesting({});
+                SaveContext::setDefaultMeasuredSpaceForTesting(std::nullopt);
+            };
+            const QString look = QStringLiteral("then check that nothing is missing");
+            for (const bool ownGoes : {true, false}) {
+                const std::string name = ownGoes ? "case 39i, its record gone: " : "case 39i, an older record gone: ";
+                Stick stick(scratch / (ownGoes ? "thirty-nine-i-own" : "thirty-nine-i-older"));
+                LibraryEditSession *session = open(ownGoes ? QStringLiteral("lib-39i-own") : QStringLiteral("lib-39i-older"), stick);
+                tight(false);
+                if (ownGoes) {
+                    saveLine(session, std::make_unique<TwoRecords>(stick.files(), false));
+                } else {
+                    saveLine(session, std::make_unique<LineChange>(stick.files(), false, "an earlier save\n", QStringLiteral("test:earlier")));
+                    saveLine(session, std::make_unique<LineChange>(stick.files(), false));
+                }
+                tight(true);
+                loseWhen(stick, [&] { return released > 0; });
+                const QVariantMap undone = undo(session);
+                roomAgain();
+                const QString warning = said(undone, "warning");
+                check(released == 1 && stick.lines() == std::vector<int>{0, 0, 0},
+                      name + "undone, released " + std::to_string(released) + ": " + said(undone, "error").toStdString());
+                check(said(undone, "error").isEmpty() && warning.count(NotTaken) == 1 && warning.contains(look) == ownGoes
+                          && warning.contains(QStringLiteral("press Undo Last Save again")) == !ownGoes,
+                      name + "said: " + said(undone, "error").toStdString() + warning.toStdString());
+                check(session->canUndo() == !ownGoes && session->interruptedSave() == !ownGoes, name + "offered again or not");
+                if (!ownGoes) {
+                    write(stick.standIns[2], read(stick.standIns[2]) + Line);  // the stick has the old content still
+                    const QVariantMap again = undoAnsweringYes(session);
+                    check(said(again, "error").isEmpty() && stick.lines() == std::vector<int>{0, 0, 0} && !session->canUndo(),
+                          name + "undone the second time: " + said(again, "error").toStdString());
+                }
+            }
+            // Carry On's put-back, the same: not to be done again, and
+            // nothing is saved on top of it unasked.
+            Stick stick(scratch / "thirty-nine-i-carry-on");
+            LibraryEditSession *session = open(QStringLiteral("lib-39i-carry-on"), stick);
+            tight(false);
+            pulled = false;
+            check(!said(saveLine(session, std::make_unique<TwoRecords>(stick.files(), true)), "error").isEmpty()
+                      && session->saveFinishesInterruptedFirst(),
+                  "case 39i, Carry On: the pull leaves an interrupted save");
+            session->setStickPresent(false, QStringLiteral("hardware"));
+            pulled = false;
+            session->setStickPresent(true, QStringLiteral("hardware"));
+            tight(true);
+            loseWhen(stick, [&] { return released > 0; });
+            const QString error = said(carryOn(session), "error");
+            roomAgain();
+            check(released == 1 && stick.asBefore() && session->pendingCount() == 1,
+                  "case 39i, Carry On: put back, nothing saved on top (lines " + ::said(stick.lines()) + "), released "
+                      + std::to_string(released));
+            check(error.count(NotTaken) == 1 && error.contains(look) && error.contains(QStringLiteral("before you save again"))
+                      && !error.contains(QStringLiteral("press Carry On")),
+                  "case 39i, Carry On: said: " + error.toStdString());
+            check(!session->interruptedSave() && !session->canUndo() && !session->saveFinishesInterruptedFirst(),
+                  "case 39i, Carry On: no undo is offered that lacks a record");
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            session->save();
+            const QString saved = said(finishOne(finished), "error");
+            check(saved.isEmpty() && stick.lines() == std::vector<int>{1, 1, 1} && session->pendingCount() == 0,
+                  "case 39i, Carry On: saved after the look: " + saved.toStdString());
         }
         std::cout << "case 39 (the stick did not take the last flush: the undo stays) done\n";
     }

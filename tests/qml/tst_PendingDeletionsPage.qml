@@ -321,7 +321,7 @@ TestCase {
         tryVerify(() => button.visible && button.enabled, 5000);
         const looked = createTemporaryObject(signalSpyComponent, testCase,
                                              {target: session, signalName: "undoCopyLeftOutChanged"});
-        const sentence = "The last save to this stick did not finish. Undo Last Save cannot repair it after this: "
+        const sentence = "The last save may not be complete on this stick. Undo Last Save cannot repair it after this: "
             + "undo it first if you want that.";
         for (const full of [false, true]) {
             stickFixture.setBytesFree(full ? 0 : 64 * 1024 * 1024);

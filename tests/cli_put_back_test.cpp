@@ -385,6 +385,7 @@ void consolidateNotTaken(bool refused)
           "it says so, and what to do");
     check(stick.records().size() == 1 && fs::exists(backup::interruptedSaveNote(stick.backups())),
           "the backup stays, and the app is told of it");
+    check(run.said.find("before that stay") == std::string::npos, "and does not say of the library in doubt that its cues stay");
 }
 
 const std::vector<std::string> CopyGrids{"copy-beatgrids", "--auto"};
