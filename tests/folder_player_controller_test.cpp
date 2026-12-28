@@ -38,7 +38,7 @@
 #include "infrastructure/cleanup/audio_file_walk.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
-#include "infrastructure/stick_job_gate.hpp"
+#include "infrastructure/stick_job_gate_hold.hpp"
 #include "scratch_path.hpp"
 #include "wait_until.hpp"
 
@@ -258,17 +258,16 @@ void listsAPlaylist(const fs::path &scratch)
     {
         // A track on a stick that is being restored is listed, and not opened.
         auto &gate = seabass::infrastructure::StickJobGate::instance();
-        const auto restored = gate.hold(outside, "restore", [](const std::string &path, const std::string &stick) {
-            return path.starts_with(stick);
-        });
+        const auto restored = gate.hold(outside, "restore", &seabass::infrastructure::stickJobPathMatches);
         gate.setReadsRefused(outside, true);
         FolderPlayerController other;
         other.openFolder(asQString(root));
         check(finished(other), "the reading never ended");
         other.choosePlaylist(asQString(root / "Late Set.m3u8"));
-        check(playlistRead(other) && other.listCount() == 5 && titles(other).at(2) == QStringLiteral("far.mp3")
-                  && titles(other).at(3) == QStringLiteral("Title a.mp3"),
-              "a stick being restored is read: " + titles(other).join(QLatin1Char('|')).toStdString());
+        check(playlistRead(other), "the playlist with a track on a stick being restored is never read");
+        const QStringList listed = titles(other);
+        check(listed.size() == 5 && listed.at(2) == QStringLiteral("far.mp3") && listed.at(3) == QStringLiteral("Title a.mp3"),
+              "a stick being restored is read: " + listed.join(QLatin1Char('|')).toStdString());
     }
 
     folder.sortByColumn(QStringLiteral("title"));
