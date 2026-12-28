@@ -4348,10 +4348,11 @@ Page {
         root.openTrackMenu(row, row);
     }
     // The open details on the selected track. Not while a cue is being
-    // placed in them, as when the player moves on (onAdvanced below).
+    // placed in them, as when the player moves on (onAdvanced below), nor
+    // while the stick is read: the rows are the read's before.
     function followSelection() {
         const id = scanController.tracks.currentSourceId;
-        if (!root.trackPanelOpen || !scanController.tracks.isSelected(id) || id === root.detailsSourceId
+        if (scanController.busy || !root.trackPanelOpen || !scanController.tracks.isSelected(id) || id === root.detailsSourceId
                 || trackDetailPanel.pendingPositionMs >= 0) {
             return;
         }
@@ -4363,9 +4364,10 @@ Page {
         list: trackListView
         tracks: scanController.tracks
         escapeWanted: root.importCancellableByEscape || root.dragging
+        busy: scanController.busy
         onFollowRequested: root.followSelection()
         onDetailsRequested: sourceId => {
-            if (sourceId !== root.detailsSourceId) {
+            if (!scanController.busy && sourceId !== root.detailsSourceId) {
                 root.openDetails(scanController.tracks.trackAt(scanController.tracks.indexOfSourceId(sourceId)));
             }
         }

@@ -19,6 +19,9 @@ Item {
     // Escape is somebody else's now (an import it stops, a drag): it is
     // left alone, and goes on to the items the list is in.
     property bool escapeWanted: false
+    // The list is being read again: until that is over it holds the rows of
+    // the read before, another library's perhaps. No key does anything.
+    property bool busy: false
     // How long after the last key the details follow. Each track they show
     // is read on the window's thread, too much for every row a held key
     // passes.
@@ -125,6 +128,9 @@ Item {
     // yet: a range comes with selecting several.
     function press(event) {
         event.accepted = false;
+        if (root.busy) {
+            return;
+        }
         if ((event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) !== 0 || root.list.count === 0) {
             return;
         }

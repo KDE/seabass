@@ -315,6 +315,46 @@ TestCase {
         compare(selectedId(t), "3", "the keys go on from where they were");
     }
 
+    // While the stick is read the list still holds the rows of the read
+    // before: no key moves in them, and no details open or turn by them.
+    // The keys handed over directly: the read must not end in between.
+    function test_nothingWhileTheStickIsRead() {
+        const t = makePage(6);
+        const keys = findChild(t.page, "trackSelectionKeys");
+        const during = act => {
+            t.page.rescan();
+            compare(t.controller.busy, true, "the stick is being read");
+            compare(t.list.count, 6, "its old rows are still listed");
+            act();
+            compare(t.controller.busy, true);
+        };
+        const press = key => {
+            const event = {key: key, modifiers: Qt.NoModifier, accepted: true};
+            keys.press(event);
+            compare(event.accepted, false, "left alone: " + key);
+        };
+        clickRow(t, 1);
+        during(() => {
+            for (const key of [Qt.Key_Return, Qt.Key_Down, Qt.Key_End, Qt.Key_Escape]) {
+                press(key);
+            }
+            compare(selectedId(t), "2");
+            compare(t.page.trackPanelOpen, false, "Enter opened nothing");
+            keys.detailsRequested("2");
+            compare(t.page.trackPanelOpen, false, "nor does the request for it");
+        });
+        tryCompare(t.controller, "busy", false, 30000);
+
+        verify(t.page.openDetails(trackRow(t, 0)));
+        during(() => {
+            keys.follow();
+            compare(t.panel.trackSourceId, "1", "open details stay on their track");
+        });
+        tryCompare(t.controller, "busy", false, 30000);
+        keys.follow();
+        compare(t.panel.trackSourceId, "2", "and follow again afterwards");
+    }
+
     // Tab comes to the list once, and to the current row's menu button.
     function test_theListIsOneTabStop() {
         const t = makePage(6);
