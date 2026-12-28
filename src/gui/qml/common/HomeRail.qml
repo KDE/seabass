@@ -156,216 +156,245 @@ FocusScope {
         onTriggered: root.sticksMoving = false
     }
 
-    Flow {
-        id: flow
-        width: root.width
-        spacing: root.compact ? Theme.tightSpacing : 0
-
-        // The rows below the one that went (or above the one that came)
-        // slide into place rather than jump, softer than the arrival
-        // itself so the eye stays on the stick.
-        move: root.sticksMoving ? slide : null
-        Transition {
-            id: slide
-            NumberAnimation {
-                properties: "x,y"
-                duration: Theme.arrivalTransitionDuration
-                easing.type: Easing.OutQuint
-            }
-        }
-
-        TableHeaderLabel {
-            objectName: "railSticksLabel"
-            label: "USB Sticks"
-            width: flow.width
-            leftPadding: Theme.crumbTextInset
-            bottomPadding: Theme.tightSpacing
-        }
-
-        Repeater {
-            id: stickRepeater
-            model: root.sticks !== null && root.sticks !== undefined ? root.sticks : []
-
-            delegate: RailEntry {
-                id: stickEntry
-                required property int index
-                required property string label
-                required property string mountPoint
-                required property string devicePath
-                required property bool isSdCard
-                required property bool isFolder
-                // The row itself, for a role a model may not carry
-                // (`mounted`): asked for by name, a missing one is false.
-                required property var model
-                readonly property string key: mountPoint.length > 0 ? mountPoint : devicePath
-                // Every key this row has gone by (see noteKey).
-                property var ownKeys: []
-
-                objectName: "railStick:" + key
-                isStick: true
-                compact: root.compact
-                columnWidth: root.compact ? root.chipWidth : flow.width
-                text: label
-                stickIsSdCard: isSdCard
-                stickIsFolder: isFolder
-                ejectable: model.mounted === true && !isFolder && !root.compact
-                onEjectRequested: root.stickEjectRequested(devicePath)
-                fontSize: Theme.fontSmall
-                verticalPadding: Theme.tightSpacing
-                selected: key === root.selectedStickKey
-                hasCursor: stickKeys.activeFocus && stickKeys.cursor === index
-                onActivated: root.stickActivated(stickEntry.key)
-
-                Component.onCompleted: {
-                    if (root.noteKey(key, stickEntry)) {
-                        // Set before the first frame, not on the
-                        // animation's first tick: otherwise the row is
-                        // drawn once at full size before it arrives.
-                        stickEntry.opacity = 0;
-                        stickEntry.scale = 0.85;
-                        root.noteMovement();
-                        arrival.start();
-                    }
-                    stickEntry.created = true;
-                }
-                // Mounting turns the device key into the mount point:
-                // the same stick, not a new one. Only once created: the
-                // key's first value arrives as a change too, and noting
-                // it then would make every new stick look seen already.
-                property bool created: false
-                onKeyChanged: {
-                    if (stickEntry.created) {
-                        root.noteKey(key, stickEntry);
-                    }
-                }
-
-                ParallelAnimation {
-                    id: arrival
-                    NumberAnimation {
-                        target: stickEntry; property: "opacity"; from: 0; to: 1
-                        duration: Theme.arrivalTransitionDuration; easing.type: Easing.OutCubic
-                    }
-                    NumberAnimation {
-                        target: stickEntry; property: "scale"; from: 0.85; to: 1
-                        duration: Theme.arrivalTransitionDuration
-                        easing.type: Easing.OutBack; easing.overshoot: 1.8
-                    }
-                }
-            }
-
-            // A stick leaving shrinks away rather than vanishing: a stand-in
-            // with its look takes its place and animates out, since the
-            // Repeater destroys the real one straight away.
-            onItemRemoved: (index, item) => {
-                if (!root.ready || root.hasKey(item.key)) {
-                    return;
-                }
-                for (let i = 0; i < item.ownKeys.length; ++i) {
-                    root.seenKeys.delete(item.ownKeys[i]);
-                }
-                root.noteMovement();
-                ghostComponent.createObject(ghostLayer, {
-                    objectName: "railStickLeaving:" + item.key,
-                    x: item.x, y: item.y, width: item.width, height: item.height,
-                    text: item.text, stickIsSdCard: item.stickIsSdCard, stickIsFolder: item.stickIsFolder,
-                    selected: item.selected,
-                });
-            }
-        }
-
-        Label {
-            objectName: "railNoSticks"
-            visible: stickRepeater.count === 0
-            // Its own width in the compact form (undefined resets it to
-            // the text's); binding it to implicitWidth instead loops, as
-            // an elided Text re-measures itself when its width is set.
-            width: root.compact ? undefined : flow.width
-            text: "No USB sticks detected"
-            color: Theme.textMuted
-            font.pointSize: Theme.fontSmall
-            leftPadding: Theme.crumbTextInset
-            rightPadding: Theme.crumbTextInset
-            topPadding: Theme.tightSpacing
-            bottomPadding: Theme.tightSpacing
-            elide: Text.ElideRight
-        }
-
-        TableHeaderLabel {
-            objectName: "railToolsLabel"
-            label: "Tools"
-            width: flow.width
-            leftPadding: Theme.crumbTextInset
-            topPadding: Theme.sectionSpacing
-            bottomPadding: Theme.tightSpacing
-        }
-
-        Repeater {
-            id: groupRepeater
-            model: root.groups
-
-            delegate: RailEntry {
-                id: groupEntry
-                required property int index
-                required property var modelData
-                objectName: "railGroup:" + modelData.key
-                compact: root.compact
-                columnWidth: root.compact ? root.chipWidth : flow.width
-                text: modelData.name
-                iconName: modelData.icon
-                fontSize: Theme.fontNormal
-                verticalPadding: Theme.crumbTextInset
-                selected: modelData.key === root.selectedGroup
-                hasCursor: toolKeys.activeFocus && toolKeys.cursor === index
-                onActivated: root.groupActivated(groupEntry.modelData.key)
-            }
-        }
-
-        TableHeaderLabel {
-            objectName: "railComputerLabel"
-            label: "This computer"
-            width: flow.width
-            leftPadding: Theme.crumbTextInset
-            topPadding: Theme.sectionSpacing
-            bottomPadding: Theme.tightSpacing
-        }
-
-        Repeater {
-            id: computerRepeater
-            model: root.computerEntries
-
-            delegate: RailEntry {
-                id: computerEntry
-                required property int index
-                required property var modelData
-                objectName: "railComputer:" + modelData.key
-                compact: root.compact
-                // Alone on its line, so a chip may be wider than its column
-                // rather than cut its name; it does not count for
-                // widestChip either, or it would cost the others their
-                // second column.
-                columnWidth: root.compact
-                    ? Math.min(flow.width, Math.max(root.chipWidth, Math.ceil(computerEntry.implicitWidth)))
-                    : flow.width
-                text: modelData.name
-                iconName: modelData.icon
-                // The sticks' size: at the tools' the name is a hair too
-                // long for the column.
-                fontSize: Theme.fontSmall
-                verticalPadding: Theme.crumbTextInset
-                hasCursor: computerKeys.activeFocus && computerKeys.cursor === index
-                onActivated: root.computerActivated(computerEntry.modelData.key)
-            }
-        }
+    // Brings an entry the keyboard came to into view, where the rail is taller
+    // than its room; the first one with its section's label above it.
+    function show(entry) {
+        const top = entry === stickRepeater.itemAt(0) ? 0 : entry.y;
+        const lowest = Math.max(0, view.contentHeight - view.height);
+        view.contentY = Math.max(0, Math.min(lowest, top, Math.max(view.contentY, entry.y + entry.height - view.height)));
     }
 
-    // Above the flow, at its origin, so a stand-in lands exactly where the
-    // row it replaces was drawn.
-    Item {
-        id: ghostLayer
-        x: flow.x
-        y: flow.y
-        width: flow.width
-        height: flow.height
+    // As tall as its entries, or as the room it is given: it scrolls then, so
+    // that every entry can be reached in a low window.
+    Flickable {
+        id: view
+        objectName: "homeRailView"
+        anchors.fill: parent
+        contentWidth: width
+        contentHeight: flow.implicitHeight
+        // Not for a fraction of a pixel that a layout rounded away. Clipped
+        // only then: a stick that arrives grows past the edge for a moment.
+        interactive: contentHeight > height + 1
+        clip: interactive
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar {
+            policy: view.interactive ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
+        }
+
+        Flow {
+            id: flow
+            width: view.width
+            spacing: root.compact ? Theme.tightSpacing : 0
+
+            // The rows below the one that went (or above the one that came)
+            // slide into place rather than jump, softer than the arrival
+            // itself so the eye stays on the stick.
+            move: root.sticksMoving ? slide : null
+            Transition {
+                id: slide
+                NumberAnimation {
+                    properties: "x,y"
+                    duration: Theme.arrivalTransitionDuration
+                    easing.type: Easing.OutQuint
+                }
+            }
+
+            TableHeaderLabel {
+                objectName: "railSticksLabel"
+                label: "USB Sticks"
+                width: flow.width
+                leftPadding: Theme.crumbTextInset
+                bottomPadding: Theme.tightSpacing
+            }
+
+            Repeater {
+                id: stickRepeater
+                model: root.sticks !== null && root.sticks !== undefined ? root.sticks : []
+
+                delegate: RailEntry {
+                    id: stickEntry
+                    required property int index
+                    required property string label
+                    required property string mountPoint
+                    required property string devicePath
+                    required property bool isSdCard
+                    required property bool isFolder
+                    // The row itself, for a role a model may not carry
+                    // (`mounted`): asked for by name, a missing one is false.
+                    required property var model
+                    readonly property string key: mountPoint.length > 0 ? mountPoint : devicePath
+                    // Every key this row has gone by (see noteKey).
+                    property var ownKeys: []
+
+                    objectName: "railStick:" + key
+                    isStick: true
+                    compact: root.compact
+                    columnWidth: root.compact ? root.chipWidth : flow.width
+                    text: label
+                    stickIsSdCard: isSdCard
+                    stickIsFolder: isFolder
+                    ejectable: model.mounted === true && !isFolder && !root.compact
+                    onEjectRequested: root.stickEjectRequested(devicePath)
+                    fontSize: Theme.fontSmall
+                    verticalPadding: Theme.tightSpacing
+                    selected: key === root.selectedStickKey
+                    hasCursor: stickKeys.activeFocus && stickKeys.cursor === index
+                    onCursorArrived: root.show(stickEntry)
+                    onActivated: root.stickActivated(stickEntry.key)
+
+                    Component.onCompleted: {
+                        if (root.noteKey(key, stickEntry)) {
+                            // Set before the first frame, not on the
+                            // animation's first tick: otherwise the row is
+                            // drawn once at full size before it arrives.
+                            stickEntry.opacity = 0;
+                            stickEntry.scale = 0.85;
+                            root.noteMovement();
+                            arrival.start();
+                        }
+                        stickEntry.created = true;
+                    }
+                    // Mounting turns the device key into the mount point:
+                    // the same stick, not a new one. Only once created: the
+                    // key's first value arrives as a change too, and noting
+                    // it then would make every new stick look seen already.
+                    property bool created: false
+                    onKeyChanged: {
+                        if (stickEntry.created) {
+                            root.noteKey(key, stickEntry);
+                        }
+                    }
+
+                    ParallelAnimation {
+                        id: arrival
+                        NumberAnimation {
+                            target: stickEntry; property: "opacity"; from: 0; to: 1
+                            duration: Theme.arrivalTransitionDuration; easing.type: Easing.OutCubic
+                        }
+                        NumberAnimation {
+                            target: stickEntry; property: "scale"; from: 0.85; to: 1
+                            duration: Theme.arrivalTransitionDuration
+                            easing.type: Easing.OutBack; easing.overshoot: 1.8
+                        }
+                    }
+                }
+
+                // A stick leaving shrinks away rather than vanishing: a stand-in
+                // with its look takes its place and animates out, since the
+                // Repeater destroys the real one straight away.
+                onItemRemoved: (index, item) => {
+                    if (!root.ready || root.hasKey(item.key)) {
+                        return;
+                    }
+                    for (let i = 0; i < item.ownKeys.length; ++i) {
+                        root.seenKeys.delete(item.ownKeys[i]);
+                    }
+                    root.noteMovement();
+                    ghostComponent.createObject(ghostLayer, {
+                        objectName: "railStickLeaving:" + item.key,
+                        x: item.x, y: item.y, width: item.width, height: item.height,
+                        text: item.text, stickIsSdCard: item.stickIsSdCard, stickIsFolder: item.stickIsFolder,
+                        selected: item.selected,
+                    });
+                }
+            }
+
+            Label {
+                objectName: "railNoSticks"
+                visible: stickRepeater.count === 0
+                // Its own width in the compact form (undefined resets it to
+                // the text's); binding it to implicitWidth instead loops, as
+                // an elided Text re-measures itself when its width is set.
+                width: root.compact ? undefined : flow.width
+                text: "No USB sticks detected"
+                color: Theme.textMuted
+                font.pointSize: Theme.fontSmall
+                leftPadding: Theme.crumbTextInset
+                rightPadding: Theme.crumbTextInset
+                topPadding: Theme.tightSpacing
+                bottomPadding: Theme.tightSpacing
+                elide: Text.ElideRight
+            }
+
+            TableHeaderLabel {
+                objectName: "railToolsLabel"
+                label: "Tools"
+                width: flow.width
+                leftPadding: Theme.crumbTextInset
+                topPadding: Theme.sectionSpacing
+                bottomPadding: Theme.tightSpacing
+            }
+
+            Repeater {
+                id: groupRepeater
+                model: root.groups
+
+                delegate: RailEntry {
+                    id: groupEntry
+                    required property int index
+                    required property var modelData
+                    objectName: "railGroup:" + modelData.key
+                    compact: root.compact
+                    columnWidth: root.compact ? root.chipWidth : flow.width
+                    text: modelData.name
+                    iconName: modelData.icon
+                    fontSize: Theme.fontNormal
+                    verticalPadding: Theme.crumbTextInset
+                    selected: modelData.key === root.selectedGroup
+                    hasCursor: toolKeys.activeFocus && toolKeys.cursor === index
+                    onCursorArrived: root.show(groupEntry)
+                    onActivated: root.groupActivated(groupEntry.modelData.key)
+                }
+            }
+
+            TableHeaderLabel {
+                objectName: "railComputerLabel"
+                label: "This computer"
+                width: flow.width
+                leftPadding: Theme.crumbTextInset
+                topPadding: Theme.sectionSpacing
+                bottomPadding: Theme.tightSpacing
+            }
+
+            Repeater {
+                id: computerRepeater
+                model: root.computerEntries
+
+                delegate: RailEntry {
+                    id: computerEntry
+                    required property int index
+                    required property var modelData
+                    objectName: "railComputer:" + modelData.key
+                    compact: root.compact
+                    // Alone on its line, so a chip may be wider than its column
+                    // rather than cut its name; it does not count for
+                    // widestChip either, or it would cost the others their
+                    // second column.
+                    columnWidth: root.compact
+                        ? Math.min(flow.width, Math.max(root.chipWidth, Math.ceil(computerEntry.implicitWidth)))
+                        : flow.width
+                    text: modelData.name
+                    iconName: modelData.icon
+                    // The sticks' size: at the tools' the name is a hair too
+                    // long for the column.
+                    fontSize: Theme.fontSmall
+                    verticalPadding: Theme.crumbTextInset
+                    hasCursor: computerKeys.activeFocus && computerKeys.cursor === index
+                    onCursorArrived: root.show(computerEntry)
+                    onActivated: root.computerActivated(computerEntry.modelData.key)
+                }
+            }
+        }
+
+        // Above the flow, at its origin, so a stand-in lands exactly where the
+        // row it replaces was drawn.
+        Item {
+            id: ghostLayer
+            x: flow.x
+            y: flow.y
+            width: flow.width
+            height: flow.height
+        }
     }
 
     Component {
@@ -513,6 +542,12 @@ FocusScope {
         property bool ejectable: false
         signal activated()
         signal ejectRequested()
+        signal cursorArrived()
+        onHasCursorChanged: {
+            if (entry.hasCursor) {
+                entry.cursorArrived();
+            }
+        }
 
         width: entry.columnWidth
         implicitWidth: content.implicitWidth + 2 * Theme.crumbTextInset

@@ -489,6 +489,79 @@ TestCase {
         compare(spy.count, 1, "a click at its centre reaches it");
     }
 
+    // A low window, whatever the font: the rail and the pane end inside the
+    // page, and each scrolls to what is below its edge.
+    function test_aLowWindowKeepsTheRailInside_data() {
+        const rows = [];
+        for (const width of [1080, 500]) {
+            for (const height of [420, 320]) {
+                for (const count of [0, 1, 3]) {
+                    rows.push({tag: width + "x" + height + ", " + count + " sticks", width: width, height: height, count: count});
+                }
+            }
+        }
+        return rows;
+    }
+    function test_aLowWindowKeepsTheRailInside(data) {
+        const sticks = [];
+        for (let i = 0; i < data.count; ++i) {
+            sticks.push(makeStick({label: "S" + i, mountPoint: "/media/S" + i, devicePath: "/dev/sd" + "bcd"[i] + "1"}));
+        }
+        const page = makePage(sticks, {}, {width: data.width, height: data.height});
+        const view = findByName(page, "homeRailView");
+        for (const name of ["homePane", "homeRailView"]) {
+            const item = findByName(page, name);
+            const bottom = item.mapToItem(page, 0, item.height).y;
+            verify(item.height > Theme.headerBackButtonSize, name + " has room: " + item.height);
+            verify(bottom <= page.height - Theme.pageMargin + 0.5, name + " ends at " + bottom + " of " + page.height);
+        }
+        if (data.height === 320 || data.count === 3) {
+            verify(view.contentHeight > view.height, "the window is too low for the whole rail");
+        }
+
+        // The keyboard comes past every entry, each wholly in view.
+        const names = sticks.map((stick) => "railStick:" + stick.mountPoint)
+            .concat(["explore", "sync", "backup", "maintain"].map((key) => "railGroup:" + key), ["railComputer:playFolder"]);
+        const inView = (name) => {
+            const entry = findByName(page, name);
+            const top = entry.mapToItem(view, 0, 0).y;
+            return top >= -0.5 && top + entry.height <= view.height + 0.5;
+        };
+        let at = 0;
+        for (const [keys, count] of [["railStickKeys", data.count], ["railToolKeys", 4], ["railComputerKeys", 1]]) {
+            const section = findByName(page, keys);
+            for (let i = 0; i < count; ++i, ++at) {
+                section.forceActiveFocus();
+                section.cursor = i;
+                verify(inView(names[at]), names[at] + " is in view");
+            }
+        }
+        compare(at, names.length);
+        findByName(page, "railToolKeys").forceActiveFocus();
+        findByName(page, "railToolKeys").cursor = 3;
+        waitForRendering(page);
+        mouseClick(findByName(page, "railGroup:maintain"));
+        compare(page.selectedGroup, "maintain", "a click reaches an entry that was out of sight");
+        // The last one is reached with the wheel as well.
+        view.contentY = 0;
+        waitForRendering(page);
+        for (let i = 0; i < 40 && !inView("railComputer:playFolder"); ++i) {
+            mouseWheel(view, view.width / 2, view.height / 2, 0, -120);
+            wait(20);
+        }
+        verify(inView("railComputer:playFolder"), "the wheel scrolls the rail");
+        tryCompare(view, "moving", false);
+        if (data.count > 0) {
+            findByName(page, "railStickKeys").forceActiveFocus();
+            findByName(page, "railStickKeys").cursor = 0;
+            compare(view.contentY, 0, "the first stick with its section's name");
+        }
+        findByName(page, "railComputerKeys").forceActiveFocus();
+        page.height = 980;
+        tryCompare(view, "contentY", 0, 2000, "and it is whole again in a taller window");
+        verify(view.contentHeight <= view.height + 1);
+    }
+
     // One left line for the page and one for the pane: the brand stands
     // on the rail's text line (the pills reach left of it by their inset),
     // and the stick's name, the group heading and the cards' titles share

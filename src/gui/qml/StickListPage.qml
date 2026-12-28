@@ -778,6 +778,11 @@ Page {
                 selectedGroup: root.selectedGroup
                 compact: root.compact
                 Layout.alignment: Qt.AlignTop
+                // It scrolls where the window is too low for it. Above the
+                // pane it is no taller than its entries, and gives way where
+                // the pane would be left with less than it asks for.
+                Layout.fillHeight: true
+                Layout.maximumHeight: root.compact ? implicitHeight : Number.POSITIVE_INFINITY
                 Layout.fillWidth: root.compact
                 Layout.preferredWidth: root.compact ? -1 : implicitWidth
                 onStickActivated: (key) => root.selectStick(key)
@@ -798,6 +803,7 @@ Page {
                 objectName: "homePane"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                Layout.preferredHeight: root.compact ? Theme.scaled(200) : -1
                 clip: true
                 bottomMargin: Theme.pageEndCushion
                 contentWidth: width
