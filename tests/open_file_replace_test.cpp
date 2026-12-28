@@ -47,8 +47,11 @@
 #include "infrastructure/content_stamp.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/file_holders.hpp"
+#include "infrastructure/library_watch.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "infrastructure/settle_for_put_back.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
 #include "infrastructure/stick_backup/zip64_reader.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
@@ -242,6 +245,93 @@ private:
     std::thread m_later;
     std::mutex m_armedLock;
     std::function<void()> m_armed;
+};
+
+// Another program that has `file` open and shares it, on FAT or exFAT under
+// Windows (#577): the time stays an old one while it writes and moves as it
+// lets go. That falls between two questions of Seabass's: right after the
+// `nth` look at the file's time since open(), or right before the `nth`
+// question who has it open. `theirs`: what it writes then, if anything.
+class LetsGoBetween
+{
+public:
+    enum class When { AfterALook, BeforeAQuestion };
+    LetsGoBetween(fs::path file, When when, int nth, std::string theirs)
+        : m_file(std::move(file)), m_when(when), m_nth(nth), m_theirs(std::move(theirs)), m_old(fs::file_time_type::clock::now() - 1h)
+    {
+        infrastructure::fileTimeHooksForTesting() = {[this](const fs::path &path, fs::file_time_type real) {
+            const std::lock_guard<std::recursive_mutex> lock(m_lock);
+            // By its name: on Windows the path comes with a prefix.
+            if (path.filename() != m_file.filename()) {
+                return real;
+            }
+            const auto time = m_letGo ? m_old + 10s : m_old;
+            count(When::AfterALook);
+            return time;
+        }, {}};
+        infrastructure::whoHasOpenForTesting() = [this](const std::string &path) -> std::optional<infrastructure::FileHolders> {
+            const std::lock_guard<std::recursive_mutex> lock(m_lock);
+            if (pathFromUtf8(path) != m_file) {
+                return std::nullopt;
+            }
+            count(When::BeforeAQuestion);
+            using infrastructure::FileHolders;
+            return m_open ? FileHolders{FileHolders::Answer::Others, {{4242, "Engine DJ"}}} : FileHolders{FileHolders::Answer::Nobody, {}};
+        };
+        // Shared as SQLite does, not for deleting: refuses a replace.
+        infrastructure::fileIsOpenForTesting() = [this](const std::string &path) {
+            const std::lock_guard<std::recursive_mutex> lock(m_lock);
+            return m_open && m_refuses && pathFromUtf8(path) == m_file;
+        };
+        // The question about a file that is no library file.
+        infrastructure::openWithoutSharingForTesting() = [this](const std::string &path) -> std::optional<bool> {
+            const std::lock_guard<std::recursive_mutex> lock(m_lock);
+            if (pathFromUtf8(path) != m_file) {
+                return std::nullopt;
+            }
+            count(When::BeforeAQuestion);
+            return m_open;
+        };
+    }
+    ~LetsGoBetween()
+    {
+        infrastructure::fileTimeHooksForTesting() = {};
+        infrastructure::whoHasOpenForTesting() = nullptr;
+        infrastructure::fileIsOpenForTesting() = nullptr;
+        infrastructure::openWithoutSharingForTesting() = nullptr;
+    }
+    LetsGoBetween(const LetsGoBetween &) = delete;
+    LetsGoBetween &operator=(const LetsGoBetween &) = delete;
+    void open(bool refusesReplace = false)
+    {
+        const std::lock_guard<std::recursive_mutex> lock(m_lock);
+        m_open = true;
+        m_refuses = refusesReplace;
+    }
+    bool letGo() const { return m_letGo; }
+
+private:
+    void count(When what)
+    {
+        if (!m_open || what != m_when || ++m_seen < m_nth) {
+            return;
+        }
+        if (!m_theirs.empty()) {
+            write(m_file, m_theirs);
+        }
+        m_letGo = true;
+        m_open = false;
+    }
+    fs::path m_file;
+    When m_when;
+    int m_nth;
+    std::string m_theirs;
+    fs::file_time_type m_old;
+    std::recursive_mutex m_lock;
+    int m_seen = 0;
+    bool m_open = false;
+    bool m_refuses = false;
+    std::atomic<bool> m_letGo{false};
 };
 
 // A log SQLite would play into the database beside it: a journal is one by
@@ -1036,6 +1126,113 @@ int main()
         const SaveLoopResult result = largeSave(stick, [&] { engineDj.letsGoAfter(700ms, [&] { stays.moves(); }); });
         check(result.error.isEmpty() && read(stick.db) == "db after",
               "held, then let go of with nothing written and a moved time: saved: " + result.error.toStdString());
+    }
+    // #577: that program lets go between two of Seabass's questions, the look
+    // at the time and who has the file open. The look found the old time and
+    // the answer is nobody, so the time has to be looked at again.
+    using When = LetsGoBetween::When;
+    const auto oneByteOther = [](const Stick &stick) { return stick.dbBefore.substr(0, stick.dbBefore.size() - 1) + "!"; };
+    const auto at = [](When when, int nth) {
+        return std::string(when == When::AfterALook ? "let go after look " : "let go before question ") + std::to_string(nth);
+    };
+    {
+        // The three that ask, each by itself: the stamp, the undo's watch
+        // and the put-back of a database.
+        using infrastructure::ContentStamp;
+        using infrastructure::MayReplace;
+        for (const When when : {When::AfterALook, When::BeforeAQuestion}) {
+            const Stick stick("let_go_between_stamp");
+            const std::string theirs = oneByteOther(stick);
+            const auto now = [&] { return infrastructure::StickDatabaseStamp::fileStamp(stick.db, 100); };
+            {
+                LetsGoBetween engineDj(stick.db, when, 1, theirs);
+                ContentStamp stamp = ContentStamp::of(stick.db);
+                check(!stamp.whole(), at(when, 1) + ", the stamp: the precondition: its time counted, nothing was read");
+                engineDj.open();
+                const auto since = stamp.contentSince(stick.db, now());
+                check(engineDj.letGo() && since == ContentStamp::Since::Changed, at(when, 1) + ", the stamp: Changed, not Same");
+            }
+            {
+                write(stick.db, stick.dbBefore);
+                LetsGoBetween engineDj(stick.db, when, 1, theirs);
+                infrastructure::LibraryWatch watch([] { return false; });
+                watch.look(pathToUtf8(stick.db));
+                engineDj.open();
+                std::string why;
+                const MayReplace may = watch.mayReplace(pathToUtf8(stick.db), why);
+                check(engineDj.letGo() && may == MayReplace::Changed, at(when, 1) + ", the undo's watch: Changed, not Yes");
+            }
+            {
+                write(stick.db, stick.dbBefore);
+                LetsGoBetween engineDj(stick.db, when, 1, theirs);
+                infrastructure::DatabasePutBack back;
+                back.target = stick.db;
+                back.stickGone = [] { return false; };
+                std::string failure;
+                std::function<MayReplace()> stillSame;
+                const auto prepared = infrastructure::settleForPutBack(back, failure, stillSame);
+                engineDj.open();
+                const MayReplace may = stillSame();
+                check(prepared == infrastructure::PutBackPrepared::Ready && engineDj.letGo() && may == MayReplace::Changed,
+                      at(when, 1) + ", the put-back: Changed, not Yes");
+            }
+        }
+    }
+    {
+        // A write that waits and has only the size and time to go by: a
+        // library file, and one that is none.
+        for (const char *name : {"m.db", "cover.jpg"}) {
+            for (const When when : {When::AfterALook, When::BeforeAQuestion}) {
+                for (int nth = 2; nth <= 6; ++nth) {
+                    const Stick stick("let_go_between_write");
+                    const fs::path file = stick.db.parent_path() / name;
+                    write(file, "as it was");
+                    LetsGoBetween engineDj(file, when, nth, "theirs !!");
+                    engineDj.open(true);
+                    const bool written = infrastructure::writeFileDurablyAtomic(pathToUtf8(file), "ours");
+                    check(engineDj.letGo() && !written && read(file) == "theirs !!" && infrastructure::lastReplaceFoundFileChanged(),
+                          at(when, nth) + ", a write of " + name + " that waits: theirs stays");
+                }
+            }
+        }
+        // Let go of with nothing written and no time moved: it goes through.
+        const Stick stick("let_go_between_nothing");
+        OpenElsewhere open(stick.db, 300ms);
+        check(infrastructure::writeFileDurablyAtomic(pathToUtf8(stick.db), "ours") && read(stick.db) == "ours",
+              "let go of with nothing written: the write that waited goes through");
+    }
+    // Through a save: the commit of a scratch copy, and the write of a
+    // change. Let go of without a write the time moves as well, and that is
+    // no change (#521): the save goes through.
+    for (const bool writes : {true, false}) {
+        for (const bool scratch : {true, false}) {
+            for (const When when : {When::AfterALook, When::BeforeAQuestion}) {
+                for (int nth = 1; nth <= 6; ++nth) {
+                    if (!scratch && !writes) {
+                        continue;  // a write with only the time to go by refuses
+                    }
+                    const Stick stick("let_go_between_save");
+                    const std::string theirs = oneByteOther(stick);
+                    LetsGoBetween engineDj(stick.db, when, nth, writes ? theirs : std::string());
+                    const SaveLoopResult result = scratch
+                        ? largeSave(stick, [&] { engineDj.open(true); })
+                        : stick.save({std::make_shared<ScriptedChange>("engine", "engine", pathToUtf8(stick.db), [&](SaveContext &) {
+                              engineDj.open(true);
+                              return infrastructure::writeFileDurablyAtomic(pathToUtf8(stick.db), "db after")
+                                  ? ChangeOutcome::success()
+                                  : ChangeOutcome::failure("m.db not written" + QString::fromStdString(infrastructure::lastReplaceNote()));
+                          })});
+                    const std::string what = at(when, nth) + (scratch ? ", a scratch copy to go in" : ", a change that writes")
+                                             + (writes ? ", written" : ", nothing written") + ": ";
+                    check(engineDj.letGo(), what + "it let go");
+                    if (writes) {
+                        check(read(stick.db) == theirs && !result.error.isEmpty(), what + "theirs stays: " + result.error.toStdString());
+                    } else {
+                        check(read(stick.db) == "db after" && result.error.isEmpty(), what + "saved: " + result.error.toStdString());
+                    }
+                }
+            }
+        }
     }
     {
         const Stick stick("changed_while_set_aside");
