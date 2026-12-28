@@ -49,39 +49,28 @@ Item {
     visible: root.busy
     z: 1000
 
-    // Estimated-remaining-time support. Deliberately withheld for the
-    // first 10 seconds -- an ETA computed from only a couple of ticks'
-    // worth of progress is noise, not a useful number, and would just
-    // flicker/jump around for the many scans that finish in a couple of
-    // seconds anyway.
-    property real _startTimeMs: 0
-    property real _nowMs: 0
-    readonly property real _elapsedSeconds: root.busy ? (root._nowMs - root._startTimeMs) / 1000 : 0
-    readonly property string etaText: {
-        if (root._elapsedSeconds < 10 || root.total <= 0 || root.current <= 0 || root.current >= root.total) {
-            return "";
-        }
-        var rate = root.current / root._elapsedSeconds;
-        if (rate <= 0) return "";
-        var remainingSeconds = Math.max(0, (root.total - root.current) / rate);
-        if (remainingSeconds < 60) {
-            return "~" + Math.round(remainingSeconds) + "s remaining";
-        }
-        var minutes = Math.floor(remainingSeconds / 60);
-        var seconds = Math.round(remainingSeconds % 60);
-        return "~" + minutes + "m " + seconds + "s remaining";
+    // The time left, from how long the recent steps took (StepEstimate,
+    // #565): nothing for the first five seconds of a phase or before a few
+    // steps, a new phase starts again from nothing, the number changes at
+    // most every five seconds and is held against flipping, and a step
+    // that takes far longer than the others makes it unknown rather than
+    // a growing guess. Worded the way the transfer pages word theirs.
+    readonly property alias estimate: estimator
+    ProgressEstimator {
+        id: estimator
+        running: root.busy && !report.indeterminate
+        done: root.current
+        total: root.total
+        phase: root.phase
     }
+    readonly property string etaText: report.etaText(estimator.etaSeconds, false)
 
     onBusyChanged: {
         if (root.busy) {
             root.movedByHand = false;
-            root._startTimeMs = Date.now();
-            root._nowMs = root._startTimeMs;
-            etaTimer.restart();
             root.focusBeforeText = root.Window.activeFocusItem;
             root.textHoldsFocus = false;
         } else {
-            etaTimer.stop();
             root.giveFocusBack();
         }
     }
@@ -128,13 +117,6 @@ Item {
         if (item && item.visible) {
             item.forceActiveFocus();
         }
-    }
-
-    Timer {
-        id: etaTimer
-        interval: 1000
-        repeat: true
-        onTriggered: root._nowMs = Date.now()
     }
 
     // Dims rather than fully hides -- makes clear the same content is
@@ -250,6 +232,7 @@ Item {
         }
 
         ProgressReport {
+            id: report
             objectName: "progressReport"
             Layout.fillWidth: true
             phases: root.phases
@@ -259,14 +242,12 @@ Item {
             unitsTotal: root.total
             unitName: root.unitName
             currentItem: root.currentItem
-            // The overlay computes its own ETA from elapsed time, since
-            // most of its callers count items rather than bytes and have
-            // no rate to report. Handed over as a formatted string so
-            // ProgressReport does not need two ways to say the same
-            // thing; see etaText above.
+            // The overlay works out its own time left, since most of its
+            // callers count items rather than bytes and have no rate to
+            // report; see etaText above.
             etaSeconds: -1
             // Beside Cancel, on a line that is there from the first
-            // moment, so the estimate coming in after ten seconds moves
+            // moment, so the estimate coming in later moves
             // nothing in this centred column (#118).
             remainingText: root.etaText
             reserveRemainingLine: true

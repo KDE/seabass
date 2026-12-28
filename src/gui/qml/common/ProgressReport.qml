@@ -249,7 +249,7 @@ ColumnLayout {
                 id: remainingProbe
                 visible: false
                 font: remainingLabel.font
-                text: "~0m 0s remaining"
+                text: "about 10 minutes remaining"
             }
         }
 

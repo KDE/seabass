@@ -478,6 +478,8 @@ set(SEABASS_GUI_SOURCES
     beat_grid_display.cpp
     beat_grid_ticks.hpp
     beat_grid_ticks.cpp
+    progress_estimator.hpp
+    progress_estimator.cpp
     product_names.hpp
     product_names_qml.hpp
     cue_variants.hpp

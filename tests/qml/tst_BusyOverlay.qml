@@ -68,6 +68,56 @@ TestCase {
     // its arrival pushed the title, the bar and the button all up. It sits
     // beside Cancel now, on a line that is there from the start, and
     // nothing above it moves; nor does the button.
+    // Runs the overlay's estimator on its own clock: from `fromMs`, one
+    // step every `stepMs`, `steps` times, starting at `done`.
+    function stepAlong(overlay, fromMs, done, steps, stepMs) {
+        overlay.estimate.clockMs = fromMs;
+        for (let i = 1; i <= steps; ++i) {
+            overlay.estimate.clockMs = fromMs + i * stepMs;
+            overlay.current = done + i;
+        }
+    }
+
+    function test_theTimeLeftIsHonest() {
+        const overlay = createTemporaryObject(overlayComponent, testCase,
+                                              {busy: true, current: 0, total: 100, phase: "read",
+                                               label: "Reading..."});
+        verify(overlay !== null);
+        // Three quick steps in the first two seconds say nothing yet.
+        stepAlong(overlay, 0, 0, 3, 600);
+        compare(overlay.etaText, "", "nothing in the first five seconds");
+        // A step a second for ten seconds: about 90 seconds left, worded
+        // the way the transfer pages word it.
+        stepAlong(overlay, 1800, 3, 10, 1000);
+        compare(overlay.etaText, "about 90 seconds remaining");
+
+        // A new phase starts from nothing, even with the same total.
+        overlay.phase = "write";
+        compare(overlay.etaText, "", "a new phase starts again");
+        stepAlong(overlay, 11800, 13, 3, 400);
+        compare(overlay.etaText, "", "and waits five seconds again");
+        stepAlong(overlay, 13000, 16, 20, 4000);
+        verify(overlay.etaText.indexOf("minutes remaining") > 0,
+               "the slow phase has its own pace: " + overlay.etaText);
+
+        // A step that hangs: unknown, not a guess growing without end.
+        overlay.estimate.clockMs = 13000 + 20 * 4000 + 60000;
+        compare(overlay.etaText, "", "a hanging step says nothing");
+        overlay.current = 37;
+        overlay.estimate.clockMs = 13000 + 20 * 4000 + 64000;
+        overlay.current = 38;
+        overlay.estimate.clockMs = 13000 + 20 * 4000 + 68000;
+        overlay.current = 39;
+        verify(overlay.etaText.length > 0, "and it comes back once steps come");
+
+        // Done, or no longer busy: nothing.
+        overlay.current = 100;
+        compare(overlay.etaText, "", "nothing left, nothing said");
+        overlay.current = 50;
+        overlay.busy = false;
+        compare(overlay.etaText, "");
+    }
+
     function test_theRemainingTimeMovesNothing_data() {
         return [
             {tag: "cancellable", cancellable: true},
@@ -81,7 +131,7 @@ TestCase {
                                                label: "Scanning..."});
         verify(overlay !== null);
         waitForRendering(overlay);
-        compare(overlay.etaText, "", "no estimate in the first ten seconds");
+        compare(overlay.etaText, "", "no estimate at the start");
         const title = findWhere(overlay, (item) => item.text === "Scanning..." && item.visible);
         const bar = findChild(overlay, "progressTrack");
         const button = findCancelButton(overlay);
@@ -90,9 +140,8 @@ TestCase {
         const barY = yIn(overlay, bar);
         const buttonY = yIn(overlay, button);
 
-        // Twenty seconds on, three of ten done: an estimate.
-        overlay._startTimeMs = Date.now() - 20000;
-        overlay._nowMs = Date.now();
+        // A step every four seconds for twenty seconds: an estimate.
+        stepAlong(overlay, 0, 3, 5, 4000);
         verify(overlay.etaText.length > 0, "an estimate after twenty seconds");
         const eta = findWhere(overlay, (item) => item.visible && item.text === overlay.etaText);
         verify(eta !== null, "the remaining time is shown");
