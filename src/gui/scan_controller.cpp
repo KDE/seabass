@@ -234,6 +234,8 @@ QVariant TrackListModel::data(const QModelIndex &index, int role) const
         const auto it = m_folderPlaylists.find(track.sourceId);
         return it == m_folderPlaylists.end() ? QString() : it->second;
     }
+    case SelectedRole:
+        return m_selected.contains(track.sourceId);
     default:
         return {};
     }
@@ -274,6 +276,7 @@ QHash<int, QByteArray> TrackListModel::roleNames() const
         {RecordingHoldsNoAudioRole, "recordingHoldsNoAudio"},
         {RecordingInLibraryAsRole, "recordingInLibraryAs"},
         {FolderPlaylistRole, "folderPlaylist"},
+        {SelectedRole, "selected"},
     };
 }
 
@@ -281,7 +284,12 @@ void TrackListModel::setTracks(std::vector<domain::Track> tracks)
 {
     beginResetModel();
     m_tracks = std::move(tracks);
+    // Before the view asks for the rows again.
+    const bool deselected = cutSelectionToRows();
     endResetModel();
+    if (deselected) {
+        emit selectionChanged();
+    }
 }
 
 void TrackListModel::updateTracks(std::vector<domain::Track> tracks)
@@ -350,8 +358,166 @@ void TrackListModel::updateTracks(std::vector<domain::Track> tracks)
         }
     }
     m_tracks = std::move(tracks);
+    const bool deselected = cutSelectionToRows();
     if (!m_tracks.empty()) {
         emit dataChanged(index(0), index(static_cast<int>(m_tracks.size()) - 1));
+    }
+    if (deselected) {
+        emit selectionChanged();
+    }
+}
+
+std::string TrackListModel::importPathKey(const domain::Track &track)
+{
+    return track.sourceId.starts_with("import:") && !track.filePath.empty()
+        ? application::normalizedPathKey(track.filePath) : std::string();
+}
+
+void TrackListModel::selectOnly(const QString &sourceId)
+{
+    const int row = indexOfSourceId(sourceId);
+    if (row < 0) {
+        return;
+    }
+    const domain::Track &track = m_tracks[static_cast<size_t>(row)];
+    if (m_selected.size() == 1 && m_selected.contains(track.sourceId) && m_currentId == track.sourceId) {
+        return;
+    }
+    const Selection before = std::exchange(m_selected, Selection{{track.sourceId, importPathKey(track)}});
+    m_currentId = track.sourceId;
+    repaintSelection(before);
+    emit selectionChanged();
+}
+
+void TrackListModel::clearSelection()
+{
+    if (m_selected.empty()) {
+        return;
+    }
+    const Selection before = std::exchange(m_selected, {});
+    repaintSelection(before);
+    emit selectionChanged();
+}
+
+void TrackListModel::setSelectionScope(const QString &scope)
+{
+    if (m_selectionScopeHeld) {
+        m_selectionScopeWhileHeld = scope;
+        return;
+    }
+    if (m_selectionScope == scope) {
+        return;
+    }
+    m_selectionScope = scope;
+    if (m_selected.empty() && m_currentId.empty()) {
+        return;
+    }
+    const Selection before = std::exchange(m_selected, {});
+    m_currentId.clear();
+    repaintSelection(before);
+    emit selectionChanged();
+}
+
+void TrackListModel::holdSelectionScope()
+{
+    if (!m_selectionScopeHeld) {
+        m_selectionScopeHeld = true;
+        m_selectionScopeWhileHeld = m_selectionScope;
+    }
+}
+
+void TrackListModel::releaseSelectionScope()
+{
+    if (!m_selectionScopeHeld) {
+        return;
+    }
+    m_selectionScopeHeld = false;
+    if (m_selectionScopeWhileHeld != m_selectionScope) {
+        setSelectionScope(m_selectionScopeWhileHeld);
+        return;
+    }
+    const Selection before = m_selected;
+    const std::string currentBefore = m_currentId;
+    findImportedRows();
+    cutSelectionToRows();
+    if (m_selected != before || m_currentId != currentBefore) {
+        repaintSelection(before);
+        emit selectionChanged();
+    }
+}
+
+void TrackListModel::moveSelectionScope(const QString &from, const QString &to)
+{
+    if (m_selectionScope == from) {
+        m_selectionScope = to;
+    }
+}
+
+void TrackListModel::findImportedRows()
+{
+    // Its file as a path key, and the id it was selected under.
+    std::unordered_map<std::string, std::string> wanted;
+    for (const auto &[id, pathKey] : m_selected) {
+        if (!pathKey.empty() && indexOfSourceId(QString::fromStdString(id)) < 0) {
+            wanted.emplace(pathKey, id);
+        }
+    }
+    // The keys of a whole library are only made for these.
+    for (size_t i = 0; i < m_tracks.size() && !wanted.empty(); ++i) {
+        const domain::Track &track = m_tracks[i];
+        if (track.filePath.empty()) {
+            continue;
+        }
+        const auto it = wanted.find(application::normalizedPathKey(track.filePath));
+        if (it == wanted.end()) {
+            continue;
+        }
+        m_selected.erase(it->second);
+        m_selected.emplace(track.sourceId, importPathKey(track));
+        if (m_currentId == it->second) {
+            m_currentId = track.sourceId;
+        }
+        wanted.erase(it);
+    }
+}
+
+bool TrackListModel::cutSelectionToRows()
+{
+    // Held: the rows and the list's name do not belong together yet.
+    if (m_selectionScopeHeld || (m_selected.empty() && m_currentId.empty())) {
+        return false;
+    }
+    Selection listed;
+    bool currentListed = m_currentId.empty();
+    for (const domain::Track &track : m_tracks) {
+        if (currentListed && listed.size() == m_selected.size()) {
+            break;
+        }
+        currentListed = currentListed || track.sourceId == m_currentId;
+        if (m_selected.contains(track.sourceId)) {
+            listed.emplace(track.sourceId, importPathKey(track));
+        }
+    }
+    const bool changed = !currentListed || listed.size() != m_selected.size();
+    m_selected = std::move(listed);
+    if (!currentListed) {
+        m_currentId.clear();
+    }
+    return changed;
+}
+
+void TrackListModel::repaintSelection(const Selection &before)
+{
+    int first = -1;
+    int last = -1;
+    for (size_t i = 0; i < m_tracks.size(); ++i) {
+        if (before.contains(m_tracks[i].sourceId) != m_selected.contains(m_tracks[i].sourceId)) {
+            first = first < 0 ? static_cast<int>(i) : first;
+            last = static_cast<int>(i);
+        }
+    }
+    if (first >= 0) {
+        emit dataChanged(index(first), index(last), {SelectedRole});
     }
 }
 

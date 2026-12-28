@@ -44,6 +44,13 @@ class TrackListModel : public QAbstractListModel
     Q_OBJECT
     QML_ELEMENT
     QML_UNCREATABLE("Populated by ScanController; not constructible from QML")
+    // The rows selected (#564), kept here by sourceId: the view makes and
+    // drops its delegates as it scrolls, and the rows are replaced on every
+    // sort and search, so neither a delegate nor a row number can hold it.
+    Q_PROPERTY(int selectedCount READ selectedCount NOTIFY selectionChanged)
+    // The row the keyboard is on, "" for none. Clearing the selection leaves
+    // it, so the arrow keys go on from there.
+    Q_PROPERTY(QString currentSourceId READ currentSourceId NOTIFY selectionChanged)
 
 public:
     enum Roles {
@@ -91,6 +98,7 @@ public:
         // of the first playlist under the folder that holds the track,
         // "Name +N" when N more do; "" everywhere else.
         FolderPlaylistRole,
+        SelectedRole,
     };
 
     explicit TrackListModel(QObject *parent = nullptr);
@@ -167,6 +175,35 @@ public:
 
     // The row showing this track now, or -1.
     Q_INVOKABLE int indexOfSourceId(const QString &sourceId) const;
+    // The track a row shows, "" outside the list: one role, where trackAt()
+    // copies them all.
+    Q_INVOKABLE QString sourceIdAt(int index) const
+    {
+        return data(this->index(index), SourceIdRole).toString();
+    }
+
+    int selectedCount() const { return static_cast<int>(m_selected.size()); }
+    QString currentSourceId() const { return QString::fromStdString(m_currentId); }
+    Q_INVOKABLE bool isSelected(const QString &sourceId) const { return m_selected.contains(sourceId.toStdString()); }
+    // This row and no other; nothing for a track that is not listed. Only
+    // listed rows are ever selected: one that a search or a take-back takes
+    // out of the list is deselected, and stays so when it comes back.
+    Q_INVOKABLE void selectOnly(const QString &sourceId);
+    Q_INVOKABLE void clearSelection();
+    // Which list the rows are (its library, and the playlist, folder or
+    // recordings shown), in words of the page's own. Another one clears the
+    // selection: the same track in another list was not chosen there.
+    Q_INVOKABLE void setSelectionScope(const QString &scope);
+    // While the stick is read again the page leaves its playlist and picks
+    // it again when the names arrive. Held from before that until the read
+    // is over, the selection is judged once, by the list there is then. A
+    // track an import wrote has its id in the library by then, and is found
+    // by its file.
+    Q_INVOKABLE void holdSelectionScope();
+    Q_INVOKABLE void releaseSelectionScope();
+    // The list named `from` is the same one under the name `to` (a playlist
+    // the save renamed or moved).
+    Q_INVOKABLE void moveSelectionScope(const QString &from, const QString &to);
 
     // The artworkPath and fallbackArtworkPath roles of a track from this
     // scan, as URLs, for the lists that are built outside the model.
@@ -179,8 +216,27 @@ public:
         return m_importNewTracks.count(track.sourceId) > 0 || m_importAwaitingRead.count(track.sourceId) > 0;
     }
 
+signals:
+    void selectionChanged();
+
 private:
+    // sourceId, and for an import's row its file as a path key, by which it
+    // is found again once a library lists it; "" for every other row.
+    using Selection = std::unordered_map<std::string, std::string>;
+    static std::string importPathKey(const domain::Track &track);
+    // Whether anything changed; tells nobody.
+    bool cutSelectionToRows();
+    void findImportedRows();
+    // Tells the view of the rows whose selected role is not what it was in
+    // `before`.
+    void repaintSelection(const Selection &before);
+
     std::vector<domain::Track> m_tracks;
+    Selection m_selected;
+    std::string m_currentId;
+    QString m_selectionScope;
+    bool m_selectionScopeHeld = false;
+    QString m_selectionScopeWhileHeld;
     std::shared_ptr<const FallbackArtwork> m_fallbackArtwork;
     std::set<std::string> m_pendingAdditions;
     std::set<std::string> m_pendingMoves;
