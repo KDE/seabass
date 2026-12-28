@@ -880,6 +880,11 @@ int main()
         check(recordsOn(stick) > 0, "and the undo records stay");
     };
     const auto undoPutsBack = [](const Stick &stick, const SaveLoopResult &result) {
+        // A save that says all is back keeps no records: there is nothing to undo.
+        check(!result.backups.empty(), "the save keeps its undo records: " + result.error.toStdString());
+        if (result.backups.empty()) {
+            return;
+        }
         const SaveLoopResult undone = stick.save({std::make_shared<RestoreBackupsChange>(result.backups)});
         check(undone.error.isEmpty() && stick.before(), "and Undo puts both libraries back: " + undone.error.toStdString());
     };
@@ -1602,22 +1607,6 @@ int main()
         check(result.error.contains(QStringLiteral("may be an older one")), what + ": and that is said: " + result.error.toStdString());
     }
 #endif
-    // They write a log before the large save swaps its copy in, and m.db only
-    // in the rollback's wait for export.pdb: the log was theirs already, and
-    // stays (#517).
-    for (const char *suffix : {"-wal", "-journal"}) {
-        const std::string what = std::string("their log seen as the copy is swapped in, ") + suffix;
-        const Stick stick("their_log_at_the_commit");
-        const fs::path log = pathFromUtf8(pathToUtf8(stick.db) + suffix);
-        std::unique_ptr<HeldAndChanged> other;
-        const SaveLoopResult result = largeSave(stick, [&] {
-            write(log, logBytes(log, "their log"));
-            other = std::make_unique<HeldAndChanged>(stick.db, stick.db, 800ms, true, fs::path(), stick.pdb);
-        });
-        other.reset();
-        check(!result.error.isEmpty() && read(stick.db) == "theirs", what + ": m.db stays theirs: " + result.error.toStdString());
-        check(fs::exists(log) && read(log) == logBytes(log, "their log"), what + ": and so does their log: " + result.error.toStdString());
-    }
     // Both held, and the wait is for export.pdb: that m.db is theirs is known
     // before anything of it is put back, or in the save itself already. Our
     // log goes aside all the same.

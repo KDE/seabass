@@ -2699,6 +2699,7 @@ infrastructure::MayReplace SaveContext::mayReplace(const std::string &path)
     }
     m_changedByOthers.insert(application::normalizedPathKey(database));
     // Theirs, also when they write the database only later (#517).
+    // A second guard: no wait looks at a set whose scratch copy waits.
     if (!now.wal.sameAsFarAsRead(before.wal)) {
         m_changedByOthers.insert(application::normalizedPathKey(database + "-wal"));
     }
