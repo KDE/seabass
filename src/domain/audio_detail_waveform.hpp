@@ -79,4 +79,10 @@ private:
     std::vector<WaveformColumn> m_columns;
 };
 
+// A whole track at a glance, from its detail: at most `count` columns
+// spread evenly over it, each the mean of what it covers (the peaks alone
+// would fill the strip from top to bottom), scaled by one factor so that
+// the loudest band of the loudest column is 1.
+std::vector<WaveformColumn> overviewOf(const DetailWaveform &detail, std::size_t count);
+
 }  // namespace seabass::domain

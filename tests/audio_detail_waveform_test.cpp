@@ -33,6 +33,7 @@
 #include <QTemporaryDir>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
@@ -219,6 +220,43 @@ int main(int argc, char **argv)
         check(false, "the WAV written");
     } else {
         checkFile(wav.toStdString(), "beats-ref-44100.wav", 0, 0);
+    }
+
+    // Beside the player: the same columns, no faster than told to, and over
+    // at once when nobody wants them any more.
+    {
+        using Clock = std::chrono::steady_clock;
+        const auto whole = audio::audioDetailWaveform(wav.toStdString());
+        auto began = Clock::now();
+        const auto paced = audio::audioDetailWaveformBesidePlayback(wav.toStdString(), {},
+            {.quiet = std::chrono::milliseconds(300), .times = 20.0, .share = 1.0, .playerWaits = {}});
+        const auto took = std::chrono::duration<double>(Clock::now() - began).count();
+        check(!whole.columns.empty() && paced.columns.size() == whole.columns.size(), "beside the player, as many columns");
+        check(took >= 0.75, "ten seconds of music at 20 times their speed, after a pause: " + std::to_string(took) + " s");
+        began = Clock::now();
+        const auto stopped = audio::audioDetailWaveformBesidePlayback(
+            wav.toStdString(), [&] { return Clock::now() - began > std::chrono::milliseconds(100); },
+            {.quiet = std::chrono::milliseconds(0), .times = 0.1, .share = 1.0, .playerWaits = {}});
+        check(stopped.columns.empty() && Clock::now() - began < std::chrono::seconds(5), "a decode held up is cancelled all the same");
+        // The player short of data half a second long: nothing is read then.
+        began = Clock::now();
+        const auto waited = audio::audioDetailWaveformBesidePlayback(
+            wav.toStdString(), {},
+            {.quiet = std::chrono::milliseconds(0), .times = 1000.0, .share = 1.0,
+             .playerWaits = [&] { return Clock::now() - began < std::chrono::milliseconds(500); }});
+        check(waited.columns.size() == whole.columns.size() && Clock::now() - began >= std::chrono::milliseconds(500),
+              "the player waits for its data, and the file is read all the same");
+        // A drive that takes its time is left alone three times as long.
+        const auto lasts = [&](double share) {
+            const auto start = Clock::now();
+            (void)audio::audioDetailWaveformBesidePlayback(
+                wav.toStdString(), {}, {.quiet = std::chrono::milliseconds(0), .times = 1e9, .share = share, .playerWaits = {}});
+            return std::chrono::duration<double>(Clock::now() - start).count();
+        };
+        const double alone = lasts(1.0);
+        const double shared = lasts(0.1);
+        check(shared > 3.0 * alone, "a tenth of the time takes as long as all of it: " + std::to_string(alone) + ", "
+                                        + std::to_string(shared) + " s");
     }
 
     check(audio::audioDetailWaveform(dir + "no-such-file.mp3").columns.empty(), "a missing file gives no columns");

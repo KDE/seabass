@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <functional>
 #include <string>
@@ -54,5 +55,24 @@ bool decodeMono(const std::string &absoluteFilePath,
 // decoder's sample 0. Empty when decodeMono() fails.
 domain::DetailWaveform audioDetailWaveform(const std::string &absoluteFilePath,
                                            const std::function<bool()> &cancelled = {});
+
+// The same for a file that is being played meanwhile. The player comes
+// first: on a slow stick or server two readers would starve it.
+struct BesidePlayback
+{
+    // Nothing is read for so long: the player opens the file and fills its
+    // buffer alone.
+    std::chrono::milliseconds quiet = std::chrono::seconds(2);
+    // Then no more than so many times as fast as it plays,
+    double times = 30.0;
+    // and for no more than this part of the time: a drive that is slow to
+    // answer is left alone for the longer.
+    double share = 0.25;
+    // Asked between reads; true: the player is waiting for its data, so
+    // nothing is read until it has it.
+    std::function<bool()> playerWaits;
+};
+domain::DetailWaveform audioDetailWaveformBesidePlayback(const std::string &absoluteFilePath,
+                                                         const std::function<bool()> &cancelled, const BesidePlayback &beside);
 
 }  // namespace seabass::infrastructure::audio

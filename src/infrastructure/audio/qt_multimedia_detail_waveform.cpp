@@ -22,7 +22,10 @@
 #include <QTimer>
 #include <QUrl>
 
+#include <algorithm>
+#include <chrono>
 #include <optional>
+#include <thread>
 #include <vector>
 
 #include "domain/audio_detail_waveform.hpp"
@@ -265,8 +268,14 @@ bool decodeMono(const std::string &absoluteFilePath,
     return decoded;
 }
 
-domain::DetailWaveform audioDetailWaveform(const std::string &absoluteFilePath, const std::function<bool()> &cancelled)
+namespace
 {
+
+// `pace` is told of the seconds decoded so far, and may hold the decode up.
+domain::DetailWaveform detailWaveformOf(const std::string &absoluteFilePath, const std::function<bool()> &cancelled,
+                                        int timeoutMs, const std::function<void(double seconds)> &pace)
+{
+    double seconds = 0.0;
     std::optional<domain::AudioDetailWaveformBuilder> builder;
     long long durationMs = 0;
     // Room for every column at once, once both the rate and the length
@@ -284,8 +293,12 @@ domain::DetailWaveform audioDetailWaveform(const std::string &absoluteFilePath, 
                 reserve();
             }
             builder->push(samples, count);
+            if (pace && sampleRate > 0) {
+                seconds += static_cast<double>(count) / sampleRate;
+                pace(seconds);
+            }
         },
-        cancelled, 120000,
+        cancelled, timeoutMs,
         [&](long long ms) {
             durationMs = ms;
             reserve();
@@ -296,5 +309,45 @@ domain::DetailWaveform audioDetailWaveform(const std::string &absoluteFilePath, 
     return builder->finish();
 }
 
+}  // namespace
+
+domain::DetailWaveform audioDetailWaveform(const std::string &absoluteFilePath, const std::function<bool()> &cancelled)
+{
+    return detailWaveformOf(absoluteFilePath, cancelled, 120000, {});
+}
+
+domain::DetailWaveform audioDetailWaveformBesidePlayback(const std::string &absoluteFilePath,
+                                                         const std::function<bool()> &cancelled, const BesidePlayback &beside)
+{
+    using Clock = std::chrono::steady_clock;
+    const auto after = [](double seconds) {
+        return std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(seconds));
+    };
+    const auto isCancelled = [&cancelled] { return cancelled && cancelled(); };
+    const auto rest = [&](Clock::time_point until) {
+        while (!isCancelled() && (Clock::now() < until || (beside.playerWaits && beside.playerWaits()))) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    };
+    rest(Clock::now() + beside.quiet);
+    if (isCancelled()) {
+        return {};
+    }
+    const Clock::time_point began = Clock::now();
+    Clock::time_point resumed = began;
+    constexpr int TimeoutMs = 30 * 60 * 1000;  // an hour of music takes two minutes
+    return detailWaveformOf(absoluteFilePath, cancelled, TimeoutMs, [&](double seconds) {
+        const Clock::time_point now = Clock::now();
+        const double worked = std::chrono::duration<double>(now - resumed).count();
+        const Clock::time_point until =
+            std::max(began + after(seconds / beside.times), now + after(worked * (1.0 / beside.share - 1.0)));
+        // Small debts add up in the first of the two; a sleep for each
+        // buffer of a fast drive would only slow it down.
+        if (until - now >= std::chrono::milliseconds(5) || (beside.playerWaits && beside.playerWaits())) {
+            rest(until);
+            resumed = Clock::now();
+        }
+    });
+}
 
 }  // namespace seabass::infrastructure::audio

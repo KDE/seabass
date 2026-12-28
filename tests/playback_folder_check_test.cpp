@@ -442,6 +442,97 @@ int main(int argc, char **argv)
         player.stop();
     }
 
+    // The loudness of the track playing, made from its audio in the
+    // background and kept for the session.
+    {
+        std::atomic<bool> hold{true};
+        std::atomic<bool> holdTwo{false};
+        std::atomic<int> reads{0};  // decodes past the wait for the player
+        std::atomic<int> began{0};
+        std::atomic<int> waited{0};  // decodes that found the player not seen yet
+        std::atomic<int> ended{0};
+        const auto level = [&](double low) { return std::vector<seabass::domain::WaveformColumn>(5, {low, 0.0, 0.0}); };
+        player.setFolderWaveformDecoderForTesting([&](const std::string &file, const std::function<bool()> &cancelled,
+                                                      const std::function<bool()> &waits) {
+            ++began;
+            // Nothing is read before the player has been seen to play.
+            waited += waits() ? 1 : 0;
+            while (waits() && !cancelled()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+            ++reads;
+            while (((file == one.toStdString() && hold) || (file == two.toStdString() && holdTwo)) && !cancelled()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+            ++ended;
+            return file == three.toStdString() ? std::vector<seabass::domain::WaveformColumn>{}
+                                               : level(file == one.toStdString() ? 0.25 : 0.75);
+        });
+        const auto low = [&] { return player.waveform().isEmpty() ? -1.0 : player.waveform().first().toMap().value(QStringLiteral("low")).toDouble(); };
+        const int before = player.folderWaveformDecodes();
+        load(player, Folder, one);
+        check(playsOn(player, one) && waitUntil([&] { return began == 1; }), "the music waits for its waveform");
+        check(player.waveform().isEmpty(), "a waveform before there is one");
+
+        // Held up while the player has nothing to play, by what it says or by
+        // a position that stands still; not while it is paused.
+        using P = QMediaPlayer;
+        check(PlaybackController::waitsForData(P::StalledMedia, true, true) && PlaybackController::waitsForData(P::BufferingMedia, true, true)
+                  && PlaybackController::waitsForData(P::LoadingMedia, false, false)
+                  && PlaybackController::waitsForData(P::BufferedMedia, true, false),
+              "a player short of data is not seen");
+        check(!PlaybackController::waitsForData(P::BufferedMedia, true, true) && !PlaybackController::waitsForData(P::LoadedMedia, false, false),
+              "a player that has its data holds the waveform up");
+        // Another track meanwhile: the first one's decode ends, and is not shown.
+        holdTwo = true;
+        load(player, Folder, two);
+        check(playsOn(player, two) && player.waveform().isEmpty(), "the second track waits for its waveform");
+        // The player hears nothing of it as it lands.
+        {
+            int heard = 0;
+            const QObject listener;
+            QObject::connect(&player, &PlaybackController::trackChanged, &listener, [&] { ++heard; });
+            QObject::connect(mediaOf(player), &QMediaPlayer::sourceChanged, &listener, [&] { ++heard; });
+            QObject::connect(mediaOf(player), &QMediaPlayer::playbackStateChanged, &listener, [&] { ++heard; });
+            QObject::connect(mediaOf(player), &QMediaPlayer::mediaStatusChanged, &listener, [&] { ++heard; });
+            check(waitUntil([&] { return reads == 2; }), "the player plays, and is said to wait");
+            check(waited == 2, "a file is read before the player has been looked at");
+            const qint64 at = player.position();
+            holdTwo = false;
+            check(waitUntil([&] { return low() == 0.75; }), "the second track's waveform never comes");
+            check(waitUntil([&] { return player.position() > at + 200; }) && player.playing(), "the music stops for its waveform");
+            check(heard == 0, "the player is told of a waveform");
+        }
+        check(waitUntil([&] { return ended == 2; }), "a decode nobody waits for goes on");
+        waitUntil([] { return false; }, 100);
+        check(low() == 0.75 && player.waveformLook() == QStringLiteral("engine"), "the first track's waveform lands on the second");
+
+        // Cut off, it is not kept; made to the end, it is, until the file changes.
+        hold = false;
+        load(player, Folder, one);
+        check(player.waveform().isEmpty(), "the last track's waveform stays");
+        check(waitUntil([&] { return low() == 0.25; }), "cut off once, it never comes");
+        load(player, Folder, two);
+        check(waitUntil([&] { return low() == 0.75; }) && began == 3, "made before, it is made again");
+        QFile changed(two);
+        check(changed.open(QIODevice::ReadWrite) && changed.setFileTime(QDateTime::currentDateTime().addDays(-3), QFileDevice::FileModificationTime),
+              "the test cannot set a file's time");
+        changed.close();
+        load(player, Folder, two);
+        check(waitUntil([&] { return began == 4 && low() == 0.75; }), "a changed file keeps the old waveform");
+
+        // One that cannot be decoded plays on without, tried once.
+        load(player, Folder, three);
+        check(playsOn(player, three) && waitUntil([&] { return ended == 5; }), "it is not tried");
+        waitUntil([] { return false; }, 100);
+        check(player.waveform().isEmpty() && player.errorMessage().isEmpty(), "a waveform that cannot be made is no error");
+        load(player, Folder, three);
+        waitUntil([] { return false; }, 300);
+        check(began == 5 && player.folderWaveformDecodes() - before == 4, "and not again");
+        player.stop();
+        check(player.waveform().isEmpty(), "a waveform without a track");
+    }
+
     // A library's broken file stays, with the player's own words, as ever.
     fill(queue, {one, broken, two});
     player.setQueue(&queue, Rekordbox, QString());

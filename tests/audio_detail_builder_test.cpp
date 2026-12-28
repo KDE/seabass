@@ -141,6 +141,25 @@ int main()
         check(detail.columns.empty() && detail.msPerColumn == 0.0, "no samples, no columns and no spacing");
     }
 
+    // The track at a glance: the mean of what each column covers, the bands
+    // in proportion, the loudest at 1.
+    {
+        DetailWaveform detail;
+        for (int i = 0; i < 1000; ++i) {
+            const double loud = i < 500 ? 0.2 : (i % 2 == 0 ? 0.8 : 0.0);
+            detail.columns.push_back({loud, loud / 2, 0.0});
+        }
+        const auto overview = seabass::domain::overviewOf(detail, 10);
+        check(overview.size() == 10, "as many columns as asked for");
+        check(std::abs(overview[0].low - 0.5) < 1e-9 && std::abs(overview[9].low - 1.0) < 1e-9, "the mean, the loudest at 1");
+        check(std::abs(overview[9].mid - 0.5) < 1e-9 && overview[9].high == 0.0, "one factor for all three bands");
+        detail.columns.resize(3);
+        check(seabass::domain::overviewOf(detail, 10).size() == 3, "a short sound has no more than it has");
+        check(seabass::domain::overviewOf({}, 10).empty(), "nothing of nothing");
+        detail.columns.assign(20, {});
+        check(seabass::domain::overviewOf(detail, 10)[4].low == 0.0, "silence stays 0");
+    }
+
     if (failures > 0) {
         std::cerr << failures << " checks FAILED\n";
         return 1;

@@ -56,6 +56,7 @@
 #ifdef SEABASS_HAVE_QT_AUDIO
 #include "infrastructure/audio/analysis_pcm_source.hpp"
 #include "infrastructure/audio/qt_multimedia_detail_waveform.hpp"
+#include "domain/audio_detail_waveform.hpp"
 #endif
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/engine/libdjinterop_waveform_reader.hpp"
@@ -107,6 +108,18 @@ bool folderFileExists(const std::string &filePath)
 {
     std::error_code ec;
     return std::filesystem::is_regular_file(infrastructure::longPathSafe(pathFromUtf8(filePath)), ec);
+}
+
+std::vector<domain::WaveformColumn> decodeForWaveform([[maybe_unused]] const std::string &filePath,
+                                                      [[maybe_unused]] const std::function<bool()> &cancelled,
+                                                      [[maybe_unused]] const std::function<bool()> &playerWaits)
+{
+#ifdef SEABASS_HAVE_QT_AUDIO
+    constexpr std::size_t Columns = 1000;  // as many as Engine keeps, about
+    return domain::overviewOf(infrastructure::audio::audioDetailWaveformBesidePlayback(filePath, cancelled, {.playerWaits = playerWaits}), Columns);
+#else
+    return {};
+#endif
 }
 
 QString folderFileNotFoundMessage(const QString &filePath)
@@ -380,8 +393,10 @@ std::optional<PlaybackController::LoadedRow> PlaybackController::readRow(const Q
     return read;
 }
 
-PlaybackController::PlaybackController(QObject *parent) : QObject(parent), m_folderFileExists(folderFileExists)
+PlaybackController::PlaybackController(QObject *parent)
+    : QObject(parent), m_folderFileExists(folderFileExists), m_folderWaveformDecoder(decodeForWaveform)
 {
+    connect(&m_playerWatch, &QTimer::timeout, this, &PlaybackController::watchPlayer);
     // First of all that listen, so that they find it told already.
     connect(this, &PlaybackController::trackChanged, this, &PlaybackController::tempoAndKeyChanged);
     connect(&StickEvents::instance(), &StickEvents::fileGoing, this, [this](const QString &path) {
@@ -402,6 +417,7 @@ void PlaybackController::dropExtractedAudioFile()
     m_extractRequest.cancel();
     m_folderCheck.cancel();
     m_folderDetails.cancel();
+    m_folderWaveform.cancel();
     // Paths that could not be removed the last time (on Windows the
     // player's decoder may still have held the file open): tried again
     // now -- every track change and stop() come through here, and so does
@@ -584,6 +600,7 @@ void PlaybackController::startFolderCheck(const QString &filePath, bool startPla
                  m_folderWantsPlay = m_playWhenExtracted;
                  beginPlayback(filePath, m_playWhenExtracted, check.startMs);
                  readFolderDetails(filePath);
+                 makeFolderWaveform(filePath);
              } else if (step != 0) {
                  stepOverMissingFiles(filePath, step);
              } else {
@@ -637,6 +654,72 @@ void PlaybackController::readFolderDetails([[maybe_unused]] const QString &fileP
          // What the list said stands.
          [](const QString &) {}, {}});
 #endif
+}
+
+bool PlaybackController::waitsForData(int status, bool playing, bool moved)
+{
+    return status == QMediaPlayer::LoadingMedia || status == QMediaPlayer::StalledMedia
+        || status == QMediaPlayer::BufferingMedia || (playing && !moved);
+}
+
+void PlaybackController::watchPlayer()
+{
+    if (!m_folderWaveform.busy() || !m_player) {
+        m_playerWatch.stop();
+        return;
+    }
+    // What its buffer holds is not told alike by every backend; that the
+    // music does not move on is.
+    const QMediaPlayer::MediaStatus status = m_player->mediaStatus();
+    const bool playing = m_player->playbackState() == QMediaPlayer::PlayingState;
+    const qint64 at = m_player->position();
+    const bool moved = m_watchedPosition >= 0 && at != m_watchedPosition;
+    m_playerWaits->store(waitsForData(status, playing, moved));
+    m_watchedPosition = at;
+}
+
+void PlaybackController::makeFolderWaveform(const QString &filePath)
+{
+    const int serial = m_trackSerial;
+    m_watchedPosition = -1;
+    m_playerWaits->store(true);  // until it has been seen to play, or to be paused
+    m_playerWatch.start(500);
+    m_folderWaveform.restart(
+        QString::number(serial), QString(),
+        [filePath, decode = m_folderWaveformDecoder, kept = m_folderWaveforms, waits = m_playerWaits](const application::CancellationToken &cancel) {
+            // Before the decode: one rewritten during it is made again.
+            const QFileInfo info(filePath);
+            FolderWaveform made;
+            made.path = filePath;
+            made.size = info.size();
+            made.modifiedMs = info.lastModified().toMSecsSinceEpoch();
+            for (const FolderWaveform &one : kept) {
+                if (one.path == made.path && one.size == made.size && one.modifiedMs == made.modifiedMs) {
+                    return one;
+                }
+            }
+            made.columns = decode(filePath.toStdString(), [&cancel] { return cancel.cancelled(); }, [waits] { return waits->load(); });
+            cancel.throwIfCancelled();
+            made.decoded = true;
+            return made;
+        },
+        {[this, serial](FolderWaveform &&made) {
+             m_folderWaveformDecodes += made.decoded ? 1 : 0;
+             made.decoded = false;
+             std::erase_if(m_folderWaveforms, [&](const FolderWaveform &one) { return one.path == made.path; });
+             m_folderWaveforms.push_front(made);
+             if (m_folderWaveforms.size() > MaximumFolderWaveforms) {
+                 m_folderWaveforms.pop_back();
+             }
+             if (serial != m_trackSerial || made.columns.empty()) {
+                 return;
+             }
+             m_waveform = toVariantList(made.columns);
+             m_waveformLook = QString::fromLatin1(domain::waveformLookName(domain::WaveformLook::Engine));
+             emit loadedAnalysisChanged();
+         },
+         // It plays without one.
+         [](const QString &) {}, {}});
 }
 
 void PlaybackController::stepOverMissingFiles(const QString &missingPath, int step)
@@ -1114,6 +1197,7 @@ void PlaybackController::load(const QString &format, const QString &libraryPath,
 
 void PlaybackController::clearLoadedAnalysis()
 {
+    m_folderWaveform.cancel();
     m_waveform.clear();
     m_waveformLook.clear();
     m_beatTimesMs.clear();

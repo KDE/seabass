@@ -109,4 +109,35 @@ DetailWaveform AudioDetailWaveformBuilder::finish()
     return detail;
 }
 
+std::vector<WaveformColumn> overviewOf(const DetailWaveform &detail, std::size_t count)
+{
+    const std::size_t from = detail.columns.size();
+    count = std::min(count, from);
+    std::vector<WaveformColumn> overview(count);
+    double loudest = 0.0;
+    for (std::size_t i = 0; i < count; ++i) {
+        const std::size_t begin = i * from / count;
+        const std::size_t end = (i + 1) * from / count;
+        WaveformColumn &sum = overview[i];
+        for (std::size_t k = begin; k < end; ++k) {
+            sum.low += detail.columns[k].low;
+            sum.mid += detail.columns[k].mid;
+            sum.high += detail.columns[k].high;
+        }
+        const double covered = static_cast<double>(end - begin);
+        sum.low /= covered;
+        sum.mid /= covered;
+        sum.high /= covered;
+        loudest = std::max({loudest, sum.low, sum.mid, sum.high});
+    }
+    if (loudest > 0.0) {
+        for (WaveformColumn &column : overview) {
+            column.low /= loudest;
+            column.mid /= loudest;
+            column.high /= loudest;
+        }
+    }
+    return overview;
+}
+
 }  // namespace seabass::domain

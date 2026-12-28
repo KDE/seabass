@@ -254,6 +254,15 @@ TestCase {
         saveScreenshot(page, "folder-player-gone");
     }
 
+    // Made from the audio itself, a little after the music starts.
+    function test_theTrackPlayingHasAWaveform() {
+        const page = makeListedPage();
+        rowFor(page, "alpha.wav").play();
+        tryVerify(() => player.waveform.length > 0, 20000);
+        compare(player.waveformLook, "engine");
+        verify(player.waveform.some(column => column.low === 1 || column.mid === 1 || column.high === 1), "to its loudest");
+    }
+
     // Remembered once it had music; a folder without any, or one that is
     // gone, does not take its place.
     function test_theLastFolderIsRemembered() {

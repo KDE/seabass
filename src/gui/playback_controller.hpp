@@ -12,6 +12,7 @@
 #include <QQmlEngine>
 #include <QSet>
 #include <QStringList>
+#include <QTimer>
 #include <QVariantList>
 #include <QtGlobal>
 
@@ -20,6 +21,7 @@
 #include <functional>
 #include <list>
 #include <map>
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <set>
@@ -295,6 +297,16 @@ public:
     {
         m_folderFileExists = std::move(exists);
     }
+    using FolderWaveformDecoder =
+        std::function<std::vector<domain::WaveformColumn>(const std::string &filePath, const std::function<bool()> &cancelled,
+                                                                const std::function<bool()> &playerWaits)>;
+    // Whether a player in this state is short of data: `moved`, whether its
+    // position went on since it was last looked at. `status` is a
+    // QMediaPlayer::MediaStatus, which this header does not know.
+    static bool waitsForData(int status, bool playing, bool moved);
+    void setFolderWaveformDecoderForTesting(FolderWaveformDecoder decoder) { m_folderWaveformDecoder = std::move(decoder); }
+    // How many files of a folder were decoded for their waveform.
+    int folderWaveformDecodes() const { return m_folderWaveformDecodes; }
     // As with the desktop's media controls on, without going on the bus.
     void wantArtworkFileForTesting() { wantArtworkFile(); }
     QString errorMessage() const { return m_errorMessage; }
@@ -941,6 +953,29 @@ private:
     bool m_wantsArtworkFile = false;  // there is an applet to show it
     AsyncRequest<FolderDetails> m_folderDetails{this, [] {}};
     void readFolderDetails(const QString &filePath);
+    // The loudness of a track from a folder, over its length: no library
+    // has one, so it is made from the audio once the track is loaded, and
+    // kept for the session for the last few files. Kept in memory only.
+    struct FolderWaveform
+    {
+        QString path;
+        qint64 size = -1;
+        qint64 modifiedMs = 0;
+        std::vector<domain::WaveformColumn> columns;  // empty: cannot be decoded
+        bool decoded = false;                         // just now, not found among those kept
+    };
+    static constexpr std::size_t MaximumFolderWaveforms = 50;
+    FolderWaveformDecoder m_folderWaveformDecoder;
+    std::list<FolderWaveform> m_folderWaveforms;  // the newest first
+    int m_folderWaveformDecodes = 0;
+    // Whether the player is short of data while that waveform is made:
+    // looked at here twice a second, asked for in the worker.
+    std::shared_ptr<std::atomic<bool>> m_playerWaits = std::make_shared<std::atomic<bool>>(false);
+    QTimer m_playerWatch;
+    qint64 m_watchedPosition = -1;
+    void watchPlayer();
+    AsyncRequest<FolderWaveform> m_folderWaveform{this, [] {}};
+    void makeFolderWaveform(const QString &filePath);
     // The loaded track's own step, and whether it is to play once it can.
     int m_loadedFolderStep = 0;
     bool m_folderWantsPlay = false;
