@@ -430,6 +430,8 @@ ChangeOutcome RelocateMovedFileChange::apply(SaveContext &ctx)
                                                QString::fromStdString(infrastructure::lastReplaceNote()),
                                                QString::fromStdString(ec.message())));
     }
+    // On the stick before a library of this save may name it there.
+    infrastructure::fsyncDirectoriesContaining({m_finding.expectedPath, m_file.filePath});
     ctx.log().record(label + ": moved " + m_file.filePath + " back to " + m_finding.expectedPath + " (\""
                      + m_finding.title() + "\")");
     return ChangeOutcome::success();

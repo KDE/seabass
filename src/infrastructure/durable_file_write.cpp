@@ -1772,6 +1772,22 @@ bool DeferredDurableWrites::commit(std::string &error)
     return true;
 }
 
+bool fsyncDirectoriesContaining(const std::vector<std::string> &filePaths, std::error_code *error)
+{
+    bool ok = true;
+    std::set<fs::path> done;
+    for (const std::string &file : filePaths) {
+        if (!done.insert(pathFromUtf8(file).parent_path()).second) {
+            continue;
+        }
+        std::error_code why;
+        if (!fsyncDirectoryContaining(file, &why) && std::exchange(ok, false) && error) {
+            *error = why;
+        }
+    }
+    return ok;
+}
+
 PendingDirectorySync::PendingDirectorySync(std::string filePath)
     : m_filePath(std::move(filePath))
 {

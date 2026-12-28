@@ -2025,6 +2025,7 @@ std::optional<QString> SaveContext::putBackMoves(std::vector<Move> &moves, int &
     const infrastructure::PuttingBack now;
     std::optional<QString> firstError;
     std::vector<Move> left;
+    std::vector<std::string> renamed;
     for (auto it = moves.rbegin(); it != moves.rend(); ++it) {
         const bool mayMove = settled();
         const fs::path from = pathFromUtf8(it->from);
@@ -2079,6 +2080,7 @@ std::optional<QString> SaveContext::putBackMoves(std::vector<Move> &moves, int &
                                              : QString::fromStdString(moveEc.message()));
             } else {
                 ++putBack;
+                renamed.insert(renamed.end(), {it->from, it->to});
                 continue;
             }
         }
@@ -2087,6 +2089,7 @@ std::optional<QString> SaveContext::putBackMoves(std::vector<Move> &moves, int &
             firstError = error;
         }
     }
+    infrastructure::fsyncDirectoriesContaining(renamed);
     moves = std::move(left);
     return firstError;
 }
@@ -3495,6 +3498,9 @@ bool SaveContext::setAsideMixedSidecars(const std::string &dbPath, const std::se
         if (hasStick()) {
             log().record("save: could not move " + pathToUtf8(side.filename()) + " aside: " + ec.message());
         }
+    }
+    if (!moved.empty()) {
+        infrastructure::fsyncDirectoryContaining(dbPath);
     }
     if (!moved.empty() && hasStick()) {
         std::string list;

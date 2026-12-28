@@ -595,6 +595,10 @@ bool writeAnlzFilesAllOrNothing(const std::vector<AnlzFileToWrite> &files, std::
             break;
         }
     }
+    std::vector<std::string> placed;
+    for (const std::size_t i : moved) {
+        placed.push_back(pathToUtf8(files[i].path));
+    }
     if (!failure.empty()) {
         for (auto it = moved.rbegin(); it != moved.rend(); ++it) {
             const AnlzFileToWrite &file = files[*it];
@@ -612,6 +616,7 @@ bool writeAnlzFilesAllOrNothing(const std::vector<AnlzFileToWrite> &files, std::
             noteAnalysisFileWritten(pathToUtf8(file.path));
         }
         dropStaged();
+        fsyncDirectoriesContaining(placed);
         *error = failure;
         if (!notPutBack.empty()) {
             std::string names;
@@ -623,12 +628,14 @@ bool writeAnlzFilesAllOrNothing(const std::vector<AnlzFileToWrite> &files, std::
         }
         return false;
     }
+    // The new ones are on the stick before the old ones go.
+    fsyncDirectoriesContaining(placed);
     for (const std::size_t i : moved) {
         std::error_code ec;
         fs::remove(beside(files[i].path, ".seabass-old"), ec);  // a leftover is taken by the next write
-        fsyncDirectoryContaining(pathToUtf8(files[i].path));
         noteAnalysisFileWritten(pathToUtf8(files[i].path));
     }
+    fsyncDirectoriesContaining(placed);
     return true;
 }
 

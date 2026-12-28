@@ -2475,6 +2475,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id, bool onlyCha
     // be written or a rename that fails moves back what this restore had
     // already moved, before it answers.
     std::vector<const PreparedRestore::PendingMove *> made;
+    std::vector<std::string> renamed;  // under both names
     for (const PreparedRestore::PendingMove &move : moves) {
         if (!restored) {
             break;
@@ -2513,6 +2514,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id, bool onlyCha
             break;
         }
         made.push_back(&move);
+        renamed.insert(renamed.end(), {pathToUtf8(move.from), pathToUtf8(move.to)});
     }
     if (!restored && !made.empty()) {
         std::vector<std::string> stuck;
@@ -2541,6 +2543,8 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id, bool onlyCha
         }
         made.clear();
     }
+    // Once for all of them, also when they were moved back again.
+    fsyncDirectoriesContaining(renamed);
     for (const PreparedRestore::PendingMove *move : made) {
         m_lastRestoreMoves.push_back({pathToUtf8(move->to), pathToUtf8(move->from), move->sizeBytes});
     }

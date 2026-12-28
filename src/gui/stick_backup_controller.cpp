@@ -1808,6 +1808,8 @@ bool StickBackupController::renameArchiveTo(const QString &target)
     // And the list of damaged files a kept first backup still has to have read again.
     fs::rename(pathFromQString(m_archivePath + QStringLiteral(".damaged")),
                 pathFromQString(target + QStringLiteral(".damaged")), journalEc);
+    // The one copy of the stick, perhaps on a FAT drive (#542).
+    infrastructure::fsyncDirectoriesContaining({pathToUtf8(to), pathToUtf8(from)});
     m_archivePath = target;
     emit configuredChanged();
     return true;

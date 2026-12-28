@@ -492,6 +492,11 @@ bool copyFileDurablyAtomic(const std::string &sourcePath, const std::string &tar
 // only through this flush, fails on it.
 bool fsyncDirectoryContaining(const std::string &filePath, std::error_code *error = nullptr);
 
+// The same once for each folder that holds one of `filePaths`: for files
+// just renamed, given under their old and their new names. False, with why
+// for the first, if any of them failed; the others are flushed all the same.
+bool fsyncDirectoriesContaining(const std::vector<std::string> &filePaths, std::error_code *error = nullptr);
+
 // For tests only: asked with the folder before each folder flush above; a
 // non-empty answer fails that flush with it, an empty one lets it run.
 // {} takes it away again. Set only while no save runs.
