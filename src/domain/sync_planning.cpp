@@ -1472,6 +1472,10 @@ struct LoopPadPass
     std::optional<std::pair<CuePoint, CuePoint>> partner;  // Engine's loop, the other side's
     std::vector<CuePoint> keptLoops;         // the other side's, kept by every write onto it
     std::vector<LoopRenumbered> comparedWith;  // a partner compared on its pad, beside other differences
+    // Engine's loop beside its hot cue at one of the other side's memory
+    // loops, no hot loop there: that memory loop as Engine holds it. Both
+    // stay out of the comparison; every write keeps them.
+    std::vector<std::pair<CuePoint, CuePoint>> asMemoryLoop;  // Engine's loop, the other side's memory loop
 };
 
 bool isHotLoop(const CuePoint &cue)
@@ -1551,25 +1555,23 @@ LoopPadPass readEngineLoopsOnOtherPads(const PadSides &sides, double toleranceMs
     const auto isClaimed = [&claimed](int pad) { return std::find(claimed.begin(), claimed.end(), pad) != claimed.end(); };
     std::vector<const CuePoint *> rest;
 
+    // Only a loop beside Engine's own hot cue N: a loop alone on N is that
+    // pad, and a cue there on the other side is LoopVsCue's. Engine's hot
+    // cue as scanned: one in the first second holds the pad too. A loop
+    // on N on the other side as well: compared as it is.
+    std::vector<const CuePoint *> beside;
+    for (const CuePoint &loop : engineLoops) {
+        if (hotCueOn(sides.scannedE.cues, loop.hotCueNumber) && loopOn(x.cues, loop.hotCueNumber) == nullptr) {
+            beside.push_back(&loop);
+        }
+    }
+    std::vector<const CuePoint *> memoryClaimed;  // the other side's memory loops an Engine loop is
+
     // The same place first, for every loop, so that no loop is another's
     // partner while it is some Engine loop's own.
-    for (const CuePoint &loop : engineLoops) {
+    for (std::size_t i = 0; i < beside.size(); ++i) {
+        const CuePoint &loop = *beside[i];
         const int pad = loop.hotCueNumber;
-        // Only a loop beside Engine's own hot cue N: a loop alone on N is
-        // that pad, and a cue there on the other side is LoopVsCue's.
-        // Engine's hot cue as scanned: one in the first second holds the
-        // pad too.
-        if (!hotCueOn(sides.scannedE.cues, pad) || loopOn(x.cues, pad) != nullptr) {
-            continue;  // or a loop on N there too: compared as it is
-        }
-        // A loop at one of the other side's memory loops is that memory
-        // loop as Engine holds it (cuesFromEngine): compared as it is.
-        const bool memoryLoop = std::any_of(x.cues.begin(), x.cues.end(), [&](const CuePoint &own) {
-            return own.kind == CuePoint::Kind::Memory && own.isLoop && sameCuePlace(own, loop, toleranceMs);
-        });
-        if (memoryLoop) {
-            continue;
-        }
         std::vector<const CuePoint *> candidates;
         for (const CuePoint &own : x.cues) {
             if (isHotLoop(own) && own.hotCueNumber != pad && loopOn(e.cues, own.hotCueNumber) == nullptr
@@ -1578,6 +1580,19 @@ LoopPadPass readEngineLoopsOnOtherPads(const PadSides &sides, double toleranceMs
             }
         }
         if (candidates.empty()) {
+            // No hot loop there, but one of the other side's memory loops:
+            // Engine's loop is that memory loop as Engine holds it (Engine
+            // DJ's import gives a memory loop a loop slot). Taken out of
+            // the comparison on both sides, and kept by every write.
+            const auto memory = std::find_if(x.cues.begin(), x.cues.end(), [&](const CuePoint &own) {
+                return own.kind == CuePoint::Kind::Memory && own.isLoop && sameCuePlace(own, loop, toleranceMs)
+                    && std::find(memoryClaimed.begin(), memoryClaimed.end(), &own) == memoryClaimed.end();
+            });
+            if (memory != x.cues.end()) {
+                memoryClaimed.push_back(&*memory);
+                pass.asMemoryLoop.push_back({loop, *memory});
+                continue;
+            }
             rest.push_back(&loop);
             continue;
         }
@@ -1636,14 +1651,18 @@ LoopPadPass readEngineLoopsOnOtherPads(const PadSides &sides, double toleranceMs
     return pass;
 }
 
-// The pass applied to Engine's cues as compared (match only).
-void applyLoopPadPass(Track &e, const LoopPadPass &pass)
+// The pass applied to the cues as compared (match only): Engine's loops on
+// the pads they are read on, those left out or read as a memory loop
+// taken out, and those memory loops taken out of the other side's.
+void applyLoopPadPass(Track &x, Track &e, const LoopPadPass &pass)
 {
     std::vector<CuePoint> cues;
     for (CuePoint cue : e.cues) {
         if (isHotLoop(cue)) {
-            const bool out = std::any_of(pass.leftOut.begin(), pass.leftOut.end(),
-                                         [&](const CuePoint &left) { return left.hotCueNumber == cue.hotCueNumber; });
+            const auto samePad = [&](const CuePoint &other) { return other.hotCueNumber == cue.hotCueNumber; };
+            const bool out = std::any_of(pass.leftOut.begin(), pass.leftOut.end(), samePad)
+                || std::any_of(pass.asMemoryLoop.begin(), pass.asMemoryLoop.end(),
+                               [&](const auto &read) { return samePad(read.first); });
             if (out) {
                 continue;
             }
@@ -1657,6 +1676,15 @@ void applyLoopPadPass(Track &e, const LoopPadPass &pass)
         cues.push_back(cue);
     }
     e.cues = std::move(cues);
+    for (const auto &[engineLoop, memory] : pass.asMemoryLoop) {
+        const auto at = std::find_if(x.cues.begin(), x.cues.end(), [&](const CuePoint &own) {
+            return own.kind == CuePoint::Kind::Memory && own.isLoop && own.positionMs == memory.positionMs
+                && own.loopEndMs == memory.loopEndMs;
+        });
+        if (at != x.cues.end()) {
+            x.cues.erase(at);
+        }
+    }
 }
 
 // A list written onto Engine: each loop back on its own number, and the
@@ -1677,6 +1705,25 @@ void mapLoopsBackOntoEngine(std::vector<CuePoint> &cues, const LoopPadPass &pass
     for (const CuePoint &left : pass.leftOut) {
         if (loopOn(cues, left.hotCueNumber) == nullptr) {
             cues.push_back(left);
+        }
+    }
+    for (const auto &[engineLoop, memory] : pass.asMemoryLoop) {
+        if (loopOn(cues, engineLoop.hotCueNumber) == nullptr) {
+            cues.push_back(engineLoop);
+        }
+    }
+}
+
+// A list written onto the other side keeps the memory loops Engine's
+// loops were read as.
+void keepMemoryLoopsOnOther(std::vector<CuePoint> &cues, const LoopPadPass &pass)
+{
+    for (const auto &[engineLoop, memory] : pass.asMemoryLoop) {
+        const bool there = std::any_of(cues.begin(), cues.end(), [&](const CuePoint &cue) {
+            return cue.kind == CuePoint::Kind::Memory && cue.isLoop && cue.positionMs == memory.positionMs;
+        });
+        if (!there) {
+            cues.push_back(memory);
         }
     }
 }
@@ -1902,7 +1949,7 @@ SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
         const PadSides sides{x, e, aIsEngine ? original.trackB : original.trackA,
                              aIsEngine ? original.trackA : original.trackB};
         loopPads = readEngineLoopsOnOtherPads(sides, tolerance.ms);
-        applyLoopPadPass(e, loopPads);
+        applyLoopPadPass(x, e, loopPads);
         if (loopPads.partner) {
             const CuePoint engineLoop = loopPads.partner->first;
             const CuePoint ownLoop = loopPads.partner->second;
@@ -2162,9 +2209,11 @@ SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
         std::vector<CuePoint> &ontoE = aIsEngine ? result.cuesIfBWins : result.cuesIfAWins;
         if (!ontoX.empty()) {
             keepLoopsOnOther(ontoX, kept);
+            keepMemoryLoopsOnOther(ontoX, loopPads);
         }
         if (result.direction == toX) {
             keepLoopsOnOther(result.cuesToApply, kept);
+            keepMemoryLoopsOnOther(result.cuesToApply, loopPads);
         }
         if (!ontoE.empty()) {
             mapLoopsBackOntoEngine(ontoE, loopPads);
