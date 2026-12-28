@@ -317,6 +317,11 @@ public:
                            const QString &artworkPath, const QVariantList &cues,
                            const QString &fallbackArtworkPath = QString(), bool startPlaying = true,
                            double bpm = 0.0, const QString &key = QString());
+    // The first of a list of a folder's files that nobody picked by hand:
+    // when it is not there or will not play, the next one that does is played.
+    Q_INVOKABLE void loadOrNext(const QString &format, const QString &libraryPath, const QString &sourceId,
+                                const QString &filePath, const QString &title, const QString &artist,
+                                const QString &artworkPath);
 
     // Shows another library's side of the loaded track, which takes what
     // load() takes: where `filePath` is the audio the player has already,

@@ -987,21 +987,28 @@ ApplicationWindow {
         return Array.from(urls).map(url => url.toString()).filter(url => url.startsWith("file:"))
             .map(url => appSettingsCtrl.localPathFromUrl(url)).filter(path => path.length > 0);
     }
-    function playDropped(paths) {
+    function playDropped(urls) {
+        const paths = window.localPathsOf(urls);
+        const addresses = urls.length - paths.length;
         const page = stackView.currentItem;
         if (typeof page?.openDropped === "function") {
-            page.openDropped(paths);
+            page.openDropped(paths, addresses);
         } else {
-            stackView.push(folderPlayerPageComponent, {folderPath: "", droppedPaths: paths});
+            stackView.push(folderPlayerPageComponent, {folderPath: "", droppedPaths: paths, droppedAddresses: addresses});
         }
     }
+    // A modal dialog is up: what dims the window is as large as it is. A
+    // drag is not kept from what is behind it, as the mouse and the keys are.
+    readonly property bool dialogInFront: Array.from(window.Overlay.overlay.visibleChildren).some(
+        item => item.width >= window.Overlay.overlay.width && item.height >= window.Overlay.overlay.height)
     DropArea {
         id: musicDropArea
         objectName: "musicDropArea"
         anchors.fill: parent
-        enabled: !stackView.busy && stackView.currentItem !== null && stackView.currentItem.takesDroppedMusic === true
+        enabled: !stackView.busy && !window.dialogInFront && stackView.currentItem !== null
+            && stackView.currentItem.takesDroppedMusic === true
         keys: ["text/uri-list"]
-        // Not what is dragged about within Seabass, nor a web address.
+        // Not what is dragged about within Seabass, nor web addresses alone.
         function takes(drag) {
             return drag.source === null && drag.hasUrls && window.localPathsOf(drag.urls).length > 0;
         }
@@ -1009,7 +1016,7 @@ ApplicationWindow {
         onDropped: drop => {
             if (musicDropArea.takes(drop)) {
                 drop.accept(Qt.CopyAction);
-                window.playDropped(window.localPathsOf(drop.urls));
+                window.playDropped(drop.urls);
             }
         }
     }

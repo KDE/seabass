@@ -18,6 +18,8 @@ Page {
     // Files, or several folders, dropped on the window: listed in place of
     // folderPath, which is empty then, and played at once. Paths.
     property var droppedPaths: []
+    // Web and network addresses dropped with them, which are only counted.
+    property int droppedAddresses: 0
     // The window takes what is dropped on it while this page is in front.
     readonly property bool takesDroppedMusic: true
     required property var playbackController
@@ -176,8 +178,8 @@ Page {
         id: anotherFolderDialog
         objectName: "anotherFolderDialog"
         title: "Choose a folder with music"
-        currentFolder: root.appSettingsController.toLocalFileUrl(
-            root.controller.dropped ? root.appSettingsController.lastMusicFolder : root.controller.folderPath)
+        currentFolder: root.controller.dialogFolder.length > 0
+            ? root.appSettingsController.toLocalFileUrl(root.controller.dialogFolder) : ""
         onAccepted: root.openAnotherFolder(
             root.appSettingsController.localPathFromUrl(selectedFolder.toString()))
     }
@@ -185,13 +187,15 @@ Page {
         searchField.text = "";
         root.leaveList();
         root.droppedPaths = [];
+        root.droppedAddresses = 0;
         root.folderPath = path;
         root.openFolder();
     }
-    function openDropped(paths) {
+    function openDropped(paths, addresses) {
         searchField.text = "";
         root.leaveList();
         root.droppedPaths = paths;
+        root.droppedAddresses = addresses;
         root.folderPath = "";
         root.listDropped();
     }
@@ -199,16 +203,21 @@ Page {
         if (root.droppedPaths.some(path => EditSessionRegistry.readRefusal(path, "leave").length > 0)) {
             root.controller.stop();
         } else {
-            root.controller.openDropped(root.droppedPaths);
+            root.controller.openDropped(root.droppedPaths, root.droppedAddresses);
         }
     }
     Connections {
         target: root.controller
         function onDroppedFolder(folderPath) { root.openAnotherFolder(folderPath); }
-        // Dropped to be heard: the first of them plays.
+        // Dropped to be heard: the first of them that will play does.
         function onDroppedListed() {
             trackList.forceLayout();
-            trackList.itemAtIndex(0)?.play();
+            const row = trackList.itemAtIndex(0);
+            if (row) {
+                root.offerQueue();
+                root.playbackController.loadOrNext(root.playerFormat, "", row.sourceId, row.filePath, row.title,
+                                                   row.artist, row.artworkPath);
+            }
         }
         // The next start offers the folder again, if it had music.
         function onProgressChanged() {

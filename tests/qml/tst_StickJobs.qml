@@ -931,14 +931,15 @@ TestCase {
         compare(area.takes({source: null, hasUrls: true, urls: ["https://example.org/a.mp3"]}), false);
         compare(area.takes({source: null, hasUrls: false, urls: []}), false);
 
-        window_drop(area, [url, "https://example.org/a.mp3"]);
+        window_drop(area, [url]);
         tryVerify(() => stackView.depth === 2 && !stackView.busy, 5000);
         const page = stackView.currentItem;
         tryCompare(page, "folderPath", stick + "/PIONEER", 5000, "one folder opens");
         compare(area.enabled, true, "and its page takes the next");
-        window_drop(area, [url + "/a.mp3", url + "/b.mp3"]);
+        window_drop(area, [url + "/a.mp3", "smb://server/c.mp3", url + "/b.mp3", "https://example.org/a.mp3"]);
         compare(stackView.depth, 2, "on the same page");
         compare(page.droppedPaths.length, 2);
+        compare(page.droppedAddresses, 2);
         verify(win.pageStickPaths(page).indexOf(stick + "/PIONEER/a.mp3") >= 0, "a restore and an eject know of them");
 
         stackView.pop(null, StackView.Immediate);
@@ -950,6 +951,46 @@ TestCase {
     function window_drop(area, urls) {
         const drop = {source: null, hasUrls: true, urls: urls, accept: () => {}};
         verify(area.takes(drop));
-        area.Window.window.playDropped(area.Window.window.localPathsOf(urls));
+        area.Window.window.playDropped(urls);
+    }
+
+    // Not behind a dialog, which keeps the mouse and the keys from the page
+    // but not a drag.
+    function test_r_nothingIsDroppedBehindADialog() {
+        const win = makeWindow();
+        const area = findChild(win, "musicDropArea");
+        compare(area.enabled, true);
+        win.sayDone("Said over the window");
+        wait(100);
+        compare(area.enabled, true, "a word said over the window is no dialog");
+        for (const name of ["stickGoneDialog", "quitDialog"]) {
+            const dialog = findChild(win, name);
+            verify(dialog, name);
+            dialog.open();
+            tryCompare(dialog, "opened", true, 5000);
+            compare(area.enabled, false, name);
+            dialog.close();
+            tryCompare(area, "enabled", true, 5000, name + " closed");
+        }
+    }
+
+    // Dropped while a restore replaces the stick it is on (#342): the page
+    // comes, reads nothing, and goes.
+    function test_s_aDropFromAStickBeingRestored() {
+        const win = makeWindow();
+        const stackView = findChild(win, "stackView");
+        const dialog = findChild(win, "stickGoneDialog");
+        const stick = controllerFixture.jobStick("JOBDROPRESTORE");
+        const other = controllerFixture.jobStick("JOBDROPOTHER");
+        verify(holdJob(stick, "restore"));
+        const url = path => "file://" + (path.startsWith("/") ? "" : "/") + path + "/PIONEER";
+        window_drop(findChild(win, "musicDropArea"), [url(other), url(stick)]);
+        tryCompare(dialog, "opened", true, 5000, "the restore is said");
+        const page = stackView.currentItem;
+        compare(page.controller.scanning, false, "a stick being restored is read");
+        compare(page.controller.listed, false);
+        dialog.accept();
+        tryVerify(() => stackView.depth === 1 && !stackView.busy, 5000, "back to the stick list");
+        controllerFixture.releaseStickJob(stick);
     }
 }

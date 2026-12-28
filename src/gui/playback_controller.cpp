@@ -2450,6 +2450,16 @@ void PlaybackController::loadQueueRow(int row, bool startPlaying)
     emit advanced(previousSourceId);
 }
 
+void PlaybackController::loadOrNext(const QString &format, const QString &libraryPath, const QString &sourceId,
+                                    const QString &filePath, const QString &title, const QString &artist,
+                                    const QString &artworkPath)
+{
+    m_unplayable.clear();
+    m_folderStep = +1;
+    load(format, libraryPath, sourceId, filePath, title, artist, artworkPath, {});
+    m_folderStep = 0;
+}
+
 void PlaybackController::next()
 {
     m_unplayable.clear();

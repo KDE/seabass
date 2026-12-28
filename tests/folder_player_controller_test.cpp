@@ -20,6 +20,10 @@
 #include <utility>
 #include <vector>
 
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#endif
+
 #include <QAbstractItemModelTester>
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -391,6 +395,26 @@ void listsWhatIsDropped(const fs::path &scratch)
     check(finished(folder), "the folder is never listed");
     check(!folder.dropped() && folder.errorMessage().isEmpty() && folder.notes().size() == 1, "a drop's words stay for a folder");
 
+    // Addresses have no file: they are counted, also beside one folder.
+    folder.openDropped({asQString(root / "in")}, 2);
+    check(finished(folder), "the folder beside addresses is never listed");
+    check(folders.size() == 1 && told == 2 && folder.fileCount() == 2, "a folder beside addresses is a list");
+    check(folder.notes().size() == 2 && folder.notes().first().startsWith(QStringLiteral("2 web or network addresses were left out")),
+          "addresses are counted: " + folder.notes().join(QLatin1Char('|')).toStdString());
+    told = 1;
+
+#if !defined(_WIN32)
+    // Nothing ever comes out of a pipe, whatever it is called.
+    for (const char *name : {"pipe.mp3", "pipe.m3u8"}) {
+        check(::mkfifo((root / name).c_str(), 0600) == 0, "a pipe is made");
+    }
+    folder.openDropped({asQString(root / "pipe.mp3"), asQString(root / "pipe.m3u8"), asQString(root / "a.mp3")});
+    check(finished(folder), "a pipe is read");
+    check(titles(folder) == QStringList(QStringLiteral("a.mp3")) && folder.notes().first().startsWith(QStringLiteral("2 files were left out")),
+          "a pipe is no music: " + folder.notes().join(QLatin1Char('|')).toStdString());
+    told = 1;
+#endif
+
     // Another folder chosen meanwhile: the drop is not told.
     folder.openDropped({asQString(root / "a.mp3")});
     folder.stop();
@@ -604,6 +628,60 @@ void endsWithItsStick()
     check(finished(folder) && folder.notes().isEmpty(), "the note stayed once the folder was opened again");
 }
 
+// Dropped from two sticks: either of them ends the reading when it goes.
+void endsWithEitherStickOfADrop(const fs::path &scratch)
+{
+    const fs::path one = scratch / "sticks" / "ONE";
+    const fs::path two = scratch / "sticks" / "TWO";
+    fs::create_directories(one / "music");
+    fs::create_directories(two / "music");
+    const QStringList paths{asQString(one / "music"), asQString(two / "music")};
+    FolderPlayerController folder;
+    auto probe = std::make_shared<MadeUpProbe>();
+    folder.setProbeForTesting(probe);
+    auto letGo = std::make_shared<std::atomic<bool>>(false);
+    folder.setScannerForTesting([letGo](const std::string &at, const CancellationToken &) {
+        while (!*letGo) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return madeUpScan(at, 3);
+    });
+    auto &sticks = seabass::gui::StickEvents::instance();
+    folder.openDropped(paths);
+    sticks.announceStickGone(asQString(scratch / "sticks" / "THREE"));
+    check(folder.scanning(), "another stick ended the drop");
+    sticks.announceStickGone(asQString(two));
+    check(!folder.scanning() && !folder.listed(), "the drop goes on without its second stick");
+    check(folder.errorMessage().startsWith(QStringLiteral("A stick with this music was removed")),
+          "a second stick pulled during the search is not said: " + folder.errorMessage().toStdString());
+    *letGo = true;
+
+    probe->holdAt = "000001";
+    folder.openDropped(paths);
+    check(waitUntil([&] { return probe->holding.load(); }), "the tags are never read");
+    sticks.announceStickGone(asQString(two));
+    check(!folder.readingTags() && folder.fileCount() == 6, "the tags are read on without the second stick");
+    check(folder.notes().size() == 1 && folder.notes().first().startsWith(QStringLiteral("A stick with music in this list was removed")),
+          "a second stick pulled among the tags is not said: " + folder.notes().join(QLatin1Char('|')).toStdString());
+    probe->letGo = true;
+}
+
+// The system's dialog reads its folder in the window's own thread.
+void startsTheDialogWhereTheDiskAnswers(const fs::path &scratch)
+{
+    FolderPlayerController folder;
+    folder.setProbeForTesting(std::make_shared<MadeUpProbe>());
+    folder.setScannerForTesting([](const std::string &at, const CancellationToken &) { return madeUpScan(at, 1); });
+    folder.openFolder(QStringLiteral("/home/dj/music"));
+    check(folder.dialogFolder().isEmpty(), "a folder that has not answered yet");
+    check(finished(folder) && folder.dialogFolder() == QStringLiteral("/home/dj/music"), "the folder listed");
+    folder.openFolder(QStringLiteral("//server/music"));
+    check(finished(folder) && folder.listed() && folder.dialogFolder().isEmpty(), "a folder on a server");
+    fs::create_directories(scratch / "dialog");
+    folder.openDropped({asQString(scratch / "dialog"), asQString(scratch / "dialog")});
+    check(finished(folder) && folder.dialogFolder().isEmpty(), "what was dropped is no folder");
+}
+
 // Opening a file that is only online downloads it: it is listed by name.
 void leavesOnlineFilesOnline()
 {
@@ -771,6 +849,8 @@ int main(int argc, char **argv)
     listsRealFiles(scratch);
     listsAPlaylist(scratch);
     listsWhatIsDropped(scratch);
+    endsWithEitherStickOfADrop(scratch);
+    startsTheDialogWhereTheDiskAnswers(scratch);
 #if defined(__linux__)
     listsEitherOfTwo(scratch);
 #endif

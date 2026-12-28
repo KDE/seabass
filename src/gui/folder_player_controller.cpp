@@ -508,11 +508,22 @@ QString FolderPlayerController::folderName() const
     return name.isEmpty() ? m_folder : name;
 }
 
+QString FolderPlayerController::dialogFolder() const
+{
+    return m_listed && !m_dropped && !isOnServer(m_folder.toStdString()) ? m_folder : QString();
+}
+
 QStringList FolderPlayerController::notes() const
 {
     QStringList notes = leftOutNotes();
     if (!playlistPath().isEmpty()) {
         return m_stickGone ? notes << stickGoneNote() : notes;
+    }
+    if (m_droppedAddresses > 0) {
+        notes << QStringLiteral("%1 left out: only files are played. "
+                                "Copy the music to this computer, then drop it again.")
+                     .arg(countOf(static_cast<std::size_t>(m_droppedAddresses), "web or network address was",
+                                  "web or network addresses were"));
     }
     if (m_incomplete) {
         notes << (m_dropped ? QStringLiteral("Some of what was dropped could not be read, so its music may be missing here. "
@@ -545,7 +556,7 @@ QStringList FolderPlayerController::notes() const
 
 QString FolderPlayerController::stickGoneNote() const
 {
-    return m_dropped ? QStringLiteral("The stick with this music was removed, so it cannot be played now. "
+    return m_dropped ? QStringLiteral("A stick with music in this list was removed, so that music cannot be played now. "
                                       "Plug it in, then drop the music again.")
                      : QStringLiteral("The stick with this folder was removed, so its music cannot be played now. "
                                       "Plug it in, then open the folder again.");
@@ -626,7 +637,8 @@ void FolderPlayerController::begin(const QString &folderPath, bool dropped)
     stop();
     m_folder = folderPath;
     m_dropped = dropped;
-    m_scope = folderPath;
+    m_scopes = {folderPath};
+    m_droppedAddresses = 0;
     m_error.clear();
     m_tagsDone = 0;
     m_unreadableFiles = 0;
@@ -642,7 +654,7 @@ void FolderPlayerController::begin(const QString &folderPath, bool dropped)
     emit folderChanged();
 }
 
-void FolderPlayerController::openDropped(const QStringList &paths)
+void FolderPlayerController::openDropped(const QStringList &paths, int addresses)
 {
     if (paths.isEmpty()) {
         return;
@@ -651,17 +663,18 @@ void FolderPlayerController::openDropped(const QStringList &paths)
     m_arrangement.sortField.clear();
     m_arrangement.ascending = true;
     begin({}, true);
-    m_scope = paths.first();
+    m_scopes = paths;
+    m_droppedAddresses = addresses;
     emit sortChanged();
     std::vector<std::string> files;
     files.reserve(static_cast<std::size_t>(paths.size()));
     for (const QString &path : paths) {
         files.push_back(path.toStdString());
     }
-    m_drop.restart(
-        paths.first(), m_scope,
-        [scanner = m_scanner, files = std::move(files)](const application::CancellationToken &cancel) {
-            return readDrop(files, scanner, cancel);
+    m_drop.restartOnSticks(
+        paths.first(), m_scopes,
+        [scanner = m_scanner, files = std::move(files), alone = addresses == 0](const application::CancellationToken &cancel) {
+            return readDrop(files, alone, scanner, cancel);
         },
         {[this](Drop &&drop) {
              if (!drop.folder.isEmpty()) {
@@ -687,7 +700,7 @@ void FolderPlayerController::openDropped(const QStringList &paths)
          },
          [this](const QString &message) {
              m_error = message == stickRemovedMessage()
-                 ? QStringLiteral("The stick with this music was removed while Seabass looked at it. Plug it in, then drop "
+                 ? QStringLiteral("A stick with this music was removed while Seabass looked at it. Plug it in, then drop "
                                   "the music again.")
                  : QStringLiteral("What was dropped could not be read. Check that it is still there, then drop it again.");
              emit progressChanged();
@@ -858,7 +871,7 @@ FolderPlayerController::PlaylistRead FolderPlayerController::readPlaylist(const 
     return read;
 }
 
-FolderPlayerController::Drop FolderPlayerController::readDrop(const std::vector<std::string> &paths, const Scanner &scanner,
+FolderPlayerController::Drop FolderPlayerController::readDrop(const std::vector<std::string> &paths, bool alone, const Scanner &scanner,
                                                               const application::CancellationToken &cancel)
 {
     namespace fs = std::filesystem;
@@ -874,7 +887,7 @@ FolderPlayerController::Drop FolderPlayerController::readDrop(const std::vector<
         std::error_code ec;
         const fs::file_status status = fs::status(infrastructure::longPathSafe(pathFromUtf8(path)), ec);
         if (fs::is_directory(status)) {
-            if (paths.size() == 1) {
+            if (alone && paths.size() == 1) {
                 drop.folder = QString::fromStdString(path);
                 return drop;
             }
@@ -889,6 +902,8 @@ FolderPlayerController::Drop FolderPlayerController::readDrop(const std::vector<
             if (drop.left.missing.size() < MostNamed) {
                 drop.left.missing << QString::fromStdString(fileNameOf(path));
             }
+        } else if (!fs::is_regular_file(status)) {
+            ++drop.left.notMusic;  // a pipe or a device: reading one may never end
         } else if (domain::isPlaylistFileExtension(path)) {
             PlaylistRead read = readPlaylist(path, {}, {}, cancel);
             if (!read.refusal.isEmpty()) {
@@ -982,8 +997,8 @@ void FolderPlayerController::readTagsFrom(std::size_t first)
     const std::size_t end = std::min(all.size(), first + TagBatchFiles);
     std::vector<FolderTrack> tracks(all.begin() + static_cast<std::ptrdiff_t>(first),
                                     all.begin() + static_cast<std::ptrdiff_t>(end));
-    m_tags.restart(
-        QString::number(first), m_scope,
+    m_tags.restartOnSticks(
+        QString::number(first), m_scopes,
         [probe = m_probe, onlineOnly = m_onlineOnly, tracks = std::move(tracks), first,
          inFolder = static_cast<std::size_t>(m_tracks.folderCount())](const application::CancellationToken &cancel) {
             const auto until = std::chrono::steady_clock::now() + TagBatchTime;

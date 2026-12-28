@@ -283,18 +283,34 @@ TestCase {
         saveScreenshot(page, "folder-player-dropped");
 
         // More, on the same page.
-        page.openDropped([testCase.folder + "/inside/charlie.wav"]);
+        page.openDropped([testCase.folder + "/inside/charlie.wav"], 0);
         tryCompare(player, "title", "charlie.wav", 10000);
         compare(titles(page).join(), "charlie.wav");
         compare(player.hasNext, false);
 
-        page.openDropped([testCase.folder]);
+        page.openDropped([testCase.folder], 0);
         tryVerify(() => page.controller.listed && page.controller.fileCount === 3, 10000);
         compare(page.folderPath, testCase.folder);
         compare(page.controller.dropped, false);
         compare(page.droppedPaths.length, 0);
         wait(100);
         compare(player.title, "charlie.wav", "a folder opens, and the music goes on");
+    }
+
+    // Nobody picked the first by hand: one that will not play is stepped over.
+    function test_droppedFilesPlayFromTheFirstThatDoes() {
+        const place = stickFixture.scratchDirectory();
+        verify(stickFixture.writeText(place + "/broken.wav", "this is no music at all"));
+        const page = createTemporaryObject(pageComponent, testCase, {folderPath: "",
+            droppedPaths: [place + "/broken.wav", testCase.folder + "/alpha.wav"], droppedAddresses: 1});
+        tryCompare(player, "title", "alpha.wav", 10000);
+        tryCompare(player, "playing", true, 10000);
+        compare(player.errorMessage, "");
+        compare(titles(page).join(), "broken.wav,alpha.wav");
+        verify(findChild(page, "notesLabel").text.startsWith("1 web or network address was left out"), findChild(page, "notesLabel").text);
+
+        page.openDropped([place + "/broken.wav"], 0);
+        tryVerify(() => player.errorMessage.indexOf("broken.wav") >= 0, 10000, "with nothing after it, it is said");
     }
 
     function test_droppedWithoutMusicSaysSo() {

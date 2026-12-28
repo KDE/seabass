@@ -154,6 +154,7 @@ class FolderPlayerController : public QObject
     // Files dropped on the window are listed (or looked for) in place of a
     // folder, in the order they were dropped; folderPath is empty then.
     Q_PROPERTY(bool dropped READ dropped NOTIFY folderChanged)
+    Q_PROPERTY(QString dialogFolder READ dialogFolder NOTIFY progressChanged)
     // The files are being looked for.
     Q_PROPERTY(bool scanning READ scanning NOTIFY progressChanged)
     // They are listed, and their tags are being read.
@@ -201,6 +202,10 @@ public:
     QString folderPath() const { return m_folder; }
     QString folderName() const;
     bool dropped() const { return m_dropped; }
+    // Where a dialog for another folder starts; empty: where it likes. The
+    // system reads that folder in the window's own thread, so it is one that
+    // answered, and none that a server has.
+    QString dialogFolder() const;
     bool scanning() const { return m_scan.busy() || m_drop.busy(); }
     bool readingTags() const { return m_tags.busy(); }
     bool listed() const { return m_listed; }
@@ -224,7 +229,9 @@ public:
     // Lists dropped files (paths, not URLs), what is in dropped folders and
     // the tracks of dropped playlist files, then tells droppedListed(). One
     // folder alone is only told: droppedFolder().
-    Q_INVOKABLE void openDropped(const QStringList &paths);
+    // `addresses`: how many web or network addresses came with them, which
+    // are only counted.
+    Q_INVOKABLE void openDropped(const QStringList &paths, int addresses = 0);
     // Lists the tracks of one of `playlists`, in its order, read anew each
     // time; empty: all of the folder again. Either way without a sort, which
     // would hide the playlist's own order.
@@ -289,7 +296,8 @@ private:
         bool incomplete = false;
         std::size_t linksLeftOut = 0;
     };
-    static Drop readDrop(const std::vector<std::string> &paths, const Scanner &scanner,
+    // `alone`: nothing else was dropped with them.
+    static Drop readDrop(const std::vector<std::string> &paths, bool alone, const Scanner &scanner,
                          const application::CancellationToken &cancel);
     void begin(const QString &folderPath, bool dropped);
     QString stickGoneNote() const;
@@ -305,7 +313,10 @@ private:
     FolderTrackListModel::Arrangement m_arrangement;
     QString m_folder;
     bool m_dropped = false;
-    QString m_scope;  // where the files are, for the stick they may be on
+    // Where the files are, for the sticks they may be on: reading them ends
+    // when one of those goes.
+    QStringList m_scopes;
+    int m_droppedAddresses = 0;
     QString m_error;
     QVariantList m_playlists;
     QString m_playlistError;
