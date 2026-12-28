@@ -37,6 +37,7 @@
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "domain/playlist_sync.hpp"
+#include "gui/edit/changes/delete_tracks_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
@@ -359,10 +360,55 @@ std::string stagedInFull(const Stick &stick, PlaylistEditController &edits)
 void deletePlaylist(const Stick &stick, const std::vector<std::string> &titles, const QStringList &libraries)
 {
     const auto path = domain::PlaylistPath::of(titles);
-    auto change = std::make_unique<DeletePlaylistChange>(stick.pioneer, stick.engine, path->shown(), libraries);
+    auto change = std::make_shared<DeletePlaylistChange>(stick.pioneer, stick.engine, path->shown(), libraries);
     change->onlyOf(path);
-    check(sessionOf(stick)->stage(std::move(change)), "the delete of " + path->shown());
-    save(stick, "the delete of " + path->shown());
+    const application::CancellationToken token;
+    SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, stick.engine);
+    const SaveLoopResult result = runSaveLoop({change}, ctx);
+    check(result.error.isEmpty() && result.skippedIds.isEmpty(),
+          "the delete of " + path->shown() + ": " + result.error.toStdString());
+}
+
+// What is staged, through the real save loop, with Cancel pressed once
+// `cancelAfter` changes have had their turn (0: never). Stays staged.
+SaveLoopResult saveLoop(const Stick &stick, int cancelAfter = 0)
+{
+    int done = 0;
+    setChangeAppliedHookForTesting([&](const QString &, SaveContext &ctx) {
+        if (++done == cancelAfter) {
+            application::CancellationToken press = ctx.cancel();
+            press.cancel();
+        }
+    });
+    const application::CancellationToken token;
+    SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, stick.engine);
+    const SaveLoopResult result = runSaveLoop(sessionOf(stick)->pendingChanges(), ctx);
+    setChangeAppliedHookForTesting({});
+    check(result.error.isEmpty(), "the save: " + result.error.toStdString());
+    check(result.cancelled == (cancelAfter > 0), "the save is cancelled when it was asked to be");
+    return result;
+}
+
+// The staged removals that are half of a move, each behind its add and one
+// unit with it (PendingChange::unitKeys()).
+int movesStaged(const Stick &stick, const std::string &what)
+{
+    int moves = 0;
+    const QStringList ids = sessionOf(stick)->pendingIds();
+    for (const auto &change : sessionOf(stick)->pendingChanges()) {
+        if (!dynamic_cast<const RemoveFromPlaylistChange *>(change.get())) {
+            continue;
+        }
+        for (const QString &key : change->unitKeys()) {
+            if (key == change->id()) {
+                continue;
+            }
+            check(ids.contains(key) && ids.indexOf(key) < ids.indexOf(change->id()),
+                  what + ": a removal without its add before it: " + change->id().toStdString());
+            ++moves;
+        }
+    }
+    return moves;
 }
 
 // The kept edits as the build before wrote them: a removal does not say
@@ -593,7 +639,35 @@ int main(int argc, char **argv)
         check(!edits.addTracksToPlaylist(stick.pioneer, stick.engine, q1, stick.tracks({"a01", "a02"}), q1, q1Titles,
                                          q1Titles),
               "3: from a playlist into itself");
+        check(edits.errorMessage()
+                  == QStringLiteral("The tracks are in \"Q1\" already, so there is nothing to move. Choose another "
+                                    "playlist."),
+              "3: " + edits.errorMessage().toStdString());
+        check(!edits.addTracksToPlaylist(stick.pioneer, stick.engine, q1, stick.tracks({"a01"}), q1, q1Titles, q1Titles)
+                  && edits.errorMessage()
+                         == QStringLiteral("The track is in \"Q1\" already, so there is nothing to move. Choose another "
+                                           "playlist."),
+              "3: one track: " + edits.errorMessage().toStdString());
         checkPending(stick, {}, "3: nothing staged");
+        // Nor out of a playlist that is not on the stick yet.
+        const QString fresh = QStringLiteral("Fresh");
+        waitStaged(edits, edits.createPlaylist(stick.pioneer, stick.engine, fresh), "3: create");
+        waitStaged(edits,
+                   edits.addTracksToPlaylist(stick.pioneer, stick.engine, fresh, stick.tracks({"a01", "a02"}), {}, {fresh}),
+                   "3: into the new one");
+        const QStringList before = sessionOf(stick)->pendingIds();
+        for (const Names &names : {Names{"a01"}, Names{"a01", "a02"}}) {
+            check(!edits.addTracksToPlaylist(stick.pioneer, stick.engine, inFolder, stick.tracks(names), fresh,
+                                             inFolderTitles, {fresh}),
+                  "3: out of the new one");
+            check(edits.errorMessage()
+                      == (names.size() == 1
+                              ? QStringLiteral("\"Fresh\" is not saved yet. Save first, then move the track.")
+                              : QStringLiteral("\"Fresh\" is not saved yet. Save first, then move the tracks.")),
+                  "3: " + edits.errorMessage().toStdString());
+        }
+        checkPending(stick, before, "3: what waits is as it was");
+        sessionOf(stick)->discard();
     }
     std::cout << "case 3 (all or none) OK" << std::endl;
 
@@ -758,13 +832,13 @@ int main(int argc, char **argv)
                 check(edits.lookupsStarted() == before + 1, what + ": both halves from one look");
                 checkPending(stick, whole, what + ": staged");
                 if (now == "added again after") {
-                    // Its add goes last, behind the removal it belongs to.
+                    // The adds go last, and the removals behind them again.
                     waitStaged(edits,
                                edits.addTracksToPlaylist(stick.pioneer, stick.engine, inFolder, stick.tracks(names), {},
                                                          inFolderTitles),
                                what + ": add again");
-                    checkPending(stick, alone + removed(stick, "Q1", names) + added(stick, "F1/F1A", names),
-                                 what + ": the adds last");
+                    checkPending(stick, whole, what + ": both halves again, the adds first");
+                    check(movesStaged(stick, what) == moved, what + ": each one unit");
                 }
                 if (now == "kept by the build before") {
                     keptByTheBuildBefore(edits.leftOverEditsFile(stick.pioneer, stick.engine));
@@ -803,8 +877,15 @@ int main(int argc, char **argv)
                 checkPending(stick, added(stick, "F1/F1A", names), what + ": the adds");
             } else if (now == "kept by the build before") {
                 check(count == 1 + moved, what + ": the removals are left out: " + said);
-                check(edits.errorMessage().contains(QStringLiteral("was not taken out of \"Q1\"")),
-                      what + ": and it says so: " + said);
+                const QString left = moved == 1
+                    ? QStringLiteral("\"Tone a04\" was not taken out of \"Q1\": an older Seabass kept this edit and did "
+                                     "not note whether the track was moved from there. Take it out again if it should "
+                                     "go.")
+                    : QStringLiteral("3 tracks were not taken out of their playlists, the first of them \"Tone a03\" "
+                                     "out of \"Q1\": an older Seabass kept these edits and did not note whether the "
+                                     "tracks were moved from there. Take them out again if they should go.");
+                check(edits.errorMessage().endsWith(QStringLiteral(" could not be kept: ") + left),
+                      what + ": and it says so, once: " + said);
                 checkPending(stick, alone + added(stick, "F1/F1A", names), what + ": the adds, and the one only taken out");
             } else {
                 Names others = names;
@@ -838,7 +919,6 @@ int main(int argc, char **argv)
     //    where it goes in, and that is said.
     for (const Names &names : {Names{"a04"}, Names{"a03", "a04"}}) {
         const std::string what = "7, " + std::to_string(names.size());
-        const QString it = names.size() == 1 ? QStringLiteral("it stays") : QStringLiteral("they stay");
         const auto move = [&](PlaylistEditController &edits, const Stick &stick) {
             waitStaged(edits,
                        names.size() == 1
@@ -850,8 +930,8 @@ int main(int argc, char **argv)
                        what + ": move");
         };
         const auto staysIn = [&](const char *library) {
-            return QStringLiteral("In %1 %2 in \"Q1\", because \"F1/F1A\" is not there.")
-                .arg(QLatin1String(library), it);
+            return QStringLiteral("In %1 nothing is taken out of \"Q1\", because \"F1/F1A\" is not there.")
+                .arg(QLatin1String(library));
         };
         const auto times = [&](const std::string &adds, const std::string &outs) {
             std::string all;
@@ -873,6 +953,11 @@ int main(int argc, char **argv)
                   what + ": the libraries: " + librariesStaged(stick));
             check(told.count() == 1 && told.first().at(0).toString() == staysIn("Engine DJ"),
                   what + ": told once: " + (told.isEmpty() ? "" : told.first().at(0).toString().toStdString()));
+            // The count beside the playlist is the shown library's.
+            edits.setProperty("libraryShown", QStringLiteral("engine"));
+            check(edits.trackCountChange(q1) == 0, what + ": none leaves Engine's Q1");
+            edits.setProperty("libraryShown", QStringLiteral("rekordbox"));
+            check(edits.trackCountChange(q1) == -static_cast<int>(names.size()), what + ": they leave rekordbox's");
             save(stick, what);
             Names left{"a01", "a02", "a03", "a04", "a05"};
             std::erase_if(left, [&](const std::string &name) {
@@ -1008,8 +1093,14 @@ int main(int argc, char **argv)
             sessionOf(stick)->discard();
             PlaylistEditController edits;
             QSignalSpy kept(&edits, &PlaylistEditController::leftOverEditsKept);
+            QSignalSpy told(&edits, &PlaylistEditController::stagedWithNote);
             check(edits.keepLeftOverEdits(stick.pioneer, stick.engine), "8: kept again");
             check(QTest::qWaitFor([&]() { return kept.count() > 0; }, 120000), "8: it ends");
+            check(told.count() == 1
+                      && told.first().at(0).toString()
+                             == QStringLiteral("In Engine DJ nothing is taken out of \"Q1\", because \"F1/F1A\" is not "
+                                               "there."),
+                  "8: where it is not taken out is said again");
             check(librariesStaged(stick) == "rekordbox+onelibrary rekordbox+onelibrary",
                   "8: both halves again: " + librariesStaged(stick));
             edits.keepOutOfPlaylist(inFolder, file(stick, "a04"));
@@ -1025,11 +1116,222 @@ int main(int argc, char **argv)
                        edits.renamePlaylist(stick.pioneer, stick.engine, QStringLiteral("Fresh"), QStringLiteral("Fresher")),
                        "8: rename");
             check(movedInto(edits, QStringLiteral("Fresher"), file(stick, "a03")), "8: a move under the new name");
+            check(movesStaged(stick, "8: renamed") == 2, "8: one unit with the adds of the new name");
             edits.dropNewPlaylist(QStringLiteral("Fresher"));
             checkPending(stick, {}, "8: the tracks stay in Q1");
         }
+        for (const bool withTracks : {false, true}) {
+            // The playlist they go to deleted: the tracks stay where they
+            // are. One only added there is as it was.
+            const std::string what = withTracks ? "8: deleted with its tracks" : "8: deleted";
+            const Stick stick = makeStick(pdbFixtures, olFixture);
+            PlaylistEditController edits;
+            QSignalSpy told(&edits, SIGNAL(movesTakenBack(QString)));
+            move(edits, stick, inFolder, {"a03", "a04"});
+            waitStaged(edits,
+                       edits.addTracksToPlaylist(stick.pioneer, stick.engine, inFolder, stick.tracks({"a05"}), {},
+                                                 inFolderTitles),
+                       what + ": add");
+            // Its folder is refused while tracks wait in it.
+            check(!edits.planFolderDelete(stick.pioneer, stick.engine, {QStringLiteral("F1")})
+                      && edits.errorMessage().contains(QStringLiteral("edits waiting to be saved inside it")),
+                  what + ": the folder: " + edits.errorMessage().toStdString());
+            check(movesStaged(stick, what) == 2, what + ": two moves");
+            waitStaged(edits,
+                       withTracks
+                           ? edits.deletePlaylistWithTracks(stick.pioneer, stick.engine, inFolder, -1, inFolderTitles)
+                           : edits.deletePlaylist(stick.pioneer, stick.engine, inFolder, inFolderTitles),
+                       what);
+            QStringList left = sessionOf(stick)->pendingIds();
+            left.removeAll(DeleteTracksChange::idForPlaylist("F1/F1A"));
+            check(left == added(stick, "F1/F1A", {"a05"}) + QStringList{DeletePlaylistChange::idFor("F1/F1A")},
+                  what + ": neither half of the moves: " + left.join(QStringLiteral(", ")).toStdString());
+            check(told.count() == 1
+                      && told.first().at(0).toString()
+                             == QStringLiteral("What was to move to \"F1/F1A\" stays where it is."),
+                  what + ": and it says so");
+            if (!withTracks) {
+                save(stick, what);
+                const Names all{"a01", "a02", "a03", "a04", "a05"};
+                checkHolds(stick, "Q1", "Q1", all, all, what);
+            }
+            sessionOf(stick)->discard();
+        }
+        {
+            // The playlist they go to moved into a new folder: that taken
+            // back, the playlist is still there, and so is the move.
+            const Stick stick = makeStick(pdbFixtures, olFixture);
+            PlaylistEditController edits;
+            move(edits, stick, inFolder, {"a03"});
+            const QStringList before = sessionOf(stick)->pendingIds();
+            waitStaged(edits, edits.createFolder(stick.pioneer, stick.engine, QStringLiteral("Box")), "8: a new folder");
+            waitStaged(edits,
+                       edits.movePlaylist(stick.pioneer, stick.engine, inFolderTitles, {QStringLiteral("Box")}, {}),
+                       "8: the playlist into it");
+            check(edits.dropNewFolder(QStringLiteral("Box")), "8: " + edits.errorMessage().toStdString());
+            checkPending(stick, before, "8: the move, whole");
+            check(movesStaged(stick, "8: the folder taken back") == 1, "8: and one unit");
+            sessionOf(stick)->discard();
+        }
+        {
+            // Step after step: no removal of a move is ever without its add.
+            const Stick stick = makeStick(pdbFixtures, olFixture);
+            PlaylistEditController edits;
+            const QString fresh = QStringLiteral("Fresh");
+            const auto staged = [&](int moves, const std::string &step) {
+                const int now = movesStaged(stick, "8, " + step);
+                check(now == moves, "8, " + step + ": " + std::to_string(now) + " moves");
+            };
+            const auto add = [&](const QString &into, const Names &names) {
+                waitStaged(edits,
+                           edits.addTracksToPlaylist(stick.pioneer, stick.engine, into, stick.tracks(names), {},
+                                                     into == inFolder ? inFolderTitles : QStringList{into}),
+                           "8: add");
+            };
+            waitStaged(edits, edits.createPlaylist(stick.pioneer, stick.engine, fresh), "8: create");
+            move(edits, stick, fresh, {"a01"});
+            staged(1, "into a new playlist");
+            move(edits, stick, inFolder, {"a02", "a03"});
+            staged(3, "two more");
+            add(inFolder, {"a02"});
+            staged(3, "one added again");
+            edits.keepOutOfPlaylist(inFolder, file(stick, "a03"));
+            staged(2, "one taken back");
+            waitStaged(edits,
+                       edits.removeTracksFromPlaylist(stick.pioneer, stick.engine, q1, stick.tracks({"a05"}), q1Titles),
+                       "8: one only taken out");
+            staged(2, "one only taken out");
+            move(edits, stick, inFolder, {"a03", "a04"});
+            staged(4, "moved again");
+            // Back in Q1 after it was moved, then added once more where it
+            // was moved to: it is in both, so nothing takes it out.
+            add(q1, {"a04"});
+            add(inFolder, {"a04"});
+            staged(3, "added on both sides");
+            waitStaged(edits, edits.renamePlaylist(stick.pioneer, stick.engine, fresh, QStringLiteral("Fresher")),
+                       "8: rename");
+            staged(3, "renamed");
+            edits.dropNewPlaylist(QStringLiteral("Fresher"));
+            staged(2, "the new playlist taken back");
+            waitStaged(edits, edits.deletePlaylist(stick.pioneer, stick.engine, inFolder, inFolderTitles), "8: delete");
+            staged(0, "the other deleted");
+            save(stick, "8, the steps");
+            const Names left{"a01", "a02", "a03", "a04"};
+            checkHolds(stick, "Q1", "Q1", left, left, "8, the steps");
+        }
     }
     std::cout << "case 8 (a move is taken back whole) OK" << std::endl;
+
+    // 9. At Save a track leaves the one playlist only in the libraries
+    //    where it is in the other by then.
+    {
+        const auto move = [&](PlaylistEditController &edits, const Stick &stick, const Names &names) {
+            waitStaged(edits,
+                       edits.addTracksToPlaylist(stick.pioneer, stick.engine, inFolder, stick.tracks(names), q1,
+                                                 inFolderTitles, q1Titles),
+                       "9: move");
+        };
+        const auto saidOfRemovals = [](const SaveLoopResult &result) {
+            QStringList said;
+            for (const QString &note : result.notes) {
+                if (note.contains(QStringLiteral("taken out of"))) {
+                    said << note;
+                }
+            }
+            return said;
+        };
+        const Names all{"a01", "a02", "a03", "a04", "a05"};
+        {
+            // Gone from Engine since it was staged: the adds are left alone
+            // there, in the two others they are made.
+            const Stick stick = makeStick(pdbFixtures, olFixture);
+            PlaylistEditController edits;
+            move(edits, stick, {"a03", "a04"});
+            deletePlaylist(stick, {"F1", "F1A"}, {QStringLiteral("engine")});
+            const SaveLoopResult result = saveLoop(stick);
+            sessionOf(stick)->discard();
+            checkHolds(stick, "Q1", "Q1", {"a01", "a02", "a05"}, all, "9: one library of three");
+            checkHolds(stick, "F1/F1A", "F1A", {"b01", "c01", "a03", "a04"}, {}, "9: one library of three");
+            const QStringList said = saidOfRemovals(result);
+            check(said
+                      == QStringList{QStringLiteral(
+                          "2 tracks were not taken out of \"Q1\" in Engine DJ, because they were not added to \"F1/F1A\" "
+                          "there. To move them, add them to \"F1/F1A\" there first.")},
+                  "9: said once: " + said.join(QStringLiteral(" | ")).toStdString());
+        }
+        {
+            // Gone from all of them: left alone whole.
+            const Stick stick = makeStick(pdbFixtures, olFixture);
+            PlaylistEditController edits;
+            move(edits, stick, {"a03"});
+            deletePlaylist(stick, {"F1", "F1A"}, everyLibrary);
+            const SaveLoopResult result = saveLoop(stick);
+            sessionOf(stick)->discard();
+            checkHolds(stick, "Q1", "Q1", all, all, "9: no library");
+            check(result.leftAloneIds == removed(stick, "Q1", {"a03"}), "9: the removal is left alone");
+            const QStringList said = saidOfRemovals(result);
+            check(said
+                      == QStringList{QStringLiteral(
+                          "\"Tone a03\" was not taken out of \"Q1\" in rekordbox, OneLibrary and Engine DJ, because it "
+                          "was not added to \"F1/F1A\" there. To move it, add it to \"F1/F1A\" there first.")},
+                  "9: and it says so: " + said.join(QStringLiteral(" | ")).toStdString());
+        }
+        {
+            // Cancelled between the add left alone and the removal, and the
+            // removal then saved by itself: the track stays each time.
+            const Stick stick = makeStick(pdbFixtures, olFixture);
+            PlaylistEditController edits;
+            move(edits, stick, {"a03"});
+            deletePlaylist(stick, {"F1", "F1A"}, everyLibrary);
+            saveLoop(stick, 1);
+            checkHolds(stick, "Q1", "Q1", all, all, "9: cancelled");
+            sessionOf(stick)->unstage(added(stick, "F1/F1A", {"a03"}).first());
+            checkPending(stick, removed(stick, "Q1", {"a03"}), "9: the removal by itself");
+            const SaveLoopResult result = saveLoop(stick);
+            sessionOf(stick)->discard();
+            checkHolds(stick, "Q1", "Q1", all, all, "9: the removal by itself");
+            check(result.leftAloneIds == removed(stick, "Q1", {"a03"}), "9: left alone");
+        }
+        {
+            // In it already: there is nothing to add, and it is moved.
+            const Stick stick = makeStick(pdbFixtures, olFixture);
+            PlaylistEditController edits;
+            for (const bool first : {true, false}) {
+                waitStaged(edits,
+                           edits.addTracksToPlaylist(stick.pioneer, stick.engine, inFolder, stick.tracks({"a03"}),
+                                                     first ? QString() : q1, inFolderTitles,
+                                                     first ? QStringList() : q1Titles),
+                           "9: in it already");
+                check(saidOfRemovals(saveLoop(stick)).isEmpty(), "9: nothing to say");
+                sessionOf(stick)->discard();
+            }
+            const Names left{"a01", "a02", "a04", "a05"};
+            const Names in{"b01", "c01", "a03"};
+            checkHolds(stick, "Q1", "Q1", left, left, "9: in it already");
+            checkHolds(stick, "F1/F1A", "F1A", in, in, "9: in it already");
+        }
+        // Cancelled while one of them was added again since: the move begun
+        // is finished, the other not begun.
+        for (const int after : {1, 2}) {
+            const std::string what = "9: cancelled after " + std::to_string(after);
+            const Stick stick = makeStick(pdbFixtures, olFixture);
+            PlaylistEditController edits;
+            move(edits, stick, {"a03", "a04"});
+            waitStaged(edits,
+                       edits.addTracksToPlaylist(stick.pioneer, stick.engine, inFolder, stick.tracks({"a03"}), {},
+                                                 inFolderTitles),
+                       what + ": add again");
+            const SaveLoopResult result = saveLoop(stick, after);
+            sessionOf(stick)->discard();
+            check(result.appliedIds == added(stick, "F1/F1A", {"a04"}) + removed(stick, "Q1", {"a04"}),
+                  what + ": landed is " + result.appliedIds.join(QStringLiteral(", ")).toStdString());
+            const Names left{"a01", "a02", "a03", "a05"};
+            const Names in{"b01", "c01", "a04"};
+            checkHolds(stick, "Q1", "Q1", left, left, what);
+            checkHolds(stick, "F1/F1A", "F1A", in, in, what);
+        }
+    }
+    std::cout << "case 9 (at Save, out only where it is in) OK" << std::endl;
 
     std::cout << "playlist_edit_batch_test OK" << std::endl;
     return 0;

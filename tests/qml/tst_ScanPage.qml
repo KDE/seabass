@@ -1299,10 +1299,10 @@ TestCase {
         answered([]);
 
         // Moved, and one library lacks the playlist they go to.
-        const theyStay = "In OneLibrary they stay in \"Chill\", because \"Peak\" is not there.";
-        ask(9, {addedLibraries: ["rekordbox"], stays: theyStay});
+        const stays = "In OneLibrary nothing is taken out of \"Chill\", because \"Peak\" is not there.";
+        ask(9, {addedLibraries: ["rekordbox"], stays: stays});
         compare(text.text, "5 of the 50 tracks are not in Engine DJ, so they would be added to \"Peak\" in rekordbox "
-                + "only. " + theyStay);
+                + "only. " + stays);
         findChild(page, "dontAddButton").clicked();
         answered([["dropAdditions", 9]]);
 
@@ -1313,10 +1313,10 @@ TestCase {
         verify(text.text.indexOf("\"A Track\" is not in") === 0, text.text);
         compare(all.text, "Add anyway");
         verify(all.visible && !only.visible);
-        verify(text.text.indexOf("stay") < 0, "the words of the question before are gone");
+        verify(text.text.indexOf("taken out") < 0, "the words of the question before are gone");
         findChild(page, "dontAddButton").clicked();
         tryCompare(dialog, "visible", false);
-        fake.staying = "In OneLibrary it stays in \"Chill\", because \"Peak\" is not there.";
+        fake.staying = stays;
         fake.missingForNextAdd = ["Engine DJ"];
         fake.addToPlaylist(page.rekordboxPath, page.enginePath, "Peak", "/nonexistent/a.mp3", "A Track", -1, "Chill");
         tryCompare(dialog, "opened", true);
