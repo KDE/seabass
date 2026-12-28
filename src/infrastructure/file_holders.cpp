@@ -301,10 +301,14 @@ bool fileIsHeldOpenForAPerson(const std::string &path)
     if (holders.byOneLook || (holders.answer == FileHolders::Answer::CannotTell && question && isRegularFile(path))) {
         const std::string key = application::normalizedPathKey(path);
         const auto now = std::chrono::steady_clock::now();
-        if (const auto look = lookedInQuestion(key); look && now - look->at < HeldOpenQuestion::LookAgainAfter) {
+        // Free stays for the rest of the question: that open, made in the
+        // instant a program opens the library, can leave the program with it
+        // read-only. A file found held is looked at again after a while,
+        // where that open is refused and holds nothing, so the save goes on
+        // once the program lets go.
+        if (const auto look = lookedInQuestion(key); look && (!look->held || now - look->at < HeldOpenQuestion::LookAgainAfter)) {
             return look->held;
         }
-        // Not looked at yet, or a while ago: the person still waits.
         const bool held = openWithoutSharingRefused(path);
         question->m_looked[key] = {held, now};
         return held;

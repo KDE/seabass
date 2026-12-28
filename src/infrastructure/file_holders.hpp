@@ -78,18 +78,22 @@ bool fileIsHeldOpenByAnswer(const std::string &path);
 
 // Whether anybody has `path` open, Seabass included, for the one question a
 // person waits for: as fileIsHeldOpen(), but where the system can't tell,
-// within a HeldOpenQuestion, the open shared with nobody once.
+// within a HeldOpenQuestion, the open shared with nobody: once for a file it
+// finds free, again after a while for one it finds held.
 bool fileIsHeldOpenForAPerson(const std::string &path);
 
 // One question a person waits for: a save or an Undo. Within it, a library
 // file the system can't tell about is looked at with the open that shares
 // it with nobody (fileIsHeldOpenForAPerson()), and that answer stays for the
 // rest of the question, for whether it is held; its time still does not
-// count by it. While the person waits on, that look is made again, at most
-// every LookAgainAfter: a save then goes on once the program lets go. That
-// open keeps any program from opening the file in that instant, so it is
-// never asked from a loop: everywhere else a file that can't be told about
-// counts as held, and its content, not its time, tells whether it changed.
+// count by it. A file that look found free is looked at once in the
+// question and stays free: that open keeps any program from opening the
+// file in that instant, and one that opens the library then can get it
+// read-only. A file found held is looked at again while the person waits
+// on, at most every LookAgainAfter, where that open is refused and holds
+// nothing: a save then goes on once the program lets go. It is never asked
+// from a loop: everywhere else a file that can't be told about counts as
+// held, and its content, not its time, tells whether it changed.
 // Per thread; questions nest.
 class HeldOpenQuestion
 {

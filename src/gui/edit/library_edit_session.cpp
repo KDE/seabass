@@ -1503,8 +1503,9 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
         // What this save is doing, and a watchdog that says so when it stops (#144).
         save_activity::Scope activity;
         // The one question its person waits for: where Windows can't say who
-        // has a library file open, the open shared with nobody is made once
-        // in it, and never from a loop (#520).
+        // has a library file open, the open shared with nobody is made in it,
+        // once for a file it finds free and again every few seconds for one
+        // it finds held, and never from a loop (#520).
         const infrastructure::HeldOpenQuestion heldOpenQuestion;
         save_activity::stage(QStringLiteral("worker: started"));
         SaveLoopResult result;
