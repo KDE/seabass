@@ -4488,6 +4488,13 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
     };
     const bool engineToo = libraries.contains(QStringLiteral("engine"));
     const std::string stickRoot = stickRootOfPioneer(m_pioneerRoot);
+    const auto oneLibraryHasRow = [&](infrastructure::onelibrary::OneLibraryCueWriter &writer) {
+        try {
+            return !writer.contentIdsForFile(m_filePath).empty();
+        } catch (const infrastructure::onelibrary::OneLibraryRowMissing &) {
+            return false;
+        }
+    };
     std::optional<TracksChildren> children;
     bool childrenChanged = false;
     QStringList childNotes;
@@ -4650,7 +4657,7 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
             // path too (for the placing) where that path names it alone.
             std::optional<std::string> childPath;
             const auto notesBefore = childNotes.size();
-            if (!none && isFolder && !writer.contentIdsForFile(m_filePath).empty()) {
+            if (!none && isFolder && oneLibraryHasRow(writer)) {
                 const auto tree = writer.playlistTree();
                 std::optional<std::int64_t> folderId = byTitles;
                 if (!folderId) {

@@ -3404,6 +3404,36 @@ int main(int argc, char **argv)
     }
     std::cout << "case 26 (a folder rename takes its paired child along, refuses whole, and goes back on Undo) OK\n";
 
+    // 27. An add to a playlist that is a folder on the Pioneer side, of a
+    //     track OneLibrary has no row for: OneLibrary is left as it is, and
+    //     the track goes in everywhere else.
+    {
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(pioneer / "rekordbox" / "export.pdb"));
+            rows.createPlaylist(rows.createPlaylist(0, "F27", true), "Inner", false);
+            assert(rows.commit());
+            infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
+            w.createPlaylist("", "F27", true);
+            w.createPlaylist("F27", "Inner", false);
+            w.removeTrackByPath(file(A04));
+            auto db = djinterop::engine::load_database(pathToUtf8(library));
+            db.create_root_playlist("F27").create_sub_playlist("Inner");
+        }
+        const auto result = save(std::make_shared<AddToPlaylistChange>(pioneerQ, libraryQ, "F27", file(A04),
+                                                                       QStringLiteral("Tone A04"), all));
+        assert(result.appliedIds.size() == 1 && result.skippedIds.isEmpty());
+        assert(engineMembers(library, "F27") == std::vector<std::int64_t>{engineId[A04.relative]} && "Engine takes it");
+        infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(pioneer / "rekordbox" / "export.pdb"));
+        uint32_t child = 0;
+        for (const auto &n : rows.playlistTree()) {
+            child = n.name == "F27 tracks" ? n.id : child;
+        }
+        assert(child != 0 && rows.playlistTrackIds(child) == std::vector<uint32_t>{A04.pdbId} && "rekordbox takes it");
+        infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
+        assert(w.playlistCountAtPath("F27/F27 tracks") == 0 && "nothing made in OneLibrary");
+    }
+    std::cout << "case 27 (an add of a track OneLibrary has no row for, where the playlist is a folder) OK\n";
+
     fs::remove_all(stick);
     std::cout << "playlist_edit_changes_test: all cases passed\n";
     return 0;
