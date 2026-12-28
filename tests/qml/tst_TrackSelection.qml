@@ -44,6 +44,9 @@ TestCase {
     function cleanup() {
         realPlayback.stop();
         realAppSettings.lastPlaylistName = testCase.lastPlaylistBefore;
+        realAppSettings.trackRowSize = 2;
+        realAppSettings.experimentalFeaturesEnabled = false;
+        SystemFontMetrics.generalPointSizeOverride = 0;
         browseFixture.restore();
         // The pointer off the next page's rows.
         mouseMove(testCase, testCase.width - 1, testCase.height - 1);
@@ -221,6 +224,57 @@ TestCase {
         compare(selectedId(t), "2", "a press and hold too");
         t.menu.close();
         tryCompare(t.menu, "visible", false);
+    }
+
+    // The rows at another size, as the zoom slider sets it.
+    function zoomTo(t, stop) {
+        t.page.setRowSizeStop(stop);
+        tryCompare(t.page, "rowHeight", t.page.rowHeights[stop], 5000);
+        tryCompare(t.page, "zoomAnchorIndex", -1, 5000);
+        settle(t);
+    }
+
+    // At Extra large (an experimental size) a row holds the most, and any of
+    // its text selects it. Its stars rate and do not select: that is in
+    // tst_TrackEditing.qml, on a stick with tracks to rate.
+    function test_aClickAnywhereOnALargeRowsTextSelects() {
+        realAppSettings.experimentalFeaturesEnabled = true;
+        const t = makePage(6);
+        zoomTo(t, 4);
+        const missed = [];
+        for (const name of ["rowTitle", "rowSubtitle", "rowMetaText", "rowCueLane", "rowCell_bpm", "rowCell_duration",
+                            "cueCountLabel"]) {
+            t.tracks.clearSelection();
+            const place = findChild(trackRow(t, 2), name);
+            verify(place !== null && place.visible && place.width > 0 && place.height > 0, name + " is shown");
+            mouseClick(place);
+            if (selectedId(t) !== "3") {
+                missed.push(name + " (selected: \"" + selectedId(t) + "\")");
+            }
+        }
+        compare(missed.join(", "), "");
+        compare(t.page.trackPanelOpen, false);
+    }
+
+    // Another row size, or another system font, is the same list.
+    function test_theRowSizeKeepsIt() {
+        realAppSettings.experimentalFeaturesEnabled = true;
+        const t = makePage(12);
+        clickRow(t, 1);
+        const keys = findChild(t.page, "trackSelectionKeys");
+        const check = what => {
+            compare(selectedId(t), "2", what);
+            compare(t.list.currentIndex, 1, what);
+            compare(keys.currentInView(), true, what + ": in sight");
+            verify(Qt.colorEqual(trackRow(t, 1).color, Theme.rowSelected), what + ": filled");
+        };
+        for (const stop of [0, 1, 2, 3, 4, 0]) {
+            zoomTo(t, stop);
+            check("size " + stop);
+        }
+        SystemFontMetrics.generalPointSizeOverride = 13;
+        settle(t);
+        check("a larger font");
     }
 
     function test_aClickBelowTheRowsDeselects() {
