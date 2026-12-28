@@ -80,8 +80,8 @@ namespace
 class OrderedChange : public seabass::gui::PendingChange
 {
 public:
-    OrderedChange(QString id, bool last, std::shared_ptr<QStringList> applied)
-        : m_id(std::move(id)), m_last(last), m_applied(std::move(applied))
+    OrderedChange(QString id, bool last, std::shared_ptr<QStringList> applied, bool restagedLast = false)
+        : m_id(std::move(id)), m_last(last), m_applied(std::move(applied)), m_restagedLast(restagedLast)
     {
     }
     QString id() const override { return m_id; }
@@ -89,6 +89,7 @@ public:
     QString unit() const override { return QStringLiteral("things"); }
     QStringList formatsTouched() const override { return {}; }
     bool appliesLast() const override { return m_last; }
+    bool restagedGoesLast() const override { return m_restagedLast; }
     seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
     {
         *m_applied << m_id;
@@ -99,6 +100,7 @@ private:
     QString m_id;
     bool m_last;
     std::shared_ptr<QStringList> m_applied;
+    bool m_restagedLast;
 };
 
 // A staged change that writes nothing. apply() waits for `release` when
@@ -3204,6 +3206,72 @@ int main(int argc, char **argv)
         registry.closeSession(id);
         fs::remove_all(stick);
         std::cout << "case 36 (#425: Undo Last Save over an edit staged again) OK" << std::endl;
+    }
+
+    // Case 37 (#564): stageAll() puts a change staged again where stage()
+    // does: behind the others when it asks for it
+    // (PendingChange::restagedGoesLast), else in the old one's place. The
+    // order staged is the order the save writes in.
+    {
+        const fs::path stick = scratch / "stage-all-order";
+        fs::remove_all(stick);
+        fs::create_directories(stick / "PIONEER");
+        EditSessionRegistry registry(lockStoreIn(locks));
+        const QString id = QStringLiteral("lib-stage-all-order");
+        LibraryEditSession *session =
+            registry.openSession(id, QStringLiteral("SAO"), seabass::gui::pathToQString(stick / "PIONEER"));
+        const auto applied = std::make_shared<QStringList>();
+        const auto edit = [&](const char *name, bool restagedLast, bool last = false) {
+            return std::make_shared<OrderedChange>(QLatin1String(name), last, applied, restagedLast);
+        };
+        using Batch = std::vector<std::shared_ptr<PendingChange>>;
+        const auto expect = [&](const char *what, const QStringList &order) {
+            if (session->pendingIds() != order) {
+                std::cerr << "case 37, " << what << ": " << session->pendingIds().join(QLatin1Char(' ')).toStdString()
+                          << std::endl;
+                assert(false);
+            }
+        };
+        assert(session->stageAll(Batch{edit("a", true), edit("b", true), edit("c", false), edit("d", false)}));
+        expect("staged", {"a", "b", "c", "d"});
+        assert(session->stageAll(Batch{edit("a", true), edit("c", false)}));
+        expect("one that goes last, one that keeps its place", {"b", "c", "d", "a"});
+        assert(session->stageAll(Batch{edit("a", true), edit("b", true)}));
+        expect("two that go last, in the batch's order", {"c", "d", "a", "b"});
+        assert(session->stageAll(Batch{edit("e", true), edit("a", true), edit("e", true)}));
+        expect("one twice in a batch counts where it was named last", {"c", "d", "b", "a", "e"});
+        assert(session->stageAll(Batch{edit("z", true, true), edit("b", true)}));
+        expect("b stays ahead of what is written last", {"c", "d", "a", "e", "b", "z"});
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        session->save();
+        waitForSave(finished, session);
+        assert(finished.takeFirst().at(0).toMap().value("error").toString().isEmpty());
+        assert((*applied == QStringList{"c", "d", "a", "e", "b", "z"}) && "and written in that order");
+        registry.closeSession(id);
+
+        // As stage() does, a batch notes which stick it is for where the
+        // stick list did not know it yet when the page was opened.
+        const auto identity = std::make_shared<QString>();
+        EditSessionRegistry::setStickIdentityProbeForTesting(
+            [identity](const QString &) { return EditSessionRegistry::ProbedIdentity{*identity, !identity->isEmpty()}; });
+        session = registry.openSession(id, QStringLiteral("SAO"), seabass::gui::pathToQString(stick / "PIONEER"));
+        *identity = QStringLiteral("X");
+        assert(session->stageAll(Batch{edit("f", true)}));
+        *identity = QStringLiteral("Y");
+        QSignalSpy refused(session, &LibraryEditSession::saveFinished);
+        session->save();
+        waitForSave(refused, session);
+        const QString why = refused.takeFirst().at(0).toMap().value("error").toString();
+        if (!why.contains(QStringLiteral("another stick is there now"))) {
+            std::cerr << "case 37, another stick: \"" << why.toStdString() << "\"" << std::endl;
+            assert(false);
+        }
+        assert(!applied->contains(QStringLiteral("f")) && "nothing is written to it");
+        session->discard();
+        registry.closeSession(id);
+        EditSessionRegistry::setStickIdentityProbeForTesting({});
+        fs::remove_all(stick);
+        std::cout << "case 37 (#564: a batch is staged in the order one by one gives) OK" << std::endl;
     }
 
     std::cout << "edit_session_registry_test: all cases passed\n";
