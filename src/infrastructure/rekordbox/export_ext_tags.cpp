@@ -7,7 +7,6 @@
 #include <cstddef>
 #include <exception>
 #include <filesystem>
-#include <memory>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -30,8 +29,7 @@ namespace
 {
 
 // Sizes of the fixed parts, specs/rekordbox_pdb.ksy.
-constexpr std::int64_t PageHeaderSize = 40;
-constexpr std::int64_t RowGroupSize = 36;
+constexpr std::uint32_t SmallestPageSize = 76;  // the page's header and one group of its row index
 constexpr std::int64_t TagRowSize = 31;
 constexpr std::int64_t TagRowFarSize = 32;
 constexpr std::int64_t TagTrackRowSize = 16;
@@ -39,37 +37,10 @@ constexpr std::int64_t TagTrackRowSize = 16;
 // A row lost here could be anybody's, so the whole file is unread.
 constexpr const char *LinkLost = "a row saying which track has which tag does not read";
 
-// The present rows of one page from slot `from` on. A row that throws leaves
-// the page's stream failed for every row behind it: its slot comes back, and
-// the rest of the page is read from a page opened anew.
-template<typename Visitor>
-std::optional<unsigned> visitRows(Pdb::page_t &page, unsigned from, std::int64_t rowsEnd, Visitor &visit)
-{
-    unsigned slot = 0;
-    for (const auto &group : *page.row_groups()) {
-        for (const auto &row : *group->rows()) {
-            // The index has sixteen places in every group; the ones past the
-            // page's count are no rows.
-            const unsigned at = slot++;
-            if (at < from || at >= page.num_row_offsets()) {
-                continue;
-            }
-            try {
-                if (row->present()) {
-                    visit(*row, rowsEnd);
-                }
-            } catch (const std::exception &) {
-                return at;
-            }
-        }
-    }
-    return std::nullopt;
-}
-
 // Every present row of one table, with where the page's rows end; `lost` for
-// each row that does not read, and once for the rest of a page that does not.
-// Not forEachDataPage(): that one asks nothing of the pages it is led to, and
-// a page of another table would read as one without rows here, as "no tags".
+// each row that does not read. Not forEachDataPage(): that one asks nothing of
+// the pages it is led to, and a page of another table would read as one
+// without rows here, as "no tags".
 template<typename Visitor, typename Lost>
 void forEachPresentRow(Pdb &pdb, Pdb::page_type_ext_t type, const char *what, Visitor visit, Lost lost)
 {
@@ -103,32 +74,20 @@ void forEachPresentRow(Pdb &pdb, Pdb::page_type_ext_t type, const char *what, Vi
             throw std::runtime_error(at + " is a page of something else");
         }
         if (page->is_data_page()) {
-            const std::int64_t rowsEnd =
-                static_cast<std::int64_t>(pdb.len_page()) - page->num_row_groups() * RowGroupSize;
-            if (rowsEnd < PageHeaderSize) {
+            if (!pageRowsEnd(*page)) {
                 throw std::runtime_error(at + " says it has more rows than fit on it");
             }
-            std::optional<unsigned> broken;
-            try {
-                broken = visitRows(*page, 0, rowsEnd, visit);
-            } catch (const std::exception &) {
-                lost();
-            }
-            std::unique_ptr<kaitai::kstream> io;
-            std::unique_ptr<Pdb::page_t> again;
-            while (broken) {
-                lost();
-                const unsigned next = *broken + 1;
-                broken.reset();
-                again.reset();
-                try {
-                    io = std::make_unique<kaitai::kstream>(ref->_raw_body());
-                    again = std::make_unique<Pdb::page_t>(io.get(), ref, &pdb);
-                    broken = visitRows(*again, next, rowsEnd, visit);
-                } catch (const std::exception &) {
-                    lost();
-                }
-            }
+            forEachRowOnPage(
+                *page,
+                [&](Pdb::row_ref_t &row, std::int64_t rowsEnd) {
+                    // The index has sixteen places in every group; the ones
+                    // past the page's count are no rows.
+                    const unsigned place = row._parent()->group_index() * 16u + row.row_index();
+                    if (place < page->num_row_offsets() && row.present()) {
+                        visit(row, rowsEnd);
+                    }
+                },
+                [&](const std::exception &) { lost(); });
         } else if (passed.size() > 1) {
             // Only a table's first page holds no rows, in every export seen.
             throw std::runtime_error(at + " holds no rows");
@@ -138,35 +97,6 @@ void forEachPresentRow(Pdb &pdb, Pdb::page_type_ext_t type, const char *what, Vi
         }
         ref = page->next_page();
     }
-}
-
-// The bytes of the text at `at`, when they all lie before `end`; read
-// before the text is, which would read past the page.
-std::optional<std::int64_t> sqlTextSize(kaitai::kstream &io, std::int64_t at, std::int64_t end)
-{
-    if (at >= end) {
-        return std::nullopt;
-    }
-    const std::uint64_t was = io.pos();
-    io.seek(static_cast<std::uint64_t>(at));
-    const std::uint8_t kind = io.read_u1();
-    std::int64_t size = 0;
-    std::int64_t least = 1;
-    // specs/rekordbox_pdb.ksy, device_sql_string: a long text says its whole
-    // size after the kind, a short one in the kind itself.
-    if (kind == 0x40 || kind == 0x90) {
-        least = 4;
-        if (at + least <= end) {
-            size = io.read_u2le();
-        }
-    } else {
-        size = kind >> 1;
-    }
-    io.seek(was);
-    if (size < least || at + size > end) {
-        return std::nullopt;
-    }
-    return size;
 }
 
 // Nothing for a row that does not read. One that throws is lost as well:
@@ -185,7 +115,8 @@ std::optional<domain::MyTagCatalog::Row> tagOf(Pdb::row_ref_t &row, std::int64_t
         return std::nullopt;
     }
     const std::int64_t nameAt = longOffset ? tag->ofs_name_far() : tag->ofs_name_near();
-    if (nameAt < (longOffset ? TagRowFarSize : TagRowSize) || !sqlTextSize(*row._io(), row.row_base() + nameAt, rowsEnd)) {
+    if (nameAt < (longOffset ? TagRowFarSize : TagRowSize)
+        || !sqlTextEndsBefore(*row._io(), row.row_base() + nameAt, rowsEnd)) {
         return std::nullopt;
     }
     domain::MyTagCatalog::Row read;
@@ -238,7 +169,7 @@ domain::MyTagCatalog readExportExtTags(const std::string &pioneerRoot, const std
         kaitai::kstream ks(&stream);
         Pdb pdb(/*is_ext=*/true, &ks);
         // Before a page of that size is asked for.
-        if (pdb.len_page() < static_cast<std::uint32_t>(PageHeaderSize + RowGroupSize) || pdb.len_page() > bytes->size()) {
+        if (pdb.len_page() < SmallestPageSize || pdb.len_page() > bytes->size()) {
             throw std::runtime_error("it is not a file of My Tags");
         }
 

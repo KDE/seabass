@@ -56,6 +56,38 @@ std::string sqlText(Pdb::device_sql_string_t *s)
     return "";
 }
 
+std::optional<std::int64_t> pageRowsEnd(Pdb::page_t &page)
+{
+    // specs/rekordbox_pdb.ksy: a page starts with 40 bytes about itself. The
+    // index runs back from its end: two bytes for every row, and four for
+    // every sixteen rows begun.
+    constexpr std::int64_t PageHeaderSize = 40;
+    const auto rows = static_cast<std::int64_t>(page.num_row_offsets());
+    const std::int64_t end = static_cast<std::int64_t>(page._root()->len_page()) - 2 * rows - 4 * ((rows + 15) / 16);
+    return end < PageHeaderSize ? std::nullopt : std::optional<std::int64_t>(end);
+}
+
+bool sqlTextEndsBefore(kaitai::kstream &io, std::int64_t at, std::int64_t end)
+{
+    if (at < 0 || at >= end) {
+        return false;
+    }
+    io.seek(static_cast<std::uint64_t>(at));
+    const std::uint8_t kind = io.read_u1();
+    // specs/rekordbox_pdb.ksy, device_sql_string: a long text says its whole
+    // size after the kind, a short one in the kind itself.
+    if (kind == 0x40 || kind == 0x90) {
+        constexpr std::int64_t LongHeaderSize = 4;
+        if (at + LongHeaderSize > end) {
+            return false;
+        }
+        const std::int64_t size = io.read_u2le();
+        return size >= LongHeaderSize && at + size <= end;
+    }
+    const std::int64_t size = kind >> 1;
+    return size >= 1 && at + size <= end;
+}
+
 std::string extAnlzPath(const std::string &pioneerRoot, const std::string &analyzePath)
 {
     std::string rel = analyzePath;

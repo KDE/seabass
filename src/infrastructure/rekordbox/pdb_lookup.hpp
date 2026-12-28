@@ -5,12 +5,14 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
+#include "application/ports/cancellation_token.hpp"
 #include "infrastructure/rekordbox/generated/rekordbox_pdb.h"
 #include "infrastructure/rekordbox/track_files.hpp"
 
@@ -58,6 +60,69 @@ void forEachDataPage(rekordbox_pdb_t::table_t &table, Visitor visitDataPage)
             break;
         }
         pageRef = page->next_page();
+    }
+}
+
+// Where the rows of a data page end and the index of its rows begins,
+// counted from the start of the page. Nothing for a page that says it has
+// more rows than fit on it.
+std::optional<std::int64_t> pageRowsEnd(rekordbox_pdb_t::page_t &page);
+
+// Whether all of the text at `at` lies before `end`, by the length it says
+// it has. Asked before the text is read: reading one that runs past its page
+// leaves the page's stream failed for everything read from it afterwards.
+bool sqlTextEndsBefore(kaitai::kstream &io, std::int64_t at, std::int64_t end);
+
+// Calls visit(row, rowsEnd) for every place in the row index of a data
+// page, present or not. One that throws costs that row alone (#566): lost(e)
+// is called for it, and the rest of the page is read from the page opened
+// anew, since the stream of this one may be failed. What lost() throws ends
+// the walk, and so does a cancel.
+template<typename Visit, typename Lost>
+void forEachRowOnPage(rekordbox_pdb_t::page_t &page, Visit visit, Lost lost)
+{
+    constexpr unsigned RowsInGroup = 16;
+    const std::optional<std::int64_t> rowsEnd = pageRowsEnd(page);
+    if (!rowsEnd) {
+        throw std::runtime_error("page " + std::to_string(page.page_index()) + " says it has more rows than fit on it");
+    }
+    std::unique_ptr<kaitai::kstream> stream;
+    std::unique_ptr<rekordbox_pdb_t::page_t> openedAnew;
+    rekordbox_pdb_t::page_t *reading = &page;
+    unsigned next = 0;  // the first place not visited yet
+    while (true) {
+        bool failed = false;
+        for (const auto &group : *reading->row_groups()) {
+            const unsigned first = group->group_index() * RowsInGroup;
+            if (first + RowsInGroup <= next) {
+                continue;
+            }
+            for (const auto &row : *group->rows()) {
+                if (first + row->row_index() < next) {
+                    continue;
+                }
+                ++next;
+                try {
+                    visit(*row, *rowsEnd);
+                } catch (const application::OperationCancelled &) {
+                    throw;
+                } catch (const std::exception &e) {
+                    lost(e);
+                    failed = true;
+                    break;
+                }
+            }
+            if (failed) {
+                break;
+            }
+        }
+        if (!failed) {
+            return;
+        }
+        openedAnew.reset();
+        stream = std::make_unique<kaitai::kstream>(page._parent()->_raw_body());
+        openedAnew = std::make_unique<rekordbox_pdb_t::page_t>(stream.get(), page._parent(), page._root());
+        reading = openedAnew.get();
     }
 }
 
