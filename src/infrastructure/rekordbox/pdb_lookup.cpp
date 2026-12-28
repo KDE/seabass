@@ -56,11 +56,13 @@ std::string sqlText(Pdb::device_sql_string_t *s)
     return "";
 }
 
-bool pageBelongsTo(const Pdb::table_t &table, const Pdb::page_t &page, std::uint32_t index)
+bool pageBelongsTo(const Pdb::table_t &table, Pdb::page_t &page, std::uint32_t index)
 {
     // exportExt.pdb numbers its tables on its own (specs/rekordbox_pdb.ksy).
     const bool sameType = table._root()->is_ext() ? page.type_ext() == table.type_ext() : page.type() == table.type();
-    return sameType && page.page_index() == index;
+    constexpr std::uint16_t IndexPageMark = 0x03ec;
+    const bool rowsOrIndex = page.is_data_page() || page._unnamed14() == IndexPageMark;
+    return sameType && page.page_index() == index && rowsOrIndex;
 }
 
 void refuseForeignPage(const Pdb::table_t &table, std::uint32_t index)

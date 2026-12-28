@@ -357,7 +357,9 @@ void unusedFilesCase(const fs::path &pdb, const std::string &bytes)
         return infrastructure::cleanup::scanUnusedFiles(pathToUtf8(stick), {},
                                                         application::CancellationToken::none(), 0);
     };
-    // Whose analysis and covers those are nobody knows (#568).
+    // The files the lost tracks use are in the bytes all the same, and were
+    // not offered before either; what else is wrong with the file nobody
+    // knows (#568).
     const auto page = scan(ofAnotherTable(bytes, placeOf(bytes, "Zztitle03")));
     assert(!page.usable && !page.refusal.empty() && page.files.empty());
     const auto title = scan(overrun(bytes, "Zztitle03"));
@@ -487,7 +489,10 @@ void foreignPageCase(const fs::path &pdb, const std::string &bytes, const Read &
     // And one that says it is another page.
     std::string misplaced = bytes;
     misplaced[place / kPageSize * kPageSize + 4] ^= '\x40';
-    for (const std::string &with : {damaged, misplaced}) {
+    // And one that says it is an index page, which would hold no rows.
+    std::string noRows = bytes;
+    noRows[place / kPageSize * kPageSize + 27] |= '\x40';
+    for (const std::string &with : {damaged, misplaced, noRows}) {
         const Read read = readWith(pdb, with);
         assert(read.damage.tracksUncounted && read.damage.tracksMissing() && read.damage.tracksLeftOut == 0
                && read.damage.playlistsUnread.empty());

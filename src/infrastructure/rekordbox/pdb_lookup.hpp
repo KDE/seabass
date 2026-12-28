@@ -37,8 +37,10 @@ std::string extAnlzPath(const std::string &pioneerRoot, const std::string &analy
 std::string datAnlzPath(const std::string &pioneerRoot, const std::string &analyzePath);
 
 // Whether the page says it is page `index` and one of this table's. The
-// rows of one that says another type parse as nothing at all.
-bool pageBelongsTo(const rekordbox_pdb_t::table_t &table, const rekordbox_pdb_t::page_t &page, std::uint32_t index);
+// rows of one that says another type parse as nothing at all. One that says
+// it is an index page, which holds no rows, has to look like one (#568):
+// bytes 36 and 37 are EC 03 on every index page rekordbox writes.
+bool pageBelongsTo(const rekordbox_pdb_t::table_t &table, rekordbox_pdb_t::page_t &page, std::uint32_t index);
 
 // Walks every page of a table, invoking visitDataPage(page) for each page
 // that actually holds row data. A chain that comes back to a page it has
