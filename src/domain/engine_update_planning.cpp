@@ -17,6 +17,7 @@
 #include <utility>
 
 #include "domain/engine_cue_translation.hpp"
+#include "domain/free_pad.hpp"
 #include "domain/junk_cue.hpp"
 #include "domain/playlist_sync.hpp"
 #include "domain/product_names.hpp"
@@ -4406,9 +4407,11 @@ private:
             // #516: Engine holds a hot cue and a loop on one pad, which
             // rekordbox cannot: Sync reads that loop under the pad it has
             // (or gets) in rekordbox, which the pad-by-pad record does not
-            // know. Such a track is planned as Sync Cue Points plans it,
-            // record or not (the same pass, SyncPlanner::plan).
-            if (b && !engineHoldsLoopBesideHotCue(*e)) {
+            // know, and Sync's rules do not know the record. Such a track
+            // is held out here unless Sync Cue Points has nothing to do.
+            if (b && engineHoldsLoopBesideHotCue(*e)) {
+                holdOutLoopBesideHotCue(key, *r, *e, *b);
+            } else if (b) {
                 planTrackCues(key, *r, *e, *b);
             } else {
                 planTrackCuesWithoutBaseline(key, *r, *e);
@@ -4461,6 +4464,59 @@ private:
             }
         }
         return items;
+    }
+
+    // A track with a record whose Engine pad holds a hot cue and a loop
+    // (#516). Sync Cue Points only says whether there is anything to do:
+    // its rules know no record, so its plan would undo what rekordbox
+    // deleted (a pad, a memory cue Engine holds on a pad). Nothing to do:
+    // no row. Otherwise one row, never ticked, holds the track's cues out
+    // and says where to sync them; every cue item of the track, the
+    // record's own among them, keeps its recorded value.
+    void holdOutLoopBesideHotCue(const std::string &key, const Track &r, const Track &e, const BaselineTrack &b)
+    {
+        const SyncPlan plan = SyncPlanner::plan(SyncMatch{r, e}, {}, {});
+        if (!plan.needsChoice && plan.direction == SyncPlan::Direction::None) {
+            return;
+        }
+        std::vector<CueItemState> items = fallbackItems(key, r, e, plan.positionToleranceMs);
+        for (const BaselineCue &cue : b.cues) {
+            const std::string itemKeyText = cueItemKey(key, cue.cue);
+            const bool listed = std::any_of(items.begin(), items.end(),
+                                            [&](const CueItemState &item) { return item.key == itemKeyText; });
+            if (!listed) {
+                const std::string state =
+                    isHotCue(cue.cue) ? padState(cue.cue.hotCueNumber, {}) : memoryState(nullptr);  // rekordbox has none
+                items.push_back(CueItemState{itemKeyText, engineUpdateStateHash(state)});
+            }
+        }
+        if (items.empty()) {
+            return;
+        }
+        std::vector<int> pads;
+        for (int pad = 1; pad <= FreePadCount; ++pad) {
+            const auto onPad = [&](bool isLoop) {
+                return std::any_of(e.cues.begin(), e.cues.end(), [&](const CuePoint &cue) {
+                    return isHotCue(cue) && cue.hotCueNumber == pad && cue.isLoop == isLoop;
+                });
+            };
+            if (onPad(false) && onPad(true)) {
+                pads.push_back(pad);
+            }
+        }
+        std::string padText;
+        for (std::size_t i = 0; i < pads.size(); ++i) {
+            padText += (i == 0 ? "" : i + 1 == pads.size() ? " and " : ", ") + std::to_string(pads[i]);
+        }
+        const std::string engineName = catalogDisplayName("engine");
+        EngineOwnItem kept;
+        kept.engine = e;
+        kept.header = cueHeader(items, false, false, EngineUpdateReason::LoopBesideHotCueHeldOut,
+                                "The cue points of this track differ and are not synced here: " + engineName
+                                    + " holds a hot cue and a loop on pad" + (pads.size() == 1 ? " " : "s ") + padText
+                                    + ", which rekordbox holds on separate pads, and this page cannot tell those apart "
+                                      "from cues deleted in rekordbox. Sync them in Sync Cue Points");
+        out.engineOwnKept.push_back(std::move(kept));
     }
 
     // No record of the track: exactly what Sync Cue Points decides for the

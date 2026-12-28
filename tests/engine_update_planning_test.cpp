@@ -5936,6 +5936,22 @@ int main()
                 w.rekordbox[0].cues.insert(w.rekordbox[0].cues.end(), c.rekordbox.begin(), c.rekordbox.end());
                 w.engine[0].cues.insert(w.engine[0].cues.end(), c.engine.begin(), c.engine.end());
                 const auto p = plan(w, base);
+                if (engineHoldsLoopBesideHotCue(w.engine[0])) {
+                    // #516 (round 3, M1): with a record, a track whose Engine
+                    // pad holds a hot cue and a loop is held out with a row
+                    // that names Sync Cue Points; without one, it is that
+                    // page's plan, in its words.
+                    assert(p.conflicts.empty() && p.cuesToEngine.empty() && p.cuesToRekordbox.empty());
+                    assert(p.engineOwnKept.size() == 1);
+                    assert(p.engineOwnKept[0].header.reason == EngineUpdateReason::LoopBesideHotCueHeldOut);
+                    assert(!p.engineOwnKept[0].header.checkedByDefault);
+                    const SyncPlan sync = SyncPlanner::plan(SyncMatch{w.rekordbox[0], w.engine[0]}, {}, {});
+                    const auto f = plan(w, std::nullopt);
+                    assert(f.conflicts.empty() && f.cuesToEngine.empty() && f.cuesToRekordbox.size() == 1);
+                    assert(f.cuesToRekordbox[0].header.reasonText == c.text && sync.reasonText == c.text);
+                    assert(sameCueList(f.cuesToRekordbox[0].plan.cuesToApply, sync.cuesToApply));
+                    continue;
+                }
                 assert(p.conflicts.empty() && p.cuesToEngine.empty() && p.engineOwnKept.empty());
                 assert(p.cuesToRekordbox.size() == 1);
                 const auto &edit = p.cuesToRekordbox[0];
