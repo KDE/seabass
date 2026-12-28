@@ -1994,7 +1994,7 @@ int main(int argc, char **argv)
             }
             return unused;
         };
-        assert(unusedFiles().count(pathToUtf8(file)) == 1);
+        assert(unusedFiles().count(pathToGenericUtf8(file)) == 1);
         auto change = inPlace(stick, place);
         assert(change->sourcePaths().isEmpty() && "the stick saved is no source to wait for");
         const SaveLoopResult saved = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
@@ -2012,7 +2012,7 @@ int main(int argc, char **argv)
         }
         assert(pdbFileSizeOf(testing::fileBytes(stick.pioneer / "rekordbox" / "export.pdb"), change->deviceLibraryId())
                == sourceBytes.size());
-        assert(unusedFiles().count(pathToUtf8(file)) == 0 && "Library Health and Free Up Space see it in use");
+        assert(unusedFiles().count(pathToGenericUtf8(file)) == 0 && "Library Health and Free Up Space see it in use");
         assert(waiting.list().size() == 1 && waiting.list()[0].filePath == pathToUtf8(stick.root / "Contents" / "other.flac")
                && "in use again: no longer waiting to be deleted");
         const auto notes = infrastructure::local::deletedTracks(stick.root);
