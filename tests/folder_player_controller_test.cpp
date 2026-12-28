@@ -403,6 +403,15 @@ void listsWhatIsDropped(const fs::path &scratch)
           "addresses are counted: " + folder.notes().join(QLatin1Char('|')).toStdString());
     told = 1;
 
+    // The playlists in a folder are that folder's page's.
+    audio::writeFile(root / "in" / "set.m3u", "c.mp3\n");
+    folder.openDropped({asQString(root / "in"), asQString(root / "a.mp3")});
+    check(finished(folder), "a folder with a playlist is never listed");
+    check(titles(folder).size() == 3 && folder.notes().first().startsWith(QStringLiteral("1 playlist is not shown: it is in a dropped folder.")),
+          "a playlist left out is said: " + folder.notes().join(QLatin1Char('|')).toStdString());
+    fs::remove(root / "in" / "set.m3u");
+    told = 1;
+
 #if !defined(_WIN32)
     // Nothing ever comes out of a pipe, whatever it is called.
     for (const char *name : {"pipe.mp3", "pipe.m3u8"}) {

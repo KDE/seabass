@@ -295,6 +295,7 @@ private:
         PlaylistRead left;  // what of it is not listed; its lists are not used
         bool incomplete = false;
         std::size_t linksLeftOut = 0;
+        std::size_t playlistsLeftOut = 0;  // in the folders among it
     };
     // `alone`: nothing else was dropped with them.
     static Drop readDrop(const std::vector<std::string> &paths, bool alone, const Scanner &scanner,
@@ -317,6 +318,7 @@ private:
     // when one of those goes.
     QStringList m_scopes;
     int m_droppedAddresses = 0;
+    std::size_t m_playlistsLeftOut = 0;
     QString m_error;
     QVariantList m_playlists;
     QString m_playlistError;

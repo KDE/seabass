@@ -550,6 +550,10 @@ QStringList FolderPlayerController::notes() const
                      .arg(countOf(static_cast<std::size_t>(m_droppedAddresses), "web or network address was",
                                   "web or network addresses were"));
     }
+    if (m_playlistsLeftOut > 0) {
+        notes << QStringLiteral("%1 in a dropped folder. To see the playlists of a folder, drop that folder alone.")
+                     .arg(countOf(m_playlistsLeftOut, "playlist is not shown: it is", "playlists are not shown: they are"));
+    }
     if (m_incomplete) {
         notes << (m_dropped ? QStringLiteral("Some of what was dropped could not be read, so its music may be missing here. "
                                              "Check that you may open every folder in it, then drop it again.")
@@ -664,6 +668,7 @@ void FolderPlayerController::begin(const QString &folderPath, bool dropped)
     m_dropped = dropped;
     m_scopes = {folderPath};
     m_droppedAddresses = 0;
+    m_playlistsLeftOut = 0;
     m_error.clear();
     m_tagsDone = 0;
     m_unreadableFiles = 0;
@@ -717,6 +722,7 @@ void FolderPlayerController::openDropped(const QStringList &paths, int addresses
              m_listed = true;
              m_incomplete = drop.incomplete;
              m_linksLeftOut = drop.linksLeftOut;
+             m_playlistsLeftOut = drop.playlistsLeftOut;
              m_playlistRead = std::move(drop.left);
              m_tracks.setTracks(std::move(drop.tracks), m_arrangement);
              readTagsFrom(0);
@@ -930,6 +936,7 @@ FolderPlayerController::Drop FolderPlayerController::readDrop(const std::vector<
             Scan scan = scanner(path, cancel);
             drop.incomplete = drop.incomplete || !scan.opened || scan.incomplete;
             drop.linksLeftOut += scan.linksLeftOut;
+            drop.playlistsLeftOut += scan.playlists.size();
             for (FolderTrack &track : scan.tracks) {
                 list(std::move(track));
             }
