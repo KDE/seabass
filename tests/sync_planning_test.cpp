@@ -760,6 +760,36 @@ void runReview5(bool engineIsA, const std::string &order)
               name, "neither held out nor an answer taken away" + said(plan));
         std::cout << name << " done\n";
     }
+    // 5 (review 4, S3): an answer not offered says what it would do (a
+    // loop twice, a loop moved, a loop lost) and how to get it back; the
+    // question no longer says what that answer would take.
+    for (const auto &[what, xCues, eCues, says] :
+         std::vector<std::tuple<std::string, std::vector<CuePoint>, std::vector<CuePoint>, std::string>>{
+             {"twice",
+              {hot(1, 400.0), loop(2, 120000.0, 122000.0)},
+              {loop(1, 120000.0, 122000.0)},
+              "rekordbox's cues are not offered here: Engine DJ would get the loop at 2:00.000 twice. To use them, "
+              "delete or move that loop in Browse Library, then Sync again."},
+             {"moved",
+              {hot(1, 10000.0), loop(2, 120000.0, 122000.0), loop(3, 150000.0, 152000.0)},
+              {hot(3, 30000.0), loop(3, 120000.0, 122000.0)},
+              "rekordbox's cues are not offered here: Engine DJ's loop 3 would move to pad 2. To use them, delete or "
+              "move that loop in Browse Library, then Sync again."},
+             {"lost",
+              {loop(1, 120000.0, 122000.0)},
+              {hot(1, 10000.0), loop(1, 150000.0, 152000.0), loop(2, 120000.0, 122000.0)},
+              "rekordbox's cues are not offered here: Engine DJ's loop on pad 2 at 2:00.000 would go. To use them, "
+              "delete or move that loop in Browse Library, then Sync again."}}) {
+        const std::string name = "r5-s3-withheld-answer-says-why (" + what + ")" + order;
+        const SyncPlan plan = planOf(side("rekordbox", xCues), side("engine", eCues), engineIsA);
+        const bool rekordboxOffered = engineIsA ? plan.offersB : plan.offersA;
+        check(plan.needsChoice && !rekordboxOffered && (engineIsA ? plan.offersA : plan.offersB), name,
+              "rekordbox's answer only is taken away" + said(plan));
+        check(contains(plan.reasonText, says), name, "says \"" + says + "\"" + said(plan));
+        check(!contains(plan.reasonText, "If rekordbox wins") && !contains(plan.reasonText, "without losing a loop"),
+              name, "says nothing of what the answer not offered would take" + said(plan));
+        std::cout << name << " done\n";
+    }
     // Both sides hold the same: nothing to do, so no row at all.
     {
         const std::string name = "r5-same-loop-on-two-pads-agreeing-is-quiet" + order;
