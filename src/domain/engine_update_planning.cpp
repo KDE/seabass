@@ -4718,9 +4718,22 @@ private:
         const bool rekordboxWithheld = !plan.offersA;
         const Track &source = rekordboxWithheld ? r : e;
         const Track &target = rekordboxWithheld ? e : r;
-        return "The cue points of this track differ and are not synced here: " + catalogDisplayName(source.format)
-            + "'s cues cannot be used, as " + lastCheckSays(first, source, target) + " Sync Cue Points offers "
-            + catalogDisplayName(target.format) + "'s.";
+        const std::string opening = "The cue points of this track differ and are not synced here: "
+            + catalogDisplayName(source.format) + "'s cues cannot be used, as " + lastCheckSays(first, source, target);
+        // Both answers withheld, only Keep both left (review 5, second
+        // NIT): neither side's cues are offered, so the text says why for
+        // the other one too and does not say Sync Cue Points offers it.
+        if (!plan.offersA && !plan.offersB) {
+            const std::size_t at = plan.lastCheck.find("; ");
+            const std::string second = at == std::string::npos ? std::string() : plan.lastCheck.substr(at + 2);
+            const std::string next = second.substr(0, second.find("; "));
+            return opening
+                + (next.empty() ? ""
+                                : " " + catalogDisplayName(target.format) + "'s cannot either, as "
+                                      + lastCheckSays(next, target, source))
+                + " Sync Cue Points offers only to keep both.";
+        }
+        return opening + " Sync Cue Points offers " + catalogDisplayName(target.format) + "'s.";
     }
 
     // The three-way merge of one track's cues. Each pad is an item, each
