@@ -818,7 +818,10 @@ int main()
                     }
                 }
                 assert(!ppth.empty());
-                assert(rekordbox::playerAnlzStubFor(bytes, ppth).kind == Kind::NotTheTrack);
+                // Never written over: not a player's file, or one with a
+                // grid and cues of its own, kept as for a clash.
+                const Kind kind = rekordbox::playerAnlzStubFor(bytes, ppth).kind;
+                assert(kind == Kind::NotTheTrack || kind == Kind::KeptWithGrid);
                 ++asked;
             }
             assert(asked == 11);
@@ -839,10 +842,59 @@ int main()
             }
             const std::string griddedBytes = gridded.toBytes();
             assert(rekordbox::playerAnlzStubFor(griddedBytes, one).kind == Kind::NotTheTrack);
+            // Its grid is kept off Free Up Space's list while the track is there.
+            assert(rekordbox::trackPathOfPlayerDat(griddedBytes) == std::optional<std::string>(one));
+            // A grid and cues: the DJ's, kept as for a clash.
+            rekordbox::AnlzFile both = rekordbox::AnlzFile::fromBytes(withCues, "stub one");
+            for (auto &section : both.sections) {
+                if (section.fourcc == 0x5051545A) {
+                    for (const auto &g : gridded.sections) {
+                        if (g.fourcc == 0x5051545A) {
+                            section.rawBytes = g.rawBytes;
+                        }
+                    }
+                }
+            }
+            const auto kept = rekordbox::playerAnlzStubFor(both.toBytes(), one);
+            assert(kept.kind == Kind::KeptWithGrid && kept.cues.empty());
         }
         // The track a .DAT with cues is for: none without cues.
-        assert(!rekordbox::trackPathOfDatWithCues(bytesOf(one)));
-        assert(rekordbox::trackPathOfDatWithCues(withCues) == std::optional<std::string>(one));
+        assert(!rekordbox::trackPathOfPlayerDat(bytesOf(one)));
+        assert(rekordbox::trackPathOfPlayerDat(withCues) == std::optional<std::string>(one));
+        // A PPTH that is no path below the stick, or no UTF-16, names nothing.
+        {
+            const auto withPath = [&](const std::u16string &units) {
+                std::string text;
+                for (const char16_t unit : units) {
+                    text += static_cast<char>(unit >> 8);
+                    text += static_cast<char>(unit & 0xFF);
+                }
+                text += std::string(2, '\0');
+                std::string section = "PPTH";
+                const auto u32 = [](std::uint32_t v) {
+                    return std::string{static_cast<char>(v >> 24), static_cast<char>(v >> 16), static_cast<char>(v >> 8),
+                                       static_cast<char>(v)};
+                };
+                section += u32(16) + u32(16 + static_cast<std::uint32_t>(text.size())) + u32(static_cast<std::uint32_t>(text.size()));
+                section += text;
+                rekordbox::AnlzFile odd = rekordbox::AnlzFile::fromBytes(withCues, "stub one");
+                for (auto &s : odd.sections) {
+                    if (s.fourcc == 0x50505448) {
+                        s.rawBytes = section;
+                    }
+                }
+                return odd.toBytes();
+            };
+            assert(rekordbox::trackPathOfPlayerDat(withPath(u"/Contents/a.mp3")) == std::optional<std::string>("/Contents/a.mp3"));
+            assert(rekordbox::trackPathOfPlayerDat(withPath(u"/Contents/\U0001F3B5.mp3"))
+                   == std::optional<std::string>("/Contents/\xF0\x9F\x8E\xB5.mp3"));
+            for (const std::u16string &bad : {std::u16string(u"/"), std::u16string(u"/Contents/../x.mp3"),
+                                              std::u16string(u"/.."), std::u16string(u"//server/x.mp3"),
+                                              std::u16string(u"/C:/x.mp3"), std::u16string(u"Contents/x.mp3"),
+                                              std::u16string(u"/Contents/\xD83C.mp3"), std::u16string(u"/Contents/\xDFB5.mp3")}) {
+                assert(!rekordbox::trackPathOfPlayerDat(withPath(bad)));
+            }
+        }
 
         // Two lists clash on a pad, or at a place.
         domain::CuePoint pad2{domain::CuePoint::Kind::Hot, 2, 5000.0, "", ""};

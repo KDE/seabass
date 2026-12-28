@@ -2327,12 +2327,21 @@ int main(int argc, char **argv)
         };
         // The player's file in the players' folder of `place` on the stick,
         // its hot cue list holding pad C at `ms`.
-        const auto playerFile = [&](const testing::EngineChangeStick &stick, double ms) {
+        const auto playerFile = [&](const testing::EngineChangeStick &stick, double ms, bool grid) {
             infrastructure::rekordbox::AnlzFile stub = infrastructure::rekordbox::AnlzFile::readRaw(
                 pathToUtf8(fixture.parent_path() / "player_anlz_stubs" / "P076" / "0001FF6E" / "ANLZ0000.DAT"));
             for (auto &section : stub.sections) {
                 if (section.fourcc == 0x50505448) {
                     section.rawBytes = infrastructure::rekordbox::anlzPathSection(place);
+                } else if (section.fourcc == 0x5051545A && grid) {
+                    // One beat, set on the player: 120 BPM at 100 ms.
+                    std::string beat(16, '\0');
+                    beat[1] = 1;
+                    beat[2] = 0x2E;
+                    beat[3] = static_cast<char>(0xE0);
+                    beat[7] = 100;
+                    section.rawBytes = section.rawBytes.substr(0, 20) + std::string("\0\0\0\1", 4) + beat;
+                    section.rawBytes.replace(8, 4, std::string("\0\0\0\x28", 4));
                 } else if (section.fourcc == 0x50434F42
                            && infrastructure::rekordbox::readU32BE(section.rawBytes, 12) == infrastructure::rekordbox::CueListTypeHot) {
                     infrastructure::rekordbox::LegacyCueEntry entry;
@@ -2353,10 +2362,11 @@ int main(int argc, char **argv)
             std::vector<domain::CuePoint> rekordbox, oneLibrary, engine;
             std::string analysisFile;
         };
-        const auto exportOnto = [&](const fs::path &other, const std::string &name, double playerMs, std::pair<fs::path, std::string> *planted) {
+        const auto exportOnto = [&](const fs::path &other, const std::string &name, double playerMs, std::pair<fs::path, std::string> *planted,
+                                    bool grid = false) {
             const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, name);
             testing::levelImportCounter(stick);
-            *planted = playerFile(stick, playerMs);
+            *planted = playerFile(stick, playerMs, grid);
             auto change = std::make_shared<ImportTrackChange>(pathToUtf8(other / pathFromUtf8(place.substr(1))),
                                                               pathToQString(stick.root), stick.pioneerPath(),
                                                               stick.enginePath(), description(place), AllThree, 1);
@@ -2446,6 +2456,21 @@ int main(int argc, char **argv)
             assert(done.analysisFile.empty() && testing::fileBytes(planted.first) == planted.second
                    && "its cues cannot all be read: the player's file kept");
             std::cout << "case 23c (a copy without an .EXT onto a player's cues: kept, the track in without analysis files) OK\n";
+        }
+        {
+            std::pair<fs::path, std::string> planted;
+            const Carried done = exportOnto(otherStick("OTHERSTICK550d", true), "import_track_550d", 30000.0, &planted, true);
+            if (!done.saved.error.isEmpty()) {
+                std::cerr << "grid: the import said: " << done.saved.error.toStdString() << "\n";
+            }
+            assert(done.saved.error.isEmpty());
+            if (!done.analysisFile.empty()) {
+                std::cerr << "grid: the copy has " << done.analysisFile << "\n";
+            }
+            assert(done.analysisFile.empty() && testing::fileBytes(planted.first) == planted.second
+                   && "a player's file with a grid and cues: kept as for a clash");
+            assert(!done.saved.notes.filter(QStringLiteral("a player saved cue points for it")).isEmpty() && "said");
+            std::cout << "case 23d (a player's file with a grid and a cue: kept, the track in without analysis files, said) OK\n";
         }
     }
 

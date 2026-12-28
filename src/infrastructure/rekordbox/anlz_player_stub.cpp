@@ -43,18 +43,26 @@ std::string pathBytesOf(const std::string &section)
     return section.substr(header, length);
 }
 
-// UTF-16BE units as UTF-8, a closing NUL left off.
-std::string utf8OfUtf16BigEndian(const std::string &bytes)
+// UTF-16BE units as UTF-8, a closing NUL left off. Nothing for a lone
+// surrogate: written as UTF-8 it is no path pathFromUtf8() takes.
+std::optional<std::string> utf8OfUtf16BigEndian(const std::string &bytes)
 {
     std::string out;
     for (std::size_t i = 0; i + 1 < bytes.size(); i += 2) {
         char32_t c = (static_cast<unsigned char>(bytes[i]) << 8) | static_cast<unsigned char>(bytes[i + 1]);
-        if (c >= 0xD800 && c < 0xDC00 && i + 3 < bytes.size()) {
-            const char32_t low = (static_cast<unsigned char>(bytes[i + 2]) << 8) | static_cast<unsigned char>(bytes[i + 3]);
-            if (low >= 0xDC00 && low < 0xE000) {
-                c = 0x10000 + ((c - 0xD800) << 10) + (low - 0xDC00);
-                i += 2;
+        if (c >= 0xDC00 && c < 0xE000) {
+            return std::nullopt;
+        }
+        if (c >= 0xD800 && c < 0xDC00) {
+            if (i + 3 >= bytes.size()) {
+                return std::nullopt;
             }
+            const char32_t low = (static_cast<unsigned char>(bytes[i + 2]) << 8) | static_cast<unsigned char>(bytes[i + 3]);
+            if (low < 0xDC00 || low >= 0xE000) {
+                return std::nullopt;
+            }
+            c = 0x10000 + ((c - 0xD800) << 10) + (low - 0xDC00);
+            i += 2;
         }
         if (c == 0) {
             break;
@@ -78,9 +86,39 @@ std::string utf8OfUtf16BigEndian(const std::string &bytes)
     return out;
 }
 
+// A path a PPTH may name for a file below the stick's root: "/" and one
+// name at least, no ".." step, no second slash to start it (on Windows
+// "//server/x" goes out to the network) and no ":" (a drive or a stream).
+bool plainStickPath(const std::string &path)
+{
+    if (path.size() < 2 || path[0] != '/' || path[1] == '/' || path[1] == '\\' || path.find(':') != std::string::npos) {
+        return false;
+    }
+    std::size_t start = 1;
+    while (start <= path.size()) {
+        std::size_t end = path.find_first_of("/\\", start);
+        if (end == std::string::npos) {
+            end = path.size();
+        }
+        if (path.compare(start, end - start, "..") == 0 && end - start == 2) {
+            return false;
+        }
+        start = end + 1;
+    }
+    return true;
+}
+
+// Whether a PQTZ section holds beats: empty in a player's file until a
+// grid is set on the player, full in rekordbox's own .DAT. Unreadable
+// counts as beats: not known to be empty.
+bool holdsBeats(const std::string &section)
+{
+    return section.size() < 24 || readU32BE(section, 20) != 0;
+}
+
 }  // namespace
 
-std::optional<std::string> trackPathOfDatWithCues(const std::string &datBytes)
+std::optional<std::string> trackPathOfPlayerDat(const std::string &datBytes)
 {
     AnlzFile file;
     try {
@@ -88,20 +126,24 @@ std::optional<std::string> trackPathOfDatWithCues(const std::string &datBytes)
     } catch (const std::exception &) {
         return std::nullopt;
     }
-    std::string path;
-    bool cues = false;
+    std::optional<std::string> path;
+    bool named = false;
+    bool kept = false;
     for (const AnlzRawSection &section : file.sections) {
-        if (section.fourcc == fourcc("PPTH") && path.empty()) {
+        if (section.fourcc == fourcc("PPTH") && !named) {
+            named = true;
             path = utf8OfUtf16BigEndian(pathBytesOf(section.rawBytes));
-        } else if (section.fourcc == fourcc("PCOB") && !cues) {
+        } else if (section.fourcc == fourcc("PQTZ")) {
+            kept = kept || holdsBeats(section.rawBytes);
+        } else if (section.fourcc == fourcc("PCOB") && !kept) {
             try {
-                cues = !AnlzLegacyCueCodec::decodeCues(section.rawBytes).empty();
+                kept = !AnlzLegacyCueCodec::decodeCues(section.rawBytes).empty();
             } catch (const std::exception &) {
-                cues = true;
+                kept = true;
             }
         }
     }
-    if (!cues || path.empty() || path.front() != '/') {
+    if (!kept || !path || !plainStickPath(*path)) {
         return std::nullopt;
     }
     return path;
@@ -123,6 +165,7 @@ PlayerAnlzStub playerAnlzStubFor(const std::string &datBytes, const std::string 
         return result;
     }
     bool named = false;
+    bool gridded = false;
     std::vector<const AnlzRawSection *> lists;
     for (const AnlzRawSection &section : file.sections) {
         if (section.fourcc == fourcc("PPTH")) {
@@ -136,9 +179,7 @@ PlayerAnlzStub playerAnlzStubFor(const std::string &datBytes, const std::string 
             // Empty in a player's file. rekordbox's own .DAT has the same
             // sections with its beats here, and a grid set on a player is
             // kept there too: neither is written over.
-            if (section.rawBytes.size() < 24 || readU32BE(section.rawBytes, 20) != 0) {
-                return result;
-            }
+            gridded = gridded || holdsBeats(section.rawBytes);
         } else if (section.fourcc != fourcc("PVBR") && section.fourcc != fourcc("PWAV") && section.fourcc != fourcc("PWV2")) {
             return result;
         }
@@ -159,7 +200,15 @@ PlayerAnlzStub playerAnlzStubFor(const std::string &datBytes, const std::string 
             }
         }
     } catch (const std::exception &) {
-        result.kind = PlayerAnlzStub::Kind::StubCuesUnreadable;
+        result.kind = gridded ? PlayerAnlzStub::Kind::KeptWithGrid : PlayerAnlzStub::Kind::StubCuesUnreadable;
+        result.cues.clear();
+        return result;
+    }
+    if (gridded) {
+        // A grid of its own and no cues: another file of this track,
+        // rekordbox's, which nothing here writes over. With cues: the
+        // DJ's, kept as for a clash.
+        result.kind = result.cues.empty() ? PlayerAnlzStub::Kind::NotTheTrack : PlayerAnlzStub::Kind::KeptWithGrid;
         result.cues.clear();
         return result;
     }

@@ -2072,7 +2072,8 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                     "track-import:onelibrary-named:" + application::normalizedPathKey(pioneer), [&]() {
                         auto made = std::make_unique<OneLibraryNamedFiles>();
                         try {
-                            for (const std::string &path : infrastructure::onelibrary::oneLibraryFileReferences(pioneer).analysisPaths) {
+                            // A database without the column names none.
+                            for (const auto &[id, path] : infrastructure::onelibrary::oneLibraryAnalysisPaths(pioneer)) {
                                 made->keys.insert(application::normalizedPathKey(path));
                             }
                         } catch (const std::exception &e) {
@@ -2138,6 +2139,7 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                                     : ownCuesOf(std::map<std::string, std::string>{{"DAT", anlz->dat}, {"EXT", anlz->ext}});
             }
             if (found.kind == infrastructure::rekordbox::PlayerAnlzStub::Kind::StubCuesUnreadable
+                || found.kind == infrastructure::rekordbox::PlayerAnlzStub::Kind::KeptWithGrid
                 || (!found.cues.empty() && (!ownCues || infrastructure::rekordbox::cuesClash(*ownCues, found.cues)))) {
                 // Kept, and the track goes in without analysis files:
                 // the player's cues are the DJ's, and cannot be carried
@@ -2148,7 +2150,9 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                         .arg(subject());
                 ctx.addSummaryNote(note);
                 ctx.log().record(std::string(Label) + ": " + used + " holds cues a player saved for " + track.stickPath
-                                 + (found.kind == infrastructure::rekordbox::PlayerAnlzStub::Kind::StubCuesUnreadable
+                                 + (found.kind == infrastructure::rekordbox::PlayerAnlzStub::Kind::KeptWithGrid
+                                        ? ", with a beat grid of its own"
+                                    : found.kind == infrastructure::rekordbox::PlayerAnlzStub::Kind::StubCuesUnreadable
                                         ? " that do not decode"
                                         : !ownCues ? ", and the import's own cues cannot be read"
                                                    : " where the import has its own")

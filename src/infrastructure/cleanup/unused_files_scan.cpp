@@ -451,39 +451,61 @@ UnusedFilesScan scanUnusedFiles(const std::string &stickRoot, const std::vector<
         scan.files.clear();
         return scan;
     }
-    // A .DAT no row names that holds cues for a track still on the stick
-    // is where a player saved a DJ's cues, kept when an import could not
+    // A .DAT no row names, with no .EXT or .2EX beside it, that holds
+    // cues or a beat grid for a track still on the stick is where a
+    // player saved a DJ's cues or grid, kept when an import could not
     // carry them over (#550): not offered while the track is there. One
-    // of a track since deleted is a leftover like any other.
-    std::size_t keptForCues = 0;
+    // of a track since deleted is a leftover like any other; one with an
+    // .EXT or .2EX beside it is a whole set, offered whole. One that
+    // cannot be read is not known to be a leftover: kept.
+    const auto besideIt = [&](const std::string &relativePath, const char *extension) {
+        const std::string stem = relativePath.substr(0, relativePath.size() - 3);
+        std::error_code missing;
+        for (const std::string &name : {stem + extension, stem + lowered(extension)}) {
+            if (fs::symlink_status(longPathSafe(root / pathFromUtf8(name)), missing).type() != fs::file_type::not_found) {
+                return true;
+            }
+        }
+        return false;
+    };
+    std::size_t keptForPlayer = 0;
     for (Candidate &candidate : analysis) {
         if (used.count(candidate.stem) != 0) {
             continue;
         }
-        if (endsWith(lowered(candidate.file.relativePath), ".dat") && candidate.file.bytes < (1u << 20)) {
-            const fs::path file = longPathSafe(root / pathFromUtf8(candidate.file.relativePath));
-            std::ifstream in(file, std::ios::binary);
+        const std::string &relative = candidate.file.relativePath;
+        if (endsWith(lowered(relative), ".dat") && candidate.file.bytes < (1u << 20) && !besideIt(relative, "EXT")
+            && !besideIt(relative, "2EX")) {
+            std::ifstream in(longPathSafe(root / pathFromUtf8(relative)), std::ios::binary);
             const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-            if (!in.bad()) {
-                if (const auto track = rekordbox::trackPathOfDatWithCues(bytes)) {
+            if (!in) {
+                ++keptForPlayer;
+                continue;
+            }
+            if (const auto track = rekordbox::trackPathOfPlayerDat(bytes)) {
+                bool there = true;
+                try {
                     std::error_code missing;
-                    if (fs::symlink_status(longPathSafe(pathFromUtf8(stickRoot) / pathFromUtf8(track->substr(1))), missing).type()
-                        != fs::file_type::not_found) {
-                        ++keptForCues;
-                        continue;
-                    }
+                    there = fs::symlink_status(longPathSafe(pathFromUtf8(stickRoot) / pathFromUtf8(track->substr(1))), missing).type()
+                            != fs::file_type::not_found;
+                } catch (const std::exception &) {
+                    // A path this system cannot name: not known to be gone.
+                }
+                if (there) {
+                    ++keptForPlayer;
+                    continue;
                 }
             }
         }
         scan.files.push_back(std::move(candidate.file));
     }
-    if (keptForCues > 0) {
-        scan.notes.push_back(keptForCues == 1
-                                 ? std::string("One analysis file no library names holds cue points a player saved for a "
-                                               "track still on this stick. It is not listed.")
-                                 : std::to_string(keptForCues)
-                                       + " analysis files no library names hold cue points a player saved for tracks still "
-                                         "on this stick. They are not listed.");
+    if (keptForPlayer > 0) {
+        scan.notes.push_back(keptForPlayer == 1
+                                 ? std::string("One analysis file no library names may hold cue points or a beat grid a "
+                                               "player saved for a track still on this stick. It is not listed.")
+                                 : std::to_string(keptForPlayer)
+                                       + " analysis files no library names may hold cue points or a beat grid a player "
+                                         "saved for tracks still on this stick. They are not listed.");
     }
     if (!artwork.empty() && !anyArtworkUsed) {
         scan.notes.push_back("The libraries on this stick name no artwork at all, so no artwork is listed.");

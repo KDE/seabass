@@ -490,9 +490,51 @@ int main(int argc, char **argv)
         check(names(there).count(emptyName) == 1, "the same track's file without cues is listed");
         bool said = false;
         for (const std::string &note : there.notes) {
-            said = said || note.find("cue points a player saved") != std::string::npos;
+            said = said || note.find("cue points or a beat grid a player saved") != std::string::npos;
         }
         check(said, "and the scan says why one is not listed");
+        // With an .EXT beside it, a whole set: offered whole, the .DAT too.
+        put(usbanlz / "P076" / "0001FF6E" / "ANLZ0002.DAT", cued);
+        put(usbanlz / "P076" / "0001FF6E" / "ANLZ0002.EXT", "the set's .EXT");
+        // A grid set on the player and no cues: kept like cues.
+        std::string griddedBytes;
+        {
+            seabass::infrastructure::rekordbox::AnlzFile gridded = seabass::infrastructure::rekordbox::AnlzFile::fromBytes(empty, "stub");
+            for (auto &section : gridded.sections) {
+                if (section.fourcc == 0x5051545A) {
+                    std::string beat(16, '\0');
+                    beat[1] = 1;
+                    beat[2] = 0x2E;
+                    beat[3] = static_cast<char>(0xE0);
+                    beat[7] = 100;
+                    section.rawBytes = section.rawBytes.substr(0, 20) + std::string("\0\0\0\1", 4) + beat;
+                    section.rawBytes.replace(8, 4, std::string("\0\0\0\x28", 4));
+                }
+            }
+            griddedBytes = gridded.toBytes();
+        }
+        put(usbanlz / "P076" / "0001FF6E" / "ANLZ0003.DAT", griddedBytes);
+        const UnusedFilesScan more = scanOf(withPlayer);
+        check(names(more).count("PIONEER/USBANLZ/P076/0001FF6E/ANLZ0002.DAT") == 1
+                  && names(more).count("PIONEER/USBANLZ/P076/0001FF6E/ANLZ0002.EXT") == 1,
+              "a .DAT with cues and an .EXT beside it is a set: offered whole");
+        check(names(more).count("PIONEER/USBANLZ/P076/0001FF6E/ANLZ0003.DAT") == 0, "a player's grid is kept like its cues");
+        check(names(more).count(cuedName) == 0, "and the cues still");
+        // A PPTH that names no path this system takes is no reason to stop.
+        {
+            seabass::infrastructure::rekordbox::AnlzFile odd = seabass::infrastructure::rekordbox::AnlzFile::fromBytes(cued, "stub");
+            for (auto &section : odd.sections) {
+                if (section.fourcc == 0x50505448) {
+                    // "/x" with a lone high surrogate after it.
+                    section.rawBytes = std::string("PPTH") + std::string("\0\0\0\x10\0\0\0\x18\0\0\0\x08", 12)
+                                       + std::string("\0/\0x\xD8\x3C\0\0", 8);
+                }
+            }
+            put(usbanlz / "P076" / "0001FF6E" / "ANLZ0004.DAT", odd.toBytes());
+            const UnusedFilesScan scan = scanOf(withPlayer);
+            check(scan.usable && names(scan).count("PIONEER/USBANLZ/P076/0001FF6E/ANLZ0004.DAT") == 1,
+                  "a damaged PPTH: the file is a leftover like any other, and the scan goes on");
+        }
     }
     // The stems.
     check(referenceStem("/PIONEER/USBANLZ/P039/000237A3/ANLZ0000.DAT") == "/pioneer/usbanlz/p039/000237a3/anlz0000", "a stem");
