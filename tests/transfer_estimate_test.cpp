@@ -379,6 +379,27 @@ int main()
         CHECK(TransferEstimate::rounded(52, 50) == 50, "hysteresis keeps");
         CHECK(TransferEstimate::rounded(41, 50) == 40, "and lets go");
     }
+    // Progress thousands of times a second: the samples stay few and the
+    // speed is the same as with one update a second.
+    {
+        TransferEstimate fast;
+        TransferEstimate slow;
+        const std::int64_t total = 100000 * MB;
+        fast.restart(0, 0);
+        slow.restart(0, 0);
+        std::size_t most = 0;
+        for (std::int64_t ms = 1; ms <= 60000; ++ms) {
+            const std::int64_t moved = ms * 20 * MB / 1000;
+            fast.update(ms, moved, total - moved);
+            most = std::max(most, fast.sampleCount());
+            if (ms % 1000 == 0) {
+                slow.update(ms, moved, total - moved);
+            }
+        }
+        CHECK(most <= 200, "60 s of updates every millisecond keep some 150 samples");
+        CHECK(fast.bytesPerSecond() > 0.0 && std::abs(fast.bytesPerSecond() - slow.bytesPerSecond()) < 0.02 * slow.bytesPerSecond(),
+              "the same speed as one update a second");
+    }
     std::puts("ok");
     return 0;
 }

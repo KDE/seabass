@@ -50,6 +50,7 @@ public:
     static constexpr std::int64_t firstEtaMs = 5000;
     static constexpr std::int64_t etaEveryMs = 5000;
     static constexpr std::int64_t speedEveryMs = 2000;
+    static constexpr std::int64_t sampleEveryMs = 200; // at most one sample this often
     static constexpr int fewSeconds = 5; // published for "less than 10 seconds"
     static constexpr int maxEtaSeconds = 24 * 3600;
     static constexpr std::int64_t idleMs = 5000;    // no progress for this long: do not learn
@@ -105,9 +106,10 @@ public:
             m_etaAt = nowMs;
             m_eta = -1;
         }
-        if (!m_samples.empty() && nowMs == m_samples.back().ms) {
-            m_samples.back().bytes = bytesMoved;
-            m_samples.back().files = filesDone;
+        if (!m_samples.empty() && (nowMs == m_samples.back().ms || (m_samples.size() >= 2 && nowMs - m_samples[m_samples.size() - 2].ms < sampleEveryMs))) {
+            // Progress can come thousands of times a second: keep about one
+            // sample per sampleEveryMs, the newest replacing its neighbour.
+            m_samples.back() = {nowMs, bytesMoved, filesDone};
         } else {
             m_samples.push_back({nowMs, bytesMoved, filesDone});
         }
@@ -149,6 +151,7 @@ public:
 
     // Not a byte and not a file moved for a whole window.
     bool waiting() const { return m_waiting; }
+    std::size_t sampleCount() const { return m_samples.size(); }
 
     double bytesPerSecond() const { return m_speed; }
     // Seconds left, rounded as above; -1 for unknown.
