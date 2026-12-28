@@ -361,7 +361,9 @@ public:
     // (LibraryEditSession::stage) puts it behind the changes staged since,
     // rather than in the place of the one it replaces. For an edit whose
     // outcome hangs on the ones before it: a track moved, another moved,
-    // and the first moved again is shown, and saved, in that order.
+    // and the first moved again is shown, and saved, in that order. A delete
+    // or a rename of its playlist staged since goes behind it again, with
+    // what relies on those.
     virtual bool restagedGoesLast() const { return false; }
 
     // Whether this change reshapes the playlist tree (a playlist or folder

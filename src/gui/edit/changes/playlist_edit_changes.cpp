@@ -4668,14 +4668,17 @@ void noteNotMoved(SaveContext &ctx, const QString &changeId, const QString &titl
             }
             const auto &[from, to, libraries] = move;
             const QString source = QString::fromStdString(from);
-            ctx.addSummaryNote(
-                titles.size() == 1
-                    ? QStringLiteral("\"%1\" was not taken out of \"%2\" in %3, because it was not added to \"%4\" "
-                                     "there. To move it, add it to \"%4\" there first.")
-                          .arg(titles.first(), source, libraries, to)
-                    : QStringLiteral("%1 tracks were not taken out of \"%2\" in %3, because they were not added to "
-                                     "\"%4\" there. To move them, add them to \"%4\" there first.")
-                          .arg(QString::number(titles.size()), source, libraries, to));
+            QString text = titles.size() == 1
+                ? QStringLiteral("\"%1\" was not taken out of \"%2\" in %3, because it was not added to \"%4\" there.")
+                      .arg(titles.first(), source, libraries, to)
+                : QStringLiteral("%1 tracks were not taken out of \"%2\" in %3, because they were not added to \"%4\" there.")
+                      .arg(QString::number(titles.size()), source, libraries, to);
+            // Deleted by this save, it has nothing left to move.
+            if (!after.appliedIds.contains(DeletePlaylistChange::idFor(from))) {
+                text += titles.size() == 1 ? QStringLiteral(" To move it, add it to \"%1\" there first.").arg(to)
+                                           : QStringLiteral(" To move them, add them to \"%1\" there first.").arg(to);
+            }
+            ctx.addSummaryNote(text);
         }
     });
 }

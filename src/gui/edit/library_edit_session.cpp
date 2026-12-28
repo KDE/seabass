@@ -485,6 +485,103 @@ bool LibraryEditSession::editsBrowsedBackup() const
     return false;
 }
 
+namespace
+{
+// By spelling, so that a doubt only keeps two changes in the order they
+// were staged.
+bool samePlaylistOrInside(const QString &a, const QString &b)
+{
+    return a == b || a.startsWith(b + QLatin1Char('/')) || b.startsWith(a + QLatin1Char('/'));  // path-ok: see above
+}
+
+bool anyShared(const QStringList &some, const QStringList &others)
+{
+    return std::any_of(some.begin(), some.end(), [&](const QString &a) {
+        return std::any_of(others.begin(), others.end(), [&](const QString &b) { return samePlaylistOrInside(a, b); });
+    });
+}
+
+QStringList playlistsNamed(const PendingChange &change)
+{
+    QStringList names = change.playlistNamesRemoved() + change.playlistNamesMade();
+    if (const QString edited = change.playlistEdited(); !edited.isEmpty()) {
+        names << edited;
+    }
+    return names;
+}
+
+// `again` is staged again and goes last. Taken out of `changes` from
+// `from` on, to go behind it: what takes away the playlist it edits (a
+// delete, a rename), as that would leave it nothing to edit, and what then
+// has to stay behind those. In the order they are in.
+std::vector<std::shared_ptr<PendingChange>> takeWhatFollows(std::vector<std::shared_ptr<PendingChange>> &changes,
+                                                            std::size_t from, const PendingChange &again)
+{
+    // Neither is written among the others.
+    const auto placedApart = [](const PendingChange &c) { return c.reshapesPlaylistTree() || c.appliesLast(); };
+    std::vector<std::shared_ptr<PendingChange>> taken;
+    if (placedApart(again)) {
+        return taken;
+    }
+    const QStringList edited = playlistsNamed(again);
+    const QStringList made = again.playlistNamesMade();
+    QStringList takenNames;
+    QStringList takenIds;
+    for (std::size_t i = from; i < changes.size(); ++i) {
+        const PendingChange &c = *changes[i];
+        if (placedApart(c)) {
+            continue;
+        }
+        bool follows = anyShared(c.playlistNamesRemoved(), edited);
+        if (!follows && (!made.isEmpty() || !taken.empty())) {
+            const QStringList names = playlistsNamed(c);
+            follows = anyShared(names, made) || anyShared(names, takenNames);
+        }
+        if (!follows && !taken.empty()) {
+            // The other half of a move stays behind its add.
+            const QStringList keys = c.unitKeys();
+            follows = std::any_of(keys.begin(), keys.end(), [&](const QString &key) { return takenIds.contains(key); });
+        }
+        if (follows) {
+            takenNames += playlistsNamed(c);
+            takenIds << c.id();
+            taken.push_back(std::move(changes[i]));
+        }
+    }
+    std::erase_if(changes, [](const auto &c) { return c == nullptr; });
+    return taken;
+}
+
+// Puts `change` among the staged ones, where Save is to write it.
+void place(std::vector<std::shared_ptr<PendingChange>> &changes, std::shared_ptr<PendingChange> change)
+{
+    const QString id = change->id();
+    auto existing = std::find_if(changes.begin(), changes.end(), [&](const auto &c) { return c->id() == id; });
+    std::vector<std::shared_ptr<PendingChange>> behind;
+    if (existing != changes.end() && change->restagedGoesLast()) {
+        const auto from = static_cast<std::size_t>(existing - changes.begin());
+        changes.erase(existing);
+        behind = takeWhatFollows(changes, from, *change);
+        existing = changes.end();
+    }
+    if (existing != changes.end()) {
+        // A change staged again under the same id replaces the old one
+        // whole: one of a folder's delete must carry its FolderDeleteGuard
+        // again, or the save writes it unchecked.
+        *existing = std::move(change);
+    } else if (change->appliesLast()) {
+        changes.push_back(std::move(change));
+    } else {
+        // Before the changes that are written last
+        // (PendingChange::appliesLast), which stay at the end in the order
+        // they were staged.
+        const auto last = std::find_if(changes.begin(), changes.end(), [](const auto &c) { return c->appliesLast(); });
+        behind.insert(behind.begin(), std::move(change));
+        changes.insert(last, behind.begin(), behind.end());
+    }
+}
+}  // namespace
+
 bool LibraryEditSession::stage(std::unique_ptr<PendingChange> change, bool announceRefusal)
 {
     if (!change) {
@@ -524,26 +621,7 @@ bool LibraryEditSession::stage(std::unique_ptr<PendingChange> change, bool annou
     const QString id = change->id();
     m_stagedAgainIds.erase(id);
     bool wasDirty = dirty();
-    auto existing = std::find_if(m_changes.begin(), m_changes.end(),
-                                 [&](const auto &c) { return c->id() == id; });
-    if (existing != m_changes.end() && change->restagedGoesLast()) {
-        m_changes.erase(existing);
-        existing = m_changes.end();
-    }
-    if (existing != m_changes.end()) {
-        // A change staged again under the same id replaces the old one
-        // whole: one of a folder's delete must carry its FolderDeleteGuard
-        // again, or the save writes it unchecked.
-        *existing = std::shared_ptr<PendingChange>(std::move(change));
-    } else if (change->appliesLast()) {
-        m_changes.push_back(std::shared_ptr<PendingChange>(std::move(change)));
-    } else {
-        // Before the changes that are written last
-        // (PendingChange::appliesLast), which stay at the end in the order
-        // they were staged.
-        const auto last = std::find_if(m_changes.begin(), m_changes.end(), [](const auto &c) { return c->appliesLast(); });
-        m_changes.insert(last, std::shared_ptr<PendingChange>(std::move(change)));
-    }
+    place(m_changes, std::move(change));
     updateOwner();
     emit pendingChanged();
     if (!wasDirty) {
@@ -623,12 +701,24 @@ bool LibraryEditSession::stageAll(std::vector<std::shared_ptr<PendingChange>> ch
     for (std::size_t i = 0; i < m_changes.size(); ++i) {
         indexById.emplace(m_changes[i]->id(), i);
     }
+    // Only a playlist that goes or is made can have something follow a
+    // change staged again (takeWhatFollows()): those batches one by one.
+    const auto movesOthers = [](const auto &c) {
+        return c && (!c->playlistNamesRemoved().isEmpty() || (c->restagedGoesLast() && !c->playlistNamesMade().isEmpty()));
+    };
+    const bool oneByOne = std::any_of(changes.begin(), changes.end(), [&](const auto &c) {
+        return c && c->restagedGoesLast() && indexById.count(c->id()) > 0;
+    }) && (std::any_of(m_changes.begin(), m_changes.end(), movesOthers) || std::any_of(changes.begin(), changes.end(), movesOthers));
     for (auto &change : changes) {
         if (!change) {
             continue;
         }
         const QString id = change->id();
         m_stagedAgainIds.erase(id);
+        if (oneByOne) {
+            place(m_changes, std::move(change));
+            continue;
+        }
         auto existing = indexById.find(id);
         if (existing != indexById.end() && change->restagedGoesLast()) {
             m_changes[existing->second].reset();
