@@ -73,6 +73,27 @@ struct NotAnAliasFromAHeader;
 
 namespace
 {
+// From here the database `main` cannot be read, nor replaced, until what is
+// returned goes. On Windows another program has it open for itself alone: a
+// folder there has a size of 0 and counts as another file. Elsewhere a
+// folder takes its place, and stays.
+std::shared_ptr<void> makeUnreadable(const fs::path &main)
+{
+#if defined(_WIN32)
+    const HANDLE held = ::CreateFileW(main.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (held == INVALID_HANDLE_VALUE) {
+        std::cerr << "makeUnreadable: could not open " << seabass::pathToUtf8(main) << ", error " << ::GetLastError() << "\n";
+        std::abort();
+    }
+    return std::shared_ptr<void>(held, [](void *handle) { ::CloseHandle(handle); });
+#else
+    fs::remove(main);
+    fs::create_directories(main / "in-the-way");
+    std::ofstream(main / "in-the-way" / "keep.txt") << "x";
+    return {};
+#endif
+}
+
 
 void execSql(sqlite3 *db, const char *sql)
 {
@@ -2886,14 +2907,13 @@ int main()
                 const fs::path record(seabass::pathToUtf8(aside) + ".main");
                 const std::string logBytes = readFile(log);
                 std::string theirs;
+                std::shared_ptr<void> unreadable;
                 seabass::application::restoreBeforePlacingMainHookForTesting = [&](const fs::path &destination) {
                     // The log is aside by now, with its record.
                     assert(fs::exists(aside) && fs::exists(record) && !fs::exists(log));
                     if (meanwhile == Meanwhile::Unreadable) {
-                        // A folder in place of m.db: the rename fails, and
-                        // m.db cannot be read.
-                        fs::remove(destination);
-                        writeFile(destination / "in-the-way" / "keep.txt", "x", 1'700'000'000);
+                        // The rename fails, and m.db cannot be read.
+                        unreadable = makeUnreadable(destination);
                         return;
                     }
                     // The restored file's temporary is gone: the rename
@@ -2972,7 +2992,7 @@ int main()
                == seabass::application::BackupOutcomeStatus::Complete);
         enum class Variant
         {
-            LiveAndEarlierUnreadable,  // case 44's setup before #511: a folder in place of m.db
+            LiveAndEarlierUnreadable,  // neither read nor replaced
             EarlierAloneWritten,       // m.db written in place, same size and time
             NameTaken,                 // another program makes a new m.db-wal
         };
@@ -3014,10 +3034,10 @@ int main()
                 writeAsideRecord(main, aside);
             }
             std::string theirs;
+            std::shared_ptr<void> unreadable;
             seabass::application::restoreBeforePlacingMainHookForTesting = [&](const fs::path &destination) {
                 if (variant == Variant::LiveAndEarlierUnreadable) {
-                    fs::remove(destination);
-                    writeFile(destination / "in-the-way" / "keep.txt", "x", 1'700'000'000);
+                    unreadable = makeUnreadable(destination);
                     return;
                 }
                 const fs::path temp(seabass::pathToUtf8(destination) + ".seabass-restore-tmp");
