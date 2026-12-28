@@ -361,6 +361,7 @@ struct StoredCueRow
     int64_t outUsec = 0;
     bool isLoop = false;
     int64_t colour = 0;  // colorTableIndex
+    std::string comment;
 };
 
 // Two places less than this apart are one moment: a table may hold
@@ -1358,6 +1359,7 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
     {
         std::vector<std::optional<int64_t>> keptCueId;  // per written cue, nothing for a new row
         std::vector<bool> placeChanged;          // per written cue: a kept row's start, end or loop flag changes
+        std::vector<std::string> names;          // per written cue
         std::vector<int64_t> droppedCueIds;      // rows no written cue takes
         std::map<int64_t, int64_t> bankLinks;    // cue_id -> links before
         std::map<int64_t, std::string> placeOf;  // dropped cue_id -> "pad B at 1:07.751"
@@ -1377,7 +1379,7 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
     for (int64_t contentId : contentIds) {
         std::vector<StoredCueRow> rows;
         {
-            SqlCipherStatement select(db, "SELECT cue_id, kind, inUsec, outUsec, isActiveLoop, colorTableIndex FROM cue "
+            SqlCipherStatement select(db, "SELECT cue_id, kind, inUsec, outUsec, isActiveLoop, colorTableIndex, cueComment FROM cue "
                                           "WHERE content_id = ? ORDER BY cue_id");
             select.bindInt64(1, contentId);
             while (select.step()) {
@@ -1390,6 +1392,7 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
                 // or an out after its in.
                 row.isLoop = (!select.columnIsNull(4) && select.columnInt64(4) != 0) || row.outUsec > row.inUsec;
                 row.colour = select.columnIsNull(5) ? 0 : select.columnInt64(5);
+                row.comment = select.columnText(6);
                 rows.push_back(row);
             }
         }
@@ -1406,6 +1409,17 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
                                         && (rows[*row].inUsec != writtenRows[i].inUsec
                                             || rows[*row].isLoop != writtenRows[i].isLoop
                                             || (writtenRows[i].isLoop && rows[*row].outUsec != writtenRows[i].outUsec)));
+            plan.names.push_back(cues[i].comment);
+            // This table can name a cue the plan knows without a name, or
+            // with another: the plan read the analysis file.
+            if (row && m_keepsTypedNames && rows[*row].kind == writtenRows[i].kind
+                && rows[*row].isLoop == writtenRows[i].isLoop
+                && std::abs(rows[*row].inUsec - writtenRows[i].inUsec) < toleranceUsec
+                && (!writtenRows[i].isLoop || std::abs(rows[*row].outUsec - writtenRows[i].outUsec) < toleranceUsec)) {
+                CuePoint had = cues[i];
+                had.comment = rows[*row].comment;
+                plan.names.back() = domain::keptCueName(had, cues[i]);
+            }
             if (row) {
                 taken[*row] = true;
             }
@@ -1480,7 +1494,7 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
                     insert.bindInt64(3, colourOf[index]);
                     // Never rekordbox's trailing NUL (#100), whatever the
                     // cue came through.
-                    const std::string comment = domain::withoutTrailingNuls(cue.comment);
+                    const std::string comment = domain::withoutTrailingNuls(plan.names[index]);
                     if (comment.empty()) {
                         insert.bindNull(4);
                     } else {

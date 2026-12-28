@@ -180,4 +180,34 @@ std::vector<CuePoint> keepExistingColours(std::vector<CuePoint> incoming,
 // colour never decides a sync difference.
 std::vector<CuePoint> keepColoursOverEngineOwn(std::vector<CuePoint> incoming, const std::vector<CuePoint> &existing);
 
+// The cues a sync writes, with the source's typed names and chosen colours:
+// where a plan only adds to what the target has, the other cues are the
+// target's own, and one without a name there never saw the source's (#549).
+// Before keepNamesAndColours(), which decides between the two.
+std::vector<CuePoint> bringNamesAndColours(std::vector<CuePoint> written, const std::vector<CuePoint> &fromSource,
+                                           double toleranceMs, bool sourceIsEngine);
+
+// Whose name and colour a kept cue gets, where both sides have one of the
+// DJ's own.
+struct LabelsBrought
+{
+    bool name = false;  // true: the written cue's; false: the target's
+    bool color = false;
+};
+
+// The cues a sync writes, with the names and colours of the cues it keeps
+// (#549). A cue is kept where `onTarget` has it already: the same kind, the
+// same pad, a loop for a loop, and the same place within `toleranceMs`.
+// `brought` says for one written cue whether its own name and colour go over
+// the ones there: they do where the DJ picked its side in a question. Without
+// a typed name (isTypedCueName()) or a chosen colour it never does. A colour
+// is chosen unless there is none, it is black, or it is Engine's default for
+// the pad, on Engine's side (`targetIsEngine`).
+//
+// The last step of a plan: nothing compares names or colours, so what it
+// changes lists no track and settles none.
+std::vector<CuePoint> keepNamesAndColours(std::vector<CuePoint> written, const std::vector<CuePoint> &onTarget,
+                                          double toleranceMs, bool targetIsEngine,
+                                          const std::function<LabelsBrought(const CuePoint &)> &brought);
+
 }  // namespace seabass::domain

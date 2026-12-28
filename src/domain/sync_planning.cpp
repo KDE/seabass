@@ -2652,6 +2652,30 @@ SyncPlan planChecked(const SyncMatch &original)
     return result;
 }
 
+// Every write of the plan with the names and colours of the cues it keeps
+// (#549): the target's own where nothing was asked, the picked side's in an
+// answer to a question. Keeping both loops picks no side.
+void keepLabels(SyncPlan &plan)
+{
+    const auto onto = [&](std::vector<CuePoint> &cues, bool a, bool answer) {
+        const Track &target = a ? plan.match.trackA : plan.match.trackB;
+        const Track &source = a ? plan.match.trackB : plan.match.trackA;
+        cues = bringNamesAndColours(std::move(cues), source.cues, plan.positionToleranceMs, source.format == "engine");
+        if (source.format == "engine") {
+            // Not the shade Engine gave the target's own colour.
+            cues = keepColoursOverEngineOwn(std::move(cues), target.cues);
+        }
+        cues = keepNamesAndColours(std::move(cues), target.cues, plan.positionToleranceMs, target.format == "engine",
+                                   [&](const CuePoint &) { return LabelsBrought{answer, answer}; });
+    };
+    if (plan.direction != SyncPlan::Direction::None) {
+        onto(plan.cuesToApply, plan.direction == SyncPlan::Direction::ToA, false);
+    }
+    onto(plan.cuesIfAWins, false, true);
+    onto(plan.cuesIfBWins, true, true);
+    onto(plan.cuesIfKeepBoth, plan.keepBothDirection == SyncPlan::Direction::ToA, false);
+}
+
 }  // namespace
 
 SyncPlan SyncPlanner::plan(const SyncMatch &original, std::chrono::system_clock::time_point /*mtimeA*/,
@@ -2676,6 +2700,7 @@ SyncPlan SyncPlanner::plan(const SyncMatch &original, std::chrono::system_clock:
         }
     }
     applyLastCheck(result);
+    keepLabels(result);
     return result;
 }
 

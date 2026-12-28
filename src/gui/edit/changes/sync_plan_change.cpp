@@ -643,6 +643,8 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
         // #14 wanted to assert on can actually carry that weight. It writes
         // only the rows sharing the analysis files just written (#155).
         if (!tgt.filePath.empty() && infrastructure::onelibrary::OneLibraryCueWriter::existsFor(catalogPath)) {
+            // Its table may name the cue otherwise than the analysis file.
+            const infrastructure::onelibrary::KeepsTypedNames keepsNames(sharedOneLibraryWriter(ctx, catalogPath));
             const QString failed = mirrorCuesToSharingRowsOrExplain(
                 sharedOneLibraryWriter(ctx, catalogPath), tgt.filePath, written, m_plan.cuesToApply, ctx, "sync",
                 QStringLiteral("write the cues for \"%1\"").arg(QString::fromStdString(tgt.title)));
@@ -690,6 +692,7 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
         // already has keeps its own (#335). The save shares its OneLibrary
         // writer, so the flag lives only for this write.
         const infrastructure::onelibrary::NamesForNewCues namesNewCues(writer.oneLibrary);
+        const infrastructure::onelibrary::KeepsTypedNames keepsNames(*writer.oneLibrary);
         writer.oneLibrary->writeCuesForContents(rows, m_plan.cuesToApply);
         recordCuesLeftOut(ctx, tgt.filePath, tgt.sourceId, m_plan.cuesToApply);
     }

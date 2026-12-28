@@ -448,6 +448,9 @@ public:
     void setGivesLostNamesBack(bool on) { m_givesLostNamesBack = on; }
     // As RekordboxCueWriter::setNamesNewCues().
     void setNamesNewCues(bool on) { m_namesNewCues = on; }
+    // On: a cue the table has keeps the name it has there, as
+    // domain::keptCueName() says. For a sync (#549).
+    void setKeepsTypedNames(bool on) { m_keepsTypedNames = on; }
 
     // Removes a track's row entirely, along with its dependent cue/
     // playlist-membership rows, for cleanup call sites that just
@@ -1201,6 +1204,7 @@ private:
     bool m_writesCueNames = false;
     bool m_givesLostNamesBack = false;
     bool m_namesNewCues = false;
+    bool m_keepsTypedNames = false;
     std::function<void(const std::string &file)> m_beforeCueFileWrite;
     std::function<void()> m_readBackHook;
     std::string m_dbPath;
@@ -1264,6 +1268,19 @@ public:
 
 private:
     OneLibraryCueWriter *m_writer;
+};
+
+// setKeepsTypedNames() on while it lives, as NamesForNewCues.
+class KeepsTypedNames
+{
+public:
+    explicit KeepsTypedNames(OneLibraryCueWriter &writer) : m_writer(writer) { m_writer.setKeepsTypedNames(true); }
+    ~KeepsTypedNames() { m_writer.setKeepsTypedNames(false); }
+    KeepsTypedNames(const KeepsTypedNames &) = delete;
+    KeepsTypedNames &operator=(const KeepsTypedNames &) = delete;
+
+private:
+    OneLibraryCueWriter &m_writer;
 };
 
 }  // namespace seabass::infrastructure::onelibrary

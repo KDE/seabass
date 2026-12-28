@@ -2643,6 +2643,7 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
             std::optional<seabass::infrastructure::onelibrary::OneLibraryCueWriter> mirror;
             if (hasOneLibrary) {
                 mirror.emplace(*resolved.rekordboxPath);
+                mirror->setKeepsTypedNames(true);
             }
 
             for (const auto *plan : toRekordbox) {
@@ -2723,6 +2724,7 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
             // The same rule as the app's SyncPlanChange for a OneLibrary
             // target (#335): new pads get the source's name and colour.
             writer.setNamesNewCues(true);
+            writer.setKeepsTypedNames(true);
             for (const auto *plan : toOneLibrary) {
                 const auto *target = targetOf(*plan);
                 const auto &source =
