@@ -3201,6 +3201,56 @@ void PlaylistEditController::keepOutOfPlaylist(const QString &playlist, const QS
     takeBackUnneededCreate(playlist);
 }
 
+void PlaylistEditController::keepTracksOutOfPlaylist(const QString &playlist, const QVariantList &tracks)
+{
+    takeBackAdds(addsStagedInto(playlist, tracksOf(tracks)));
+    takeBackUnneededCreate(playlist);
+}
+
+std::map<QString, QString> PlaylistEditController::addsStagedInto(const QString &playlist, const PlaylistTracks &tracks) const
+{
+    std::map<QString, QString> adds;
+    for (const QString &name : namesOf(playlist)) {
+        for (const PlaylistTrack &track : tracks) {
+            const QString id = AddToPlaylistChange::idFor(name.toStdString(), track.filePath.toStdString());
+            if (m_staged.count(id) > 0) {
+                adds[track.filePath] = id;
+            }
+        }
+    }
+    return adds;
+}
+
+bool PlaylistEditController::takeBackAdds(const std::map<QString, QString> &adds)
+{
+    if (adds.empty()) {
+        return false;
+    }
+    QStringList ids;
+    for (const auto &[file, id] : adds) {
+        ids << id;
+    }
+    bool moved = false;
+    for (const auto &[id, request] : m_requests) {
+        const auto add = request.moveTo.isEmpty() ? adds.end() : adds.find(request.file);
+        if (add != adds.end() && m_staged.count(id) > 0
+            && add->second == AddToPlaylistChange::idFor(request.moveTo.toStdString(), request.file.toStdString())) {
+            ids << id;
+            moved = true;
+        }
+    }
+    for (const QString &id : ids) {
+        m_staged.erase(id);
+    }
+    if (m_session) {
+        m_session->unstageAll(ids);
+    }
+    forgetUnstagedNewPlaylists();
+    ++m_pendingRevision;
+    emit pendingChanged();
+    return moved;
+}
+
 bool PlaylistEditController::isMovedInto(const QString &playlist, const QString &filePath) const
 {
     const QStringList names = namesOf(playlist);
@@ -4049,24 +4099,66 @@ bool PlaylistEditController::requestRemoval(const QString &rekordboxPath, const 
         return false;
     }
     const std::optional<domain::PlaylistPath> path = stickTitlesOf(playlist, titles);
-    lookUp(rekordboxPath, enginePath, stickPathOf(playlist).toStdString(), [=, this](const PlaylistWhereabouts &where) {
+    const auto stage = [=, this](const PlaylistWhereabouts &where) {
         if (const QString refusal = going(); !refusal.isEmpty()) {
             setErrorMessage(refusal);
             return;
         }
-        std::optional<PendingRemoval> out = removalFrom(playlist, titles, path, where);
-        if (!out) {
-            return;
+        const std::map<QString, QString> adds = addsStagedInto(playlist, tracks);
+        PlaylistTracks onStick = tracks;
+        if (!adds.empty()) {
+            std::set<std::string> there;
+            if (!where.having.isEmpty()) {
+                if (!where.tracks) {
+                    // Staged since the stick was asked: asked again.
+                    requestRemoval(rekordboxPath, enginePath, listed, asked, titles);
+                    return;
+                }
+                if (!where.tracks->error.isEmpty() || !where.tracks->unreadable.isEmpty()) {
+                    setErrorMessage(QStringLiteral("Seabass could not read which tracks \"%1\" has on the stick, so nothing "
+                                                   "is taken out of it. Check the stick (Library Health), then try again.")
+                                        .arg(playlist));
+                    return;
+                }
+                const domain::PlaylistTracksDeletion &plan = where.tracks->plan;
+                for (const auto *some : {&plan.going, &plan.staying, &plan.unsure}) {
+                    for (const domain::TrackInNoPlaylist &track : *some) {
+                        there.insert(application::normalizedPathKey(track.filePath));
+                    }
+                }
+            }
+            std::erase_if(onStick, [&](const PlaylistTrack &track) {
+                return adds.count(track.filePath) > 0
+                    && there.count(application::normalizedPathKey(track.filePath.toStdString())) == 0;
+            });
         }
-        out->shown = shown;
-        std::vector<StagedTrack> staged;
-        for (const PlaylistTrack &track : tracks) {
-            staged.push_back(removalOf(rekordboxPath, enginePath, *out, track, QString()));
+        if (!onStick.empty()) {
+            std::optional<PendingRemoval> out = removalFrom(playlist, titles, path, where);
+            if (!out) {
+                return;
+            }
+            out->shown = shown;
+            std::vector<StagedTrack> staged;
+            for (const PlaylistTrack &track : onStick) {
+                staged.push_back(removalOf(rekordboxPath, enginePath, *out, track, QString()));
+            }
+            if (!stageTracks(std::move(staged))) {
+                return;
+            }
+            sayOthersStay(playlist, out->only.others, onStick.size());
         }
-        if (stageTracks(std::move(staged))) {
-            sayOthersStay(playlist, out->only.others, tracks.size());
+        if (takeBackAdds(adds) && !m_replaying) {
+            emit movesTakenBack(QStringLiteral("What was to move to \"%1\" stays where it is.").arg(playlist));
         }
-    });
+        takeBackUnneededCreate(playlist);
+    };
+    // What it holds on the stick is only read where that matters: every
+    // catalog is read for it.
+    if (addsStagedInto(playlist, tracks).empty()) {
+        lookUp(rekordboxPath, enginePath, stickPathOf(playlist).toStdString(), stage);
+    } else {
+        lookUpWithTracks(rekordboxPath, enginePath, stickPathOf(playlist).toStdString(), path, stage);
+    }
     return true;
 }
 

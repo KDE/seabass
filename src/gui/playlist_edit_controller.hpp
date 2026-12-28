@@ -242,6 +242,10 @@ public:
                                         const QString &filePath, const QString &title, const QStringList &titles = {});
     // The same for several tracks ({filePath, title} each): one look at the
     // stick, and staged together or not at all (#564).
+    // Of a track that is staged into `playlist` the add is taken back, of a
+    // move the whole move (movesTakenBack): a removal beside it would leave
+    // the track in neither playlist. It is taken out as well only where the
+    // stick has it there.
     Q_INVOKABLE bool removeTracksFromPlaylist(const QString &rekordboxPath, const QString &enginePath,
                                               const QString &playlist, const QVariantList &tracks,
                                               const QStringList &titles = {});
@@ -294,6 +298,8 @@ public:
     // would leave the track in neither playlist. (keepInPlaylist() takes
     // back the removal alone, and the track is in both.)
     Q_INVOKABLE void keepOutOfPlaylist(const QString &playlist, const QString &filePath);
+    // The same for several tracks ({filePath, title} each), told once.
+    Q_INVOKABLE void keepTracksOutOfPlaylist(const QString &playlist, const QVariantList &tracks);
     // The staged add into `playlist` is half of a move: keepOutOfPlaylist()
     // also keeps the track where it was.
     Q_INVOKABLE bool isMovedInto(const QString &playlist, const QString &filePath) const;
@@ -775,6 +781,11 @@ private:
     using PlaylistTracks = std::vector<PlaylistTrack>;
     static PlaylistTracks tracksOf(const QVariantList &tracks);
     static std::vector<std::string> filesOf(const PlaylistTracks &tracks);
+    // The ids of the staged adds of these files into `playlist`, by file.
+    std::map<QString, QString> addsStagedInto(const QString &playlist, const PlaylistTracks &tracks) const;
+    // These taken back in one step with the removals that belong to them.
+    // Whether one of them was a move.
+    bool takeBackAdds(const std::map<QString, QString> &adds);
     // `tracks` without those `refusal` has a reason against. Asked for by
     // the page, one such refuses them all: the reason is the error, with
     // "none is <done>" for several, and nothing is returned. Kept ones made
