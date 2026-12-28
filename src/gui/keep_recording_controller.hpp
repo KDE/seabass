@@ -244,7 +244,7 @@ public:
 
     // Queues the recording to be kept: {wavPath, recording (its file
     // name), artist, title, album, genre, year, folder, keepUnfinished
-    // (the person ticked "Keep the audio the file holds" for a recording
+    // (the form said what the file holds of a recording
     // the player did not finish)}; the cover is the one picked. Starts at once when nothing runs. False, with
     // errorMessage, when the form's checks refuse it, when the recording
     // is being kept or waits to be kept already, or when its stick is busy.

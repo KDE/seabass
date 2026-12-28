@@ -78,7 +78,7 @@ public:
         double missingBytes = -1.0;
         bool holdsNoAudio = false;
         // An unfinished WAV's whole frames, and its rate: what Save as
-        // FLAC with "Keep the audio the file holds" encodes, which is how
+        // FLAC encodes of it, which is how
         // its FLAC is known in the library (Browse's Own Recordings).
         std::uint64_t framesHeld = 0;
         double sampleRateHz = 0.0;

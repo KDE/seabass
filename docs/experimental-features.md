@@ -381,9 +381,9 @@ from day one.
   on the stick is only read and never deleted here. A recording whose WAV header was not completed (a data size of 0
   or 0xFFFFFFFF in a plain RIFF, or more than the file holds) is marked
   on its row with the length the file holds, and the length the header
-  declares where it declares one, and saved only when "Keep the audio the
-  file holds" is ticked: every whole frame the file holds, the WAV never
-  repaired. A plain RIFF over 4 GB without a size is such a recording; a
+  declares where it declares one, and saved as every whole frame the file
+  holds, the WAV never repaired; the form says how much is missing and
+  what is kept, and the button is the consent. A plain RIFF over 4 GB without a size is such a recording; a
   declared length over 100 hours (or an RF64 one over a thousand times
   what the file holds) is said to be not usable rather than printed. A header that declares less than the file holds, or a finished
   file followed by more than a second of zero bytes or bytes it does not
@@ -451,8 +451,8 @@ from day one.
   any playlist's (staged ones before Save included), the recordings
   after them, the playlist not listed a second time; a WAV whose FLAC is
   in it (as long to the sample at the same rate, or for an unfinished
-  WAV as the whole frames it holds, which is what "Keep the audio the
-  file holds" saves) is marked "In the library as FLAC" and offers no
+  WAV as the whole frames it holds, which is what Save as FLAC
+  keeps) is marked "In the library as FLAC" and offers no
   second add, nor does one whose FLAC waits in the import. A track taken
   out of the row leaves the playlist only. The row has no playlist menu
   (no rename, no delete): its menu takes back what waits for its

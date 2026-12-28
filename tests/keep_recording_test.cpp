@@ -969,7 +969,8 @@ void testAnUnfinishedRecording()
         check(run.result.message
                   == "Its header was not completed: it does not say how long the audio "
                      "is, and the file holds 1:02:03 of audio. " + why
-                      + " Choose \"Keep the audio the file holds\" to save that.",
+                      + " To save what the file holds, open the stick's recordings again, then choose Save as FLAC once "
+                        "more.",
               "unfinished, no size, no choice: the message says what the file holds and how to keep it: "
                   + run.result.message);
         check(run.result.unfinished && run.nothingLeft(), "unfinished, no choice: nothing left");
@@ -982,7 +983,8 @@ void testAnUnfinishedRecording()
         run.go();
         check(run.result.message
                   == "Its header was not completed: it declares 1:00:00 of audio, and "
-                     "the file holds 42:10. " + why + " Choose \"Keep the audio the file holds\" to save that.",
+                     "the file holds 42:10. " + why + " To save what the file holds, open the stick's recordings again, then choose Save as FLAC once "
+                        "more.",
               "cut short, no choice: both lengths: " + run.result.message);
     }
     {

@@ -381,7 +381,8 @@ private:
             return failLeavingEncoderFile("Its header was not completed: "
                                           + domain::unfinishedHeaderText(m_lengths, domain::RecordingTense::Present)
                                           + ". This happens when a player is switched off or a stick is pulled while "
-                                            "recording. Choose \"Keep the audio the file holds\" to save that.");
+                                            "recording. To save what the file holds, open the stick's recordings "
+                                            "again, then choose Save as FLAC once more.");
         }
         if (encoded.cancelled) {
             m_result.status = KeepRecordingResult::Status::Cancelled;

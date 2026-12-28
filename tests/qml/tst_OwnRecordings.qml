@@ -849,7 +849,7 @@ TestCase {
         compare(findChild(dialog, "keepFolderButton").text, "Choose...");
         compare(keep.stickRoot, scan.recordingsRoot, "the form is for this stick");
         verify(findChild(dialog, "keepTitleField").text.indexOf("Late") >= 0, findChild(dialog, "keepTitleField").text);
-        compare(findChild(dialog, "keepUnfinishedNotice").visible, false);
+        compare(findChild(dialog, "keepUnfinishedLabel").visible, false);
 
         const folder = findChild(dialog, "keepFolderField");
         folder.text = root + "/Kept";
@@ -867,11 +867,9 @@ TestCase {
         menu = openRecordingMenu(page, "Cut.wav");
         findChild(menu, "saveAsFlacItem").triggered();
         tryCompare(dialog, "opened", true);
-        verify(findChild(dialog, "keepUnfinishedNotice").visible, "an unfinished recording says so");
+        verify(findChild(dialog, "keepUnfinishedLabel").visible, "an unfinished recording says so");
         findChild(dialog, "keepFolderField").text = stickFixture.scratchDirectory() + "/Kept";
-        compare(findChild(dialog, "keepStartButton").enabled, false, "only with the box ticked");
-        findChild(dialog, "keepUnfinishedBox").checked = true;
-        verify(findChild(dialog, "keepStartButton").enabled);
+        verify(findChild(dialog, "keepStartButton").enabled, "and is ready at once (#555)");
         dialog.close();
         tryCompare(dialog, "visible", false);
     }

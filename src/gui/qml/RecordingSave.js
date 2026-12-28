@@ -32,6 +32,25 @@ function missingNote(declaredSeconds, heldSeconds, missingBytes) {
         : qsTr("%n bytes less than the header declares", "", missingBytes);
 }
 
+// How much of what the header declares the file does not hold, as the form
+// says it. "" when nothing is missing or it is not known.
+function missingSentence(declaredSeconds, heldSeconds, missingBytes) {
+    const bytes = missingNote(declaredSeconds, heldSeconds, missingBytes);
+    if (bytes.length > 0) {
+        return qsTr("That is %1.").arg(bytes);
+    }
+    if (declaredSeconds < 0 || heldSeconds < 0 || duration(declaredSeconds) === duration(heldSeconds)
+        || declaredSeconds < heldSeconds) {
+        return "";
+    }
+    const seconds = Math.max(1, Math.round(declaredSeconds - heldSeconds));
+    if (seconds < 90) {
+        return seconds === 1 ? qsTr("About 1 second is missing.")
+            : qsTr("About %n seconds are missing.", "", seconds);
+    }
+    return qsTr("About %n minutes are missing.", "", Math.round(seconds / 60));
+}
+
 // The steps of a job, as the strip lists them.
 function steps() {
     return [

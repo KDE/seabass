@@ -82,7 +82,7 @@ QString aliasedPlaylistName(const QVariantMap &aliases, const QString &name)
 // sample, and the import copies the file as it is, so a recording saved
 // and added is found by its length alone, after a restart too. A WAV the
 // player did not finish states no usable length: its FLAC holds the whole
-// frames the file holds ("Keep the audio the file holds"), so that is its
+// frames the file holds, so that is its
 // length here. One without audio matches nothing; each FLAC stands for
 // one recording. Reads the files' headers: not for the GUI thread.
 std::vector<std::string> libraryCopiesOf(const RecordingsListResult &listed, const std::vector<std::string> &flacs)

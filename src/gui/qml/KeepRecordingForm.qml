@@ -66,8 +66,7 @@ Item {
         property string wavPath: ""
         property string recording: ""
         // The recording's header was not completed: the audio the file
-        // holds is kept only when the person ticks the box for it. The
-        // header's own length is -1 when it declares none.
+        // holds is kept, which the form says. The header's own length is -1 when it declares none.
         property bool unfinished: false
         property double heldSeconds: -1
         property double declaredSeconds: -1
@@ -93,7 +92,6 @@ Item {
             .concat([yearProblem, folderProblem, targetProblem, coverProblem])
             .filter(p => p.length > 0)
         readonly property bool ready: problems.length === 0 && keep !== null && keep.coverPreparing !== true
-            && (!keepDialog.unfinished || keepUnfinishedBox.checked)
 
         function openFor(path, name, recorded, unfinished, heldSeconds, declaredSeconds, declaredUnusable,
                          missingBytes) {
@@ -110,7 +108,6 @@ Item {
             keepDialog.declaredSeconds = declaredSeconds ?? -1;
             keepDialog.declaredUnusable = declaredUnusable === true;
             keepDialog.missingBytes = missingBytes ?? -1;
-            keepUnfinishedBox.checked = false;
             keepDialog.tried = false;
             artistField.text = suggested.artist;
             titleField.text = suggested.title;
@@ -135,7 +132,7 @@ Item {
                 genre: genreField.text,
                 year: yearField.text,
                 folder: folderField.text,
-                keepUnfinished: keepDialog.unfinished && keepUnfinishedBox.checked,
+                keepUnfinished: keepDialog.unfinished,
             });
             if (taken) {
                 keepDialog.close();
@@ -171,47 +168,32 @@ Item {
         }
         ExperimentalBadge {}
 
-        // A recording whose header was not completed: said first, both
-        // lengths where there are two, and kept only with the box ticked.
-        // The cause is given as what usually leads there, not as fact.
-        ColumnLayout {
-            objectName: "keepUnfinishedNotice"
+        // A recording whose header was not completed: said first, with both
+        // lengths where there are two, what is missing and what the button
+        // keeps. A note, not an error: nothing is lost by going on. The
+        // cause is given as what usually leads there, not as fact.
+        SelectableText {
+            objectName: "keepUnfinishedLabel"
             Layout.fillWidth: true
             visible: keepDialog.unfinished
-            spacing: Theme.tightSpacing
-            SelectableText {
-                objectName: "keepUnfinishedLabel"
-                Layout.fillWidth: true
-                wrapMode: TextEdit.WordWrap
-                color: Theme.danger
-                readonly property string missing: RecordingSave.missingNote(keepDialog.declaredSeconds, keepDialog.heldSeconds,
-                                                                   keepDialog.missingBytes)
-                text: keepDialog.declaredUnusable
-                    ? qsTr("The header of this recording was not completed: the header's length is not usable, and "
-                        + "the file holds %1 of audio. This happens when a player is switched off or a stick is "
-                        + "pulled while recording. The recording on the stick is not changed.")
-                        .arg(RecordingSave.duration(keepDialog.heldSeconds))
-                    : keepDialog.declaredSeconds >= 0 && missing.length > 0
-                    ? qsTr("The header of this recording was not completed: the header declares %1 of audio, the "
-                        + "file holds %2 (%3). This happens when a player is switched off or a stick is pulled "
-                        + "while recording. The recording on the stick is not changed.")
-                        .arg(RecordingSave.duration(keepDialog.declaredSeconds)).arg(RecordingSave.duration(keepDialog.heldSeconds))
-                        .arg(missing)
-                    : keepDialog.declaredSeconds >= 0
-                    ? qsTr("The header of this recording was not completed: the header declares %1 of audio, the "
-                        + "file holds %2. This happens when a player is switched off or a stick is pulled while "
-                        + "recording. The recording on the stick is not changed.")
-                        .arg(RecordingSave.duration(keepDialog.declaredSeconds)).arg(RecordingSave.duration(keepDialog.heldSeconds))
-                    : qsTr("The header of this recording was not completed: it does not say how long the audio "
-                        + "is. The file holds %1 of audio. This happens when a player is switched off or a stick "
-                        + "is pulled while recording. The recording on the stick is not changed.")
-                        .arg(RecordingSave.duration(keepDialog.heldSeconds))
-            }
-            SeabassCheckBox {
-                id: keepUnfinishedBox
-                objectName: "keepUnfinishedBox"
-                text: qsTr("Keep the audio the file holds")
-            }
+            wrapMode: TextEdit.WordWrap
+            color: Theme.text
+            readonly property string held: RecordingSave.duration(keepDialog.heldSeconds)
+            readonly property string declared: RecordingSave.duration(keepDialog.declaredSeconds)
+            readonly property string lengths: keepDialog.declaredUnusable
+                ? qsTr("The header of this recording was not completed: the header's length is not usable, and the "
+                    + "file holds %1 of audio.").arg(held)
+                : keepDialog.declaredSeconds >= 0
+                ? qsTr("The header of this recording was not completed: the header declares %1 of audio, the file "
+                    + "holds %2.").arg(declared).arg(held)
+                : qsTr("The header of this recording was not completed: it does not say how long the audio is. The "
+                    + "file holds %1 of audio.").arg(held)
+            readonly property string missing: keepDialog.declaredUnusable ? ""
+                : RecordingSave.missingSentence(keepDialog.declaredSeconds, keepDialog.heldSeconds,
+                                                keepDialog.missingBytes)
+            text: [lengths, missing,
+                   qsTr("This happens when a player is switched off or a stick is pulled while recording."),
+                   qsTr("Save as FLAC keeps the %1 the file holds.").arg(held)].filter(s => s.length > 0).join(" ")
         }
 
         GridLayout {

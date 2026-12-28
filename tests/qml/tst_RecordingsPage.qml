@@ -1315,8 +1315,8 @@ TestCase {
 
     // A recording whose header was not completed and declares no length:
     // the row says so with the audio the file holds; the form says it
-    // plainly, the cause only as what usually leads there, and starts only
-    // once the box is ticked, and the choice goes with the job.
+    // plainly, the cause only as what usually leads there, and is ready at
+    // once: the button is the answer (#555).
     function test_anUnfinishedRecording() {
         const page = makePage(controller => {
             addRecordings(controller);
@@ -1328,36 +1328,24 @@ TestCase {
         verify(findChild(row(page, 0), "detailsLabel").text.indexOf("not completed") < 0, "a finished one says nothing of it");
 
         const dialog = openForm(page, 1);
-        const notice = field(page, "keepUnfinishedNotice");
+        const notice = field(page, "keepUnfinishedLabel");
         verify(notice.visible, "the form says the header was not completed");
-        compare(field(page, "keepUnfinishedLabel").text,
+        compare(notice.text,
                 "The header of this recording was not completed: it does not say how long the audio is. The file "
                 + "holds 1:02:03 of audio. This happens when a player is switched off or a stick is pulled while "
-                + "recording. The recording on the stick is not changed.");
-        const box = field(page, "keepUnfinishedBox");
-        compare(box.text, "Keep the audio the file holds");
-        compare(box.checked, false, "the box starts unticked");
-        compare(field(page, "keepStartButton").enabled, false, "and the form does not start without it");
-        keyClick(Qt.Key_Return);
-        compare(page.keepController.calls.indexOf("keep"), -1, "Enter starts nothing either");
+                + "recording. Save as FLAC keeps the 1:02:03 the file holds.");
+        compare(notice.color, Theme.text, "a note, not an error");
+        verify(field(page, "keepStartButton").enabled, "the form is ready at once");
         saveScreenshot(page, "recordings-keep-form-unfinished");
-        mouseClick(box);
-        verify(box.checked);
-        verify(field(page, "keepStartButton").enabled, "ticked, it can start");
         mouseClick(field(page, "keepStartButton"));
-        compare(page.keepController.lastForm.keepUnfinished, true, "the choice goes with the job");
+        compare(page.keepController.lastForm.keepUnfinished, true, "the job keeps what the file holds");
         tryVerify(() => !dialog.visible, 2000);
 
-        // Opened again for it, or for another: the box starts unticked,
-        // and a finished recording shows no notice and sends no choice.
-        openForm(page, 1);
-        compare(field(page, "keepUnfinishedBox").checked, false, "opened again: unticked again");
-        findChild(page, "keepDialog").close();
-        tryVerify(() => !findChild(page, "keepDialog").visible, 2000);
+        // A finished one after it: no notice, and nothing is let through.
         openForm(page, 0);
-        compare(field(page, "keepUnfinishedNotice").visible, false, "a finished recording: no notice");
+        compare(field(page, "keepUnfinishedLabel").visible, false, "a finished recording: no notice");
         mouseClick(field(page, "keepStartButton"));
-        compare(page.keepController.lastForm.keepUnfinished, false, "and no choice sent");
+        compare(page.keepController.lastForm.keepUnfinished, false, "and the job is not told to keep a cut off one");
     }
 
     // Cut short: the header declares more than the file holds. The row and
@@ -1377,8 +1365,8 @@ TestCase {
         openForm(page, 1);
         compare(field(page, "keepUnfinishedLabel").text,
                 "The header of this recording was not completed: the header declares 1:00:00 of audio, the file "
-                + "holds 42:10. This happens when a player is switched off or a stick is pulled while recording. "
-                + "The recording on the stick is not changed.");
+                + "holds 42:10. About 18 minutes are missing. This happens when a player is switched off or a stick "
+                + "is pulled while recording. Save as FLAC keeps the 42:10 the file holds.");
         saveScreenshot(page, "recordings-keep-form-cut-short");
         findChild(page, "keepDialog").close();
         tryVerify(() => !findChild(page, "keepDialog").visible, 2000);
@@ -1410,8 +1398,8 @@ TestCase {
         openForm(page, 1);
         compare(field(page, "keepUnfinishedLabel").text,
                 "The header of this recording was not completed: the header declares 42:10 of audio, the file "
-                + "holds 42:10 (9600 bytes less than the header declares). This happens when a player is switched "
-                + "off or a stick is pulled while recording. The recording on the stick is not changed.");
+                + "holds 42:10. That is 9600 bytes less than the header declares. This happens when a player is "
+                + "switched off or a stick is pulled while recording. Save as FLAC keeps the 42:10 the file holds.");
     }
 
     // A declared length no recording has is not printed as one.
@@ -1429,7 +1417,30 @@ TestCase {
         compare(field(page, "keepUnfinishedLabel").text,
                 "The header of this recording was not completed: the header's length is not usable, and the file "
                 + "holds 1:01 of audio. This happens when a player is switched off or a stick is pulled while "
-                + "recording. The recording on the stick is not changed.");
+                + "recording. Save as FLAC keeps the 1:01 the file holds.");
+    }
+
+    // How much is missing, in words: seconds below a minute and a half,
+    // then minutes. Sebastian's own recording is the third (#555).
+    function test_howMuchIsMissing_data() {
+        return [
+            {tag: "one second", declared: 61, held: 60, text: "About 1 second is missing."},
+            {tag: "seconds", declared: 149, held: 60, text: "About 89 seconds are missing."},
+            {tag: "minutes", declared: 5895, held: 5309, text: "About 10 minutes are missing."},
+            {tag: "nothing missing", declared: 60, held: 60, text: ""},
+            {tag: "no length declared", declared: -1, held: 60, text: ""},
+        ];
+    }
+    function test_howMuchIsMissing(data) {
+        const page = makePage(controller => {
+            addRecordings(controller);
+            controller.recordings.setProperty(1, "unfinished", true);
+            controller.recordings.setProperty(1, "heldSeconds", data.held);
+            controller.recordings.setProperty(1, "declaredSeconds", data.declared);
+        });
+        openForm(page, 1);
+        compare(field(page, "keepUnfinishedLabel").missing, data.text);
+        compare(field(page, "keepUnfinishedLabel").text.indexOf("missing") >= 0, data.text.length > 0);
     }
 
     // A WAV without one whole frame of audio: the row says so and offers
