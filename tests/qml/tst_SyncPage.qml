@@ -1469,11 +1469,26 @@ TestCase {
             list.positionViewAtBeginning();
             waitForRendering(page);
             wait(100);
-            grabImage(page).save(screenshotDir + "/516-s2-r3-questions.png");
-            list.positionViewAtEnd();
-            waitForRendering(page);
-            wait(100);
-            grabImage(page).save(screenshotDir + "/516-s2-r3-end.png");
+            grabImage(page).save(screenshotDir + "/516-s2-r3-rows.png");
+            const names = {"Zwei Schleifen": "unsure", "Verglichen": "compared", "Kein Platz": "no-room",
+                           "Verschoben": "moved"};
+            for (let i = 0; i < list.count; ++i) {
+                list.positionViewAtIndex(i, ListView.Beginning);
+                waitForRendering(page);
+                const row = list.itemAtIndex(i);
+                const name = names[findChild(row, "rowTitle").text];
+                if (name === undefined) {
+                    continue;
+                }
+                row.expanded = true;
+                waitForRendering(page);
+                list.positionViewAtIndex(i, ListView.Beginning);
+                waitForRendering(page);
+                wait(100);
+                grabImage(page).save(screenshotDir + "/516-s2-r3-" + name + ".png");
+                row.expanded = false;
+                waitForRendering(page);
+            }
         }
     }
 
