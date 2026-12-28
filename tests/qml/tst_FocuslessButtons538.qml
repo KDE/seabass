@@ -1,0 +1,380 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+import QtQuick
+import QtQuick.Controls
+import QtTest
+import SeabassGui
+
+// #538: on macOS a click on a button takes no focus, so a comment or a
+// genre typed just before Save, Back, another track or closing the window
+// is still open in its field when the action runs. Here every Button and
+// ToolButton of the page gets focusPolicy Qt.TabFocus (what macOS does),
+// the text is typed, and the action is a mouse click. One case per cell:
+// comment / genre x save / save with another change staged / back / another
+// track / closing the window. What was typed must be staged afterwards (or,
+// for the window, kept: the window must not close over it).
+TestCase {
+    id: testCase
+    name: "FocuslessButtons538"
+    width: 1200
+    height: 900
+    visible: true
+    when: windowShown
+
+    readonly property string fixtureRoot: {
+        const url = Qt.resolvedUrl("../fixtures/one_stick_two_catalogs").toString();
+        return decodeURIComponent(url.replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1"));
+    }
+
+    Component {
+        id: scanComponent
+        ScanController {}
+    }
+    PlaybackController {
+        id: realPlayback
+        writePlaces: EditSessionRegistry.writePlaces
+    }
+    AppSettingsController { id: realAppSettings }
+    Component {
+        id: stackComponent
+        StackView {
+            width: 1200
+            height: 900
+            initialItem: Item {}
+        }
+    }
+    Component {
+        id: pageComponent
+        ScanPage {}
+    }
+
+    property var windowToClose: null
+
+    function init() {
+        failOnWarning(/TypeError/);
+        failOnWarning(/ReferenceError/);
+    }
+    function cleanup() {
+        EditSessionRegistry.discardAll();
+        realPlayback.stop();
+    }
+
+    // Buttons that take no focus on a click, as on macOS.
+    function focuslessButtons(item) {
+        if (!item) {
+            return;
+        }
+        if (item instanceof AbstractButton) {
+            item.focusPolicy = Qt.TabFocus;
+        }
+        for (let i = 0; i < item.children.length; ++i) {
+            focuslessButtons(item.children[i]);
+        }
+        if (item.contentItem) {
+            focuslessButtons(item.contentItem);
+        }
+    }
+    function allFocusless(root) {
+        focuslessButtons(root);
+        focuslessButtons(Overlay.overlay);
+    }
+
+    function scanStick() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        const libraryId = EditSessionRegistry.libraryIdForPath(stick + "/PIONEER");
+        if (EditSessionRegistry.hasSession(libraryId)) {
+            EditSessionRegistry.closeSession(libraryId);
+        }
+        const scan = createTemporaryObject(scanComponent, testCase);
+        scan.scan("rekordbox", stick + "/PIONEER");
+        tryVerify(() => !scan.busy && scan.tracks.trackCount() > 0, 120000, "the scan finishes");
+        let rows = [];
+        for (const name of scan.playlistNames) {
+            const listed = scan.playlistTracks(name).filter(t => t.filePath);
+            if (listed.length > rows.length) {
+                rows = listed;
+            }
+        }
+        verify(rows.length >= 3, "a playlist of three tracks or more");
+        return {stick: stick, libraryId: libraryId, rows: rows};
+    }
+    function pageProps(env) {
+        return {width: 1200, height: 900, stickLabel: "TESTSTICK", rekordboxPath: env.stick + "/PIONEER",
+                enginePath: env.stick + "/Engine Library", playbackController: realPlayback,
+                appSettingsController: realAppSettings};
+    }
+
+    // The page on a stack (Back pops it), the first track's details open.
+    function openPage(window) {
+        const env = scanStick();
+        let stack = null;
+        if (window) {
+            const comp = Qt.createComponent("qrc:/qt/qml/SeabassGui/src/gui/qml/Main.qml");
+            compare(comp.status, Component.Ready, comp.errorString());
+            const w = createTemporaryObject(comp, null, {});
+            verify(w !== null);
+            env.window = w;
+            w.width = 1300;
+            w.height = 1000;
+            w.show();
+            tryVerify(() => w.visible, 30000, "the window is shown");
+            stack = findChild(w, "stackView");
+            env.page = stack.push(pageComponent, pageProps(env));
+        } else {
+            stack = createTemporaryObject(stackComponent, testCase);
+            env.page = stack.push(pageComponent, pageProps(env));
+        }
+        env.stack = stack;
+        verify(env.page !== null);
+        const list = findChild(env.page, "trackListView");
+        tryVerify(() => list.count > 1, 120000, "the page lists the stick");
+        env.controller = env.page.trackEditController;
+        env.session = EditSessionRegistry.sessionFor(env.libraryId);
+        env.list = list;
+        const laid = [];
+        tryVerify(() => {
+            laid.length = 0;
+            for (let i = 0; i < list.count; ++i) {
+                const item = list.itemAtIndex(i);
+                if (item !== null && item.filePath && item.height > 0) {
+                    laid.push(item);
+                }
+            }
+            return laid.length >= 2;
+        }, 30000, "two rows are laid out");
+        env.rowA = laid[0];
+        env.rowB = laid[1];
+        env.rows = [{filePath: laid[0].filePath}, {filePath: laid[1].filePath}];
+        verify(env.page.openDetails(env.rowA));
+        env.panel = findChild(env.page, "trackDetailPanel");
+        verify(env.panel !== null);
+        tryVerify(() => env.panel.commentLimit.known === true, 60000, "the comment limit is read");
+        waitForPolish(testCase.Window.window);
+        allFocusless(env.window ? env.window.contentItem : env.page);
+        return env;
+    }
+
+    function rowFor(env, filePath) {
+        let row = null;
+        tryVerify(() => {
+            for (let i = 0; i < env.list.count; ++i) {
+                const item = env.list.itemAtIndex(i);
+                if (item !== null && item.filePath === filePath && item.height > 0) {
+                    row = item;
+                    return true;
+                }
+            }
+            return false;
+        }, 30000, "the row of " + filePath + " is laid out");
+        return row;
+    }
+
+    function hover(button) {
+        tryVerify(() => {
+            mouseMove(testCase, 1, 1);
+            mouseMove(button, button.width / 2, button.height / 2);
+            return button.opacity === 1;
+        }, 30000, "hovering shows the edit button");
+    }
+
+    // Opens the comment's or the genre's field and types `text` into it,
+    // without Enter.
+    function typeInto(env, kind, text) {
+        const editor = findChild(env.panel, kind === "comment" ? "trackCommentEditor" : "trackGenreEditor");
+        verify(editor !== null && editor.visible, kind + " is offered for editing");
+        const button = findChild(editor, kind === "comment" ? "commentEditButton" : "genreEditButton");
+        if (env.window) {
+            // The pencil's own click handler, without the hover dance (the
+            // full window's layout has the pane elsewhere).
+            editor.startEditing();
+        } else {
+            hover(button);
+            mouseClick(button);
+        }
+        const field = findChild(editor, kind === "comment" ? "commentField" : "genreField");
+        tryCompare(field, "visible", true);
+        if (!field.activeFocus) {
+            field.forceActiveFocus();
+        }
+        field.selectAll();
+        if (env.window) {
+            // The offscreen window is not the active one, so key events do
+            // not arrive: insert through the field's own editing methods,
+            // which raise textEdited like typing does.
+            field.remove(0, field.length);
+            field.insert(0, text);
+        } else {
+            keyClick(Qt.Key_Delete);
+            for (const ch of text) {
+                keyClick(ch);
+            }
+        }
+        compare(field.text, text);
+        return field;
+    }
+    function staged(env, kind, path) {
+        return kind === "comment" ? env.controller.stagedComment(path) : env.controller.stagedGenre(path);
+    }
+    function hasStaged(env, kind, path) {
+        return kind === "comment" ? env.controller.hasStagedComment(path) : env.controller.hasStagedGenre(path);
+    }
+    function clickButton(root, name) {
+        const button = findChild(root, name);
+        verify(button !== null && button.visible, name + " is on screen");
+        verify(button.focusPolicy === Qt.TabFocus || button.focusPolicy === Qt.NoFocus, name + " takes no focus on a click");
+        mouseClick(button);
+    }
+
+    function kinds() {
+        return [{tag: "comment", kind: "comment"}, {tag: "genre", kind: "genre"}];
+    }
+
+    // Save with only the typed text open: is Save even offered, and does it
+    // take the text?
+    function test_save_data() { return kinds(); }
+    function test_save(data) {
+        const env = openPage(false);
+        typeInto(env, data.kind, "zz typed before save");
+        const save = findChild(env.page, "saveButton");
+        verify(save !== null && save.visible, "Save is offered with the text only typed");
+        mouseClick(save);
+        tryVerify(() => hasStaged(env, data.kind, env.rows[0].filePath) || env.session.pendingCount > 0
+                  || !env.session.dirty, 30000);
+        verify(hasStaged(env, data.kind, env.rows[0].filePath) || env.session.writing || !env.session.dirty
+               && staged(env, data.kind, env.rows[0].filePath) === "zz typed before save",
+               "the text typed before Save is in the save");
+    }
+
+    // Save with another change already staged (so Save is offered).
+    function test_saveWithOtherStaged_data() { return kinds(); }
+    function test_saveWithOtherStaged(data) {
+        const env = openPage(false);
+        const other = data.kind === "comment" ? "genre" : "comment";
+        const first = typeInto(env, other, "zz other staged");
+        keyClick(Qt.Key_Return);
+        tryVerify(() => hasStaged(env, other, env.rows[0].filePath), 10000, "the other change is staged");
+        waitForPolish(testCase.Window.window);
+        mouseMove(testCase, 1, 1);
+        typeInto(env, data.kind, "zz typed before save");
+        const save = findChild(env.page, "saveButton");
+        verify(save !== null && save.visible, "Save is offered");
+        const done = [];
+        env.session.saveFinished.connect(r => done.push(r));
+        mouseClick(save);
+        tryVerify(() => done.length > 0, 120000, "the save finishes");
+        // After the save nothing is staged; the text must be in the stick,
+        // so read it back through a fresh scan.
+        const scan = createTemporaryObject(scanComponent, testCase);
+        scan.scan("rekordbox", env.stick + "/PIONEER");
+        tryVerify(() => !scan.busy && scan.tracks.trackCount() > 0, 120000);
+        let found = null;
+        for (let i = 0; i < scan.tracks.trackCount(); ++i) {
+            const t = scan.tracks.trackAt(i);
+            if (t.filePath === env.rows[0].filePath) {
+                found = t;
+            }
+        }
+        verify(found !== null);
+        const value = data.kind === "comment" ? found.comment : found.genre;
+        compare(value, "zz typed before save", "the typed text reached the stick");
+    }
+
+    function storedText(scan, path, kind) {
+        for (let i = 0; i < scan.tracks.trackCount(); ++i) {
+            const t = scan.tracks.trackAt(i);
+            if (t.filePath === path) {
+                return kind === "comment" ? t.comment : t.genre;
+            }
+        }
+        return null;
+    }
+
+    // Back with the text typed: the page must ask (the text is a change),
+    // and stay until answered.
+    function test_back_data() { return kinds(); }
+    function test_back(data) {
+        const env = openPage(false);
+        typeInto(env, data.kind, "zz typed before back");
+        clickButton(env.page, "backButton");
+        const dialog = findChild(env.page, "unsavedDialog");
+        verify(dialog !== null);
+        tryVerify(() => dialog.opened, 5000, "Back asks about the typed text");
+        compare(env.stack.depth, 2, "the page is still there");
+        verify(hasStaged(env, data.kind, env.rows[0].filePath), "the text is staged");
+    }
+
+    // Another track with the text typed.
+    function test_anotherTrack_data() { return kinds(); }
+    function test_anotherTrack(data) {
+        const env = openPage(false);
+        typeInto(env, data.kind, "zz typed before other track");
+        const path = env.rows[0].filePath;
+        verify(env.page.openDetails(env.rowB));
+        wait(200);
+        verify(hasStaged(env, data.kind, path), "the text was staged for the first track");
+        compare(staged(env, data.kind, path), "zz typed before other track");
+    }
+
+    // Ctrl+S with only the text typed: it is saved to the stick.
+    function test_ctrlS_data() { return kinds(); }
+    function test_ctrlS(data) {
+        const env = openPage(false);
+        typeInto(env, data.kind, "zz typed before ctrl s");
+        const done = [];
+        env.session.saveFinished.connect(r => done.push(r));
+        keySequence(StandardKey.Save);
+        tryVerify(() => done.length > 0, 60000, "Ctrl+S saves the typed text");
+        const scan = createTemporaryObject(scanComponent, testCase);
+        scan.scan("rekordbox", env.stick + "/PIONEER");
+        tryVerify(() => !scan.busy && scan.tracks.trackCount() > 0, 120000);
+        compare(storedText(scan, env.rows[0].filePath, data.kind), "zz typed before ctrl s");
+    }
+
+    // Closing the window with the text typed: the window must stay and ask,
+    // and the text must be kept. Ctrl+Q reaches the same onClosing (the
+    // window's close request), so this is the Ctrl+Q cell too.
+    function test_closeWindow_data() { return kinds(); }
+    function test_closeWindow(data) {
+        const env = openPage(true);
+        typeInto(env, data.kind, "zz typed before close");
+        const path = env.rows[0].filePath;
+        env.window.close();
+        wait(300);
+        verify(env.window.visible, "the window stayed open over the typed text");
+        verify(hasStaged(env, data.kind, path), "the typed text is kept");
+        compare(staged(env, data.kind, path), "zz typed before close");
+        const dialog = findChild(env.window, "quitDialog");
+        verify(dialog !== null && dialog.opened, "the quit question is asked");
+    }
+
+    // A field opened and left unchanged (or edited back to what it was)
+    // offers no Save and asks nothing on Back.
+    function test_unchanged_data() {
+        return [{tag: "comment", kind: "comment", revert: false}, {tag: "genre", kind: "genre", revert: false},
+                {tag: "comment reverted", kind: "comment", revert: true}, {tag: "genre reverted", kind: "genre", revert: true}];
+    }
+    function test_unchanged(data) {
+        const env = openPage(false);
+        const editor = findChild(env.panel, data.kind === "comment" ? "trackCommentEditor" : "trackGenreEditor");
+        const button = findChild(editor, data.kind === "comment" ? "commentEditButton" : "genreEditButton");
+        hover(button);
+        mouseClick(button);
+        const field = findChild(editor, data.kind === "comment" ? "commentField" : "genreField");
+        tryCompare(field, "visible", true);
+        if (data.revert) {
+            field.insert(field.length, "x");
+            field.remove(field.length - 1, field.length);
+        }
+        const save = findChild(env.page, "saveButton");
+        verify(save === null || !save.visible, "Save is not offered for an unchanged field");
+        clickButton(env.page, "backButton");
+        wait(300);
+        const dialog = findChild(env.page, "unsavedDialog");
+        verify(dialog === null || !dialog.opened, "Back asks nothing");
+        compare(env.stack.depth, 1, "Back left the page");
+        verify(!env.session.dirty, "nothing was staged");
+    }
+}
