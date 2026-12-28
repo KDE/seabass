@@ -301,6 +301,9 @@ Page {
 
         RowLayout {
             Layout.fillWidth: true
+            // The headers are as wide as the list has them: without this they
+            // would hold the list at the width it had, past a narrower page.
+            Layout.minimumWidth: 0
             Layout.leftMargin: Theme.tightSpacing
             Layout.rightMargin: Theme.tightSpacing
             visible: root.shownCount > 0

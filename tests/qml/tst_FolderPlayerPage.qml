@@ -105,6 +105,21 @@ TestCase {
         saveScreenshot(page, "folder-player");
     }
 
+    // Where the last column ends, in the page.
+    function tableEnd(page) {
+        const header = findChild(page, "durationHeader");
+        return Math.round(header.mapToItem(page, header.width, 0).x);
+    }
+    function test_theTableIsAsWideAsThePage() {
+        const page = makeListedPage();
+        const end = tableEnd(page);
+        verify(end > 0 && end < 980, "ends at " + end);
+        for (const width of [700, 1300, 980]) {
+            page.width = width;
+            tryVerify(() => tableEnd(page) === end - 980 + width, 5000, "at " + width + " it ends at " + tableEnd(page));
+        }
+    }
+
     // Played as a file of a folder: no library, so nothing is looked up or
     // kept in one.
     function test_aDoubleClickPlays() {
