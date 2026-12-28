@@ -766,6 +766,29 @@ void runReview5(bool engineIsA, const std::string &order)
               "no advice to delete, not called the same loop" + said(plan));
         std::cout << name << " done\n";
     }
+    // Round 6 (review 5, S3): Engine holds a hot cue and a loop on pad 1,
+    // and rekordbox has no pad free to move the loop to. The question
+    // names the loop as Engine DJ's, with its place, not as "the loop on
+    // pad 1 in rekordbox": where rekordbox's pad 1 holds another loop,
+    // that one is not it.
+    for (const auto &[what, rekordboxLoop] : std::vector<std::pair<std::string, CuePoint>>{
+             {"rekordbox holds that loop on pad 1", loop(1, 120000.0, 122000.0)},
+             {"rekordbox holds another loop on pad 1", loop(1, 150000.0, 152000.0)}}) {
+        const std::string name = "r6-s3-no-room-names-engine-djs-loop (" + what + ")" + order;
+        std::vector<CuePoint> xCues{rekordboxLoop};
+        std::vector<CuePoint> eCues{hot(1, 10000.0), loop(1, 120000.0, 122000.0)};
+        for (int pad = 2; pad <= 8; ++pad) {
+            xCues.push_back(hot(pad, pad * 5000.0 + 10000.0));
+            eCues.push_back(hot(pad, pad * 5000.0 + 10000.0));
+        }
+        const SyncPlan plan = planOf(side("rekordbox", xCues), side("engine", eCues), engineIsA);
+        check(plan.needsChoice && plan.reason == SyncPlan::Reason::LoopOnOtherPad, name, "a question" + said(plan));
+        check(contains(plan.reasonText, "Engine DJ's hot cue (0:10.000) and loop (2:00.000 to 2:02.000) would share "
+                                        "pad 1 in rekordbox, and a player shows only one"),
+              name, "the loop named as Engine DJ's, with its place" + said(plan));
+        check(!contains(plan.reasonText, "and the loop on pad"), name, "no \"and the loop on pad\"" + said(plan));
+        std::cout << name << " done\n";
+    }
     // 4 (review 4, S1): the last check holds out no ordinary track.
     // A hot loop and a memory loop with one start and two ends: Engine's
     // import keeps the hot one (one loop per start), so the memory loop
