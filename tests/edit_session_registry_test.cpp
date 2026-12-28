@@ -3375,6 +3375,39 @@ int main(int argc, char **argv)
             expect("a chain of names", {"make N", "b", "a", "rename P", "into R", "out of N", "into N", "delete R"});
             session->discard();
 
+            // Both halves of a move follow, though the add names nothing
+            // that is renamed: a cancel between them lets the second land.
+            stage(edit("y into F", "F"));
+            stage(edit("y out of P", "P", {QStringLiteral("test:y into F")}));
+            stage(renamed("rename P", "P", "R"));
+            stage(edit("z into G", "G"));
+            stage(edit("z out of R", "R", {QStringLiteral("test:z into G")}));
+            again(edit("y into F", "F"));
+            again(edit("y out of P", "P", {QStringLiteral("test:y into F")}));
+            expect("a move goes whole", {"y into F", "y out of P", "rename P", "z into G", "z out of R"});
+            session->discard();
+
+            // Into one playlist, both: its own add stays ahead of it.
+            stage(edit("y into G", "G"));
+            stage(edit("y out of P", "P", {QStringLiteral("test:y into G")}));
+            stage(renamed("rename P", "P", "R"));
+            stage(edit("z into G", "G"));
+            stage(edit("z out of R", "R", {QStringLiteral("test:z into G")}));
+            again(edit("y into G", "G"));
+            again(edit("y out of P", "P", {QStringLiteral("test:y into G")}));
+            expect("not its own add", {"y into G", "y out of P", "rename P", "z into G", "z out of R"});
+            session->discard();
+
+            // A name that only reads as if it were inside.
+            stage(edit("a", "Set"));
+            stage(renamed("rename Set", "Set", "Old"));
+            stage(made("make Set/2", "Set/2"));
+            stage(edit("into Set/2", "Set/2"));
+            stage(edit("into Old/2", "Old/2"));
+            again(edit("a", "Set"));
+            expect("a name with a slash", {"make Set/2", "into Set/2", "into Old/2", "a", "rename Set"});
+            session->discard();
+
             // Deleted and made anew by its name: the delete is not of the
             // playlist it edits, and stays ahead.
             stage(gone("delete P", "P"));
