@@ -34,6 +34,7 @@
 #include <vector>
 
 #include "application/ports/cancellation_token.hpp"
+#include "application/path_key.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/restore_backups_change.hpp"
@@ -256,8 +257,9 @@ class LetsGoBetween
 {
 public:
     enum class When { AfterALook, BeforeAQuestion };
-    LetsGoBetween(fs::path file, When when, int nth, std::string theirs)
-        : m_file(std::move(file)), m_when(when), m_nth(nth), m_theirs(std::move(theirs)), m_old(fs::file_time_type::clock::now() - 1h)
+    // `ago`: how old its time is; below zero it is ahead of the clock.
+    LetsGoBetween(fs::path file, When when, int nth, std::string theirs, std::chrono::hours ago = 1h)
+        : m_file(std::move(file)), m_when(when), m_nth(nth), m_theirs(std::move(theirs)), m_old(fs::file_time_type::clock::now() - ago)
     {
         infrastructure::fileTimeHooksForTesting() = {[this](const fs::path &path, fs::file_time_type real) {
             const std::lock_guard<std::recursive_mutex> lock(m_lock);
@@ -309,6 +311,7 @@ public:
         m_refuses = refusesReplace;
     }
     bool letGo() const { return m_letGo; }
+    fs::file_time_type time() const { return m_old; }
 
 private:
     void count(When what)
@@ -1153,6 +1156,16 @@ int main()
                 check(engineDj.letGo() && since == ContentStamp::Since::Changed, at(when, 1) + ", the stamp: Changed, not Same");
             }
             {
+                // Its time is ahead of the clock and was seen to tell (#517).
+                write(stick.db, stick.dbBefore);
+                LetsGoBetween engineDj(stick.db, when, 1, theirs, -1h);
+                ContentStamp stamp = ContentStamp::of(stick.db);
+                stamp.goByTimesAhead({{application::normalizedPathKey(pathToUtf8(stick.db)), engineDj.time()}}, stick.db);
+                engineDj.open();
+                const auto since = stamp.contentSince(stick.db, now());
+                check(engineDj.letGo() && since == ContentStamp::Since::Changed, at(when, 1) + ", a time ahead: Changed, not Same");
+            }
+            {
                 write(stick.db, stick.dbBefore);
                 LetsGoBetween engineDj(stick.db, when, 1, theirs);
                 infrastructure::LibraryWatch watch([] { return false; });
@@ -1200,6 +1213,59 @@ int main()
         OpenElsewhere open(stick.db, 300ms);
         check(infrastructure::writeFileDurablyAtomic(pathToUtf8(stick.db), "ours") && read(stick.db) == "ours",
               "let go of with nothing written: the write that waited goes through");
+    }
+    {
+        // Windows can't say who has it, and the question a person waits for
+        // found it held once: that answer stays after it was let go of, and
+        // keeps no write from being tried.
+        const Stick stick("let_go_between_question");
+        std::atomic<bool> held{true};
+        infrastructure::whoHasOpenForTesting() = [&](const std::string &path) -> std::optional<infrastructure::FileHolders> {
+            return path == pathToUtf8(stick.db)
+                ? std::optional(infrastructure::FileHolders{infrastructure::FileHolders::Answer::CannotTell, {}})
+                : std::nullopt;
+        };
+        infrastructure::openWithoutSharingForTesting() = [&](const std::string &) -> std::optional<bool> { return held.load(); };
+        std::atomic<int> refused{0};
+        infrastructure::fileIsOpenForTesting() = [&](const std::string &path) {
+            held = held && !(path == pathToUtf8(stick.db) && ++refused > 3);
+            return held && path == pathToUtf8(stick.db);
+        };
+        {
+            const infrastructure::HeldOpenQuestion question;
+            check(infrastructure::fileIsHeldOpenForAPerson(pathToUtf8(stick.db)), "a held library nobody can tell about: held");
+            check(infrastructure::writeFileDurablyAtomic(pathToUtf8(stick.db), "ours") && read(stick.db) == "ours" && !held,
+                  "and written once it is let go of: " + infrastructure::lastReplaceNote());
+        }
+        infrastructure::whoHasOpenForTesting() = nullptr;
+        infrastructure::openWithoutSharingForTesting() = nullptr;
+        infrastructure::fileIsOpenForTesting() = nullptr;
+    }
+    // The undo copy waits for export.pdb, and m.db is let go of meanwhile
+    // with nothing written: only its time moved, and the save goes on.
+    for (const When when : {When::AfterALook, When::BeforeAQuestion}) {
+        for (int nth = 1; nth <= 3; ++nth) {
+            const Stick stick("let_go_between_undo_copy");
+            LetsGoBetween engineDj(stick.db, when, nth, {});
+            std::atomic<int> asked{0};
+            infrastructure::fileIsOpenForTesting() = [&](const std::string &path) {
+                if (path != pathToUtf8(stick.pdb)) {
+                    return false;
+                }
+                if (++asked == 2) {
+                    engineDj.open();
+                }
+                return asked < 4;
+            };
+            infrastructure::fileIsUnreadableForTesting() = [&](const std::string &path) {
+                return path == pathToUtf8(stick.pdb) && asked < 4;
+            };
+            bool ran = false;
+            const SaveLoopResult result = stick.save(writesBoth(stick, ran));
+            letGo();
+            check(engineDj.letGo() && ran && result.error.isEmpty(),
+                  at(when, nth) + ", noted before the undo copy waited, nothing written: saved: " + result.error.toStdString());
+        }
     }
     // Through a save: the commit of a scratch copy, and the write of a
     // change. Let go of without a write the time moves as well, and that is
