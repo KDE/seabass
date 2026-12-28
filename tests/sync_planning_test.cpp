@@ -799,14 +799,24 @@ void runReview5(bool engineIsA, const std::string &order)
               {loop(1, 120000.0, 122000.0)},
               {hot(1, 10000.0), loop(1, 150000.0, 152000.0), loop(2, 120000.0, 122000.0)},
               "rekordbox's cues are not offered here: Engine DJ's loop on pad 2 at 2:00.000 would go. To use them, "
-              "delete or move that loop in Browse Library, then Sync again."}}) {
+              "delete or move that loop in Browse Library, then Sync again."},
+             {"lost, no pad free",
+              {loop(1, 120000.0, 122000.0), hot(3, 30000.0), hot(4, 40000.0), hot(5, 50000.0), hot(6, 60000.0),
+               hot(7, 70000.0), hot(8, 80000.0)},
+              {hot(1, 10000.0), loop(1, 150000.0, 152000.0), loop(2, 120000.0, 122000.0), hot(3, 30000.0),
+               hot(4, 40000.0), hot(5, 50000.0), hot(6, 60000.0), hot(7, 70000.0), hot(8, 80000.0)},
+              "Engine DJ's cues put the hot cue there and take the loop off rekordbox, so it stays on Engine DJ only. "
+              "Or clear a pad in Browse Library, then Sync again. rekordbox's cues are not offered here: Engine DJ's "
+              "loop on pad 2 at 2:00.000 would go. To use them, delete or move that loop in Browse Library, then Sync "
+              "again."}}) {
         const std::string name = "r5-s3-withheld-answer-says-why (" + what + ")" + order;
         const SyncPlan plan = planOf(side("rekordbox", xCues), side("engine", eCues), engineIsA);
         const bool rekordboxOffered = engineIsA ? plan.offersB : plan.offersA;
         check(plan.needsChoice && !rekordboxOffered && (engineIsA ? plan.offersA : plan.offersB), name,
               "rekordbox's answer only is taken away" + said(plan));
         check(contains(plan.reasonText, says), name, "says \"" + says + "\"" + said(plan));
-        check(!contains(plan.reasonText, "If rekordbox wins") && !contains(plan.reasonText, "without losing a loop"),
+        check(!contains(plan.reasonText, "If rekordbox wins") && !contains(plan.reasonText, "without losing a loop")
+                  && !contains(plan.reasonText, "rekordbox's cues put") && !contains(plan.reasonText, "rekordbox's cues take"),
               name, "says nothing of what the answer not offered would take" + said(plan));
         std::cout << name << " done\n";
     }
