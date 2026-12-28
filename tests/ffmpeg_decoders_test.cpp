@@ -342,6 +342,28 @@ int main(int argc, char **argv)
     const std::filesystem::path scratch = seabass::testing::scratchRoot() / "ffmpeg-decoders";
     std::filesystem::create_directories(scratch);
     const std::string longWav = seabass::pathToUtf8(scratch / "long-ramp.wav");
+    // The question comes between pieces of a large cover too, not once
+    // before all of it: a slow drive would be busy with it for long.
+    {
+        const std::string cover = std::string(1, '\0') + "image/jpeg" + std::string("\0\3\0", 3) + "\xff\xd8\xff" + std::string(1000000, 'c');
+        const auto bigEndian = [](std::size_t n, int bits) {
+            std::string out;
+            for (int i = 3; i >= 0; --i) {
+                out += static_cast<char>((n >> (bits * i)) & ((1U << bits) - 1U));
+            }
+            return out;
+        };
+        const std::string frame = "APIC" + bigEndian(cover.size(), 8) + std::string(2, '\0') + cover;
+        std::ofstream file(scratch / "cover.mp3", std::ios::binary);
+        file << "ID3" << std::string("\3\0\0", 3) << bigEndian(frame.size(), 7) << frame << std::string(5000, '\0');
+        file.close();
+        int asked = 0;
+        const FfmpegAudioReader reader(seabass::pathToUtf8(scratch / "cover.mp3"), [&] {
+            ++asked;
+            return false;
+        });
+        check(asked >= 20, "a cover of a megabyte is read in pieces, asked " + std::to_string(asked) + " times");
+    }
     check(writeLongWav(scratch / "long-ramp.wav", 60), "the long WAV is written");
     for (const std::string &path : {longWav, longFile}) {
         const ReadOutcome whole = readInterrupted(path, 0);

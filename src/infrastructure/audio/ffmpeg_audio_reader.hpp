@@ -34,7 +34,8 @@ public:
     // nothing more and error() says the read failed. It is how a caller
     // keeps its timeout and its cancel on a stick that has stopped
     // answering, where a read would otherwise last as long as the
-    // system lets it. Called often; it should be quick.
+    // system lets it. Called often, before every read: it should be
+    // quick, or take its time to hold the reading up.
     explicit FfmpegAudioReader(const std::string &absoluteFilePath, std::function<bool()> interrupted = {});
 
     // The libraries doing the decoding, for a record of which decoder a

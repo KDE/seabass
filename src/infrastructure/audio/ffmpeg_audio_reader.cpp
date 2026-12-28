@@ -414,6 +414,9 @@ FfmpegAudioReader::FfmpegAudioReader(const std::string &absoluteFilePath, std::f
         return 0;
     };
     d->format->interrupt_callback.opaque = d.get();
+    // A large cover or index is otherwise one read of megabytes, and the
+    // question above comes before a read only. As much as FFmpeg's buffer.
+    av_dict_set(&options, "blocksize", "32768", 0);
     int result = avformat_open_input(&d->format, absoluteFilePath.c_str(), nullptr, &options);
     av_dict_free(&options);
     if (result < 0) {
