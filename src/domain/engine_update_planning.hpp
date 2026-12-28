@@ -131,6 +131,13 @@ enum class EngineUpdateReason {
     NoBaselineValuesDiffer,  // a rating or a comment, both set and different: conflict
     NoBaselineEngineValue,   // a rating or a comment only Engine has: kept, removing it is unattributed
     NoBaselineCues,          // cues without a record: what SyncPlanner::plan decides (Sync Cue Points)
+    // Engine holds a hot cue and a loop on one pad of the track (#516),
+    // which rekordbox cannot: Sync Cue Points reads such a loop under the
+    // pad it has in rekordbox, which the record's pad by pad merge does not
+    // know. A track Sync Cue Points has something to do for is held out
+    // here, its record kept, never ticked; the row says to sync its cues
+    // there. Nothing to do: no row.
+    LoopBesideHotCueHeldOut,
     NoBaselineRenameGuess,   // an Engine-only playlist that looks like this one renamed: conflict
     // An Engine pad sits where rekordbox had a memory cue it no longer
     // has, on a pad Engine DJ's import would not have given it

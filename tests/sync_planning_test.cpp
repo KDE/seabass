@@ -357,11 +357,130 @@ void runReview2(bool engineIsA, const std::string &order)
     }
 }
 
+CuePoint memoryCue(double ms)
+{
+    CuePoint c;
+    c.kind = CuePoint::Kind::Memory;
+    c.positionMs = ms;
+    return c;
+}
+
+CuePoint memoryLoop(double ms, double endMs)
+{
+    CuePoint c = memoryCue(ms);
+    c.isLoop = true;
+    c.loopEndMs = endMs;
+    return c;
+}
+
+bool holds(const std::vector<CuePoint> &cues, const CuePoint &want)
+{
+    return std::any_of(cues.begin(), cues.end(), [&](const CuePoint &c) {
+        return c.kind == want.kind && c.isLoop == want.isLoop && std::abs(c.positionMs - want.positionMs) < 1.0
+            && (c.kind != CuePoint::Kind::Hot || c.hotCueNumber == want.hotCueNumber)
+            && (!c.isLoop || std::abs(c.loopEndMs - want.loopEndMs) < 1.0);
+    });
+}
+
+// Every way out of a plan, applied as a save would, then planned again.
+void settlesAfterEveryAnswer(const Track &x, const Track &e, bool engineIsA, const std::string &name)
+{
+    const SyncPlan plan = planOf(x, e, engineIsA);
+    if (quiet(plan)) {
+        return;
+    }
+    std::vector<std::pair<std::string, std::pair<bool, std::vector<CuePoint>>>> ways;
+    if (!plan.needsChoice) {
+        ways.push_back({"the write", {plan.direction == toE(engineIsA), plan.cuesToApply}});
+    } else {
+        ways.push_back({"Engine's answer", {false, ontoX(plan, engineIsA)}});
+        ways.push_back({"rekordbox's answer", {true, ontoE(plan, engineIsA)}});
+        if (!plan.cuesIfKeepBoth.empty()) {
+            ways.push_back({"Keep both", {plan.keepBothDirection == toE(engineIsA), plan.cuesIfKeepBoth}});
+        }
+    }
+    for (const auto &[answer, write] : ways) {
+        Track x2 = x;
+        Track e2 = e;
+        (write.first ? e2 : x2).cues = write.second;
+        const SyncPlan again = planOf(x2, e2, engineIsA);
+        check(quiet(again), name + ", " + answer, "the next Sync is quiet" + said(again));
+    }
+}
+
+// Round 3 of the review (M2, M3).
+void runReview3(bool engineIsA, const std::string &order)
+{
+    // M3: rekordbox holds a hot loop and a memory loop at one place, as it
+    // often does. Engine's loop 1 beside its hot cue 1 is that hot loop on
+    // pad 3: nothing to do.
+    {
+        const std::string name = "m3-hot-loop-and-memory-loop-at-one-place" + order;
+        const Track x = side("rekordbox", {hot(1, 1000.0), loop(3, 2268.0, 2721.0), memoryLoop(2268.0, 2721.0)});
+        const Track e = side("engine", {hot(1, 1000.0), loop(1, 2268.0, 2721.0)});
+        const SyncPlan plan = planOf(x, e, engineIsA);
+        check(quiet(plan) && plan.padPairs == 0, name, "nothing to do" + said(plan));
+        settlesAfterEveryAnswer(x, e, engineIsA, name);
+        std::cout << name << " done\n";
+    }
+    // M3: only the memory loop in rekordbox. Engine's loop 1 is that memory
+    // loop as Engine holds it: nothing to do, and never renumbered.
+    {
+        const std::string name = "m3-memory-loop-only" + order;
+        const Track x = side("rekordbox", {hot(1, 1000.0), memoryLoop(2268.0, 2721.0)});
+        const Track e = side("engine", {hot(1, 1000.0), loop(1, 2268.0, 2721.0)});
+        const SyncPlan plan = planOf(x, e, engineIsA);
+        check(quiet(plan), name, "nothing to do" + said(plan));
+        settlesAfterEveryAnswer(x, e, engineIsA, name);
+        for (const auto *list : {&ontoE(plan, engineIsA), &plan.cuesToApply}) {
+            check(list->empty() || hasLoop(*list, 1, 2268.0, 2721.0), name, "Engine's loop stays loop 1");
+        }
+        // rekordbox's pad 1 empty: Engine's hot cue 1 goes there, the loop
+        // stays the memory loop, and then it is quiet.
+        const Track empty = side("rekordbox", {memoryLoop(2268.0, 2721.0)});
+        const SyncPlan first = planOf(empty, e, engineIsA);
+        check(noWriteMakesAPair(first, engineIsA), name + " pad 1 empty", "no pair" + said(first));
+        settlesAfterEveryAnswer(empty, e, engineIsA, name + " pad 1 empty");
+        std::cout << name << " done\n";
+    }
+
+    // M2: no pad is free for the loop beside the hot cue 3 the DJ set on
+    // the Prime, so Sync asks. rekordbox's answer takes hot cue 3 off
+    // Engine and nothing else: Engine's pads 5 to 7 (rekordbox's memory
+    // cues), its cue point and its own hot cue 8 all stay.
+    {
+        const std::string name = "m2-no-free-pad-rekordbox-answer-keeps-engine" + order;
+        const Track x = side("rekordbox", {hot(1, 1000.0), hot(2, 2000.0), loop(3, 2268.0, 2721.0), hot(4, 4000.0),
+                                           memoryCue(40000.0), memoryCue(50000.0), memoryCue(60000.0)});
+        const Track e = side("engine", {hot(1, 1000.0), hot(2, 2000.0), hot(3, 8000.0), hot(4, 4000.0),
+                                        loop(1, 2268.0, 2721.0), hot(5, 40000.0), hot(6, 50000.0), hot(7, 60000.0),
+                                        hot(8, 70000.0), memoryCue(15000.0)});
+        const SyncPlan plan = planOf(x, e, engineIsA);
+        check(plan.needsChoice, name, "asked" + said(plan));
+        check(noWriteMakesAPair(plan, engineIsA), name, "no answer makes a pair" + said(plan));
+        const std::vector<CuePoint> &other = ontoE(plan, engineIsA);
+        for (const CuePoint &want : {hot(1, 1000.0), hot(2, 2000.0), hot(4, 4000.0), loop(1, 2268.0, 2721.0),
+                                     hot(5, 40000.0), hot(6, 50000.0), hot(7, 60000.0), hot(8, 70000.0),
+                                     memoryCue(15000.0)}) {
+            check(holds(other, want), name,
+                  "rekordbox's answer keeps Engine's " + std::string(want.kind == CuePoint::Kind::Memory ? "cue point" : "pad ")
+                      + (want.kind == CuePoint::Kind::Memory ? "" : std::to_string(want.hotCueNumber)) + " at "
+                      + formatCuePosition(want.positionMs));
+        }
+        check(!cueOnPad(other, 3), name, "rekordbox's answer takes hot cue 3 off Engine");
+        check(std::none_of(other.begin(), other.end(),
+                           [](const CuePoint &c) { return c.kind == CuePoint::Kind::Memory && c.positionMs != 15000.0; }),
+              name, "no raw memory cue of rekordbox's onto Engine");
+        std::cout << name << " done\n";
+    }
+}
+
 void run()
 {
     for (const bool engineIsA : {false, true}) {
         const std::string order = engineIsA ? " [Engine as A]" : " [Engine as B]";
         runReview2(engineIsA, order);
+        runReview3(engineIsA, order);
 
         // 1. displaced-loop-same: Engine's loop 1 is rekordbox's loop 3, at
         // the same place: agreement, nothing written. Colour never decides.

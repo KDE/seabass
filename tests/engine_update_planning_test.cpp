@@ -665,8 +665,66 @@ int main()
         expectNothing(plan(w, baselineOf(w)), "record from after the Sync");
         World before = cuePair({hot(1, 10000)}, {hot(1, 10000), hotLoop(1, 30251, 32251)});
         expectNothing(plan(w, baselineOf(before)), "record from before the Sync");
+        // Nothing to do: not even a row that holds it out.
+        if (!plan(w, baselineOf(w)).engineOwnKept.empty()) {
+            ++failed;
+            std::cerr << "FAILED moved loop: nothing to do is quiet, no row\n";
+        }
         assert(failed == 0);
         std::cout << "a loop Sync moved to another pad stays there OK\n";
+    }
+    // #516 (round 3, M1): such a track is planned by Sync Cue Points' rules,
+    // which know no record, so a deletion made in rekordbox would read as a
+    // cue only Engine has and go back. The page writes nothing for such a
+    // track: it holds its cues out and names Sync Cue Points. Here hot cue 5
+    // and a memory cue (Engine's pad 2) were rekordbox's own, and the DJ
+    // deleted both in rekordbox.
+    {
+        int failed = 0;
+        const auto expect = [&failed](bool ok, const std::string &what) {
+            if (!ok) {
+                ++failed;
+                std::cerr << "FAILED deleted in rekordbox beside a moved loop: " << what << "\n";
+            }
+        };
+        const World recorded = cuePair({hot(1, 10000), hotLoop(3, 30251, 32251), hot(5, 60000), mem(80000)},
+                                       {hot(1, 10000), hotLoop(1, 30251, 32251), hot(2, 80000), hot(5, 60000)});
+        RekordboxBaseline base = baselineOf(recorded);
+        setOrigin(base, ValueOrigin::Rekordbox);
+        World w = recorded;
+        w.rekordbox[0].cues = {hot(1, 10000), hotLoop(3, 30251, 32251)};
+        const auto p = plan(w, base);
+        for (const auto &edit : p.cuesToRekordbox) {
+            for (const CuePoint &cue : edit.plan.cuesToApply) {
+                expect(!(cue.kind == CuePoint::Kind::Hot && !cue.isLoop && cue.hotCueNumber == 5),
+                       "hot cue 5 does not come back onto rekordbox");
+                expect(!(cue.kind == CuePoint::Kind::Hot && !cue.isLoop && cue.positionMs == 80000),
+                       "the memory cue does not come back as a hot cue");
+            }
+        }
+        expect(p.cuesToRekordbox.empty() && p.cuesToEngine.empty() && p.conflicts.empty(),
+               "no write and no question for the track (" + std::to_string(p.cuesToRekordbox.size()) + " onto rekordbox, "
+                   + std::to_string(p.cuesToEngine.size()) + " onto Engine, " + std::to_string(p.conflicts.size())
+                   + " conflicts)");
+        const auto held = std::find_if(p.engineOwnKept.begin(), p.engineOwnKept.end(), [](const EngineOwnItem &kept) {
+            return kept.header.reason == EngineUpdateReason::LoopBesideHotCueHeldOut;
+        });
+        expect(held != p.engineOwnKept.end(), "one row holds the track's cues out");
+        if (held != p.engineOwnKept.end()) {
+            expect(held->header.reasonText.find("Sync Cue Points") != std::string::npos,
+                   "its reason names Sync Cue Points: " + held->header.reasonText);
+            expect(!held->header.checkedByDefault, "never ticked");
+            // The record keeps the track's cues as they were: the items of
+            // the deleted pad and memory cue are among the row's.
+            const auto covers = [&](const std::string &key) {
+                return std::any_of(held->header.cueItems.begin(), held->header.cueItems.end(),
+                                   [&](const CueItemState &item) { return item.key == key; });
+            };
+            expect(covers("cue:hot:5:music/a.mp3"), "the row covers pad 5");
+            expect(covers(cueItemKey("music/a.mp3", mem(80000))), "the row covers the memory cue");
+        }
+        assert(failed == 0);
+        std::cout << "a deletion in rekordbox beside a moved loop is not undone OK\n";
     }
 
     // R equals E: nothing, with or without a baseline.
