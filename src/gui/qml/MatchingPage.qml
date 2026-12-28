@@ -1194,11 +1194,12 @@ ColumnLayout {
                         root.wheelHoverRelationLabel = hovering ? relationLabel : ""
                 }
                 IconToolButton {
-                    text: "Track details"
+                    objectName: "candidateInfoButton"
+                    text: "About this match"
                     iconName: "help-about"
                     Layout.preferredWidth: Theme.iconSizeSmall
                     ToolTip.visible: hovered
-                    ToolTip.text: "Track details"
+                    ToolTip.text: "About this match"
                     onClicked: candidateInfoPopup.showFor(candidateDelegate.modelData)
                 }
                 // The same menu a Browse row has: merge, find matching
