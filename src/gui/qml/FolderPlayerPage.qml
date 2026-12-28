@@ -73,7 +73,7 @@ Page {
     readonly property string noPlaylist: ""
     function playsThisList() {
         return root.playsFolder
-            && (root.playbackController.queueList()?.playlistPath ?? root.noPlaylist) === root.controller.playlistPath;
+            && root.playbackController.queuePlaylistPath() === root.controller.playlistPath;
     }
     function chooseList(playlistPath) {
         if (root.playsFolder && root.followed) {
@@ -250,6 +250,7 @@ Page {
             objectName: "folderPathLabel"
             Layout.fillWidth: true
             text: root.controller.folderPath
+            textFormat: Text.PlainText
             elide: Text.ElideMiddle
             color: Theme.text
         }
@@ -559,6 +560,7 @@ Page {
                                     objectName: "rowTitle"
                                     Layout.preferredWidth: root.titleWidth
                                     text: row.title
+                                    textFormat: Text.PlainText
                                     elide: Text.ElideRight
                                     color: Theme.text
                                     font.weight: rowCover.isCurrentTrack ? Font.DemiBold : Font.Normal
@@ -567,6 +569,7 @@ Page {
                                     objectName: "rowArtist"
                                     Layout.preferredWidth: root.artistWidth
                                     text: row.artist.length > 0 ? row.artist : "-"
+                                    textFormat: Text.PlainText
                                     elide: Text.ElideRight
                                     color: Theme.textMuted
                                 }
@@ -574,6 +577,7 @@ Page {
                                     objectName: "rowAlbum"
                                     Layout.preferredWidth: root.albumWidth
                                     text: row.album.length > 0 ? row.album : "-"
+                                    textFormat: Text.PlainText
                                     elide: Text.ElideRight
                                     color: Theme.textMuted
                                 }

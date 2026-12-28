@@ -492,6 +492,7 @@ TestCase {
         compare(titles(page).join(), "two.wav,one.wav");
         compare(findChild(page, "progressLabel").text, "2 tracks");
         verify(findChild(page, "notesLabel").text.startsWith("1 track of this playlist was not found: lost.wav."));
+        tryVerify(() => tableEnd(page) < page.width, 5000, "the table ends at " + tableEnd(page));
         saveScreenshot(page, "folder-player-playlist");
         rowFor(page, "two.wav").play();
         compare(player.hasPrevious, false);
@@ -510,6 +511,44 @@ TestCase {
         mouseClick(findChild(state, "emptyStateAction"));
         compare(titles(page).length, 3);
         compare(state.visible, false);
+    }
+
+    // A track from elsewhere is a row like any other, and only in its playlist.
+    function test_aTrackFromElsewhereIsPlayed() {
+        const page = makePlaylistPage();
+        const elsewhere = stickFixture.scratchDirectory();
+        verify(artworkFixture.writeBeatWav(elsewhere + "/far away.wav", 30, 120));
+        verify(stickFixture.writeText(page.controller.folderPath + "/Friday.m3u8",
+                                      "two.wav\n" + elsewhere + "/far away.wav\none.wav\n"));
+        choose(page, "Friday");
+        compare(titles(page).join(), "two.wav,far away.wav,one.wav");
+        compare(findChild(page, "notesLabel").text, "");
+        tryVerify(() => tableEnd(page) < page.width, 5000, "the table ends at " + tableEnd(page));
+        saveScreenshot(page, "folder-player-playlist-elsewhere");
+        rowFor(page, "far away.wav").play();
+        compare(player.title, "far away.wav");
+        compare(player.hasPrevious, true);
+        choose(page, "All Tracks");
+        compare(titles(page).join(), "one.wav,three.wav,two.wav");
+        compare(player.title, "far away.wav");
+        player.next();
+        compare(player.title, "one.wav");
+        compare(player.hasNext, false, "the playlist ends here");
+    }
+
+    // The playlist file goes while a track of it plays, and is chosen again.
+    function test_theMusicGoesOnWithoutItsPlaylistFile() {
+        const page = makePlaylistPage();
+        choose(page, "Saturday");
+        rowFor(page, "three.wav").play();
+        verify(browseFixture.removeFile(page.controller.folderPath + "/Saturday.m3u8"));
+        choose(page, "Saturday");
+        compare(findChild(page, "playlistErrorState").visible, true);
+        verify(page.controller.playlistError.startsWith("This playlist could not be read."), page.controller.playlistError);
+        compare(player.title, "three.wav");
+        compare(player.hasNext, true);
+        player.next();
+        compare(player.title, "two.wav");
     }
 
     function test_theKeyboardChoosesAPlaylist() {

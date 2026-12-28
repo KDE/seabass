@@ -113,7 +113,7 @@ QString folderFileNotFoundMessage(const QString &filePath)
 {
     return QStringLiteral("This file cannot be opened: %1. It may have been moved or deleted, or its drive may not be "
                           "connected. Open the folder again to list what is there now.")
-        .arg(filePath.section(QLatin1Char('/'), -1));
+        .arg(filePath.section(QLatin1Char('/'), -1));  // path-ok: a file's path
 }
 
 // A whole list of files that will not play is not tried to its end: with no
@@ -130,7 +130,7 @@ QString folderFileUnplayableMessage(const QString &filePath, qsizetype tried)
     }
     return QStringLiteral("This file cannot be played: %1. It may be damaged, or of a kind Seabass cannot play. Choose "
                           "another track in the list.")
-        .arg(filePath.section(QLatin1Char('/'), -1));
+        .arg(filePath.section(QLatin1Char('/'), -1));  // path-ok: a file's path
 }
 
 // For tests: the extract worker's decode check answers "could not check",
@@ -2069,6 +2069,12 @@ void PlaybackController::keepQueue(QAbstractItemModel *list, const QString &form
     m_kept = Queue{list, format, libraryPath};
     listenTo(list);
     emit queueChanged();
+}
+
+QString PlaybackController::queuePlaylistPath() const
+{
+    const QAbstractItemModel *list = followed().model;
+    return list ? list->property("playlistPath").toString() : QString();
 }
 
 const PlaybackController::Queue &PlaybackController::followed() const

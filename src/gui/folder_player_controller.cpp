@@ -23,6 +23,7 @@
 #include "infrastructure/paths/online_only.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/playlist_file_reader.hpp"
+#include "infrastructure/stick_job_gate.hpp"
 #ifdef SEABASS_HAVE_TAGLIB
 #include "infrastructure/audio/taglib_metadata_probe.hpp"
 #endif
@@ -135,6 +136,51 @@ QString stickGoneNote()
 {
     return QStringLiteral("The stick with this folder was removed, so its music cannot be played now. "
                           "Plug it in, then open the folder again.");
+}
+
+// A name out of a file, which may be long, or have lines of its own.
+QString shortened(const QString &name)
+{
+    constexpr qsizetype Most = 80;
+    const QString line = name.simplified();
+    return line.size() <= Most ? line : line.left(Most - 3).trimmed() + QStringLiteral("...");
+}
+
+bool isOnServer(const std::string &path)
+{
+    return path.starts_with("//") || path.starts_with("\\\\");
+}
+
+std::string folderOf(const std::string &path)
+{
+    return path.substr(0, path.find_last_of("/\\"));
+}
+
+// Both normalized, with '/' between the names.
+bool isBelow(const std::string &path, const std::string &folder)
+{
+    const std::string root = domain::lexicallyJoined(folder, "");
+    return path.size() > root.size() && path.starts_with(root) && (root.ends_with('/') || path[root.size()] == '/');  // path-ok: files on disk
+}
+
+// Of the page's own: nobody picked the file here, as in the import.
+QString refusalText(domain::RefusalReason reason)
+{
+    switch (reason) {
+    case domain::RefusalReason::TooLarge:
+        return QStringLiteral("This playlist is too large to be read here. Split it into smaller playlists in the program it "
+                              "was made in.");
+    case domain::RefusalReason::Stream:
+        return QStringLiteral("This playlist is an internet stream. Only music files are played here.");
+    case domain::RefusalReason::NoEntries:
+        return QStringLiteral("This playlist is empty. Add tracks to it in the program it was made in, then choose it again.");
+    case domain::RefusalReason::NotReadable:
+        return QStringLiteral("This playlist could not be read. Check that it is still there, then choose it again.");
+    case domain::RefusalReason::Damaged:
+        break;
+    }
+    return QStringLiteral("This playlist file is damaged or of a kind Seabass cannot read. Export it again from the program it "
+                          "was made in.");
 }
 
 QString countOf(std::size_t count, const char *one, const char *many)
@@ -667,11 +713,15 @@ FolderPlayerController::PlaylistRead FolderPlayerController::readPlaylist(const 
     PlaylistRead read;
     const domain::ParsedPlaylist parsed = infrastructure::readPlaylistFile(playlistPath);
     if (!parsed.refusal.empty()) {
-        read.refusal = QString::fromStdString(parsed.refusal);
+        read.refusal = refusalText(parsed.refusalReason);
         return read;
     }
     domain::ResolveFacts facts = infrastructure::diskResolveFacts(std::move(folderFiles), {folder},
                                                                   application::normalizedPathKey);
+    // No link followed to see whether it ends in the folder: that asks the
+    // disk about every file in it, minutes on a slow one. A track named by
+    // way of a link plays all the same, as one from elsewhere.
+    facts.canonical = {};
     // Every track outside the folder is a question to a disk, which may be slow.
     facts.exists = [exists = std::move(facts.exists), &cancel](const std::string &path) {
         cancel.throwIfCancelled();
@@ -713,7 +763,11 @@ FolderPlayerController::PlaylistRead FolderPlayerController::readPlaylist(const 
             break;
         case EntryMatch::Missing: {
             const domain::Location location = domain::classifyLocation(entry.entry.location);
-            if (location.kind == domain::LocationKind::Unc) {
+            // On a server a name like "../other/a.mp3" leads to the server
+            // too, and was never asked about.
+            const bool leadsToServer = location.kind == domain::LocationKind::Relative && isOnServer(playlistPath)
+                && !isBelow(domain::lexicallyJoined(folderOf(playlistPath), location.path), folder);
+            if (location.kind == domain::LocationKind::Unc || leadsToServer) {
                 ++read.onServers;
                 break;
             }
@@ -721,7 +775,7 @@ FolderPlayerController::PlaylistRead FolderPlayerController::readPlaylist(const 
             const std::string name =
                 entry.entry.displayTitle.empty() ? fileNameOf(location.path) : entry.entry.displayTitle;
             if (!name.empty() && read.missing.size() < MostNamed) {
-                read.missing << QString::fromStdString(name);
+                read.missing << shortened(QString::fromStdString(name));
             }
             break;
         }
@@ -808,7 +862,10 @@ void FolderPlayerController::readTagsFrom(std::size_t first)
                 const std::string path = track.filePath.toStdString();
                 // The notes that count these are the folder's.
                 const int counted = first + batch.tracks.size() < inFolder ? 1 : 0;
-                if (onlineOnly(path)) {
+                if (infrastructure::StickJobGate::instance().readsRefused(pathFromUtf8(path))) {
+                    // On a stick that is being restored: its name stays. The
+                    // folder's own stick ends all of this when it goes.
+                } else if (onlineOnly(path)) {
                     // Opening it would download it, and with it, one after
                     // the other, a whole collection.
                     batch.onlineOnly += counted;

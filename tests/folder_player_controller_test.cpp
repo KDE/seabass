@@ -34,6 +34,7 @@
 #include "infrastructure/cleanup/audio_file_walk.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/stick_job_gate.hpp"
 #include "scratch_path.hpp"
 #include "wait_until.hpp"
 
@@ -250,6 +251,22 @@ void listsAPlaylist(const fs::path &scratch)
               && notes.at(4).startsWith(QStringLiteral("2 tracks are in this playlist more than once")),
           "what is left out is said: " + notes.join(QLatin1Char('|')).toStdString());
 
+    {
+        // A track on a stick that is being restored is listed, and not opened.
+        auto &gate = seabass::infrastructure::StickJobGate::instance();
+        const auto restored = gate.hold(outside, "restore", [](const std::string &path, const std::string &stick) {
+            return path.starts_with(stick);
+        });
+        gate.setReadsRefused(outside, true);
+        FolderPlayerController other;
+        other.openFolder(asQString(root));
+        check(finished(other), "the reading never ended");
+        other.choosePlaylist(asQString(root / "Late Set.m3u8"));
+        check(playlistRead(other) && other.listCount() == 5 && titles(other).at(2) == QStringLiteral("far.mp3")
+                  && titles(other).at(3) == QStringLiteral("Title a.mp3"),
+              "a stick being restored is read: " + titles(other).join(QLatin1Char('|')).toStdString());
+    }
+
     folder.sortByColumn(QStringLiteral("title"));
     check(titles(folder).first() == QStringLiteral("From Afar"), "a playlist sorts as the folder does");
     folder.setSearchText(QStringLiteral("title"));
@@ -282,8 +299,47 @@ void listsAPlaylist(const fs::path &scratch)
     check(playlistRead(folder) && folder.listCount() == 0 && !folder.playlistError().isEmpty() && folder.notes().size() == 1,
           "a playlist with nothing to play says so");
     folder.choosePlaylist(asQString(root / "no playlist.xspf"));
-    check(playlistRead(folder) && folder.playlistError().startsWith(QStringLiteral("This XSPF file is not valid XML")),
+    check(playlistRead(folder) && folder.playlistError().startsWith(QStringLiteral("This playlist file is damaged or of a kind")),
           "why a playlist was not read: " + folder.playlistError().toStdString());
+    // In the words of this page, for each way a file is refused.
+    for (const auto &[bytes, said] : std::initializer_list<std::pair<std::string, const char *>>{
+             {"a.mp3\n" + std::string(40 * 1024, 'x') + "\n", "This playlist is too large"},
+             {"#EXTM3U\n#EXT-X-VERSION:3\npart1.ts\n", "This playlist is an internet stream."},
+             {"#EXTM3U\n", "This playlist is empty."}}) {
+        audio::writeFile(root / "refused.m3u", bytes);
+        folder.choosePlaylist(asQString(root / "refused.m3u"));
+        check(playlistRead(folder) && folder.playlistError().startsWith(QLatin1String(said)),
+              std::string(said) + ": " + folder.playlistError().toStdString());
+    }
+    // A long name, with lines of its own, is one short piece of the note.
+    audio::writeFile(root / "refused.m3u", "#EXTINF:10," + std::string("Two\tWords ") + std::string(200, 'y') + "\ngone.mp3\na.mp3\n");
+    folder.choosePlaylist(asQString(root / "refused.m3u"));
+    check(playlistRead(folder) && folder.notes().size() == 1 && folder.notes().at(0).contains(QStringLiteral(": Two Words yyy"))
+              && folder.notes().at(0).contains(QStringLiteral("yyy...")) && folder.notes().at(0).size() < 200,
+          "a long name is shortened: " + folder.notes().join(QLatin1Char('|')).toStdString());
+    fs::remove(root / "refused.m3u");
+#if !defined(_WIN32)
+    // Named by way of a link into the folder: played as one from elsewhere,
+    // without asking the disk where each file of the folder really is.
+    fs::create_directory_symlink(root, outside / "link");
+    audio::writeFile(root / "linked.m3u", "../elsewhere/link/a.mp3\n");
+    folder.choosePlaylist(asQString(root / "linked.m3u"));
+    check(playlistRead(folder) && folder.listCount() == 1 && folder.rowOf(asQString(outside / "link" / "a.mp3")) == 0,
+          "a track named by way of a link is not in the list");
+    fs::remove(outside / "link");
+    fs::remove(root / "linked.m3u");
+    // A folder on a server: what is beside it there is not asked about, and
+    // not said to be gone. Two slashes, which this system reads as one.
+    audio::writeFile(root / "beside.m3u", "../elsewhere/far.mp3\na.mp3\ngone.mp3\n");
+    folder.openFolder(QLatin1Char('/') + asQString(root));
+    check(finished(folder), "the reading never ended");
+    folder.choosePlaylist(QLatin1Char('/') + asQString(root / "beside.m3u"));
+    check(playlistRead(folder) && folder.listCount() == 1 && folder.notes().size() == 2
+              && folder.notes().at(0).startsWith(QStringLiteral("1 track of this playlist was not found: gone.mp3."))
+              && folder.notes().at(1).startsWith(QStringLiteral("1 track is on a network server")),
+          "beside a folder on a server: " + folder.notes().join(QLatin1Char('|')).toStdString());
+    fs::remove(root / "beside.m3u");
+#endif
     folder.openFolder(asQString(root / "sub"));
     check(finished(folder) && folder.playlistPath().isEmpty() && folder.playlistError().isEmpty() && folder.playlists().size() == 1,
           "a playlist stays for the next folder");

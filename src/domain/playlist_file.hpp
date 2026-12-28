@@ -63,6 +63,9 @@ inline constexpr std::size_t MaxPlaylistFileBytes = 16u * 1024 * 1024;
 inline constexpr std::size_t MaxPlaylistLineBytes = 32u * 1024;
 inline constexpr std::size_t MaxPlaylistEntries = 100000;
 
+// Why a whole file is refused, for a page with words of its own.
+enum class RefusalReason { Damaged, TooLarge, Stream, NoEntries, NotReadable };
+
 struct ParsedPlaylist {
     PlaylistFormat format = PlaylistFormat::M3u;
     TextEncoding encoding = TextEncoding::Utf8;
@@ -76,6 +79,7 @@ struct ParsedPlaylist {
     // read (too large, a line too long, too many entries, an internet
     // stream, no entries). Entries are empty then.
     std::string refusal;
+    RefusalReason refusalReason = RefusalReason::Damaged;
 };
 
 ParsedPlaylist parseM3u(std::string_view bytes, PlaylistFormat format);  // M3u or M3u8

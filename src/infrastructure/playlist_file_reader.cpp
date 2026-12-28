@@ -39,11 +39,14 @@ const char *const NotRegularText = "This is not a playlist file Seabass can read
 const char *const UnreadableText = "This playlist file could not be read. Check that it is still there, then pick it again.";
 const char *const ChangedText = "This playlist file changed or disappeared while it was read, so it was not used. Pick it again.";
 
-domain::ParsedPlaylist refusedXspf(std::string reason)
+using domain::RefusalReason;
+
+domain::ParsedPlaylist refusedXspf(std::string text, RefusalReason reason = RefusalReason::Damaged)
 {
     domain::ParsedPlaylist out;
     out.format = domain::PlaylistFormat::Xspf;
-    out.refusal = std::move(reason);
+    out.refusal = std::move(text);
+    out.refusalReason = reason;
     return out;
 }
 
@@ -89,7 +92,7 @@ bool isRegularFile(const fs::path &p)
 domain::ParsedPlaylist parseXspf(std::string_view bytes)
 {
     if (bytes.size() > domain::MaxPlaylistFileBytes) {
-        return refusedXspf(TooBigText);
+        return refusedXspf(TooBigText, RefusalReason::TooLarge);
     }
     // Element names are matched by local name: XML namespaces and xml:base are
     // not interpreted, and a relative location is always relative to the
@@ -126,7 +129,7 @@ domain::ParsedPlaylist parseXspf(std::string_view bytes)
             if (atPlaylist && name == QLatin1String("title") && !haveTitleTag) {
                 const QString text = xml.readElementText(QXmlStreamReader::SkipChildElements);
                 if (tooLong(text)) {
-                    return refusedXspf(LineTooLongText);
+                    return refusedXspf(LineTooLongText, RefusalReason::TooLarge);
                 }
                 out.titleTag = trimmed(text.toUtf8().toStdString());
                 haveTitleTag = true;
@@ -148,7 +151,7 @@ domain::ParsedPlaylist parseXspf(std::string_view bytes)
                         return refusedXspf(NotXmlText);
                     }
                     if (tooLong(text)) {
-                        return refusedXspf(LineTooLongText);
+                        return refusedXspf(LineTooLongText, RefusalReason::TooLarge);
                     }
                     const std::string utf8 = trimmed(text.toUtf8().toStdString());
                     if (wantLocation) {
@@ -174,7 +177,7 @@ domain::ParsedPlaylist parseXspf(std::string_view bytes)
                     inTrack = false;
                     if (!current.location.empty()) {
                         if (out.entries.size() >= domain::MaxPlaylistEntries) {
-                            return refusedXspf(TooManyText);
+                            return refusedXspf(TooManyText, RefusalReason::TooLarge);
                         }
                         out.entries.push_back(std::move(current));
                     } else {
@@ -191,7 +194,7 @@ domain::ParsedPlaylist parseXspf(std::string_view bytes)
         return refusedXspf(NotXmlText);
     }
     if (out.entries.empty()) {
-        return refusedXspf(NoEntriesText);
+        return refusedXspf(NoEntriesText, RefusalReason::NoEntries);
     }
     return out;
 }
@@ -210,6 +213,7 @@ domain::ParsedPlaylist readPlaylistFile(const std::string &utf8Path, const std::
     const fs::file_status st = fs::status(path, ec);
     if (ec || st.type() == fs::file_type::not_found) {
         refusal.refusal = UnreadableText;
+        refusal.refusalReason = RefusalReason::NotReadable;
         return refusal;
     }
     if (st.type() != fs::file_type::regular) {
@@ -219,10 +223,12 @@ domain::ParsedPlaylist readPlaylistFile(const std::string &utf8Path, const std::
     const std::uintmax_t sizeBefore = fs::file_size(path, ec);
     if (ec) {
         refusal.refusal = UnreadableText;
+        refusal.refusalReason = RefusalReason::NotReadable;
         return refusal;
     }
     if (sizeBefore > domain::MaxPlaylistFileBytes) {
         refusal.refusal = TooBigText;
+        refusal.refusalReason = RefusalReason::TooLarge;
         return refusal;
     }
     const fs::file_time_type timeBefore = fs::last_write_time(path, ec);
@@ -232,6 +238,7 @@ domain::ParsedPlaylist readPlaylistFile(const std::string &utf8Path, const std::
         std::ifstream in(path, std::ios::binary);
         if (!in) {
             refusal.refusal = UnreadableText;
+            refusal.refusalReason = RefusalReason::NotReadable;
             return refusal;
         }
         // One byte past the cap, so a file that grew past it is noticed.
@@ -244,6 +251,7 @@ domain::ParsedPlaylist readPlaylistFile(const std::string &utf8Path, const std::
     }
     if (bytes.size() > domain::MaxPlaylistFileBytes) {
         refusal.refusal = TooBigText;
+        refusal.refusalReason = RefusalReason::TooLarge;
         return refusal;
     }
     std::error_code ec2;
@@ -252,6 +260,7 @@ domain::ParsedPlaylist readPlaylistFile(const std::string &utf8Path, const std::
     const fs::file_time_type timeAfter = fs::last_write_time(path, ec3);
     if (ec2 || ec3 || sizeAfter != sizeBefore || bytes.size() != sizeBefore || (!ec && timeAfter != timeBefore)) {
         refusal.refusal = ChangedText;
+        refusal.refusalReason = RefusalReason::NotReadable;
         return refusal;
     }
     if (*format == domain::PlaylistFormat::Xspf) {

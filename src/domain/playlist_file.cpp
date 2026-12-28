@@ -207,11 +207,12 @@ bool startsWithNoCase(std::string_view s, std::string_view prefix)
     return lowerAscii(s.substr(0, prefix.size())) == lowerAscii(prefix);
 }
 
-ParsedPlaylist refused(PlaylistFormat format, std::string reason)
+ParsedPlaylist refused(PlaylistFormat format, std::string text, RefusalReason reason = RefusalReason::Damaged)
 {
     ParsedPlaylist out;
     out.format = format;
-    out.refusal = std::move(reason);
+    out.refusal = std::move(text);
+    out.refusalReason = reason;
     return out;
 }
 
@@ -394,7 +395,7 @@ DecodedText decodePlaylistText(std::string_view bytes, PlaylistFormat format)
 ParsedPlaylist parseM3u(std::string_view bytes, PlaylistFormat format)
 {
     if (bytes.size() > MaxPlaylistFileBytes) {
-        return refused(format, TooBigText);
+        return refused(format, TooBigText, RefusalReason::TooLarge);
     }
     const DecodedText text = decodePlaylistText(bytes, format);
     if (text.looksLikeUtf16) {
@@ -407,7 +408,7 @@ ParsedPlaylist parseM3u(std::string_view bytes, PlaylistFormat format)
 
     std::vector<Line> lines;
     if (!splitLines(text.utf8, lines)) {
-        return refused(format, LineTooLongText);
+        return refused(format, LineTooLongText, RefusalReason::TooLarge);
     }
 
     std::string pendingTitle;
@@ -419,7 +420,7 @@ ParsedPlaylist parseM3u(std::string_view bytes, PlaylistFormat format)
         }
         if (body[0] == '#') {
             if (startsWithNoCase(body, "#EXT-X-")) {
-                return refused(format, StreamText);
+                return refused(format, StreamText, RefusalReason::Stream);
             }
             if (startsWithNoCase(body, "#EXTINF:")) {
                 const std::string_view rest = body.substr(8);
@@ -436,7 +437,7 @@ ParsedPlaylist parseM3u(std::string_view bytes, PlaylistFormat format)
             continue;
         }
         if (out.entries.size() >= MaxPlaylistEntries) {
-            return refused(format, TooManyText);
+            return refused(format, TooManyText, RefusalReason::TooLarge);
         }
         PlaylistEntryText entry;
         entry.location = std::string(body);
@@ -449,6 +450,7 @@ ParsedPlaylist parseM3u(std::string_view bytes, PlaylistFormat format)
     }
     if (out.entries.empty()) {
         out.refusal = NoEntriesText;
+        out.refusalReason = RefusalReason::NoEntries;
     }
     return out;
 }
@@ -456,7 +458,7 @@ ParsedPlaylist parseM3u(std::string_view bytes, PlaylistFormat format)
 ParsedPlaylist parsePls(std::string_view bytes)
 {
     if (bytes.size() > MaxPlaylistFileBytes) {
-        return refused(PlaylistFormat::Pls, TooBigText);
+        return refused(PlaylistFormat::Pls, TooBigText, RefusalReason::TooLarge);
     }
     const DecodedText text = decodePlaylistText(bytes, PlaylistFormat::Pls);
     if (text.looksLikeUtf16) {
@@ -469,7 +471,7 @@ ParsedPlaylist parsePls(std::string_view bytes)
 
     std::vector<Line> lines;
     if (!splitLines(text.utf8, lines)) {
-        return refused(PlaylistFormat::Pls, LineTooLongText);
+        return refused(PlaylistFormat::Pls, LineTooLongText, RefusalReason::TooLarge);
     }
 
     struct Raw {
@@ -539,7 +541,7 @@ ParsedPlaylist parsePls(std::string_view bytes)
             }
         }
         if (tooMany) {
-            return refused(PlaylistFormat::Pls, TooManyText);
+            return refused(PlaylistFormat::Pls, TooManyText, RefusalReason::TooLarge);
         }
     }
     if (!sawHeader) {
@@ -552,7 +554,7 @@ ParsedPlaylist parsePls(std::string_view bytes)
             continue;
         }
         if (out.entries.size() >= MaxPlaylistEntries) {
-            return refused(PlaylistFormat::Pls, TooManyText);
+            return refused(PlaylistFormat::Pls, TooManyText, RefusalReason::TooLarge);
         }
         PlaylistEntryText entry;
         entry.location = std::move(raw.file);
@@ -563,6 +565,7 @@ ParsedPlaylist parsePls(std::string_view bytes)
     }
     if (out.entries.empty()) {
         out.refusal = NoEntriesText;
+        out.refusalReason = RefusalReason::NoEntries;
     }
     return out;
 }
@@ -570,7 +573,7 @@ ParsedPlaylist parsePls(std::string_view bytes)
 ParsedPlaylist parsePlaylistBytes(std::string_view bytes, PlaylistFormat format)
 {
     if (bytes.size() > MaxPlaylistFileBytes) {
-        return refused(format, TooBigText);
+        return refused(format, TooBigText, RefusalReason::TooLarge);
     }
     switch (format) {
     case PlaylistFormat::M3u:
