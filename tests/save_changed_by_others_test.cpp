@@ -16,7 +16,8 @@
 // does.
 //
 // Elsewhere than on Windows the other program's hold comes from
-// fileIsOpenForTesting() and fileIsUnreadableForTesting().
+// fileIsOpenForTesting() and fileIsUnreadableForTesting(), and that it
+// shares a file from whoHasOpenForTesting().
 
 #include <QString>
 #include <QStringList>
@@ -49,11 +50,13 @@
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
+#include "infrastructure/file_holders.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/sqlite_hold_shared.hpp"
 #include "infrastructure/undo_fingerprint.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
 #include "nothing_else_running.hpp"
+#include "one_time_step.hpp"
 #include "onelibrary_sql_apart.hpp"
 #include "scratch_path.hpp"
 
@@ -204,14 +207,23 @@ private:
     std::function<ChangeOutcome(SaveContext &)> m_run;
 };
 
-// Another program that has the files `held` to itself from Seabass's first
-// ask about one of them, does `act` 300 ms later, and lets go of them after
+// Another program that has the files `held` to itself, with no sharing, and
+// the files `shared` open as SQLite opens them, from Seabass's first ask
+// about one it holds; does `act` 300 ms later, and lets go of them after
 // 800 ms. What it does to a file it does not hold, it does as a program that
 // shares it: through SQLite, or in place.
+//
+// What it shares can be read, and Windows names it among those that have
+// the file open (whoHasOpen(): Others). That is how it is on Windows beside
+// a connection of Seabass's (measured on NTFS, FAT32 and exFAT, #543): an
+// open that shares with nobody is refused while SQLite has the file open,
+// and SQLite cannot open a file another program has that way. So a library
+// file is held with no sharing only where no connection of ours is open.
 class OtherProgram
 {
 public:
-    OtherProgram(std::vector<fs::path> held, std::function<bool()> act) : m_held(std::move(held))
+    OtherProgram(std::vector<fs::path> held, std::vector<fs::path> shared, std::function<bool()> act)
+        : m_held(std::move(held)), m_shared(std::move(shared))
     {
         const auto answer = [this](const std::string &path) {
             const fs::path file = pathFromUtf8(path);
@@ -221,6 +233,12 @@ public:
         };
         infrastructure::fileIsOpenForTesting() = answer;
         infrastructure::fileIsUnreadableForTesting() = answer;
+        infrastructure::whoHasOpenForTesting() = [this](const std::string &path) -> std::optional<infrastructure::FileHolders> {
+            if (!m_open || std::find(m_shared.begin(), m_shared.end(), pathFromUtf8(path)) == m_shared.end()) {
+                return std::nullopt;
+            }
+            return infrastructure::FileHolders{infrastructure::FileHolders::Answer::Others, {}};
+        };
         m_thread = std::thread([this, act = std::move(act)] {
             while (!m_asked && !m_stop) {
                 std::this_thread::sleep_for(5ms);
@@ -233,15 +251,20 @@ public:
             m_open = false;
         });
     }
-    // Has export.pdb and m.db to itself, and writes `bytes` into m.db in
-    // place (when there are any). `log`: it has that to itself as well, and
-    // does not write it.
-    OtherProgram(const fs::path &pdb, const fs::path &db, std::string bytes, const fs::path &log = {})
-        : OtherProgram(log.empty() ? std::vector<fs::path>{pdb, db} : std::vector<fs::path>{pdb, db, log},
-                       [db, bytes = std::move(bytes)] {
+    OtherProgram(std::vector<fs::path> held, std::function<bool()> act) : OtherProgram(std::move(held), {}, std::move(act)) {}
+    // How it has m.db, and its log where one is given.
+    enum class Has { Shared, Alone };
+    // Has export.pdb to itself, and m.db as `has` says, and writes `bytes`
+    // into m.db in place (when there are any), at the size m.db has then.
+    // `log`: it has that as well, and does not write it.
+    OtherProgram(const fs::path &pdb, const fs::path &db, std::string bytes, const fs::path &log = {}, Has has = Has::Shared)
+        : OtherProgram(has == Has::Alone ? withLog({pdb, db}, log) : std::vector<fs::path>{pdb},
+                       has == Has::Shared ? withLog({db}, log) : std::vector<fs::path>{},
+                       [this, db, bytes = std::move(bytes)] {
                            if (bytes.empty()) {
                                return false;
                            }
+                           m_sameSize = fs::file_size(db) == bytes.size();
                            writeInPlace(db, bytes);
                            return true;
                        })
@@ -253,15 +276,27 @@ public:
         m_thread.join();
         infrastructure::fileIsOpenForTesting() = nullptr;
         infrastructure::fileIsUnreadableForTesting() = nullptr;
+        infrastructure::whoHasOpenForTesting() = nullptr;
     }
     bool wrote() const { return m_wrote; }
+    // It wrote m.db at the size m.db had: only the content tells.
+    bool wroteSameSize() const { return m_wrote && m_sameSize; }
 
 private:
+    static std::vector<fs::path> withLog(std::vector<fs::path> files, const fs::path &log)
+    {
+        if (!log.empty()) {
+            files.push_back(log);
+        }
+        return files;
+    }
     std::vector<fs::path> m_held;
+    std::vector<fs::path> m_shared;
     std::atomic<bool> m_open{true};
     std::atomic<bool> m_asked{false};
     std::atomic<bool> m_stop{false};
     std::atomic<bool> m_wrote{false};
+    std::atomic<bool> m_sameSize{false};
     std::thread m_thread;
 };
 
@@ -529,7 +564,15 @@ int main()
         fs::remove_all(dir, ec);
     }
 
-    // 2. The save.
+    // 2. The save. The other program shares m.db, as it can only do beside
+    //    our connection on Windows; where its write leaves m.db's time
+    //    (`how` "step": every file in one two-second step, as on FAT and
+    //    exFAT, #543) its content tells. With our log beside a database that
+    //    another program shares, the log stays, and that is said.
+    //    "alone": no connection of ours is open, and the other program has
+    //    m.db to itself with no sharing, so the log of ours there is of an
+    //    older database and goes aside.
+    for (const std::string how : {"", "alone", "step"}) {
     for (const std::string mode : {"wal", "delete"}) {
         for (const auto &[theyWrite, logHeld] : {std::pair{true, false}, std::pair{false, false}, std::pair{true, true}}) {
             // 2. A log they had to themselves as well may be theirs: it stays
@@ -537,34 +580,59 @@ int main()
             if (logHeld && mode != "wal") {
                 continue;
             }
+            if (!how.empty() && (!theyWrite || logHeld || (how != "step" && mode != "wal"))) {
+                continue;
+            }
             const std::string what = mode + (theyWrite ? ", m.db written while the save waited" : ", nobody else writes m.db")
-                                     + (logHeld ? ", m.db-wal held by them too" : "");
-            const Stick stick("save_" + mode + (theyWrite ? "_theirs" : "_alone") + (logHeld ? "_log" : ""), mode);
+                                     + (logHeld ? ", m.db-wal held by them too" : "")
+                                     + (how == "alone"  ? ", held with no sharing and no connection of ours open"
+                                        : how == "step" ? ", every file in one time step"
+                                                        : "");
+            const bool heldAlone = how == "alone";
+            std::optional<testing::OneTimeStep> step;
+            if (how == "step") {
+                step.emplace(1s);
+            }
+            const Stick stick("save_" + mode + (theyWrite ? "_theirs" : "_alone") + (logHeld ? "_log" : "") + how, mode);
             const std::string theirs = theyWrite ? theirBytes(stick.db) : std::string();
             std::unique_ptr<OtherProgram> other;
             bool walHadOurs = false;
             const SaveLoopResult result = stick.save({
                 std::make_shared<ScriptedChange>("engine", "engine", pathToUtf8(stick.db), [&](SaveContext &ctx) {
-                    auto &ours = ctx.shared<OurConnection>("changed-by-others-test:m.db", [&] {
-                        auto made = std::make_unique<OurConnection>();
-                        made->handle = open(stick.db);
-                        return made;
-                    });
-                    const bool wrote = sqlite3_exec(ours.handle, "UPDATE Track SET title = 'ours' WHERE id = 1;", nullptr,
-                                                    nullptr, nullptr) == SQLITE_OK;
+                    const char *sql = "UPDATE Track SET title = 'ours' WHERE id = 1;";
+                    bool wrote = false;
+                    if (how == "alone") {
+                        // Closed again before the wait, and its -wal left as
+                        // it is: a program that shared m.db then kept the
+                        // close from checkpointing.
+                        sqlite3 *once = open(stick.db);
+                        wrote = sqlite3_exec(once, sql, nullptr, nullptr, nullptr) == SQLITE_OK;
+                        const infrastructure::SqliteHoldShared theirReader(pathToUtf8(stick.db));
+                        check(theirReader.error().empty(), what + ": their reader shares m.db: " + theirReader.error());
+                        sqlite3_close(once);
+                    } else {
+                        auto &ours = ctx.shared<OurConnection>("changed-by-others-test:m.db", [&] {
+                            auto made = std::make_unique<OurConnection>();
+                            made->handle = open(stick.db);
+                            return made;
+                        });
+                        wrote = sqlite3_exec(ours.handle, sql, nullptr, nullptr, nullptr) == SQLITE_OK;
+                    }
                     const fs::path wal = pathFromUtf8(pathToUtf8(stick.db) + "-wal");
                     walHadOurs = fs::exists(wal) && fs::file_size(wal) > 0;
                     return wrote ? ChangeOutcome::success() : ChangeOutcome::failure("m.db not written");
                 }),
                 std::make_shared<ScriptedChange>("pdb", "rekordbox", pathToUtf8(stick.pdb), [&](SaveContext &) {
                     other = std::make_unique<OtherProgram>(stick.pdb, stick.db, theirs,
-                                                           logHeld ? pathFromUtf8(pathToUtf8(stick.db) + "-wal") : fs::path());
+                                                           logHeld ? pathFromUtf8(pathToUtf8(stick.db) + "-wal") : fs::path(),
+                                                           heldAlone ? OtherProgram::Has::Alone : OtherProgram::Has::Shared);
                     return infrastructure::writeFileDurablyAtomic(pathToUtf8(stick.pdb), "pdb after")
                         ? ChangeOutcome::success()
                         : ChangeOutcome::failure("export.pdb not written");
                 }),
             });
             const bool wrote = other && other->wrote();
+            const bool sameSize = other && other->wroteSameSize();
             other.reset();
             const QString said = result.warning;
             check(result.error.isEmpty() && result.appliedIds.size() == 2, what + ": the save landed: " + result.error.toStdString());
@@ -582,6 +650,9 @@ int main()
                 continue;
             }
             check(wrote, what + ": the other program wrote m.db in the wait");
+            if (how == "step") {
+                check(sameSize, what + ": at the size m.db had, so only its content tells");
+            }
             const QString happened = QStringLiteral(
                 "Another program changed the Engine library during this save, so some of these changes may be missing "
                 "there.");
@@ -591,7 +662,7 @@ int main()
             check(!warning514(said).contains(QStringLiteral("Library Health")),
                   what + ": nothing sends the person to Library Health, which does not look for damage: " + said.toStdString());
             check(read(stick.db) == theirs, what + ": m.db is as the other program left it");
-            if (logHeld) {
+            if (logHeld || (mode == "wal" && !heldAlone)) {
                 check(fs::exists(wal) && fs::file_size(wal) > 0 && !fs::exists(stale), what + ": the log stays beside it");
                 check(said.contains(happened + QStringLiteral(" Close rekordbox and Engine DJ. ")
                                     + logStays(QStringLiteral("the Engine library")) + QLatin1Char(' ') + undoToBeSafe),
@@ -632,7 +703,7 @@ int main()
             check(read(stick.db) == theirs, what + ": and leaves it as it is until then");
         }
     }
-
+    }
 
     const QString maybeOlder = logStays(QStringLiteral("the Engine library")) + QLatin1Char(' ') + undoToBeSafe;
 
@@ -682,15 +753,26 @@ int main()
     //    does not hold (#514 review, S3): their write left m.db so that
     //    SQLite does not take it for a database. The save closes all the
     //    same, and says that the library may be damaged and what to do.
-    {
-        const std::string what = "WAL mode, m.db written so that it no longer opens as a database";
-        const Stick stick("hold_fails", "wal");
+    //    Also within one time step, where only content tells (#543).
+    for (const bool inOneStep : {false, true}) {
+        const std::string what = std::string("WAL mode, m.db written so that it no longer opens as a database")
+                                 + (inOneStep ? ", every file in one time step" : "");
+        std::optional<testing::OneTimeStep> step;
+        if (inOneStep) {
+            step.emplace(1s);
+        }
+        const Stick stick(inOneStep ? "hold_fails_step" : "hold_fails", "wal");
+        bool sameSize = false;
         const SaveLoopResult result = saveWhileAnotherActs(stick, [&] {
-            return std::make_unique<OtherProgram>(std::vector<fs::path>{stick.pdb, stick.db}, [&] {
-                writeInPlace(stick.db, std::string(4096, '\x5a') + read(stick.db).substr(4096));
+            return std::make_unique<OtherProgram>(std::vector<fs::path>{stick.pdb}, std::vector<fs::path>{stick.db}, [&] {
+                const std::string before = read(stick.db);
+                const std::string theirs = std::string(4096, '\x5a') + before.substr(4096);
+                sameSize = theirs.size() == before.size();
+                writeInPlace(stick.db, theirs);
                 return true;
             });
         });
+        check(sameSize, what + ": at the size m.db had");
         check(result.error.isEmpty() && result.appliedIds.size() == 2, what + ": the save landed: " + result.error.toStdString());
         check(result.warning.contains(QStringLiteral(
                   "Seabass may have written its own change log into the Engine library as it closed it, so the library "
@@ -835,10 +917,16 @@ int main()
     //    library (#514 review round 2, M1): the save goes back, and the
     //    rollback closes the writers no differently from the end of a save
     //    that lands. Nothing of Seabass's log is played into their database.
-    {
-        const std::string what = "Cancel in the wait, WAL m.db written in place meanwhile";
-        const Stick stick("cancel_in_place", "wal");
+    //    Also within one time step, where only content tells (#543).
+    for (const bool inOneStep : {false, true}) {
+        const std::string what = std::string("Cancel in the wait, WAL m.db written in place meanwhile") + (inOneStep ? ", every file in one time step" : "");
+        std::optional<testing::OneTimeStep> step;
+        if (inOneStep) {
+            step.emplace(1s);
+        }
+        const Stick stick(std::string("cancel_in_place") + (inOneStep ? "_step" : ""), "wal");
         const std::string theirs = theirBytes(stick.db);
+        check(theirs.size() == fs::file_size(stick.db), what + ": their m.db has the size it has now, so only its content tells");
         bool walHadOurs = false;
         bool acted = false;
         const SaveLoopResult result = saveWithAWait(stick, ourEngineWrite(stick, &walHadOurs), [&] {
@@ -858,14 +946,19 @@ int main()
         }
         check(!result.error.contains(QStringLiteral("damaged")), what + ": the library is not called damaged");
     }
-    {
+    for (const bool inOneStep : {false, true}) {
         // The same where the wait is in a finish hook, as a commit of
         // export.pdb from its scratch copy is (#514 review round 3, S1): the
         // hook fails, no change went back, and rollBackSave() is the first
         // to close Seabass's connection.
-        const std::string what = "Cancel in a finish hook's wait, WAL m.db written in place meanwhile";
-        const Stick stick("cancel_in_hook", "wal");
+        const std::string what = std::string("Cancel in a finish hook's wait, WAL m.db written in place meanwhile") + (inOneStep ? ", every file in one time step" : "");
+        std::optional<testing::OneTimeStep> step;
+        if (inOneStep) {
+            step.emplace(1s);
+        }
+        const Stick stick(std::string("cancel_in_hook") + (inOneStep ? "_step" : ""), "wal");
         const std::string theirs = theirBytes(stick.db);
+        check(theirs.size() == fs::file_size(stick.db), what + ": their m.db has the size it has now, so only its content tells");
         bool walHadOurs = false;
         std::unique_ptr<OtherProgram> running;
         const SaveLoopResult result = stick.save({
