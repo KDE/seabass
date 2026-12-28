@@ -147,6 +147,10 @@ Page {
         // failed one) leaves no reveal for a later rescan to act on.
         onBusyChanged: {
             if (!scanController.busy) {
+                // The rows and the playlist are the new read's now, or the
+                // read failed: either way the selection is judged by what
+                // is listed (rescan() holds it).
+                scanController.tracks.releaseSelectionScope();
                 root.playlistToReveal = "";
                 root.summaryPageToKeep = null;
                 root.playlistToKeep = null;
@@ -918,7 +922,7 @@ Page {
     //   it, and on up through the items it is in to the page, which
     //   takes it (Keys below) only when none of them did.
     // - With the keyboard on none of the page's items (on the window
-    //   itself, after a click on a row, or on the player bar), there is
+    //   itself, or on the player bar), there is
     //   nothing on the page to take the key: the window's shortcut does.
     //   A menu or a dialog has the keyboard in the overlay, which keeps
     //   its own keys, so the shortcut stays off then.
@@ -4056,11 +4060,12 @@ Page {
             root.createdBySave = "";
         }
     }
-    // The playlist shown when a Save starts, as {titles, path, remember}:
+    // The playlist shown when a Save starts, as {titles, path, remember, scope}:
     // titles are its node's titles from the top level down once the save
     // is written (null for a playlist the tree does not list yet, a new
     // one: then path, its name), path is "" for All tracks, and remember
-    // says whether it is the playlist picked last. The reread after the
+    // says whether it is the playlist picked last; scope is the
+    // selectionScope then. The reread after the
     // save shows it again (restoreSelectedPlaylist()), or All tracks when
     // the save deleted it (#400). Without it the reread went back to the
     // playlist picked last by its old path: a playlist renamed or moved
@@ -4111,7 +4116,7 @@ Page {
         // Shown under its new name already where a rename waits.
         let titles = shown.length > 0 ? root.treeTitlesOf(scanController.playlistTreeRows, shown, true) : null;
         if (titles === null) {
-            return {titles: null, path: shown, remember: remember};
+            return {titles: null, path: shown, remember: remember, scope: root.selectionScope};
         }
         // A move waiting takes it (or a folder it is in) elsewhere: the moves
         // in the order Save writes them, each naming the tree by its titles
@@ -4127,7 +4132,7 @@ Page {
             }
             titles = edit.parent.concat([moved[moved.length - 1]]).concat(titles.slice(moved.length));
         }
-        return {titles: titles, path: shown, remember: remember};
+        return {titles: titles, path: shown, remember: remember, scope: root.selectionScope};
     }
     // Set when a Save finishes, to the playlist that Save created: the
     // reread of the stick then selects it where the stick lists it (last)
@@ -4257,8 +4262,23 @@ Page {
     // The details pane, for a row that stands for a track a library has
     // read: none for a row of the import's (a track not on the stick
     // yet, or one the save wrote before the stick was read again).
+    // What is being typed in the pane belongs to the track it shows and is
+    // staged for that one first. Where it cannot be, the pane stays there
+    // with the text in its field, and says so (#538).
     function openDetails(row) {
         if (!root.hasDetails(row)) {
+            return false;
+        }
+        if (!OpenEdits.commitAll()) {
+            root.trackPanelOpen = true;
+            if (trackDetailPanel.trackSourceId !== row.sourceId) {
+                const refused = OpenEdits.refusedTitle();
+                playlistEditMessage.show(
+                    qsTr("The text you typed for \"%1\" could not be staged. %2 It is still in its field: correct it, "
+                         + "or press Escape to drop it.").arg(refused.length > 0 ? refused : trackDetailPanel.trackTitle)
+                        .arg(OpenEdits.why),
+                    true, qsTr("Track details stay on this track"));
+            }
             return false;
         }
         trackDetailPanel.showFor(row);
@@ -4289,6 +4309,67 @@ Page {
             root.openDetails(full);
         }
     }
+
+    // ---- The row selected (#564): the model holds it, by the track's id.
+    // A click selects, and turns the details where they are open; the arrow,
+    // the row's menu, a double click and Enter open them. ----
+    // The list the rows are of, for the selection, which does not go from
+    // one to another. A playlist by its path on the stick: one staged to be
+    // renamed is the same list under both names.
+    readonly property string selectionScope: root.listedLibrary + "\n"
+        + (root.showingRecordings ? "recordings"
+           : root.folderShown ? "folder " + root.shownFolder
+           : "playlist " + scanController.playlistNameInScan(root.shownPlaylist))
+        + (root.summaryPageShown ? "\nsummary" : "")
+    onSelectionScopeChanged: scanController.tracks.setSelectionScope(root.selectionScope)
+    // The keyboard onto the list: on its current row, not on a button the
+    // keyboard was on in there.
+    function focusTrackList() {
+        trackListView.forceActiveFocus(Qt.MouseFocusReason);
+        if (trackListView.currentItem !== null) {
+            trackListView.currentItem.forceActiveFocus(Qt.MouseFocusReason);
+        }
+    }
+    function clickRow(row) {
+        root.focusTrackList();
+        scanController.tracks.selectOnly(row.sourceId);
+        trackSelectionKeys.follow();
+    }
+    // A menu or a drag is of the row it was asked on: selected first where
+    // it was not. The details stay where they are; they are no part of it.
+    function selectForAction(row) {
+        root.focusTrackList();
+        if (!scanController.tracks.isSelected(row.sourceId)) {
+            scanController.tracks.selectOnly(row.sourceId);
+        }
+    }
+    function openRowMenu(row) {
+        root.selectForAction(row);
+        root.openTrackMenu(row, row);
+    }
+    // The open details on the selected track. Not while a cue is being
+    // placed in them, as when the player moves on (onAdvanced below).
+    function followSelection() {
+        const id = scanController.tracks.currentSourceId;
+        if (!root.trackPanelOpen || !scanController.tracks.isSelected(id) || id === root.detailsSourceId
+                || trackDetailPanel.pendingPositionMs >= 0) {
+            return;
+        }
+        root.openDetails(scanController.tracks.trackAt(scanController.tracks.indexOfSourceId(id)));
+    }
+    TrackSelectionKeys {
+        id: trackSelectionKeys
+        objectName: "trackSelectionKeys"
+        list: trackListView
+        tracks: scanController.tracks
+        escapeWanted: root.importCancellableByEscape || root.dragging
+        onFollowRequested: root.followSelection()
+        onDetailsRequested: sourceId => {
+            if (sourceId !== root.detailsSourceId) {
+                root.openDetails(scanController.tracks.trackAt(scanController.tracks.indexOfSourceId(sourceId)));
+            }
+        }
+    }
     // The player bar's "details" button: the pane on the track that is
     // loaded. The list's own row for it where the list has one, else what
     // the pane already shows of it (it was opened on it and shut).
@@ -4303,7 +4384,9 @@ Page {
             root.trackPanelOpen = true;
             return true;
         }
-        return root.openDetails(row);
+        // Where the pane has to stay, openDetails() has said why.
+        root.openDetails(row);
+        return true;
     }
     // Whether showPlayingTrackDetails() would show it, asked without
     // opening anything (the window pops back to this page only then).
@@ -5266,6 +5349,10 @@ Page {
             const path = kept.titles !== null ? root.playlistWithTitles(kept.titles) : kept.path;
             const keptIndex = path.length > 0 ? scanController.playlistNames.indexOf(path) : -1;
             root.selectPlaylist(keptIndex + 1, path, keptIndex >= 0 && kept.remember);
+            if (keptIndex >= 0) {
+                // The same list, whatever the save calls it now.
+                scanController.tracks.moveSelectionScope(kept.scope, root.selectionScope);
+            }
             return;
         }
         // No read of the stick: the list changed under a rename staged or
@@ -5300,8 +5387,8 @@ Page {
     // button) toggles it, so arriving in Browse doesn't open it until a
     // track is actually being edited.
     property bool matchingPanelOpen: false
-    // The track details column: opened by clicking a row, by the arrow at
-    // its end or from its menu, closed by its own button, the same arrow or
+    // The track details column: opened by the arrow at a row's end, from
+    // its menu, by a double click or Enter, closed by its own button, the same arrow or
     // the same menu entry. Sits between the track list and the Matching panel.
     property bool trackPanelOpen: false
 
@@ -5543,7 +5630,13 @@ Page {
     readonly property bool sortedByColumn: root.columnSortKeys.indexOf(root.sortField) >= 0
 
     function applySort() {
+        // The selected row keeps in sight if it was; it does not pull the
+        // list to it otherwise.
+        const inView = trackSelectionKeys.currentInView();
         scanController.setSort(root.sortField, root.sortedByColumn ? root.sortAscending : true);
+        if (inView) {
+            trackSelectionKeys.showCurrentRow();
+        }
     }
     function sortByColumn(key) {
         if (root.sortField === key && !root.sortAscending) {
@@ -5635,6 +5728,9 @@ Page {
     }
 
     function rescan() {
+        // The playlist is left here and picked again when the names arrive:
+        // no other list to the selection. Until the read is over (busy).
+        scanController.tracks.holdSelectionScope();
         // A reveal left from an earlier save is not this scan's.
         root.playlistToReveal = "";
         // The summary page comes back when the new list still has what it shows.
@@ -5652,6 +5748,7 @@ Page {
     }
 
     Component.onCompleted: {
+        scanController.tracks.setSelectionScope(root.selectionScope);
         scanController.setHideStreamingTracks(root.appSettingsController.hideStreamingTracks);
         rescan();
         // After EditSessionHost has opened the session.
@@ -7066,8 +7163,35 @@ Page {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
-                ScrollBar.vertical: BigScrollBar {}
+                ScrollBar.vertical: BigScrollBar { id: trackListScrollBar }
                 model: scanController.tracks
+
+                // One Tab stop; the arrow keys choose a row from there. The
+                // selection is the model's, and moves by TrackSelectionKeys:
+                // the view's own keys would move its current row alone. The
+                // view does not scroll to its current row by itself, or
+                // every search would.
+                activeFocusOnTab: true
+                keyNavigationEnabled: false
+                highlightFollowsCurrentItem: false
+                Keys.onPressed: event => trackSelectionKeys.press(event)
+                Accessible.role: Accessible.List
+                Accessible.name: qsTr("Tracks")
+                // A click below the last row deselects. On the view, not in
+                // its content, which ends with the last row.
+                TapHandler {
+                    objectName: "emptyAreaTap"
+                    parent: trackListView
+                    acceptedButtons: Qt.LeftButton
+                    onTapped: eventPoint => {
+                        const at = eventPoint.position;
+                        if (trackListView.indexAt(trackListView.width / 2, at.y + trackListView.contentY) < 0
+                                && !(trackListScrollBar.visible && at.x >= trackListScrollBar.x)) {
+                            root.focusTrackList();
+                            scanController.tracks.clearSelection();
+                        }
+                    }
+                }
 
                 // No move or displaced transitions on this list. They slid
                 // the rows into a staged order (setPendingEdits moves and
@@ -7138,6 +7262,19 @@ Page {
                     // The title of its FLAC in Own Recordings' playlist, ""
                     // for a recording no library has.
                     required property string recordingInLibraryAs
+                    required property bool selected
+
+                    Accessible.role: Accessible.ListItem
+                    Accessible.name: trackDelegate.artist.length > 0 ? trackDelegate.title + ", " + trackDelegate.artist
+                                                                     : trackDelegate.title
+                    Accessible.selectable: true
+                    Accessible.selected: trackDelegate.selected
+                    Accessible.focusable: true
+                    Accessible.focused: ListView.isCurrentItem && trackListView.activeFocus
+                    Accessible.onPressAction: root.clickRow(trackDelegate)
+
+                    // The muted ink of its texts, readable on either ground.
+                    readonly property color mutedInk: trackDelegate.selected ? Theme.rowSelectedMuted : Theme.textMuted
 
                     // Album and comment, joined with a dot, the empty ones
                     // left out (the third line, Large and up, after the
@@ -7180,14 +7317,18 @@ Page {
                     // Set straight away, never animated: the list rewrites
                     // it as rows scroll and sort, and the hover shading
                     // below is what fades.
-                    color: trackDelegate.index % 2 === 0 ? Theme.rowEven : Theme.rowOdd
+                    // A selected row is filled; the playing one has the
+                    // frame below, and both can be the same row.
+                    color: trackDelegate.selected ? Theme.rowSelected
+                        : trackDelegate.index % 2 === 0 ? Theme.rowEven : Theme.rowOdd
 
                     // Hover and press, faded in and out over that colour.
+                    // Not over a selected row: the shade is opaque.
                     RowHoverShade {
                         objectName: "rowHoverShade"
                         radius: trackDelegate.radius
-                        hovered: rowHover.hovered
-                        pressed: rowMouseArea.pressed
+                        hovered: rowHover.hovered && !trackDelegate.selected
+                        pressed: rowMouseArea.pressed && !trackDelegate.selected
                     }
                     // Not rowMouseArea's own hover: under org.kde.desktop
                     // every Label carries a HoverHandler, and the
@@ -7251,12 +7392,16 @@ Page {
                         }
                     }
 
-                    // Opens the track details column -- playing now
+                    // Selects the row -- playing now
                     // happens only via the artwork's own hover-play
                     // overlay above (which, being declared later/topmost
                     // for just that region, claims its own clicks
-                    // first). Streaming tracks are fine here: the column
-                    // still shows their cues and playlists, only Play
+                    // first). Decided on release: a press that drags is no
+                    // click. A double click opens the details, after the
+                    // first of the two has selected at once. Shift and Ctrl
+                    // are a plain click so far. Streaming tracks are fine
+                    // here: the details
+                    // still show their cues and playlists, only Play
                     // itself (on the artwork) is unavailable for those.
                     // Press and move drags the track to a playlist (see
                     // TrackDragArea).
@@ -7270,14 +7415,22 @@ Page {
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         onClicked: mouse => {
                             if (mouse.button === Qt.RightButton) {
-                                root.openTrackMenu(trackDelegate, trackDelegate);
+                                root.openRowMenu(trackDelegate);
                                 return;
                             }
-                            // Its details are the stick's, once a library
-                            // has read it.
-                            root.openDetails(trackDelegate);
+                            root.clickRow(trackDelegate);
                         }
-                        onPressAndHold: root.openTrackMenu(trackDelegate, trackDelegate)
+                        onDoubleClicked: mouse => {
+                            if (mouse.button === Qt.LeftButton) {
+                                root.openDetails(trackDelegate);
+                            }
+                        }
+                        onPressAndHold: root.openRowMenu(trackDelegate)
+                        drag.onActiveChanged: {
+                            if (rowMouseArea.drag.active) {
+                                root.selectForAction(trackDelegate);
+                            }
+                        }
                     }
 
                     // The page's column geometry, which the header row
@@ -7289,7 +7442,7 @@ Page {
                         spacing: root.trackColumnSpacing
 
                         // Play, direct from the row (PlayableCover, #133): the
-                        // rest of the row (below) opens the track's details
+                        // rest of the row (below) selects the track
                         // instead, so this is the one place that plays without
                         // an extra click. Shown while the pointer is on the
                         // cover, so the artwork itself isn't permanently
@@ -7339,11 +7492,11 @@ Page {
                             // later in the same Item, and scoped to just
                             // this Rectangle rather than the whole row) --
                             // claims clicks here for Play before they'd
-                            // otherwise reach the row's own "open detail
-                            // page" handler.
+                            // otherwise reach the row's own handler.
                             // A drag that starts on the cover drags the
                             // track as one from the rest of the row does.
                             TrackDragArea {
+                                id: coverMouseArea
                                 anchors.fill: parent
                                 trackDrag: root.trackDragCard
                                 track: trackDelegate
@@ -7351,15 +7504,28 @@ Page {
                                 cursorShape: held ? Qt.ClosedHandCursor : trackDelegate.streamingSource.length === 0
                                     ? Qt.PointingHandCursor : Qt.ArrowCursor
                                 // As the key under it does: the track
-                                // loaded plays or pauses, any other plays.
-                                // A track with no file opens its details,
-                                // as a click on the rest of the row does;
-                                // a streaming one, as before, nothing.
+                                // loaded plays or pauses, any other plays,
+                                // and the selection stays. With nothing to
+                                // play the cover is a part of the row.
                                 onClicked: {
                                     if (artworkRect.playKey.enabled) {
                                         artworkRect.press();
-                                    } else if (trackDelegate.streamingSource.length === 0) {
+                                    } else {
+                                        root.clickRow(trackDelegate);
+                                    }
+                                }
+                                // Two quick clicks play and pause, as two
+                                // slow ones do.
+                                onDoubleClicked: {
+                                    if (artworkRect.playKey.enabled) {
+                                        artworkRect.press();
+                                    } else {
                                         root.openDetails(trackDelegate);
+                                    }
+                                }
+                                drag.onActiveChanged: {
+                                    if (coverMouseArea.drag.active) {
+                                        root.selectForAction(trackDelegate);
                                     }
                                 }
                             }
@@ -7407,7 +7573,7 @@ Page {
                                     // Saved and waiting to be read: muted,
                                     // not staged.
                                     color: trackDelegate.pendingAddition || trackDelegate.pendingMove
-                                        || trackDelegate.unreadable ? Theme.textMuted : Theme.text
+                                        || trackDelegate.unreadable ? trackDelegate.mutedInk : Theme.text
                                     // Staged to come out of the playlist shown,
                                     // or to go from the stick with a playlist
                                     // deleted with its tracks, whichever list
@@ -7435,7 +7601,7 @@ Page {
                                     text: qsTr("saved, reading the stick again")
                                     font.pointSize: Theme.fontTiny
                                     font.italic: true
-                                    color: Theme.textMuted
+                                    color: trackDelegate.mutedInk
                                 }
                                 Rectangle {
                                     objectName: "pendingImportBadge"
@@ -7505,7 +7671,7 @@ Page {
                                     textFormat: Text.PlainText
                                     objectName: "rowSubtitle"
                                     text: trackDelegate.recording ? root.recordingDetails(trackDelegate) : artist
-                                    color: Theme.textMuted
+                                    color: trackDelegate.mutedInk
                                     elide: Text.ElideRight
                                     Layout.fillWidth: true
                                 }
@@ -7744,7 +7910,7 @@ Page {
                                     visible: text.length > 0
                                     text: (trackDelegate.metaText.length > 0 ? "\u00b7 " : "")
                                         + trackDelegate.metaText
-                                    color: Theme.textMuted
+                                    color: trackDelegate.mutedInk
                                     font.pointSize: Theme.fontSmall
                                     elide: Text.ElideRight
                                 }
@@ -7861,7 +8027,7 @@ Page {
                             visible: root.playlistColumnShown && root.browseTier >= 2
                             text: folderPlaylist
                             elide: Text.ElideRight
-                            color: Theme.textMuted
+                            color: trackDelegate.mutedInk
                             Layout.preferredWidth: root.folderColumnWidth
                         }
                         Label {
@@ -7916,6 +8082,9 @@ Page {
                             text: "Track actions"
                             iconName: "application-menu"
                             Layout.preferredWidth: root.actionsColumnWidth
+                            // By Tab on the current row only: the list is
+                            // one stop, not one for every row in sight.
+                            focusPolicy: trackDelegate.ListView.isCurrentItem ? Qt.TabFocus : Qt.NoFocus
                             enabled: !trackDelegate.awaitingRead
                             ToolTip.visible: hovered
                             ToolTip.text: trackDelegate.recording ? qsTr("Save as FLAC, show on the Recordings page")

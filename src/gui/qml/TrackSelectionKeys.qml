@@ -1,0 +1,156 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+import QtQuick
+
+// The keyboard of Browse's track list (#564): the arrow keys and their kin
+// move the selection, Enter opens the details, Escape deselects. The
+// selection itself is the model's (TrackListModel); this turns keys into it,
+// keeps the view's current row on it and brings it into view.
+//
+// The view hands its keys over: Keys.onPressed: event => keys.press(event).
+Item {
+    id: root
+
+    required property ListView list
+    // The list's TrackListModel.
+    required property var tracks
+    // Escape is somebody else's now (an import it stops, a drag): it is
+    // left alone, and goes on to the items the list is in.
+    property bool escapeWanted: false
+    // How long after the last key the details follow. Each track they show
+    // is read on the window's thread, too much for every row a held key
+    // passes.
+    property int followDelay: 150
+
+    // The details, where they are open, are to show the selected track.
+    signal followRequested()
+    signal detailsRequested(string sourceId)
+
+    visible: false
+
+    function currentRow() {
+        const id = root.tracks.currentSourceId;
+        return id.length > 0 ? root.tracks.indexOfSourceId(id) : -1;
+    }
+
+    // One row, by its number in the list. The keyboard leaves a button of
+    // the row it was on first: that button is no Tab stop once another row
+    // is the current one.
+    function selectRow(row) {
+        if (root.list.activeFocus && root.list.currentItem !== null) {
+            root.list.currentItem.forceActiveFocus();
+        }
+        root.tracks.selectOnly(root.tracks.sourceIdAt(row));
+    }
+
+    // By a click: the details follow at once.
+    function follow() {
+        followTimer.stop();
+        root.followRequested();
+    }
+    Timer {
+        id: followTimer
+        interval: root.followDelay
+        onTriggered: root.followRequested()
+    }
+
+    // The view moves its current row's number along as rows come and go, but
+    // a new list keeps the number and not the track. Again a moment later: a
+    // view that has not taken the new list yet refuses a row past its old end.
+    function syncCurrentIndex() {
+        root.list.currentIndex = root.currentRow();
+    }
+    Connections {
+        target: root.tracks
+        function onModelReset() {
+            root.syncCurrentIndex();
+            Qt.callLater(root.syncCurrentIndex);
+        }
+        function onSelectionChanged() { root.syncCurrentIndex(); }
+    }
+
+    // The row is in sight whole or in part.
+    function currentInView() {
+        const row = root.currentRow();
+        const item = row >= 0 ? root.list.itemAtIndex(row) : null;
+        return item !== null && item.y + item.height > root.list.contentY && item.y < root.list.contentY + root.list.height;
+    }
+    // Clear of what lies over the list's end too (its bottom margin), where
+    // the list is long enough to scroll.
+    function showCurrentRow() {
+        const row = root.currentRow();
+        if (row < 0) {
+            return;
+        }
+        root.list.positionViewAtIndex(row, ListView.Contain);
+        const item = root.list.itemAtIndex(row);
+        if (item === null || !root.list.interactive) {
+            return;
+        }
+        const covered = item.y + item.height - (root.list.contentY + root.list.height - root.list.bottomMargin);
+        if (covered > 0) {
+            root.list.contentY += Math.max(0, Math.min(covered, item.y - root.list.contentY));
+        }
+    }
+
+    // The row a key moves to; -1 for a key that moves nowhere.
+    function rowFor(key) {
+        const last = root.list.count - 1;
+        const from = root.currentRow();
+        const item = from >= 0 ? root.list.itemAtIndex(from) : null;
+        const page = item !== null && item.height > 0
+            ? Math.max(1, Math.floor((root.list.height - root.list.bottomMargin) / item.height)) : 1;
+        // From nowhere, any of them starts with the first row in sight.
+        const first = Math.max(0, root.list.indexAt(1, root.list.contentY + 1));
+        switch (key) {
+        case Qt.Key_Home:
+            return 0;
+        case Qt.Key_End:
+            return last;
+        case Qt.Key_Up:
+            return from < 0 ? first : Math.max(0, from - 1);
+        case Qt.Key_Down:
+            return from < 0 ? first : Math.min(last, from + 1);
+        case Qt.Key_PageUp:
+            return from < 0 ? first : Math.max(0, from - page);
+        case Qt.Key_PageDown:
+            return from < 0 ? first : Math.min(last, from + page);
+        }
+        return -1;
+    }
+
+    // Accepts the key when it did something with it. Shift is no other key
+    // yet: a range comes with selecting several.
+    function press(event) {
+        event.accepted = false;
+        if ((event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) !== 0 || root.list.count === 0) {
+            return;
+        }
+        if (event.key === Qt.Key_Escape) {
+            if (!root.escapeWanted && root.tracks.selectedCount > 0) {
+                followTimer.stop();
+                root.tracks.clearSelection();
+                event.accepted = true;
+            }
+            return;
+        }
+        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+            if (root.tracks.selectedCount === 1) {
+                followTimer.stop();
+                root.detailsRequested(root.tracks.currentSourceId);
+                event.accepted = true;
+            }
+            return;
+        }
+        const row = root.rowFor(event.key);
+        if (row < 0) {
+            return;
+        }
+        root.selectRow(row);
+        root.showCurrentRow();
+        followTimer.restart();
+        event.accepted = true;
+    }
+}

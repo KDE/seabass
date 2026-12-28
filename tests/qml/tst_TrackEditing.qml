@@ -598,6 +598,71 @@ TestCase {
         }
     }
 
+    // A comment that cannot be staged keeps the pane on its track, with the
+    // text in its field, and says so; the selection goes to the row clicked.
+    // Text that can be staged is, and the pane follows.
+    function test_7_aRefusedCommentKeepsThePaneOnItsTrack() {
+        const env = setUp();
+        const a = commented(env);
+        const page = createTemporaryObject(pageComponent, testCase, {
+            width: 1100, height: 880, stickLabel: "TESTSTICK", rekordboxPath: env.stick + "/PIONEER",
+            enginePath: env.stick + "/Engine Library", playbackController: realPlayback,
+            appSettingsController: realAppSettings});
+        verify(page !== null);
+        const list = findChild(page, "trackListView");
+        tryVerify(() => list.count > 1, 120000, "the page lists the stick");
+        const tracks = findChild(page, "scanController").tracks;
+        const panel = findChild(page, "trackDetailPanel");
+        panel.commentEditingEnabled = true;
+        verify(page.openDetails(a));
+        tryVerify(() => panel.commentLimit.known === true, 30000);
+        const editor = findChild(panel, "trackCommentEditor");
+        const stages = editor.commitFn;
+        editor.commitFn = () => false;
+        editor.reasonFn = () => "The stick takes no such text.";
+        mouseClick(hoverForEditButton(editor));
+        const field = findChild(editor, "commentField");
+        tryCompare(field, "visible", true);
+        clearField(field);
+        keyClick(Qt.Key_R);
+        compare(field.text, "r");
+        let other = null;
+        for (let i = 0; i < list.count && other === null; ++i) {
+            const item = list.itemAtIndex(i);
+            if (item !== null && item.height > 0 && item.filePath !== a.filePath) {
+                other = item;
+            }
+        }
+        verify(other !== null);
+
+        mouseClick(other, 200, other.height / 2);
+        const message = findChild(page, "playlistEditMessage");
+        tryCompare(message, "opened", true);
+        compare(message.title, "Track details stay on this track");
+        compare(message.headline, "The text you typed for \"" + a.title + "\" could not be staged. The stick takes no such "
+                + "text. It is still in its field: correct it, or press Escape to drop it.");
+        compare(panel.trackFilePath, a.filePath, "the pane stays");
+        compare(editor.editing, true);
+        compare(field.text, "r", "with the text in its field");
+        compare(tracks.isSelected(other.sourceId), true, "the selection moves all the same");
+        message.close();
+        tryCompare(message, "visible", false);
+
+        // Playing, too, leaves it where it is.
+        page.playRow(other);
+        tryCompare(message, "opened", true);
+        compare(realPlayback.currentSourceId, other.sourceId, "and plays");
+        realPlayback.stop();
+        compare(panel.trackFilePath, a.filePath);
+        message.close();
+        tryCompare(message, "visible", false);
+
+        editor.commitFn = stages;
+        mouseClick(other, 200, other.height / 2);
+        compare(panel.trackFilePath, other.filePath, "taken: the pane follows");
+        compare(page.trackEditController.stagedComment(a.filePath), "r");
+    }
+
     // A save started while the comment is open writes the comment too:
     // by the Save shortcut on the page, and by the session's save().
     function test_8_aSaveStagesTheOpenEditFirst() {
@@ -915,6 +980,7 @@ TestCase {
         tryVerify(() => t.controller.hasStagedRating(b.filePath), 30000, "the click staged the rating");
         compare(t.controller.stagedRating(b.filePath), 4);
         compare(t.page.trackPanelOpen, false, "a star click does not open the row");
+        compare(findChild(t.page, "scanController").tracks.selectedCount, 0, "nor select it");
         moveOff(t, rowB);
         compare(litStars(rowB).length, 4, "the row shows it");
         compare(String(findChild(rowB, "rowStar1").color), String(Theme.warnText), "with the pending colour");
@@ -1001,6 +1067,7 @@ TestCase {
         tryVerify(() => t.controller.hasStagedRating(a.filePath), 30000);
         compare(t.page.trackPanelOpen, false, "the details stay closed");
         compare(t.list.currentIndex, current, "nothing became the current row");
+        compare(findChild(t.page, "scanController").tracks.selectedCount, 0, "and nothing is selected");
         compare(realPlayback.playing, false, "nothing plays");
         compare(realPlayback.hasTrack, hadTrack, "nothing was loaded");
         compare(realPlayback.currentFilePath, loaded);

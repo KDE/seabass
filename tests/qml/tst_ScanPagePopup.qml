@@ -732,6 +732,8 @@ TestCase {
         compare(t.card.visible, false);
         compare(t.page.dragging, false);
         compare(t.page.draggedTrack, null);
+        const clicked = createTemporaryObject(signalSpyComponent, testCase,
+                                              {target: findChild(row, "rowMouseArea"), signalName: "clicked"});
 
         dragOnto(row, all);
         compare(t.page.dragging, true, "a drag");
@@ -753,6 +755,8 @@ TestCase {
         verify(!target.dropTarget);
 
         const p = moveOnto(row, target);
+        compare(t.controller.tracks.isSelected("1"), true, "the dragged row is the selected one");
+        compare(t.controller.tracks.selectedCount, 1);
         tryCompare(target, "dropTarget", true);
         verify(isAccentOutlined(target), "the target wears the accent outline");
         tryCompare(t.card, "opacity", 1);
@@ -774,7 +778,7 @@ TestCase {
         compare(add.visible, true);
         compare(add.text, "Add to \"Fresh\"");
         compare(move.visible, false, "no playlist shown, nothing to move out of");
-        compare(t.page.trackPanelOpen, false, "a drag is no click");
+        compare(clicked.count, 0, "a drag is no click");
         compare(findChild(t.page, "trackMenu").opened, false, "nor a press and hold");
         waitForRendering(t.page);
         saveScreenshot(t.page, "browse_drop_confirm_add");
@@ -1892,7 +1896,8 @@ TestCase {
         confirmDrop();
         mouseClick(trackRow(t, 3), grabPoint(row).x, row.height / 2);
         tryCompare(t.card, "visible", false);
-        compare(t.page.trackPanelOpen, false, "the click only let the card go");
+        compare(t.controller.tracks.isSelected(trackRow(t, 3).sourceId), false, "the click only let the card go");
+        compare(t.controller.tracks.isSelected(trackRow(t, 4).sourceId), true, "the dragged row stays selected");
 
         confirmDrop();
         mousePress(row, grabPoint(row).x, row.height / 2);
@@ -2011,9 +2016,9 @@ TestCase {
     }
 
     // A track without a file: the key on its cover is disabled and the
-    // cover says why, and a click there opens the details pane as one on
-    // the rest of the row does (#133).
-    function test_aCoverWithoutAFileSaysWhyAndOpensTheDetails() {
+    // cover says why, and a click there selects the row as one on the rest
+    // of it does (#133, #564).
+    function test_aCoverWithoutAFileSaysWhyAndSelectsTheRow() {
         realPlayback.stop();
         const t = makeDragPage(false);
         const row = trackRow(t, 0);
@@ -2028,7 +2033,10 @@ TestCase {
         compare(cover.ToolTip.text, "No audio file for this track on the stick");
         compare(t.page.trackPanelOpen, false);
         mouseClick(cover);
-        compare(t.page.trackPanelOpen, true, "the click opens the details pane");
+        compare(t.page.trackPanelOpen, false, "the click opens nothing");
+        compare(t.controller.tracks.isSelected(row.sourceId), true, "and selects the row");
+        mouseDoubleClickSequence(cover);
+        compare(t.page.trackPanelOpen, true, "a double click opens the details pane");
         compare(findChild(t.page, "trackDetailPanel").trackSourceId, row.sourceId);
         compare(realPlayback.hasTrack, false, "and plays nothing");
         cleanupExperimental();
@@ -2059,6 +2067,51 @@ TestCase {
         compare(realPlayback.currentSourceId, "3", "the cover plays");
         realPlayback.stop();
         compare(t.card.visible, false);
+        cleanupExperimental();
+    }
+
+    // Two quick clicks on a cover are two clicks on its play key.
+    function test_aDoubleClickOnACoverPressesItTwice() {
+        const t = makeDragPage();
+        const row = trackRow(t, 1);
+        const wav = stickFixture.scratchDirectory() + "/cover-twice.wav";
+        verify(artworkFixture.writeNoiseWav(wav, 20, 0, 7));
+        realPlayback.load(t.page.format, t.page.currentPath(), row.sourceId, wav, row.title, row.artist, "", [], "", true);
+        tryCompare(realPlayback, "playing", true, 5000);
+        const paused = createTemporaryObject(signalSpyComponent, testCase, {target: realPlayback, signalName: "playingChanged"});
+        mouseDoubleClickSequence(findChild(row, "rowCell_artwork"));
+        tryCompare(realPlayback, "playing", true, 5000, "paused and playing again");
+        verify(paused.count >= 2, "by both clicks: " + paused.count);
+        compare(t.controller.tracks.selectedCount, 0, "and nothing is selected");
+        realPlayback.stop();
+        cleanupExperimental();
+    }
+
+    // A drag takes the row it began on: selected when the drag starts where
+    // it was not, and still selected after it where it was. The details stay
+    // on the track they show.
+    function test_aDragSelectsItsRow() {
+        const t = makeDragPage();
+        const target = playlistRow(t, "Held Playlist");
+        const row = trackRow(t, 1);
+        const start = grabPoint(row);
+        for (const what of ["not selected before", "selected before"]) {
+            const before = t.controller.tracks.selectedCount;
+            mousePress(row, start.x, start.y, Qt.LeftButton);
+            compare(t.controller.tracks.selectedCount, before, what + ": nothing at the press");
+            for (let i = 1; i <= 4; ++i) {
+                mouseMove(row, start.x - 6 * i, start.y + 2 * i, 0, Qt.LeftButton);
+            }
+            moveOnto(row, target);
+            compare(t.page.dragging, true);
+            compare(t.controller.tracks.selectedCount, 1, what);
+            compare(t.controller.tracks.isSelected("2"), true, what);
+            dropOnto(row, target);
+            compare(t.controller.tracks.isSelected("2"), true, what + ", dropped");
+            t.card.close();
+            tryCompare(t.card, "visible", false);
+            compare(t.page.trackPanelOpen, false);
+        }
         cleanupExperimental();
     }
 

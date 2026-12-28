@@ -10,7 +10,7 @@ import SeabassGui
 
 // The track details column on the Library page: a resizable, closable
 // SplitView pane to the right of the track list (the same idiom as the
-// Matching panel), opened by clicking a row. Holds what used to be the
+// Matching panel), opened by the arrow at a row's end. Holds what used to be the
 // track info popup: title / artist, the waveform with its cue markers
 // (click to add a cue, drag to add a loop), the add-cue form, and the
 // playlists the track is in. A proper redesign of the track details is

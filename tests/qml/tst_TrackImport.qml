@@ -3226,6 +3226,8 @@ TestCase {
         compare(page.trackDragCard.canDrag(row), false, "it is not dragged");
         compare(page.trackDragCard.canDrag(saved), true);
         mouseClick(findChild(row, "rowTitle"));
+        compare(findChild(page, "scanController").tracks.isSelected(row.sourceId), true, "a click selects it");
+        mouseDoubleClickSequence(findChild(row, "rowTitle"));
         compare(page.trackPanelOpen, false, "no details of the stick's for it yet");
         mouseClick(findChild(row, "rowArtwork"));
         compare(realPlayback.hasTrack, false, "nothing plays");
@@ -3763,10 +3765,14 @@ TestCase {
         tryCompare(zoom, "visible", false);
         compare(cancels(), 0, "the zoomed waveform's Escape");
 
-        // Nothing takes it: the run stops, from the list...
+        // Nothing takes it: the run stops, from the list, and before the
+        // list deselects its row.
+        const tracks = findChild(page, "scanController").tracks;
+        tracks.selectOnly(tracks.sourceIdAt(1));
         list.forceActiveFocus();
         keyClick(Qt.Key_Escape);
         compare(cancels(), 1, "an Escape nobody takes stops the run");
+        compare(tracks.selectedCount, 1, "with a row selected too, which stays");
         // ...and with the keyboard on no item of the page (as on the
         // player bar, which is the window's).
         testCase.forceActiveFocus();
@@ -3952,6 +3958,8 @@ TestCase {
         compare(row.ToolTip.text, "Saved to the stick. Playing, editing and dragging it are available once the "
                 + "stick has been read again.");
         mouseClick(findChild(row, "rowTitle"));
+        compare(tracks.isSelected(row.sourceId), true, "a click selects it");
+        mouseDoubleClickSequence(findChild(row, "rowTitle"));
         compare(page.trackPanelOpen, false, "no details for it");
         mouseClick(findChild(row, "rowArtwork"));
         compare(realPlayback.hasTrack, false, "nothing plays");

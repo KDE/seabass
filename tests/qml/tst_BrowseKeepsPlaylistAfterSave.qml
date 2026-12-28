@@ -309,6 +309,38 @@ TestCase {
         }
     }
 
+    // The row selected when Save is pressed is still selected (#564), also
+    // where the save gives the playlist another path; in another playlist
+    // that lists the track too, it is not.
+    function test_theSelectedRowStaysSelected_data() {
+        return [{tag: "the playlist stays", folder: false}, {tag: "the playlist moved into a folder", folder: true}];
+    }
+    function test_theSelectedRowStaysSelected(data) {
+        const t = browse(true);
+        removeTrackByMenu(t, 1);
+        if (data.folder) {
+            const edits = t.page.playlistEditController;
+            let pending = t.session.pendingCount;
+            verify(edits.createFolder(t.pioneer, t.engine, "Box564"), edits.errorMessage);
+            staged(t, pending, "the folder");
+            pending = t.session.pendingCount;
+            verify(edits.movePlaylist(t.pioneer, t.engine, [t.playlist], ["Box564"], ""), edits.errorMessage);
+            staged(t, pending, "the move into the folder");
+        }
+        const row = trackRow(t, 5);
+        const id = row.sourceId;
+        mouseClick(row, grabPoint(row).x, row.height / 2);
+        compare(t.scan.tracks.isSelected(id), true);
+        saveAndReread(t);
+        showsPlaylist(t, (data.folder ? "Box564/" : "") + t.playlist, "after Save");
+        compare(t.scan.tracks.selectedCount, 1);
+        compare(t.scan.tracks.isSelected(id), true, "the same track");
+        compare(t.scan.tracks.currentSourceId, id);
+        t.page.selectPlaylist(0, "", false);
+        verify(t.scan.tracks.indexOfSourceId(id) >= 0, "All tracks lists it");
+        compare(t.scan.tracks.selectedCount, 0);
+    }
+
     // A playlist whose own title holds a "/" ("Box400/Slash", at the top
     // level) beside a folder of its leading name ("Box400", holding
     // "Inner"), as Engine DJ can make them: a move of the folder leaves the

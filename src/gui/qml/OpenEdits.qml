@@ -50,12 +50,20 @@ QtObject {
     // Why the last commitAll() was refused, as the controller said it; empty
     // when it was not refused or the refuser gave none (a hot cue name).
     property string reason: ""
+    // The same as a sentence to show, a guess and said as one where nobody
+    // gave a reason.
+    readonly property string why: root.reason.length > 0 ? root.reason
+        : "The field would not take it, for example because it is longer than the field allows."
+    // The title of the track whose text was refused; "" when it was a hot
+    // cue's name, which knows none.
+    function refusedTitle() {
+        const refused = root.editors.find(e => e.differs && e.editTarget);
+        return refused ? refused.editTarget.title : "";
+    }
     // What a refusal says: what happened, why, and what to do. Where the
     // reason is not known it is a guess, said as one.
     function refusalText(outcome) {
-        const why = root.reason.length > 0 ? root.reason
-            : "The field would not take it, for example because it is longer than the field allows.";
-        return "The text you typed was not kept, and nothing was " + outcome + ". " + why
+        return "The text you typed was not kept, and nothing was " + outcome + ". " + root.why
             + " It is still in its field: correct it, or press Escape to drop it, then try again.";
     }
     // For a refused close or leave.
