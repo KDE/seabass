@@ -1438,22 +1438,27 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
         }
         // Every one of them, and no track of the target's going in: no save
         // that leaves an empty playlist (#513). The loop takes back what it
-        // wrote so far, and all stays staged.
+        // wrote so far, and all stays staged. The texts claim nothing about
+        // what the target has: it may have the playlist in some libraries,
+        // with tracks of its own, or from a save cancelled after a track.
+        // Refused too, on purpose, where the target has the playlist in
+        // every library and nothing would be written: the export did not
+        // happen, and a save that says so is what the person needs to see.
         SourceNow &now = sourceNow(ctx, *moment);
         if (++now.leftOut == now.imports && !moment->othersOnTarget) {
             const QString playlist = QString::fromStdString(moment->playlist);
             if (moment->makesPlaylist && !playlist.isEmpty()) {
                 return ChangeOutcome::failure(
-                    QStringLiteral("Nothing was exported, and the playlist \"%1\" was not made, as it would be empty: "
-                                   "none of the tracks can be copied from the stick they come from. %2, for one, "
-                                   "because %3. Check that stick, then discard these changes and export the playlist "
-                                   "again.")
+                    QStringLiteral("Nothing was exported, so that no empty playlist \"%1\" is left on the stick: none "
+                                   "of the tracks still to be copied can be read from the stick they come from. %2, "
+                                   "for one, because %3. Check that stick, then discard these changes and export the "
+                                   "playlist again.")
                         .arg(playlist, subject(), why));
             }
             return ChangeOutcome::failure(
-                QStringLiteral("Nothing was exported, as none of the tracks can be copied from the stick they come "
-                               "from: %1, for one, because %2. Check that stick, then discard these changes and export "
-                               "the playlist again.")
+                QStringLiteral("Nothing was exported, as none of the tracks still to be copied can be read from the "
+                               "stick they come from: %1, for one, because %2. Check that stick, then discard these "
+                               "changes and export the playlist again.")
                     .arg(subject(), why));
         }
         ctx.sharedForWholeSave<std::set<std::string>>(LeftOutKey, [] { return std::make_unique<std::set<std::string>>(); })

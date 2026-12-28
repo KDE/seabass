@@ -2099,7 +2099,7 @@ int main(int argc, char **argv)
         const auto bWas = databaseBytes(b);
         const auto gone = deleteOnA(std::set<std::string>(inOrder.begin(), inOrder.end()));
         const auto done = saveOnB(ready);
-        expect(done.error.contains(QStringLiteral("none of the tracks can be copied")) && done.appliedIds.isEmpty(),
+        expect(done.error.contains(QStringLiteral("none of the tracks still to be copied")) && done.appliedIds.isEmpty(),
                "24: refused, saying why: " + done.error.toStdString());
         expect(databaseBytes(b) == bWas, "24: B's libraries are as they were");
         undoOnA(gone);
@@ -2139,8 +2139,15 @@ int main(int argc, char **argv)
         const PreparedPlaylistExport ready = staged(true);
         const auto bWas = databaseBytes(b);
         const auto all4 = deleteOnA(std::set<std::string>(inOrder.begin(), inOrder.end()));
+        // B has the playlist in every library, so nothing is made: refused all
+        // the same, on purpose (#513), in the words that claim nothing of an
+        // empty playlist.
+        require(ready.staging.createdIn.isEmpty(), "25: B has the playlist in every library, nothing is made");
         const auto none = saveOnB(ready);
         expect(!none.error.isEmpty() && databaseBytes(b) == bWas, "25: every track gone: B's playlist and libraries as they were");
+        expect(none.error.startsWith(QStringLiteral("Nothing was exported, as none of the tracks still to be copied"))
+                   && !none.error.contains(QStringLiteral("empty playlist")),
+               "25: every track gone: refused in the general words: " + none.error.toStdString());
         undoOnA(all4);
         const auto gone = deleteOnA({second});
         const auto done = saveOnB(ready);
@@ -2220,6 +2227,10 @@ int main(int argc, char **argv)
             require(made.error.isEmpty() && made.skippedIds.isEmpty(), "25b: B's playlist in rekordbox's two: " + made.error.toStdString());
             require(enginePlaylists(playlist) == 0, "25b: B's Engine has no playlist of the export's name");
             const PreparedPlaylistExport ready = staged(true);
+            require(ready.staging.addedToPlaylist.empty(), "25b: the staging puts none of B's tracks in");
+            require(ready.staging.createdIn == QStringList{QStringLiteral("engine")},
+                    "25b: the playlist is made in Engine alone (" + ready.staging.createdIn.join(QStringLiteral(", ")).toStdString()
+                        + ")");
             int bLeftOut = 0;
             for (const auto &row : ready.rows) {
                 bLeftOut += std::find(seedPlaces.begin(), seedPlaces.end(), placeOf(row.sourceFile, a.root)) != seedPlaces.end()
@@ -2235,7 +2246,8 @@ int main(int argc, char **argv)
             std::cout << "  25b: notes: " << done.notes.join(QStringLiteral(" | ")).toStdString() << "\n";
             expect(!done.error.isEmpty() && done.appliedIds.isEmpty(), "25b: the save is refused, nothing applied");
             expect(done.error.contains(QStringLiteral("\"Export Check\"")), "25b: the refusal names the playlist");
-            expect(done.error.contains(QStringLiteral("would be empty")), "25b: the refusal says why it is not made");
+            expect(done.error.contains(QStringLiteral("so that no empty playlist")) && done.error.contains(QStringLiteral("still to be copied")),
+                   "25b: the refusal says why nothing was exported");
             expect(done.error.contains(QStringLiteral("export the playlist again")), "25b: the refusal says what to do");
             expect(databaseBytes(b) == bWas, "25b: B's libraries are as they were");
             // Asked after the bytes: it opens m.db as a writer would.
