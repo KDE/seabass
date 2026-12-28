@@ -516,8 +516,11 @@ struct StickDatabaseStamp
         for (const auto &[member, suffix] : {std::pair{&StickDatabaseStamp::db, ""}, std::pair{&StickDatabaseStamp::wal, "-wal"},
                                              std::pair{&StickDatabaseStamp::journal, "-journal"}}) {
             File &is = stamp.*member;
+            // Nor one its first bytes already hold whole, such as a journal
+            // emptied after a commit: its stamp then stays the same whether
+            // its holder keeps it open between two commits or not.
             if ((sqlite && member == &StickDatabaseStamp::db) || !is.looked || !is.present || !is.headRead
-                || is.size > HeldWholeBudget) {
+                || is.size <= is.head.size() || is.size > HeldWholeBudget) {
                 continue;
             }
             std::filesystem::path file = db;
