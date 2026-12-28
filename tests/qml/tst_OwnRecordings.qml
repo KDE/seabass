@@ -807,9 +807,11 @@ TestCase {
 
         let menu = openRecordingMenu(page, "Session-0005.wav");
         compare(JSON.stringify(menuTexts(menu)), JSON.stringify(["Track Details (a recording, not in the library)",
+                                                                 "Set Genre... (a recording, not in the library)",
                                                                  "Save as FLAC...", "Add to the library (save it as FLAC first)",
                                                                  "Show on the Recordings page"]));
         compare(findChild(menu, "recordingDetailsItem").enabled, false);
+        compare(findChild(menu, "recordingGenreItem").enabled, false);
         const recordingRow = trackRows(page).find(r => r.title === "Session-0005.wav");
         compare(findChild(recordingRow, "trackRowDetailsButton").enabled, false, "nor by the arrow");
         compare(findChild(menu, "addToLibraryItem").enabled, false, "nothing to add before the FLAC is saved");

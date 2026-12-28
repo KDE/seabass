@@ -13,7 +13,8 @@ import SeabassGui
 // read. Before OK the dialog says how many tracks get the genre, how many
 // are left out and why; OK stages them exactly as typed; the menu's one
 // item takes the whole batch back; All tracks' also says which genres are
-// then on no track; past 255 characters OK stays off.
+// then on no track; past 255 characters OK stays off. A single track has it
+// in its own menu (#564), by the same dialog.
 //
 // With SEABASS_SCREENSHOT_DIR set it also saves the dialog's count and
 // the menu's Undo.
@@ -349,5 +350,145 @@ TestCase {
         message.close();
         env.controller.holdIndexForTesting = false;
         tryVerify(() => !env.controller.indexReading, 30000, "the read answers");
+    }
+
+    // ---- One track (#564) ----
+
+    // The page's own row of a file.
+    function pageRow(env, filePath) {
+        const tracks = findChild(env.page, "scanController").tracks;
+        for (let i = 0; i < tracks.trackCount(); ++i) {
+            const row = tracks.trackAt(i);
+            if (row.filePath === filePath) {
+                return row;
+            }
+        }
+        fail("no row of " + filePath);
+        return null;
+    }
+    function openMenuOf(env, row) {
+        env.page.openTrackMenu(row, env.page);
+        const menu = findChild(env.page, "trackMenu");
+        tryCompare(menu, "opened", true);
+        return menu;
+    }
+    function closeMenu(menu) {
+        menu.close();
+        tryCompare(menu, "visible", false);
+    }
+    function openTrackDialog(env, row) {
+        const menu = openMenuOf(env, row);
+        const item = findChild(env.page, "setTrackGenreItem");
+        verify(item !== null, "a track's menu has Set Genre...");
+        tryCompare(item, "text", "Set Genre...", 30000);
+        verify(item.visible && item.enabled);
+        item.triggered();
+        closeMenu(menu);
+        const dialog = findChild(env.page, "setGenreDialog");
+        tryCompare(dialog, "opened", true);
+        tryVerify(() => dialog.plan.known === true, 30000, "the stick is read");
+        return dialog;
+    }
+    function setTrackGenre(env, row, genre) {
+        const dialog = openTrackDialog(env, row);
+        paste(findChild(dialog, "setGenreField"), genre);
+        tryCompare(dialog.plan, "change", 1);
+        dialog.standardButton(Dialog.Ok).clicked();
+        tryCompare(dialog, "visible", false);
+    }
+
+    // Named, counted and staged like a playlist's, shown in the details,
+    // and taken back by the track's menu without touching another track's.
+    function test_8_oneTrackGetsAGenreFromItsMenu() {
+        const env = setUp();
+        const one = pageRow(env, env.rows[1].filePath);
+        const other = pageRow(env, env.rows[2].filePath);
+        const dialog = openTrackDialog(env, one);
+        compare(dialog.headline, "Set the genre of \u201C" + one.title + "\u201D.");
+        compare(findChild(dialog, "setGenreSummary").text,
+                "Type the genre to set. To take the genre off this track, clear it in the track's details.");
+        verify(!dialog.standardButton(Dialog.Ok).enabled, "nothing to set yet");
+        paste(findChild(dialog, "setGenreField"), "zz One GENRE");
+        tryCompare(dialog.plan, "change", 1);
+        compare(findChild(dialog, "setGenreSummary").text, "1 track gets the genre \u201Czz One GENRE\u201D.");
+        compare(env.session.pendingCount, 0, "nothing is staged before OK");
+        dialog.standardButton(Dialog.Ok).clicked();
+        tryCompare(dialog, "visible", false);
+        compare(env.controller.stagedGenre(one.filePath), "zz One GENRE", "staged exactly as typed");
+        compare(env.session.pendingCount, 1, "for this track alone");
+        verify(env.page.openDetails(one));
+        compare(findChild(env.page, "trackDetailPanel").shownGenre, "zz One GENRE");
+
+        setTrackGenre(env, other, "zz Other");
+        compare(env.session.pendingCount, 2, "a second track's leaves the first one's");
+
+        let menu = openMenuOf(env, one);
+        const back = findChild(env.page, "takeBackTrackGenreItem");
+        compare(back.visible, true);
+        compare(back.text, "Don't Set the Genre");
+        back.triggered();
+        closeMenu(menu);
+        verify(!env.controller.hasStagedGenre(one.filePath), "taken back");
+        compare(findChild(env.page, "trackDetailPanel").shownGenre, one.genre);
+        compare(env.controller.stagedGenre(other.filePath), "zz Other", "the other track keeps its own");
+
+        env.session.discard();
+        tryCompare(env.session, "pendingCount", 0);
+        verify(!env.controller.hasStagedGenre(other.filePath), "Discard takes it as any edit");
+        menu = openMenuOf(env, other);
+        compare(back.visible, false, "nothing left to take back");
+        closeMenu(menu);
+    }
+
+    // The stick's own genre typed over a staged one: that one goes, and the
+    // dialog closes. It used to come back as though something had failed.
+    function test_9_theSticksOwnGenreTakesTheStagedOneBack() {
+        const env = setUp();
+        env.controller.readIndex(env.page.rekordboxPath, env.page.enginePath);
+        tryCompare(env.controller, "indexReading", false, 30000);
+        const one = env.rows.slice(1).map(row => pageRow(env, row.filePath))
+            .find(row => (row.genre ?? "").length > 0 && !env.controller.trackInfo(row.filePath).genresDiffer);
+        verify(one !== undefined, "a track with one genre in every library");
+        setTrackGenre(env, one, "zz Not This");
+        compare(env.session.pendingCount, 1);
+        setTrackGenre(env, one, one.genre);
+        wait(100);
+        compare(findChild(env.page, "setGenreDialog").visible, false, "and stays closed");
+        compare(env.session.pendingCount, 0);
+    }
+
+    function test_10_aTrackWithoutAGenreToSetSaysWhy() {
+        const env = setUp();
+        const listed = pageRow(env, env.rows[1].filePath);
+        const stray = env.stick + "/Contents/no library lists this.mp3";
+        const cases = [
+            [{filePath: stray}, "Set Genre... (no library on the stick lists it)"],
+            [{streamingSource: "TIDAL", filePath: ""}, "Set Genre... (streaming track, no local file)"],
+            [{pendingImport: true}, "Set Genre... (after saving)"],
+            [{unreadable: true}, "Set Genre... (once the stick has been read again)"],
+        ];
+        for (const [change, text] of cases) {
+            const menu = openMenuOf(env, Object.assign({}, listed, change));
+            const item = findChild(env.page, "setTrackGenreItem");
+            tryCompare(item, "text", text, 30000);
+            compare(item.visible, true);
+            compare(item.enabled, false, text);
+            closeMenu(menu);
+        }
+        // A Matching result opens the same menu; its row in the library is
+        // looked up, and may be gone.
+        const matching = findChild(env.page, "matchingPage");
+        const result = {title: listed.title, artist: listed.artist, key: "", bpm: 0, filePath: listed.filePath,
+                        streamingSource: "", artworkPath: "", fallbackArtworkPath: "", playlistNames: []};
+        for (const [id, text, on] of [["999999", "Set Genre... (no longer in this library)", false],
+                                      [listed.sourceId, "Set Genre...", true]]) {
+            matching.menuRequested(Object.assign({sourceId: id}, result), env.page);
+            const menu = findChild(env.page, "trackMenu");
+            tryCompare(menu, "opened", true);
+            const item = findChild(env.page, "setTrackGenreItem");
+            tryCompare(item, "text", text, 30000);
+            compare(item.enabled, on, text);
+            closeMenu(menu);
+        }
     }
 }
