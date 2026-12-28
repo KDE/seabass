@@ -123,6 +123,7 @@
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/undo_fingerprint.hpp"
 #include "gui/edit/changes/restore_backups_change.hpp"
+#include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
@@ -5851,16 +5852,25 @@ int main(int argc, char **argv)
         }
         // No backup, so nothing to go back to: none is offered or named.
         {
+            static bool backedUp = false;
             class NoWayBack : public LineChange
             {
             public:
-                explicit NoWayBack(std::vector<std::string> files) : LineChange(std::move(files), false) {}
+                explicit NoWayBack(std::vector<std::string> files) : LineChange(files, false), m_first(files.front()) {}
                 bool savesWithoutUndoCopy() const override { return true; }
                 ChangeOutcome apply(SaveContext &ctx) override
                 {
                     ctx.aboutToRemoveForGood();
+                    // Room again: a backup made now, as the import record's
+                    // at the end of a save, is no undo of what was removed.
+                    infrastructure::backup::spaceMeterForTesting() = nullptr;
+                    ctx.backupOnce(m_first, "after the removal");
+                    backedUp = ctx.hasBackups();
                     return LineChange::apply(ctx);
                 }
+
+            private:
+                std::string m_first;
             };
             class NamesNoFile : public LineChange
             {
@@ -5881,11 +5891,14 @@ int main(int argc, char **argv)
                 }
                 LibraryEditSession *session = open(removes ? QStringLiteral("lib-39f") : QStringLiteral("lib-39f-none"), stick);
                 loseWhen(stick, [&] { return stick.lines() == std::vector<int>{1, 1, 1}; });
+                const std::string backups = infrastructure::backup::backupDirForStickRoot(pathToUtf8(stick.root));
                 std::unique_ptr<PendingChange> change;
                 if (removes) {
                     change = std::make_unique<NoWayBack>(stick.files());
                 } else {
                     change = std::make_unique<NamesNoFile>(stick.files());
+                    // An earlier save's: the save that is in takes it off.
+                    check(infrastructure::backup::noteSaveInProgress(backups, {"earlier"}), name + "noted");
                 }
                 const QVariantMap saved = saveLine(session, std::move(change));
                 infrastructure::backup::spaceMeterForTesting() = nullptr;
@@ -5894,6 +5907,9 @@ int main(int argc, char **argv)
                           && !said(saved, "warning").contains(QStringLiteral("Undo Last Save")),
                       name + said(saved, "error").toStdString() + said(saved, "warning").toStdString());
                 check(!session->interruptedSave() && !session->canUndo(), name + "no undo is offered");
+                check(!removes || backedUp, name + "it made a backup after the removal");
+                check(infrastructure::backup::interruptedSaveRecords(backups).empty(),
+                      name + "nor after a restart, by the note on the stick");
             }
         }
         std::cout << "case 39 (the stick did not take the last flush: the undo stays) done\n";
