@@ -19,16 +19,19 @@
 #include <sqlite3.h>
 
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
 
+#include "application/ports/removable_media_locator.hpp"
 #include "application/prefetch_registry.hpp"
 #include "application/use_cases/backup_stick.hpp"
 #include "gui/clone_stick_controller.hpp"
@@ -41,10 +44,13 @@
 #include "gui/qt_path.hpp"
 #include "gui/restore_stick_backup_controller.hpp"
 #include "gui/stick_backup_controller.hpp"
+#include "gui/stick_events.hpp"
 #include "gui/stick_jobs.hpp"
 #include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/engine_open_for_reading.hpp"
 #include "infrastructure/engine/engine_pending_journals.hpp"
+#include "infrastructure/media/media_factory.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/sqlite_pending_journal.hpp"
@@ -3463,6 +3469,91 @@ bool rekordboxRuns(const std::string &name)
     return name == "rekordbox";
 }
 
+#if !defined(_WIN32)
+// A restore or a copy onto stick B whose flush fails, and the same again
+// without unplugging the stick (#532): every file reads well from the
+// computer's memory and the flush has nothing to report any more, so the
+// second run must not take the stick as done, nor remove what is not in the
+// backup. Once the stick was unplugged it does as asked.
+void aStickThatDidNotTakeEverythingIsUnpluggedFirst(bool copy, bool exact)
+{
+    const std::string what = std::string(copy ? "copy" : "restore") + (exact ? ", exact: " : ": ");
+    Fixture f;
+    listTheSticks({f.stickA, f.stickB});
+    const QString target = pathToQString(f.stickB);
+    const fs::path archive = backUpStickAToTheComputer(f);
+    const fs::path extra = f.stickB / "Contents" / "only on stick B.mp3";
+    writeFile(extra, std::string(5000, 'x'));
+    // Something for the first run to write.
+    writeFile(f.stickB / "Contents" / "a.mp3", std::string(200'000, 'b'));
+    letRestoreGo = true;
+    seabass::infrastructure::media::setStandInSticksForTesting([root = f.stickB] {
+        DetectedStick stick;
+        stick.devicePath = "/dev/seabass-test-sdz1";
+        stick.mountPoint = seabass::pathToUtf8(root);
+        stick.label = "STICKB";
+        stick.mounted = true;
+        return std::vector<DetectedStick>{stick};
+    });
+    bool lost = true;
+    seabass::infrastructure::setFilesystemFlushForTests(
+        [&lost, prefix = seabass::pathToUtf8(f.stickB)](const std::string &path, std::error_code &error) {
+            if (!lost || path.rfind(prefix, 0) != 0) {
+                return seabass::infrastructure::FilesystemFlush::Done;
+            }
+            error = std::error_code(EIO, std::generic_category());
+            return seabass::infrastructure::FilesystemFlush::Failed;
+        });
+    // What the page says when it is over.
+    const auto run = [&]() -> QString {
+        QString said;
+        if (copy) {
+            auto clone = configureAClone(f, f.stickA, "STICKA", f.stickB, "STICKB");
+            clone->start(exact);
+            spinUntil([&] { return !clone->busy() && !clone->result().isEmpty(); });
+            said = clone->result().value("status").toString() + QStringLiteral(": ") + clone->statusMessage()
+                   + clone->errorMessage();
+        } else {
+            StickJobs *jobs = StickJobs::instance();
+            auto *page = qobject_cast<RestoreStickBackupController *>(jobs->openRestore(pathToQString(f.backups)));
+            page->setArchivePath(pathToQString(archive));
+            page->refresh();
+            spinUntil([&] { return !page->disks().isEmpty(); });
+            page->analyze(target);
+            spinUntil([&] { return !page->busy() && !page->preview().isEmpty(); });
+            page->restore(target, exact);
+            spinUntil([&] { return !page->busy() && !jobs->running() && !page->result().isEmpty(); });
+            said = page->statusMessage() + page->errorMessage();
+            jobs->takeUnseen(page);
+            jobs->close(page);
+            spinUntil([jobs] { return jobs->countForTesting() == 0; });
+        }
+        return said;
+    };
+    const QString first = run();
+    expect(first.contains(QStringLiteral("Unplug it, plug it in again")), what + "the failure says to unplug the stick",
+           first.toStdString());
+    expect(!first.contains(QStringLiteral("may finish it")), what + "and not that trying again may help",
+           first.toStdString());
+    expect(fs::exists(extra), what + "nothing was removed");
+
+    lost = false;  // reported once
+    const QString second = run();
+    expect(fs::exists(extra), what + "again without unplugging: nothing is removed", second.toStdString());
+    expect(second.contains(QStringLiteral("with problems")) && second.contains(QStringLiteral("Unplug it, plug it in again")),
+           what + "nor is it said to be done", second.toStdString());
+
+    seabass::gui::StickEvents::instance().announceStickGone(target);
+    const QString third = run();
+    expect(fs::exists(extra) != exact, what + "unplugged since: as asked", third.toStdString());
+    expect(!third.contains(QStringLiteral("with problems")) && !third.contains(QStringLiteral("Unplug")),
+           what + "and done", third.toStdString());
+    seabass::infrastructure::setFilesystemFlushForTests({});
+    seabass::infrastructure::media::setStandInSticksForTesting({});
+    EditSessionRegistry::setStickRootOfFolderForTesting({});
+}
+#endif
+
 void theDjSoftwareGuardWatchesDuringABackup()
 {
     Fixture f;
@@ -3582,6 +3673,12 @@ int main(int argc, char **argv)
     aCopyFromAStickWaitsForARestoreOfItsBackup();
     aBackupOnAStickKeepsThatStickFromSaving();
     aRestoreWaitsForACopyFromAStickItTouches();
+#if !defined(_WIN32)
+    for (const bool copy : {false, true}) {
+        aStickThatDidNotTakeEverythingIsUnpluggedFirst(copy, true);
+        aStickThatDidNotTakeEverythingIsUnpluggedFirst(copy, false);
+    }
+#endif
     theDjSoftwareGuardWatchesDuringABackup();
     aRestoreChecksTheLibraryItWrote();
     aSaveCopyingFromARestoredStickWaits();
