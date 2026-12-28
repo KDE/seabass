@@ -276,7 +276,7 @@ std::string lastCheckProblem(const Track &source, const Track &target, const std
             const bool besideHotCue = own.isLoop && hasOn(engine.cues, own.hotCueNumber, false);
             for (const CuePoint &c : after) {
                 // Engine's own second copy at that place, on its own pad,
-                // is no move.
+                // is no move (a hot cue: a loop twice is held out first).
                 const bool ownCopy = std::any_of(engine.cues.begin(), engine.cues.end(), [&](const CuePoint &o) {
                     return onPad(o) && o.hotCueNumber == c.hotCueNumber && atPlace(o, c, toleranceMs);
                 });
@@ -294,6 +294,30 @@ std::string lastCheckProblem(const Track &source, const Track &target, const std
         }
     }
     return {};
+}
+
+void holdOutTrack(SyncPlan &plan, const std::string &text, const std::string &why)
+{
+    plan.kind = SyncPlan::Kind::Conflict;
+    plan.needsChoice = true;
+    plan.direction = SyncPlan::Direction::None;
+    plan.cuesToApply.clear();
+    plan.cuesIfAWins.clear();
+    plan.cuesIfBWins.clear();
+    plan.cuesIfKeepBoth.clear();
+    plan.keepBothDirection = SyncPlan::Direction::None;
+    plan.keepBothLabel.clear();
+    plan.choiceLabelA.clear();
+    plan.choiceLabelB.clear();
+    plan.offersA = false;
+    plan.offersB = false;
+    plan.reason = SyncPlan::Reason::LoopsHeldOut;
+    plan.reasonText = text;
+    plan.padNote.clear();
+    // Nothing is written, so nothing "stays off" either.
+    plan.cuesLeftOut.clear();
+    plan.engineLoopsLeftOut.clear();
+    plan.lastCheck = why;
 }
 
 void applyLastCheck(SyncPlan &plan)
@@ -326,25 +350,11 @@ void applyLastCheck(SyncPlan &plan)
 
     const std::string otherName = catalogDisplayName(other.format);
     const auto holdOut = [&](const std::string &why) {
-        plan.kind = SyncPlan::Kind::Conflict;
-        plan.needsChoice = true;
-        plan.direction = SyncPlan::Direction::None;
-        plan.cuesToApply.clear();
-        plan.cuesIfAWins.clear();
-        plan.cuesIfBWins.clear();
-        plan.cuesIfKeepBoth.clear();
-        plan.keepBothDirection = SyncPlan::Direction::None;
-        plan.keepBothLabel.clear();
-        plan.choiceLabelA.clear();
-        plan.choiceLabelB.clear();
-        plan.offersA = false;
-        plan.offersB = false;
-        plan.reason = SyncPlan::Reason::LoopsHeldOut;
-        plan.reasonText = "Seabass cannot place the loops of this track without losing one, so it leaves it alone. "
-                          "To sync it, move or delete a loop in Browse Library (or in "
-            + otherName + ", then export the track again), and Sync again";
-        plan.padNote.clear();
-        plan.lastCheck = why;
+        holdOutTrack(plan,
+                     "Seabass cannot place the loops of this track without losing one, so it leaves it alone. "
+                     "To sync it, move or delete a loop in Browse Library (or in "
+                         + otherName + ", then export the track again), and Sync again",
+                     why);
     };
 
     if (!plan.needsChoice) {
@@ -388,6 +398,89 @@ void applyLastCheck(SyncPlan &plan)
         why += (why.empty() ? "" : "; ") + whyBoth;
     }
     plan.lastCheck = why;
+}
+
+std::vector<std::vector<int>> sameLoopOnPads(const Track &track, const Track &other, double withinMs)
+{
+    std::vector<CuePoint> loops;
+    for (const CuePoint &cue : counted(track.cues)) {
+        if (onPad(cue) && cue.isLoop) {
+            loops.push_back(cue);
+        }
+    }
+    std::sort(loops.begin(), loops.end(), [](const CuePoint &a, const CuePoint &b) { return a.hotCueNumber < b.hotCueNumber; });
+    std::vector<CuePoint> bridges;
+    for (const CuePoint &cue : counted(other.cues)) {
+        if (cue.isLoop) {
+            bridges.push_back(cue);
+        }
+    }
+    // Two loops are one where they are at one place, or both at the place
+    // of one loop of the other side's: either could be that loop.
+    const auto one = [&](const CuePoint &a, const CuePoint &b) {
+        return atPlace(a, b, withinMs) || std::any_of(bridges.begin(), bridges.end(), [&](const CuePoint &c) {
+                   return atPlace(a, c, withinMs) && atPlace(b, c, withinMs);
+               });
+    };
+    std::vector<int> group(loops.size());
+    for (std::size_t i = 0; i < loops.size(); ++i) {
+        group[i] = static_cast<int>(i);
+    }
+    for (std::size_t i = 0; i < loops.size(); ++i) {
+        for (std::size_t j = i + 1; j < loops.size(); ++j) {
+            if (loops[i].hotCueNumber != loops[j].hotCueNumber && one(loops[i], loops[j])) {
+                const int from = group[j];
+                for (int &g : group) {
+                    if (g == from) {
+                        g = group[i];
+                    }
+                }
+            }
+        }
+    }
+    std::vector<std::vector<int>> out;
+    for (std::size_t i = 0; i < loops.size(); ++i) {
+        if (group[i] != static_cast<int>(i)) {
+            continue;
+        }
+        std::vector<int> pads;
+        for (std::size_t j = 0; j < loops.size(); ++j) {
+            if (group[j] == static_cast<int>(i)
+                && std::find(pads.begin(), pads.end(), loops[j].hotCueNumber) == pads.end()) {
+                pads.push_back(loops[j].hotCueNumber);
+            }
+        }
+        if (pads.size() > 1) {
+            out.push_back(std::move(pads));
+        }
+    }
+    return out;
+}
+
+std::string sameLoopHoldOut(const Track &engine, const Track &other, double withinMs)
+{
+    const auto list = [](const std::vector<int> &numbers) {
+        std::string text;
+        for (std::size_t i = 0; i < numbers.size(); ++i) {
+            text += (i == 0 ? "" : i + 1 == numbers.size() ? " and " : ", ") + std::to_string(numbers[i]);
+        }
+        return text;
+    };
+    const auto say = [&](const Track &side, const std::vector<std::vector<int>> &pads, const std::string &where) {
+        std::string text = catalogDisplayName(side.format) + " has the same loop on pads " + list(pads.front());
+        for (std::size_t i = 1; i < pads.size(); ++i) {
+            text += ", and another on pads " + list(pads[i]);
+        }
+        const bool one = pads.size() == 1 && pads.front().size() == 2;
+        return text + (one ? ". Delete one of them" : ". Keep one pad of each loop and delete the others") + where;
+    };
+    if (const auto pads = sameLoopOnPads(engine, other, withinMs); !pads.empty()) {
+        return say(engine, pads, " in Browse Library, then Sync again");
+    }
+    if (const auto pads = sameLoopOnPads(other, engine, withinMs); !pads.empty()) {
+        return say(other, pads, " in rekordbox, export the track again, then Sync again");
+    }
+    return {};
 }
 
 }  // namespace seabass::domain

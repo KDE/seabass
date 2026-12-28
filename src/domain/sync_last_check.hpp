@@ -48,4 +48,27 @@ std::string lastCheckProblem(const Track &source, const Track &target, const std
 // Nothing happens for a pair without Engine, or where Engine holds no loop.
 void applyLastCheck(SyncPlan &plan);
 
+// `plan` holds the track out (Reason::LoopsHeldOut): nothing offered,
+// nothing written, `text` for the DJ, `why` for a log and the tests.
+void holdOutTrack(SyncPlan &plan, const std::string &text, const std::string &why);
+
+// #516 round 5: `track` holds the same loop on two pads or more: two
+// loops whose start and end are within `withinMs`, or both within that of
+// one loop of `other`, as either could be that one. The pads of each such
+// loop, lowest first; empty for none. Loops the preference ignores (in the
+// first second) do not count.
+std::vector<std::vector<int>> sameLoopOnPads(const Track &track, const Track &other, double withinMs);
+
+// Why a track of Engine DJ and another catalog is held out before it is
+// planned (#516 round 5), or empty. Rare shapes the planner's rules cannot
+// tell apart are left alone and said, not handled:
+// - Engine holds the same loop on two pads: nothing tells which of them
+//   the other side's loop is;
+// - the other side holds the same loop on two pads: a write onto Engine
+//   puts it there twice (the first rule then), and which of them Engine's
+//   loop is nothing tells either.
+// The text names the pads and what to do: "Engine DJ has the same loop on
+// pads 1 and 4. Delete one of them in Browse Library, then Sync again".
+std::string sameLoopHoldOut(const Track &engine, const Track &other, double withinMs);
+
 }  // namespace seabass::domain

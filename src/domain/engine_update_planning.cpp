@@ -21,6 +21,7 @@
 #include "domain/junk_cue.hpp"
 #include "domain/playlist_sync.hpp"
 #include "domain/product_names.hpp"
+#include "domain/sync_last_check.hpp"
 #include "domain/track_matching.hpp"
 
 namespace seabass::domain
@@ -4414,6 +4415,13 @@ private:
                 continue;  // not "no cues": left alone (#263)
             }
             const BaselineTrack *b = base ? base->findTrack(key) : nullptr;
+            // #516 round 5: the same loop on two pads (sameLoopHoldOut).
+            // Neither rule can tell which pad is which: held out, with or
+            // without a record, in Sync Cue Points' words.
+            if (!sameLoopHoldOut(*e, *r, cueToleranceFor(r->bpm, e->bpm).ms).empty()) {
+                holdOutTrackCues(key, *r, *e, b, std::nullopt);
+                continue;
+            }
             // #516: Engine holds a hot cue and a loop on one pad, which
             // rekordbox cannot: Sync reads that loop under the pad it has
             // (or gets) in rekordbox, which the pad-by-pad record does not
@@ -4485,24 +4493,6 @@ private:
     // record's own among them, keeps its recorded value.
     void holdOutLoopBesideHotCue(const std::string &key, const Track &r, const Track &e, const BaselineTrack &b)
     {
-        const SyncPlan plan = SyncPlanner::plan(SyncMatch{r, e}, {}, {});
-        if (!plan.needsChoice && plan.direction == SyncPlan::Direction::None) {
-            return;
-        }
-        std::vector<CueItemState> items = fallbackItems(key, r, e, plan.positionToleranceMs);
-        for (const BaselineCue &cue : b.cues) {
-            const std::string itemKeyText = cueItemKey(key, cue.cue);
-            const bool listed = std::any_of(items.begin(), items.end(),
-                                            [&](const CueItemState &item) { return item.key == itemKeyText; });
-            if (!listed) {
-                const std::string state =
-                    isHotCue(cue.cue) ? padState(cue.cue.hotCueNumber, {}) : memoryState(nullptr);  // rekordbox has none
-                items.push_back(CueItemState{itemKeyText, engineUpdateStateHash(state)});
-            }
-        }
-        if (items.empty()) {
-            return;
-        }
         std::vector<int> pads;
         for (int pad = 1; pad <= FreePadCount; ++pad) {
             const auto onPad = [&](bool isLoop) {
@@ -4519,14 +4509,44 @@ private:
             padText += (i == 0 ? "" : i + 1 == pads.size() ? " and " : ", ") + std::to_string(pads[i]);
         }
         const std::string engineName = catalogDisplayName("engine");
+        holdOutTrackCues(key, r, e, &b,
+                         engineName + " has a hot cue and a loop on pad" + (pads.size() == 1 ? " " : "s ") + padText
+                             + ". rekordbox keeps them on two pads, so this page cannot tell what changed, and "
+                               "the cue points are not synced here. "
+                             + syncCuePointsAdvice(engineName));
+    }
+
+    // One row, never ticked, that holds a track's cues out, if Sync Cue
+    // Points has anything to do for it: `text`, or what Sync Cue Points
+    // says where it holds the track out itself. Every cue item of the
+    // track, the record's own (`b`) among them, keeps its recorded value.
+    void holdOutTrackCues(const std::string &key, const Track &r, const Track &e, const BaselineTrack *b,
+                          std::optional<std::string> text)
+    {
+        const SyncPlan plan = SyncPlanner::plan(SyncMatch{r, e}, {}, {});
+        if (!plan.needsChoice && plan.direction == SyncPlan::Direction::None) {
+            return;
+        }
+        if (!text) {
+            text = plan.reasonText;
+        }
+        std::vector<CueItemState> items = fallbackItems(key, r, e, plan.positionToleranceMs);
+        for (const BaselineCue &cue : b ? b->cues : std::vector<BaselineCue>{}) {
+            const std::string itemKeyText = cueItemKey(key, cue.cue);
+            const bool listed = std::any_of(items.begin(), items.end(),
+                                            [&](const CueItemState &item) { return item.key == itemKeyText; });
+            if (!listed) {
+                const std::string state =
+                    isHotCue(cue.cue) ? padState(cue.cue.hotCueNumber, {}) : memoryState(nullptr);  // rekordbox has none
+                items.push_back(CueItemState{itemKeyText, engineUpdateStateHash(state)});
+            }
+        }
+        if (items.empty()) {
+            return;
+        }
         EngineOwnItem kept;
         kept.engine = e;
-        kept.header = cueHeader(items, false, false, EngineUpdateReason::LoopBesideHotCueHeldOut,
-                                engineName + " has a hot cue and a loop on pad" + (pads.size() == 1 ? " " : "s ")
-                                    + padText
-                                    + ". rekordbox keeps them on two pads, so this page cannot tell what changed, and "
-                                      "the cue points are not synced here. "
-                                    + syncCuePointsAdvice(engineName));
+        kept.header = cueHeader(items, false, false, EngineUpdateReason::LoopBesideHotCueHeldOut, std::move(*text));
         out.engineOwnKept.push_back(std::move(kept));
     }
 

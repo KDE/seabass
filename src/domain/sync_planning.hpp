@@ -110,15 +110,11 @@ struct SyncPlan
         // side), replace Engine's loop N with the loop on pad M (the one
         // that writes Engine), or keep both (cuesIfKeepBoth, onto Engine).
         LoopOnOtherPad,
-        // Engine's loop sits where the other side has more than one loop
-        // it could be (#516): two loops at its place on other pads, or two
-        // loops it may have been before it changed place. Either choice
-        // keeps every loop; the DJ says which one is Engine's.
-        LoopPadUnsure,
-        // Not a choice either: the last check (domain::applyLastCheck)
-        // found that every write the plan had would lose a loop or a cue,
-        // or say nothing of it (#516). Nothing is offered, nothing written;
-        // reasonText says so and what the DJ can do.
+        // Not a choice either: nothing is offered, nothing written (#516).
+        // The last check (domain::applyLastCheck) found that every write
+        // the plan had would lose a loop or a cue, or say nothing of it; or
+        // a side holds the same loop on two pads (domain::sameLoopHoldOut,
+        // round 5). reasonText says which, and what the DJ can do.
         LoopsHeldOut,
     };
 
