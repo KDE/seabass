@@ -635,7 +635,8 @@ int main()
             return std::make_unique<OtherProgram>(stick.pdb, stick.db, theirs);
         }, nullptr, "UPDATE Track SET title = 'ours' WHERE id = (SELECT min(id) FROM Track);");
         check(result.error.isEmpty() && result.appliedIds.size() == 2, what + ": the save landed: " + result.error.toStdString());
-        check(read(stick.db) == theirs, what + ": m.db is as the other program left it");
+        check(read(stick.db) == theirs, what + ": m.db is as the other program left it: counter "
+                                             + ask(stick.db, "SELECT lastRekordBoxLibraryImportReadCounter FROM Information;"));
         check(result.warning.contains(QStringLiteral(
                   "Engine's record of the rekordbox import does not match export.pdb after this save, so a Denon player "
                   "may offer to import the rekordbox library over the Engine one. Library Health can mark it imported "
@@ -720,7 +721,10 @@ int main()
         check(ask(db, "PRAGMA journal_mode = wal;") == "wal", "busy: the database is in WAL mode");
         throughSqlite(db, "CREATE TABLE t(x); INSERT INTO t VALUES (1);");
         sqlite3 *other = open(db);
-        const bool locked = sqlite3_exec(other, "PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; INSERT INTO t VALUES (2); COMMIT;",
+        // Read first, so it keeps the shared index and can let go again.
+        const bool locked = sqlite3_exec(other,
+                                         "SELECT count(*) FROM t; PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; "
+                                         "INSERT INTO t VALUES (2); COMMIT;",
                                          nullptr, nullptr, nullptr) == SQLITE_OK;
         check(locked, "busy: another connection has the database to itself");
         std::thread lets([other] {
