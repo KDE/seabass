@@ -20,6 +20,7 @@
 #include <QCoreApplication>
 #include <QEvent>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QSignalSpy>
 
 #include <atomic>
@@ -101,6 +102,28 @@ private:
     bool m_last;
     std::shared_ptr<QStringList> m_applied;
     bool m_restagedLast;
+};
+
+// An edit of a playlist by its names alone, one that goes last when it is
+// staged again.
+class NamedChange : public OrderedChange
+{
+public:
+    NamedChange(QString id, QString edits, QStringList removes, QStringList makes, QStringList keys = {})
+        : OrderedChange(std::move(id), false, std::make_shared<QStringList>(), true), m_edits(std::move(edits)),
+          m_removes(std::move(removes)), m_makes(std::move(makes)), m_keys(std::move(keys))
+    {
+    }
+    QString playlistEdited() const override { return m_edits; }
+    QStringList playlistNamesRemoved() const override { return m_removes; }
+    QStringList playlistNamesMade() const override { return m_makes; }
+    QStringList unitKeys() const override { return QStringList{id()} + m_keys; }
+
+private:
+    QString m_edits;
+    QStringList m_removes;
+    QStringList m_makes;
+    QStringList m_keys;
 };
 
 // A staged change that writes nothing. apply() waits for `release` when
@@ -3273,6 +3296,98 @@ int main(int argc, char **argv)
         EditSessionRegistry::setStickIdentityProbeForTesting({});
         fs::remove_all(stick);
         std::cout << "case 37 (#564: a batch is staged in the order one by one gives) OK" << std::endl;
+    }
+
+    // Case 38 (#564): an edit staged again goes last, but never behind the
+    // delete or the rename of its playlist staged after it: those follow it,
+    // with what relies on them. Nothing else changes its place.
+    {
+        const fs::path stick = scratch / "stage-again-names";
+        fs::remove_all(stick);
+        fs::create_directories(stick / "PIONEER");
+        EditSessionRegistry registry(lockStoreIn(locks));
+        const QString id = QStringLiteral("lib-stage-again-names");
+        LibraryEditSession *session =
+            registry.openSession(id, QStringLiteral("SAN"), seabass::gui::pathToQString(stick / "PIONEER"));
+        const auto named = [](const char *name) { return QStringLiteral("test:") + QLatin1String(name); };
+        const auto edit = [&](const char *name, const char *playlist, const QStringList &keys = {}) {
+            return std::make_unique<NamedChange>(named(name), QLatin1String(playlist), QStringList(), QStringList(), keys);
+        };
+        const auto gone = [&](const char *name, const char *playlist) {
+            return std::make_unique<NamedChange>(named(name), QLatin1String(playlist),
+                                                 QStringList{QLatin1String(playlist)}, QStringList());
+        };
+        const auto renamed = [&](const char *name, const char *from, const char *to) {
+            return std::make_unique<NamedChange>(named(name), QLatin1String(from),
+                                                 QStringList{QLatin1String(from)}, QStringList{QLatin1String(to)});
+        };
+        const auto made = [&](const char *name, const char *playlist) {
+            return std::make_unique<NamedChange>(named(name), QLatin1String(playlist), QStringList(),
+                                                 QStringList{QLatin1String(playlist)});
+        };
+        const auto stage = [&](std::unique_ptr<PendingChange> change) { assert(session->stage(std::move(change))); };
+        const auto expect = [&](const char *what, const QStringList &order) {
+            if (session->pendingIds() != QStringList(order).replaceInStrings(QRegularExpression(QStringLiteral("^")),
+                                                                             QStringLiteral("test:"))) {
+                std::cerr << "case 38, " << what << ": " << session->pendingIds().join(QLatin1Char(' ')).toStdString()
+                          << std::endl;
+                assert(false);
+            }
+        };
+        for (const bool batch : {false, true}) {
+            const auto again = [&](std::unique_ptr<PendingChange> change) {
+                if (!batch) {
+                    stage(std::move(change));
+                    return;
+                }
+                std::vector<std::unique_ptr<PendingChange>> one;
+                one.push_back(std::move(change));
+                assert(session->stageAll(std::move(one)));
+            };
+            stage(edit("a", "P"));
+            stage(edit("b", "Q"));
+            stage(gone("delete P", "P"));
+            stage(edit("c", "Q"));
+            again(edit("b", "Q"));
+            expect("nothing to follow it", {"a", "delete P", "c", "b"});
+            again(edit("a", "P"));
+            expect("its playlist's delete follows", {"c", "b", "a", "delete P"});
+            session->discard();
+
+            // Inside a folder that is renamed.
+            stage(edit("a", "F/P"));
+            stage(renamed("rename F", "F", "G"));
+            stage(edit("b", "FF"));
+            again(edit("a", "F/P"));
+            expect("the folder's rename follows", {"b", "a", "rename F"});
+            session->discard();
+
+            // A rename, and all that is said by the new name.
+            stage(made("make N", "N"));
+            stage(edit("a", "P"));
+            stage(renamed("rename P", "P", "R"));
+            stage(edit("into R", "R"));
+            stage(edit("b", "Q"));
+            stage(edit("out of N", "N", {QStringLiteral("test:into R")}));
+            stage(edit("into N", "N"));
+            stage(gone("delete R", "R"));
+            again(edit("a", "P"));
+            expect("a chain of names", {"make N", "b", "a", "rename P", "into R", "out of N", "into N", "delete R"});
+            session->discard();
+
+            // Deleted and made anew by its name: the delete is not of the
+            // playlist it edits, and stays ahead.
+            stage(gone("delete P", "P"));
+            stage(made("make P", "P"));
+            stage(edit("a", "P"));
+            stage(edit("b", "Q"));
+            again(edit("a", "P"));
+            expect("the one ahead stays ahead", {"delete P", "make P", "b", "a"});
+            session->discard();
+        }
+        registry.closeSession(id);
+        fs::remove_all(stick);
+        std::cout << "case 38 (#564: a playlist's delete stays behind its edits) OK" << std::endl;
     }
 
     std::cout << "edit_session_registry_test: all cases passed\n";

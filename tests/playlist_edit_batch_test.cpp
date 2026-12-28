@@ -8,6 +8,7 @@
 // folder F1 with F1A holding b01 and c01). One look at the stick for all of
 // them, all staged or none, saved as the same edits one by one are.
 
+#include <QElapsedTimer>
 #include <QFile>
 #include <QGuiApplication>
 #include <QJsonArray>
@@ -28,6 +29,8 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <random>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -428,6 +431,305 @@ void keptByTheBuildBefore(const QString &path)
     root.insert(QStringLiteral("edits"), edits);
     check(file.open(QIODevice::WriteOnly | QIODevice::Truncate), "the kept edits are written again");
     file.write(QJsonDocument(root).toJson());
+}
+
+// An add the save cannot make, whatever is on the stick.
+class AddLeftAlone : public AddToPlaylistChange
+{
+public:
+    using AddToPlaylistChange::AddToPlaylistChange;
+    bool restagedGoesLast() const override { return false; }
+    ChangeOutcome apply(SaveContext &) override { return ChangeOutcome::leaveAlone(); }
+};
+
+// Which tracks (a01 to a05) each playlist holds.
+using Held = std::map<QString, std::set<std::string>>;
+
+// What Save would leave, by the staged changes alone, in their order. `why`
+// names the first that finds no playlist, or a removal of a move that
+// stands without its add before it.
+Held afterSave(const Stick &stick, std::string &why)
+{
+    Held held{{QStringLiteral("Q1"), {"a01", "a02", "a03", "a04", "a05"}}, {QStringLiteral("F1/F1A"), {}}};
+    const QStringList ids = sessionOf(stick)->pendingIds();
+    const auto refuse = [&why](const QString &what) {
+        if (why.empty()) {
+            why = what.toStdString();
+        }
+    };
+    for (const auto &change : sessionOf(stick)->pendingChanges()) {
+        const QString id = change->id();
+        const QString playlist = change->playlistEdited();
+        const QStringList made = change->playlistNamesMade();
+        const QStringList gone = change->playlistNamesRemoved();
+        if (gone.isEmpty() && !made.isEmpty()) {
+            held[made.first()];
+            continue;
+        }
+        const auto at = held.find(playlist);
+        if (at == held.end()) {
+            refuse(id + QStringLiteral(" finds no playlist"));
+            continue;
+        }
+        if (!gone.isEmpty()) {
+            const std::set<std::string> tracks = at->second;
+            held.erase(at);
+            if (!made.isEmpty()) {
+                held[made.first()] = tracks;
+            }
+            continue;
+        }
+        const std::string name = id.right(7).left(3).toStdString();
+        if (dynamic_cast<const AddToPlaylistChange *>(change.get())) {
+            at->second.insert(name);
+        } else if (dynamic_cast<const RemoveFromPlaylistChange *>(change.get())) {
+            at->second.erase(name);
+            for (const QString &key : change->unitKeys()) {
+                if (key != id && (!ids.contains(key) || ids.indexOf(key) > ids.indexOf(id))) {
+                    refuse(id + QStringLiteral(" stands without its add before it"));
+                }
+            }
+        }
+    }
+    return held;
+}
+
+// The same on the stick, where all three libraries must agree.
+Held onStick(const Stick &stick, std::string &why)
+{
+    Held held;
+    auto db = djinterop::engine::load_database(stick.engine.toStdString());
+    const std::function<void(const std::vector<djinterop::playlist> &, const QString &)> read =
+        [&](const std::vector<djinterop::playlist> &lists, const QString &under) {
+            for (const djinterop::playlist &list : lists) {
+                const QString path = under + QString::fromStdString(list.name());
+                std::set<std::string> &in = held[path];
+                for (const auto &track : list.tracks()) {
+                    for (const auto &[name, id] : stick.engineId) {
+                        if (id == track.id() && name[0] == 'a') {
+                            in.insert(name);
+                        }
+                    }
+                }
+                read(list.children(), path + QLatin1Char('/'));
+            }
+        };
+    read(db.root_playlists(), {});
+    held.erase(QStringLiteral("F1"));  // the folder
+    infrastructure::onelibrary::OneLibraryCueWriter w(stick.pioneer.toStdString());
+    const infrastructure::rekordbox::PdbRowWriter rows(
+        pathToUtf8(pathFromQString(stick.pioneer) / "rekordbox" / "export.pdb"));
+    for (const auto &[playlist, tracks] : held) {
+        std::set<std::string> there;
+        if (w.playlistCountAtPath(playlist.toStdString()) == 1) {
+            for (const auto &[content, sequence] : w.playlistContent(playlist.toStdString())) {
+                for (const char *name : {"a01", "a02", "a03", "a04", "a05"}) {
+                    if (w.contentIdsForFile(stick.file(name)).front() == content) {
+                        there.insert(name);
+                    }
+                }
+            }
+        }
+        std::set<std::string> inRekordbox;
+        for (const auto &node : rows.playlistTree()) {
+            if (QString::fromStdString(node.name) != playlist.section(QLatin1Char('/'), -1)) {
+                continue;
+            }
+            for (const std::uint32_t id : rows.playlistTrackIds(node.id)) {
+                for (const char *name : {"a01", "a02", "a03", "a04", "a05"}) {
+                    const auto ids = rows.trackIdsWithFilePath("/Contents/" + Files.at(name));
+                    if (!ids.empty() && ids.front() == id) {
+                        inRekordbox.insert(name);
+                    }
+                }
+            }
+        }
+        if (there != tracks || inRekordbox != tracks) {
+            why = "the libraries differ in " + playlist.toStdString();
+        }
+    }
+    return held;
+}
+
+std::string spoken(const Held &held)
+{
+    std::string all;
+    for (const auto &[playlist, tracks] : held) {
+        all += (all.empty() ? "" : ", ") + playlist.toStdString() + "=" + joined(Names(tracks.begin(), tracks.end()));
+    }
+    return all;
+}
+
+// `steps` steps drawn by `seed`, asked for as the page would; one the
+// controller refuses changes nothing. What went wrong and after which
+// steps, or "". Each playlist is known by the name it has when the step is
+// made: Q1 may be renamed, "New" comes and goes.
+std::string randomSteps(const Stick &stick, unsigned seed, int steps, bool saved)
+{
+    std::mt19937 rng(seed);
+    const auto draw = [&rng](std::size_t below) { return static_cast<std::size_t>(rng() % below); };
+    const QString folder = QStringLiteral("F1/F1A");
+    const Names all{"a01", "a02", "a03", "a04", "a05"};
+    std::set<std::string> takenOut;  // on purpose, from any playlist
+    std::string done;
+    auto edits = std::make_unique<PlaylistEditController>();
+    const auto wrong = [&](const std::string &what) {
+        sessionOf(stick)->discard();
+        return what + "\n    steps: " + done;
+    };
+    const auto titles = [&](const QString &playlist) {
+        return playlist == folder ? QStringList{QStringLiteral("F1"), QStringLiteral("F1A")} : QStringList{playlist};
+    };
+    const auto ended = [&] { return QTest::qWaitFor([&]() { return !edits->busy(); }, 60000); };
+    // The name Q1 has now, "" once it is to be deleted.
+    const auto first = [](const Held &held) {
+        for (const auto &[playlist, tracks] : held) {
+            if (playlist.startsWith(QLatin1Char('Q'))) {
+                return playlist;
+            }
+        }
+        return QString();
+    };
+    // In no playlist, though it was never taken out: only where Q1 is to be
+    // deleted, and it was put nowhere else that stays.
+    const auto lost = [&](const Held &held) {
+        std::string names;
+        for (const std::string &name : all) {
+            const bool in = std::any_of(held.begin(), held.end(), [&](const auto &p) { return p.second.count(name) > 0; });
+            bool stays = !first(held).isEmpty();
+            for (const auto &[playlist, tracks] : held) {
+                stays = stays
+                    || sessionOf(stick)->hasChange(AddToPlaylistChange::idFor(playlist.toStdString(), stick.file(name)));
+            }
+            if (!in && stays && takenOut.count(name) == 0) {
+                names += " " + name;
+            }
+        }
+        return names;
+    };
+    std::string why;
+    Held held = afterSave(stick, why);
+    for (int step = 0; step < steps; ++step) {
+        std::vector<QString> lists;
+        for (const auto &[playlist, tracks] : held) {
+            lists.push_back(playlist);
+        }
+        const auto some = [&](const std::set<std::string> &of) {
+            Names names;
+            for (const std::string &name : of) {
+                if (names.empty() || draw(2) == 0) {
+                    names.push_back(name);
+                }
+            }
+            return names;
+        };
+        const std::set<std::string> any(all.begin(), all.end());
+        const QString from = lists.empty() ? QString() : lists[draw(lists.size())];
+        const QString to = lists.empty() ? QString() : lists[draw(lists.size())];
+        const auto kind = draw(24);
+        std::string said;
+        if (kind < 7) {
+            const Names names = some(held[from]);
+            said = "move " + joined(names) + " " + from.toStdString() + ">" + to.toStdString();
+            if (!names.empty() && from != to) {
+                edits->addTracksToPlaylist(stick.pioneer, stick.engine, to, stick.tracks(names), from, titles(to),
+                                           titles(from));
+            }
+        } else if (kind < 11) {
+            const Names names = some(any);
+            said = "add " + joined(names) + ">" + to.toStdString();
+            edits->addTracksToPlaylist(stick.pioneer, stick.engine, to, stick.tracks(names), {}, titles(to));
+        } else if (kind == 11) {
+            const Names names = some(held[from]);
+            said = "remove " + joined(names) + " " + from.toStdString();
+            takenOut.insert(names.begin(), names.end());
+            if (!names.empty()) {
+                edits->removeTracksFromPlaylist(stick.pioneer, stick.engine, from, stick.tracks(names), titles(from));
+            }
+        } else if (kind < 15) {
+            const QString named = (from.startsWith(QLatin1Char('Q')) ? QStringLiteral("Q%1") : QStringLiteral("New%1"))
+                                      .arg(step + 10);
+            said = "rename " + from.toStdString() + " " + named.toStdString();
+            if (from != folder && !from.isEmpty()) {
+                edits->renamePlaylist(stick.pioneer, stick.engine, from, named, titles(from));
+            }
+        } else if (kind < 17) {
+            said = "delete " + from.toStdString();
+            if (!from.isEmpty()) {
+                edits->deletePlaylist(stick.pioneer, stick.engine, from, titles(from));
+            }
+        } else if (kind == 17) {
+            const QString named = QStringLiteral("New%1").arg(step + 10);
+            said = "create " + named.toStdString();
+            edits->createPlaylist(stick.pioneer, stick.engine, named);
+        } else if (kind == 18) {
+            const std::string name = all[draw(all.size())];
+            said = "put back " + name + " " + from.toStdString();
+            edits->keepInPlaylist(from, QString::fromStdString(stick.file(name)));
+        } else if (kind < 21) {
+            const std::string name = all[draw(all.size())];
+            said = "take back " + name + " " + to.toStdString();
+            edits->keepOutOfPlaylist(to, QString::fromStdString(stick.file(name)));
+        } else if (kind == 21) {
+            said = "take back New";
+            for (const QString &playlist : lists) {
+                if (playlist.startsWith(QStringLiteral("New"))) {
+                    edits->dropNewPlaylist(playlist);
+                }
+            }
+        } else if (kind == 22) {
+            said = "keep all";
+            for (const QString &playlist : {folder, QStringLiteral("Q1"), first(held)}) {
+                edits->keepPlaylist(playlist);
+            }
+        } else {
+            // Closed without Save, and what was kept is staged again.
+            said = "crash";
+            edits.reset();
+            sessionOf(stick)->discard();
+            edits = std::make_unique<PlaylistEditController>();
+            if (!edits->leftOverEdits(stick.pioneer, stick.engine).isEmpty()) {
+                QSignalSpy kept(edits.get(), &PlaylistEditController::leftOverEditsKept);
+                if (!edits->keepLeftOverEdits(stick.pioneer, stick.engine)
+                    || !QTest::qWaitFor([&]() { return kept.count() > 0; }, 60000)) {
+                    return wrong("the kept edits are not staged again: " + edits->errorMessage().toStdString());
+                }
+                // The delete came before an edit of its playlist.
+                const std::string refused = kept.first().at(2).toStringList().join(QLatin1Char(' ')).toStdString();
+                if (refused.find("is to be deleted when you Save") != std::string::npos) {
+                    return wrong("refused after the crash: " + refused);
+                }
+            }
+        }
+        done += (done.empty() ? "" : "; ") + said;
+        if (!ended()) {
+            return wrong("a lookup does not end");
+        }
+        held = afterSave(stick, why);
+        if (!why.empty()) {
+            return wrong(why);
+        }
+        if (const std::string names = lost(held); !names.empty()) {
+            return wrong("in no playlist after Save:" + names + " (" + spoken(held) + ")");
+        }
+    }
+    if (saved) {
+        const application::CancellationToken token;
+        SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, stick.engine);
+        const SaveLoopResult result = runSaveLoop(sessionOf(stick)->pendingChanges(), ctx);
+        if (!result.error.isEmpty()) {
+            return wrong("the save: " + result.error.toStdString());
+        }
+        Held there = onStick(stick, why);
+        if (!why.empty()) {
+            return wrong("after the save: " + why);
+        }
+        if (there != held) {
+            return wrong("the stick holds " + spoken(there) + ", and it was to be " + spoken(held));
+        }
+    }
+    sessionOf(stick)->discard();
+    return {};
 }
 
 std::string bytesOf(const fs::path &file)
@@ -1277,6 +1579,23 @@ int main(int argc, char **argv)
                   "9: and it says so: " + said.join(QStringLiteral(" | ")).toStdString());
         }
         {
+            // The same, and the playlist it is in is deleted: nothing is
+            // left to move from there.
+            const Stick stick = makeStick(pdbFixtures, olFixture);
+            PlaylistEditController edits;
+            move(edits, stick, {"a03"});
+            waitStaged(edits, edits.deletePlaylist(stick.pioneer, stick.engine, q1, q1Titles), "9: the source deleted");
+            deletePlaylist(stick, {"F1", "F1A"}, everyLibrary);
+            const SaveLoopResult result = saveLoop(stick);
+            sessionOf(stick)->discard();
+            const QStringList said = saidOfRemovals(result);
+            check(said
+                      == QStringList{QStringLiteral(
+                          "\"Tone a03\" was not taken out of \"Q1\" in rekordbox, OneLibrary and Engine DJ, because it "
+                          "was not added to \"F1/F1A\" there.")},
+                  "9: no way to move it out of there: " + said.join(QStringLiteral(" | ")).toStdString());
+        }
+        {
             // Cancelled between the add left alone and the removal, and the
             // removal then saved by itself: the track stays each time.
             const Stick stick = makeStick(pdbFixtures, olFixture);
@@ -1332,6 +1651,152 @@ int main(int argc, char **argv)
         }
     }
     std::cout << "case 9 (at Save, out only where it is in) OK" << std::endl;
+
+    // 10. The playlist a track was moved out of is deleted, and the move
+    //     staged again after: the delete stays behind it. Through a crash
+    //     too, where the kept edits are staged in that order.
+    for (const bool crash : {false, true}) {
+        for (const std::string route : {"the new playlist renamed", "added again", "renamed, deleted, added again"}) {
+            const std::string what = "10, " + route + (crash ? ", kept over a crash" : "");
+            const Stick stick = makeStick(pdbFixtures, olFixture);
+            const QString into = route == "the new playlist renamed" ? QStringLiteral("Fresh") : inFolder;
+            const QStringList intoTitles = into == inFolder ? inFolderTitles : QStringList{into};
+            const QString source = route == "renamed, deleted, added again" ? QStringLiteral("Q2") : q1;
+            QStringList order;
+            {
+                PlaylistEditController edits;
+                if (into != inFolder) {
+                    waitStaged(edits, edits.createPlaylist(stick.pioneer, stick.engine, into), what + ": create");
+                }
+                waitStaged(edits,
+                           edits.addTracksToPlaylist(stick.pioneer, stick.engine, into, stick.tracks({"a03"}), q1,
+                                                     intoTitles, q1Titles),
+                           what + ": move");
+                if (source != q1) {
+                    waitStaged(edits, edits.renamePlaylist(stick.pioneer, stick.engine, q1, source, q1Titles),
+                               what + ": rename the source");
+                    order << RenamePlaylistChange::idFor("Q1");
+                }
+                waitStaged(edits, edits.deletePlaylist(stick.pioneer, stick.engine, source, {source}), what + ": delete");
+                order << DeletePlaylistChange::idFor(source.toStdString());
+                if (into != inFolder) {
+                    waitStaged(edits,
+                               edits.renamePlaylist(stick.pioneer, stick.engine, into, QStringLiteral("Fresher")),
+                               what + ": rename");
+                    order = QStringList{CreatePlaylistChange::idFor("Fresher")} + added(stick, "Fresher", {"a03"})
+                        + removed(stick, "Q1", {"a03"}) + order;
+                } else {
+                    waitStaged(edits,
+                               edits.addToPlaylist(stick.pioneer, stick.engine, into,
+                                                   QString::fromStdString(stick.file("a03")), QStringLiteral("Tone a03"),
+                                                   0, {}, intoTitles),
+                               what + ": add again");
+                    order = added(stick, "F1/F1A", {"a03"}) + removed(stick, "Q1", {"a03"}) + order;
+                }
+                checkPending(stick, order, what + ": the delete last");
+            }
+            PlaylistEditController edits;
+            if (crash) {
+                sessionOf(stick)->discard();
+                QSignalSpy kept(&edits, &PlaylistEditController::leftOverEditsKept);
+                check(edits.keepLeftOverEdits(stick.pioneer, stick.engine), what + ": kept again");
+                check(QTest::qWaitFor([&]() { return kept.count() > 0; }, 120000), what + ": it ends");
+                check(kept.first().at(2).toStringList().isEmpty(),
+                      what + ": none refused: " + edits.errorMessage().toStdString());
+                checkPending(stick, order, what + ": the move whole, and the delete behind it");
+            }
+            saveLoop(stick);
+            sessionOf(stick)->discard();
+            std::string why;
+            const Held held = onStick(stick, why);
+            check(why.empty(), what + ": " + why);
+            const Held wanted = into == inFolder ? Held{{inFolder, {"a03"}}}
+                                                 : Held{{inFolder, {}}, {QStringLiteral("Fresher"), {"a03"}}};
+            check(held == wanted, what + ": the stick holds " + spoken(held));
+        }
+    }
+    std::cout << "case 10 (a playlist's delete stays behind its edits) OK" << std::endl;
+
+    // 11. A save cancelled after the add was left alone: the removal does
+    //     not wait on by itself, and the page is told.
+    {
+        const Stick stick = makeStick(pdbFixtures, olFixture);
+        PlaylistEditController edits;
+        waitStaged(edits,
+                   edits.addTracksToPlaylist(stick.pioneer, stick.engine, inFolder, stick.tracks({"a03"}), q1,
+                                             inFolderTitles, q1Titles),
+                   "11: move");
+        LibraryEditSession *session = sessionOf(stick);
+        check(session->stage(std::make_unique<AddLeftAlone>(stick.pioneer, stick.engine, "F1/F1A", stick.file("a03"),
+                                                            QStringLiteral("Tone a03"), everyLibrary)),
+              "11: the add in its place");
+        checkPending(stick, added(stick, "F1/F1A", {"a03"}) + removed(stick, "Q1", {"a03"}), "11: staged");
+        QSignalSpy told(&edits, &PlaylistEditController::movesTakenBack);
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        setChangeAppliedHookForTesting([](const QString &, SaveContext &ctx) {
+            application::CancellationToken press = ctx.cancel();
+            press.cancel();
+        });
+        session->save();
+        check(QTest::qWaitFor([&]() { return finished.count() > 0; }, 120000), "11: the save ends");
+        setChangeAppliedHookForTesting({});
+        const QString error = finished.first().at(0).toMap().value(QStringLiteral("error")).toString();
+        check(error.isEmpty(), "11: " + error.toStdString());
+        checkPending(stick, {}, "11: nothing waits");
+        check(told.count() == 1
+                  && told.first().at(0).toString()
+                         == QStringLiteral("\"Tone a03\" stays in \"Q1\": the save was cancelled before it was taken out. "
+                                           "Move it again if it should go."),
+              "11: and it is said");
+        const Names all{"a01", "a02", "a03", "a04", "a05"};
+        checkHolds(stick, "Q1", "Q1", all, all, "11");
+    }
+    std::cout << "case 11 (a save cancelled between the halves) OK" << std::endl;
+
+    // 12. Steps drawn at random, the same each run. A red run names its
+    //     seeds; SEABASS_BATCH_SEEDS=3,17 runs those alone, and saves them.
+    {
+        std::vector<unsigned> seeds;
+        const QStringList asked =
+            qEnvironmentVariable("SEABASS_BATCH_SEEDS").split(QLatin1Char(','), Qt::SkipEmptyParts);
+        for (const QString &seed : asked) {
+            bool number = false;
+            seeds.push_back(seed.toUInt(&number));
+            check(number, "12: SEABASS_BATCH_SEEDS is numbers with a comma between them");
+        }
+        for (unsigned seed = 1; asked.isEmpty() && seed <= 60; ++seed) {
+            seeds.push_back(seed);
+        }
+        QElapsedTimer clock;
+        clock.start();
+        QStringList failing;
+        std::size_t ran = 0;
+        std::optional<Stick> stick;
+        for (const unsigned seed : seeds) {
+            // At least a third of them, however slow the machine is.
+            if (asked.isEmpty() && ran >= seeds.size() / 3 && clock.elapsed() > 120000) {
+                break;
+            }
+            const bool saved = !asked.isEmpty() || seed % 4 == 0;
+            if (!stick || saved) {
+                stick = makeStick(pdbFixtures, olFixture);
+            }
+            const std::string wrong = randomSteps(*stick, seed, 14, saved);
+            ++ran;
+            if (!wrong.empty()) {
+                failing << QString::number(seed);
+                std::cerr << "12: seed " << seed << ": " << wrong << std::endl;
+            }
+            if (saved || !wrong.empty()) {
+                stick.reset();
+            }
+        }
+        std::cout << "case 12 ran " << ran << " of " << seeds.size() << " seeds in " << clock.elapsed() << " ms"
+                  << std::endl;
+        check(failing.isEmpty(),
+              "12: failing seeds, to run again: SEABASS_BATCH_SEEDS=" + failing.join(QLatin1Char(',')).toStdString());
+    }
+    std::cout << "case 12 (steps at random) OK" << std::endl;
 
     std::cout << "playlist_edit_batch_test OK" << std::endl;
     return 0;
