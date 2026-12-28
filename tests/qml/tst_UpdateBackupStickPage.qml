@@ -245,6 +245,11 @@ TestCase {
         compare(controller.errorMessage, "No library was found at /nonexistent/MAIN.");
     }
 
+    // On Windows a track's file and the fixture's stick have backslashes.
+    function slashed(path) {
+        return path.replace(/\\/g, "/");
+    }
+
     // Two alike, then changed on both sides, without a note and with one.
     function test_twoSticks() {
         const main = stickFixture.stickCopyWithSongs(testCase.fixtureRoot);
@@ -374,12 +379,11 @@ TestCase {
         compare(player.loaded.length, 1);
         compare(player.loaded[0].format, "engine");
         compare(player.loaded[0].libraryPath, main + "/Engine Library");
-        // A track names its file with the system's own separators.
-        verify(player.loaded[0].filePath.replace(/\\/g, "/").startsWith(main + "/"), player.loaded[0].filePath);
+        verify(slashed(player.loaded[0].filePath).startsWith(slashed(main) + "/"), player.loaded[0].filePath);
         verify(player.loaded[0].title.startsWith("Brand New"), player.loaded[0].title);
         const gone = linesOf(controller).filter(line => line.group === "removed" && line.about === "track")[0];
         compare(gone.play.onMain, false);
-        verify(gone.play.filePath.replace(/\\/g, "/").startsWith(backup + "/"), gone.play.filePath);
+        verify(slashed(gone.play.filePath).startsWith(slashed(backup) + "/"), gone.play.filePath);
         compare(page.libraryPathOf(gone.play), backup + "/Engine Library");
         coverDrawn(page, 2);
         coverDrawn(page, 6);
