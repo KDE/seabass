@@ -233,12 +233,27 @@ int main(int argc, char **argv)
         for (int i = 0; i < 5; ++i) {
             same = same && fileIsHeldOpen(file) == held;
         }
-        check(same && mayTrustTimeOf(file) == !held, "the rest of the question goes by that answer");
+        check(same, "the rest of the question goes by that answer");
         check(opensWithoutSharing() == before + 1, "without opening it again");
+        // That open says who has it in that instant, not that a program
+        // opening it later would move its time: that still can't be told.
+        check(!mayTrustTimeOf(file), "and its time still does not count");
         {
             const HeldOpenQuestion inner;
             check(fileIsHeldOpen(file) == held && opensWithoutSharing() == before + 1, "a question within it keeps the answer");
         }
+        // A person waits on: after a while the open is made again, so a save
+        // goes on once the program lets go, and waits for one that came since.
+        std::this_thread::sleep_for(std::chrono::milliseconds(2100));
+        (void)fileIsHeldOpenForAPerson(file);
+        check(opensWithoutSharing() == before + 2, "looked at again after two seconds: opened " + std::to_string(opensWithoutSharing() - before) + " times");
+        (void)fileIsHeldOpenForAPerson(file);
+        check(opensWithoutSharing() == before + 2, "and not again right after");
+        for (int i = 0; i < 5; ++i) {
+            (void)fileIsHeldOpen(file);
+            (void)mayTrustTimeOf(file);
+        }
+        check(opensWithoutSharing() == before + 2, "nor ever from what loops ask");
     }
     {
         const std::uint64_t before = opensWithoutSharing();
