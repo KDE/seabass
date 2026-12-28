@@ -254,6 +254,58 @@ TestCase {
         saveScreenshot(page, "folder-player-gone");
     }
 
+    // Remembered once it had music; a folder without any, or one that is
+    // gone, does not take its place.
+    function test_theLastFolderIsRemembered() {
+        settings.lastMusicFolder = "";
+        const page = makeListedPage();
+        compare(settings.lastMusicFolder, testCase.folder);
+        page.openAnotherFolder(stickFixture.scratchDirectory());
+        tryVerify(() => page.controller.listed, 10000);
+        compare(settings.lastMusicFolder, testCase.folder, "an empty folder");
+        page.openAnotherFolder(testCase.folder + "/gone");
+        tryVerify(() => page.controller.errorMessage.length > 0, 10000);
+        compare(settings.lastMusicFolder, testCase.folder, "a folder that is gone");
+    }
+
+    // Dropped files play at once, in the order they were dropped; a folder
+    // opens and waits.
+    function test_droppedFilesPlay() {
+        const page = createTemporaryObject(pageComponent, testCase, {folderPath: "",
+            droppedPaths: [testCase.folder + "/bravo.wav", testCase.folder + "/alpha.wav"]});
+        settings.lastMusicFolder = "/before";
+        tryCompare(player, "title", "bravo.wav", 10000);
+        compare(titles(page).join(), "bravo.wav,alpha.wav");
+        compare(findChild(page, "folderPathLabel").text, "Dropped Music");
+        compare(settings.lastMusicFolder, "/before", "dropped files are no folder to come back to");
+        compare(player.hasPrevious, false);
+        compare(player.hasNext, true);
+        saveScreenshot(page, "folder-player-dropped");
+
+        // More, on the same page.
+        page.openDropped([testCase.folder + "/inside/charlie.wav"]);
+        tryCompare(player, "title", "charlie.wav", 10000);
+        compare(titles(page).join(), "charlie.wav");
+        compare(player.hasNext, false);
+
+        page.openDropped([testCase.folder]);
+        tryVerify(() => page.controller.listed && page.controller.fileCount === 3, 10000);
+        compare(page.folderPath, testCase.folder);
+        compare(page.controller.dropped, false);
+        compare(page.droppedPaths.length, 0);
+        wait(100);
+        compare(player.title, "charlie.wav", "a folder opens, and the music goes on");
+    }
+
+    function test_droppedWithoutMusicSaysSo() {
+        const page = createTemporaryObject(pageComponent, testCase, {folderPath: "", droppedPaths: [testCase.folder + "/gone.wav"]});
+        const state = findChild(page, "cannotOpenState");
+        tryCompare(state, "visible", true, 10000);
+        verify(state.text.indexOf("no music to play") >= 0, state.text);
+        compare(findChild(page, "noMusicState").visible, false);
+        compare(player.hasTrack, false);
+    }
+
     // A search that hides the playing track does not end the music: it goes
     // on as before the search, not as at some letter typed on the way.
     function test_theMusicGoesOnPastASearch() {

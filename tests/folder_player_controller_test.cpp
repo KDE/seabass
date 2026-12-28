@@ -345,6 +345,58 @@ void listsAPlaylist(const fs::path &scratch)
           "a playlist stays for the next folder");
 }
 
+// Files, folders and playlist files dropped on the window.
+void listsWhatIsDropped(const fs::path &scratch)
+{
+    const fs::path root = scratch / "dropped";
+    for (const char *name : {"b.mp3", "a.mp3", "in/d.mp3", "in/c.mp3", "listed.mp3"}) {
+        audio::writeFile(root / name, "no tags");
+    }
+    audio::writeFile(root / "cover.jpg", "no music");
+    audio::writeFile(root / "set.m3u8", "listed.mp3\ngone.mp3\na.mp3\n");
+
+    FolderPlayerController folder;
+    QAbstractItemModelTester tester(folder.tracks(), QAbstractItemModelTester::FailureReportingMode::Fatal);
+    QStringList folders;
+    int told = 0;
+    QObject::connect(&folder, &FolderPlayerController::droppedFolder, &folder, [&](const QString &path) { folders << path; });
+    QObject::connect(&folder, &FolderPlayerController::droppedListed, &folder, [&] { ++told; });
+
+    // A mix, in the order it was dropped, each track once.
+    folder.sortByColumn(QStringLiteral("title"));
+    folder.openDropped({asQString(root / "b.mp3"), asQString(root / "in"), asQString(root / "cover.jpg"),
+                        asQString(root / "set.m3u8"), asQString(root / "b.mp3"), asQString(root / "away.mp3")});
+    check(folder.scanning() && folder.dropped() && folder.folderPath().isEmpty(), "a drop is looked at in the background");
+    check(finished(folder), "the drop is never listed");
+    check(titles(folder)
+              == QStringList({QStringLiteral("b.mp3"), QStringLiteral("c.mp3"), QStringLiteral("d.mp3"),
+                              QStringLiteral("listed.mp3"), QStringLiteral("a.mp3")}),
+          "dropped files, in their order: " + titles(folder).join(QLatin1Char('|')).toStdString());
+    check(told == 1 && folders.isEmpty() && folder.listed() && folder.errorMessage().isEmpty(), "told once, to be played");
+    const QString notes = folder.notes().join(QLatin1Char('|'));
+    check(notes.contains(QStringLiteral("2 tracks were not found: gone.mp3, away.mp3."))
+              && notes.contains(QStringLiteral("1 file was left out: not a music file.")),
+          "what is left out is said: " + notes.toStdString());
+
+    // One folder alone is only told.
+    folder.openDropped({asQString(root / "in")});
+    check(finished(folder), "the folder is never told");
+    check(folders == QStringList(asQString(root / "in")) && told == 1 && folder.tracks()->rowCount() == 0, "a folder opens as one");
+
+    // Nothing to play, and the folder after it starts without its words.
+    folder.openDropped({asQString(root / "cover.jpg")});
+    check(finished(folder), "the picture is never refused");
+    check(told == 1 && !folder.listed() && folder.errorMessage().contains(QStringLiteral("no music to play")), "a picture is no music");
+    folder.openFolder(asQString(root / "in"));
+    check(finished(folder), "the folder is never listed");
+    check(!folder.dropped() && folder.errorMessage().isEmpty() && folder.notes().size() == 1, "a drop's words stay for a folder");
+
+    // Another folder chosen meanwhile: the drop is not told.
+    folder.openDropped({asQString(root / "a.mp3")});
+    folder.stop();
+    check(finished(folder) && !folder.scanning() && told == 1, "a drop is stopped as a folder is");
+}
+
 #if defined(__linux__)
 // Names that differ in capitals only, where the disk can have both: an entry
 // that fits either plays one of them, and that one is on one row.
@@ -718,6 +770,7 @@ int main(int argc, char **argv)
 
     listsRealFiles(scratch);
     listsAPlaylist(scratch);
+    listsWhatIsDropped(scratch);
 #if defined(__linux__)
     listsEitherOfTwo(scratch);
 #endif

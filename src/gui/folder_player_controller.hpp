@@ -151,6 +151,9 @@ class FolderPlayerController : public QObject
     Q_PROPERTY(seabass::gui::FolderTrackListModel *tracks READ tracks CONSTANT)
     Q_PROPERTY(QString folderPath READ folderPath NOTIFY folderChanged)
     Q_PROPERTY(QString folderName READ folderName NOTIFY folderChanged)
+    // Files dropped on the window are listed (or looked for) in place of a
+    // folder, in the order they were dropped; folderPath is empty then.
+    Q_PROPERTY(bool dropped READ dropped NOTIFY folderChanged)
     // The files are being looked for.
     Q_PROPERTY(bool scanning READ scanning NOTIFY progressChanged)
     // They are listed, and their tags are being read.
@@ -197,7 +200,8 @@ public:
     FolderTrackListModel *tracks() { return &m_tracks; }
     QString folderPath() const { return m_folder; }
     QString folderName() const;
-    bool scanning() const { return m_scan.busy(); }
+    bool dropped() const { return m_dropped; }
+    bool scanning() const { return m_scan.busy() || m_drop.busy(); }
     bool readingTags() const { return m_tags.busy(); }
     bool listed() const { return m_listed; }
     int fileCount() const { return m_tracks.folderCount(); }
@@ -217,6 +221,10 @@ public:
 
     // Lists `folderPath` (a path, not a URL) in place of what was listed.
     Q_INVOKABLE void openFolder(const QString &folderPath);
+    // Lists dropped files (paths, not URLs), what is in dropped folders and
+    // the tracks of dropped playlist files, then tells droppedListed(). One
+    // folder alone is only told: droppedFolder().
+    Q_INVOKABLE void openDropped(const QStringList &paths);
     // Lists the tracks of one of `playlists`, in its order, read anew each
     // time; empty: all of the folder again. Either way without a sort, which
     // would hide the playlist's own order.
@@ -246,6 +254,8 @@ signals:
     void folderChanged();
     void progressChanged();
     void playlistsChanged();
+    void droppedFolder(const QString &folderPath);
+    void droppedListed();
     void searchTextChanged();
     void sortChanged();
 
@@ -270,16 +280,32 @@ private:
         std::size_t notMusic = 0;
         std::size_t again = 0;
     };
+    // What a drop came to: one folder, or tracks.
+    struct Drop
+    {
+        QString folder;
+        std::vector<FolderTrack> tracks;
+        PlaylistRead left;  // what of it is not listed; its lists are not used
+        bool incomplete = false;
+        std::size_t linksLeftOut = 0;
+    };
+    static Drop readDrop(const std::vector<std::string> &paths, const Scanner &scanner,
+                         const application::CancellationToken &cancel);
+    void begin(const QString &folderPath, bool dropped);
+    QString stickGoneNote() const;
+    QStringList leftOutNotes() const;
+    // `folder` empty: a playlist of no folder.
     static PlaylistRead readPlaylist(const std::string &playlistPath, const std::string &folder,
                                      std::vector<std::string> folderFiles, const application::CancellationToken &cancel);
     void takePlaylists(const std::vector<std::string> &paths);
-    QStringList playlistNotes() const;
     void readTagsFrom(std::size_t first);
     void tagsLanded(std::size_t first, TagBatch batch);
 
     FolderTrackListModel m_tracks;
     FolderTrackListModel::Arrangement m_arrangement;
     QString m_folder;
+    bool m_dropped = false;
+    QString m_scope;  // where the files are, for the stick they may be on
     QString m_error;
     QVariantList m_playlists;
     QString m_playlistError;
@@ -299,6 +325,7 @@ private:
     std::shared_ptr<application::TrackMetadataProbe> m_probe;
     // Last, so that they end first.
     AsyncRequest<Scan> m_scan;
+    AsyncRequest<Drop> m_drop;
     AsyncRequest<TagBatch> m_tags;
     AsyncRequest<PlaylistRead> m_playlist;
 };

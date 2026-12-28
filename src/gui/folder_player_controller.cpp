@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <chrono>
 #include <exception>
+#include <filesystem>
 #include <map>
 #include <numeric>
 #include <optional>
@@ -20,6 +21,7 @@
 #include "domain/playlist_file.hpp"
 #include "gui/local_file_url.hpp"
 #include "infrastructure/cleanup/audio_file_walk.hpp"
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/online_only.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/playlist_file_reader.hpp"
@@ -61,6 +63,9 @@ constexpr std::chrono::milliseconds TagBatchTime{400};
 // player looks its row up again after each, so beyond it the list is
 // taken as new.
 constexpr std::size_t MostInsertedRuns = 16;
+
+// The files not found that are named; the rest are counted.
+constexpr qsizetype MostNamed = 3;
 
 std::string fileNameOf(const std::string &path)
 {
@@ -130,12 +135,6 @@ bool hasWord(const FolderTrack &track, const std::string &word)
     // The name too, also once there is a title: a row found by it stays.
     return track.foldedTitle.find(word) != std::string::npos || track.foldedArtist.find(word) != std::string::npos
         || track.foldedAlbum.find(word) != std::string::npos || track.foldedName.find(word) != std::string::npos;
-}
-
-QString stickGoneNote()
-{
-    return QStringLiteral("The stick with this folder was removed, so its music cannot be played now. "
-                          "Plug it in, then open the folder again.");
 }
 
 // A name out of a file, which may be long, or have lines of its own.
@@ -492,6 +491,7 @@ FolderPlayerController::FolderPlayerController(QObject *parent)
     : QObject(parent), m_scanner(scanFolder),
       m_onlineOnly([](const std::string &path) { return infrastructure::isOnlineOnly(pathFromUtf8(path)); }),
       m_scan(this, [this] { emit progressChanged(); }),
+      m_drop(this, [this] { emit progressChanged(); }),
       m_tags(this, [this] { emit progressChanged(); }),
       m_playlist(this, [this] { emit progressChanged(); })
 {
@@ -510,13 +510,15 @@ QString FolderPlayerController::folderName() const
 
 QStringList FolderPlayerController::notes() const
 {
+    QStringList notes = leftOutNotes();
     if (!playlistPath().isEmpty()) {
-        return playlistNotes();
+        return m_stickGone ? notes << stickGoneNote() : notes;
     }
-    QStringList notes;
     if (m_incomplete) {
-        notes << QStringLiteral("Some of this folder could not be read, so its music may be missing here. "
-                                "Check that you may open every folder in it, then open it again.");
+        notes << (m_dropped ? QStringLiteral("Some of what was dropped could not be read, so its music may be missing here. "
+                                             "Check that you may open every folder in it, then drop it again.")
+                            : QStringLiteral("Some of this folder could not be read, so its music may be missing here. "
+                                             "Check that you may open every folder in it, then open it again."));
     }
     if (m_linksLeftOut > 0) {
         notes << QStringLiteral("%1 to another place. "
@@ -527,8 +529,9 @@ QStringList FolderPlayerController::notes() const
     if (m_onlineOnlyFiles > 0) {
         notes << QStringLiteral("%1 only online, so the list shows the file name instead of the title. "
                                 "Playing one downloads it. To see the titles, download the music to this computer, "
-                                "then open the folder again.")
-                     .arg(countOf(static_cast<std::size_t>(m_onlineOnlyFiles), "file is", "files are"));
+                                "then %2 again.")
+                     .arg(countOf(static_cast<std::size_t>(m_onlineOnlyFiles), "file is", "files are"),
+                          m_dropped ? QStringLiteral("drop it") : QStringLiteral("open the folder"));
     }
     if (m_stickGone) {
         // What could not be read says nothing about the files then.
@@ -540,7 +543,16 @@ QStringList FolderPlayerController::notes() const
     return notes;
 }
 
-QStringList FolderPlayerController::playlistNotes() const
+QString FolderPlayerController::stickGoneNote() const
+{
+    return m_dropped ? QStringLiteral("The stick with this music was removed, so it cannot be played now. "
+                                      "Plug it in, then drop the music again.")
+                     : QStringLiteral("The stick with this folder was removed, so its music cannot be played now. "
+                                      "Plug it in, then open the folder again.");
+}
+
+// What a playlist, or a drop, names and the list does not have.
+QStringList FolderPlayerController::leftOutNotes() const
 {
     const PlaylistRead &read = m_playlistRead;
     QStringList notes;
@@ -552,7 +564,9 @@ QStringList FolderPlayerController::playlistNotes() const
                 + (more > 0 ? QStringLiteral(" and %1 more").arg(more) : QString());
         }
         notes << QStringLiteral("%1 not found%2. %3 been moved, renamed or deleted.")
-                     .arg(countOf(read.missingCount, "track of this playlist was", "tracks of this playlist were"), names,
+                     .arg(m_dropped ? countOf(read.missingCount, "track was", "tracks were")
+                                    : countOf(read.missingCount, "track of this playlist was", "tracks of this playlist were"),
+                          names,
                           read.missingCount == 1 ? QStringLiteral("It may have") : QStringLiteral("They may have"));
     }
     if (read.onServers > 0) {
@@ -564,14 +578,12 @@ QStringList FolderPlayerController::playlistNotes() const
                      .arg(countOf(read.streams, "internet stream was", "internet streams were"));
     }
     if (read.notMusic > 0) {
-        notes << QStringLiteral("%1 left out: not a music file.").arg(countOf(read.notMusic, "entry was", "entries were"));
+        notes << QStringLiteral("%1 left out: not a music file.").arg(m_dropped ? countOf(read.notMusic, "file was", "files were")
+                                                                               : countOf(read.notMusic, "entry was", "entries were"));
     }
     if (read.again > 0) {
         notes << QStringLiteral("%1 in this playlist more than once and listed once.")
                      .arg(countOf(read.again, "track is", "tracks are"));
-    }
-    if (m_stickGone) {
-        notes << stickGoneNote();
     }
     return notes;
 }
@@ -609,13 +621,12 @@ FolderTrackListModel *FolderPlayerController::listToGoOnWith(const QString &file
     return m_tracks.lists(filePath) ? m_tracks.wholeCopy(m_arrangement).release() : nullptr;
 }
 
-void FolderPlayerController::openFolder(const QString &folderPath)
+void FolderPlayerController::begin(const QString &folderPath, bool dropped)
 {
-    if (folderPath.isEmpty()) {
-        return;
-    }
     stop();
     m_folder = folderPath;
+    m_dropped = dropped;
+    m_scope = folderPath;
     m_error.clear();
     m_tagsDone = 0;
     m_unreadableFiles = 0;
@@ -629,6 +640,68 @@ void FolderPlayerController::openFolder(const QString &folderPath)
     m_playlistRead = {};
     m_tracks.setTracks({}, m_arrangement);
     emit folderChanged();
+}
+
+void FolderPlayerController::openDropped(const QStringList &paths)
+{
+    if (paths.isEmpty()) {
+        return;
+    }
+    // In the order they were dropped, whatever the last list was sorted by.
+    m_arrangement.sortField.clear();
+    m_arrangement.ascending = true;
+    begin({}, true);
+    m_scope = paths.first();
+    emit sortChanged();
+    std::vector<std::string> files;
+    files.reserve(static_cast<std::size_t>(paths.size()));
+    for (const QString &path : paths) {
+        files.push_back(path.toStdString());
+    }
+    m_drop.restart(
+        paths.first(), m_scope,
+        [scanner = m_scanner, files = std::move(files)](const application::CancellationToken &cancel) {
+            return readDrop(files, scanner, cancel);
+        },
+        {[this](Drop &&drop) {
+             if (!drop.folder.isEmpty()) {
+                 emit droppedFolder(drop.folder);
+                 return;
+             }
+             if (drop.tracks.empty()) {
+                 m_error = !drop.left.refusal.isEmpty()
+                     ? drop.left.refusal
+                     : QStringLiteral("There is no music to play in what was dropped. Drop audio files, a playlist file, or "
+                                      "a folder with music.");
+                 emit progressChanged();
+                 return;
+             }
+             m_listed = true;
+             m_incomplete = drop.incomplete;
+             m_linksLeftOut = drop.linksLeftOut;
+             m_playlistRead = std::move(drop.left);
+             m_tracks.setTracks(std::move(drop.tracks), m_arrangement);
+             readTagsFrom(0);
+             emit progressChanged();
+             emit droppedListed();
+         },
+         [this](const QString &message) {
+             m_error = message == stickRemovedMessage()
+                 ? QStringLiteral("The stick with this music was removed while Seabass looked at it. Plug it in, then drop "
+                                  "the music again.")
+                 : QStringLiteral("What was dropped could not be read. Check that it is still there, then drop it again.");
+             emit progressChanged();
+         },
+         {}});
+    emit progressChanged();
+}
+
+void FolderPlayerController::openFolder(const QString &folderPath)
+{
+    if (folderPath.isEmpty()) {
+        return;
+    }
+    begin(folderPath, false);
     const auto cannotOpen = [this] {
         m_error = QStringLiteral("This folder cannot be opened: %1. It may have been moved or deleted, its drive may not "
                                  "be connected, or you may not be allowed to read it. Check the folder, or choose another "
@@ -669,6 +742,7 @@ void FolderPlayerController::openFolder(const QString &folderPath)
 void FolderPlayerController::stop()
 {
     m_scan.cancel();
+    m_drop.cancel();
     m_tags.cancel();
     m_playlist.cancel();
 }
@@ -709,14 +783,14 @@ FolderPlayerController::PlaylistRead FolderPlayerController::readPlaylist(const 
                                                                           const application::CancellationToken &cancel)
 {
     using domain::EntryMatch;
-    constexpr qsizetype MostNamed = 3;
     PlaylistRead read;
     const domain::ParsedPlaylist parsed = infrastructure::readPlaylistFile(playlistPath);
     if (!parsed.refusal.empty()) {
         read.refusal = refusalText(parsed.refusalReason);
         return read;
     }
-    domain::ResolveFacts facts = infrastructure::diskResolveFacts(std::move(folderFiles), {folder},
+    const std::vector<std::string> roots = folder.empty() ? std::vector<std::string>{} : std::vector<std::string>{folder};
+    domain::ResolveFacts facts = infrastructure::diskResolveFacts(std::move(folderFiles), roots,
                                                                   application::normalizedPathKey);
     // No link followed to see whether it ends in the folder: that asks the
     // disk about every file in it, minutes on a slow one. A track named by
@@ -766,7 +840,7 @@ FolderPlayerController::PlaylistRead FolderPlayerController::readPlaylist(const 
             // On a server a name like "../other/a.mp3" leads to the server
             // too, and was never asked about.
             const bool leadsToServer = location.kind == domain::LocationKind::Relative && isOnServer(playlistPath)
-                && !isBelow(domain::lexicallyJoined(folderOf(playlistPath), location.path), folder);
+                && (folder.empty() || !isBelow(domain::lexicallyJoined(folderOf(playlistPath), location.path), folder));
             if (location.kind == domain::LocationKind::Unc || leadsToServer) {
                 ++read.onServers;
                 break;
@@ -782,6 +856,64 @@ FolderPlayerController::PlaylistRead FolderPlayerController::readPlaylist(const 
         }
     }
     return read;
+}
+
+FolderPlayerController::Drop FolderPlayerController::readDrop(const std::vector<std::string> &paths, const Scanner &scanner,
+                                                              const application::CancellationToken &cancel)
+{
+    namespace fs = std::filesystem;
+    Drop drop;
+    std::set<std::string> listed;
+    const auto list = [&](FolderTrack track) {
+        if (listed.insert(track.filePath.toStdString()).second) {
+            drop.tracks.push_back(std::move(track));
+        }
+    };
+    for (const std::string &path : paths) {
+        cancel.throwIfCancelled();
+        std::error_code ec;
+        const fs::file_status status = fs::status(infrastructure::longPathSafe(pathFromUtf8(path)), ec);
+        if (fs::is_directory(status)) {
+            if (paths.size() == 1) {
+                drop.folder = QString::fromStdString(path);
+                return drop;
+            }
+            Scan scan = scanner(path, cancel);
+            drop.incomplete = drop.incomplete || !scan.opened || scan.incomplete;
+            drop.linksLeftOut += scan.linksLeftOut;
+            for (FolderTrack &track : scan.tracks) {
+                list(std::move(track));
+            }
+        } else if (!fs::exists(status)) {
+            ++drop.left.missingCount;
+            if (drop.left.missing.size() < MostNamed) {
+                drop.left.missing << QString::fromStdString(fileNameOf(path));
+            }
+        } else if (domain::isPlaylistFileExtension(path)) {
+            PlaylistRead read = readPlaylist(path, {}, {}, cancel);
+            if (!read.refusal.isEmpty()) {
+                drop.left.refusal = read.refusal;
+                ++drop.left.notMusic;
+            }
+            for (FolderTrack &track : read.outside) {
+                list(std::move(track));
+            }
+            for (const QString &name : read.missing) {
+                if (drop.left.missing.size() < MostNamed) {
+                    drop.left.missing << name;
+                }
+            }
+            drop.left.missingCount += read.missingCount;
+            drop.left.onServers += read.onServers;
+            drop.left.streams += read.streams;
+            drop.left.notMusic += read.notMusic;
+        } else if (isPlayedHere(path)) {
+            list(folderTrackFor(path));
+        } else {
+            ++drop.left.notMusic;
+        }
+    }
+    return drop;
 }
 
 void FolderPlayerController::choosePlaylist(const QString &playlistPath)
@@ -851,7 +983,7 @@ void FolderPlayerController::readTagsFrom(std::size_t first)
     std::vector<FolderTrack> tracks(all.begin() + static_cast<std::ptrdiff_t>(first),
                                     all.begin() + static_cast<std::ptrdiff_t>(end));
     m_tags.restart(
-        QString::number(first), m_folder,
+        QString::number(first), m_scope,
         [probe = m_probe, onlineOnly = m_onlineOnly, tracks = std::move(tracks), first,
          inFolder = static_cast<std::size_t>(m_tracks.folderCount())](const application::CancellationToken &cancel) {
             const auto until = std::chrono::steady_clock::now() + TagBatchTime;

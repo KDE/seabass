@@ -89,6 +89,8 @@ class AppSettingsController : public QObject
                    seabassHomeDirectoryChanged)
     Q_PROPERTY(QString lastPlaylistName READ lastPlaylistName WRITE setLastPlaylistName NOTIFY
                    lastPlaylistNameChanged)
+    // The folder Play Music From a Folder listed last, empty for none yet.
+    Q_PROPERTY(QString lastMusicFolder READ lastMusicFolder WRITE setLastMusicFolder NOTIFY lastMusicFolderChanged)
     // The tool group the home's rail last showed ("explore", "sync",
     // "backup" or "maintain"), so the home opens where it was left. The
     // stick is not remembered: which stick is in changes every time.
@@ -259,6 +261,8 @@ public:
     // playlist on the stick currently being browsed.
     QString lastPlaylistName() const { return m_lastPlaylistName; }
     void setLastPlaylistName(const QString &value);
+    QString lastMusicFolder() const { return m_lastMusicFolder; }
+    void setLastMusicFolder(const QString &value);
     QString homeGroup() const { return m_homeGroup; }
     void setHomeGroup(const QString &value);
     static const QStringList &homeGroupKeys();
@@ -305,6 +309,7 @@ signals:
     void stickBackupDirectoryChanged();
     void seabassHomeDirectoryChanged();
     void lastPlaylistNameChanged();
+    void lastMusicFolderChanged();
     void homeGroupChanged();
 #ifdef SEABASS_EXPERIMENTAL_BUILD
     void experimentalFeaturesEnabledChanged();
@@ -342,6 +347,7 @@ private:
     QString m_stickBackupDirectory;
     QString m_seabassHomeDirectory;
     QString m_lastPlaylistName;
+    QString m_lastMusicFolder;
     QString m_homeGroup;
 #ifdef SEABASS_EXPERIMENTAL_BUILD
     bool m_experimentalFeaturesEnabled = false;

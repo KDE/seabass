@@ -916,4 +916,40 @@ TestCase {
         tryVerify(() => stackView.depth === 1 && !stackView.busy, 5000, "back to the stick list");
         controllerFixture.releaseStickJob(stick);
     }
+
+    // Dropped on the window (#458): taken at home and by the folder's page,
+    // not where a drop imports, and only files from outside.
+    function test_q_musicDroppedOnTheWindow() {
+        const win = makeWindow();
+        const stackView = findChild(win, "stackView");
+        const area = findChild(win, "musicDropArea");
+        const stick = controllerFixture.jobStick("JOBDROP");
+        const url = "file://" + (stick.startsWith("/") ? "" : "/") + stick + "/PIONEER";
+        compare(area.enabled, true, "home takes it");
+        compare(area.takes({source: null, hasUrls: true, urls: [url]}), true);
+        compare(area.takes({source: area, hasUrls: true, urls: [url]}), false, "a drag of Seabass's own");
+        compare(area.takes({source: null, hasUrls: true, urls: ["https://example.org/a.mp3"]}), false);
+        compare(area.takes({source: null, hasUrls: false, urls: []}), false);
+
+        window_drop(area, [url, "https://example.org/a.mp3"]);
+        tryVerify(() => stackView.depth === 2 && !stackView.busy, 5000);
+        const page = stackView.currentItem;
+        tryCompare(page, "folderPath", stick + "/PIONEER", 5000, "one folder opens");
+        compare(area.enabled, true, "and its page takes the next");
+        window_drop(area, [url + "/a.mp3", url + "/b.mp3"]);
+        compare(stackView.depth, 2, "on the same page");
+        compare(page.droppedPaths.length, 2);
+        verify(win.pageStickPaths(page).indexOf(stick + "/PIONEER/a.mp3") >= 0, "a restore and an eject know of them");
+
+        stackView.pop(null, StackView.Immediate);
+        openBrowse(win, "JOBDROP", stick);
+        compare(area.enabled, false, "Browse imports what is dropped");
+        stackView.pop(null, StackView.Immediate);
+        EditSessionRegistry.mediaController.closeFolder(stick);
+    }
+    function window_drop(area, urls) {
+        const drop = {source: null, hasUrls: true, urls: urls, accept: () => {}};
+        verify(area.takes(drop));
+        area.Window.window.playDropped(area.Window.window.localPathsOf(urls));
+    }
 }

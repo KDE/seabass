@@ -794,7 +794,7 @@ ApplicationWindow {
         const candidates = [page.rekordboxPath, page.enginePath, page.pioneerRoot,
                             page.targetRekordboxPath, page.targetEnginePath, page.targetMountPoint,
                             page.sourceRekordboxPath, page.sourceEnginePath,
-                            page.folderPath];
+                            page.folderPath, ...(page.droppedPaths ?? [])];
         return candidates.filter(path => typeof path === "string" && path.length > 0);
     }
     // Why the pages open in the window have to go: a restore is replacing
@@ -980,6 +980,40 @@ ApplicationWindow {
         color: Theme.background
     }
 
+    // Music dropped on the window plays (#458), on the pages that say so: a
+    // folder opens, files become a list of their own. Browse's own drops
+    // import, so it is not one of them.
+    function localPathsOf(urls) {
+        return Array.from(urls).map(url => url.toString()).filter(url => url.startsWith("file:"))
+            .map(url => appSettingsCtrl.localPathFromUrl(url)).filter(path => path.length > 0);
+    }
+    function playDropped(paths) {
+        const page = stackView.currentItem;
+        if (typeof page?.openDropped === "function") {
+            page.openDropped(paths);
+        } else {
+            stackView.push(folderPlayerPageComponent, {folderPath: "", droppedPaths: paths});
+        }
+    }
+    DropArea {
+        id: musicDropArea
+        objectName: "musicDropArea"
+        anchors.fill: parent
+        enabled: !stackView.busy && stackView.currentItem !== null && stackView.currentItem.takesDroppedMusic === true
+        keys: ["text/uri-list"]
+        // Not what is dragged about within Seabass, nor a web address.
+        function takes(drag) {
+            return drag.source === null && drag.hasUrls && window.localPathsOf(drag.urls).length > 0;
+        }
+        onEntered: drag => drag.accepted = musicDropArea.takes(drag)
+        onDropped: drop => {
+            if (musicDropArea.takes(drop)) {
+                drop.accept(Qt.CopyAction);
+                window.playDropped(window.localPathsOf(drop.urls));
+            }
+        }
+    }
+
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
@@ -1024,6 +1058,28 @@ ApplicationWindow {
             settings: appSettingsCtrl
             cuePads: stackView.currentItem && stackView.currentItem.editsHotCues === true ? cuePadCtrl : null
             onTrackDetailsRequested: window.showPlayingTrackDetails()
+        }
+    }
+
+    Rectangle {
+        objectName: "musicDropHint"
+        anchors.fill: parent
+        visible: musicDropArea.containsDrag
+        color: "transparent"
+        border.width: 2
+        border.color: Theme.accent
+        Rectangle {
+            anchors.centerIn: parent
+            width: dropHintLabel.implicitWidth + 2 * Theme.pageMargin
+            height: dropHintLabel.implicitHeight + 2 * Theme.pageMargin
+            radius: Theme.cornerRadius
+            color: Theme.surface
+            Label {
+                id: dropHintLabel
+                anchors.centerIn: parent
+                text: "Drop to play"
+                color: Theme.text
+            }
         }
     }
 
@@ -1342,6 +1398,7 @@ ApplicationWindow {
             // Another folder on the same page: it may be on a stick a
             // restore is replacing.
             onFolderPathChanged: window.checkCurrentPageStick()
+            onDroppedPathsChanged: window.checkCurrentPageStick()
             playbackController: playbackCtrl
             appSettingsController: appSettingsCtrl
         }

@@ -920,6 +920,16 @@ TestCase {
         compare(spy.count, 1);
         compare(spy.signalArguments[0][0], "/nonexistent/MUSIC");
         compare(page.mediaController.calls.length, 0, "no library is opened for it");
+
+        // The folder of last time opens at once, there or not: its page says.
+        const again = makePage([], {});
+        again.appSettingsController.lastMusicFolder = "/nonexistent/LAST";
+        spy.target = again;
+        spy.clear();
+        again.activateComputerEntry("playFolder");
+        compare(spy.count, 1);
+        compare(spy.signalArguments[0][0], "/nonexistent/LAST");
+        compare(findChild(again, "musicFolderDialog").visible, false);
     }
 
     function test_generalBackupsBlockRequestsWithNoStick() {

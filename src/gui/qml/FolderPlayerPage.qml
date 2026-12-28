@@ -15,6 +15,11 @@ import SeabassGui
 Page {
     id: root
     required property string folderPath
+    // Files, or several folders, dropped on the window: listed in place of
+    // folderPath, which is empty then, and played at once. Paths.
+    property var droppedPaths: []
+    // The window takes what is dropped on it while this page is in front.
+    readonly property bool takesDroppedMusic: true
     required property var playbackController
     // For the folder dialog's paths.
     required property var appSettingsController
@@ -26,7 +31,13 @@ Page {
         id: realController
     }
 
-    Component.onCompleted: root.openFolder()
+    Component.onCompleted: {
+        if (root.droppedPaths.length > 0) {
+            root.listDropped();
+        } else {
+            root.openFolder();
+        }
+    }
     // Off the stack the page lives on until its way out has played.
     StackView.onRemoved: root.leaveList()
     Component.onDestruction: root.leaveList()
@@ -165,15 +176,47 @@ Page {
         id: anotherFolderDialog
         objectName: "anotherFolderDialog"
         title: "Choose a folder with music"
-        currentFolder: root.appSettingsController.toLocalFileUrl(root.controller.folderPath)
+        currentFolder: root.appSettingsController.toLocalFileUrl(
+            root.controller.dropped ? root.appSettingsController.lastMusicFolder : root.controller.folderPath)
         onAccepted: root.openAnotherFolder(
             root.appSettingsController.localPathFromUrl(selectedFolder.toString()))
     }
     function openAnotherFolder(path) {
         searchField.text = "";
         root.leaveList();
+        root.droppedPaths = [];
         root.folderPath = path;
         root.openFolder();
+    }
+    function openDropped(paths) {
+        searchField.text = "";
+        root.leaveList();
+        root.droppedPaths = paths;
+        root.folderPath = "";
+        root.listDropped();
+    }
+    function listDropped() {
+        if (root.droppedPaths.some(path => EditSessionRegistry.readRefusal(path, "leave").length > 0)) {
+            root.controller.stop();
+        } else {
+            root.controller.openDropped(root.droppedPaths);
+        }
+    }
+    Connections {
+        target: root.controller
+        function onDroppedFolder(folderPath) { root.openAnotherFolder(folderPath); }
+        // Dropped to be heard: the first of them plays.
+        function onDroppedListed() {
+            trackList.forceLayout();
+            trackList.itemAtIndex(0)?.play();
+        }
+        // The next start offers the folder again, if it had music.
+        function onProgressChanged() {
+            if (root.controller.listed && !root.controller.dropped
+                    && (root.controller.fileCount > 0 || root.controller.playlists.length > 0)) {
+                root.appSettingsController.lastMusicFolder = root.controller.folderPath;
+            }
+        }
     }
     // Nothing is read from a stick a restore is replacing (#342): the
     // window says so, and takes this page away.
@@ -187,7 +230,8 @@ Page {
     Connections {
         target: EditSessionRegistry
         function onStateChanged() {
-            if (EditSessionRegistry.readRefusal(root.folderPath, "leave").length > 0) {
+            if ([root.folderPath, ...root.droppedPaths].some(
+                    path => EditSessionRegistry.readRefusal(path, "leave").length > 0)) {
                 root.controller.stop();
             }
         }
@@ -249,7 +293,7 @@ Page {
         Label {
             objectName: "folderPathLabel"
             Layout.fillWidth: true
-            text: root.controller.folderPath
+            text: root.controller.dropped ? "Dropped Music" : root.controller.folderPath
             textFormat: Text.PlainText
             elide: Text.ElideMiddle
             color: Theme.text

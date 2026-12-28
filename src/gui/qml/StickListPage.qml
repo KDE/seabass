@@ -91,13 +91,22 @@ Page {
     // The menu's two entries, called by the window.
     function browseFullBackup() { openBackupDialog.open(); }
     function openFolder() { openFolderDialog.open(); }
+    // The window takes music dropped on it while this page is in front.
+    readonly property bool takesDroppedMusic: true
     function playPickedFolder(url) {
         root.playFolderRequested(root.appSettingsController.localPathFromUrl(url));
     }
     // What the rail's section for this computer and its card do.
     function activateComputerEntry(key) {
         if (key === "playFolder") {
-            musicFolderDialog.open();
+            // The last one again, with "Choose Another Folder" on its page,
+            // which also says so when the folder is gone.
+            const last = root.appSettingsController.lastMusicFolder ?? "";
+            if (last.length > 0) {
+                root.playFolderRequested(last);
+            } else {
+                musicFolderDialog.open();
+            }
         }
     }
 
