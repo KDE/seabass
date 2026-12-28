@@ -1115,6 +1115,23 @@ int main(int argc, char **argv)
         assert(stickRating() == 2);
         std::cout << "case 11 (Undo Last Save runs with the edit staged again) OK" << std::endl;
 
+        // 11b. Typed text meets a save that is writing (#538): the refusal
+        //      names it, so the window that kept the text can say why.
+        startFrom(1);
+        assert(rate(1, 4));
+        {
+            QSignalSpy done(session, &LibraryEditSession::saveFinished);
+            session->save();
+            assert(session->writing());
+            assert(!page.setComment(pioneer, engine, file, QStringLiteral("T"), commentBefore, QStringLiteral("typed late")));
+            assert(page.lastRefusal() == QStringLiteral("A save was writing to the stick."));
+            assert(!page.hasStagedComment(file) && "nothing staged by the refused text");
+            assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !done.isEmpty(); }));
+            done.takeFirst();
+        }
+        known();
+        std::cout << "case 11b (a refused comment names the save that is writing) OK" << std::endl;
+
         // 12. Left alone a second time it is only named; the user's own
         //     choice starts afresh, and what is staged again is saved.
         startFrom(1);
