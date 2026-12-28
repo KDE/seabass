@@ -91,7 +91,13 @@ public:
     QString errorMessage() const { return m_errorMessage; }
     bool trackStays() const { return m_trackStays; }
     int pendingRevision() const { return m_pendingRevision; }
-    QStringList newPlaylists() const { return m_newPlaylists; }
+    // The playlists made here and not yet saved, and the ones an import
+    // staged (#547): the import's create lives in the session, not in
+    // m_staged, so it is read from the session's pending ids.
+    QStringList newPlaylists() const;
+    // Follows the stick's edit session without staging anything, so the
+    // playlists an import makes show as new before any edit is made here.
+    Q_INVOKABLE void followSession(const QString &rekordboxPath, const QString &enginePath);
     QVariantMap pendingAdditions() const;
     QVariantMap pendingRemovals() const;
     QVariantMap pendingMoves() const;
@@ -531,6 +537,7 @@ signals:
 
 private:
     bool attachSession(const QString &rekordboxPath, const QString &enginePath);
+    QStringList importMadePlaylists() const;
     // Queues a lookup of `playlist` on the stick; `then` runs on the GUI
     // thread with what it found, unless a save is writing by then.
     void lookUp(const QString &rekordboxPath, const QString &enginePath, const std::string &playlist,
@@ -942,6 +949,8 @@ private:
     std::map<QString, std::function<std::unique_ptr<PendingChange>(const std::string &playlist)>> m_creates;
     std::uint64_t m_sequence = 0;
     int m_pendingRevision = 0;
+    // The playlist names the session's import creates, last heard (#547).
+    QStringList m_importMade;
     QString m_libraryShown;
     QString m_errorMessage;
     bool m_trackStays = false;

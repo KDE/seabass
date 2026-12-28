@@ -1957,8 +1957,12 @@ void ScanController::applyFilters(bool inPlace)
         // moved together to their place when the save moves them. A track
         // is the playlist's once: by its path's key, as the save tells
         // them apart.
-        if (!importListed.empty() && !m_importPlaylist.isEmpty()
-            && (m_importPlaylist == scannedFilter || m_importPlaylist == m_currentPlaylistFilter)) {
+        // A folder's import (#461, #547) has no single playlist: each entry
+        // belongs to the playlists it names, so one of those opens with
+        // its own entries only.
+        const bool folderImport = m_importPlaylist.isEmpty();
+        if (!importListed.empty()
+            && (folderImport || m_importPlaylist == scannedFilter || m_importPlaylist == m_currentPlaylistFilter)) {
             int last = -1;
             std::unordered_set<std::string> listed;
             for (const auto &track : result) {
@@ -1970,7 +1974,8 @@ void ScanController::applyFilters(bool inPlace)
             }
             std::vector<std::string> run;
             for (const Listed &entry : importListed) {
-                if (entry.row->landed || !listed.insert(entry.row->pathKey).second) {
+                if (entry.row->landed || (folderImport && !entry.row->playlists.contains(m_currentPlaylistFilter))
+                    || !listed.insert(entry.row->pathKey).second) {
                     continue;
                 }
                 domain::Track track = *entry.track;
@@ -1987,7 +1992,7 @@ void ScanController::applyFilters(bool inPlace)
                 run.push_back(track.sourceId);
                 result.push_back(std::move(track));
             }
-            const int atIndex = m_importAtIndex;
+            const int atIndex = folderImport ? -1 : m_importAtIndex;
             if (atIndex >= 0 && !run.empty()) {
                 std::vector<std::string> order;
                 std::vector<size_t> rows(result.size());

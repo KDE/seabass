@@ -4018,9 +4018,12 @@ Page {
             .filter(n => n !== shown || inPlaylists.indexOf(n) < 0);
     }
 
+    // The import's own playlists are in newPlaylists too (the session's
+    // import creates, #547), so a name can come twice: once only.
     readonly property var newPlaylistNames: (("newPlaylists" in root.playlistEditController)
             ? root.playlistEditController.newPlaylists : [])
         .concat(root.trackImportController.stagedPlaylistIsNew === true ? [root.trackImportController.stagedPlaylist] : [])
+        .filter((n, i, all) => all.indexOf(n) === i)
     // The playlist staged to be created last, taken when a save starts
     // (aboutToSave), so a create taken back or discarded before it, or a
     // save of other edits, reveals nothing; the reread after this save
@@ -4141,8 +4144,45 @@ Page {
     readonly property var stagedImport: ("stagedImport" in root.trackImportController)
         ? root.trackImportController.stagedImport : ({})
     onStagedImportChanged: {
+        // The playlists the import makes are listed as new (#547): the page
+        // listens to the stick's session before any edit of its own.
+        if (("followSession" in root.playlistEditController) && (root.stagedImport.rows ?? []).length > 0) {
+            root.playlistEditController.followSession(root.rekordboxPath, root.enginePath);
+        }
         scanController.setStagedImport(root.stagedImport);
         root.refreshSummary();
+        root.selectFirstImportedPlaylist();
+    }
+    // After "Import with Playlists" the first playlist the import makes is
+    // selected and scrolled into view (#547), so its tracks show at once.
+    property var importSelectedFor: ""
+    function selectFirstImportedPlaylist() {
+        const rows = root.stagedImport.rows ?? [];
+        if ((root.stagedImport.playlist ?? "").length > 0 || rows.length === 0 || !("followSession" in root.playlistEditController)) {
+            root.importSelectedFor = "";
+            return;
+        }
+        const made = root.playlistEditController.newPlaylists;
+        let first = "";
+        for (const row of rows) {
+            for (const name of (row.playlists ?? [])) {
+                if (first.length === 0 && made.indexOf(name) >= 0) {
+                    first = name;
+                }
+            }
+        }
+        const key = first;
+        if (first.length === 0 || root.importSelectedFor === key) {
+            return;
+        }
+        root.importSelectedFor = key;
+        root.selectPlaylist(-1, first);
+        Qt.callLater(() => {
+            const row = playlistSidebarList.model.indexOf(first, playlistSidebarList.fixedRowCount);
+            if (row >= 0) {
+                playlistSidebarList.positionViewAtIndex(row, ListView.Contain);
+            }
+        });
     }
     // The stick read again after a save (or a read that failed): the rows
     // the save wrote are the stick's own now, or gone with the rest.

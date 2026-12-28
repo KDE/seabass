@@ -4396,7 +4396,8 @@ TestCase {
     // folder with a playlist (one entry found by its folder's name, not
     // where it says) and a file that is no playlist. Asked, imported with
     // its playlist, a row a track naming it.
-    function test_aFolderWithPlaylistsAndTheRealController() {
+    function importedWithPlaylistsPage(listName) {
+        const name = listName === undefined ? "Set Real" : listName;
         realAppSettings.experimentalFeaturesEnabled = true;
         const stick = stickFixture.stickCopy(testCase.fixtureRoot);
         verify(stick.length > 0, "the fixture stick copies");
@@ -4416,7 +4417,7 @@ TestCase {
         for (let i = 0; i < 3; ++i) {
             verify(artworkFixture.writeNoiseWav(folder + (i === 0 ? "/" : "/Sub/") + "set " + i + ".wav", 4 + i, 0, 41 + i));
         }
-        verify(stickFixture.writeText(folder + "/Set Real.m3u",
+        verify(stickFixture.writeText(folder + "/" + name + ".m3u",
                                       "set 0.wav\n/old/place/Sub/set 1.wav\n/old/place/Sub/set 2.wav\ngone.wav\n"));
         verify(stickFixture.writeText(folder + "/Broken.pls", "no playlist here\n"));
         const url = folder.startsWith("/") ? "file://" + folder : "file:///" + folder;
@@ -4429,8 +4430,8 @@ TestCase {
         const rows = rowsOfDialog(dialog);
         compare(rows.length, 2);
         const ticks = rows.map(row => findChild(row, "playlistImportTick").text).sort();
-        compare(JSON.stringify(ticks), JSON.stringify(["Broken.pls: can't be read", "Set Real, 3 tracks"]));
-        const set = rows.find(row => findChild(row, "playlistImportTick").text === "Set Real, 3 tracks");
+        compare(JSON.stringify(ticks), JSON.stringify(["Broken.pls: can't be read", name + ", 3 tracks"]));
+        const set = rows.find(row => findChild(row, "playlistImportTick").text === name + ", 3 tracks");
         // One missing entry: counted once, as not found.
         compare(findChild(set, "playlistImportRowNote").text, "1 track not found: left out.");
         compare(findChild(set, "playlistImportGuessed").text, "2 tracks were found in another place than the playlist says.");
@@ -4441,9 +4442,15 @@ TestCase {
         compare(controller.errorMessage, "");
         const result = findChild(page, "importResultDialog");
         tryCompare(result, "opened", true);
-        verify(result.detailText.indexOf("They go into the playlist \"Set Real\".") >= 0, result.detailText);
+        verify(result.detailText.indexOf("They go into the playlist \"" + name + "\".") >= 0, result.detailText);
         result.close();
         tryCompare(result, "visible", false);
+        return page;
+    }
+
+    function test_aFolderWithPlaylistsAndTheRealController() {
+        const page = importedWithPlaylistsPage();
+        const controller = page.trackImportController;
         const staged = controller.stagedImport.rows;
         compare(staged.length, 3);
         verify(staged.every(row => JSON.stringify(row.playlists) === JSON.stringify(["Set Real"])),
@@ -4451,6 +4458,94 @@ TestCase {
         compare(controller.importWaiting, true);
         controller.dropStaged();
         compare(controller.importWaiting, false);
+    }
+
+    // The playlist the import makes is in the left list at once, in italics
+    // with "new", and shown selected with its tracks (#547), before any save.
+    function test_theImportsPlaylistIsListedNewAndSelected() {
+        const page = importedWithPlaylistsPage();
+        const controller = page.trackImportController;
+        compare(controller.importWaiting, true);
+        const list = findChild(page, "playlistList");
+        let row = null;
+        tryVerify(() => {
+            row = findRowNamed(list, "Set Real");
+            return row !== null;
+        }, 5000, "the playlist the import makes is in the list");
+        compare(row.font.italic, true);
+        compare(page.shownPlaylist, "Set Real");
+        compare(page.selectedPlaylistIndex, -1);
+        controller.dropStaged();
+        tryVerify(() => findRowNamed(list, "Set Real") === null, 5000, "taken back, it is gone from the list");
+    }
+
+    // The staged playlist opens and lists its tracks in the staged order,
+    // not an empty list for a name the stick does not have (#547).
+    function test_theImportsPlaylistOpensWithItsTracksInOrder() {
+        const page = importedWithPlaylistsPage();
+        const scan = findChild(page, "scanController");
+        tryVerify(() => scan.tracks.trackCount() === 3, 10000);
+        const titles = [];
+        for (let i = 0; i < scan.tracks.trackCount(); ++i) {
+            titles.push(String(scan.tracks.trackAt(i).filePath));
+        }
+        verify(titles[0].endsWith("set 0.wav"), JSON.stringify(titles));
+        verify(titles[1].endsWith("set 1.wav"), JSON.stringify(titles));
+        verify(titles[2].endsWith("set 2.wav"), JSON.stringify(titles));
+        page.trackImportController.dropStaged();
+    }
+
+    // The row is listed once, however often the lists are rebuilt: the
+    // import's name and a Browse-made one of the same name are one row. (A
+    // name with a slash cannot come from a file name; that case is in
+    // playlist_edit_import_new_test.)
+    function test_theImportsPlaylistIsListedOnce() {
+        const page = importedWithPlaylistsPage();
+        const list = findChild(page, "playlistList");
+        let count = 0;
+        const walk = item => {
+            for (let i = 0; i < item.children.length; ++i) {
+                const child = item.children[i];
+                if (child.objectName === "playlistRowName" && child.text === "Set Real") {
+                    ++count;
+                }
+                walk(child);
+            }
+        };
+        walk(list.contentItem);
+        compare(count, 1);
+        page.trackImportController.dropStaged();
+    }
+
+    // Rename and delete on a playlist the save has not made yet say to save
+    // first, visibly (#547).
+    function test_renameAndDeleteOfTheImportsPlaylistSaySaveFirst() {
+        const page = importedWithPlaylistsPage();
+        const edits = page.playlistEditController;
+        // The refusal comes from the lookup, so it arrives a moment after
+        // the call: the message is what the person sees.
+        edits.renamePlaylist(page.rekordboxPath, page.enginePath, "Set Real", "Other");
+        tryVerify(() => edits.errorMessage.indexOf("Save first, then rename it") >= 0, 10000);
+        edits.deletePlaylist(page.rekordboxPath, page.enginePath, "Set Real");
+        tryVerify(() => edits.errorMessage.indexOf("Save first, then delete it") >= 0, 10000);
+        page.trackImportController.dropStaged();
+    }
+
+    function findRowNamed(list, name) {
+        const walk = item => {
+            for (let i = 0; i < item.children.length; ++i) {
+                const child = item.children[i];
+                if (child.objectName === "playlistRowName" && child.text === name) {
+                    return child;
+                }
+                const inner = walk(child);
+                if (inner !== null) {
+                    return inner;
+                }
+            }
+            return null;
+        };
+        return walk(list.contentItem);
     }
 
     function rowsOfDialog(dialog) {

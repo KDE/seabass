@@ -476,6 +476,17 @@ bool PlaylistEditController::attachSession(const QString &rekordboxPath, const Q
                     emit pendingChanged();
                 }
             });
+            connect(m_session, &LibraryEditSession::pendingChanged, this, [this]() {
+                // An import stages or takes back its creates in the session
+                // alone (#547): tell the page when the names it makes change.
+                const QStringList now = importMadePlaylists();
+                if (now != m_importMade) {
+                    m_importMade = now;
+                    ++m_pendingRevision;
+                    emit pendingChanged();
+                }
+            });
+            m_importMade = importMadePlaylists();
             connect(m_session, &LibraryEditSession::aboutToSave, this, &PlaylistEditController::aboutToSave);
             connect(m_session, &LibraryEditSession::saveFinished, this, [this](const QVariantMap &summary) {
                 // A delete of a playlist's tracks whose playlist's delete
@@ -554,6 +565,54 @@ bool PlaylistEditController::attachSession(const QString &rekordboxPath, const Q
         return false;
     }
     return true;
+}
+
+QStringList PlaylistEditController::importMadePlaylists() const
+{
+    QStringList names;
+    if (!m_session) {
+        return names;
+    }
+    const QString prefix = CreatePlaylistChange::importIdFor(std::string());
+    for (const QString &id : m_session->pendingIds()) {
+        if (id.startsWith(prefix)) {
+            const QString name = id.mid(prefix.size());
+            if (!name.isEmpty() && !names.contains(name)) {
+                names << name;
+            }
+        }
+    }
+    return names;
+}
+
+QStringList PlaylistEditController::newPlaylists() const
+{
+    QStringList names = m_newPlaylists;
+    for (const QString &name : importMadePlaylists()) {
+        if (!names.contains(name)) {
+            names << name;
+        }
+    }
+    return names;
+}
+
+void PlaylistEditController::followSession(const QString &rekordboxPath, const QString &enginePath)
+{
+    if (rekordboxPath.isEmpty() && enginePath.isEmpty()) {
+        return;
+    }
+    // Only listens: no library paths are set and no refusal is raised.
+    auto *registry = EditSessionRegistry::instance();
+    if (registry->sessionFor(registry->libraryIdForPath(rekordboxPath.isEmpty() ? enginePath : rekordboxPath))
+        != m_session) {
+        // attachSession raises a refusal for a writing session; this call
+        // is no edit, so the page keeps the message it had.
+        const QString before = m_errorMessage;
+        attachSession(rekordboxPath, enginePath);
+        if (m_errorMessage != before) {
+            setErrorMessage(before);
+        }
+    }
 }
 
 namespace
@@ -775,6 +834,11 @@ bool PlaylistEditController::movePlaylistWithRefusal(const QString &rekordboxPat
                                  : QStringLiteral("Open the stick from the stick list, then try again. ");
         refuse(QStringLiteral("Moving \"%1\" was not staged: %2 %3Nothing is waiting to be saved for the move.")
                    .arg(playlistTitles.back(), why, next));
+        return false;
+    }
+    if (importMakes(playlistTitles.join(QLatin1Char('/')))) {
+        refuse(QStringLiteral("\"%1\" is made by the import waiting for Save. Save first, then move it.")
+                   .arg(playlistTitles.back()));
         return false;
     }
     // Moves stack: one id per move asked, each replayed over the tree as
@@ -1014,6 +1078,11 @@ bool PlaylistEditController::reorderPlaylistsWithRefusal(const QString &rekordbo
     }
     const QString id = ReorderPlaylistsChange::idFor(folder);
     const QString prefix = folderPath.isEmpty() ? QString() : folderPath + QLatin1Char('/');
+    if (importMakes(prefix + draggedTitle)) {
+        refuse(QStringLiteral("\"%1\" is made by the import waiting for Save. Save first, then move it.")
+                   .arg(draggedTitle));
+        return false;
+    }
     // What the order relies on, as ReorderPlaylistsChange names it.
     QStringList reliedOn;
     if (!folderPath.isEmpty()) {
@@ -2719,6 +2788,14 @@ bool PlaylistEditController::moveInPlaylist(const QString &rekordboxPath, const 
         setErrorMessage(refusal);
         return false;
     }
+    // The import's playlist is made by Save: moving in it would meet the
+    // import's own order (#547).
+    if (importMakes(playlist)) {
+        setErrorMessage(QStringLiteral("\"%1\" is made by the import waiting for Save. Save first, then move its "
+                                       "tracks.")
+                            .arg(playlist));
+        return false;
+    }
     // A playlist staged to go, or whose folder is, is not reordered: the
     // delete would meet the move at Save. Asked again at the lookup.
     const auto going = [=, this]() {
@@ -2898,6 +2975,14 @@ bool PlaylistEditController::deletePlaylist(const QString &rekordboxPath, const 
     lookUp(rekordboxPath, enginePath, stickPathOf(playlist).toStdString(), [=, this](const PlaylistWhereabouts &where) {
         if (const QString conflict = treeNameConflict(namesOf(playlist)); !conflict.isEmpty()) {
             setErrorMessage(conflict);
+            return;
+        }
+        // The import's playlist is on no library yet: it says why it waits,
+        // not that none has it (#547).
+        if (where.having.isEmpty() && importMakes(playlist)) {
+            setErrorMessage(QStringLiteral("\"%1\" waits to be made by Save in the libraries that lack it. Save "
+                                           "first, then delete it.")
+                                .arg(playlist));
             return;
         }
         if (where.having.isEmpty()) {
@@ -3379,6 +3464,12 @@ bool PlaylistEditController::removeFromPlaylist(const QString &rekordboxPath, co
     if (playlist.isEmpty() || filePath.isEmpty() || !attachSession(rekordboxPath, enginePath)) {
         return false;
     }
+    if (importMakes(playlist)) {
+        setErrorMessage(QStringLiteral("\"%1\" is made by the import waiting for Save. Save first, then take "
+                                       "tracks out of it.")
+                            .arg(playlist));
+        return false;
+    }
     // Nor is a track taken out of one: the playlist goes whole with its
     // folder. Asked again at the lookup.
     const auto going = [=, this]() {
@@ -3634,16 +3725,18 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath,
                    }
                    return;
                }
-               if (where.having.isEmpty()) {
-                   setErrorMessage(QStringLiteral("No library on the stick has a playlist \"%1\".").arg(playlist));
-                   return;
-               }
                // The import makes it in the libraries that lack it: renamed
-               // in the others, Save would leave it under two names.
+               // in the others, Save would leave it under two names. Asked
+               // before the lookup: a playlist only the import makes is on
+               // no library yet, and still says why it waits (#547).
                if (importMakes(playlist)) {
                    setErrorMessage(QStringLiteral("\"%1\" waits to be made by Save in the libraries that lack it. "
                                                   "Save first, then rename it.")
                                        .arg(playlist));
+                   return;
+               }
+               if (where.having.isEmpty()) {
+                   setErrorMessage(QStringLiteral("No library on the stick has a playlist \"%1\".").arg(playlist));
                    return;
                }
                if (!where.several.isEmpty()) {
