@@ -1402,8 +1402,10 @@ void RestoreStickBackupController::onRestoreFinished()
         m_analyzedTarget = m_restoreConfirmed.target;
         m_keepFirstConfirmed = true;
         emit outcome(QStringLiteral("failed"),
-                     QStringLiteral("Nothing was restored: files were added to the drive, or changed on it, after you "
-                                    "confirmed. Open Restore a Stick Backup and confirm the new number."),
+                     // Which stick is there now is not known before the new count.
+                     QStringLiteral("Nothing was restored: what is on the drive is not what was counted when you "
+                                    "confirmed. Open Restore a Stick Backup and check which stick is there and the "
+                                    "new number."),
                      0);
         analyze(m_restoreTarget);
         return;
