@@ -1261,8 +1261,15 @@ ApplicationWindow {
         sticks: mediaCtrl.sticks
         appSettingsController: appSettingsCtrl
         editRegistry: EditSessionRegistry
-        // What to do there comes first: the strip that said it is gone.
-        onToolsShown: (next) => window.sayDone(next.length > 0 ? next : "You can hide them again in Preferences, Display.")
+        // On the start page, where the tools are. The song goes on, as with
+        // Back. What to do there comes first: the strip that said it is gone.
+        onToolsShown: (next, mountPoint) => {
+            if (stackView.depth > 1) {
+                stackView.pop(null);
+            }
+            stackView.get(0).showStick(mountPoint);
+            window.sayDone(next.length > 0 ? next : "You can hide them again in Preferences, Display.");
+        }
     }
 
     // It plays nothing by itself, and Back leads to the start page.
@@ -1270,6 +1277,8 @@ ApplicationWindow {
         appSettingsController: appSettingsCtrl
         mediaController: mediaCtrl
         atHome: stackView.depth <= 1 && !stackView.busy && !window.dialogInFront
+        sticksKnown: !mediaCtrl.listing && stickOffersItem.settled
+        stickComesFirst: stickOffersItem.urgent
         onOpenRequested: (folderPath) => stackView.push(folderPlayerPageComponent, {folderPath: folderPath}, StackView.Immediate)
     }
 

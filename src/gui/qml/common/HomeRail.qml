@@ -173,6 +173,14 @@ FocusScope {
         view.contentY = Math.max(0, Math.min(lowest, top, Math.max(view.contentY, entry.y + entry.height - view.height)));
     }
 
+    function showStick(key) {
+        flow.forceLayout();
+        const index = root.stickIndex(key);
+        if (index >= 0) {
+            root.show(stickRepeater.itemAt(index));
+        }
+    }
+
     // As tall as its entries, or as the room it is given: it scrolls then, so
     // that every entry can be reached in a low window.
     Flickable {

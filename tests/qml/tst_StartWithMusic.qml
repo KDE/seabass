@@ -20,6 +20,8 @@ TestCase {
         StartWithMusic {
             property var opened: []
             atHome: true
+            sticksKnown: true
+            stickComesFirst: false
             onOpenRequested: (folderPath) => opened = opened.concat([folderPath])
         }
     }
@@ -33,24 +35,29 @@ TestCase {
 
     function test_opensOnce() {
         const known = make({}, "/home/dj/Music");
+        tryCompare(known.start, "waits", false, 200);
         compare(known.start.opened.join(), "/home/dj/Music");
         const m = make({});
         compare(m.start.opened.length, 0);
         m.media.startMusicFolder = "/home/dj/Music";
+        tryCompare(m.start, "waits", false, 200);
         compare(m.start.opened.join(), "/home/dj/Music");
         m.media.startMusicFolder = "/home/dj/Other";
+        wait(50);
         compare(m.start.opened.length, 1);
         // Back on the start page, it stays there.
         m.start.atHome = false;
         m.start.atHome = true;
         m.media.startMusicFolder = "";
         m.media.startMusicFolder = "/home/dj/Sets";
+        wait(50);
         compare(m.start.opened.length, 1);
     }
 
     function test_onlyAJustAPlayer() {
         const m = make({appSettingsController: {justPlayer: false}}, "/home/dj/Music");
         m.media.startMusicFolder = "/home/dj/Sets";
+        wait(50);
         compare(m.start.opened.length, 0);
     }
 
@@ -58,6 +65,7 @@ TestCase {
         const m = make({});
         tryCompare(m.start, "waits", false, 5000);
         m.media.startMusicFolder = "/home/dj/Music";
+        wait(50);
         compare(m.start.opened.length, 0);
     }
 
@@ -66,6 +74,32 @@ TestCase {
         m.start.atHome = false;
         m.media.startMusicFolder = "/home/dj/Music";
         m.start.atHome = true;
+        wait(50);
         compare(m.start.opened.length, 0);
+    }
+
+    // The folder answers first; what the sticks say decides.
+    function test_theSticksAreAskedFirst() {
+        const free = make({sticksKnown: false, patience: 5000}, "/home/dj/Music");
+        wait(50);
+        compare(free.start.opened.length, 0);
+        free.start.sticksKnown = true;
+        tryVerify(() => free.start.opened.length === 1, 1000);
+
+        // Known a moment before what follows from it.
+        const told = make({sticksKnown: false, patience: 5000}, "/home/dj/Music");
+        told.start.sticksKnown = true;
+        told.start.stickComesFirst = true;
+        wait(50);
+        compare(told.start.opened.length, 0);
+        told.start.stickComesFirst = false;
+        wait(50);
+        compare(told.start.opened.length, 0, "settled later: the start page stays");
+
+        const silent = make({sticksKnown: false}, "/home/dj/Music");
+        tryCompare(silent.start, "waits", false, 5000);
+        silent.start.sticksKnown = true;
+        wait(50);
+        compare(silent.start.opened.length, 0);
     }
 }

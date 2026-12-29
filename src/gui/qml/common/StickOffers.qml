@@ -15,8 +15,9 @@ Item {
     required property var sticks
     required property var appSettingsController
     required property var editRegistry
-    // The tools are back; `next` is what to do there, where there is something.
-    signal toolsShown(string next)
+    // The tools are back; `next` is what to do there, where there is something,
+    // and `mountPoint` the stick it was about.
+    signal toolsShown(string next, string mountPoint)
 
     // Overridable so a test can hand in a fake; the real app never sets it.
     property var saveCheck: realCheck
@@ -52,9 +53,18 @@ Item {
         repeat: true
         running: root.looks && Object.values(root.saves).indexOf("busy") >= 0
         onTriggered: root.mounted.filter((stick) => root.saves[stick.mountPoint] === "busy")
-            .forEach((stick) => root.look(stick))
+            .forEach((stick) => root.lookOnce(stick))
+    }
+    // By mount point: looks still out. One at a time where a stick is only
+    // looked at again: each holds a thread until the stick answers.
+    property var asking: ({})
+    function lookOnce(stick) {
+        if (root.asking[stick.mountPoint] !== true) {
+            root.look(stick);
+        }
     }
     function look(stick) {
+        root.asking[stick.mountPoint] = true;
         root.saveCheck.look(stick.mountPoint, stick.libraryId.length > 0 ? stick.libraryId : stick.key);
     }
     // Back on the start page, where another Seabass may have ended half way
@@ -62,7 +72,7 @@ Item {
     function lookOver() {
         if (root.looks) {
             root.editRegistry.refreshLocks();
-            root.mounted.forEach((stick) => root.look(stick));
+            root.mounted.forEach((stick) => root.lookOnce(stick));
         }
     }
 
@@ -150,6 +160,7 @@ Item {
     Connections {
         target: root.saveCheck
         function onLooked(mountPoint, state) {
+            delete root.asking[mountPoint];
             // Before it is believed: a lock taken or let go since it was asked
             // has it looked at again.
             const locked = root.lockedKey;
@@ -162,8 +173,14 @@ Item {
         }
     }
 
-    // {kind, key, title, text, next, canWait}, or null for nothing to say.
-    // kind: "restore", "save", "unread" or "stick".
+    // Every mounted stick has been looked at.
+    readonly property bool settled: !root.looks
+        || root.mounted.every((stick) => root.heldElsewhere(stick) || root.saves[stick.mountPoint] !== undefined)
+    // What there is to say is about a save or a restore.
+    readonly property bool urgent: root.offer !== null && root.offer.kind !== "stick"
+
+    // {kind, key, mountPoint, title, text, next, canWait}, or null for nothing
+    // to say. kind: "restore", "save", "unread" or "stick".
     readonly property var offer: {
         if (!root.looks) {
             return null;
@@ -189,7 +206,8 @@ Item {
         }
         const dj = root.mounted.find((stick) => stick.dj && root.putOff[stick.key] !== true);
         return dj === undefined ? null
-            : {kind: "stick", key: dj.key, title: (dj.label.length > 0 ? dj.label : "This") + " is a DJ stick",
+            : {kind: "stick", key: dj.key, mountPoint: dj.mountPoint,
+               title: (dj.label.length > 0 ? dj.label : "This") + " is a DJ stick",
                text: "Show the tools for it?", next: "", canWait: true};
     }
     // Something to do in the tools. Only what could not be read can wait:
@@ -212,7 +230,8 @@ Item {
     }
     function showTools() {
         const next = root.offer?.next ?? "";
+        const mountPoint = root.offer?.mountPoint ?? "";
         root.appSettingsController.justPlayer = false;
-        root.toolsShown(next);
+        root.toolsShown(next, mountPoint);
     }
 }

@@ -189,6 +189,10 @@ TestCase {
         m.check.looked("/media/GIGS", "busy");
         compare(m.strip.visible, false);
         tryVerify(() => m.check.asked.length === 2, 5000);
+        // One that does not answer is not asked again, nor from the start page.
+        wait(4500);
+        m.offers.lookOver();
+        compare(m.check.asked.length, 2, "one look at a time");
         m.check.looked("/media/GIGS", "");
         wait(2500);
         compare(m.check.asked.length, 2, "ended: not looked at any more");
@@ -199,6 +203,7 @@ TestCase {
     function test_theStartPageLooksOver() {
         const m = make([stick({hasRekordbox: false})]);
         m.check.looked("/media/GIGS", "unfinished");
+        compare(m.offers.urgent, true);
         m.offers.lookOver();
         compare(m.check.asked.length, 2);
         compare(m.strip.visible, true);
@@ -207,6 +212,27 @@ TestCase {
         m.settings.justPlayer = false;
         m.offers.lookOver();
         compare(m.check.asked.length, 2);
+    }
+
+    // Whether the start may go on to the music.
+    function test_theSticksAreSettledOnceAllAnswered() {
+        const m = make([stick({})]);
+        compare(m.offers.settled, false);
+        m.check.looked("/media/GIGS", "");
+        compare(m.offers.settled, true);
+        compare(m.offers.offer.kind, "stick");
+        compare(m.offers.urgent, false);
+        m.model.append(stick({label: "SETS", mountPoint: "/media/SETS", devicePath: "/dev/sdc1"}));
+        compare(m.offers.settled, false);
+        m.check.looked("/media/SETS", "unknown");
+        compare(m.offers.settled, true);
+        compare(m.offers.urgent, true);
+        // Plugged in again at the same place it is another look, whatever is out.
+        const asked = m.check.asked.length;
+        m.offers.lookOver();
+        m.model.remove(1);
+        m.model.append(stick({label: "SETS", mountPoint: "/media/SETS", devicePath: "/dev/sdc1"}));
+        compare(m.check.asked.length, asked + 3);
     }
 
     // With the tools back the strip is gone, so what to do there is said again.
@@ -218,6 +244,7 @@ TestCase {
                 "Show the tools, then open Browse Library. Undo Last Save is there and puts the stick back as it was.");
         m.offers.showTools();
         compare(shown.signalArguments[0][0], "Open Browse Library. Undo Last Save is there and puts the stick back as it was.");
+        compare(shown.signalArguments[0][1], "/media/GIGS");
     }
 
     function test_anUnfinishedRestoreIsTold() {

@@ -519,6 +519,16 @@ TestCase {
             verify(view.contentHeight > view.height, "the window is too low for the whole rail");
         }
 
+        // Brought to by the page: selected and in view, the rail scrolled away from it.
+        for (const stick of sticks) {
+            view.contentY = Math.max(0, view.contentHeight - view.height);
+            page.showStick(stick.mountPoint);
+            compare(page.selectedStickKey, stick.mountPoint);
+            const shown = findByName(page, "railStick:" + stick.mountPoint);
+            const y = shown.mapToItem(view, 0, 0).y;
+            verify(y >= -0.5 && y + shown.height <= view.height + 0.5, stick.label + " is in sight");
+        }
+
         // The keyboard comes past every entry, each wholly in view.
         const names = sticks.map((stick) => "railStick:" + stick.mountPoint)
             .concat(["explore", "sync", "backup", "maintain"].map((key) => "railGroup:" + key), ["railComputer:playFolder"]);

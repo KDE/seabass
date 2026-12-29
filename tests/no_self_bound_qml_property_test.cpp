@@ -7,7 +7,8 @@
 // "offers: offers" gives an object the one with that id, as long as the id is
 // in the same component. In a Component or a delegate it is the object's own,
 // still empty property: no error, and the page never gets it (#553).
-// Components are told by their usual spelling: "Component {", and an object
+// Components are told by their usual spelling: "Component {", "component Name:
+// Item {", and an object
 // given to delegate, header, footer, highlight or sourceComponent.
 
 #include <filesystem>
@@ -40,7 +41,7 @@ std::vector<Use> selfBound(const std::string &qml)
     static const std::regex aside(R"("(\\.|[^"\\])*"|//.*)");
     static const std::regex token(R"([{}]|\bid:\s*(\w+)|\b(\w+):\s*(\w+)\s*(?=[;}]|$))");
     static const std::regex opensComponent(
-        R"((\bComponent|\b(delegate|header|footer|highlight|sourceComponent)\s*:\s*[A-Z][\w.]*)\s*$)");
+        R"((\bComponent|\bcomponent\s+\w+\s*:\s*[A-Z][\w.]*|\b(delegate|header|footer|highlight|sourceComponent)\s*:\s*[A-Z][\w.]*)\s*$)");
     std::map<std::string, std::set<int>> idsIn;  // id -> the components that have it
     std::vector<Use> uses;
     std::vector<int> component{0};
@@ -93,6 +94,7 @@ int main()
     int bad = 0;
     for (const char *qml : {"Item {\n  Offers { id: offers }\n  Component {\n    Page {\n      offers: offers\n    }\n  }\n}\n",
                             "Item {\n  Offers { id: offers }\n  ListView {\n    delegate: Row {\n      offers: offers\n    }\n  }\n}\n",
+                            "Item {\n  Offers { id: offers }\n  component Shown: Page {\n    offers: offers\n  }\n}\n",
                             "Item {\n  Component { Page { offers: offers } }\n  Offers { id: offers }\n}\n"}) {
         if (selfBound(qml).size() != 1) {
             std::cerr << "FAIL: does not see it in:\n" << qml;

@@ -290,6 +290,12 @@ Page {
         }
         return false;
     }
+    // Selected, and its entry in the rail in sight.
+    function showStick(key) {
+        if (root.selectStick(key)) {
+            rail.showStick(key);
+        }
+    }
     function firstWithLibrary(rows) {
         for (let i = 0; i < rows.length; ++i) {
             if (rows[i].hasRekordbox === true || rows[i].hasEngine === true) {

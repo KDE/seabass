@@ -32,6 +32,17 @@ TestCase {
     visible: true
     when: windowShown
 
+    Component {
+        id: sticksComponent
+        QtObject {
+            property var sticks: []
+            property var musicFolders: []
+            property bool listing: false
+            property bool busy: false
+            property string busyDevicePath: ""
+            property string errorMessage: ""
+        }
+    }
     function makeWindow() {
         const comp = Qt.createComponent("qrc:/qt/qml/SeabassGui/src/gui/qml/Main.qml");
         compare(comp.status, Component.Ready, comp.errorString());
@@ -1148,6 +1159,60 @@ TestCase {
             const closed = makeWindow();
             wait(1500);
             compare(findChild(closed, "stackView").depth, 1, "closed: the start page");
+        } finally {
+            settings.justPlayer = before;
+        }
+    }
+
+    // A save that did not finish comes before the music, and "Show the Tools"
+    // leads to the stick on the start page from wherever it is pressed (#553).
+    function test_q_anUnfinishedSaveComesBeforeTheMusic() {
+        const folder = controllerFixture.jobStick("JOBMUSIC") + "/PIONEER";
+        verify(artworkFixture.writeNoiseWav(folder + "/song.wav", 20, 0, 5));
+        const url = "file://" + (folder.startsWith("/") ? "" : "/") + folder;
+        const stick = controllerFixture.jobStick("JOBHALF");
+        const records = backupFixture.plantRecords(stick, 1, 0);
+        verify(backupFixture.noteInProgress(stick, records.automatic));
+        const row = (label, mountPoint, device, dj) => ({label: label, mountPoint: mountPoint, devicePath: device,
+            mounted: true, libraryId: "", hasRekordbox: dj, hasEngine: false, hasOneLibrary: false, isFolder: false,
+            isBrowsedBackup: false, isSdCard: false});
+        const djStick = row("JOBDJ", controllerFixture.jobStick("JOBDJ"), "/dev/none2", true);
+        const half = row("JOBHALF", stick, "/dev/none3", false);
+        const first = makeWindow();
+        const settings = findChild(first, "stackView").get(0).appSettingsController;
+        const before = settings.justPlayer;
+        try {
+            settings.justPlayer = true;
+            findChild(first, "stackView").get(0).playPickedFolder(url);
+
+            // A plain DJ stick: the music, with the strip over it.
+            const plain = makeWindow();
+            findChild(plain, "stickOffers").sticks = [djStick];
+            const plainStack = findChild(plain, "stackView");
+            tryCompare(plainStack, "depth", 2, 10000);
+            compare(findChild(plainStack.currentItem, "stickOfferStrip").title, "JOBDJ is a DJ stick");
+
+            const win = makeWindow();
+            findChild(win, "stickOffers").sticks = [djStick, half];
+            const stackView = findChild(win, "stackView");
+            const home = stackView.get(0);
+            const strip = findChild(home, "stickOfferStrip");
+            tryCompare(strip, "title", "The last save to JOBHALF did not finish", 10000);
+            wait(1500);
+            compare(stackView.depth, 1, "the start page stays");
+            compare(strip.visible, true);
+
+            home.playPickedFolder(url);
+            tryVerify(() => stackView.depth === 2 && !stackView.busy, 5000);
+            const page = stackView.currentItem;
+            tryCompare(findChild(page, "folderTrackList"), "count", 1, 10000);
+            home.mediaController = createTemporaryObject(sticksComponent, testCase, {sticks: [djStick, half]});
+            findChild(findChild(page, "stickOfferStrip"), "askStripAccept").clicked();
+            compare(home.appSettingsController.justPlayer, false);
+            tryVerify(() => stackView.depth === 1 && !stackView.busy, 5000, "back on the start page");
+            compare(home.selectedStickKey, stick);
+            const entry = findChild(home, "railStick:" + stick);
+            verify(entry !== null && entry.visible);
         } finally {
             settings.justPlayer = before;
         }
