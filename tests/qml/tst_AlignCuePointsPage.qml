@@ -1123,6 +1123,52 @@ TestCase {
         tryCompare(o.list, "contentY", contentY, 2000, "the list does not jump");
     }
 
+    // #615: in a narrow window the controls above the list wrap or stack,
+    // and none of them runs past the page's edge.
+    function test_controlsAboveTheListFitANarrowWindow_data() {
+        return [{tag: "880", width: 880}, {tag: "620", width: 620}, {tag: "460", width: 460}, {tag: "340", width: 340}];
+    }
+    function test_controlsAboveTheListFitANarrowWindow(data) {
+        const o = openOn(freshStick());
+        o.c.toleranceMs = 100;
+        o.page.width = data.width;
+        waitForPolish(testCase.Window.window);
+        waitForRendering(o.page);
+        const names = ["alignIntro", "toleranceSlider", "toleranceLabel", "alignSummary", "playlistPicker",
+                       "expandAllButton", "selectAllButton", "selectNoneButton"];
+        let shown = 0;
+        for (const name of names) {
+            const item = findChild(o.page, name);
+            verify(item !== null, name);
+            if (!item.visible) {
+                continue;
+            }
+            ++shown;
+            const at = item.mapToItem(o.page, 0, 0);
+            verify(at.x >= 0 && at.x + item.width <= o.page.width + 0.5,
+                   name + " inside the page at " + data.width + ": " + at.x + " + " + item.width);
+            verify(item.width > 0, name + " keeps a width");
+        }
+        verify(shown >= 7, "the controls are there: " + shown);
+        const slider = findChild(o.page, "toleranceSlider");
+        verify(slider.width >= Theme.scaled(100) - 0.5, "the slider stays usable: " + slider.width);
+        // Each style has its own button widths: the row stacks exactly when
+        // Expand All, Select All and Select None do not fit side by side.
+        const all = findChild(o.page, "selectAllButton");
+        const expand = findChild(o.page, "expandAllButton");
+        const row = findChild(o.page, "selectRow");
+        const needed = expand.implicitWidth + findChild(o.page, "selectButtons").implicitWidth + Theme.scaled(24);
+        compare(row.fits, data.width - 2 * Theme.pageMargin >= needed, "stacks only when the three do not fit");
+        if (!row.fits) {
+            verify(all.mapToItem(o.page, 0, 0).y > expand.mapToItem(o.page, 0, 0).y + expand.height - 1,
+                   "below Expand All");
+        }
+        waitForRendering(o.page);
+        if (data.width < 620 && typeof screenshotDir !== "undefined" && screenshotDir && screenshotDir.length > 0) {
+            grabImage(o.page).save(screenshotDir + "/AlignCuePointsPage-narrow-" + data.width + ".png");
+        }
+    }
+
     // #225 (2): a click anywhere on the row opens and closes it; its
     // checkbox stays its own.
     function test_aClickOnTheRowOpensIt() {

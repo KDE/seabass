@@ -129,6 +129,10 @@ Page {
     // of the list (#395), and how faint such a row is drawn.
     readonly property int heldRowCount: alignList.count - root.shownTickableCount
     readonly property real heldRowOpacity: 0.5
+    // What the rows above the list have to fit in (#615): the page's
+    // column, not a row's own width, which a row of one column keeps at its
+    // contents'.
+    readonly property real columnWidth: root.width - 2 * Theme.pageMargin
 
     // The open rows, by key: kept here, so that a row read again (after a
     // save, a new tolerance) stays open.
@@ -226,18 +230,30 @@ Page {
 
         // The tolerance: how far off its beat a cue point may be and
         // still be listed. Filters what was read; nothing is read again.
-        RowLayout {
+        // In a narrow window (#615) the words go above the slider, which
+        // shrinks before that.
+        GridLayout {
+            id: toleranceRow
+            objectName: "toleranceRow"
+            readonly property bool fits: root.columnWidth >= toleranceText.implicitWidth + Theme.scaled(140)
+                + toleranceLabel.Layout.preferredWidth + 2 * columnSpacing
             Layout.fillWidth: true
-            spacing: Theme.rowSpacing
+            columns: fits ? 4 : 2
+            columnSpacing: Theme.rowSpacing
+            rowSpacing: 0
             Label {
+                id: toleranceText
                 textFormat: Text.PlainText
+                Layout.columnSpan: toleranceRow.fits ? 1 : 2
                 text: "Off the beat by up to"
                 color: Theme.textMuted
             }
             Slider {
                 id: toleranceSlider
                 objectName: "toleranceSlider"
-                Layout.preferredWidth: Theme.scaled(260)
+                Layout.fillWidth: true
+                Layout.maximumWidth: Theme.scaled(260)
+                Layout.minimumWidth: Theme.scaled(100)
                 from: 2
                 to: root.controller.maximumToleranceMs
                 stepSize: 1
@@ -249,17 +265,27 @@ Page {
                 Accessible.name: "How far off the beat, in milliseconds"
             }
             Label {
+                id: toleranceLabel
                 textFormat: Text.PlainText
                 objectName: "toleranceLabel"
                 text: root.controller.toleranceMs + " ms"
                 Layout.preferredWidth: Theme.scaled(56)
             }
-            Item { Layout.fillWidth: true }
+            Item {
+                visible: toleranceRow.fits
+                Layout.fillWidth: true
+            }
         }
 
-        RowLayout {
+        // The playlist picker goes below the count where both don't fit (#615).
+        GridLayout {
+            id: summaryRow
+            objectName: "summaryRow"
+            readonly property bool fits: root.columnWidth >= Theme.scaled(220) + playlistPicker.implicitWidth + columnSpacing
             Layout.fillWidth: true
-            spacing: Theme.rowSpacing
+            columns: fits ? 2 : 1
+            columnSpacing: Theme.rowSpacing
+            rowSpacing: Theme.tightSpacing
             visible: root.controller.checked
             Label {
                 textFormat: Text.PlainText
@@ -279,6 +305,7 @@ Page {
                       + (hiddenTicked > 0 ? " (" + hiddenTicked + " not shown)" : "")
             }
             PlaylistPickerCombo {
+                id: playlistPicker
                 objectName: "playlistPicker"
                 visible: count > 1
                 Layout.minimumWidth: 140
@@ -311,39 +338,56 @@ Page {
         // Select All and Select None: every track, shown or not, that can
         // be ticked. Alike, and greyed, with alignNothingTickable below
         // saying why, while no row shown can be ticked.
-        RowLayout {
+        // Expand All, then Select All and None on a line of their own where
+        // the three don't fit (#615).
+        GridLayout {
+            id: selectRow
+            objectName: "selectRow"
+            readonly property bool fits: root.columnWidth >= expandAllButton.implicitWidth + selectButtons.implicitWidth
+                + Theme.scaled(24)
             Layout.fillWidth: true
-            spacing: Theme.tightSpacing
+            columns: fits ? 3 : 1
+            columnSpacing: Theme.tightSpacing
+            rowSpacing: Theme.tightSpacing
             visible: root.controller.checked && (alignList.count > 0 || root.playlistName.length > 0)
             Button {
+                id: expandAllButton
                 objectName: "expandAllButton"
                 flat: true
                 text: root.allExpanded ? "Collapse All" : "Expand All"
                 enabled: alignList.count > 0
                 onClicked: root.expandAll(!root.allExpanded)
             }
-            Item { Layout.fillWidth: true }
-            Button {
-                objectName: "selectAllButton"
-                text: "Select All"
-                flat: false
-                enabled: !root.controller.busy && !root.controller.writing && root.shownTickableCount > 0
-                    && root.controller.tickedCount < root.controller.tickableCount
-                ToolTip.visible: hovered
-                ToolTip.delay: 400
-                ToolTip.text: "Tick every track that can be aligned, in every playlist. Align moves their cue points "
-                    + "onto the nearest beats, backed up first."
-                onClicked: root.controller.tickAll(true)
+            Item {
+                visible: selectRow.fits
+                Layout.fillWidth: true
             }
-            Button {
-                objectName: "selectNoneButton"
-                text: "Select None"
-                flat: false
-                enabled: !root.controller.busy && !root.controller.writing && root.controller.stagedCount > 0
-                ToolTip.visible: hovered
-                ToolTip.delay: 400
-                ToolTip.text: "Untick every track. Nothing was written."
-                onClicked: root.controller.tickAll(false)
+            RowLayout {
+                id: selectButtons
+                objectName: "selectButtons"
+                spacing: Theme.tightSpacing
+                Button {
+                    objectName: "selectAllButton"
+                    text: "Select All"
+                    flat: false
+                    enabled: !root.controller.busy && !root.controller.writing && root.shownTickableCount > 0
+                        && root.controller.tickedCount < root.controller.tickableCount
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 400
+                    ToolTip.text: "Tick every track that can be aligned, in every playlist. Align moves their cue points "
+                        + "onto the nearest beats, backed up first."
+                    onClicked: root.controller.tickAll(true)
+                }
+                Button {
+                    objectName: "selectNoneButton"
+                    text: "Select None"
+                    flat: false
+                    enabled: !root.controller.busy && !root.controller.writing && root.controller.stagedCount > 0
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 400
+                    ToolTip.text: "Untick every track. Nothing was written."
+                    onClicked: root.controller.tickAll(false)
+                }
             }
         }
 
