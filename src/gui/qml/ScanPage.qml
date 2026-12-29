@@ -4783,7 +4783,7 @@ Page {
         setGenreDialog.wholeLibrary = false;
         setGenreDialog.refusal = "";
         setGenreDialog.trackName = (row.title ?? "").length > 0 ? row.title
-            : row.filePath.slice(row.filePath.lastIndexOf("/") + 1);
+            : row.filePath.slice(row.filePath.lastIndexOf("/") + 1); // path-ok: a file path, shown for a track without a title
         setGenreDialog.open();
     }
     SetGenreDialog {
