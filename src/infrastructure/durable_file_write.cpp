@@ -931,7 +931,7 @@ bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()
         const MayReplace may = mayTry ? mayTry() : MayReplace::Yes;
         couldNotLook = may == MayReplace::CannotTell;
         if (may == MayReplace::Changed) {
-            refused = Refused::FileChanged;
+            refused = foundChanged();
             endedOnFailedAttempt = false;
             return false;
         }
