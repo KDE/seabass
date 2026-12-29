@@ -767,6 +767,27 @@ int main()
         run("PRAGMA wal_checkpoint(PASSIVE);");
         check(read(db) != read(copy), "changed pages: our checkpoint wrote m.db");
         is(true, "our own checkpoint");
+        {
+            // The same database and log aside, with one thing changed in them.
+            const fs::path aside = dir / "aside.db";
+            const fs::path asideLog = pathFromUtf8(pathToUtf8(aside) + "-wal");
+            const std::string log = read(wal);
+            const std::size_t pageSize = (static_cast<unsigned char>(log[8]) << 24) + (static_cast<unsigned char>(log[9]) << 16)
+                + (static_cast<unsigned char>(log[10]) << 8) + static_cast<unsigned char>(log[11]);
+            const auto isAside = [&](bool ours, const std::string &what, const std::string &more, const std::function<void(char *frame)> &change) {
+                std::string changed = log;
+                for (std::size_t at = 32; at + 24 + pageSize <= changed.size(); at += 24 + pageSize) {
+                    change(changed.data() + at);
+                }
+                std::ofstream(aside, std::ios::binary) << read(db) << more;
+                std::ofstream(asideLog, std::ios::binary) << changed;
+                check(infrastructure::onlyItsLogChanged(aside, copy) == ours, "changed pages, aside, " + what);
+            };
+            isAside(true, "as they are: all its log's", {}, [](char *) {});
+            isAside(false, "never committed: not told to be its log's", {}, [](char *frame) { std::fill(frame + 4, frame + 8, '\0'); });
+            isAside(false, "left in the log from an earlier round: not told to be its log's", {}, [](char *frame) { frame[8] ^= 1; });
+            isAside(false, "a page more, which no log holds: not told to be its log's", std::string(pageSize, 'x'), [](char *) {});
+        }
         flipLastByte();
         is(false, "our own checkpoint and another program's write");
         flipLastByte();
