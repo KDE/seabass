@@ -950,11 +950,15 @@ int main(int argc, char **argv)
         if (partly.unread) {
             seabass::infrastructure::pathUnreadableForTesting = [&asked, &unreadId, &partly](std::string_view format,
                                                                                              std::string_view id) {
-                if (format != partly.format || asked++ != 0) {
+                if (format != partly.format) {
                     return false;
                 }
-                unreadId = id;
-                return true;
+                // The same row at every read: Engine's reader may look for
+                // covers in OneLibrary before OneLibrary itself is read.
+                if (asked++ == 0) {
+                    unreadId = id;
+                }
+                return id == unreadId;
             };
         }
         session->save();
