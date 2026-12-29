@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -180,6 +181,73 @@ inline ReadMarks marksNow(const ReadMarks &of, const std::filesystem::path &stic
     return now;
 }
 
+// A log a player left beside m.db is folded into it by whichever read of
+// ours closes the database last, the stick list's for one. A page that read
+// the library with that log beside it has read what is in m.db afterwards:
+// its marks count as the read left the files. A page that read before the
+// log was there has not, so its marks stay, and the save is refused.
+class LogsFoldedIn
+{
+public:
+    static LogsFoldedIn &instance()
+    {
+        static LogsFoldedIn *logs = new LogsFoldedIn();
+        return *logs;
+    }
+
+    // A read of `format` found the files as `before` and left them as `after`.
+    void note(const std::string &stickRoot, const std::string &format, const ReadMarks &before, const ReadMarks &after)
+    {
+        Fold fold;
+        bool folded = false;
+        for (const auto &[file, mark] : before) {
+            const auto now = after.find(file);
+            if (libraryOf(file) == format && now != after.end()) {
+                fold.before.emplace(file, mark);
+                fold.after.emplace(file, now->second);
+                folded = folded || (mark.there && !now->second.there && file.ends_with("-wal"));
+            }
+        }
+        if (folded) {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_folds[application::normalizedPathKey(stickRoot)].push_back(std::move(fold));
+        }
+    }
+
+    ReadMarks applyTo(ReadMarks marks, const std::string &stickRoot)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const auto folds = m_folds.find(application::normalizedPathKey(stickRoot));
+        if (folds == m_folds.end()) {
+            return marks;
+        }
+        for (const Fold &fold : folds->second) {
+            const bool readWithIt = std::all_of(fold.before.begin(), fold.before.end(), [&](const auto &was) {
+                const auto mark = marks.find(was.first);
+                return mark != marks.end() && sameMark(mark->second, was.second);
+            });
+            if (readWithIt) {
+                for (const auto &[file, now] : fold.after) {
+                    ReadMark &mark = marks.at(file);
+                    const std::string by = mark.by;
+                    mark = now;
+                    mark.by = by;
+                }
+            }
+        }
+        return marks;
+    }
+
+private:
+    struct Fold
+    {
+        ReadMarks before;
+        ReadMarks after;
+    };
+    std::mutex m_mutex;
+    std::map<std::string, std::vector<Fold>> m_folds;  // normalizedPathKey(root) ->
+};
+
 // Which of a stick's libraries something else wrote.
 struct StickChange
 {
@@ -192,8 +260,9 @@ struct StickChange
 
 // Nothing when no library is there at all: the stick is out, and whoever
 // wants to write to it says so.
-inline StickChange changeSince(const ReadMarks &before, const std::filesystem::path &stickRoot)
+inline StickChange changeSince(const ReadMarks &read, const std::filesystem::path &stickRoot)
 {
+    const ReadMarks before = LogsFoldedIn::instance().applyTo(read, pathToUtf8(stickRoot));
     const ReadMarks now = marksNow(before, stickRoot);
     if (!anyDatabaseThere(now)) {
         return {};

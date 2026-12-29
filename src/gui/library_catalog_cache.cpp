@@ -855,8 +855,9 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksFor(const std
                 m_stageFn(detailOf(next), format, path, work, notes, progress, cancel);
             }
             if (detailOf(next) == Detail::Tracks) {
-                marks = std::make_shared<const ReadMarks>(
-                    marksOfRead(format, databasesBefore, databaseMarks(format, pathFromUtf8(stickRoot))));
+                const ReadMarks databasesAfter = databaseMarks(format, pathFromUtf8(stickRoot));
+                LogsFoldedIn::instance().note(stickRoot, format, databasesBefore, databasesAfter);
+                marks = std::make_shared<const ReadMarks>(marksOfRead(format, databasesBefore, databasesAfter));
             }
         } catch (...) {
             error = std::current_exception();

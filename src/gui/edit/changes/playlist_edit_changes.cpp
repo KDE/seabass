@@ -363,7 +363,9 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
     }
     for (const QString &library : where.onStick) {
         const std::string format = library.toStdString();
-        ReadMarks marks = marksOfRead(format, before[format], databaseMarks(format, pathFromUtf8(root)));
+        const ReadMarks after = databaseMarks(format, pathFromUtf8(root));
+        LogsFoldedIn::instance().note(root, format, before[format], after);
+        ReadMarks marks = marksOfRead(format, before[format], after);
         for (auto &[file, mark] : marks) {
             mark.by.clear();  // no page's rows come from this
         }
