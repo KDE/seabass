@@ -5,6 +5,7 @@
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <chrono>
 #include <cmath>
@@ -439,8 +440,10 @@ std::unordered_map<uint32_t, std::vector<domain::PlaylistMembership>> playlistMe
 // skipped and named on stderr; a track that points at it finds no row: a
 // genre then comes back genreUnread (the "could not be read" state), an
 // artist, album or key leaves its name empty and the track namesUnread.
+// `visit` is given each row that is there, for what else it holds.
 template<typename Row>
-std::unordered_map<uint32_t, std::string> textsById(Pdb &pdb, Pdb::page_type_t type, const char *name)
+std::unordered_map<uint32_t, std::string> textsById(Pdb &pdb, Pdb::page_type_t type, const char *name,
+                                                    const std::function<void(Row &)> &visit = {})
 {
     std::unordered_map<uint32_t, std::string> texts;
     for (const auto &table : *pdb.tables()) {
@@ -453,6 +456,9 @@ std::unordered_map<uint32_t, std::string> textsById(Pdb &pdb, Pdb::page_type_t t
                 [&](Pdb::row_ref_t &row, std::int64_t rowsEnd) {
                     if (auto *body = row.present() ? dynamic_cast<Row *>(row.body()) : nullptr) {
                         texts[body->id()] = lookupTextOf(row, *body, rowsEnd);
+                        if (visit) {
+                            visit(*body);
+                        }
                     }
                 },
                 [&](const std::exception &e) {
@@ -718,7 +724,10 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
     // table, with track rows carrying an album_id into it. A track with
     // no album has album_id 0, which matches no row and correctly leaves
     // the field empty.
-    const auto albumNameById = textsById<Pdb::album_row_t>(pdb, Pdb::PAGE_TYPE_ALBUMS, "albums");
+    std::unordered_map<uint32_t, uint32_t> albumArtistIdById;
+    const auto albumNameById = textsById<Pdb::album_row_t>(pdb, Pdb::PAGE_TYPE_ALBUMS, "albums", [&](Pdb::album_row_t &row) {
+        albumArtistIdById[row.id()] = row.artist_id();
+    });
 
     // Genre names (#368): a track's genre_id 0 means none and matches no
     // row; a row with an empty name stays empty, which also means none.
@@ -813,6 +822,12 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
                     auto albumIt = albumNameById.find(rowTrack->album_id());
                     if (albumIt != albumNameById.end()) {
                         track.album = albumIt->second;
+                        // An album artist that is not there costs the track
+                        // nothing it shows, so it is not namesUnread.
+                        const auto by = artistNameById.find(albumArtistIdById[albumIt->first]);
+                        if (by != artistNameById.end()) {
+                            track.albumArtist = by->second;
+                        }
                     } else if (rowTrack->album_id() != 0) {
                         track.namesUnread = true;  // names an album row that is not there
                     }

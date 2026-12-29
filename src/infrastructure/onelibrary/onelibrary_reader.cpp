@@ -339,6 +339,7 @@ std::vector<Track> OneLibraryReader::readCatalog(application::ProgressReporter &
     // album table present and content.album_id absent, which passed a
     // table-only check and then failed to prepare the query.
     bool hasAlbums = false;
+    bool hasAlbumArtists = false;
     bool hasGenres = false;
     bool hasAnalysisPath = false;
     bool hasRating = false;
@@ -369,6 +370,12 @@ std::vector<Track> OneLibraryReader::readCatalog(application::ProgressReporter &
                 hasDjComment = true;
             }
         }
+        if (hasAlbums) {
+            SqlCipherStatement albumColumns(db, "PRAGMA table_info(album)");
+            while (albumColumns.step()) {
+                hasAlbumArtists = hasAlbumArtists || albumColumns.columnText(1) == "artist_id";
+            }
+        }
     }
 
     std::vector<Track> tracks;
@@ -379,6 +386,8 @@ std::vector<Track> OneLibraryReader::readCatalog(application::ProgressReporter &
     // real stick says album_id.
     const std::string albumColumn = hasAlbums ? "al.name" : "NULL";
     const std::string albumJoin = hasAlbums ? " LEFT JOIN album al ON al.album_id = c.album_id" : "";
+    const std::string albumArtistColumn = hasAlbumArtists ? "aa.name" : "NULL";
+    const std::string albumArtistJoin = hasAlbumArtists ? " LEFT JOIN artist aa ON aa.artist_id = al.artist_id" : "";
     // Every real exportLibrary.db seen has the column; a database without
     // it names no analysis files, so its tracks read with no cues.
     const std::string analysisColumn = hasAnalysisPath ? "c.analysisDataFilePath" : "NULL";
@@ -396,10 +405,10 @@ std::vector<Track> OneLibraryReader::readCatalog(application::ProgressReporter &
     SqlCipherStatement stmt(db,
                              "SELECT c.content_id, c.title, a.name, c.bpmx100, c.length, c.path, c.fileName, "
                              "c.bitrate, c.fileSize, k.name, c.djPlayCount, i.path, " + albumColumn
-                                 + ", " + analysisColumn + ", " + ratingColumn + ", " + commentColumn + ", " + genreColumn + ", " + genreLostColumn + " FROM content c "
+                                 + ", " + analysisColumn + ", " + ratingColumn + ", " + commentColumn + ", " + genreColumn + ", " + genreLostColumn + ", " + albumArtistColumn + " FROM content c "
                              "LEFT JOIN artist a ON a.artist_id = c.artist_id_artist "
                              "LEFT JOIN key k ON k.key_id = c.key_id "
-                             "LEFT JOIN image i ON i.image_id = c.image_id" + albumJoin + genreJoin);
+                             "LEFT JOIN image i ON i.image_id = c.image_id" + albumJoin + albumArtistJoin + genreJoin);
     while (stmt.step()) {
         int64_t contentId = stmt.columnInt64(0);
 
@@ -413,6 +422,7 @@ std::vector<Track> OneLibraryReader::readCatalog(application::ProgressReporter &
         // the album -- caught by the reader test asserting the value
         // rather than merely that the query ran.
         track.album = stmt.columnText(12);
+        track.albumArtist = stmt.columnText(18);
         track.bpm = static_cast<double>(stmt.columnInt64(3)) / 100.0;
         track.durationSeconds = static_cast<double>(stmt.columnInt64(4));
         std::string relPath = stmt.columnText(5);

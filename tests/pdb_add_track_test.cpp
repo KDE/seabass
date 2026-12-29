@@ -339,6 +339,16 @@ int main(int argc, char **argv)
         }
         assert(after.at("20").rfind("20|Theirs|Seabass Test|T73|0.000000|Bm|", 0) == 0);
         assert(after.at("21").rfind("21|bare|||0.000000||0.000000||", 0) == 0);
+        // The album's artist, by which two albums of one name are told
+        // apart; rekordbox's own album here has none (#554).
+        KaitaiRekordboxReader reader(pathToUtf8(stick / "PIONEER"));
+        std::map<std::string, std::string> albumArtists;
+        for (const auto &t : reader.readAll()) {
+            albumArtists[t.sourceId] = t.albumArtist;
+        }
+        assert(albumArtists.at("17") == "An Album Artist" && albumArtists.at("18") == "An Album Artist");
+        assert(albumArtists.at("19") == "Somebody Else");
+        assert(albumArtists.at("20").empty() && albumArtists.at("21").empty());
     }
     std::cout << "case 3 (lookup rows shared, rekordbox's reused, an album told apart by its artist, a bare file) OK\n";
 

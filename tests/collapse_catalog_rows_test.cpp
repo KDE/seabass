@@ -259,9 +259,11 @@ int main()
         Track rb = row("rekordbox", "rb1", "/stick/Contents/a.mp3", "Sorry", 200.0, 256);
         Track en = row("engine", "en1", "/stick/Contents/a.mp3", "Sorry", 200.0, 0);
         en.album = "Sounds From The Deep";
+        en.albumArtist = "Somebody";
         auto files = collapseCatalogRows({rb, en});
         assert(files.size() == 1);
         assert(files[0].album == "Sounds From The Deep");
+        assert(files[0].albumArtist == "Somebody");
         std::cout << "case 16 (an album only one catalog recorded survives the collapse) OK\n";
     }
 

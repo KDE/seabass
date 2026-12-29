@@ -51,6 +51,9 @@ void fillGapsFrom(domain::Track &into, const domain::Track &from)
     if (into.album.empty()) {
         into.album = from.album;
     }
+    if (into.albumArtist.empty()) {
+        into.albumArtist = from.albumArtist;
+    }
     if (into.genre.empty()) {
         into.genre = from.genre;
     }

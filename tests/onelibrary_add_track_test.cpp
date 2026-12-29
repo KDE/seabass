@@ -406,6 +406,16 @@ int main(int argc, char **argv)
         assert(found->artist == "An Artist" && found->album == "An Album");
         assert(found->bpm > 127.96 && found->bpm < 127.98);
         assert(found->filePath == full.filePath);
+        // The album's artist, by which two albums of one name are told
+        // apart; rekordbox's own album here has none (#554).
+        assert(found->albumArtist == "An Album Artist");
+        bool other = false;
+        bool theirs = false;
+        for (const auto &t : tracks) {
+            other = other || (t.title == "Other" && t.album == "An Album" && t.albumArtist == "Somebody Else");
+            theirs = theirs || (t.title == "Theirs" && t.album == "T73" && t.albumArtist.empty());
+        }
+        assert(other && theirs);
     }
     std::cout << "case 6 (the reader lists the new rows with rekordbox's) OK\n";
 

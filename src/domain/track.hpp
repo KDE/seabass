@@ -544,6 +544,9 @@ struct Track
     // album_id, Engine stores it on the track -- so a reader has to
     // resolve it rather than read it off the row.
     std::string album;
+    // The album's own artist, empty if it has none or the format records
+    // none (Engine). Only told apart by it: two albums of one name (#554).
+    std::string albumArtist;
     // Genre, empty if the format records none for the track (#368).
     // Every "none" of a format reads as empty: export.pdb genre_id 0 or
     // a genre row with an empty name, OneLibrary NULL genre_id, Engine
