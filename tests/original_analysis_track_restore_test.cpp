@@ -128,6 +128,8 @@
 //    warm of the kept counts, whose read holds Engine's catalog open, and
 //    Undo Last Save right after replaces m.db only once that read has
 //    closed it.
+// 20. Library Health moved the analysis files (#551): the view shows the
+//     kept original all the same.
 // 17. A stick removed, told through the MediaController: its records and
 //    names are forgotten by the controller.
 
@@ -162,6 +164,7 @@
 #include "gui/beat_grid_display.hpp"
 #include "gui/edit/changes/add_cue_change.hpp"
 #include "gui/edit/changes/copy_analysis_change.hpp"
+#include "gui/edit/changes/fix_analysis_folder_change.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/kept_analysis_save.hpp"
 #include "gui/edit/changes/restore_analysis_change.hpp"
@@ -2609,6 +2612,61 @@ int main(int argc, char **argv)
         writeBytes(recordFile, recordBefore);
         invalidate();
         std::cout << "case 19 (no Engine row to ask: the kept .DAT measured all the same) OK\n";
+    }
+
+    // 20. t four's analysis files, kept in another folder, moved by Library
+    //     Health to the one its path gives.
+    {
+        const std::string name = "t four.wav";
+        const KeptOriginalView before = viewOf(name);
+        require(before.available && !before.beats.empty() && !before.detail.columns.empty(), "20: t four's original shows");
+        const std::string rightDat = pdbRow(name).analysisFile;
+        const std::string wrongDat = "/PIONEER/USBANLZ/P0TW/00000020/ANLZ0000.DAT";
+        const fs::path right = anlzOf(name, "DAT").parent_path();
+        const fs::path wrong = (stick.root / pathFromUtf8(wrongDat.substr(1))).parent_path();
+        fs::create_directories(wrong);
+        for (const char *extension : {"DAT", "EXT", "2EX"}) {
+            if (fs::exists(anlzOf(name, extension))) {
+                fs::copy_file(anlzOf(name, extension), wrong / ("ANLZ0000." + std::string(extension)));
+            }
+        }
+        const std::int64_t content = infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(stick.pioneer))
+                                         .tempoAndKeyIdsForPath(pathToUtf8(onStick / name)).at(0).contentId;
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(pdbFile);
+            std::string refusal;
+            require(rows.setTrackAnalyzePath(static_cast<std::uint32_t>(std::stoul(pdbRow(name).sourceId)), wrongDat, &refusal)
+                        && rows.commit(),
+                    "20: export.pdb names the other folder: " + refusal);
+            OneLibrarySql sql(stick.pioneer);
+            sql.db.exec("UPDATE content SET analysisDataFilePath = '" + wrongDat + "' WHERE content_id = " + std::to_string(content));
+            local::StickKeptRekordboxAnalysisStore store(stick.root);
+            auto kept = store.find(keyOf(name));
+            require(kept.entry.files.size() == 1, "20: one set is kept");
+            kept.entry.files[0].datPath = wrongDat;
+            store.keep(kept.entry, store.findRecord(keyOf(name)).record);
+        }
+        fs::remove_all(right);
+        invalidate();
+        require(viewOf(name).available, "20: and from the other folder");
+        AnalysisFolderFix fix;
+        fix.trackPath = "/Contents/UnknownArtist/original_analysis_track_restore_computer/" + name;
+        fix.oldDat = wrongDat;
+        fix.rekordbox = true;
+        fix.oneLibrary = true;
+        fix.name = QStringLiteral("t four");
+        require(session->stage(std::make_unique<FixAnalysisFolderChange>(pioneer, std::vector{fix})), "20: the move is staged");
+        require(saveNow().value("error").toString().isEmpty(), "20: the move is saved");
+        invalidate();
+        require(pdbRow(name).analysisFile == rightDat && !fs::exists(wrong / "ANLZ0000.DAT"), "20: the files are moved");
+        const KeptOriginalView after = viewOf(name);
+        require(after.available && sameColumns(after.detail, before.detail) && sameBeats(after.beats, before.beats, 1e12)
+                    && after.beats.size() == before.beats.size() && after.nowIsSeabass == before.nowIsSeabass,
+                "20: the original as before the move: " + after.why);
+        OriginalAnalysisView view;
+        view.request(QStringLiteral("rekordbox"), pioneer, QString::fromStdString(pdbRow(name).sourceId), fileOf(name));
+        require(waitFor(&view, &OriginalAnalysisView::changed, [&] { return view.available(); }), "20: the page's view shows it too");
+        std::cout << "case 20 (the original shows after Library Health moved the analysis files) OK\n";
     }
 
     // 17. The stick goes, told by the registry's MediaController: the

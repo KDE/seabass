@@ -105,6 +105,10 @@
 //     save cut off leaves them. Undo of the move: it goes back at the old
 //     one. A file there that names another track: refused. So is one whose
 //     name differs from the kept one's in capitals alone, of the same size.
+// 29. That move really cut off, the stick pulled: before the rows are
+//     written, and at the old files' removal. After Carry On, and after
+//     Undo (or where it refuses), Restore puts back the bytes the original
+//     was kept from.
 //
 // KEPT_RULES_CASE=<n>[,<n>...] runs those cases alone, after the import of
 // their playlists only. ctest runs the cases in several entries
@@ -115,6 +119,8 @@
 #include <QSignalSpy>
 
 #include <algorithm>
+#include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -134,6 +140,7 @@
 #include "gui/process_end.hpp"
 #include "gui/edit/changes/add_cue_change.hpp"
 #include "gui/edit/changes/analysis_ledger_record.hpp"
+#include "gui/edit/changes/analysis_folder_move.hpp"
 #include "gui/edit/changes/copy_analysis_change.hpp"
 #include "gui/edit/changes/fix_analysis_folder_change.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
@@ -155,6 +162,7 @@
 #include "infrastructure/local/gzip_text.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
 #include "infrastructure/local/kept_rekordbox_analysis_file.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/whole_file.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
@@ -171,6 +179,7 @@
 #include "engine_change_fixture.hpp"
 #include "nothing_else_running.hpp"
 #include "progress_wait.hpp"
+#include "pulled_stick.hpp"
 #include "unlookable.hpp"
 
 using namespace seabass;
@@ -407,6 +416,14 @@ int main(int argc, char **argv)
     fs::remove_all(computer);
     const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "kept_analysis_rules_stick");
     testing::levelImportCounter(stick);
+    if (runs(29)) {
+        for (const char *left : {".real", ".away"}) {
+            fs::path old = stick.root;
+            fs::remove_all(old += left);
+        }
+        const std::string why = testing::makePullable(stick.root);
+        require(why.empty(), why);
+    }
     stickLog() = stick.root / "Seabass" / "seabass.log";
     const QString pioneer = stick.pioneerPath();
     const QString engine = stick.enginePath();
@@ -418,6 +435,11 @@ int main(int argc, char **argv)
     importer.setExperimentalEnabled(true);
     OriginalAnalysisController restorer;
     auto *registry = EditSessionRegistry::instance();
+    if (runs(29)) {
+        // Carry On is for a stick known by an id of its own.
+        EditSessionRegistry::setStickIdentityProbeForTesting(
+            [](const QString &) { return EditSessionRegistry::ProbedIdentity{QStringLiteral("uuid-kept-rules"), true}; });
+    }
     LibraryEditSession *session = registry->sessionFor(registry->libraryIdForPath(pioneer));
     require(session != nullptr, "the stick has an edit session");
     QSignalSpy finished(session, &LibraryEditSession::saveFinished);
@@ -561,7 +583,8 @@ int main(int argc, char **argv)
         {"RelinkSave", {"k three.wav"}}, {"TwoFiles", {"t one.wav"}}, {"RelinkHalf", {"k four.wav"}},
         {"CueMoved", {"u seven.wav", "u eight.wav", "u nine.wav"}}, {"CueSplit", {"v one.wav"}},
         {"CueMixed", {"x one.wav", "x two.wav"}}, {"HarmNone", {"h one.wav"}}, {"HarmKept", {"h two.wav"}},
-        {"HarmTwoEx", {"h three.wav"}}, {"Folder", {"f one.wav"}}};
+        {"HarmTwoEx", {"h three.wav"}}, {"Folder", {"f one.wav"}},
+        {"Cut1", {"f two.wav"}}, {"Cut2", {"f three.wav"}}, {"Cut3", {"f four.wav"}}, {"Cut4", {"f five.wav"}}};
     // The playlists each case works on: only those of the cases run are
     // imported (the import is most of a case's time).
     const std::map<std::string, std::vector<int>> casesOf{
@@ -571,7 +594,8 @@ int main(int argc, char **argv)
         {"CueEdit", {13}}, {"CueNudge", {13}}, {"CueMem", {13}}, {"CueHit", {13}}, {"EngineAlone", {14}},
         {"Relink", {15}}, {"Lost", {16}}, {"Broken", {17}}, {"NoRecord", {18}}, {"EngineCopied", {19}},
         {"Menu", {20}}, {"RelinkRb", {21}}, {"RelinkSave", {22}}, {"TwoFiles", {23}}, {"RelinkHalf", {24}}, {"CueMoved", {25}}, {"CueSplit", {25}},
-        {"CueMixed", {25}}, {"HarmNone", {26}}, {"HarmKept", {26}}, {"HarmTwoEx", {26}}, {"Folder", {28}}};
+        {"CueMixed", {25}}, {"HarmNone", {26}}, {"HarmKept", {26}}, {"HarmTwoEx", {26}}, {"Folder", {28}}, {"Cut1", {29}}, {"Cut2", {29}},
+        {"Cut3", {29}}, {"Cut4", {29}}};
     const auto wanted = [&](const std::string &playlist) {
         const auto of = casesOf.find(playlist);
         require(of != casesOf.end(), playlist + " belongs to a case");
@@ -2510,21 +2534,34 @@ int main(int argc, char **argv)
         std::cout << "case 12 (Free Up Space: every group unticked; a held lock refuses the tick and is reported) OK\n";
     }
 
-    // 28. Library Health's move to the folder players look in.
+    // 28. Library Health's move to the folder players look in: a track whose
+    //     analysis files and rows are in another one, and the move staged.
+    const auto misplace = [&](const std::string &name, const std::string &folder) {
+        const fs::path right = anlzOf(name, "DAT").parent_path();
+        const auto wrong = copyAnalysisOf(name, folder);
+        infrastructure::rekordbox::PdbRowWriter rows(pdbFile);
+        std::string refusal;
+        require(rows.setTrackAnalyzePath(pdbId(name), wrong.first, &refusal) && rows.commit(),
+                name + ": export.pdb names the wrong folder: " + refusal);
+        pointOneLibraryOf(name, wrong.first);
+        fs::remove_all(right);
+        return wrong;
+    };
+    const auto stageMove = [&](const std::string &name, const std::string &oldDat, const std::string &what) {
+        AnalysisFolderFix fix;
+        fix.trackPath = "/Contents/UnknownArtist/kept_analysis_rules_computer/" + name;
+        fix.oldDat = oldDat;
+        fix.rekordbox = true;
+        fix.oneLibrary = true;
+        fix.name = QString::fromStdString(name);
+        require(session->stage(std::make_unique<FixAnalysisFolderChange>(pioneer, std::vector{fix})), what + " is staged");
+    };
     if (runs(28)) {
         const std::string name = "f one.wav";
         const std::string key = keyOf(name);
         const std::string place = "/Contents/UnknownArtist/kept_analysis_rules_computer/" + name;
         const fs::path right = anlzOf(name, "DAT").parent_path();
-        const auto [wrongDat, wrong] = copyAnalysisOf(name, "00000028");
-        {
-            infrastructure::rekordbox::PdbRowWriter rows(pdbFile);
-            std::string refusal;
-            require(rows.setTrackAnalyzePath(pdbId(name), wrongDat, &refusal) && rows.commit(),
-                    "28: export.pdb names the wrong folder: " + refusal);
-        }
-        pointOneLibraryOf(name, wrongDat);
-        fs::remove_all(right);
+        const auto [wrongDat, wrong] = misplace(name, "00000028");
         const std::string original = exportOver(name, 45);
         analyseAgainStaged(QStringLiteral("Folder"), "28: Analyse again");
         savedClean("28: Analyse again");
@@ -2539,13 +2576,7 @@ int main(int argc, char **argv)
             }
         }
         const auto move = [&](const std::string &what) {
-            AnalysisFolderFix fix;
-            fix.trackPath = place;
-            fix.oldDat = wrongDat;
-            fix.rekordbox = true;
-            fix.oneLibrary = true;
-            fix.name = QStringLiteral("f one");
-            require(session->stage(std::make_unique<FixAnalysisFolderChange>(pioneer, std::vector{fix})), what + " is staged");
+            stageMove(name, wrongDat, what);
             savedClean(what);
             invalidate();
             require(anlzOf(name, "DAT").parent_path() == right && !fs::exists(wrong), what + ": the files are moved");
@@ -2590,6 +2621,18 @@ int main(int argc, char **argv)
                 "28: a file there that names another track is not the one kept");
         writeBytes(newDat, moved);
         invalidate();
+        // export.pdb moved, exportLibrary.db not: a row still names the kept
+        // file, so the original does not go to the new one.
+        const std::string newDatPath = pdbRow(name).analysisFile;
+        pointOneLibraryOf(name, wrongDat);
+        {
+            const QVariantMap staged = restore(QStringLiteral("Folder"));
+            const QVariantList alone = staged.value("leftAlone").toList();
+            require(staged.value("staged").toInt() == 0 && alone.size() == 1
+                        && alone[0].toMap().value("why").toString().contains(QString::fromStdString(newDatPath)),
+                    "28: with one library moved alone the track is left alone, naming the new file");
+        }
+        pointOneLibraryOf(name, newDatPath);
         // Kept of a file of almost the same name and of this one's size:
         // the two share one kept original.
         {
@@ -2621,6 +2664,115 @@ int main(int argc, char **argv)
             require(bytesOf(pathFromUtf8(file)) == bytes, "28: the old files are not written");
         }
         std::cout << "case 28 (the kept original goes back after Library Health moved the analysis files) OK\n";
+    }
+
+    // 29. The move cut off.
+    if (runs(29)) {
+        enum class Cut { BeforeRows, AtTheRemoval };
+        struct Round
+        {
+            Cut cut;
+            bool carryOn;
+            std::string playlist;
+            std::string name;
+        };
+        const std::vector<Round> rounds{{Cut::BeforeRows, true, "Cut1", "f two.wav"},
+                                        {Cut::BeforeRows, false, "Cut2", "f three.wav"},
+                                        {Cut::AtTheRemoval, true, "Cut3", "f four.wav"},
+                                        {Cut::AtTheRemoval, false, "Cut4", "f five.wav"}};
+        int folder = 2900;
+        const fs::path away = testing::scratchRoot() / "kept_analysis_rules_stick.away";
+        for (const Round &round : rounds) {
+            const std::string &name = round.name;
+            const std::string what = std::string("29: cut off ")
+                + (round.cut == Cut::BeforeRows ? "before the rows" : "at the removal")
+                + (round.carryOn ? ", Carry On" : ", Undo");
+            const std::string key = keyOf(name);
+            const fs::path right = anlzOf(name, "DAT").parent_path();
+            const auto [wrongDat, wrong] = misplace(name, "0000" + std::to_string(folder++));
+            exportOver(name, 45);
+            std::map<std::string, std::string> originals;
+            for (const char *extension : {"DAT", "EXT"}) {
+                originals[extension] = bytesOf(anlzOf(name, extension));
+            }
+            analyseAgainStaged(QString::fromStdString(round.playlist), what + ": Analyse again");
+            savedClean(what + ": Analyse again");
+            invalidate();
+            require(bytesOf(anlzOf(name, "DAT")) != originals["DAT"], what + ": Seabass's analysis is there");
+            const std::string keptBytes = bytesOf(keptFile(key));
+
+            stageMove(name, wrongDat, what);
+            std::atomic<bool> pulled{false};
+            const auto pull = [&] {
+                const std::string why = testing::pullStick(stick.root, away);
+                require(why.empty(), what + ": " + why);
+                pulled = true;
+            };
+            infrastructure::setDurableStepFailureForTests([&](const std::string &path, infrastructure::DurableStep) {
+                if (!pulled && round.cut == Cut::BeforeRows && fs::exists(right)
+                    && pathToGenericUtf8(pathFromUtf8(path)).find("/PIONEER/rekordbox/") != std::string::npos) {
+                    pull();
+                }
+                return pulled ? EIO : 0;
+            });
+            oldAnalysisRemovalForTesting() = [&](const std::string &) {
+                if (round.cut == Cut::AtTheRemoval && !pulled) {
+                    pull();
+                }
+            };
+            const QVariantMap cut = saveNow();
+            session->setStickPresent(false, QStringLiteral("hardware"));
+            infrastructure::setDurableStepFailureForTests({});
+            oldAnalysisRemovalForTesting() = nullptr;
+            require(pulled, what + ": the pull falls in the save");
+            const std::string back = testing::putStickBack(away, stick.root);
+            require(back.empty(), what + ": " + back);
+            invalidate();
+            std::cout << "  " << what << ": pulled " << pulled << ", interrupted " << session->interruptedSave() << ", pending "
+                      << session->pendingCount() << ", export.pdb names the "
+                      << (pdbRow(name).analysisFile == wrongDat ? "old" : "new") << " files, the old ones there "
+                      << fs::exists(wrong) << ", the new ones " << fs::exists(right) << ": "
+                      << cut.value("error").toString().toStdString() << std::endl;
+            require(!fs::is_empty(right) && fs::exists(wrong), what + ": both places have the files");
+            require(bytesOf(keptFile(key)) == keptBytes, what + ": the kept original is as it was");
+            session->setStickPresent(true, QStringLiteral("hardware"));
+            bool moved = round.carryOn;
+            if (round.carryOn && session->interruptedSave() && session->pendingCount() > 0) {
+                session->confirmCarryOn();
+                savedClean(what);
+            } else if (!round.carryOn) {
+                session->discard();  // as the page does before this undo
+                undoNow();
+                if (!session->lastSummary().value("undoQuestion").toString().isEmpty()) {
+                    finished.clear();
+                    session->undoLastSaveOverAsked();
+                    require(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }), "undo ends");
+                }
+                // The save was over but for the old files, and noted what it left
+                // after the stick was gone: its undo refuses then, and the
+                // move stands.
+                const std::string refused = session->lastSummary().value("error").toString().toStdString();
+                require(refused.empty() || round.cut == Cut::AtTheRemoval, what + ": " + refused);
+                moved = !refused.empty();
+                std::cout << "  " << what << ": " << (moved ? "refused: " + refused : std::string("undone")) << std::endl;
+            }
+            require(!session->interruptedSave() && session->pendingCount() == 0, what + ": nothing is left open");
+            invalidate();
+            require(anlzOf(name, "DAT").parent_path() == (moved ? right : wrong.parent_path()),
+                    what + ": the rows name the place it ended at");
+            const QVariantMap staged = restore(QString::fromStdString(round.playlist));
+            const QVariantList left = staged.value("leftAlone").toList();
+            require(staged.value("staged").toInt() == 1,
+                    what + ": the restore is staged: "
+                        + (left.isEmpty() ? std::string() : left[0].toMap().value("why").toString().toStdString()));
+            savedClean(what + ": the restore");
+            invalidate();
+            for (const auto &[extension, bytes] : originals) {
+                require(bytesOf(anlzOf(name, extension.c_str())) == bytes, what + ": the ." + extension + " is the original");
+            }
+            require(!fs::exists(keptFile(key)), what + ": the kept original did its work");
+        }
+        std::cout << "case 29 (a move cut off, Carry On or Undo: the original goes back byte for byte) OK\n";
     }
 
     // 13. #423: a kept file read whole and found bad is offered for removal,
