@@ -523,6 +523,7 @@ add_library(seabass_core STATIC
     src/domain/onelibrary_cue_table.cpp
     src/domain/playlist_diff.cpp
     src/domain/rekordbox_baseline.cpp
+    src/domain/playlists_reordered_here.cpp
     src/domain/engine_update_planning.cpp
     src/domain/cross_source_sync_conflict.cpp
     src/domain/disk_usage.cpp
@@ -737,6 +738,7 @@ add_library(seabass_core_testing STATIC
     src/domain/hidden_engine_cues.cpp
     src/domain/playlist_sync.cpp
     src/domain/rekordbox_baseline.cpp
+    src/domain/playlists_reordered_here.cpp
     src/domain/engine_update_planning.cpp
     src/domain/tracks_in_no_playlist.cpp
     src/domain/onelibrary_cue_table.cpp
@@ -2440,6 +2442,12 @@ add_executable(adopt_agreed_test tests/adopt_agreed_test.cpp)
 target_link_libraries(adopt_agreed_test PRIVATE seabass_core_testing)
 target_include_directories(adopt_agreed_test PRIVATE src)
 add_test(NAME adopt_agreed_test COMMAND adopt_agreed_test)
+
+# #571: a playlist reordered in Seabass, and an export with its old order.
+add_executable(playlists_reordered_here_test tests/playlists_reordered_here_test.cpp)
+target_link_libraries(playlists_reordered_here_test PRIVATE seabass_core_testing)
+target_include_directories(playlists_reordered_here_test PRIVATE src)
+add_test(NAME playlists_reordered_here_test COMMAND playlists_reordered_here_test)
 
 # The baseline's file on the stick: gzip around BackupManifest-style TSV
 # with a #sha256 line. Round trip of every field, and every way the file

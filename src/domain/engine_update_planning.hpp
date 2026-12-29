@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -265,6 +266,12 @@ struct MembershipEdit
     std::string afterPathKey;
 };
 
+// `adds`, each a path key and the one it goes after, by their numbers: each
+// after the one it names, and otherwise as given. An answer's moves and the
+// tracks rekordbox added beside them come from two rows, and one written
+// before the track it goes after would go last.
+std::vector<std::size_t> inOrderOfPlaces(const std::vector<std::pair<std::string, std::string>> &adds);
+
 // A rating or a comment, either direction. Toward rekordbox only as a
 // restore (ExportDropped), and only ratings: export.pdb has no room for
 // comments.
@@ -332,6 +339,10 @@ struct EngineUpdateConflict
     // the playlist's key). A save that stops before that answer lands puts
     // them back too (RekordboxExportSyncController::stageSelected).
     std::vector<std::string> heldWhileOpen;
+    // Engine's side is a decline of rekordbox's state, as an unticked row is,
+    // not an item both have now: rekordbox still has the order of before
+    // Seabass changed it (#571), and the record keeps Seabass's.
+    bool keepDeclines = false;
 };
 
 // Shown, never written.
