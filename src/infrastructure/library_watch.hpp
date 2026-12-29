@@ -56,8 +56,10 @@ public:
 
     // From here on the library `file` belongs to is as it is now: at the
     // start, and after each write of Seabass's own. `written`: what that write
-    // put into the file itself, not a log. A virus scanner that has it at this
-    // look and lets it go is told from a program that wrote it by that (#543).
+    // put into `file`. A virus scanner that has the library at this look and
+    // lets it go is told from a program that wrote it by that (#543): also at
+    // the look after a log of it was written, which says nothing of what the
+    // library's own file holds.
     void look(const std::string &file, const std::string *written = nullptr)
     {
         const std::string main = mainFileOf(file);
@@ -90,8 +92,14 @@ public:
         if (now.files[0].writtenSince()) {
             now.held[1] = now.held[2] = true;
         }
-        noteWritten(now, written);
-        m_libraries[application::normalizedPathKey(main)] = std::move(now);
+        const std::string key = application::normalizedPathKey(main);
+        if (main == file) {
+            noteWritten(now, written);
+            m_written[key] = !written ? ContentStamp::Known() : now.known ? now.known : knownAs(now.files[0].whole());
+        } else if (const auto its = m_written.find(key); its != m_written.end() && now.files[0].heldInStep()) {
+            now.known = its->second;
+        }
+        m_libraries[key] = std::move(now);
     }
     // Whether `file` is asked about here: each library, and what else was
     // looked at.
@@ -173,11 +181,17 @@ private:
 
     static void noteWritten(Library &library, const std::string *written)
     {
+        // Only where its time may hide a write: it is not asked for otherwise.
         if (written && library.files[0].heldInStep()) {
-            library.known = [whole = hashing::toHex(hashing::Sha256::of(*written))](const std::string &its) -> std::optional<bool> {
-                return its == whole;
-            };
+            library.known = knownAs(hashing::toHex(hashing::Sha256::of(*written)));
         }
+    }
+    static ContentStamp::Known knownAs(const std::optional<std::string> &whole)
+    {
+        if (!whole) {
+            return {};
+        }
+        return [is = *whole](const std::string &its) -> std::optional<bool> { return its == is; };
     }
     // How many of Suffixes `library` has: only a library has logs.
     static std::size_t filesOf(const Library &library) { return isLibraryFile(library.main) ? Suffixes.size() : 1; }
@@ -274,6 +288,9 @@ private:
     std::function<bool()> m_stickGone;
     std::map<std::string, std::filesystem::file_time_type> m_timeTells;
     std::map<std::string, Library> m_libraries;  // by normalizedPathKey of the main file
+    // What a library's own file held at the last look at it after Seabass
+    // wrote it, where that was asked for; by the same key.
+    std::map<std::string, ContentStamp::Known> m_written;
     std::set<std::string> m_others;              // the keys of those that are no library
 };
 
