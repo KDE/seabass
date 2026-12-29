@@ -379,18 +379,28 @@ int main(int argc, char **argv)
         const auto putPdb = [&](const std::string &bytes) {
             std::ofstream(stick.pioneer / "rekordbox" / "export.pdb", std::ios::binary) << bytes;
         };
-        const std::vector<std::pair<std::string, bool>> spelledSo{
-            {placeOf(listed[0]), false}, {almost, false},
-            {placeOf(stored[0]), true}};
-        for (const auto &[path, follows] : spelledSo) {
+        struct PdbRow
+        {
+            std::string path;
+            std::string analysis;
+            bool follows;
+            bool told;  // that the original can't be restored now
+        };
+        const std::vector<PdbRow> spelledSo{{placeOf(listed[0]), {}, false, false}, {placeOf(listed[0]), dat, false, true},
+                                            {almost, {}, false, false}, {placeOf(stored[0]), {}, true, false}};
+        for (const auto &[path, analysis, follows, isTold] : spelledSo) {
             infrastructure::rekordbox::PdbRowWriter pdbRows(pathToUtf8(stick.pioneer / "rekordbox" / "export.pdb"));
             infrastructure::rekordbox::PdbRowWriter::NewTrack track;
             track.pathOnStick = path;
             track.title = "almost the same";
             track.date = "2026-12-29";
+            track.analyzePath = analysis;
             pdbRows.addTrack(track);
             require(pdbRows.commit(), "export.pdb takes a row");
-            repaired(own, follows, "with export.pdb's row for " + path);
+            const std::string what = "with export.pdb's row for " + path + (analysis.empty() ? "" : ", naming the old analysis");
+            const std::string says = repaired(own, follows, what);
+            check((says.find("\"" + title + "\", can't be restored as things are now") != std::string::npos) == isTold,
+                  what + (isTold ? ": and it is told: " : ": nothing to tell: ") + says);
             putPdb(whole);
         }
         putPdb("not a library");

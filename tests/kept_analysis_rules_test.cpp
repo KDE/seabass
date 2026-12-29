@@ -109,6 +109,10 @@
 //     written, and at the old files' removal. After Carry On, and after
 //     Undo (or where it refuses), Restore puts back the bytes the original
 //     was kept from.
+// 30. An accent put right in OneLibrary alone, as export.pdb can't take
+//     the name (#617): the original can't be restored then. The summary
+//     and Restore say so and what to do, and after Undo it goes back. Not
+//     on a Mac, where the two spellings are one file.
 //
 // KEPT_RULES_CASE=<n>[,<n>...] runs those cases alone, after the import of
 // their playlists only. ctest runs the cases in several entries
@@ -137,6 +141,7 @@
 #include <vector>
 
 #include "application/path_key.hpp"
+#include "application/use_cases/find_accent_respellings.hpp"
 #include "gui/process_end.hpp"
 #include "gui/edit/changes/add_cue_change.hpp"
 #include "gui/edit/changes/analysis_ledger_record.hpp"
@@ -584,7 +589,8 @@ int main(int argc, char **argv)
         {"CueMoved", {"u seven.wav", "u eight.wav", "u nine.wav"}}, {"CueSplit", {"v one.wav"}},
         {"CueMixed", {"x one.wav", "x two.wav"}}, {"HarmNone", {"h one.wav"}}, {"HarmKept", {"h two.wav"}},
         {"HarmTwoEx", {"h three.wav"}}, {"Folder", {"f one.wav"}},
-        {"Cut1", {"f two.wav"}}, {"Cut2", {"f three.wav"}}, {"Cut3", {"f four.wav"}}, {"Cut4", {"f five.wav"}}};
+        {"Cut1", {"f two.wav"}}, {"Cut2", {"f three.wav"}}, {"Cut3", {"f four.wav"}}, {"Cut4", {"f five.wav"}},
+        {"Accent", {"caf\xc3\xa9 one.wav", "caf\xc3\xa9 two.wav"}}};
     // The playlists each case works on: only those of the cases run are
     // imported (the import is most of a case's time).
     const std::map<std::string, std::vector<int>> casesOf{
@@ -595,7 +601,7 @@ int main(int argc, char **argv)
         {"Relink", {15}}, {"Lost", {16}}, {"Broken", {17}}, {"NoRecord", {18}}, {"EngineCopied", {19}},
         {"Menu", {20}}, {"RelinkRb", {21}}, {"RelinkSave", {22}}, {"TwoFiles", {23}}, {"RelinkHalf", {24}}, {"CueMoved", {25}}, {"CueSplit", {25}},
         {"CueMixed", {25}}, {"HarmNone", {26}}, {"HarmKept", {26}}, {"HarmTwoEx", {26}}, {"Folder", {28}}, {"Cut1", {29}}, {"Cut2", {29}},
-        {"Cut3", {29}}, {"Cut4", {29}}};
+        {"Cut3", {29}}, {"Cut4", {29}}, {"Accent", {30}}};
     const auto wanted = [&](const std::string &playlist) {
         const auto of = casesOf.find(playlist);
         require(of != casesOf.end(), playlist + " belongs to a case");
@@ -609,8 +615,8 @@ int main(int argc, char **argv)
         }
         QVariantList files;
         for (const std::string &name : names) {
-            writeBeatWav(computer / name, seconds++, 120.0);
-            files << pathToQString(computer / name);
+            writeBeatWav(computer / pathFromUtf8(name), seconds++, 120.0);
+            files << pathToQString(computer / pathFromUtf8(name));
         }
         require(importer.importFiles(pioneer, engine, files, QString::fromStdString(playlist), true), "the import starts");
         require(waitFor(&importer, &TrackImportController::busyChanged, [&] { return !importer.busy(); }), "import ends");
@@ -683,7 +689,7 @@ int main(int argc, char **argv)
         rows.setTrackTempoAndKey(pdbId(name), 119.5, key);
         require(rows.commit(), "export.pdb takes rekordbox's tempo");
         infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(stick.pioneer))
-            .setTempoAndKeyForPath(pathToUtf8(onStick / name), 119.5, key);
+            .setTempoAndKeyForPath(pathToUtf8(onStick / pathFromUtf8(name)), 119.5, key);
         invalidate();
         return gridOf(name);
     };
@@ -2315,8 +2321,9 @@ int main(int argc, char **argv)
             require(left.value("staged").toInt() == 0 && leftAlone.size() == 1
                         && why.contains(QStringLiteral("its rows name other analysis files ("))
                         && why.contains(QString::fromStdString(cPath))
-                        && why.contains(QStringLiteral("than the ones its original was kept from, so the kept original "
-                                                       "cannot be put back; it can only be removed in Free Up Space")),
+                        && why.contains(QStringLiteral("than the ones its original was kept from, so the original "
+                                                       "cannot be put back as things are now. It stays kept"))
+                        && !why.contains(QStringLiteral("Free Up Space")),
                     "23: Restore leaves out rows that name other files than the kept ones, saying so: "
                         + why.toStdString());
         }
@@ -2736,11 +2743,18 @@ int main(int argc, char **argv)
             require(!fs::is_empty(right) && fs::exists(wrong), what + ": both places have the files");
             require(bytesOf(keptFile(key)) == keptBytes, what + ": the kept original is as it was");
             session->setStickPresent(true, QStringLiteral("hardware"));
-            bool moved = round.carryOn;
-            if (round.carryOn && session->interruptedSave() && session->pendingCount() > 0) {
-                session->confirmCarryOn();
-                savedClean(what);
-            } else if (!round.carryOn) {
+            // At the removal the save is over but for the old files, which stay:
+            // the move stands, and there may be nothing to carry on (#619).
+            const bool moved = round.carryOn || round.cut == Cut::AtTheRemoval;
+            if (round.carryOn) {
+                const bool toCarryOn = session->interruptedSave() && session->pendingCount() > 0;
+                require(toCarryOn || round.cut == Cut::AtTheRemoval, what + ": the save is seen as interrupted");
+                std::cout << "  " << what << ": " << (toCarryOn ? "carried on" : "nothing to carry on") << std::endl;
+                if (toCarryOn) {
+                    session->confirmCarryOn();
+                    savedClean(what);
+                }
+            } else {
                 session->discard();  // as the page does before this undo
                 undoNow();
                 if (!session->lastSummary().value("undoQuestion").toString().isEmpty()) {
@@ -2748,12 +2762,18 @@ int main(int argc, char **argv)
                     session->undoLastSaveOverAsked();
                     require(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }), "undo ends");
                 }
-                // The save was over but for the old files, and noted what it left
-                // after the stick was gone: its undo refuses then, and the
-                // move stands.
+                // At the removal Seabass noted what the save left after the
+                // stick was gone, so its undo refuses. The reason it gives is
+                // wrong, as nothing else wrote (#619): to be turned round when
+                // that is mended.
                 const std::string refused = session->lastSummary().value("error").toString().toStdString();
-                require(refused.empty() || round.cut == Cut::AtTheRemoval, what + ": " + refused);
-                moved = !refused.empty();
+                if (round.cut == Cut::BeforeRows) {
+                    require(refused.empty(), what + ": " + refused);
+                } else {
+                    require(refused.find("Undo Last Save did not restore anything: ") != std::string::npos
+                                && refused.find("changed since that save, and undoing would throw that away") != std::string::npos,
+                            what + ": the refusal of #619: " + refused);
+                }
                 std::cout << "  " << what << ": " << (moved ? "refused: " + refused : std::string("undone")) << std::endl;
             }
             require(!session->interruptedSave() && session->pendingCount() == 0, what + ": nothing is left open");
@@ -2774,6 +2794,139 @@ int main(int argc, char **argv)
         }
         std::cout << "case 29 (a move cut off, Carry On or Undo: the original goes back byte for byte) OK\n";
     }
+
+#ifndef __APPLE__
+    // 30. The rows of two songs have an "e" with its accent as one letter, and
+    //     the stick stores the two apart. Library Health puts OneLibrary and
+    //     Engine right, and OneLibrary's analysis moves to the new name's folder.
+    if (runs(30)) {
+        const std::vector<std::string> names{"caf\xc3\xa9 one.wav", "caf\xc3\xa9 two.wav"};
+        const std::vector<std::string> stored{"cafe\xcc\x81 one.wav", "cafe\xcc\x81 two.wav"};
+        const auto oneLibraryRow = [&](const std::string &name) {
+            return rowOf(infrastructure::onelibrary::OneLibraryReader(pathToUtf8(stick.pioneer)), name);
+        };
+        std::map<std::string, std::string> originals;  // each .DAT and .EXT
+        for (const std::string &name : names) {
+            exportOver(name, 45);
+            for (const char *extension : {"DAT", "EXT"}) {
+                originals[name + extension] = bytesOf(anlzOf(name, extension));
+            }
+        }
+        analyseAgainStaged(QStringLiteral("Accent"), "30: Analyse again");
+        savedClean("30: Analyse again");
+        invalidate();
+        std::map<std::string, std::string> kept;
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            kept[names[i]] = bytesOf(keptFile(keyOf(names[i])));
+            require(!kept[names[i]].empty() && bytesOf(anlzOf(names[i], "DAT")) != originals[names[i] + "DAT"],
+                    "30: the original of " + names[i] + " is kept, Seabass's analysis is there");
+            fs::rename(onStick / pathFromUtf8(names[i]), onStick / pathFromUtf8(stored[i]));
+        }
+        invalidate();
+
+        // The repair of the first `count` songs, as Library Health offers it.
+        std::vector<std::string> titles;
+        const auto putRight = [&](std::size_t count, const std::string &what) {
+            application::CatalogTracks catalogs;
+            catalogs.rekordbox = infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll();
+            catalogs.oneLibrary = infrastructure::onelibrary::OneLibraryReader(pathToUtf8(stick.pioneer)).readAll();
+            catalogs.engine = infrastructure::engine::LibdjinteropEngineReader(stick.engineUtf8()).readAll();
+            std::vector<domain::Track> rows;
+            for (const auto *catalog : {&catalogs.rekordbox, &catalogs.oneLibrary, &catalogs.engine}) {
+                rows.insert(rows.end(), (*catalog)->begin(), (*catalog)->end());
+            }
+            const auto found = application::findAccentRespellings(rows, catalogs, stickRoot,
+                                                                  [](const std::string &) { return std::nullopt; });
+            std::vector<RespellAccentsChange::Item> items;
+            titles.clear();
+            for (std::size_t i = 0; i < count; ++i) {
+                const std::string file = application::normalizedPathKey(pathToUtf8(onStick / pathFromUtf8(names[i])));
+                const auto one = std::find_if(found.begin(), found.end(), [&](const application::AccentRespelling &each) {
+                    return application::normalizedPathKey(each.finding.expectedPath) == file;
+                });
+                require(one != found.end() && one->offered() && one->finding.rows.size() == 2 && one->staying.size() == 1,
+                        what + ": offered for OneLibrary and Engine, DeviceLibrary's row stays");
+                items.push_back({one->finding, true});
+                titles.push_back(one->finding.title());
+            }
+            require(session->stage(std::make_unique<RespellAccentsChange>(pioneer, engine, items)), what + " is staged");
+            const std::string notes = savedClean(what).value("notes").toString().toStdString();
+            invalidate();
+            for (std::size_t i = 0; i < count; ++i) {
+                const std::string old = pdbRow(names[i]).analysisFile;
+                require(oneLibraryRow(stored[i]).analysisFile != old && fs::exists(stick.root / pathFromUtf8(old.substr(1))),
+                        what + ": OneLibrary's analysis moved, DeviceLibrary's is where it was");
+                require(bytesOf(keptFile(keyOf(names[i]))) == kept[names[i]], what + ": the original stays kept");
+            }
+            return notes;
+        };
+        // Restore leaves `count` songs alone and says what helps.
+        const auto leftAlone = [&](int count, const std::string &what) {
+            const QVariantMap staged = restore(QStringLiteral("Accent"));
+            const QVariantList left = staged.value("leftAlone").toList();
+            require(left.size() == count && staged.value("staged").toInt() == static_cast<int>(names.size()) - count,
+                    what + ": Restore leaves " + std::to_string(count) + " alone, it left " + std::to_string(left.size()));
+            for (const QVariant &one : left) {
+                const QString why = one.toMap().value("why").toString();
+                require(why.contains(QStringLiteral("than the ones its original was kept from, so the original cannot be put "
+                                                    "back as things are now. It stays kept"))
+                            && why.contains(QStringLiteral("DeviceLibrary, which can't take the other name"))
+                            && why.contains(QStringLiteral("Undo Last Save brings the way back"))
+                            && !why.contains(QStringLiteral("Free Up Space")) && !why.contains(QStringLiteral("removed")),
+                        what + ": what happened and what helps, not to remove it: " + why.toStdString());
+            }
+            session->discard();
+        };
+        const auto undone = [&](const std::string &what) {
+            undoNow();
+            const std::string error = session->lastSummary().value("error").toString().toStdString();
+            require(error.empty(), what + ": Undo: " + error);
+            invalidate();
+            for (const std::string &name : names) {
+                require(oneLibraryRow(name).analysisFile == pdbRow(name).analysisFile
+                            && bytesOf(keptFile(keyOf(name))) == kept[name],
+                        what + ": after Undo both name the kept files");
+            }
+        };
+        const auto times = [](const std::string &text, const std::string &part) {
+            int count = 0;
+            for (std::size_t at = text.find(part); at != std::string::npos; at = text.find(part, at + 1)) {
+                ++count;
+            }
+            return count;
+        };
+        const std::string says = "can't be restored as things are now";
+
+        const std::string one = putRight(1, "30: one name put right");
+        require(times(one, says) == 1 && times(one, "rekordbox's original analysis, kept for \"" + titles[0] + "\", ") == 1
+                    && times(one, "The original stays kept.") == 1 && times(one, "Undo Last Save brings the way back") == 1,
+                "30: the summary says it of the one song: " + one);
+        leftAlone(1, "30: one name put right");
+        undone("30: one name put right");
+
+        const std::string two = putRight(2, "30: two names put right");
+        require(times(two, says) == 1
+                    && times(two, "kept for 2 songs (\"" + titles[0] + "\", \"" + titles[1] + "\"), ") == 1
+                    && times(two, "The originals stay kept.") == 1 && times(two, "Undo Last Save brings the way back") == 1,
+                "30: the summary says it once for two songs: " + two);
+        leftAlone(2, "30: two names put right");
+        undone("30: two names put right");
+
+        // As the summary says: the way is back.
+        const QVariantMap staged = restore(QStringLiteral("Accent"));
+        require(staged.value("staged").toInt() == 2, "30: after Undo both restores are staged");
+        const std::string restoredNotes = savedClean("30: the restore after Undo").value("notes").toString().toStdString();
+        invalidate();
+        for (const std::string &name : names) {
+            for (const char *extension : {"DAT", "EXT"}) {
+                require(bytesOf(anlzOf(name, extension)) == originals[name + extension],
+                        "30: after Undo the original of " + name + " goes back, ." + extension + ": " + restoredNotes);
+            }
+            require(!fs::exists(keptFile(keyOf(name))), "30: the kept original did its work");
+        }
+        std::cout << "case 30 (a name put right in one library alone: said, and Undo brings the way back) OK\n";
+    }
+#endif
 
     // 13. #423: a kept file read whole and found bad is offered for removal,
     // apart from the others and unticked. One that could not be read whole,
