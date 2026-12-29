@@ -686,6 +686,22 @@ int main()
     }
     std::cout << "case 13 (an undo replaces a damaged file and names it) OK\n";
 
+    // 13b. Its time is ahead of the clock as well (#585): its content cannot
+    //      be asked for, and any write would give it another time.
+    {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_damaged_ahead");
+        const SavedStick saved(scratch.path);
+        const DamagedFile damaged(saved.anlz, "anlz-after");
+        fs::last_write_time(saved.anlz, fs::file_time_type::clock::now() + std::chrono::hours(24));
+        const SaveLoopResult result = runUndo(saved);
+        if (!result.error.isEmpty() || read(saved.anlz) != "anlz-before" || read(saved.pdb) != "pdb-before") {
+            std::cerr << "FAILED: case 13b, an undo over a damaged file with a time ahead: \"" << read(saved.anlz) << "\" \"" << read(saved.pdb)
+                      << "\" " << result.error.toStdString() << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 13b (an undo replaces a damaged file with a time ahead of the clock) OK\n";
+
     // 14. That undo fails at the next file (a folder has the name of the
     //     temporary it is written to). Going back, the damaged file was
     //     replaced already and has no copy to go back to: it stays as the
@@ -1306,6 +1322,53 @@ int main()
         }
     }
     std::cout << "case 16j (a library held right after the undo put it back) OK\n";
+
+    // 16k. The same at the look after the log of the first of the two went
+    //      back beside it: what that log holds is not what m.db should (#584).
+    {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_held_after_its_log");
+        const SavedStick saved(scratch.path);
+        const fs::path backupDir = scratch.path / "Seabass" / "backups";
+        const fs::path library = scratch.path / "Engine Library" / "Database2" / "m.db";
+        const fs::path wal = pathFromUtf8(seabass::pathToUtf8(library) + "-wal");
+        FilesystemBackupStore store(seabass::pathToUtf8(backupDir));
+        std::vector<UndoableBackup> backups;
+        for (const std::string generation : {"generation 1", "generation 2"}) {
+            write(library, generation);
+            write(wal, "log of " + generation);
+            backups.push_back({seabass::gui::pathToQString(backupDir),
+                               QString::fromStdString(store.backup({seabass::pathToUtf8(library), seabass::pathToUtf8(wal)}, "part").id)});
+        }
+        write(library, "generation 3");
+        write(wal, "log of generation 3");
+        using Clock = std::chrono::steady_clock;
+        std::optional<Clock::time_point> until;
+        const auto held = [&](const std::string &file) {
+            if (file != seabass::pathToUtf8(library)
+                || (!until && (read(library) != "generation 2" || !fs::exists(wal) || read(wal) != "log of generation 2"))) {
+                return false;
+            }
+            until = until.value_or(Clock::now() + std::chrono::milliseconds(200));
+            return Clock::now() < *until;
+        };
+        const fs::file_time_type now = fs::file_time_type::clock::now();
+        const fs::file_time_type step(now.time_since_epoch() - now.time_since_epoch() % std::chrono::seconds(2));
+        seabass::infrastructure::fileTimeHooksForTesting() = {
+            [&](const fs::path &file, fs::file_time_type real) { return file.filename() == library.filename() ? step : real; },
+            [step] { return step - std::chrono::seconds(1); }};
+        seabass::infrastructure::fileIsUnreadableForTesting() = held;
+        seabass::infrastructure::fileIsOpenForTesting() = held;
+        const SaveLoopResult result = runUndo(saved.pioneer, backups);
+        seabass::infrastructure::fileIsUnreadableForTesting() = nullptr;
+        seabass::infrastructure::fileIsOpenForTesting() = nullptr;
+        seabass::infrastructure::fileTimeHooksForTesting() = {};
+        if (!until || !result.error.isEmpty() || read(library) != "generation 1" || !fs::exists(wal) || read(wal) != "log of generation 1") {
+            std::cerr << "FAILED: case 16k, held " << until.has_value() << ": \"" << read(library) << "\", log \""
+                      << (fs::exists(wal) ? read(wal) : std::string()) << "\" " << result.error.toStdString() << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 16k (a library held right after its log was put back) OK\n";
 
     // 17. Any other change is refused for a damaged file, as before (#292).
     {
@@ -2320,6 +2383,44 @@ int main()
         }
     }
     std::cout << "case 30 (a library written right after the undo put it back) OK\n";
+
+    // 30b. A virus scanner has m.db as what lies beside it is to go: that is
+    //      waited for, as at the replace (#584).
+    for (const std::string side : {"-wal", "-shm", "-journal"}) {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_scanned_after");
+        const SavedStick saved(scratch.path);
+        const fs::path db = scratch.path / "Engine Library" / "Database2" / "m.db";
+        const fs::path backupDir = scratch.path / "Seabass" / "backups";
+        write(db, "db-before");
+        const std::string id = FilesystemBackupStore(seabass::pathToUtf8(backupDir)).backup({seabass::pathToUtf8(db)}, "engine-save").id;
+        write(db, "db-after!");
+        const fs::path beside = pathFromUtf8(seabass::pathToUtf8(db) + side);
+        using Clock = std::chrono::steady_clock;
+        std::optional<Clock::time_point> until;
+        // Put there now, so that nothing took it along before.
+        FilesystemBackupStore::setBeforeRemovalForTesting([&](const std::string &target) {
+            if (!until && target == seabass::pathToUtf8(beside)) {
+                write(beside, side == "-wal" ? std::string() : std::string(512, '\0'));
+                until = Clock::now() + std::chrono::milliseconds(200);
+            }
+        });
+        const auto held = [&](const std::string &file) {
+            return until && file == seabass::pathToUtf8(db) && Clock::now() < *until;
+        };
+        seabass::infrastructure::fileIsUnreadableForTesting() = held;
+        seabass::infrastructure::fileIsOpenForTesting() = held;
+        const SaveLoopResult result = runUndo(saved.pioneer, {{seabass::gui::pathToQString(backupDir), QString::fromStdString(id)}});
+        seabass::infrastructure::fileIsUnreadableForTesting() = nullptr;
+        seabass::infrastructure::fileIsOpenForTesting() = nullptr;
+        FilesystemBackupStore::setBeforeRemovalForTesting(nullptr);
+        if (!until || !result.error.isEmpty() || read(db) != "db-before" || fs::exists(beside)) {
+            std::cerr << "FAILED: case 30b, " << side << ": held " << until.has_value() << ", there " << fs::exists(beside) << ", m.db \""
+                      << read(db) << "\": " << result.error.toStdString() << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 30b (a library a virus scanner has as the files beside it go) OK\n";
+
     // 32. The stick does not take the undo's own note. After a save that
     //     finished no note names its backups: nothing is changed, as an undo
     //     cut off would not be offered again. After a cut-off save the note
@@ -2417,11 +2518,13 @@ int main()
             bool created;
             bool atTheRemoval;
             bool twice;
+            bool ahead = false;
         };
         for (const Case &one : {Case{"an analysis file", analysis, false, false, false}, Case{"a cover", cover, false, false, false},
                                 Case{"a song", song, false, false, false}, Case{"a song the save created", song, true, false, false},
                                 Case{"a song the save created, at its removal", song, true, true, false},
-                                Case{"an analysis file in two backups", analysis, false, false, true}}) {
+                                Case{"an analysis file in two backups", analysis, false, false, true},
+                                Case{"an analysis file with a time ahead of the clock", analysis, false, false, false, true}}) {
             const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_others_later");
             const SavedStick saved(scratch.path);
             const fs::path backupDir = scratch.path / "Seabass" / "backups";
@@ -2446,7 +2549,8 @@ int main()
             }
             // The newest first: ANLZ0000.EXT, then this one.
             backups.push_back(saved.backups.back());
-            fs::last_write_time(file, fs::file_time_type::clock::now() - std::chrono::minutes(1));
+            fs::last_write_time(file, fs::file_time_type::clock::now()
+                                          + (one.ahead ? std::chrono::minutes(24 * 60) : -std::chrono::minutes(1)));
             bool wrote = false;
             const auto writeOnce = [&] {
                 if (!std::exchange(wrote, true) && !one.twice) {

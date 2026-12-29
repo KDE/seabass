@@ -212,6 +212,25 @@ private:
     std::function<ChangeOutcome(SaveContext &)> m_run;
 };
 
+// The same with export.pdb in it too, which a rollback puts back first, or
+// last.
+class ScriptedChangeOfBoth : public ScriptedChange
+{
+public:
+    ScriptedChangeOfBoth(QString id, std::string db, std::string pdb, bool pdbBackFirst, std::function<ChangeOutcome(SaveContext &)> run)
+        : ScriptedChange(std::move(id), "engine", db, std::move(run)), m_first(pdbBackFirst ? db : pdb), m_second(pdbBackFirst ? pdb : db)
+    {
+    }
+    std::vector<BackupTarget> filesToBackup(SaveContext &) const override
+    {
+        return {{m_first, "changed-by-others-test", true}, {m_second, "changed-by-others-test", true}};
+    }
+
+private:
+    std::string m_first;
+    std::string m_second;
+};
+
 // Another program that has the files `held` to itself, with no sharing, and
 // the files `shared` open as SQLite opens them, from Seabass's first ask
 // about one it holds; does `act` 300 ms later, and lets go of them after
@@ -872,6 +891,54 @@ int main()
             check(seenByTheNextProgram(stick.db, Title) == "ours" && seenByTheNextProgram(stick.db, artist) == "ours",
                   what + ": the next program finds both changes");
         }
+    }
+
+    // 2d. The last of the changes fails, and the other program has m.db so
+    //     while export.pdb goes back. What m.db holds then is what this
+    //     rollback puts there, not what it held before the save: an earlier
+    //     change is in it, and another in the log that goes back (#543).
+    for (const bool pdbFirst : {true, false}) {
+        const std::string what = std::string("m.db held with no sharing in one time step, while a change goes back, export.pdb ")
+                                 + (pdbFirst ? "first" : "last");
+        const testing::OneTimeStep step(1s);
+        const Stick stick(pdbFirst ? "one_step_rollback_first" : "one_step_rollback_last", "wal");
+        std::unique_ptr<OtherProgram> other;
+        const auto run = [](sqlite3 *db, const char *sql) { return sqlite3_exec(db, sql, nullptr, nullptr, nullptr) == SQLITE_OK; };
+        // As a player's or another program's reader does: the log outlives
+        // the connection that wrote it.
+        const auto intoTheLog = [&](const char *sql) {
+            sqlite3 *once = open(stick.db);
+            const bool wrote = run(once, sql);
+            const infrastructure::SqliteHoldShared theirReader(pathToUtf8(stick.db));
+            sqlite3_close(once);
+            return wrote;
+        };
+        const std::string pdbBefore = read(stick.pdb);
+        const SaveLoopResult result = stick.save({
+            std::make_shared<ScriptedChange>("landed", "engine", pathToUtf8(stick.db), [&](SaveContext &) {
+                sqlite3 *first = open(stick.db);
+                const bool wrote = run(first, "UPDATE Track SET artist = 'landed' WHERE id = 1;");
+                sqlite3_close(first);
+                return wrote && intoTheLog("UPDATE Track SET title = 'landed' WHERE id = 1;") ? ChangeOutcome::success()
+                                                                                              : ChangeOutcome::failure("m.db not written");
+            }),
+            std::make_shared<ScriptedChangeOfBoth>("fails", pathToUtf8(stick.db), pathToUtf8(stick.pdb), pdbFirst, [&](SaveContext &) {
+                check(intoTheLog("UPDATE Track SET title = 'failed' WHERE id = 1;")
+                          && infrastructure::writeFileDurablyAtomic(pathToUtf8(stick.pdb), "pdb after"),
+                      what + ": the change that fails wrote both");
+                other = std::make_unique<OtherProgram>(stick.pdb, stick.db, std::string(), fs::path(), OtherProgram::Has::Alone);
+                return ChangeOutcome::failure("as the test has it");
+            }),
+        });
+        other.reset();
+        const std::string wal = pathToUtf8(stick.db) + "-wal";
+        check(!result.error.isEmpty() && result.appliedIds.size() == 1, what + ": the second change failed: " + result.error.toStdString());
+        check(read(stick.pdb) == pdbBefore, what + ": export.pdb went back");
+        const QString said = result.error + result.warning;
+        check(!said.contains(QStringLiteral("nother program")), what + ": nothing is said of another program: " + said.toStdString());
+        check(!fs::exists(pathFromUtf8(wal + ".seabass-stale")) && fs::exists(pathFromUtf8(wal)), what + ": the log that went back stays");
+        const std::string seen = seenByTheNextProgram(stick.db, "SELECT title || '/' || artist FROM Track WHERE id = 1;");
+        check(seen == "landed/landed", what + ": the next program finds the change that landed: \"" + seen + "\"");
     }
 
     const QString maybeOlder = logStays(QStringLiteral("the Engine library")) + QLatin1Char(' ') + undoToBeSafe;
