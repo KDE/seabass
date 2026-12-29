@@ -9,6 +9,8 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "gui/edit/changes/owned_change.hpp"
 #include "gui/edit/rekordbox_baseline_ledger.hpp"
@@ -138,6 +140,7 @@ void RecordRekordboxBaselineChange::beforeSave(SaveContext &ctx)
             notLanded.insert(key);
         }
         std::set<std::string> keys = notLanded;
+        std::vector<std::string> ofOldPlaylists;  // kept whole: who made them goes with them (#579)
         for (const auto &reusedKey : m_reusedIds) {
             const auto reused = domain::parseReusedPlaylistItemKey(reusedKey);
             if (!reused) {
@@ -166,8 +169,10 @@ void RecordRekordboxBaselineChange::beforeSave(SaveContext &ctx)
                 keys.erase(reusedKey);
                 keys.insert(createKey);
                 keys.insert(domain::orderItemKey(reused->id));
+                ofOldPlaylists.push_back(createKey);
                 for (const auto &member : old->members) {
                     keys.insert(domain::memberItemKey(reused->id, member));
+                    ofOldPlaylists.push_back(domain::memberItemKey(reused->id, member));
                 }
                 if (const domain::BaselinePlaylist *now = next.findPlaylist(reused->id)) {
                     for (const auto &member : now->members) {
@@ -193,6 +198,17 @@ void RecordRekordboxBaselineChange::beforeSave(SaveContext &ctx)
             keys.insert(reusedKey);
         }
         domain::keepPreviousItems(next, previous ? &*previous : nullptr, keys);
+        // The page settled the id as the new playlist's, which it is not.
+        if (previous && !ofOldPlaylists.empty()) {
+            const bool known = previous->marksOwnAdditions && !previous->authorUnknown;
+            const domain::ItemOrigins were(*previous);
+            std::vector<std::pair<std::string, domain::ItemOrigin>> origins;
+            for (const auto &item : ofOldPlaylists) {
+                const domain::ItemOrigin was = were.of(item);
+                origins.emplace_back(item, was == domain::ItemOrigin::Rekordbox && !known ? domain::ItemOrigin::Unknown : was);
+            }
+            domain::setItemOrigins(next, origins);
+        }
         // A retry goes on from the record the stopped save wrote, unless that
         // save was undone since: the stick has an older one then, or none.
         const bool goesOn = m_recordedAt && previous && previous->recordedAtUnix >= *m_recordedAt;

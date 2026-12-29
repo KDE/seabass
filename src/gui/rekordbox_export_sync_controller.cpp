@@ -131,8 +131,8 @@ struct RekordboxExportSyncAnalysis
     // Engine's names its row there. A track added in the same save gets
     // rekordbox's file, which is the one AddEngineTrackChange writes.
     std::map<std::string, std::string> engineFileByKey;
-    // Engine's playlists as read, by path, to the keys of the paired
-    // tracks in them: who brought an entry (#559, settleItemOrigins).
+    // Engine's playlists as read, by path, to the keys of the tracks in
+    // them: who brought an entry (#559, settleItemOrigins).
     std::map<std::string, std::set<std::string>> engineMembers;
     // The My Tags of both sides (#369), as planned; null without any.
     std::shared_ptr<const domain::TagPlanInput> tags;
@@ -1040,7 +1040,9 @@ RekordboxExportSyncAnalysis runAnalysis(const QString &rekordboxPath, const QStr
             // The planner's own pairing, so the file a membership is
             // written to is the row the planner compared (#337).
             std::set<std::string> notCompared;
+            std::set<const domain::Track *> paired;
             for (const auto &[r, e] : application::engineUpdatePairs(result.rekordbox, engineTracks, facts)) {
+                paired.insert(e);
                 if (const std::string key = keyOf(*r); !key.empty()) {
                     for (const auto &membership : e->playlists) {
                         result.engineMembers[membership.name].insert(key);
@@ -1051,6 +1053,19 @@ RekordboxExportSyncAnalysis runAnalysis(const QString &rekordboxPath, const QStr
                     if (const domain::Track *unread = domain::unreadAmong({r, e})) {
                         result.unreadCues.push_back(*unread);
                         notCompared.insert(r->sourceId);
+                    }
+                }
+            }
+            // A row of Engine's that pairs with none, such as the second one
+            // of a file, has its playlists' entries under its own key, as the
+            // planner has it: Engine had those too (#579).
+            for (const auto &row : engineTracks) {
+                if (paired.count(&row) || !row.streamingSource.empty()) {
+                    continue;
+                }
+                if (const std::string key = keyOf(row); !key.empty()) {
+                    for (const auto &membership : row.playlists) {
+                        result.engineMembers[membership.name].insert(key);
                     }
                 }
             }
