@@ -1248,6 +1248,65 @@ int main()
     }
     std::cout << "case 16d (a library in two backups, held for a moment, is put back) OK\n";
 
+    // 16j. The same, held with no sharing at the look right after the first of
+    //      the two was put back, in one time step: by a virus scanner, which
+    //      stops nothing, and by a program that writes it, whose write stays
+    //      (#543).
+    for (const std::string name : {"export.pdb", "m.db"}) {
+        for (const bool writes : {false, true}) {
+            const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_twice_held");
+            const SavedStick saved(scratch.path);
+            const fs::path backupDir = scratch.path / "Seabass" / "backups";
+            const fs::path library =
+                name == "m.db" ? scratch.path / "Engine Library" / "Database2" / "m.db" : saved.pdb;
+            FilesystemBackupStore store(seabass::pathToUtf8(backupDir));
+            std::vector<UndoableBackup> backups;
+            for (const std::string generation : {"generation 1", "generation 2"}) {
+                write(library, generation);
+                backups.push_back({seabass::gui::pathToQString(backupDir),
+                                   QString::fromStdString(store.backup({seabass::pathToUtf8(library)}, "part").id)});
+            }
+            write(library, "generation 3");
+            using Clock = std::chrono::steady_clock;
+            std::optional<Clock::time_point> until;
+            bool written = false;
+            const auto held = [&](const std::string &file) {
+                if (file != seabass::pathToUtf8(library) || written || (!until && read(library) != "generation 2")) {
+                    return false;
+                }
+                until = until.value_or(Clock::now() + std::chrono::milliseconds(200));
+                if (Clock::now() < *until) {
+                    return true;
+                }
+                if (writes) {
+                    written = true;
+                    write(library, "generation X");
+                }
+                return false;
+            };
+            // Its time is the one step's from the put-back on.
+            const fs::file_time_type now = fs::file_time_type::clock::now();
+            const fs::file_time_type step(now.time_since_epoch() - now.time_since_epoch() % std::chrono::seconds(2));
+            seabass::infrastructure::fileTimeHooksForTesting() = {
+                [&](const fs::path &file, fs::file_time_type real) { return file.filename() == library.filename() ? step : real; },
+                [step] { return step - std::chrono::seconds(1); }};
+            seabass::infrastructure::fileIsUnreadableForTesting() = held;
+            seabass::infrastructure::fileIsOpenForTesting() = held;
+            const SaveLoopResult result = runUndo(saved.pioneer, backups);
+            seabass::infrastructure::fileIsUnreadableForTesting() = nullptr;
+            seabass::infrastructure::fileIsOpenForTesting() = nullptr;
+            seabass::infrastructure::fileTimeHooksForTesting() = {};
+            const bool asMeant = writes ? !result.error.isEmpty() && read(library) == "generation X"
+                                        : result.error.isEmpty() && read(library) == "generation 1";
+            if (!until || !asMeant) {
+                std::cerr << "FAILED: case 16j, " << name << (writes ? ", written" : ", not written") << ", held " << until.has_value()
+                          << ": \"" << read(library) << "\" " << result.error.toStdString() << std::endl;
+                return 1;
+            }
+        }
+    }
+    std::cout << "case 16j (a library held right after the undo put it back) OK\n";
+
     // 17. Any other change is refused for a damaged file, as before (#292).
     {
         const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_change_damaged");

@@ -775,9 +775,10 @@ int main()
     //     program has it, and its time says nothing after (#543). Its content
     //     then does, by the save's copy and its log. What isn't proven isn't
     //     claimed.
-    enum class In { Nothing, OurCheckpoint, TheirWrite, Both };
+    enum class In { Nothing, OurCheckpoint, EarlierChange, TheirWrite, Both };
     for (const auto &[in, name] : {std::pair<In, std::string>{In::Nothing, "nothing written"},
                                    std::pair<In, std::string>{In::OurCheckpoint, "our own log checkpointed into it"},
+                                   std::pair<In, std::string>{In::EarlierChange, "an earlier change's log taken in as it closed"},
                                    std::pair<In, std::string>{In::TheirWrite, "written by the other program"},
                                    std::pair<In, std::string>{In::Both, "our own log checkpointed into it, and written by the other program"}}) {
         const std::string what = "m.db held with no sharing in one time step, " + name;
@@ -787,7 +788,18 @@ int main()
         const std::string before = read(stick.db);
         std::unique_ptr<OtherProgram> other;
         std::string expected;
+        const std::string artist = "SELECT artist FROM Track WHERE id = 1;";
         const SaveLoopResult result = stick.save({
+            std::make_shared<ScriptedChange>("earlier", "engine", pathToUtf8(stick.db), [&](SaveContext &) {
+                if (in != In::EarlierChange) {
+                    return ChangeOutcome::success();
+                }
+                sqlite3 *first = open(stick.db);
+                const bool wrote = sqlite3_exec(first, "UPDATE Track SET artist = 'ours' WHERE id = 1;", nullptr, nullptr, nullptr) == SQLITE_OK;
+                sqlite3_close(first);
+                check(!fs::exists(pathFromUtf8(pathToUtf8(stick.db) + "-wal")), what + ": the earlier change's log is gone");
+                return wrote ? ChangeOutcome::success() : ChangeOutcome::failure("m.db not written");
+            }),
             std::make_shared<ScriptedChange>("engine", "engine", pathToUtf8(stick.db), [&](SaveContext &) {
                 sqlite3 *once = open(stick.db);
                 const bool wrote = sqlite3_exec(once, "UPDATE Track SET title = 'ours' WHERE id = 1;", nullptr, nullptr, nullptr) == SQLITE_OK;
@@ -800,7 +812,8 @@ int main()
             }),
             std::make_shared<ScriptedChange>("pdb", "rekordbox", pathToUtf8(stick.pdb), [&](SaveContext &) {
                 expected = read(stick.db);
-                check((expected != before) == (in == In::OurCheckpoint || in == In::Both), what + ": the precondition of m.db");
+                check((expected != before) == (in == In::OurCheckpoint || in == In::EarlierChange || in == In::Both),
+                      what + ": the precondition of m.db");
                 if (in == In::TheirWrite) {
                     expected = theirBytes(stick.db);
                 } else if (in == In::Both) {
@@ -817,9 +830,9 @@ int main()
         other.reset();
         const fs::path wal = pathFromUtf8(pathToUtf8(stick.db) + "-wal");
         const fs::path stale = pathFromUtf8(pathToUtf8(wal) + ".seabass-stale");
-        check(result.error.isEmpty() && result.appliedIds.size() == 2, what + ": the save landed: " + result.error.toStdString());
+        check(result.error.isEmpty() && result.appliedIds.size() == 3, what + ": the save landed: " + result.error.toStdString());
         check(read(stick.pdb) == "pdb after" && read(stick.db) == expected, what + ": export.pdb is written, and m.db left as it is");
-        if (!theyWrite) {
+        if (!theyWrite && in != In::EarlierChange) {
             check(!result.warning.contains(QStringLiteral("nother program")), what + ": nothing is said: " + result.warning.toStdString());
             check(!fs::exists(stale) && fs::exists(wal), what + ": the log stays where it is");
             check(seenByTheNextProgram(stick.db, Title) == "ours", what + ": m.db has the save's write");
@@ -833,14 +846,9 @@ int main()
               what + ": and what Undo Last Save would remove: " + result.warning.toStdString());
         check(!result.warning.contains(QStringLiteral("nother program changed")) && !stickLog(stick.root).contains("was changed by another"),
               what + ": and claims no more");
-        if (in == In::TheirWrite) {
-            check(fs::exists(stale) && !(fs::exists(wal) && fs::file_size(wal) > 0), what + ": our log is kept aside");
-            check(seenByTheNextProgram(stick.db, Title) == "theirs", what + ": the next program finds their write");
-        } else {
-            check(!fs::exists(stale) && fs::exists(wal) && fs::file_size(wal) > 0, what + ": the log stays, m.db has pages of it");
-            check(result.warning.contains(logStays(QStringLiteral("the Engine library"))),
-                  what + ": and that is said: " + result.warning.toStdString());
-        }
+        check(!fs::exists(stale) && fs::exists(wal) && fs::file_size(wal) > 0, what + ": the log stays, it may hold what landed");
+        check(result.warning.contains(logStays(QStringLiteral("the Engine library"))),
+              what + ": and that is said: " + result.warning.toStdString());
         // Nothing the save keeps vouches for m.db as its own.
         const std::string key = application::normalizedPathKey(pathToUtf8(stick.db));
         const UndoFingerprints kept = keptForUndo(result);
@@ -857,6 +865,11 @@ int main()
         const SaveLoopResult undone = stick.save({std::make_shared<RestoreBackupsChange>(result.backups, kept)});
         check(!undone.error.isEmpty() && undone.undoAsk.contains(key), what + ": Undo Last Save asks first: " + undone.error.toStdString());
         check(read(stick.db) == expected, what + ": and leaves m.db until then");
+        if (in == In::EarlierChange) {
+            // Last: the next program takes the log in.
+            check(seenByTheNextProgram(stick.db, Title) == "ours" && seenByTheNextProgram(stick.db, artist) == "ours",
+                  what + ": the next program finds both changes");
+        }
     }
 
     const QString maybeOlder = logStays(QStringLiteral("the Engine library")) + QLatin1Char(' ') + undoToBeSafe;
