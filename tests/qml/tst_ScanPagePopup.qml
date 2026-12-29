@@ -398,6 +398,11 @@ TestCase {
         browseFixture.releaseCues();
         tryCompare(controller, "cuesPending", false);
         waitForRendering(page);
+        // No playlist opens under a drag held over it, except in the tests of
+        // just that, which set their own delay: a slow machine takes longer
+        // than the app's from the hover to the drop, the list then shows the
+        // other playlist and the row a test holds is gone.
+        findChild(page, "playlistList").springLoadDelay = 60000;
         return {page: page, controller: controller, list: list, fake: page.playlistEditController,
                 sidebar: findChild(page, "playlistList"), card: findChild(page, "trackDragItem")};
     }
