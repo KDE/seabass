@@ -948,6 +948,50 @@ TestCase {
         compare(page.showPlayingTrackDetails(), false, "nothing playing, nothing to show");
     }
 
+    // While another library is read, the rows still listed are the last
+    // one's, and one of them may have the playing track's number in the new
+    // library (#573): none is opened, and why is said. The same library read
+    // again, as after a save, still shows the track.
+    function test_thePlayingTracksDetailsNeverComeFromTheLibraryBefore() {
+        const t = makeFilterPage();
+        const page = t.page;
+        const pane = findChild(page, "trackDetailPanel");
+        const aFile = Qt.resolvedUrl("../fixtures/beat-click/beats-A-notag-44100.mp3").toString()
+            .replace("file://", "").replace(/^\/([A-Za-z]:)/, "$1");
+        compare(page.format, "rekordbox");
+        verify(t.controller.tracks.indexOfSourceId("2") >= 0, "rekordbox has a track of that number");
+        realPlayback.load("engine", page.enginePath, "2", aFile, "Engine's Track", "Someone", "", []);
+        compare(page.canShowPlayingTrackDetails(), false, "of a library that is not shown");
+        page.format = "engine";
+        compare(t.controller.busy, true, "being read");
+        verify(t.controller.tracks.indexOfSourceId("2") >= 0, "rekordbox's rows are listed still");
+        compare(page.canShowPlayingTrackDetails(), false, "none of rekordbox's rows is it");
+        compare(page.showPlayingTrackDetails(), false);
+        compare(page.trackPanelOpen, false);
+        compare(page.whyNoPlayingTrackDetails(),
+                "This library is still being read. Wait until its tracks are listed, then press the button again.");
+        tryCompare(t.controller, "busy", false);
+        compare(page.showPlayingTrackDetails(), true, "once it is read");
+        compare(pane.trackSourceId, "2");
+        compare(pane.trackFormat, "engine");
+        page.trackPanelOpen = false;
+        page.rescan();
+        compare(t.controller.busy, true);
+        compare(page.canShowPlayingTrackDetails(), true, "the same library, read again");
+        tryCompare(t.controller, "busy", false);
+        // Back to rekordbox: the pane that was shut shows Engine's track, of
+        // the number of the one that plays now.
+        realPlayback.load("rekordbox", page.rekordboxPath, "2", aFile, "rekordbox's Track", "Someone", "", []);
+        page.format = "rekordbox";
+        compare(t.controller.busy, true);
+        compare(page.canShowPlayingTrackDetails(), false, "nor the pane's own, of the other library");
+        tryCompare(t.controller, "busy", false);
+        realPlayback.load("engine", page.enginePath, "2", aFile, "Engine's Track", "Someone", "", []);
+        compare(page.whyNoPlayingTrackDetails(), "Open the library this track is from in Browse to see its details.",
+                "read, and not the track's");
+        realPlayback.stop();
+    }
+
     // A track dropped on Matching becomes its Source, as the edit button
     // of its row makes it.
     function test_aTrackDroppedOnMatchingBecomesTheSource() {
