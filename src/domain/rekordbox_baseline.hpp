@@ -683,7 +683,8 @@ bool ratingAndCommentSettled(std::optional<int> rekordboxRating, const std::stri
 // it, so the save made it, and Unknown where `before` had it. An item that
 // leaves the record takes its origin with it. marksOwnAdditions stays as
 // it was. A playlist or folder the save renamed or moved is noted with where
-// rekordbox had it (#562, playlists_renamed_here.hpp).
+// rekordbox had it (#562, playlists_renamed_here.hpp), and a playlist whose
+// tracks it put in another order with the order rekordbox had (#571).
 AdoptedChanges adoptAgreed(RekordboxBaseline &record, const RekordboxBaseline &before, const RekordboxBaseline &after,
                            const EngineAfterSave &engine, const std::set<std::string> &held = {});
 

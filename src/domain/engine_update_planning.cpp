@@ -3810,6 +3810,9 @@ private:
             // every move under the playlist's order item.
             bool wholeOrder = false;
             EngineUpdateReason orderReason = EngineUpdateReason::RekordboxMoved;
+            // rekordbox still has the order of before Seabass's change
+            // (#571): the export says nothing about it, so it is asked.
+            std::optional<ReorderedHere> orderOfBefore;
             if (rc != ec) {
                 const std::set<std::string> kept = longestCommonOrder(ec, rc);
                 for (const auto &key : rc) {
@@ -3827,7 +3830,16 @@ private:
                     const auto rb = keepOnly(rc, inAll);
                     const auto eb = keepOnly(ec, inAll);
                     const auto bb = keepOnly(firstOccurrences(bp->members), inAll);
-                    if (eb == bb && rb != bb && authorUnknown()) {
+                    if (rb != bb) {
+                        orderOfBefore = reorderedHere(*base, r.id);
+                        if (orderOfBefore && !sameOrder(rm, orderOfBefore->was)) {
+                            orderOfBefore.reset();
+                        }
+                    }
+                    if (orderOfBefore) {
+                        wholeOrder = true;
+                        orderReason = EngineUpdateReason::BothChanged;
+                    } else if (eb == bb && rb != bb && authorUnknown()) {
                         // One question for the playlist, not one a track.
                         wholeOrder = true;
                     } else if (eb == bb && rb != bb) {
@@ -3862,7 +3874,9 @@ private:
                 : std::string();
             // The playlist's order, as rekordbox has it: the order item's
             // state, so a declined order stays out until rekordbox's moves.
-            const std::string orderState = wholeOrder ? orderStateOf(rm) : std::string("order:");
+            const std::string orderState = orderOfBefore ? reorderedHereState(*orderOfBefore)
+                : wholeOrder                             ? orderStateOf(rm)
+                                                         : std::string("order:");
 
             // A copy of the same song Engine's playlist holds in place of
             // one rekordbox's adds, of a file rekordbox does not list at
@@ -3945,11 +3959,25 @@ private:
                     anchor = key;
                 }
             }
-            for (auto &edit : removes) {
-                out.membership.push_back(std::move(edit));
+            EngineUpdateConflict question;
+            for (auto *edits : {&removes, &adds}) {
+                for (auto &edit : *edits) {
+                    if (orderOfBefore && edit.header.key == orderItemKey(r.id)) {
+                        question.rekordboxChoice.emplace_back(std::move(edit));
+                    } else {
+                        out.membership.push_back(std::move(edit));
+                    }
+                }
             }
-            for (auto &edit : adds) {
-                out.membership.push_back(std::move(edit));
+            if (!question.rekordboxChoice.empty()) {
+                question.header = makeHeader(orderItemKey(r.id), false, true, orderReason,
+                                             "Seabass changed the order of " + quoted(path)
+                                                 + "; rekordbox still has its earlier order",
+                                             orderState, st.deps);
+                question.rekordboxSide = "Give " + quoted(path) + " rekordbox's order in " + engineName;
+                question.engineSide = "Keep " + engineName + "'s order of " + quoted(path);
+                question.keepDeclines = true;
+                out.conflicts.push_back(std::move(question));
             }
         }
     }
