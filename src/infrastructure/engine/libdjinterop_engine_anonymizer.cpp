@@ -10,6 +10,7 @@
 #include "infrastructure/anonymization_export_layout.hpp"
 #include "infrastructure/anonymization_text_columns.hpp"
 #include "infrastructure/fs_remove.hpp"
+#include "infrastructure/long_paths.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -586,9 +587,9 @@ EngineAnonymizationResult anonymizeEngineLibrary(const std::string &sourceRoot, 
                 std::error_code folderEc;
                 bool gone = false;
                 if (fs::is_directory(path, folderEc)) {
-                    fs::remove_all(path, folderEc);
-                    gone = !folderEc;
-                    failure = folderEc.message();
+                    const auto removal = infrastructure::removeTree(path);
+                    gone = removal.ok();
+                    failure = removal.error.message();
                 } else {
                     gone = infrastructure::removeEntry(path, failure);
                 }

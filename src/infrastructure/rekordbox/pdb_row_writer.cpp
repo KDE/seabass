@@ -2039,6 +2039,30 @@ int PdbRowWriter::overwriteAllNames(NameTable table, const std::function<std::st
     return overwriteOtherNames(table, nullptr, placeholder, rowsLeftAlone);
 }
 
+int PdbRowWriter::emptyExportRecordTexts(int *rowsLeftAlone)
+{
+    constexpr char EmptyShortText = '\x03';
+    *rowsLeftAlone = 0;
+    if (m_format != Format::Export) {
+        return 0;
+    }
+    int emptied = 0;
+    for (const ExportRecordText &text : exportRecordTexts(m_buffer)) {
+        if (!text.at) {
+            ++*rowsLeftAlone;
+            continue;
+        }
+        if (text.empty) {
+            continue;
+        }
+        std::fill_n(m_buffer.begin() + static_cast<std::ptrdiff_t>(*text.at), text.length, '\0');
+        m_buffer[*text.at] = EmptyShortText;
+        m_editedPageIndices.insert(static_cast<uint32_t>(*text.at / readU32LE(m_buffer, HeaderLenPageOffset)));
+        ++emptied;
+    }
+    return emptied;
+}
+
 int PdbRowWriter::overwriteTrackLibraryNumbers()
 {
     if (m_format != Format::Export) {

@@ -456,6 +456,12 @@ public:
     // were changed.
     int overwriteTrackLibraryNumbers();
 
+    // Empties the third text of the rows of the table of exports, as it is
+    // in every export looked at (exportRecordTexts()), and returns how many
+    // held one. `rowsLeftAlone` receives how many rows are of another shape,
+    // where it is not known what they hold.
+    int emptyExportRecordTexts(int *rowsLeftAlone);
+
     // For every playlist_entry row currently pointing at oldTrackId:
     // if that same playlist already has an entry for newTrackId,
     // removes the oldTrackId entry (avoids a duplicate); otherwise

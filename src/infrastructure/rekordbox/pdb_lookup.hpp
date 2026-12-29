@@ -245,6 +245,19 @@ struct TrackLibraryNumber
 };
 std::vector<TrackLibraryNumber> trackLibraryNumbers(const std::string &exportPdbBytes);
 
+// The third text of each present row of the table of exports (19), after the
+// day and "1000". Empty in every export looked at (15 files), so nobody knows
+// what it is for; a name of the stick would fit there. `at` is nothing when
+// the row is not of the known shape. Throws on bytes that do not parse.
+struct ExportRecordText
+{
+    std::size_t rowAt = 0;
+    std::optional<std::size_t> at;
+    std::size_t length = 0;  // with the bytes that say its kind
+    bool empty = false;
+};
+std::vector<ExportRecordText> exportRecordTexts(const std::string &exportPdbBytes);
+
 // Looks up a single track's ANLZ .EXT path by its export.pdb track id.
 // Returns nullopt if no track with that id exists, or it has no
 // analyze_path recorded.
