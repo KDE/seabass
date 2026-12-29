@@ -1969,7 +1969,7 @@ TestCase {
         const playlists = findChild(page, "playlistList");
         verify(playlists !== null);
         tryCompare(controller, "busy", false);
-        tryCompare(playlists, "count", stickNames.length + 2, 20000, "All tracks, Held Playlist and the crates");
+        tryCompare(playlists, "count", stickNames.length + 4, 20000, "All tracks, Artists, Albums, Held Playlist and the crates");
         verify(waitForPolish(playlists));
 
         // Two creates staged, as the dialog's OK does; before the Save they
@@ -1978,9 +1978,9 @@ TestCase {
         page.playlistEditController = fake;
         fake.createPlaylist("/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Fresh Set");
         fake.createPlaylist("/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Last Set");
-        tryCompare(playlists, "count", stickNames.length + 4);
-        compare(playlists.model[1], "Fresh Set", "a new one at the top, before the stick's");
-        compare(playlists.model[2], "Last Set");
+        tryCompare(playlists, "count", stickNames.length + 6);
+        compare(playlists.model[3], "Fresh Set", "a new one under Artists and Albums, before the stick's");
+        compare(playlists.model[4], "Last Set");
 
         // The Save writes them last on the stick: the reread lists them
         // last, and the controller's staged creates are gone.
@@ -2021,13 +2021,13 @@ TestCase {
         const playlists = findChild(page, "playlistList");
         verify(playlists !== null);
         tryCompare(controller, "busy", false);
-        tryCompare(playlists, "count", 4, 20000);
+        tryCompare(playlists, "count", 6, 20000);
         const fake = createTemporaryObject(fakePlaylistEditComponent, testCase);
         page.playlistEditController = fake;
         fake.createPlaylist("/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Taken Back");
-        tryCompare(playlists, "count", 5);
+        tryCompare(playlists, "count", 7);
         fake.dropNewPlaylist("Taken Back");
-        tryCompare(playlists, "count", 4);
+        tryCompare(playlists, "count", 6);
 
         // An unrelated save: nothing staged at its start; its reread lists
         // a playlist of the taken-back name.
@@ -2054,15 +2054,15 @@ TestCase {
         const playlists = findChild(page, "playlistList");
         verify(playlists !== null);
         tryCompare(controller, "busy", false);
-        tryCompare(playlists, "count", 4, 20000);
+        tryCompare(playlists, "count", 6, 20000);
         const fake = createTemporaryObject(fakePlaylistEditComponent, testCase);
         page.playlistEditController = fake;
         fake.createPlaylist("/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Fresh Set");
-        tryCompare(playlists, "count", 5);
+        tryCompare(playlists, "count", 7);
         fake.aboutToSave();
         fake.newPlaylists = [];
         fake.playlistsSaved();
-        tryCompare(playlists, "count", 4, 20000);
+        tryCompare(playlists, "count", 6, 20000);
         tryCompare(controller, "busy", false);
         compare(page.playlistToReveal, "", "nothing left pending after the scan");
 
@@ -2090,11 +2090,11 @@ TestCase {
         const playlists = findChild(page, "playlistList");
         verify(playlists !== null);
         tryCompare(controller, "busy", false);
-        tryCompare(playlists, "count", 4, 20000);
+        tryCompare(playlists, "count", 6, 20000);
         const fake = createTemporaryObject(fakePlaylistEditComponent, testCase);
         page.playlistEditController = fake;
         fake.createPlaylist("/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Fresh Set");
-        tryCompare(playlists, "count", 5);
+        tryCompare(playlists, "count", 7);
         fake.aboutToSave();
         fake.newPlaylists = [];
         fake.saveWroteNothing();

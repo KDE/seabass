@@ -401,7 +401,8 @@ TestCase {
                    playlistFilter: findChild(page, "playlistFilterField"),
                    search: findChild(page, "searchField")};
         verify(t.playlists !== null && t.playlistFilter !== null && t.search !== null);
-        tryCompare(t.playlists, "count", extraPlaylist ? 4 : 3);
+        // "All tracks", "Artists" and "Albums", and the playlists.
+        tryCompare(t.playlists, "count", extraPlaylist ? 6 : 5);
         waitForRendering(page);
         return t;
     }
@@ -435,10 +436,13 @@ TestCase {
         compare(field.text, text);
     }
 
+    // Without the rows made of the tracks' tags (tst_ArtistAlbumViews).
     function playlistNamesShown(list) {
         const names = [];
         for (let i = 0; i < list.count; ++i) {
-            names.push(list.model[i]);
+            if (!list.isViewKey(list.model[i])) {
+                names.push(list.model[i]);
+            }
         }
         return names;
     }
@@ -464,7 +468,7 @@ TestCase {
         const shown = names[1];
         const other = names[2];
         t.page.selectPlaylist(1, shown);
-        tryCompare(t.playlists, "currentIndex", 1);
+        tryCompare(t.playlists, "currentIndex", 3);
         waitForRendering(t.page);
         const tracksShown = t.tracks.count;
 
@@ -476,14 +480,14 @@ TestCase {
         compare(t.playlists.currentIndex, -1, "no row stands for it while it is hidden");
 
         t.playlistFilter.text = "";
-        tryCompare(t.playlists, "count", 3);
-        compare(t.playlists.currentIndex, 1, "cleared, its row is current again");
+        tryCompare(t.playlists, "count", 5);
+        compare(t.playlists.currentIndex, 3, "cleared, its row is current again");
         compare(t.page.shownPlaylist, shown);
     }
 
     function test_theFiltersHaveNamesForScreenReaders() {
         const t = makeFilterPage();
-        compare(t.playlistFilter.Accessible.name, "Filter playlists");
+        compare(t.playlistFilter.Accessible.name, "Filter playlists, artists and albums");
         compare(t.search.Accessible.name, "Search tracks");
     }
 
@@ -529,7 +533,7 @@ TestCase {
         tryCompare(t.tracks, "count", 1);
         compare(t.tracks.itemAtIndex(0).title, "Held Track 1003");
         compare(t.playlistFilter.text, "", "the playlist filter is left alone");
-        compare(t.playlists.count, 3, "the sidebar is left alone");
+        compare(t.playlists.count, 5, "the sidebar is left alone");
 
         // By album too, case aside.
         t.search.text = "";
@@ -539,7 +543,7 @@ TestCase {
         for (let i = 0; i < 3; ++i) {
             compare(t.tracks.itemAtIndex(i).album, "Odd Side");
         }
-        compare(t.playlists.count, 3, "the sidebar is left alone");
+        compare(t.playlists.count, 5, "the sidebar is left alone");
     }
 
     function test_eachClearButtonClearsItsOwnField() {
@@ -559,7 +563,7 @@ TestCase {
         mouseClick(playlistClear);
         compare(t.playlistFilter.text, "");
         compare(t.search.text, "1002", "the playlist filter's clear leaves the search");
-        tryCompare(t.playlists, "count", 3);
+        tryCompare(t.playlists, "count", 5);
         compare(t.tracks.count, 1);
         tryCompare(playlistClear, "visible", false);
 
@@ -697,7 +701,7 @@ TestCase {
 
         typeInto(t.playlistFilter, "nothing like it");
         tryCompare(playlistsEmpty, "visible", true);
-        compare(playlistsEmpty.text, "No playlists match.");
+        compare(playlistsEmpty.text, "No playlist, artist or album matches.");
         compare(tracksEmpty.visible, false, "the track list still has its tracks");
         // In the sidebar, under "All tracks", which every filter keeps.
         const allTracksRow = t.playlists.itemAtIndex(0);

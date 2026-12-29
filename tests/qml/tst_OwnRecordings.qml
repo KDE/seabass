@@ -101,7 +101,7 @@ TestCase {
         const list = sidebar(page);
         const rows = [];
         (function walk(item) {
-            if (item.fixedKind !== undefined && item.acceptsFileDrop !== undefined) {
+            if (item.fixedKind !== undefined && item.acceptsFileDrop !== undefined && item.isView !== true) {
                 rows.push(item);
             }
             for (let i = 0; i < item.children.length; ++i) {
@@ -591,15 +591,16 @@ TestCase {
             tryCompare(list, "count", fixed);
             compare(list.model.indexOf("Held Playlist"), -1);
             filter.text = "held";
-            tryCompare(list, "count", fixed + 1);
+            // The playlist, and "Held Artist" in "Artists" after it.
+            tryCompare(list, "count", fixed + 3);
             verify(!findChild(page, "playlistFilterEmptyState").visible);
             compare(list.model[fixed], "Held Playlist");
             // A playlist shown, found below the fixed rows, filtered or not.
             page.selectPlaylist(1, "Held Playlist");
             compare(list.currentIndex, fixed);
             filter.text = "";
-            tryCompare(list, "count", fixed + 1);
-            compare(list.currentIndex, fixed);
+            tryCompare(list, "count", fixed + 3);
+            compare(list.currentIndex, fixed + 2, "below Artists and Albums");
             page.destroy();
             wait(0);
             browseFixture.restore();
@@ -655,18 +656,18 @@ TestCase {
         tryCompare(sidebar(page), "count", 2);
         compare(sidebar(page).currentIndex, 1);
         filter.text = "";
-        tryCompare(sidebar(page), "count", 4);
+        tryCompare(sidebar(page), "count", 6);
 
         // Other playlists are found by name: one before it among the
         // stick's playlists, and one after it, whose place there is one
         // past its row.
         page.selectPlaylist(1, "Held Playlist");
-        compare(sidebar(page).currentIndex, 2);
+        compare(sidebar(page).currentIndex, 4);
         compare(page.showingRecordings, false);
         verify(scan.playlistNames.indexOf("Zed Playlist") > scan.playlistNames.indexOf("Own Recordings"),
                "precondition: it sorts after the row's playlist");
         page.selectPlaylist(scan.playlistNames.indexOf("Zed Playlist") + 1, "Zed Playlist");
-        compare(sidebar(page).currentIndex, 3);
+        compare(sidebar(page).currentIndex, 5);
         compare(sidebarRows(page)[3].name, "Zed Playlist");
         verify(sidebarRows(page)[3].isCurrent);
         page.selectPlaylist(1, "Held Playlist");

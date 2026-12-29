@@ -153,13 +153,15 @@ Page {
                 scanController.tracks.releaseSelectionScope();
                 root.playlistToReveal = "";
                 root.summaryPageToKeep = null;
+                root.viewToKeep = "";
                 root.playlistToKeep = null;
             }
         }
         onPlaylistNamesChanged: {
             // A summary page stays on what it shows while that is still
             // listed; anything else goes back to the playlist picked last.
-            if (!root.keepSummaryPage()) {
+            // So does an artist or an album.
+            if (!root.keepView() && !root.keepSummaryPage()) {
                 root.restoreSelectedPlaylist(true);
             }
             // The playlist menu's Restore original analysis is right the
@@ -277,6 +279,54 @@ Page {
     property var shownFolderPlaylists: []
     property bool folderTracksLoaded: false
     readonly property bool folderShown: root.shownFolder.length > 0
+
+    // An artist or an album of the sidebar picked (#554): its key among the
+    // scan's views (ScanController.showView()), "" for none. Listed at once,
+    // read only as a folder's tracks are; shownPlaylist is empty meanwhile.
+    property string shownView: ""
+    readonly property bool viewShown: root.shownView.length > 0
+    readonly property string viewLabel: root.viewShown && scanController.viewsRevision >= 0
+        ? (scanController.viewRow(root.shownView).name ?? "") : ""
+    readonly property string viewReadOnlyText: qsTr("Seabass makes this list from the tags of the tracks, so it cannot be changed here. The tracks themselves can, and they can be dragged onto a playlist.")
+    // The view shown when the stick was asked to be read again, shown again
+    // if the new list still has it; dropped as summaryPageToKeep is.
+    property string viewToKeep: ""
+    function showView(key) {
+        const fromRecordings = root.showingRecordings;
+        // First of all: the selection is not judged by "All tracks" on the way.
+        root.shownView = key;
+        root.showingRecordings = false;
+        root.selectedPlaylistIndex = 0;
+        root.shownPlaylist = "";
+        root.summaryPlaylist = "";
+        root.summaryPageToKeep = null;
+        root.viewToKeep = "";
+        root.forgetFolder();
+        scanController.showView(key);
+        if (fromRecordings && !scanController.busy) {
+            root.offerQueue();
+        }
+    }
+    // False when no view is to be kept, or the library has it no more.
+    function keepView() {
+        // The names changed without a read of the stick (a rename staged):
+        // the list is still the view's.
+        if (!scanController.busy) {
+            return root.viewShown;
+        }
+        // Picked while the stick is read, or before that.
+        const key = root.viewShown ? root.shownView : root.viewToKeep;
+        root.viewToKeep = "";
+        // A playlist the save just made is shown instead, as from any list.
+        if (key.length === 0 || scanController.viewRow(key).name === undefined
+                || (root.playlistToReveal.length > 0
+                    && scanController.playlistNames.indexOf(root.playlistToReveal) >= 0)) {
+            root.shownView = "";
+            return false;
+        }
+        root.showView(key);
+        return true;
+    }
     // Whether the folder shown may hold a track: a folder without
     // playlists, or whose playlists are all known to be empty, has nothing
     // to list, so it says so at once and offers no button.
@@ -540,7 +590,9 @@ Page {
         root.shownPlaylist = "";
         root.summaryPlaylist = "";
         root.shownFolder = path;
+        root.shownView = "";
         root.summaryPageToKeep = null;
+        root.viewToKeep = "";
         root.shownFolderPlaylists = playlists;
         root.folderTracksLoaded = false;
         root.folderRowsListed = false;
@@ -557,8 +609,13 @@ Page {
             root.folderRowsListed = true;
         }
     }
-    // Another list than a folder's is shown.
+    // Another list than a folder's or a view's is shown.
     function leaveFolder() {
+        root.shownView = "";
+        root.viewToKeep = "";
+        root.forgetFolder();
+    }
+    function forgetFolder() {
         root.shownFolder = "";
         root.shownFolderPlaylists = [];
         root.folderTracksLoaded = false;
@@ -4649,8 +4706,8 @@ Page {
         return found === undefined ? "" : found.path;
     }
     function playlistAfterSave() {
-        // Own Recordings, a folder and a summary page are kept as before.
-        if (root.showingRecordings || root.folderShown || root.summaryPageShown) {
+        // Own Recordings, a folder, a view and a summary page are kept as before.
+        if (root.showingRecordings || root.folderShown || root.viewShown || root.summaryPageShown) {
             return null;
         }
         const last = root.appSettingsController.lastPlaylistName;
@@ -4902,7 +4959,8 @@ Page {
     // one to another. A playlist by its path on the stick: one staged to be
     // renamed is the same list under both names.
     readonly property string selectionScope: root.listedLibrary + "\n"
-        + (root.showingRecordings ? "recordings"
+        + (root.viewShown ? "view " + root.shownView
+           : root.showingRecordings ? "recordings"
            : root.folderShown ? "folder " + root.shownFolder
            : "playlist " + scanController.playlistNameInScan(root.shownPlaylist))
         + (root.summaryPageShown ? "\nsummary" : "")
@@ -6264,6 +6322,7 @@ Page {
     // renamed one's new name included.
     readonly property string currentPlaylistLabel: root.showingRecordings ? "Own Recordings"
         : root.folderShown ? root.folderLabel
+        : root.viewShown ? root.viewLabel
         : root.shownPlaylist.length > 0 ? root.shownPlaylist : "All tracks"
 
     // How much of Browse's own row content fits once the panel above has
@@ -6332,6 +6391,7 @@ Page {
     // name it.
     readonly property string unsortedOrderName: root.showingRecordings
         ? "the playlist's own order, then the newest recording first"
+        : root.viewShown ? "album by album, in the order of the files"
         : root.shownPlaylist.length > 0 ? "the playlist's own order" : "the library's own order"
     readonly property bool sortedByColumn: root.columnSortKeys.indexOf(root.sortField) >= 0
 
@@ -6441,10 +6501,12 @@ Page {
         root.playlistToReveal = "";
         // The summary page comes back when the new list still has what it shows.
         root.summaryPageToKeep = root.heldSummaryPage();
+        const view = root.viewShown ? root.shownView : root.viewToKeep;
         selectedPlaylistIndex = 0;
         root.shownPlaylist = "";
         root.summaryPlaylist = "";
         root.leaveFolder();
+        root.viewToKeep = view;
         // Until the scan is done the list still holds the OLD library's
         // rows. A queue offered now would put this library's name on
         // them, and a track ending meanwhile would load the old
@@ -6547,7 +6609,7 @@ Page {
     // tracks of an imported folder's playlists wait for Save (#461).
     readonly property bool playlistColumnShown: root.folderListShown
         || (scanController.importNamesPlaylists === true && root.shownPlaylist.length === 0 && !root.folderShown
-            && !root.showingRecordings)
+            && !root.viewShown && !root.showingRecordings)
 
     // The rest of the track list's column geometry, read by the header row
     // and by every row under it, so the two cannot disagree. They used to
@@ -7493,7 +7555,8 @@ Page {
                 // Never over the panel, however little room there is.
                 clip: true
 
-                // Narrows the playlists below by name, and nothing else: the
+                // Narrows the playlists, artists and albums below by name, and
+                // nothing else: the
                 // track list keeps its own search (searchField).
                 FilterField {
                     id: playlistFilterField
@@ -7502,8 +7565,8 @@ Page {
                     Layout.rightMargin: Theme.tightSpacing
                     Layout.topMargin: Theme.tightSpacing
                     Layout.bottomMargin: Theme.tightSpacing
-                    placeholderText: "Filter playlists..."
-                    accessibleName: "Filter playlists"
+                    placeholderText: "Filter this list..."
+                    accessibleName: "Filter playlists, artists and albums"
                     clearText: "Clear playlist filter"
                     clearObjectName: "playlistFilterClearButton"
                 }
@@ -7570,8 +7633,12 @@ Page {
                     selectedIndex: root.selectedPlaylistIndex
                     onPlaylistPicked: (index, name) => root.selectPlaylist(index, name)
                     fixedRows: root.sidebarFixedRows
-                    shownFixedRow: root.showingRecordings ? "recordings" : root.shownPlaylist.length === 0 && !root.folderShown ? "all" : ""
+                    shownFixedRow: root.showingRecordings ? "recordings" : root.shownPlaylist.length === 0 && !root.folderShown
+                        && !root.viewShown ? "all" : ""
                     shownFolder: root.shownFolder
+                    shownView: root.shownView
+                    onViewPicked: key => root.showView(key)
+                    tracksDragged: root.dragging || trackDrag.confirming
                     onFolderPicked: (path, playlists) => root.showFolder(path, playlists)
                     onPlaylistPageRequested: (index, name) => root.showPlaylistPage(index, name)
                     onFolderPageRequested: (path, playlists) => root.showFolder(path, playlists)
@@ -7663,7 +7730,7 @@ Page {
                     summariesEnabled: !root.dragging && !trackDrag.confirming
 
                     // The fixed rows stay at the top whatever the filter, so
-                    // only they left means no playlist's name matched.
+                    // only they left means no name matched.
                     EmptyState {
                         objectName: "playlistFilterEmptyState"
                         // Over the list, not in its content, which is only as
@@ -7672,7 +7739,7 @@ Page {
                         visible: playlistFilterField.text.length > 0
                             && playlistSidebarList.count <= playlistSidebarList.fixedRowCount
                         iconName: "edit-find"
-                        text: "No playlists match."
+                        text: "No playlist, artist or album matches."
                     }
                 }
             }
@@ -7683,18 +7750,19 @@ Page {
             SplitView.fillWidth: true
             spacing: 0
 
-            // A folder's list cannot be changed: said by a badge over the
-            // header, with the why in its tooltip.
+            // A folder's list cannot be changed, nor an artist's or an
+            // album's: said by a badge over the header, with the why in its
+            // tooltip.
             RowLayout {
                 Layout.fillWidth: true
                 Layout.leftMargin: root.trackRowInset
                 Layout.rightMargin: root.trackRowInset
-                Layout.topMargin: root.folderListShown ? 4 : 0
-                visible: root.folderListShown
+                Layout.topMargin: visible ? 4 : 0
+                visible: root.folderListShown || root.viewShown
                 Rectangle {
                     id: folderReadOnlyBadge
                     objectName: "folderReadOnlyBadge"
-                    readonly property string tipText: root.folderReadOnlyText
+                    readonly property string tipText: root.viewShown ? root.viewReadOnlyText : root.folderReadOnlyText
                     implicitWidth: badgeLabel.implicitWidth + 2 * Theme.rowSpacing
                     implicitHeight: badgeLabel.implicitHeight + Theme.tightSpacing
                     radius: height / 2
@@ -8973,8 +9041,9 @@ Page {
                     objectName: "trackDropArea"
                     parent: trackListView
                     anchors.fill: parent
-                    // A folder's list takes nothing dropped on it.
-                    enabled: !root.folderShown
+                    // A folder's list takes nothing dropped on it, nor does a
+                    // view's.
+                    enabled: !root.folderShown && !root.viewShown
                     keys: ["seabass/track"]
                     // The page's drag card only, as the playlist rows.
                     onEntered: drag => {
@@ -9007,7 +9076,7 @@ Page {
                     parent: trackListView
                     anchors.fill: parent
                     // On Own Recordings the files go into its playlist.
-                    enabled: root.trackImportEnabled && !root.folderShown
+                    enabled: root.trackImportEnabled && !root.folderShown && !root.viewShown
                     keys: ["text/uri-list"]
                     // The place counts only where a row's place is its
                     // place in the playlist, and nothing staged moves it.

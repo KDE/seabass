@@ -97,7 +97,7 @@ TestCase {
         const list = sidebar(page);
         const rows = [];
         (function walk(item) {
-            if (item.fixedKind !== undefined && item.acceptsFileDrop !== undefined) {
+            if (item.fixedKind !== undefined && item.acceptsFileDrop !== undefined && item.isView !== true) {
                 rows.push(item);
             }
             for (let i = 0; i < item.children.length; ++i) {
