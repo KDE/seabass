@@ -493,7 +493,7 @@ int main()
         }();
         assert(!track.empty());
         const auto time = fs::last_write_time(track);
-        writeFile(track, std::string(fs::file_size(track), '#'), 0);
+        writeFile(track, std::string(fs::file_size(track), '#'), 1'700'000'000);
         fs::last_write_time(track, time);
         options.exact = true;
         options.earlierFailedFlush = EarlierFailedFlush{true, false};

@@ -23,6 +23,8 @@
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
+// Last: on Windows it brings in windows.h's macros.
+#include "disk_times.hpp"
 
 using seabass::application::FileMetadata;
 using seabass::domain::Mp3LeadIn;
@@ -520,9 +522,14 @@ int main(int argc, char **argv)
         seabass::infrastructure::setLastWriteTime(
             seabass::pathFromUtf8(modern),
             seabass::infrastructure::toFileClock(sys_seconds{seconds{1700000000}} + milliseconds{500}));
-        seabass::infrastructure::setLastWriteTime(
-            seabass::pathFromUtf8(old),
-            seabass::infrastructure::toFileClock(sys_seconds{seconds{-1}} + milliseconds{500}));
+        const bool before1970 = !seabass::testing::diskStartsIn1980(root14);
+        if (before1970) {
+            seabass::infrastructure::setLastWriteTime(
+                seabass::pathFromUtf8(old),
+                seabass::infrastructure::toFileClock(sys_seconds{seconds{-1}} + milliseconds{500}));
+        } else {
+            std::cout << "case 14: a time before 1970 NOT CHECKED here: this disk holds none before 1980\n";
+        }
         {
             MetadataCache cache(seabass::pathToUtf8(root14));
             cache.store(modern, sample());
@@ -540,7 +547,7 @@ int main(int argc, char **argv)
             written[(*fields)["path"]] = std::stoll((*fields)["mtime"]);
         }
         assert(written["Contents/modern.mp3"] == 1700000000);
-        assert(written["Contents/old.mp3"] == -1);
+        assert(!before1970 || written["Contents/old.mp3"] == -1);
         MetadataCache reloaded(seabass::pathToUtf8(root14));
         assert(reloaded.lookup(modern).has_value());
         assert(reloaded.lookup(old).has_value() && reloaded.lookup(old)->durationSeconds == 202.0);

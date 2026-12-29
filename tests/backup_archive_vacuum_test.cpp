@@ -120,6 +120,8 @@ std::string readFile(const fs::path &p)
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
 
+// `mtime` from 1980 on: FAT32 and exFAT hold nothing earlier, and Windows
+// refuses to set it there.
 void writeFile(const fs::path &p, const std::string &content, std::int64_t mtime)
 {
     fs::create_directories(p.parent_path());
@@ -1610,7 +1612,7 @@ int main()
         // What a backup off a failing stick holds: the main file whole, the
         // -wal only as far as it could be read.
         const fs::path halfWal = dir / "half.wal";
-        writeFile(halfWal, wholeWal.substr(0, wholeWal.size() / 2), 20);
+        writeFile(halfWal, wholeWal.substr(0, wholeWal.size() / 2), 1'700'000'000);
         const fs::path secondDb = dir / "fragmented2.db";
         makeFragmentedDb(secondDb);
         InMemoryArchiveFile archive2;
@@ -1778,7 +1780,7 @@ int main()
         PosixArchiveFile onDisk(zipPath, PosixArchiveFile::OpenMode::ReadOnly);
         Zip64Reader after = Zip64Reader::open(onDisk);
         const fs::path extracted = dir / "check.db";
-        writeFile(extracted, after.readEntryToString(*after.findEntry("Engine Library/Database2/vacuumed.db")), 20);
+        writeFile(extracted, after.readEntryToString(*after.findEntry("Engine Library/Database2/vacuumed.db")), 1'700'000'000);
         assert(rowCount(extracted) == 5);
         assert(freelistCount(extracted) == 0);
         std::cout << "case 25 (an entry named vacuumed.db cannot clash with the vacuum's output) OK\n";
@@ -1822,7 +1824,7 @@ int main()
         PosixArchiveFile onDisk(zipPath, PosixArchiveFile::OpenMode::ReadOnly);
         Zip64Reader after = Zip64Reader::open(onDisk);
         const fs::path extracted = dir / "check2.db";
-        writeFile(extracted, after.readEntryToString(*after.findEntry("Engine Library/Database2/m.db")), 20);
+        writeFile(extracted, after.readEntryToString(*after.findEntry("Engine Library/Database2/m.db")), 1'700'000'000);
         assert(rowCount(extracted) == 6);  // the log's row came through
         std::cout << "case 26 (the vacuum's source is opened read-only: closing it checkpoints nothing into the unpacked set) OK\n";
     }
@@ -1887,7 +1889,7 @@ int main()
         Zip64Reader after = Zip64Reader::open(vacuumed);
         assert(!after.findEntry("Engine Library/Database2/m.db-journal"));
         const fs::path extracted = dir / "check.db";
-        writeFile(extracted, after.readEntryToString(*after.findEntry("Engine Library/Database2/m.db")), 20);
+        writeFile(extracted, after.readEntryToString(*after.findEntry("Engine Library/Database2/m.db")), 1'700'000'000);
         assert(integrityCheck(extracted) == "ok");
         assert(rowCount(extracted) == 5);  // the interrupted transaction rolled back
         fs::remove_all(dir / "work");
@@ -2886,7 +2888,7 @@ int main()
         using namespace std::chrono;
         const fs::path dir = root / "asiderecord";
         const fs::path main = dir / "m.db";
-        writeFile(main, "aside record content", 0);
+        writeFile(main, "aside record content", 1'700'000'000);
         auto recordLines = [](const std::string &record) {
             std::istringstream in(record);
             std::vector<std::string> lines;

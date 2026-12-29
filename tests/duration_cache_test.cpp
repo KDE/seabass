@@ -24,6 +24,8 @@
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
+// Last: on Windows it brings in windows.h's macros.
+#include "disk_times.hpp"
 
 using seabass::infrastructure::local::DurationCache;
 namespace fs = std::filesystem;
@@ -387,9 +389,14 @@ int main()
         seabass::infrastructure::setLastWriteTime(
             seabass::pathFromUtf8(modern),
             seabass::infrastructure::toFileClock(sys_seconds{seconds{1700000000}} + milliseconds{500}));
-        seabass::infrastructure::setLastWriteTime(
-            seabass::pathFromUtf8(old),
-            seabass::infrastructure::toFileClock(sys_seconds{seconds{-1}} + milliseconds{500}));
+        const bool before1970 = !seabass::testing::diskStartsIn1980(root12);
+        if (before1970) {
+            seabass::infrastructure::setLastWriteTime(
+                seabass::pathFromUtf8(old),
+                seabass::infrastructure::toFileClock(sys_seconds{seconds{-1}} + milliseconds{500}));
+        } else {
+            std::cout << "case 12: a time before 1970 NOT CHECKED here: this disk holds none before 1980\n";
+        }
         {
             DurationCache cache(seabass::pathToUtf8(root12));
             cache.store(modern, 201.0);
@@ -405,7 +412,7 @@ int main()
             written[(*fields)["path"]] = std::stoll((*fields)["mtime"]);
         }
         assert(written["Contents/modern.mp3"] == 1700000000);
-        assert(written["Contents/old.mp3"] == -1);
+        assert(!before1970 || written["Contents/old.mp3"] == -1);
         DurationCache reloaded(seabass::pathToUtf8(root12));
         assert(reloaded.lookup(modern).has_value() && *reloaded.lookup(modern) == 201.0);
         assert(reloaded.lookup(old).has_value() && *reloaded.lookup(old) == 202.0);
