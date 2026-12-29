@@ -32,8 +32,12 @@ struct TrackView
     int count = 0;
     // The row after the last one inside it.
     std::size_t end = 0;
-    // What a filter looks in: the name as application::foldedText() has it.
+    // What a filter looks in: the name without its case and accents.
     QString folded;
+    // Why the list cannot be changed, and what order it is in, in words
+    // ("sorted by ..."), as the folder it is in has them.
+    QString readOnlyText;
+    QString orderName;
     // The tracks of a view by sourceId, in the order they are listed.
     std::vector<std::string> tracks;
 
@@ -48,8 +52,11 @@ public:
     static constexpr QChar Below{0x1f};
 
     // Built from the top: a folder takes what is added until closeFolder().
-    // `id` is the row's own among its siblings.
-    void openFolder(const QString &id, const QString &name);
+    // `id` is the row's own among its siblings, without a Below in it unless
+    // what follows one only tells rows of one name apart (current()). The
+    // texts are those of all the lists in it; empty: the folder's above it.
+    void openFolder(const QString &id, const QString &name, const QString &readOnlyText = {},
+                    const QString &orderName = {});
     void addView(const QString &id, const QString &name, std::vector<std::string> tracks);
     void closeFolder();
     // `counted` in place of the number of views in the folder just closed.
@@ -57,9 +64,13 @@ public:
 
     const std::vector<TrackView> &all() const { return m_rows; }
     const TrackView *find(const QString &key) const;
+    // `key`, or where it is gone the one row left that differs from it only
+    // in what told rows of one name apart: an album's artist is known to one
+    // library and not to another. Empty for none.
+    QString current(const QString &key) const;
     // The keys of the rows to list. With no filter: those not inside a folder
     // that `open` does not name. With one: every view whose name holds it, case
-    // aside, and the folders above those.
+    // and accents aside, and the folders above those.
     QStringList listed(const QStringList &open, const QString &filter) const;
 
     bool operator==(const TrackViews &other) const { return m_rows == other.m_rows; }
@@ -80,14 +91,15 @@ private:
 // as "No Artist" and "No Album". An artist tag is one name, however many
 // artists it names.
 //
-// An album is one view however many artists are on it. Albums of one name are
-// told apart by the album's artist. Tracks without one go by their folder,
-// except where the folders are only the artists' (Contents/<artist>/<album>,
-// as rekordbox lays a stick out): there the album is a compilation, and one,
-// when the artists have fewer than two tracks each on it, and otherwise an
-// album of each artist. Albums that share a name say whose they are.
+// An album is one view however many artists are on it, and all songs of one
+// album name are one album unless there is good evidence they are not: the
+// album's artist differs, or neither a folder nor an artist ties them together
+// and each part has enough songs to be an album (SongsToStandApart). In doubt
+// they stay together: an album in pieces is harder to make sense of than two
+// that share a row. Albums that share a name say whose they are.
 //
 // Takes no lock and touches nothing else: made on the thread that read them.
+inline constexpr std::size_t SongsToStandApart = 3;
 TrackViews makeTrackViews(const std::vector<domain::Track> &tracks);
 
 }  // namespace seabass::gui

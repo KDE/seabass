@@ -135,21 +135,29 @@ void albums()
                                 track("2", "Queen", "Greatest Hits", c + "Queen/Greatest Hits/2.mp3"),
                                 track("3", "Queen feat. Bowie", "Greatest Hits", c + "Queen feat. Bowie/Greatest Hits/3.mp3"),
                                 track("4", "ABBA", "greatest hits", c + "ABBA/Greatest Hits/1.mp3"),
-                                track("5", "ABBA", "greatest hits", c + "ABBA/Greatest Hits/2.mp3")}),
+                                track("5", "ABBA", "greatest hits", c + "ABBA/Greatest Hits/2.mp3"),
+                                track("6", "ABBA", "greatest hits", c + "ABBA/Greatest Hits/3.mp3")}),
                 "Albums"),
-         "greatest hits (ABBA): 4 5; Greatest Hits (Queen): 1 2 3", "two albums of one name, a guest among them");
+         "greatest hits (ABBA): 4 5 6; Greatest Hits (Queen): 1 2 3", "two albums of one name, a guest among them");
     // The album's artist decides, whatever the folders say; a track that
     // lacks it goes with the others of its folder.
     same(inside(makeTrackViews({track("1", "Ann", "Mix", "/m/a/1.mp3", "DJ One"), track("2", "Bob", "Mix", "/m/b/2.mp3", "dj one"),
                                 track("3", "Cid", "Mix", "/m/a/3.mp3", "DJ Two"), track("4", "Dan", "Mix", "/m/b/4.mp3")}),
                 "Albums"),
          "Mix (DJ One): 1 2 4; Mix (DJ Two): 3", "told apart by the album's artist");
-    // A music folder: a compilation has one folder, discs inside an album's
-    // are the album.
-    same(inside(makeTrackViews({track("1", "Ann", "Mix", "/m/One/Mix/CD1/1.mp3"), track("2", "Bob", "Mix", "/m/One/Mix/CD2/1.mp3"),
-                                track("3", "Cid", "Mix", "/m/Two/Mix/1.mp3"), track("4", "Dan", "Mix", "/m/Two/Mix/2.mp3")}),
+    // A music folder: each compilation has one folder, discs inside an
+    // album's are the album. Three songs each: two albums.
+    const auto mixes = [](const std::string &secondFolder) {
+        return makeTrackViews({track("1", "Ann", "Mix", "/m/One/Mix/CD1/1.mp3"), track("2", "Bob", "Mix", "/m/One/Mix/CD2/1.mp3"),
+                               track("3", "Cid", "Mix", "/m/One/Mix/CD2/2.mp3"), track("4", "Dan", "Mix", secondFolder + "/1.mp3"),
+                               track("5", "Eve", "Mix", secondFolder + "/2.mp3"), track("6", "Fay", "Mix", secondFolder + "/3.mp3")});
+    };
+    same(inside(mixes("/m/Two/Mix"), "Albums"), "Mix (One/Mix): 1 2 3; Mix (Two/Mix): 4 5 6", "told apart by the folder");
+    same(inside(mixes("/m/One/Mix/CD3"), "Albums"), "Mix: 1 2 3 4 5 6", "three discs are one album, disc by disc");
+    // An album called as a disc's folder is, one song each.
+    same(inside(makeTrackViews({track("1", "Ann", "CD1", c + "Ann/CD1/1.mp3"), track("2", "Bob", "CD1", c + "Bob/CD1/2.mp3")}),
                 "Albums"),
-         "Mix (One/Mix): 1 2; Mix (Two/Mix): 3 4", "told apart by the folder");
+         "CD1: 1 2", "an album called CD1");
     // A Windows path reads as any other, and a track without a file has none.
     same(inside(makeTrackViews({track("1", "Ann", "Mix", "E:\\Contents\\Ann\\Mix\\1.mp3"),
                                 track("2", "Bob", "Mix", "E:\\Contents\\Bob\\Mix\\1.mp3"), track("3", "Tidal", "Else")}),
@@ -157,11 +165,90 @@ void albums()
          "Else: 3; Mix: 1 2", "backslashes, and no file");
 }
 
+// `count` songs of `artist` on `album` in `folder`, ids from `first` on.
+void add(std::vector<Track> &tracks, int first, int count, const std::string &artist, const std::string &album,
+         const std::string &folder)
+{
+    for (int i = first; i < first + count; ++i) {
+        tracks.push_back(track(std::to_string(i), artist, album, folder + "/" + std::to_string(i) + ".mp3"));
+    }
+}
+
+// One row for each album name, unless the evidence for more is good.
+void oneAlbumInDoubt()
+{
+    const std::string c = "/media/S/Contents/";
+    const auto albumsOf = [](const std::vector<Track> &tracks) { return inside(makeTrackViews(tracks), "Albums"); };
+
+    // A guest named on one song of an album in the artist's own folder.
+    std::vector<Track> queen;
+    add(queen, 1, 2, "Queen", "Greatest Hits", "/Music/Queen/Greatest Hits");
+    add(queen, 3, 1, "Queen feat. Bowie", "Greatest Hits", "/Music/Queen/Greatest Hits");
+    same(albumsOf(queen), "Greatest Hits: 1 2 3", "a guest does not tear the album in the artist's folder");
+    add(queen, 4, 1, "Annie Lennox", "Greatest Hits", "/Music/Queen/Greatest Hits");
+    same(albumsOf(queen), "Greatest Hits: 1 2 3 4", "nor does a song by somebody else");
+
+    std::vector<Track> sampler;
+    for (int i = 0; i < 5; ++i) {
+        const std::string artist = std::string("Artist ") + static_cast<char>('A' + i);
+        add(sampler, 1 + 2 * i, 2, artist, "Sampler", c + artist + "/Sampler");
+    }
+    same(albumsOf(sampler), "Sampler: 1 2 3 4 5 6 7 8 9 10", "two songs of each artist are one sampler");
+    // One song more does not take it apart.
+    add(sampler, 11, 1, "Artist A", "Sampler", c + "Artist A/Sampler");
+    same(albumsOf(sampler), "Sampler: 1 2 3 4 5 6 7 8 9 10 11", "and three of one of them are too");
+
+    std::vector<Track> split;
+    add(split, 1, 2, "Ann", "Split", c + "Ann/Split");
+    add(split, 3, 2, "Bob", "Split", c + "Bob/Split");
+    same(albumsOf(split), "Split: 1 2 3 4", "a split EP");
+
+    std::vector<Track> guest;
+    add(guest, 1, 4, "Ann", "Album", c + "Ann/Album");
+    add(guest, 5, 1, "Bob & Ann", "Album", c + "Bob & Ann/Album");
+    same(albumsOf(guest), "Album: 1 2 3 4 5", "a guest named first");
+
+    // One EP sorted into folders by month, by one artist and then by several.
+    std::vector<Track> spread;
+    add(spread, 1, 3, "Ann", "EP", "/m/2026-01");
+    add(spread, 4, 3, "Ann", "EP", "/m/2026-02");
+    same(albumsOf(spread), "EP: 1 2 3 4 5 6", "an artist's EP over two folders");
+    spread.clear();
+    add(spread, 1, 3, "Ann", "EP", "/m/2026-01");
+    add(spread, 4, 2, "Bob", "EP", "/m/2026-02");
+    same(albumsOf(spread), "EP: 1 2 3 4 5", "too few in one of them to be sure");
+
+    std::vector<Track> hits;
+    add(hits, 10, 10, "ABBA", "Greatest Hits", c + "ABBA/Greatest Hits");
+    add(hits, 20, 10, "Eagles", "Greatest Hits", c + "Eagles/Greatest Hits");
+    add(hits, 30, 10, "Queen", "Greatest Hits", c + "Queen/Greatest Hits");
+    same(albumsOf(hits),
+         "Greatest Hits (ABBA): 10 11 12 13 14 15 16 17 18 19; Greatest Hits (Eagles): 20 21 22 23 24 25 26 27 28 29; "
+         "Greatest Hits (Queen): 30 31 32 33 34 35 36 37 38 39",
+         "three artists' albums of one name");
+
+    // Next to an album whose artist the library names: in doubt part of it,
+    // with songs enough an album of its own.
+    std::vector<Track> named;
+    add(named, 1, 3, "Ann", "Mix", c + "Ann/Mix");
+    for (Track &one : named) {
+        one.albumArtist = "DJ One";
+    }
+    add(named, 4, 1, "Bob", "Mix", c + "Bob/Mix");
+    same(albumsOf(named), "Mix: 1 2 3 4", "one song that lacks the album's artist");
+    add(named, 5, 2, "Bob", "Mix", c + "Bob/Mix");
+    same(albumsOf(named), "Mix (Bob): 4 5 6; Mix (DJ One): 1 2 3", "three of them");
+}
+
 void order()
 {
     const TrackViews views = makeTrackViews({track("1", "Ann", "Zoo", "/m/Zoo/02.mp3"), track("2", "Ann", "", "/m/loose.mp3"),
                                              track("3", "Ann", "Zoo", "/m/Zoo/01.mp3"), track("4", "Ann", "Bar", "/m/Bar/09.mp3")});
     same(inside(views, "Artists"), "Ann: 4 3 1 2", "album by album, file by file, then what is on none");
+    same(inside(makeTrackViews({track("1", "Ann", "Zoo", "/m/Zoo/10 x.mp3"), track("2", "Ann", "Zoo", "/m/Zoo/2 x.mp3"),
+                                track("3", "Ann", "Zoo", "/m/Zoo/B.mp3"), track("4", "Ann", "Zoo", "/m/Zoo/a.mp3")}),
+                "Albums"),
+         "Zoo: 2 1 4 3", "2 before 10, and case aside");
 }
 
 void listing()
@@ -173,7 +260,8 @@ void listing()
     same(names(views, views.listed(top, {})), "Artists|Bob|Kalt\xC3\x96r|No Artist|Albums|Even|Odd", "both open");
     same(names(views, views.listed({}, QString::fromUtf8("ALT\xC3\xB6"))), "Artists|Kalt\xC3\x96r",
          "a filter finds a name in a closed folder, case aside");
-    same(names(views, views.listed({}, "o")), "Artists|Bob|No Artist|Albums|Odd", "in both");
+    same(names(views, views.listed({}, "o")), "Artists|Bob|Kalt\xC3\x96r|No Artist|Albums|Odd", "in both");
+    same(names(views, views.listed({}, "kaltor")), "Artists|Kalt\xC3\x96r", "accents aside");
     same(names(views, views.listed({}, "even")), "Albums|Even", "a folder without a match is left out");
     same(names(views, views.listed({top[0]}, "zzz")), "", "nothing matches");
     same(names(views, views.listed({}, "albums")), "", "the names are searched, not the entries");
@@ -182,22 +270,53 @@ void listing()
 
     // Any depth: rekordbox's My Tags are a category's tags (#369).
     TrackViews tags;
-    tags.openFolder("tags", "My Tags");
+    tags.openFolder("tags", "My Tags", "Tagged in rekordbox.", "by title");
     tags.openFolder("1", "Genre");
     tags.addView("7", "House", {"1", "2"});
     tags.closeFolder();
-    tags.openFolder("2", "Situation");
+    tags.openFolder("2", "Situation", {}, "by date");
     tags.addView("8", "Warm Up", {"3"});
     tags.closeFolder();
     tags.closeFolder();
     const QString root = tags.all()[0].key;
     const QString genre = tags.all()[1].key;
     check(tags.all()[0].count == 2 && tags.all()[1].count == 1 && tags.all()[2].depth == 2, "folders in a folder");
+    const TrackView &house = tags.all()[2];
+    const TrackView &warmUp = tags.all()[4];
+    same(house.readOnlyText.toStdString() + "|" + house.orderName.toStdString(), "Tagged in rekordbox.|by title",
+         "a list has the words of the folder above");
+    same(warmUp.readOnlyText.toStdString() + "|" + warmUp.orderName.toStdString(), "Tagged in rekordbox.|by date",
+         "or its own folder's");
+    check(!views.all()[1].readOnlyText.isEmpty() && !views.all()[1].orderName.isEmpty(), "Artists has words");
     same(names(tags, tags.listed({}, {})), "My Tags", "closed");
     same(names(tags, tags.listed({genre}, {})), "My Tags", "what is open in a closed folder is not listed");
     same(names(tags, tags.listed({root}, {})), "My Tags|Genre|Situation", "one level");
     same(names(tags, tags.listed({root, genre}, {})), "My Tags|Genre|House|Situation", "two");
     same(names(tags, tags.listed({}, "warm")), "My Tags|Situation|Warm Up", "found with all that is above it");
+}
+
+// The library read again tells an album apart in another way: Engine names no
+// album's artist.
+void theSameAlbumLater()
+{
+    const auto keyOf = [](const TrackViews &views, const QString &name) {
+        for (const TrackView &row : views.all()) {
+            if (row.name == name) {
+                return row.key;
+            }
+        }
+        return QString();
+    };
+    const TrackViews named = makeTrackViews({track("1", "Ann", "Mix", "/m/a/1.mp3", "DJ One"), track("2", "Bob", "Else")});
+    const TrackViews unnamed = makeTrackViews({track("1", "Ann", "Mix", "/m/a/1.mp3"), track("2", "Bob", "Else")});
+    const QString key = keyOf(named, "Mix");
+    check(!key.isEmpty() && unnamed.find(key) == nullptr, "another key");
+    check(unnamed.current(key) == keyOf(unnamed, "Mix"), "the one album of the name is it");
+    check(named.current(key) == key, "itself while it is there");
+    check(unnamed.current(keyOf(named, "Artists") + TrackViews::Below + "cid").isEmpty(), "another artist is not");
+    check(unnamed.current({}).isEmpty(), "nor is nothing");
+    const TrackViews two = makeTrackViews({track("1", "Ann", "Mix", "/m/a/1.mp3", "DJ Two"), track("2", "Bob", "Mix", "/m/b/2.mp3", "DJ Three")});
+    check(two.current(key).isEmpty(), "two of the name are neither");
 }
 
 // A save that changes a rating, a genre, a comment or the cues leaves the
@@ -268,8 +387,10 @@ int main()
 {
     artists();
     albums();
+    oneAlbumInDoubt();
     order();
     listing();
+    theSameAlbumLater();
     unchanged();
     large();
     if (failures == 0) {

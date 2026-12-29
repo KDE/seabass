@@ -1758,6 +1758,8 @@ QVariantMap ScanController::viewRow(const QString &key) const
             {QStringLiteral("depth"), view->depth},
             {QStringLiteral("folder"), view->folder},
             {QStringLiteral("count"), view->count},
+            {QStringLiteral("readOnlyText"), view->readOnlyText},
+            {QStringLiteral("orderName"), view->orderName},
             {QStringLiteral("thumbnail"),
              cover.isEmpty() ? QString() : QStringLiteral("image://playlist-thumb/") + cover}};
 }

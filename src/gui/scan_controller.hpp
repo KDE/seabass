@@ -575,9 +575,11 @@ public:
     {
         return m_views.listed(open, filter);
     }
-    // One of them: {name, depth, folder, count, thumbnail}; count is of the
-    // tracks, or of the names in a folder. {} for a key there is no more.
+    // One of them: {name, depth, folder, count, thumbnail, readOnlyText,
+    // orderName}; count is of the tracks, or of the names in a folder. {} for a key there is no more.
     Q_INVOKABLE QVariantMap viewRow(const QString &key) const;
+    // The key the view has now (TrackViews::current()), "" for none.
+    Q_INVOKABLE QString currentView(const QString &key) const { return m_views.current(key); }
     // The tracks of a view, read only as a folder's: no staged edit shows in
     // it. In its own order ("playlist"), album by album and file by file. An
     // unknown key, or a folder's, lists nothing. filterByPlaylist(),

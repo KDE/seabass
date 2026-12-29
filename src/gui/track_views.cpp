@@ -4,6 +4,8 @@
 
 #include "track_views.hpp"
 
+#include <QCoreApplication>
+
 #include <algorithm>
 #include <limits>
 #include <map>
@@ -18,6 +20,44 @@
 namespace seabass::gui
 {
 
+namespace
+{
+
+// Without its accents, for the order and the filter.
+QString withoutAccents(const QString &folded)
+{
+    if (std::all_of(folded.begin(), folded.end(), [](QChar c) { return c.unicode() < 0x80; })) {
+        return folded;
+    }
+    QString plain;
+    plain.reserve(folded.size());
+    const QString apart = folded.normalized(QString::NormalizationForm_D);
+    for (const QChar c : apart) {
+        switch (c.unicode()) {
+        // Letters Unicode does not take apart.
+        case 0x00DF: plain += QLatin1String("ss"); break;
+        case 0x00E6: plain += QLatin1String("ae"); break;
+        case 0x0153: plain += QLatin1String("oe"); break;
+        case 0x00F8: plain += QLatin1Char('o'); break;
+        case 0x0142: plain += QLatin1Char('l'); break;
+        case 0x0111: plain += QLatin1Char('d'); break;
+        case 0x0131: plain += QLatin1Char('i'); break;
+        default:
+            if (c.category() != QChar::Mark_NonSpacing) {
+                plain += c;
+            }
+        }
+    }
+    return plain;
+}
+
+QString plainText(const std::string &text)
+{
+    return withoutAccents(QString::fromStdString(application::foldedText(text)));
+}
+
+}  // namespace
+
 QString TrackViews::keyFor(const QString &id) const
 {
     QString key = m_open.empty() ? QString(Mark) : m_rows[m_open.back()].key + Below;
@@ -25,9 +65,13 @@ QString TrackViews::keyFor(const QString &id) const
     return key;
 }
 
-void TrackViews::openFolder(const QString &id, const QString &name)
+void TrackViews::openFolder(const QString &id, const QString &name, const QString &readOnlyText,
+                            const QString &orderName)
 {
     TrackView row;
+    const TrackView *above = m_open.empty() ? nullptr : &m_rows[m_open.back()];
+    row.readOnlyText = readOnlyText.isEmpty() && above != nullptr ? above->readOnlyText : readOnlyText;
+    row.orderName = orderName.isEmpty() && above != nullptr ? above->orderName : orderName;
     row.key = keyFor(id);
     row.name = name;
     row.depth = static_cast<int>(m_open.size());
@@ -45,7 +89,11 @@ void TrackViews::addView(const QString &id, const QString &name, std::vector<std
     row.depth = static_cast<int>(m_open.size());
     row.count = static_cast<int>(tracks.size());
     row.end = m_rows.size() + 1;
-    row.folded = QString::fromStdString(application::foldedText(name.toStdString()));
+    row.folded = plainText(name.toStdString());
+    if (!m_open.empty()) {
+        row.readOnlyText = m_rows[m_open.back()].readOnlyText;
+        row.orderName = m_rows[m_open.back()].orderName;
+    }
     row.tracks = std::move(tracks);
     m_byKey.insert(row.key, m_rows.size());
     m_rows.push_back(std::move(row));
@@ -73,6 +121,28 @@ const TrackView *TrackViews::find(const QString &key) const
     return it == m_byKey.constEnd() ? nullptr : &m_rows[*it];
 }
 
+QString TrackViews::current(const QString &key) const
+{
+    if (m_byKey.contains(key)) {
+        return key;
+    }
+    const QString name = key.left(key.lastIndexOf(Below));
+    // Up to a folder: the name itself is gone.
+    if (name.isEmpty() || m_byKey.contains(name)) {
+        return {};
+    }
+    QString found;
+    for (const TrackView &row : m_rows) {
+        if (row.key.startsWith(name + Below)) {
+            if (!found.isEmpty()) {
+                return {};
+            }
+            found = row.key;
+        }
+    }
+    return found;
+}
+
 QStringList TrackViews::listed(const QStringList &open, const QString &filter) const
 {
     QStringList keys;
@@ -84,7 +154,7 @@ QStringList TrackViews::listed(const QStringList &open, const QString &filter) c
         }
         return keys;
     }
-    const QString wanted = QString::fromStdString(application::foldedText(filter.toStdString()));
+    const QString wanted = plainText(filter.toStdString());
     // The folders above the row looked at, and how many of them are listed.
     std::vector<const TrackView *> above;
     std::size_t aboveListed = 0;
@@ -119,34 +189,6 @@ std::string trimmed(const std::string &text)
         return {};
     }
     return text.substr(first, text.find_last_not_of(blanks) - first + 1);
-}
-
-// Without its accents, for the order alone.
-QString withoutAccents(const QString &folded)
-{
-    if (std::all_of(folded.begin(), folded.end(), [](QChar c) { return c.unicode() < 0x80; })) {
-        return folded;
-    }
-    QString plain;
-    plain.reserve(folded.size());
-    const QString apart = folded.normalized(QString::NormalizationForm_D);
-    for (const QChar c : apart) {
-        switch (c.unicode()) {
-        // Letters Unicode does not take apart.
-        case 0x00DF: plain += QLatin1String("ss"); break;
-        case 0x00E6: plain += QLatin1String("ae"); break;
-        case 0x0153: plain += QLatin1String("oe"); break;
-        case 0x00F8: plain += QLatin1Char('o'); break;
-        case 0x0142: plain += QLatin1Char('l'); break;
-        case 0x0111: plain += QLatin1Char('d'); break;
-        case 0x0131: plain += QLatin1Char('i'); break;
-        default:
-            if (c.category() != QChar::Mark_NonSpacing) {
-                plain += c;
-            }
-        }
-    }
-    return plain;
 }
 
 // Texts folded once however often they come: a library names an artist on
@@ -189,6 +231,27 @@ std::string commonSpelling(const std::vector<std::size_t> &tracks, Text text)
     return best == spelled.end() ? std::string() : best->first;
 }
 
+// A file's name for the order of files: case aside, and "2 x" before "10 x".
+std::string filePlaceOf(const std::string &path)
+{
+    const std::string folded = application::foldedText(path);
+    std::string place;
+    place.reserve(folded.size() + 4);
+    for (std::size_t i = 0; i < folded.size();) {
+        if (folded[i] < '0' || folded[i] > '9') {
+            place += folded[i++];
+            continue;
+        }
+        const std::size_t end = std::min(folded.find_first_not_of("0123456789", i), folded.size());
+        const std::size_t first = std::min(folded.find_first_not_of('0', i), end);
+        // As many digits as it has, then the digits.
+        place += static_cast<char>('0' + std::min<std::size_t>(end - first, 9));
+        place.append(folded, first, end - first);
+        i = end;
+    }
+    return place;
+}
+
 // "cd1", "disc 2", "disk-03": a folder inside an album's.
 bool isDiscFolder(const std::string &folded)
 {
@@ -221,7 +284,6 @@ std::string leadArtist(const std::string &folded)
 struct AlbumFolder
 {
     std::string key;     // the folder's application::normalizedPathKey
-    std::string artist;  // the folder above it, folded
     std::string shown;   // both, to tell two apart by
     std::string disc;    // the disc's folder in it ("CD1/"), for the order
     bool byPlayer = false;  // rekordbox or Engine DJ made it of the tags
@@ -234,22 +296,26 @@ AlbumFolder albumFolderOf(const std::string &folder)
     std::string whole = folder;
     std::replace(whole.begin(), whole.end(), '\\', '/');
     for (std::size_t from = 0; from <= whole.size();) {
-        const std::size_t to = std::min(whole.find('/', from), whole.size());
+        const std::size_t to = std::min(whole.find('/', from), whole.size());  // path-ok: a file's folders
         parts.push_back(whole.substr(from, to - from));
         from = to + 1;
-    }
-    while (parts.size() > 1 && isDiscFolder(application::foldedText(parts.back()))) {
-        whole.resize(whole.size() - parts.back().size() - 1);
-        result.disc = parts.back() + "/" + result.disc;
-        parts.pop_back();
     }
     const auto above = [&parts](std::size_t n) {
         return n < parts.size() ? application::foldedText(parts[parts.size() - 1 - n]) : std::string();
     };
+    // <artist>/<album>, as rekordbox and Engine DJ lay a stick out.
+    const auto byPlayer = [&above]() {
+        return above(2) == "contents" || (above(2) == "music" && above(3) == "engine library");
+    };
+    // Not of an album that is called "CD1" itself.
+    while (parts.size() > 1 && isDiscFolder(above(0)) && !byPlayer()) {
+        whole.resize(whole.size() - parts.back().size() - 1);
+        result.disc = parts.back() + "/" + result.disc;
+        parts.pop_back();
+    }
     result.key = application::normalizedPathKey(whole);
-    result.artist = above(1);
     result.shown = parts.size() > 1 ? parts[parts.size() - 2] + "/" + parts.back() : parts.back();
-    result.byPlayer = above(2) == "contents" || (above(2) == "music" && above(3) == "engine library");
+    result.byPlayer = byPlayer();
     return result;
 }
 
@@ -281,59 +347,84 @@ void sortByName(std::vector<Named> &names)
 class AlbumsOfOneName
 {
 public:
+    using Songs = std::vector<std::size_t>;
+
     AlbumsOfOneName(const std::vector<domain::Track> &tracks, FoldedTexts &folded) : m_tracks(tracks), m_folded(folded) {}
 
-    std::map<std::string, std::vector<std::size_t>> apart(const std::vector<std::size_t> &all)
+    std::map<std::string, Songs> apart(const Songs &all)
     {
-        std::map<std::string, std::vector<std::size_t>> albums;
-        std::unordered_map<std::string, std::set<std::string>> artistsOfFolder;
+        std::map<std::string, Songs> albums;
+        Songs rest;
+        // The album's artists named in a folder or for a lead artist.
+        std::unordered_map<std::string, std::set<std::string>> namedBy;
         for (const std::size_t i : all) {
-            if (const std::string &artist = m_folded(m_tracks[i].albumArtist); !artist.empty()) {
-                albums["a" + artist].push_back(i);
-                artistsOfFolder[folderOf(i).key].insert(artist);
-            }
-        }
-        std::map<std::string, std::vector<std::size_t>> byLead;
-        std::size_t filedByArtist = 0;
-        for (const std::size_t i : all) {
-            if (!m_folded(m_tracks[i].albumArtist).empty()) {
+            const std::string &artist = m_folded(m_tracks[i].albumArtist);
+            if (artist.empty()) {
+                rest.push_back(i);
                 continue;
             }
-            const AlbumFolder &folder = folderOf(i);
-            const std::string &artist = m_folded(m_tracks[i].artist);
-            // One track of an album whose others name the album's artist.
-            if (const auto known = artistsOfFolder.find(folder.key);
-                !folder.key.empty() && known != artistsOfFolder.end() && known->second.size() == 1) {
-                albums["a" + *known->second.begin()].push_back(i);
-            } else if (folder.byPlayer || (!artist.empty() && folder.artist == artist)) {
-                byLead[leadArtist(artist)].push_back(i);
-                ++filedByArtist;
+            albums["a" + artist].push_back(i);
+            if (const std::string folder = folderTie(i); !folder.empty()) {
+                namedBy[folder].insert(artist);
+            }
+            namedBy["l" + leadArtist(artist)].insert(artist);
+        }
+        const bool named = !albums.empty();
+
+        // The others by what ties them together. A part goes with the one
+        // album's artist its folder or its artist names.
+        std::map<std::string, Songs> parts;
+        for (auto &[what, songs] : tied(rest)) {
+            std::set<std::string> artists;
+            for (const std::size_t i : songs) {
+                for (const std::string &tie : {folderTie(i), artistTie(i)}) {
+                    if (const auto it = namedBy.find(tie); it != namedBy.end()) {
+                        artists.insert(it->second.begin(), it->second.end());
+                    }
+                }
+            }
+            if (artists.size() == 1) {
+                append(albums["a" + *artists.begin()], songs);
             } else {
-                albums["f" + folder.key].push_back(i);
+                parts.emplace(what, std::move(songs));
             }
         }
-        const bool compilation = byLead.size() > 1 && filedByArtist < 2 * byLead.size();
-        for (auto &[lead, theirs] : byLead) {
-            auto &album = albums[compilation ? std::string("c") : "l" + lead];
-            album.insert(album.end(), theirs.begin(), theirs.end());
+        if (parts.empty()) {
+            return albums;
+        }
+        const bool eachStandsApart = std::all_of(parts.begin(), parts.end(), [](const auto &part) {
+            return part.second.size() >= SongsToStandApart;
+        });
+        if (eachStandsApart && (named || parts.size() > 1)) {
+            albums.merge(parts);
+            return albums;
+        }
+        // In doubt together, and with the album there is if it is only one.
+        Songs &together = albums.size() == 1 ? albums.begin()->second : albums["c"];
+        for (const auto &[what, songs] : parts) {
+            append(together, songs);
         }
         return albums;
     }
 
     // Whose an album is, for one that shares its name.
-    std::string whose(const std::vector<std::size_t> &album)
+    std::string whose(const Songs &album)
     {
         std::string by = commonSpelling(album, [this](std::size_t i) { return m_tracks[i].albumArtist; });
         if (!by.empty()) {
             return by;
         }
-        std::set<std::string> leads;
+        // The artist of more than half of it: one song by somebody else does
+        // not make it anybody's.
+        std::map<std::string, Songs> byLead;
         for (const std::size_t i : album) {
-            leads.insert(leadArtist(m_folded(m_tracks[i].artist)));
+            byLead[leadArtist(m_folded(m_tracks[i].artist))].push_back(i);
         }
-        if (leads.size() == 1) {
-            by = commonSpelling(album, [this](std::size_t i) { return m_tracks[i].artist; });
-            return by.empty() ? std::string("No Artist") : by;
+        for (const auto &[lead, theirs] : byLead) {
+            if (2 * theirs.size() > album.size()) {
+                by = commonSpelling(theirs, [this](std::size_t i) { return m_tracks[i].artist; });
+                return by.empty() ? std::string("No Artist") : by;
+            }
         }
         return "Various Artists";
     }
@@ -356,10 +447,64 @@ public:
     {
         const std::string &path = m_tracks[track].filePath;
         const std::size_t cut = path.find_last_of("/\\");
-        return cut == std::string::npos ? path : folderOf(track).disc + path.substr(cut + 1);
+        return filePlaceOf(cut == std::string::npos ? path : folderOf(track).disc + path.substr(cut + 1));
     }
 
 private:
+    static void append(Songs &to, const Songs &songs) { to.insert(to.end(), songs.begin(), songs.end()); }
+
+    // What a song has in common with others of its album; empty for nothing.
+    // A player's folder says no more than the artist does.
+    std::string folderTie(std::size_t track)
+    {
+        const AlbumFolder &folder = folderOf(track);
+        return folder.key.empty() || folder.byPlayer ? std::string() : "f" + folder.key;
+    }
+    std::string artistTie(std::size_t track)
+    {
+        const std::string &artist = m_folded(m_tracks[track].artist);
+        return artist.empty() ? std::string() : "l" + leadArtist(artist);
+    }
+
+    // The songs in parts that share no folder and no lead artist, each by the
+    // first of its ties.
+    std::map<std::string, Songs> tied(const Songs &songs)
+    {
+        // Each song points at one of its part, the part's first at itself.
+        Songs towards(songs.size());
+        const auto firstOf = [&towards](std::size_t at) {
+            while (towards[at] != at) {
+                towards[at] = towards[towards[at]];
+                at = towards[at];
+            }
+            return at;
+        };
+        std::map<std::string, std::size_t> byTie;
+        for (std::size_t at = 0; at < songs.size(); ++at) {
+            towards[at] = at;
+            for (const std::string &tie : {folderTie(songs[at]), artistTie(songs[at])}) {
+                if (tie.empty()) {
+                    continue;
+                }
+                const auto [it, isNew] = byTie.try_emplace(tie, at);
+                if (!isNew) {
+                    towards[firstOf(at)] = firstOf(it->second);
+                }
+            }
+        }
+        std::unordered_map<std::size_t, std::string> nameOf;
+        for (const auto &[tie, at] : byTie) {
+            nameOf.try_emplace(firstOf(at), tie);
+        }
+        std::map<std::string, Songs> parts;
+        for (std::size_t at = 0; at < songs.size(); ++at) {
+            // Those without any tie are one part, under "".
+            const auto name = nameOf.find(firstOf(at));
+            parts[name == nameOf.end() ? std::string() : name->second].push_back(songs[at]);
+        }
+        return parts;
+    }
+
     const std::vector<domain::Track> &m_tracks;
     FoldedTexts &m_folded;
     std::unordered_map<std::string, AlbumFolder> m_folders;
@@ -448,7 +593,7 @@ TrackViews makeTrackViews(const std::vector<domain::Track> &tracks)
         }
     }
     for (const std::size_t i : withoutAlbum) {
-        filePlace[i] = tracks[i].filePath;
+        filePlace[i] = filePlaceOf(tracks[i].filePath);
     }
     const auto idsInOrder = [&](std::vector<std::size_t> &rows) {
         std::sort(rows.begin(), rows.end(), [&](std::size_t a, std::size_t b) {
@@ -463,7 +608,12 @@ TrackViews makeTrackViews(const std::vector<domain::Track> &tracks)
     };
     const auto addAll = [&](const QString &id, const QString &name, std::vector<Named> &rows,
                             std::vector<std::size_t> &without, const QString &withoutName) {
-        views.openFolder(id, name);
+        views.openFolder(id, name,
+                         QCoreApplication::translate("TrackViews",
+                                                     "Seabass makes this list from the tags of the tracks, so it cannot be "
+                                                     "changed here. The tracks themselves can, and they can be dragged onto "
+                                                     "a playlist."),
+                         QCoreApplication::translate("TrackViews", "album by album, in the order of the files"));
         for (Named &row : rows) {
             views.addView(QString::fromStdString(row.id), row.name, idsInOrder(row.tracks));
         }
