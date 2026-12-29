@@ -74,7 +74,8 @@ public:
     // so is Eject. `sourceRoot`, the stick the job reads from (a restore's
     // archive), is held as "<purpose>-source", and the other libraries of
     // the hold carry that purpose for the wording. A write hold whose
-    // `writePaths` or `jobRoot` lie on a stick another job has is refused.
+    // `writePaths` or `jobRoot` lie on a stick another job has is refused,
+    // and so is a job whose `sourceRoot` does.
     // Let go of with the locks, also when the hold is destroyed (a throw,
     // a cancel, a page closed).
     // `succeeded`: the write is known to have finished well, so a pull

@@ -164,6 +164,23 @@ std::optional<DirectWriteHold::Refusal> DirectWriteHold::acquire(const QStringLi
             m_retry = nullptr;
             return Refusal{Refusal::Kind::HeldInProcess, {}, sentence};
         }
+        // Nor is anything read from a stick whose files another job replaces:
+        // a restore from a backup on it would also keep it closed to readers
+        // for as long as the restore runs (#623). Before this job holds it.
+        if (const auto job = infrastructure::StickJobGate::instance().jobAt(pathFromQString(sourceRoot))) {
+            QString name = pathToQString(pathFromQString(sourceRoot).filename());
+            if (name.isEmpty()) {
+                name = QStringLiteral("this stick");
+            }
+            const QString sentence = EditSessionRegistry::jobRefusalSentence(QString::fromStdString(job->purpose), name,
+                                                                             QStringLiteral("restoreFrom"));
+            const QString id = libraryIds.value(0);
+            emit registry->directWriteRefused(id, sentence, QStringLiteral("held"));
+            releaseNothingWritten();
+            m_refusedLibraryId = id;
+            m_retry = nullptr;
+            return Refusal{Refusal::Kind::HeldInProcess, {}, sentence};
+        }
         // A drive a backup writes its archive to, noted by its places
         // (#371): it may have no library whose lock would refuse this.
         for (const QString &place : places) {

@@ -2638,6 +2638,31 @@ int main(int argc, char **argv)
             restore.release();
             assert(registry->readRefusedPlaces().isEmpty() && registry->readRefusal(targetRoot, QStringLiteral("leave")).isEmpty());
             assert(registry->ejectRefusal(sourceRoot).isEmpty() && registry->ejectRefusal(targetRoot).isEmpty());
+
+            // While a copy replaces what is on the backup's stick, a restore
+            // from there does not start (#623): it would read files as they
+            // are replaced, and keep the stick closed after the copy.
+            Hold copy;
+            assert(!copy.acquire({QStringLiteral("lib-copied-from"), sourceId}, QString()).has_value());
+            copy.refuseReadsForCopyOnto(sourceRoot);
+            Hold early;
+            const auto refused = early.acquire({targetId}, QString(), {}, {}, {}, Hold::Kind::Exclusive, {},
+                                               QStringLiteral("restore"), targetRoot, sourceRoot);
+            assert(refused.has_value() && "a restore from the stick copied onto does not start");
+            if (refused->message
+                != QStringLiteral("Seabass is copying a library onto stick-restore-archive right now. Restore the "
+                                  "backup on it when the copy is done, or cancel the copy.")) {
+                std::cerr << "restore from the copy's target said: " << refused->message.toStdString() << "\n";
+                assert(false && "says why, and when");
+            }
+            assert(!early.held() && !early.holdsStickJob() && !StickJobGate::instance().holds(target));
+            copy.release();
+            assert(registry->readRefusedPlaces().isEmpty() && !StickJobGate::instance().holds(source)
+                   && "the copy over, its stick is read again");
+            assert(!early.acquire({targetId}, QString(), {}, {}, {}, Hold::Kind::Exclusive, {},
+                                  QStringLiteral("restore"), targetRoot, sourceRoot)
+                        .has_value());
+            early.release();
             fs::remove_all(target);
             fs::remove_all(source);
         }
