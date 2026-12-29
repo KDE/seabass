@@ -701,6 +701,8 @@ int main()
         const fs::path dest = root / ("analysed-dest-" + version) / "Engine Library";
         fs::create_directories(source.parent_path());
         std::int64_t id = 0;
+        std::vector<std::optional<djinterop::hot_cue>> cuesBefore;
+        std::vector<std::optional<djinterop::loop>> loopsBefore;
         {
             auto db = djinterop::engine::create_database(seabass::pathToUtf8(source), schema);
             djinterop::track_snapshot snapshot;
@@ -711,29 +713,46 @@ int main()
             snapshot.duration = std::chrono::milliseconds(120000);
             snapshot.bpm = 120.0;
             snapshot.beatgrid = {{-4, -2.0 * 22050}, {236, 238.0 * 22050}};
-            snapshot.waveform =
-                std::vector<djinterop::waveform_entry>(1024, djinterop::waveform_entry{{10, 255}, {20, 255}, {30, 255}});
+            // No two parts alike, so a wrong or a cut one is seen.
+            for (unsigned i = 0; i < 1024; ++i) {
+                const unsigned mixed = (i * 2654435761u) >> 8;
+                snapshot.waveform.push_back(djinterop::waveform_entry{{static_cast<std::uint8_t>(mixed), 255},
+                                                                      {static_cast<std::uint8_t>(mixed >> 8), 255},
+                                                                      {static_cast<std::uint8_t>(mixed >> 16), 255}});
+            }
             auto track = db.create_track(snapshot);
             id = track.id();
             djinterop::hot_cue cue;
             cue.label = "Wintercue";
             cue.sample_offset = 44100.0;
+            cue.color = djinterop::pad_color{0x12, 0x34, 0x56, 0xFF};
             track.set_hot_cue_at(2, cue);
             djinterop::loop loop;
             loop.label = "Winterloop";
             loop.start_sample_offset = 88200.0;
             loop.end_sample_offset = 176400.0;
+            loop.color = djinterop::pad_color{0x65, 0x43, 0x21, 0xFF};
             track.set_loop_at(1, loop);
+            cuesBefore = track.hot_cues();
+            loopsBefore = track.loops();
         }
         const fs::path sourceDb = source / "Database2" / "m.db";
         rowsOf(sourceDb, "UPDATE Track SET streamingSource = 'Beatport LINK', "
                          "uri = 'streaming://Beatport%20LINK/Track/918273645'");
         const bool inTrack = !rowsOf(sourceDb, "SELECT 1 FROM pragma_table_xinfo('Track') WHERE name = 'quickCues'").empty();
         assert(inTrack == (version[0] == '2'));
-        const std::string packed = "SELECT hex(trackData) || ' ' || hex(overviewWaveFormData) || ' ' || hex(beatData) FROM "
-            + std::string(inTrack ? "Track" : "PerformanceData");
+        const std::string table = inTrack ? "Track" : "PerformanceData";
+        // All five are there to be lost, in every one of these schemas.
+        for (const char *column : {"trackData", "overviewWaveFormData", "beatData", "quickCues", "loops"}) {
+            const auto bytes = rowsOf(sourceDb, std::string("SELECT coalesce(length(") + column + "), 0) FROM " + table);
+            if (bytes.size() != 1 || bytes[0] == "0") {
+                std::cerr << version << ": " << table << "." << column << " is empty before the export\n";
+            }
+            assert(bytes.size() == 1 && bytes[0] != "0");
+        }
+        const std::string packed =
+            "SELECT hex(trackData) || ' ' || hex(overviewWaveFormData) || ' ' || hex(beatData) FROM " + table;
         const auto packedBefore = rowsOf(sourceDb, packed);
-        assert(packedBefore.size() == 1 && packedBefore[0].find("  ") == std::string::npos && packedBefore[0].size() > 1000);
         const auto before = filledColumns(sourceDb);
 
         const auto result = anonymizeEngineLibrary(seabass::pathToUtf8(source), seabass::pathToUtf8(dest));
@@ -746,12 +765,17 @@ int main()
         auto db = djinterop::engine::load_database(seabass::pathToUtf8(dest));
         const auto track = db.track_by_id(id);
         assert(track.has_value());
-        const auto cues = track->hot_cues();
+        // Of the cues and the loops the names change, and nothing else.
+        auto cues = track->hot_cues();
         assert(cues.size() > 2 && cues[2] && cues[2]->sample_offset == 44100.0 && cues[2]->label.rfind("Cue ", 0) == 0);
-        const auto loops = track->loops();
+        cues[2]->label = "Wintercue";
+        assert(cues == cuesBefore);
+        auto loops = track->loops();
         assert(loops.size() > 1 && loops[1] && loops[1]->start_sample_offset == 88200.0
                && loops[1]->end_sample_offset == 176400.0 && loops[1]->label.rfind("Cue ", 0) == 0);
-        assert(track->beatgrid().size() == 2 && !track->waveform().empty());
+        loops[1]->label = "Winterloop";
+        assert(loops == loopsBefore);
+        assert(track->beatgrid().size() == 2 && track->waveform().size() == 1024);
         assert(rowsOf(exported, "SELECT uri FROM Track")[0] == "streaming://Beatport%20LINK/Track/" + std::to_string(id));
         std::cout << "case 17 (" << version << ": cues, loops, beat grid, waveform and the service's name stay) OK\n";
     }
