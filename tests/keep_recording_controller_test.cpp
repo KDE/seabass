@@ -706,16 +706,20 @@ void folderOnTheStick(const QString &scratch)
     // A link the filesystem follows: on Windows a junction, not the
     // shortcut file QFile::link() makes there, which no path goes through.
     const QString link = scratch + QStringLiteral("/link to the stick");
-    const std::string notLinked = seabass::testing::linkFolder(seabass::gui::pathFromQString(stick),
-                                                               seabass::gui::pathFromQString(link));
-    check(notLinked.empty(), "a link to the stick is made (" + notLinked + ")");
-    check(refused(link + QStringLiteral("/Own Recordings")), "a folder reached through a link to the stick is refused: "
-                                                                 + controller.folderProblem(link + QStringLiteral("/Own Recordings")).toStdString());
-    // Taken away at once: the scratch folder's removal is not to go
-    // through it into the stick.
-    if (notLinked.empty()) {
-        const std::string notUnlinked = seabass::testing::unlinkFolder(seabass::gui::pathFromQString(link));
-        check(notUnlinked.empty(), "the link is taken away (" + notUnlinked + ")");
+    if (seabass::testing::diskHoldsNoLinks(seabass::gui::pathFromQString(scratch))) {
+        std::cout << "a folder reached through a link to the stick: NOT CHECKED here, this disk holds no links\n";
+    } else {
+        const std::string notLinked = seabass::testing::linkFolder(seabass::gui::pathFromQString(stick),
+                                                                   seabass::gui::pathFromQString(link));
+        check(notLinked.empty(), "a link to the stick is made (" + notLinked + ")");
+        check(refused(link + QStringLiteral("/Own Recordings")), "a folder reached through a link to the stick is refused: "
+                                                                     + controller.folderProblem(link + QStringLiteral("/Own Recordings")).toStdString());
+        // Taken away at once: the scratch folder's removal is not to go
+        // through it into the stick.
+        if (notLinked.empty()) {
+            const std::string notUnlinked = seabass::testing::unlinkFolder(seabass::gui::pathFromQString(link));
+            check(notUnlinked.empty(), "the link is taken away (" + notUnlinked + ")");
+        }
     }
     check(controller.folderProblem(stick + QStringLiteral("/Sessions")).contains(QStringLiteral("onto this computer")),
           "and the form says where the FLAC goes: " + controller.folderProblem(stick).toStdString());

@@ -117,9 +117,13 @@ int main()
         // junction); libstdc++ on Linux and libc++ do not.
         const fs::path outside = root / "outside-the-work-folder";
         writeFile(outside / "kept.txt", "the user's own file");
-        assert(seabass::testing::linkFolder(outside, seabass::application::VacuumStickBackup::workingPathFor(main)
-                                                         / "set-0" / "to-outside")
-                   .empty());
+        if (seabass::testing::diskHoldsNoLinks(root)) {
+            std::cout << "case 3: a link in the working folder NOT CHECKED here: this disk holds no links\n";
+        } else {
+            assert(seabass::testing::linkFolder(outside, seabass::application::VacuumStickBackup::workingPathFor(main)
+                                                             / "set-0" / "to-outside")
+                       .empty());
+        }
         const DeleteStickBackupResult deleted = ManageStickBackups::remove(main);
         assert(deleted.status == DeleteStickBackupResult::Status::Deleted);
         assert(!fs::exists(main));

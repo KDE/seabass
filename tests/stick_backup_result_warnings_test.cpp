@@ -119,18 +119,23 @@ void finishedWithWarningsSaysSo()
     // link and says so. linkFile() makes a real file link on every platform
     // (CreateSymbolicLinkW on Windows, where std::filesystem::create_symlink
     // makes none); a check that cannot make its link has checked nothing.
-    const std::string notLinked =
-        seabass::testing::linkFile(f.stick / "Contents" / "a.mp3", f.stick / "Contents" / "link.mp3");
-    expect(notLinked.empty(), "warnings case: the link is made on this platform", notLinked);
-    const int expectedWarnings = 2;
+    // On a disk that holds no links the catalog's warning is the only one.
+    const bool noLinks = seabass::testing::diskHoldsNoLinks(f.stick);
+    if (noLinks) {
+        std::cout << "warnings case: a skipped link as the second warning, and the plural, NOT CHECKED here: "
+                     "this disk holds no links\n";
+    } else {
+        const std::string notLinked =
+            seabass::testing::linkFile(f.stick / "Contents" / "a.mp3", f.stick / "Contents" / "link.mp3");
+        expect(notLinked.empty(), "warnings case: the link is made on this platform", notLinked);
+    }
     f.open(QStringLiteral("MYSTICK"), f.stick / "PIONEER", {});
     f.backUpAndSettle();
     const QString message = f.page->statusMessage();
     expect(f.page->errorMessage().isEmpty(), "warnings case: the run is no error", f.page->errorMessage().toStdString());
     expect(has(message, "warning"), "warnings case: the result says the backup finished with warnings, not just done",
            message.toStdString());
-    expect(message.contains(QStringLiteral("finished with ") + QString::number(expectedWarnings)
-                            + QStringLiteral(" warnings:")),
+    expect(message.contains(noLinks ? QStringLiteral("finished with 1 warning:") : QStringLiteral("finished with 2 warnings:")),
            "warnings case: the result says how many warnings, as a real plural (\"2 warnings\", not \"2 warning(s)\")",
            message.toStdString());
     expect(!has(message, "warning(s)"), "warnings case: no lazy \"warning(s)\"", message.toStdString());
@@ -170,6 +175,11 @@ void cleanRunStillSaysDone()
 void nothingToDoStillSaysWarnings()
 {
     Fixture f;
+    if (seabass::testing::diskHoldsNoLinks(f.stick)) {
+        // The skipped link is the one warning such a run has.
+        std::cout << "nothing-to-do case: NOT CHECKED here, this disk holds no links\n";
+        return;
+    }
     writeFile(f.stick / "PIONEER" / "rekordbox" / "export.pdb", std::string(4096, 'p'));
     const std::string notLinked =
         seabass::testing::linkFile(f.stick / "Contents" / "a.mp3", f.stick / "Contents" / "link.mp3");
@@ -208,16 +218,23 @@ void partOfStickNotReadPlusWarningsKeepsItsOwnWords()
     fs::create_directories(f.stick / "PIONEER" / "rekordbox");
     fs::copy_file(catalog, f.stick / "PIONEER" / "rekordbox" / "export.pdb");
     writeFile(f.stick / "Contents" / "Album" / "b.mp3", std::string(100'000, 'b'));
-    const std::string notLinked =
-        seabass::testing::linkFile(f.stick / "Contents" / "a.mp3", f.stick / "Contents" / "link.mp3");
-    expect(notLinked.empty(), "part-not-read case: the link is made on this platform", notLinked);
+    const bool noLinks = seabass::testing::diskHoldsNoLinks(f.stick);
+    if (noLinks) {
+        std::cout << "part-not-read case: a skipped link as a warning beside it NOT CHECKED here: this disk holds no links\n";
+    } else {
+        const std::string notLinked =
+            seabass::testing::linkFile(f.stick / "Contents" / "a.mp3", f.stick / "Contents" / "link.mp3");
+        expect(notLinked.empty(), "part-not-read case: the link is made on this platform", notLinked);
+    }
     f.open(QStringLiteral("MYSTICK"), f.stick / "PIONEER", {});
     f.backUpAndSettle();
-    // The first run completed with the link as its one warning: the count
-    // says "1 warning", in the singular.
-    expect(f.page->statusMessage().contains(QStringLiteral("finished with 1 warning:")),
-           "part-not-read case: the first run says its one warning in the singular (\"1 warning\", not \"1 warning(s)\")",
-           f.page->statusMessage().toStdString());
+    if (!noLinks) {
+        // The first run completed with the link as its one warning: the count
+        // says "1 warning", in the singular.
+        expect(f.page->statusMessage().contains(QStringLiteral("finished with 1 warning:")),
+               "part-not-read case: the first run says its one warning in the singular (\"1 warning\", not \"1 warning(s)\")",
+               f.page->statusMessage().toStdString());
+    }
 
     // The next run cannot list Contents/Album: what the backup already has
     // from there is kept (partOfStickNotRead), and the link is still

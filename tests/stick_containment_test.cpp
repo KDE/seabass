@@ -121,11 +121,17 @@ int main()
         std::ofstream(stick / "top.mp3") << "on the stick";
         std::ofstream(stick / "notes.txt") << "a file, not a folder";
         std::ofstream(music / "original.mp3") << "the user's own file";
-        const std::string notLinked = seabass::testing::linkFolder(music, stick / "Contents" / "Linked");
-        if (!notLinked.empty()) {
-            std::cerr << notLinked << "\n";
+        const bool noLinks = seabass::testing::diskHoldsNoLinks(stick);
+        if (noLinks) {
+            std::cout << "stick_containment_test: a file reached through a linked folder NOT CHECKED here: "
+                         "this disk holds no links\n";
+        } else {
+            const std::string notLinked = seabass::testing::linkFolder(music, stick / "Contents" / "Linked");
+            if (!notLinked.empty()) {
+                std::cerr << notLinked << "\n";
+            }
+            assert(notLinked.empty() && "a check that cannot make its link has checked nothing");
         }
-        assert(notLinked.empty() && "a check that cannot make its link has checked nothing");
 
         const std::string root = pathToUtf8(stick);
         assert(foldersOnTheWay(pathToUtf8(stick / "Contents" / "Real" / "own.mp3"), root) == FoldersOnTheWay::SticksOwn);
@@ -133,8 +139,10 @@ int main()
         // The root spelled with a trailing separator is the same root.
         assert(foldersOnTheWay(pathToUtf8(stick / "Contents" / "Real" / "own.mp3"), root + "/")
                == FoldersOnTheWay::SticksOwn);
-        assert(foldersOnTheWay(pathToUtf8(stick / "Contents" / "Linked" / "original.mp3"), root)
-               == FoldersOnTheWay::ThroughLink);
+        if (!noLinks) {
+            assert(foldersOnTheWay(pathToUtf8(stick / "Contents" / "Linked" / "original.mp3"), root)
+                   == FoldersOnTheWay::ThroughLink);
+        }
         // ".." after a link leads to the target's parent, wherever that is.
         assert(foldersOnTheWay(pathToUtf8(stick / "Contents" / "Linked" / ".." / "Real" / "own.mp3"), root)
                == FoldersOnTheWay::CannotTell);
@@ -163,11 +171,15 @@ int main()
         std::cout << "stick_containment_test: the scratch folder " << (foldsCase ? "folds case" : "keeps case")
                   << "\n";
         const FoldersOnTheWay elsewhereUpper = foldsCase ? FoldersOnTheWay::ThroughLink : FoldersOnTheWay::CannotTell;
-        assert(foldersOnTheWay(pathToUtf8(linkedFile), upperRoot) == elsewhereUpper);
+        if (!noLinks) {
+            assert(foldersOnTheWay(pathToUtf8(linkedFile), upperRoot) == elsewhereUpper);
+        }
         assert(foldersOnTheWay(pathToUtf8(ownFile), upperRoot)
                == (foldsCase ? FoldersOnTheWay::SticksOwn : FoldersOnTheWay::CannotTell));
-        assert(foldersOnTheWay(pathToUtf8(linkedFile), root + "/") == FoldersOnTheWay::ThroughLink);
-        assert(foldersOnTheWay(pathToUtf8(linkedFile), root + "//") == FoldersOnTheWay::ThroughLink);
+        if (!noLinks) {
+            assert(foldersOnTheWay(pathToUtf8(linkedFile), root + "/") == FoldersOnTheWay::ThroughLink);
+            assert(foldersOnTheWay(pathToUtf8(linkedFile), root + "//") == FoldersOnTheWay::ThroughLink);
+        }
         // A root whose name ends in a space keys as the same root (the key
         // drops trailing spaces), so the spelling check calls the file
         // under it; but on POSIX it is another folder, and the file is not
@@ -180,8 +192,10 @@ int main()
         std::replace(backslashed.begin(), backslashed.end(), '/', '\\');
         std::string forward = pathToUtf8(linkedFile);
         std::replace(forward.begin(), forward.end(), '\\', '/');
-        assert(foldersOnTheWay(forward, backslashed) == FoldersOnTheWay::ThroughLink);
-        assert(foldersOnTheWay(pathToUtf8(linkedFile), backslashed + "\\") == FoldersOnTheWay::ThroughLink);
+        if (!noLinks) {
+            assert(foldersOnTheWay(forward, backslashed) == FoldersOnTheWay::ThroughLink);
+            assert(foldersOnTheWay(pathToUtf8(linkedFile), backslashed + "\\") == FoldersOnTheWay::ThroughLink);
+        }
         // Windows drops a trailing dot or space from a folder's name unless
         // the path carries the \\?\ prefix, which longPathSafe() adds by
         // length: the folder checked and the folder removed through could
@@ -240,8 +254,10 @@ int main()
         assert(foldersOnTheWay(beside, root) == FoldersOnTheWay::NotTheStick);
 #endif
 
-        const std::string notUnlinked = seabass::testing::unlinkFolder(stick / "Contents" / "Linked");
-        assert(notUnlinked.empty());
+        if (!noLinks) {
+            const std::string notUnlinked = seabass::testing::unlinkFolder(stick / "Contents" / "Linked");
+            assert(notUnlinked.empty());
+        }
         std::ifstream in(music / "original.mp3");
         std::string bytes;
         std::getline(in, bytes);

@@ -145,17 +145,22 @@ void sweep(const fs::path &root)
         writeFile(p, "bytes", old);
     }
     writeFile(youngEncode, "bytes", young);
-    const std::string notLinked = seabass::testing::linkFile(pointedTo, link);
-    check(notLinked.empty(), "the test made its link (" + notLinked + ")");
+    const bool noLinks = seabass::testing::diskHoldsNoLinks(dir);
+    if (noLinks) {
+        std::cout << "a link named like a leftover: NOT CHECKED here, this disk holds no links\n";
+    } else {
+        const std::string notLinked = seabass::testing::linkFile(pointedTo, link);
+        check(notLinked.empty(), "the test made its link (" + notLinked + ")");
 #if defined(_WIN32)
-    // The link itself as old as the leftovers, so that only its being a
-    // link keeps it: a file symlink made now is younger than a day, and a
-    // sweep that took it for a file would leave it for its age alone
-    // (#185: MinGW's library calls a file symlink a regular file).
-    if (notLinked.empty()) {
-        setOwnAge(link, old);
-    }
+        // The link itself as old as the leftovers, so that only its being a
+        // link keeps it: a file symlink made now is younger than a day, and a
+        // sweep that took it for a file would leave it for its age alone
+        // (#185: MinGW's library calls a file symlink a regular file).
+        if (notLinked.empty()) {
+            setOwnAge(link, old);
+        }
 #endif
+    }
     fs::create_directory(folderNamed);
     setFolderAge(folderNamed, old);
     check(fs::last_write_time(folderNamed) < fs::file_time_type::clock::now() - young,
@@ -184,9 +189,11 @@ void sweep(const fs::path &root)
     check(askedBusy, "the job registry is asked by the FLAC's name");
     check(fs::exists(notHex) && fs::exists(shortToken), "names without 16 hex digits: left");
     check(fs::exists(audioAfter) && fs::exists(music), "a name ending in .flac: left");
-    std::error_code linkEc;
-    check(seabass::infrastructure::isLink(link, linkEc) && !linkEc && fs::exists(pointedTo),
-          "a link named like a leftover: neither it nor what it points to");
+    if (!noLinks) {
+        std::error_code linkEc;
+        check(seabass::infrastructure::isLink(link, linkEc) && !linkEc && fs::exists(pointedTo),
+              "a link named like a leftover: neither it nor what it points to");
+    }
     check(fs::is_directory(folderNamed), "a folder named like a leftover: left");
     check(fs::exists(below), "a leftover in a folder below: not looked for");
 }

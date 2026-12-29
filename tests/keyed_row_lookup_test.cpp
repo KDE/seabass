@@ -119,6 +119,7 @@
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "engine_change_fixture.hpp"
+#include "folder_link.hpp"
 #include "scratch_path.hpp"
 
 #include <sqlite3.h>
@@ -749,30 +750,34 @@ int main(int argc, char **argv)
         // a junction for a plain folder; it also gave MSVC the disk's letter
         // case (section 11). No caller hands over a root and a file spelled
         // through two links: both come from one stick root.
-        const uint32_t linked = plantPdbRow(stick, "/Contents/Order/linked.mp3");
-        const fs::path link = testing::scratchRoot() / "keyed_row_lookup_link";
-        unlinkFolder(link);  // One left by an earlier process of this pid, if any.
-        const std::string notLinked = linkFolder(stick.at.root, link);
-        require(notLinked.empty(), "10: a link to the stick root: " + notLinked);
-        std::error_code resolvedEc;
-        const std::string resolved = pathToUtf8(fs::weakly_canonical(link, resolvedEc));
-        const std::string throughLink = pathToUtf8(link / "PIONEER");
-        std::vector<std::vector<uint32_t>> found;
-        for (const bool indexed : {true, false}) {
-            PdbRowWriter rows(stick.pdbFile);
-            rows.setIndexedForTesting(indexed);
-            found.push_back(rows.trackIdsForFile(throughLink, stick.file("Contents/Order/linked.mp3")));
-        }
-        // The link goes before any check can fail, so the scratch tree's
-        // removal at exit never meets it.
-        const std::string notUnlinked = unlinkFolder(link);
-        require(notUnlinked.empty(), "10: " + notUnlinked);
-        for (std::size_t i = 0; i < found.size(); ++i) {
-            const std::vector<std::int64_t> ids(found[i].begin(), found[i].end());
-            require(found[i].empty(), std::string("10: with the stick root given through a link, no row is found")
-                                          + (i == 0 ? " (indexed)" : " (walked)") + ", not " + listed(ids)
-                                          + " (row " + std::to_string(linked) + " is the target's); the link resolves to "
-                                          + (resolvedEc ? resolvedEc.message() : resolved));
+        if (testing::diskHoldsNoLinks(testing::scratchRoot())) {
+            std::cout << "case 10: the stick root given through a link NOT CHECKED here: this disk holds no links\n";
+        } else {
+            const uint32_t linked = plantPdbRow(stick, "/Contents/Order/linked.mp3");
+            const fs::path link = testing::scratchRoot() / "keyed_row_lookup_link";
+            unlinkFolder(link);  // One left by an earlier process of this pid, if any.
+            const std::string notLinked = linkFolder(stick.at.root, link);
+            require(notLinked.empty(), "10: a link to the stick root: " + notLinked);
+            std::error_code resolvedEc;
+            const std::string resolved = pathToUtf8(fs::weakly_canonical(link, resolvedEc));
+            const std::string throughLink = pathToUtf8(link / "PIONEER");
+            std::vector<std::vector<uint32_t>> found;
+            for (const bool indexed : {true, false}) {
+                PdbRowWriter rows(stick.pdbFile);
+                rows.setIndexedForTesting(indexed);
+                found.push_back(rows.trackIdsForFile(throughLink, stick.file("Contents/Order/linked.mp3")));
+            }
+            // The link goes before any check can fail, so the scratch tree's
+            // removal at exit never meets it.
+            const std::string notUnlinked = unlinkFolder(link);
+            require(notUnlinked.empty(), "10: " + notUnlinked);
+            for (std::size_t i = 0; i < found.size(); ++i) {
+                const std::vector<std::int64_t> ids(found[i].begin(), found[i].end());
+                require(found[i].empty(), std::string("10: with the stick root given through a link, no row is found")
+                                              + (i == 0 ? " (indexed)" : " (walked)") + ", not " + listed(ids)
+                                              + " (row " + std::to_string(linked) + " is the target's); the link resolves to "
+                                              + (resolvedEc ? resolvedEc.message() : resolved));
+            }
         }
     }
 
@@ -1224,7 +1229,10 @@ int main(int argc, char **argv)
     }
 
     // 15. The exact spelling is the caller's, never the filesystem's.
-    if (run(15)) {
+    if (run(15) && testing::diskHoldsNoLinks(stick.at.root)) {
+        std::cout << "case 15 (a file asked for through a link to a folder on the stick) NOT CHECKED here: "
+                     "this disk holds no links\n";
+    } else if (run(15)) {
         // A folder on the stick, and a link to it beside it (a junction on
         // Windows): the file asked for through the link is spelled
         // "SpelledLink", which std::filesystem::relative() made "Spelled",

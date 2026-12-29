@@ -642,7 +642,9 @@ int main()
     // written into the folder it leads to and stay there, as removing a
     // link removes only the link. Refused before anything is copied, with
     // a separator after the name too.
-    {
+    if (seabass::testing::diskHoldsNoLinks(root)) {
+        std::cout << "case 9 (an output folder that is a link) NOT CHECKED here: this disk holds no links\n";
+    } else {
         const fs::path elsewhere = root / "elsewhere";
         fs::create_directories(elsewhere);
         const fs::path link = root / "linked out";

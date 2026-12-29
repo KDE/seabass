@@ -107,6 +107,9 @@ void makeLink(const fs::path &target, const fs::path &at)
 
 int main()
 {
+    // The parts that need a link are left out, and named, on a disk that holds none.
+    const bool noLinks = seabass::testing::diskHoldsNoLinks(seabass::testing::scratchRoot());
+
     // ---- removeTreeBestEffort finishes where remove_all cannot ----
     {
         fs::path root = freshRoot("remove");
@@ -237,21 +240,27 @@ int main()
         writeThrough(root / "file.txt", "a file");
         fs::create_directories(root / "real");
 
-        makeLink(outside, root / "to-folder");
-        makeLink(root / "file.txt", root / "to-file");
-        fs::create_directories(root / "gone");
-        makeLink(root / "gone", root / "dangling");
-        fs::remove(root / "gone");
+        if (noLinks) {
+            std::cout << "case 5: links to a folder, to a file and to nothing NOT CHECKED here: this disk holds no links\n";
+        } else {
+            makeLink(outside, root / "to-folder");
+            makeLink(root / "file.txt", root / "to-file");
+            fs::create_directories(root / "gone");
+            makeLink(root / "gone", root / "dangling");
+            fs::remove(root / "gone");
+        }
 
         std::error_code ec;
         assert(folderKind(root / "real", ec) == FolderKind::RealFolder && !ec);
         assert(isRealFolder(root / "real", ec) && !ec);
-        assert(folderKind(root / "to-folder", ec) == FolderKind::Link && !ec);
-        assert(!isRealFolder(root / "to-folder", ec) && !ec);
-        assert(folderKind(root / "to-file", ec) == FolderKind::Link && !ec);
-        assert(folderKind(root / "dangling", ec) == FolderKind::Link && !ec);
-        assert(isLink(root / "to-folder", ec) && !ec);
-        assert(isLink(root / "dangling", ec) && !ec);
+        if (!noLinks) {
+            assert(folderKind(root / "to-folder", ec) == FolderKind::Link && !ec);
+            assert(!isRealFolder(root / "to-folder", ec) && !ec);
+            assert(folderKind(root / "to-file", ec) == FolderKind::Link && !ec);
+            assert(folderKind(root / "dangling", ec) == FolderKind::Link && !ec);
+            assert(isLink(root / "to-folder", ec) && !ec);
+            assert(isLink(root / "dangling", ec) && !ec);
+        }
         assert(!isLink(root / "file.txt", ec) && !ec);
         assert(!isLink(root / "real", ec) && !ec);
         assert(!isLink(root / "missing", ec) && !ec);
@@ -261,10 +270,12 @@ int main()
         // A trailing separator asks the system about what a name leads to
         // (lstat of "to-folder/" follows the link): folderKind answers for
         // the name all the same.
-        assert(folderKind(seabass::pathFromUtf8(seabass::pathToUtf8(root / "to-folder") + "/"), ec) == FolderKind::Link
-               && !ec);
-        assert(folderKind(seabass::pathFromUtf8(seabass::pathToUtf8(root / "to-folder") + "//"), ec) == FolderKind::Link
-               && !ec);
+        if (!noLinks) {
+            assert(folderKind(seabass::pathFromUtf8(seabass::pathToUtf8(root / "to-folder") + "/"), ec) == FolderKind::Link
+                   && !ec);
+            assert(folderKind(seabass::pathFromUtf8(seabass::pathToUtf8(root / "to-folder") + "//"), ec) == FolderKind::Link
+                   && !ec);
+        }
         assert(folderKind(seabass::pathFromUtf8(seabass::pathToUtf8(root / "real") + "/"), ec)
                    == FolderKind::RealFolder
                && !ec);
@@ -275,20 +286,22 @@ int main()
         const fs::path deep = makeDeepTree(root / "deep");
         assert(folderKind(deep, ec) == FolderKind::RealFolder && !ec);
 
-        // A symbolic link to a file, as linkFile() makes it on every
-        // toolchain: a link, though MinGW's library calls it a regular file.
-        const std::string notLinkedFile = seabass::testing::linkFile(root / "file.txt", root / "file-link.txt");
-        if (!notLinkedFile.empty()) {
-            std::cerr << "long_paths_test: " << notLinkedFile << "\n";
-        }
-        assert(notLinkedFile.empty());
-        assert(isLink(root / "file-link.txt", ec) && !ec);
-        assert(folderKind(root / "file-link.txt", ec) == FolderKind::Link && !ec);
-        fs::remove(root / "file-link.txt");
+        if (!noLinks) {
+            // A symbolic link to a file, as linkFile() makes it on every
+            // toolchain: a link, though MinGW's library calls it a regular file.
+            const std::string notLinkedFile = seabass::testing::linkFile(root / "file.txt", root / "file-link.txt");
+            if (!notLinkedFile.empty()) {
+                std::cerr << "long_paths_test: " << notLinkedFile << "\n";
+            }
+            assert(notLinkedFile.empty());
+            assert(isLink(root / "file-link.txt", ec) && !ec);
+            assert(folderKind(root / "file-link.txt", ec) == FolderKind::Link && !ec);
+            fs::remove(root / "file-link.txt");
 
-        for (const char *name : {"to-folder", "to-file", "dangling"}) {
-            const std::string why = seabass::testing::unlinkFolder(root / name);
-            assert(why.empty());
+            for (const char *name : {"to-folder", "to-file", "dangling"}) {
+                const std::string why = seabass::testing::unlinkFolder(root / name);
+                assert(why.empty());
+            }
         }
         assert(bytesOf(outside / "kept.mp3") == "the user's own file");
         assert(bytesOf(root / "file.txt") == "a file");
@@ -300,7 +313,9 @@ int main()
     // ---- removeTreeBestEffort never goes through a link (#186) ----
     // A link inside the tree is removed as the name it is; what it leads to
     // stays, whichever standard library the build has.
-    {
+    if (noLinks) {
+        std::cout << "case 6 (removeTreeBestEffort over a tree with links in it) NOT CHECKED here: this disk holds no links\n";
+    } else {
         fs::path root = freshRoot("remove_links");
         const fs::path outside = root / "outside";
         fs::create_directories(outside / "sub");
@@ -331,13 +346,17 @@ int main()
         fs::create_directories(outside);
         writeThrough(outside / "kept.mp3", "the user's own file");
         // The path handed in is itself a link: the name goes, the target stays.
-        makeLink(outside, root / "top-link");
-        const auto linkResult = removeTree(root / "top-link");
         std::error_code ec;
-        assert(linkResult.ok());
-        assert(linkResult.removed == 1);
-        assert(!fs::exists(fs::symlink_status(root / "top-link", ec)));
-        assert(bytesOf(outside / "kept.mp3") == "the user's own file");
+        if (noLinks) {
+            std::cout << "case 7: a link as the top path NOT CHECKED here: this disk holds no links\n";
+        } else {
+            makeLink(outside, root / "top-link");
+            const auto linkResult = removeTree(root / "top-link");
+            assert(linkResult.ok());
+            assert(linkResult.removed == 1);
+            assert(!fs::exists(fs::symlink_status(root / "top-link", ec)));
+            assert(bytesOf(outside / "kept.mp3") == "the user's own file");
+        }
 
         // A read-only file does not stop the removal.
         const fs::path tree = root / "tree";
@@ -390,32 +409,36 @@ int main()
         writeThrough(outside / "victim" / "kept-too.mp3", "another");
         const fs::path base = root / "base";
         fs::create_directories(base);
-        makeLink(outside, base / "door");
         std::error_code ec;
+        if (noLinks) {
+            std::cout << "case 9: a link on the way, and a root that is a link, NOT CHECKED here: this disk holds no links\n";
+        } else {
+            makeLink(outside, base / "door");
 
-        // A link in the middle, two folders up from the path and one up.
-        for (const fs::path &target : {base / "door" / "victim" / "sub", base / "door" / "victim",
-                                       base / "door" / "victim" / "sub" / ""}) {
-            const auto refused = removeTree(target, base);
-            assert(!refused.ok());
-            assert(refused.removed == 0);
-            assert(refused.error == TreeRemovalRefusal::ThroughLink);
-            assert(refused.failedAt == base / "door");
-            // The reason says it was a link, and which one.
-            const std::string why = refused.why();
-            assert(why.find("link") != std::string::npos);
-            assert(why.find(seabass::pathToUtf8(base / "door")) != std::string::npos);
+            // A link in the middle, two folders up from the path and one up.
+            for (const fs::path &target : {base / "door" / "victim" / "sub", base / "door" / "victim",
+                                           base / "door" / "victim" / "sub" / ""}) {
+                const auto refused = removeTree(target, base);
+                assert(!refused.ok());
+                assert(refused.removed == 0);
+                assert(refused.error == TreeRemovalRefusal::ThroughLink);
+                assert(refused.failedAt == base / "door");
+                // The reason says it was a link, and which one.
+                const std::string why = refused.why();
+                assert(why.find("link") != std::string::npos);
+                assert(why.find(seabass::pathToUtf8(base / "door")) != std::string::npos);
+            }
+            assert(removeTreeBestEffort(base / "door" / "victim", base) == 0);
+            assert(bytesOf(outside / "victim" / "sub" / "kept.mp3") == "the user's own file");
+            assert(bytesOf(outside / "victim" / "kept-too.mp3") == "another");
+
+            // The link at the end of the path is still removed as a name, also
+            // spelled with a trailing separator (lstat follows "door/").
+            const auto lastIsLink = removeTree(base / "door" / "", base);
+            assert(lastIsLink.ok() && lastIsLink.removed == 1);
+            assert(!fs::exists(fs::symlink_status(base / "door", ec)));
+            assert(bytesOf(outside / "victim" / "sub" / "kept.mp3") == "the user's own file");
         }
-        assert(removeTreeBestEffort(base / "door" / "victim", base) == 0);
-        assert(bytesOf(outside / "victim" / "sub" / "kept.mp3") == "the user's own file");
-        assert(bytesOf(outside / "victim" / "kept-too.mp3") == "another");
-
-        // The link at the end of the path is still removed as a name, also
-        // spelled with a trailing separator (lstat follows "door/").
-        const auto lastIsLink = removeTree(base / "door" / "", base);
-        assert(lastIsLink.ok() && lastIsLink.removed == 1);
-        assert(!fs::exists(fs::symlink_status(base / "door", ec)));
-        assert(bytesOf(outside / "victim" / "sub" / "kept.mp3") == "the user's own file");
 
         // Not inside the root: the root itself, a ".." on the way, elsewhere.
         fs::create_directories(base / "a");
@@ -429,19 +452,21 @@ int main()
         assert(bytesOf(root / "sibling" / "kept.txt") == "kept");
         assert(fs::is_directory(base / "a"));
 
-        // A root that is a link is the place the caller chose: what is in
-        // it goes, the link and the folder it leads to stay.
-        const fs::path realBase = root / "real-base";
-        fs::create_directories(realBase / "record" / "inner");
-        writeThrough(realBase / "record" / "inner" / "backup.zip", "zip");
-        makeLink(realBase, root / "linked-base");
-        const auto throughLinkedRoot = removeTree(root / "linked-base" / "record" / "inner", root / "linked-base");
-        assert(throughLinkedRoot.ok() && throughLinkedRoot.removed == 2);
-        const auto wholeRecord = removeTree(root / "linked-base" / "record", root / "linked-base");
-        assert(wholeRecord.ok() && wholeRecord.removed == 1);
-        assert(!fs::exists(realBase / "record", ec));
-        assert(fs::is_directory(realBase));
-        assert(fs::exists(fs::symlink_status(root / "linked-base", ec)));
+        if (!noLinks) {
+            // A root that is a link is the place the caller chose: what is in
+            // it goes, the link and the folder it leads to stay.
+            const fs::path realBase = root / "real-base";
+            fs::create_directories(realBase / "record" / "inner");
+            writeThrough(realBase / "record" / "inner" / "backup.zip", "zip");
+            makeLink(realBase, root / "linked-base");
+            const auto throughLinkedRoot = removeTree(root / "linked-base" / "record" / "inner", root / "linked-base");
+            assert(throughLinkedRoot.ok() && throughLinkedRoot.removed == 2);
+            const auto wholeRecord = removeTree(root / "linked-base" / "record", root / "linked-base");
+            assert(wholeRecord.ok() && wholeRecord.removed == 1);
+            assert(!fs::exists(realBase / "record", ec));
+            assert(fs::is_directory(realBase));
+            assert(fs::exists(fs::symlink_status(root / "linked-base", ec)));
+        }
 
         // Nothing there is nothing to remove, as for removeTree(path).
         const auto none = removeTree(base / "never" / "was", base);

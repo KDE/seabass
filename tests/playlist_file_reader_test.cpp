@@ -250,6 +250,21 @@ void testLinks(const fs::path &root)
     writeFile(tree / "real.mp3");
     writeFile(tree / "plain.mp3");
     writeFile(outside / "far.mp3", "0123456789");
+    if (seabass::testing::diskHoldsNoLinks(tree)) {
+        std::cout << "case 5: links in and out NOT CHECKED here: this disk holds no links\n";
+        // What is out of the tree by its own name is marked all the same.
+        const fs::path pl = tree / "list.xspf";
+        writeFile(pl, xspf("no links", {"plain.mp3", "../outside/far.mp3"}));
+        const ParsedPlaylist parsed = readPlaylistFile(u8(pl));
+        assert(parsed.refusal.empty() && parsed.entries.size() == 2);
+        const ResolvedPlaylist r = resolveOnDisk(pl, parsed, {u8(tree / "real.mp3"), u8(tree / "plain.mp3")}, tree);
+        assert(r.entries[0].match == EntryMatch::Exact);
+        assert(r.entries[1].match == EntryMatch::Outside);
+        assert(!entryIsOrdinary(r.entries[1].match) && entryNeedsCheck(r.entries[1].match));
+        assert(r.members().size() == 1 && r.members()[0] == u8(tree / "plain.mp3"));
+        assert(r.checkMembers().empty());
+        return;
+    }
     const std::string inLink = seabass::testing::linkFile(tree / "real.mp3", tree / "inlink.mp3");
     const std::string outLink = seabass::testing::linkFile(outside / "far.mp3", tree / "outlink.mp3");
     if (!inLink.empty() || !outLink.empty()) {

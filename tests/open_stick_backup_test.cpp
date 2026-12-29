@@ -315,7 +315,11 @@ int main(int argc, char **argv)
     // The leftovers an open clears first (<cache>.old from an interrupted
     // swap, <cache>.partial from an interrupted extraction) can hold a link.
     // It goes as a name: what it leads to is the user's own folder and stays.
-    {
+    // The link is made in the cache folder, on this computer's disk under
+    // ctest; by hand with no SEABASS_HOME it is on the scratch folder's.
+    if (seabass::testing::diskHoldsNoLinks(browseCache)) {
+        std::cout << "case 5f (links inside the leftovers) NOT CHECKED here: this disk holds no links\n";
+    } else {
         const fs::path outside = scratch / "outside-the-cache";
         fs::create_directories(outside / "sub");
         std::ofstream(outside / "kept.txt") << "the user's own file";
@@ -341,7 +345,9 @@ int main(int argc, char **argv)
     // and that folder may itself be a link (a cache folder the user moved to
     // another disk and linked back): the leftovers beside a cache reached
     // through it are still cleared, and the open still works (#186).
-    {
+    if (seabass::testing::diskHoldsNoLinks(browseCache)) {
+        std::cout << "case 5g (a cache folder that is a link) NOT CHECKED here: this disk holds no links\n";
+    } else {
         // On this computer's disk: the scratch folder may be on a stick, and FAT holds no link.
         const fs::path linkedCaches = fs::path(browseCache).concat("-through-a-link");
         assert(seabass::testing::linkFolder(browseCache, linkedCaches).empty());

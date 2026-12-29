@@ -333,7 +333,9 @@ int main()
     // why, and offers nothing; and a deletion scheduled through that
     // spelling anyway (a walk that regressed) is refused by the applier.
     // Both files behind the link keep every byte.
-    {
+    if (seabass::testing::diskHoldsNoLinks(seabass::testing::scratchRoot())) {
+        std::cout << "case 9 (a Contents folder linked elsewhere) NOT CHECKED here: this disk holds no links\n";
+    } else {
         const fs::path stick = seabass::testing::scratchRoot() / "seabass_stray_file_scan_test_linked";
         const fs::path music = seabass::testing::scratchRoot() / "seabass_stray_file_scan_test_music";
         fs::create_directories(stick);

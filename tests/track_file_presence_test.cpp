@@ -65,14 +65,18 @@ int main()
     check(!present(fs::path()), "a row with no path has no file");
 
     // A link to a folder that has since gone: dangling.
-    fs::create_directories(root / "target");
-    const std::string error = seabass::testing::linkFolder(root / "target", root / "dangling.mp3");
-    check(error.empty(), "the link could be made: " + error);
-    fs::remove(root / "target");
-    std::error_code ec;
-    check(fs::symlink_status(root / "dangling.mp3", ec).type() != fs::file_type::not_found,
-          "the dangling link is there to be judged");
-    check(!present(root / "dangling.mp3"), "a dangling link is not present");
+    if (seabass::testing::diskHoldsNoLinks(root)) {
+        std::cout << "a dangling link: NOT CHECKED here, this disk holds no links\n";
+    } else {
+        fs::create_directories(root / "target");
+        const std::string error = seabass::testing::linkFolder(root / "target", root / "dangling.mp3");
+        check(error.empty(), "the link could be made: " + error);
+        fs::remove(root / "target");
+        std::error_code ec;
+        check(fs::symlink_status(root / "dangling.mp3", ec).type() != fs::file_type::not_found,
+              "the dangling link is there to be judged");
+        check(!present(root / "dangling.mp3"), "a dangling link is not present");
+    }
 
     using seabass::infrastructure::Presence;
     check(presence(root / "regular.mp3") == Presence::There, "there");

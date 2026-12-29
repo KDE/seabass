@@ -1326,7 +1326,10 @@ int main(int argc, char **argv)
     //     would happen in the user's own folder (#179): refused, with the
     //     reason, and nothing behind the link moves or appears. The same
     //     when only the folder the file goes into is a link.
-    if (runs(16)) {
+    if (runs(16) && seabass::testing::diskHoldsNoLinks(seabass::testing::scratchRoot())) {
+        std::cout << "case 16 (moving back through a link to a folder elsewhere) NOT CHECKED here: "
+                     "this disk holds no links\n";
+    } else if (runs(16)) {
         const fs::path music = seabass::testing::scratchRoot() / "seabass_moved_file_music";
         const fs::path elsewhere = seabass::testing::scratchRoot() / "seabass_moved_file_elsewhere";
         const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_moved_file_linked");
@@ -1552,20 +1555,25 @@ int main(int argc, char **argv)
         const fs::path pioneer = stick / "PIONEER";
         write(pioneer / "rekordbox" / "export.pdb", "pdb");
         write(stick / "Contents" / "Spelled" / "Track.mp3", "audio bytes");
-        const std::string notLinked =
-            seabass::testing::linkFolder(stick / "Contents" / "Spelled", stick / "Contents" / "SpelledLink");
-        if (!notLinked.empty()) {
-            std::cerr << notLinked << "\n";
+        if (seabass::testing::diskHoldsNoLinks(stick)) {
+            std::cout << "case 18: a file reached through a link inside the stick NOT CHECKED here: "
+                         "this disk holds no links\n";
+        } else {
+            const std::string notLinked =
+                seabass::testing::linkFolder(stick / "Contents" / "Spelled", stick / "Contents" / "SpelledLink");
+            if (!notLinked.empty()) {
+                std::cerr << notLinked << "\n";
+            }
+            assert(notLinked.empty() && "a check that cannot make its link has checked nothing");
+            const std::string stored =
+                rekordboxPathOnStick(pathToUtf8(pioneer), pathToUtf8(stick / "Contents" / "SpelledLink" / "Track.mp3"));
+            const std::string notUnlinked = seabass::testing::unlinkFolder(stick / "Contents" / "SpelledLink");
+            assert(notUnlinked.empty());
+            if (stored != "/Contents/SpelledLink/Track.mp3") {
+                std::cerr << "export.pdb would store \"" << stored << "\"\n";
+            }
+            assert(stored == "/Contents/SpelledLink/Track.mp3" && "the spelling asked for, not the link's target's");
         }
-        assert(notLinked.empty() && "a check that cannot make its link has checked nothing");
-        const std::string stored =
-            rekordboxPathOnStick(pathToUtf8(pioneer), pathToUtf8(stick / "Contents" / "SpelledLink" / "Track.mp3"));
-        const std::string notUnlinked = seabass::testing::unlinkFolder(stick / "Contents" / "SpelledLink");
-        assert(notUnlinked.empty());
-        if (stored != "/Contents/SpelledLink/Track.mp3") {
-            std::cerr << "export.pdb would store \"" << stored << "\"\n";
-        }
-        assert(stored == "/Contents/SpelledLink/Track.mp3" && "the spelling asked for, not the link's target's");
         assert(rekordboxPathOnStick(pathToUtf8(pioneer), pathToUtf8(stick / "Contents" / "A" / "b.mp3"))
                == "/Contents/A/b.mp3");
         // A file beside the stick has no path there, and neither catalog

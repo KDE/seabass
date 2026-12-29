@@ -446,7 +446,9 @@ int main()
     // with the reason said, stays in the manifest like any other refusal,
     // and the file behind the link keeps every byte. The same path through
     // a real folder is deleted as before.
-    {
+    if (seabass::testing::diskHoldsNoLinks(root)) {
+        std::cout << "case: a file reached through a linked folder NOT CHECKED here: this disk holds no links\n";
+    } else {
         fs::remove(manifestPath);
         const fs::path outside = root.parent_path() / "seabass_pending_deletion_applier_test_music";
         fs::create_directories(outside);
