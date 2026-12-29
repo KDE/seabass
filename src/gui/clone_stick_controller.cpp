@@ -112,6 +112,28 @@ infrastructure::system::StickHardwareInfo readSourceStick(const QString &root, c
     }
     return infrastructure::system::readStickHardwareInfo(root.toStdString(), label.toStdString());
 }
+
+// Why nothing may be written to the stick that is at the target's place now:
+// a copy with nothing left over deletes what the source does not have, so
+// not onto a stick that was put there after the target was picked (#626),
+// nor onto one that can't be told to be the one that was.
+QString targetRefusal(const application::StickIdentity &picked, const application::StickIdentity &there,
+                      const QString &label)
+{
+    const QString name = label.isEmpty() ? QStringLiteral("the USB stick you picked") : QStringLiteral("USB stick ") + label;
+    if (picked.isAnotherThan(there)) {
+        return QStringLiteral("Another stick is where %1 was. The target was not touched. Put %1 back in and start "
+                              "again, or go back to the stick list and pick the stick that is there.")
+            .arg(name);
+    }
+    if (picked.isInDoubtAgainst(there)) {
+        return QStringLiteral("Seabass could not make sure that the stick that is there now is %1. The target was not "
+                              "touched. Go back to the stick list, plug the stick in again if it is not listed, and "
+                              "start from there.")
+            .arg(name);
+    }
+    return {};
+}
 }  // namespace
 
 void CloneStickController::setStickReaderForTesting(StickReader reader)
@@ -168,6 +190,7 @@ void CloneStickController::configure(const QString &sourceLabel, const QString &
     m_sourceRoot = stickRootOf(anyPath);
     m_targetLabel = targetLabel;
     m_targetRoot = targetMountPoint;
+    m_target = EditSessionRegistry::instance()->stickIdentityAt(m_targetRoot);
     m_archivePath = archivePathForLabel(backupDirectory, sourceLabel);
     emit configuredChanged();
     refresh();
@@ -338,6 +361,12 @@ void CloneStickController::start(bool exact)
     // The source's archive on disk is updated and the target is
     // overwritten: both libraries' locks, or neither.
     auto *registry = EditSessionRegistry::instance();
+    if (const QString refusal = targetRefusal(m_target, registry->stickIdentityAt(m_targetRoot), m_targetLabel);
+        !refusal.isEmpty()) {
+        setErrorMessage(refusal);
+        emit actionFeedback(refusal, true);
+        return;
+    }
     if (auto refusal = m_writeHold.acquire({registry->libraryIdForPath(m_sourceRoot), registry->libraryIdForPath(m_targetRoot)},
                                           m_sourceLabel, [this, exact] { start(exact); })) {
         if (refusal->showsLockedDialog()) {
@@ -381,6 +410,11 @@ void CloneStickController::start(bool exact)
             },
             Qt::QueuedConnection);
     };
+    // On the worker, asked of the system itself: the list may not have heard yet.
+    const auto targetRefusalNow = [picked = m_target, root = m_targetRoot, label = m_targetLabel] {
+        return targetRefusal(picked, EditSessionRegistry::freshStickIdentityAt(root), label);
+    };
+    options.targetRefusal = [targetRefusalNow] { return targetRefusalNow().toStdString(); };
     const QString sourceLabel = m_sourceLabel;
     const QString sourceRoot = m_sourceRoot;
     const QString rekordboxPath = m_sourceRekordboxPath;
@@ -388,9 +422,12 @@ void CloneStickController::start(bool exact)
     // Awake for the whole copy: see SleepInhibitor.
     auto keepAwake = SleepInhibitor::hold(QStringLiteral("Copying a DJ library to a USB stick"));
     m_runWatcher.setFuture(
-        QtConcurrent::run([keepAwake, options, sourceLabel, sourceRoot, rekordboxPath, enginePath]() mutable {
+        QtConcurrent::run([keepAwake, options, sourceLabel, sourceRoot, rekordboxPath, enginePath, targetRefusalNow]() mutable {
         auto result = std::make_shared<RunResult>();
         result->refusal = refuseIfDjSoftwareRunning();
+        if (result->refusal.isEmpty()) {
+            result->refusal = targetRefusalNow();
+        }
         if (!result->refusal.isEmpty()) {
             return result;
         }

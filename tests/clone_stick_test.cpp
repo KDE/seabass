@@ -192,6 +192,28 @@ int main()
         std::cout << "case 5 (source is target: refused) OK\n";
     }
 
+    // ---- Another stick is where the target was once the backup step is over (#626) ----
+    {
+        Fixture f("exchanged");
+        writeFile(f.target / "of-the-other.txt", "keep me", 1'700'000'100);
+        f.options.exact = true;
+        bool backupWasThere = false;
+        f.options.targetRefusal = [&]() -> std::string {
+            backupWasThere = fs::exists(f.archive);
+            return "Another stick is there.";
+        };
+        CloneStickOutcome outcome = CloneStick::execute(f.options);
+        assert(outcome.status == CloneStickOutcome::Status::Refused);
+        assert(outcome.message == "Another stick is there.");
+        assert(!outcome.restoreStarted && backupWasThere);
+        assert(fs::exists(f.target / "of-the-other.txt") && !fs::exists(f.target / "Contents"));
+
+        f.options.targetRefusal = [] { return std::string(); };
+        outcome = CloneStick::execute(f.options);
+        assert(outcome.status == CloneStickOutcome::Status::Cloned);
+        std::cout << "case 5b (another target after the backup step: not touched) OK\n";
+    }
+
     // ---- Target is not a directory: preview says so ----
     {
         Fixture f("notarget");

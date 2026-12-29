@@ -47,6 +47,10 @@ struct CloneStickOptions
     // Overlay (default): files on the target that are not in the source
     // stay. Exact: they are removed after the copy.
     bool exact = false;
+    // Asked once more after the backup step, which can take long, and before
+    // anything is written to the target (#626): why it may not be, for one
+    // that is not the stick that was picked any more. Empty: go on.
+    std::function<std::string()> targetRefusal;
     CancellationToken cancel = CancellationToken::none();
     std::function<void(const CloneProgress &)> onProgress;
     RestoredLibraryCheck libraryCheck;
@@ -77,7 +81,7 @@ struct CloneStickOutcome
     {
         Cloned,
         ClonedWithProblems,  // rejected entries, missing tracks or write errors -- see `restore`
-        Refused,             // never started: target is the source
+        Refused,             // the target is the source, or not the stick that was picked (targetRefusal); it was not touched
         BackupIncomplete,    // the backup step did not capture the library (DJ software appeared, database too large or unstable, failure); the target was not touched
         RestoreFailed,       // the backup step succeeded, the restore step could not write the target
         Cancelled,           // during either step; a partial backup is kept so the next run resumes

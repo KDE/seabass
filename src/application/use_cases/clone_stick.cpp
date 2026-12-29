@@ -149,6 +149,14 @@ CloneStickOutcome CloneStick::execute(const CloneStickOptions &options, Progress
         return outcome;
     }
 
+    if (options.targetRefusal) {
+        if (const std::string refusal = options.targetRefusal(); !refusal.empty()) {
+            outcome.status = CloneStickOutcome::Status::Refused;
+            outcome.message = refusal;
+            return outcome;
+        }
+    }
+
     outcome.restoreStarted = true;
     outcome.restore = RestoreStickBackup::execute(restoreOptionsFor(options), reporter);
     outcome.message = outcome.restore.message;

@@ -16,6 +16,7 @@
 
 #include "gui/async_request.hpp"
 #include "application/ports/cancellation_token.hpp"
+#include "application/stick_identity.hpp"
 #include "application/use_cases/clone_stick.hpp"
 #include "gui/edit/direct_write_hold.hpp"
 #include "infrastructure/system/stick_hardware_info.hpp"
@@ -155,6 +156,9 @@ private:
     QString m_sourceEnginePath;
     QString m_targetLabel;
     QString m_targetRoot;
+    // The stick that was there when it was picked: nothing is written to
+    // another one (#626).
+    application::StickIdentity m_target;
     DirectWriteHold m_writeHold;
     QString m_archivePath;
     QVariantMap m_preview;

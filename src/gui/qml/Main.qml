@@ -305,7 +305,8 @@ ApplicationWindow {
             if (!page) {
                 continue;
             }
-            for (const path of [page.rekordboxPath, page.enginePath, page.pioneerRoot, page.sourceRekordboxPath]) {
+            for (const path of [page.rekordboxPath, page.enginePath, page.pioneerRoot, page.sourceRekordboxPath,
+                                page.sourceEnginePath, page.targetMountPoint]) {
                 if (typeof path === "string" && path.length > 0) {
                     pages.push({page: page, path: path, label: mediaCtrl.stickLabelForPath(path)});
                 }

@@ -14,6 +14,7 @@
 #include "gui/media_controller.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
+#include "infrastructure/media/media_factory.hpp"
 #include "infrastructure/system/process_liveness.hpp"
 #include "infrastructure/system/stick_hardware_info.hpp"
 
@@ -358,6 +359,27 @@ application::StickIdentity EditSessionRegistry::stickIdentityAt(const QString &s
         return {};
     }
     return m_mediaController->lastKnownIdentity(stickRoot.toStdString()).value_or(application::StickIdentity{});
+}
+
+application::StickIdentity EditSessionRegistry::freshStickIdentityAt(const QString &stickRoot)
+{
+    if (stickRoot.isEmpty()) {
+        return {};
+    }
+    if (const auto &probe = stickIdentityProbe()) {
+        return probe(stickRoot);
+    }
+    const auto sticks = infrastructure::media::createRemovableMediaLocator()->detect();
+    const std::string root = stickRoot.toStdString();
+    // The exact spelling first, as in MediaController::lastKnownIdentity().
+    for (const bool exact : {true, false}) {
+        for (const application::DetectedStick &stick : sticks) {
+            if (stick.mounted && (exact ? stick.mountPoint == root : application::samePath(stick.mountPoint, root))) {
+                return stick.identity;
+            }
+        }
+    }
+    return {};
 }
 
 void EditSessionRegistry::setOpenPages(const QVariantList &pages)

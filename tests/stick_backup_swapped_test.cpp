@@ -22,6 +22,7 @@
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "gui/clone_stick_controller.hpp"
+#include "gui/edit/edit_session_registry.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_backup_controller.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -356,6 +357,83 @@ void pulledDuringAClone()
     }
 }
 
+// Clone onto a stick that was exchanged after it was picked (#626): an exact
+// copy would delete what is on the one that is there now.
+void anotherTargetThanTheOnePicked()
+{
+    enum class When { BeforeStart, BetweenTheHalves, SameOneBack, NotKnownNow, CopyWithAnotherSerial };
+    for (const When when : {When::BeforeStart, When::BetweenTheHalves, When::SameOneBack, When::NotKnownNow,
+                            When::CopyWithAnotherSerial}) {
+        const std::string what = "the target, "
+            + std::string(when == When::BeforeStart          ? "exchanged before the start"
+                          : when == When::BetweenTheHalves   ? "exchanged while the backup runs"
+                          : when == When::SameOneBack        ? "unplugged and back"
+                          : when == When::NotKnownNow        ? "with a number that can't be read any more"
+                                                             : "exchanged for an exact copy of it");
+        Fixture f;
+        const fs::path target = f.root / "TARGET";
+        writeFile(target / "of-this-stick.txt", "keep me");
+        std::atomic<char> there = 'T';
+        seabass::gui::EditSessionRegistry::setStickIdentityProbeForTesting([&there, target](const QString &root) {
+            StickIdentity stick;
+            if (seabass::gui::pathFromQString(root) == target && there != '-') {
+                stick.filesystemUuid = there == 'O' ? "uuid-O" : "uuid-T";
+                stick.hardwareSerial = there == 'T' ? "serial-T" : "serial-O";
+            }
+            return stick;
+        });
+        seabass::gui::CloneStickController::setStickReaderForTesting([&there, when](const QString &) {
+            // Asked for the source once the run is under way.
+            if (when == When::BetweenTheHalves) {
+                there = 'O';
+            }
+            seabass::infrastructure::system::StickHardwareInfo info;
+            info.stickIdentifier = "uuid-A";
+            return info;
+        });
+        seabass::gui::CloneStickController clone;
+        const auto wait = [&clone] {
+            for (int i = 0; i < 3000 && clone.busy(); ++i) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents);
+                QThread::msleep(10);
+            }
+            assert(!clone.busy());
+        };
+        clone.configure(QStringLiteral("MYSTICK"), pathToQString(f.mount / "PIONEER"), QString(), pathToQString(target),
+                        QStringLiteral("TARGET"), pathToQString(f.backups));
+        wait();
+        there = when == When::BeforeStart ? 'O' : when == When::NotKnownNow ? '-' : when == When::CopyWithAnotherSerial ? 'C' : 'T';
+        clone.start(true);
+        wait();
+        const QString said = clone.errorMessage();
+        const bool untouched = fs::exists(target / "of-this-stick.txt") && !fs::exists(target / "PIONEER");
+        if (when == When::SameOneBack) {
+            expect(said.isEmpty() && !untouched && fs::exists(target / "PIONEER"), what + ": copied to");
+        } else {
+            expect(untouched, what + ": not touched");
+            expect(said.contains(QStringLiteral("The target was not touched."))
+                       && said.contains(when == When::NotKnownNow ? QStringLiteral("could not make sure")
+                                                                  : QStringLiteral("Another stick is where USB stick TARGET was")),
+                   what + ": said, with a way on");
+            expect(fs::exists(f.archive) == (when == When::BetweenTheHalves), what + ": refused as early as it can be");
+        }
+        // The stick that was picked is back: the same page can go on.
+        if (when == When::BeforeStart || when == When::BetweenTheHalves) {
+            seabass::gui::CloneStickController::setStickReaderForTesting([](const QString &) {
+                seabass::infrastructure::system::StickHardwareInfo info;
+                info.stickIdentifier = "uuid-A";
+                return info;
+            });
+            there = 'T';
+            clone.start(true);
+            wait();
+            expect(clone.errorMessage().isEmpty() && fs::exists(target / "PIONEER"), what + ", then the picked one back: copied to");
+        }
+        seabass::gui::CloneStickController::setStickReaderForTesting({});
+        seabass::gui::EditSessionRegistry::setStickIdentityProbeForTesting({});
+    }
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -377,6 +455,7 @@ int main(int argc, char **argv)
     replaceAsksWhichStickIsThere();
     pulledDuringTheWalk();
     pulledDuringAClone();
+    anotherTargetThanTheOnePicked();
 
     fs::remove_all(sandbox, ec);
     assert(failures == 0);
