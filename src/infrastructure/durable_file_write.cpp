@@ -1201,7 +1201,9 @@ bool removeWhileOpen(const std::string &path, std::string &failure, const std::f
         true,
         [&] {
             askOwnPlayer();
-            return mayRemove || since.stillFine();
+            // One that is not there was not written: its stick may have gone,
+            // and is waited for. Back, it is compared with the first look.
+            return mayRemove || since.stillFine() || lookAt(file).notThere();
         },
         mayRemove, logs);
     couldNotLook = couldNotLook || (since.cannotTell() && !removed);
