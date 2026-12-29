@@ -67,6 +67,7 @@
 #include "application/ports/progress_reporter.hpp"
 #include "gui/qt_workarounds.hpp"
 #include "gui/app_color_scheme.hpp"
+#include "gui/app_settings_controller.hpp"
 #include "gui/controls_style.hpp"
 #include "gui/cover_image_provider.hpp"
 #include "gui/cover_cache.hpp"
@@ -5163,6 +5164,12 @@ private:
 class ControllerFixture : public QObject
 {
     Q_OBJECT
+    struct HeldMusicFolder
+    {
+        std::atomic<int> asked{0};
+        std::atomic<bool> answers{false};
+    };
+    std::shared_ptr<HeldMusicFolder> m_musicFolder;
     int m_stickCounter = 0;
     // Set to let the held repair stand-in end.
     std::shared_ptr<std::atomic<bool>> m_repairMayFinish;
@@ -5370,6 +5377,35 @@ public:
     {
         return {seabass::application::SyncAnalysisPolicy::copyBeatGrids(),
                 seabass::application::SyncAnalysisPolicy::copyWaveforms()};
+    }
+
+    // This computer's music folder is on a drive that does not answer until
+    // letMusicFolderAnswer(). How often it was asked for since.
+    Q_INVOKABLE void holdMusicFolder()
+    {
+        m_musicFolder = std::make_shared<HeldMusicFolder>();
+        seabass::gui::AppSettingsController::setMusicFolderForTesting([held = m_musicFolder] {
+            ++held->asked;
+            // Not for ever: asked for on the window's thread it is a red
+            // test, not one that hangs.
+            for (int i = 0; i < 1000 && !held->answers; ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+            return QStringLiteral("/nonexistent/Music");
+        });
+    }
+    Q_INVOKABLE int musicFolderAsked() const { return m_musicFolder ? m_musicFolder->asked.load() : 0; }
+    Q_INVOKABLE void letMusicFolderAnswer()
+    {
+        if (m_musicFolder) {
+            m_musicFolder->answers = true;
+        }
+    }
+    Q_INVOKABLE void restoreMusicFolder()
+    {
+        letMusicFolderAnswer();
+        m_musicFolder.reset();
+        seabass::gui::AppSettingsController::setMusicFolderForTesting({});
     }
 
     Q_INVOKABLE QVariant storeRawSetting(const QString &key, const QVariant &value)

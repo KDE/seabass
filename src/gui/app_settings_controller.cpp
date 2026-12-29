@@ -9,6 +9,7 @@
 #endif
 #include "gui/analysis_settings.hpp"
 #include "gui/app_color_scheme.hpp"
+#include "gui/latest_answer.hpp"
 #include "gui/local_file_url.hpp"
 #include "gui/style_color_scheme.hpp"
 #include "gui/seabass_settings.hpp"
@@ -514,7 +515,16 @@ void AppSettingsController::setFirstSteps(const QString &value)
     emit firstStepsChanged();
 }
 
-QString AppSettingsController::musicFolder()
+namespace
+{
+
+std::function<QString()> &musicFolderForTesting()
+{
+    static std::function<QString()> find;
+    return find;
+}
+
+QString findMusicFolder()
 {
     const QString path = QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
     const QFileInfo folder(path);
@@ -524,6 +534,29 @@ QString AppSettingsController::musicFolder()
         return {};
     }
     return QDir::cleanPath(path);
+}
+
+}  // namespace
+
+AppSettingsController::~AppSettingsController() = default;
+
+void AppSettingsController::setMusicFolderForTesting(std::function<QString()> find)
+{
+    musicFolderForTesting() = std::move(find);
+}
+
+void AppSettingsController::askForMusicFolder()
+{
+    if (!m_musicFolderAsk) {
+        m_musicFolderAsk = std::make_unique<LatestAnswer<QString>>(this, AskKind::Folders, [this](QString &&folder) {
+            if (m_musicFolder != folder) {
+                m_musicFolder = folder;
+                emit musicFolderChanged();
+            }
+        });
+    }
+    const auto forTesting = musicFolderForTesting();
+    m_musicFolderAsk->ask(forTesting ? forTesting : std::function<QString()>(findMusicFolder));
 }
 
 const QStringList &AppSettingsController::homeGroupKeys()

@@ -2037,6 +2037,44 @@ TestCase {
         compare(findByName(again, "playFolderCard").visible, true);
     }
 
+    // This computer's music folder may be on a drive that does not answer:
+    // the page is there at once, and any folder can be chosen. Nobody but
+    // somebody new is asked about.
+    function test_theFirstStartDoesNotWaitForTheMusicFolder() {
+        const before = {};
+        for (const key of ["firstSteps", "justPlayer"]) {
+            before[key] = controllerFixture.storeRawSetting(key, undefined);
+        }
+        try {
+            controllerFixture.holdMusicFolder();
+            controllerFixture.storeRawSetting("firstSteps", "done");
+            const old = createTemporaryObject(realAppSettingsComponent, testCase);
+            makePage([], {}, {appSettingsController: old});
+            wait(50);
+            compare(controllerFixture.musicFolderAsked(), 0);
+
+            controllerFixture.storeRawSetting("firstSteps", "new");
+            const settings = createTemporaryObject(realAppSettingsComponent, testCase);
+            compare(settings.firstSteps, "new");
+            const started = Date.now();
+            const page = makePage([], {}, {appSettingsController: settings});
+            verify(Date.now() - started < 10000, "the page waited: " + (Date.now() - started) + " ms");
+            tryVerify(() => controllerFixture.musicFolderAsked() === 1, 5000);
+            const use = findByName(page, "useMusicFolderButton");
+            compare(use.visible, false);
+            compare(findByName(page, "chooseMusicFolderButton").visible, true);
+            controllerFixture.letMusicFolderAnswer();
+            tryCompare(use, "visible", true, 5000);
+            compare(findByName(page, "noStickHint").text,
+                    "Insert one, or play the music in /nonexistent/Music. Nothing in the folder is changed.");
+        } finally {
+            controllerFixture.restoreMusicFolder();
+            for (const key in before) {
+                controllerFixture.storeRawSetting(key, before[key]);
+            }
+        }
+    }
+
     // What the settings begin with, and that an answer is kept.
     function test_whoIsNewIsKept() {
         const before = {};

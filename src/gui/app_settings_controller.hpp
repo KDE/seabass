@@ -8,8 +8,14 @@
 #include <QQmlEngine>
 #include <QSettings>
 
+#include <functional>
+#include <memory>
+
 namespace seabass::gui
 {
+
+template <typename Result>
+class LatestAnswer;
 
 // App-level (not per-stick) preferences, persisted via QSettings under the
 // user's standard config location. Main.qml binds Material.theme to
@@ -101,9 +107,9 @@ class AppSettingsController : public QObject
     // whether Seabass is just a player, then "done". "done" also for
     // everybody who had settings before this one.
     Q_PROPERTY(QString firstSteps READ firstSteps WRITE setFirstSteps NOTIFY firstStepsChanged)
-    // This computer's own music folder; empty when it has none, or it cannot
-    // be read. Looked up each time it is read.
-    Q_PROPERTY(QString musicFolder READ musicFolder NOTIFY firstStepsChanged)
+    // This computer's own music folder, once askForMusicFolder() was
+    // answered; empty until then, when it has none, or it cannot be read.
+    Q_PROPERTY(QString musicFolder READ musicFolder NOTIFY musicFolderChanged)
     // The tool group the home's rail last showed ("explore", "sync",
     // "backup" or "maintain"), so the home opens where it was left. The
     // stick is not remembered: which stick is in changes every time.
@@ -126,6 +132,7 @@ class AppSettingsController : public QObject
 
 public:
     explicit AppSettingsController(QObject *parent = nullptr);
+    ~AppSettingsController() override;
 
     bool useSystemTheme() const { return m_useSystemTheme; }
     void setUseSystemTheme(bool value);
@@ -288,7 +295,12 @@ public:
     void setJustPlayer(bool value);
     QString firstSteps() const { return m_firstSteps; }
     void setFirstSteps(const QString &value);
-    static QString musicFolder();
+    QString musicFolder() const { return m_musicFolder; }
+    // On a thread of its own: it may be on a network drive that does not
+    // answer, and nothing waits for that.
+    Q_INVOKABLE void askForMusicFolder();
+    // Test seam: asked in place of the disk.
+    static void setMusicFolderForTesting(std::function<QString()> find);
     QString homeGroup() const { return m_homeGroup; }
     void setHomeGroup(const QString &value);
     static const QStringList &homeGroupKeys();
@@ -339,6 +351,7 @@ signals:
     void lastPlaylistNameChanged();
     void justPlayerChanged();
     void firstStepsChanged();
+    void musicFolderChanged();
     void homeGroupChanged();
 #ifdef SEABASS_EXPERIMENTAL_BUILD
     void experimentalFeaturesEnabledChanged();
@@ -380,6 +393,8 @@ private:
     QString m_lastPlaylistName;
     bool m_justPlayer = false;
     QString m_firstSteps;
+    QString m_musicFolder;
+    std::unique_ptr<LatestAnswer<QString>> m_musicFolderAsk;
     QString m_homeGroup;
 #ifdef SEABASS_EXPERIMENTAL_BUILD
     bool m_experimentalFeaturesEnabled = false;

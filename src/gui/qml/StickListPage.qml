@@ -193,7 +193,15 @@ Page {
     // Somebody new, who has had no stick in and no folder open yet: asked
     // what to begin with, in place of the "No USB stick" of every other day.
     readonly property bool firstStart: root.appSettingsController.firstSteps === "new" && !root.justPlayer
-    readonly property string musicFolder: root.appSettingsController.musicFolder ?? ""
+    // Asked for only here: until it answers, any folder can be chosen.
+    readonly property string musicFolder: root.firstStart ? root.appSettingsController.musicFolder ?? "" : ""
+    readonly property bool wantsMusicFolder: root.firstStart
+        && typeof root.appSettingsController.askForMusicFolder === "function"
+    onWantsMusicFolderChanged: {
+        if (root.wantsMusicFolder) {
+            root.appSettingsController.askForMusicFolder();
+        }
+    }
     function applyRows(next) {
         if (root.firstStart && next.some((row) => row.isFolder !== true)) {
             root.appSettingsController.firstSteps = "done";
