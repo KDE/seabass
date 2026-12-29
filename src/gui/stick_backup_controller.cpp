@@ -203,7 +203,7 @@ StickBackupController::StickBackupController(QObject *parent) : QObject(parent)
     connect(this, &StickBackupController::actionFeedback, this,
             [this](const QString &message, bool) { m_lastFeedback = message; });
     connect(&StickEvents::instance(), &StickEvents::stickBack, this, [this](const QString &mountPoint) {
-        if (mountPoint == m_stickRoot && !m_notReadMessage.isEmpty()) {
+        if (mountPoint == m_stickRoot && m_notRead) {
             refreshPreview(true);
         }
     });
@@ -255,8 +255,13 @@ void StickBackupController::configure(const QString &stickLabel, const QString &
 {
     QString anyPath = enginePath.isEmpty() ? rekordboxPath : enginePath;
     // Another stick on the page: nothing of the last one runs again.
-    if (pathToQString(pathFromQString(anyPath).parent_path()) != m_stickRoot) {
+    const bool anotherStick = pathToQString(pathFromQString(anyPath).parent_path()) != m_stickRoot;
+    if (anotherStick) {
         m_rerun.cancel();
+    }
+    // Nor does what was said about its backup stay.
+    if (anotherStick || stickLabel != m_stickLabel || backupDirectory != m_backupDirectory) {
+        setErrorMessage({});
     }
     m_stickLabel = stickLabel;
     m_rekordboxPath = rekordboxPath;
@@ -447,23 +452,28 @@ void StickBackupController::refreshPreview(bool restart)
 
 void StickBackupController::onPreviewFinished(const std::shared_ptr<PreviewResult> &result, const QString &thrown)
 {
-    // A run or "Replace it" that met the same has also said what became of
-    // the backup: that stays.
-    const auto showNotRead = [this](const QString &message) {
-        if (!m_errorMessage.startsWith(QStringLiteral("The stick could not be read"))) {
+    // What a run, Verify Backup or a refusal said stays until the next
+    // action or another name: it says more than this look, which often fails
+    // for the same reason (#654). Only this look's own message is replaced.
+    const auto show = [this](const QString &message) {
+        // A run or "Replace it" that met the same has also said what became
+        // of the backup: that goes once the stick is read again.
+        if (m_errorMessage.startsWith(QStringLiteral("The stick could not be read"))) {
+            m_errorIsPreviews = true;
+        } else if (m_errorMessage.isEmpty() || m_errorIsPreviews) {
             setErrorMessage(message);
+            m_errorIsPreviews = true;
         }
     };
+    m_notRead = !thrown.isEmpty() || (result && result->preview.stickNotRead);
     if (!thrown.isEmpty()) {
-        m_notReadMessage = QStringLiteral("Could not read the stick or its backup: ") + thrown;
-        showNotRead(m_notReadMessage);
-        m_notReadMessage = m_errorMessage;
+        show(QStringLiteral("Could not read the stick or its backup: ") + thrown);
     }
     if (result) {
-        if (!result->preview.stickNotRead && !m_notReadMessage.isEmpty() && m_errorMessage == m_notReadMessage) {
+        if (!result->preview.stickNotRead && m_errorIsPreviews
+            && m_errorMessage != QString::fromStdString(result->preview.error)) {
             setErrorMessage({});
         }
-        m_notReadMessage = result->preview.stickNotRead ? QString::fromStdString(result->preview.error) : QString();
         m_stickIdentifier = result->stickIdentifier;
         m_legacyStickIdentifier = result->legacyStickIdentifier;
         // The preview found this stick's backup under a name the page did
@@ -626,11 +636,8 @@ void StickBackupController::onPreviewFinished(const std::shared_ptr<PreviewResul
             && m_errorMessage == m_anotherSticksMessage + QLatin1String(UnderAnotherName)) {
             setErrorMessage(m_anotherSticksMessage + QStringLiteral(" Press Back Up Now again to make a new one."));
         }
-        if (p.stickNotRead) {
-            showNotRead(QString::fromStdString(p.error));
-            m_notReadMessage = m_errorMessage;
-        } else if (!p.error.empty()) {
-            setErrorMessage(QString::fromStdString(p.error));
+        if (!p.error.empty()) {
+            show(QString::fromStdString(p.error));
         }
     }
     emit previewChanged();
@@ -1593,6 +1600,7 @@ void StickBackupController::onRunFinished()
                             || !endedByAPull(backup->status) || !pulled;
         m_rerun.end(!m_archiveOnAStick, stickWent || archiveStickMayHaveGone, ownEnd);
     }
+    const QString activity = m_activity;
     setActivity({});
     m_lastFeedback.clear();
     // Said once whatever follows has said its line (see outcome()).
@@ -1608,8 +1616,14 @@ void StickBackupController::onRunFinished()
         retargetToTypedName();
     }
     if (!thrown.isEmpty()) {
-        setErrorMessage(thrown);
-        emit actionFeedback(thrown, true);
+        const QString what = activity == QStringLiteral("verify") ? QStringLiteral("Verify Backup")
+            : activity == QStringLiteral("compact")               ? QStringLiteral("Compacting the backup")
+                                                                  : QStringLiteral("The backup");
+        // What was thrown last: it may hold a "%1" of its own.
+        setErrorMessage(QStringLiteral("%1 did not finish: %2. Check that the drive with the backup is plugged in, then try "
+                                       "again. If it says this again, make a new backup under another name.")
+                            .arg(what, thrown.endsWith(QLatin1Char('.')) ? thrown.chopped(1) : thrown));
+        emit actionFeedback(m_errorMessage, true);
         refreshPreview(true);
         said(QStringLiteral("failed"));
         return;
@@ -1849,6 +1863,7 @@ void StickBackupController::finishBackupForTesting(const QString &activity, cons
 
 void StickBackupController::setErrorMessage(const QString &message)
 {
+    m_errorIsPreviews = false;  // the preview says so itself, after this
     if (m_errorMessage == message) {
         return;
     }
@@ -1974,6 +1989,8 @@ void StickBackupController::setBackupName(const QString &name)
 void StickBackupController::retargetToTypedName()
 {
     m_retargetAfterRun = false;
+    // What was said was about the backup under the name before.
+    setErrorMessage({});
     m_archiveChosenByName = true;
     m_archiveAttempt = 1;
     m_nameCollidedWith.clear();

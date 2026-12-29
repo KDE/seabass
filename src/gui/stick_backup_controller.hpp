@@ -322,9 +322,12 @@ private:
     // configure() put there, so a stored name may still replace it. A typed
     // name never may -- see setBackupName.
     bool m_backupNameIsDefault = false;
-    // What the last preview said when the stick could not be read, so a
-    // stick that is back is looked at again and the message goes.
-    QString m_notReadMessage;
+    // The last preview could not read the stick or its backup: a stick that
+    // is back is looked at again.
+    bool m_notRead = false;
+    // m_errorMessage is what a preview found, and goes when one finds it no
+    // more. What a run, Verify Backup or a refusal said is never that.
+    bool m_errorIsPreviews = false;
     // A run's refusal to update another stick's backup, without its advice.
     QString m_anotherSticksMessage;
     // Whether a preview has come back and said what name this stick's

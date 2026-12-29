@@ -492,7 +492,39 @@ void verifySaysWhatToDoAboutOrdinaryDamage()
     settled();
     expect(page->errorMessage().contains(QStringLiteral("1 folder in it is not as it was written (Contents). Run")),
            "a damaged folder's entry is named", page->errorMessage().toStdString());
+    // The preview after it fails on the same entry. It covers nothing that
+    // was said, a refusal neither, and says it itself when nothing was.
+    const auto previewsOwn = [page] {
+        return page->errorMessage().startsWith(QStringLiteral("Could not read the stick or its backup: "));
+    };
+    page->deleteBackup(pathToQString(archive), QStringLiteral("another stamp"));
+    settled();
+    expect(fs::exists(archive) && page->errorMessage().contains(QStringLiteral("\"STICKA.zip\" was not deleted")),
+           "a refusal stays when the preview after it fails", page->errorMessage().toStdString());
+    page->setBackupName(QStringLiteral("Another Name"));
+    settled();
+    expect(page->errorMessage().isEmpty(), "another name: what was said of the backup before it is gone",
+           page->errorMessage().toStdString());
+    page->setBackupName(QStringLiteral("STICKA"));
+    settled();
+    expect(previewsOwn(), "with nothing said, the preview says it", page->errorMessage().toStdString());
+    page->verify();
+    settled();
+    const QString advice = page->errorMessage();
+    expect(advice.contains(QStringLiteral("(Contents). Run")), "Verify Backup says more, and that stays", advice.toStdString());
+    page->refresh();
+    settled();
+    expect(page->errorMessage() == advice, "also when the page looks again", page->errorMessage().toStdString());
+    page->configure(QStringLiteral("STICKB"), f.pioneer(f.stickB), QString(), pathToQString(f.backups));
+    settled();
+    expect(page->errorMessage().isEmpty(), "another stick: gone", page->errorMessage().toStdString());
+    page->configure(QStringLiteral("STICKA"), f.pioneer(f.stickA), QString(), pathToQString(f.backups));
+    settled();
+    expect(previewsOwn(), "back on the first: the preview's own", page->errorMessage().toStdString());
     expect(seabass::testing::flipAByteOf(archive, "Contents/"), "and mended again");
+    page->refresh();
+    settled();
+    expect(page->errorMessage().isEmpty(), "read well again: the preview's own message goes", page->errorMessage().toStdString());
     // The backup's own entries are no files of the person's.
     const std::string own(seabass::infrastructure::stick_backup::ManifestEntryName);
     const QString path = pathToQString(archive);
@@ -522,6 +554,14 @@ void verifySaysWhatToDoAboutOrdinaryDamage()
     expect(four.contains(QStringLiteral("4 files in it are not as they were written (")) && four.contains(QStringLiteral(" and 1 more).")),
            "of many files it names the first few", four.toStdString());
     expect(asked == 0 && fs::exists(archive), "no delete is offered");
+    // The preview reads well, and never took back what Verify Backup said.
+    page->refresh();
+    settled();
+    expect(page->errorMessage() == four, "a preview that reads well leaves it", page->errorMessage().toStdString());
+    page->backUp();
+    settled();
+    expect(page->errorMessage().isEmpty(), "after the next backup it is gone",
+           page->errorMessage().toStdString());
     jobs->takeUnseen(page);
     jobs->close(page);
     spinUntil([jobs] { return jobs->countForTesting() == 0; });
