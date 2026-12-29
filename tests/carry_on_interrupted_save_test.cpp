@@ -29,7 +29,8 @@
 // - case 6: the stick changed since: a file the cut-off save wrote is
 //   different. Refused, the file named, nothing written; Discard then
 //   leaves nothing to carry on with.
-// - case 7: the note now names another save: refused, nothing written.
+// - case 7: the note now names another save: refused, nothing written. It
+//   was so before #602 as well, and has to stay so: no proof of #602.
 //   Case 7b: it names ours and an undo's copy besides: the files decide.
 // - case 8: the note is gone, empty, garbage or older (#602): with the files
 //   as the cut-off save left them it carries on; with one changed, or that
@@ -876,6 +877,17 @@ QVariantMap finishOne(QSignalSpy &finished)
     return finished.takeFirst().at(0).toMap();
 }
 
+// The same for a press that starts a save or answers at once. One that does
+// neither, as Undo Last Save with nothing to undo, is not waited for: the
+// case fails right away.
+QVariantMap finishPressed(LibraryEditSession *session, QSignalSpy &finished)
+{
+    if (finished.isEmpty() && !session->writing()) {
+        return {{QStringLiteral("error"), QStringLiteral("(nothing was started)")}};
+    }
+    return finishOne(finished);
+}
+
 // The save pulled after its first write: it ends with an error, the
 // rollback could not run, and the session holds the interrupted save.
 bool pullMidSave(LibraryEditSession *session, const Stick &stick)
@@ -886,7 +898,7 @@ bool pullMidSave(LibraryEditSession *session, const Stick &stick)
         return false;
     }
     session->save();
-    const QVariantMap summary = finishOne(finished);
+    const QVariantMap summary = finishPressed(session, finished);
     session->setStickPresent(false, QStringLiteral("hardware"));
     return !summary.value("error").toString().isEmpty() && session->interruptedSave() && session->pendingCount() == 1
            && stick.lines() == std::vector<int>{1, 0, 0};
@@ -898,14 +910,14 @@ QVariantMap carryOn(LibraryEditSession *session)
     QSignalSpy finished(session, &LibraryEditSession::saveFinished);
     session->confirmCarryOn();
     session->save();
-    return finishOne(finished);
+    return finishPressed(session, finished);
 }
 
 QVariantMap undo(LibraryEditSession *session)
 {
     QSignalSpy finished(session, &LibraryEditSession::saveFinished);
     session->undoLastSave();
-    return finishOne(finished);
+    return finishPressed(session, finished);
 }
 
 // What a pull can leave of the note (#600): "gone", "empty", or "garbage".
@@ -933,7 +945,7 @@ QVariantMap undoAnsweringYes(LibraryEditSession *session, QString *asked = nullp
     }
     QSignalSpy finished(session, &LibraryEditSession::saveFinished);
     session->undoLastSaveOverAsked();
-    return finishOne(finished);
+    return finishPressed(session, finished);
 }
 
 // After a cut-off run nothing refuses for content: what is not proven
@@ -968,7 +980,21 @@ int main(int argc, char **argv)
         std::cerr << "carry_on_interrupted_save_test: no part " << argv[1] << "\n";
         return 1;
     }
-    const auto runs = [part](int which) { return part == 0 || part == which; };
+    // SEABASS_CARRY_ON_CASES ("8a 23", say) runs only those cases, for a red
+    // check of one. `names`: the case, or those that run as one.
+    const QStringList only = qEnvironmentVariable("SEABASS_CARRY_ON_CASES").split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    QStringList notRun = only;
+    const auto runs = [part, &only, &notRun](int which, const char *names) {
+        if (part != 0 && part != which) {
+            return false;
+        }
+        bool wanted = only.isEmpty();
+        for (const QString &name : QString::fromLatin1(names).split(QLatin1Char(' '))) {
+            wanted = wanted || only.contains(name);
+            notRun.removeAll(name);
+        }
+        return wanted;
+    };
     const fs::path scratch = seabass::testing::scratchRoot() / "carry_on_interrupted_save_test";
     const std::string cleared = seabass::testing::removeWithSticks(scratch);
     check(cleared.empty(), cleared);
@@ -1001,7 +1027,7 @@ int main(int argc, char **argv)
     };
 
     // ---- 1. pulled, back, plain Save: the three agree ------------------------------------------------------
-    if (runs(1)) {
+    if (runs(1, "1")) {
         Stick stick(scratch / "one");
         LibraryEditSession *session = open(QStringLiteral("lib-s5-one"), stick);
         check(pullMidSave(session, stick), "case 1: the pull leaves an interrupted save (lines " + said(stick.lines()) + ")");
@@ -1027,7 +1053,7 @@ int main(int argc, char **argv)
     }
 
     // ---- 2. the restore fails too: nothing more is written ---------------------------------------------
-    if (runs(1)) {
+    if (runs(1, "2")) {
         Stick stick(scratch / "two");
         LibraryEditSession *session = open(QStringLiteral("lib-s5-two"), stick);
         check(pullMidSave(session, stick), "case 2: the pull leaves an interrupted save");
@@ -1046,7 +1072,7 @@ int main(int argc, char **argv)
     }
 
     // ---- 3. the check finds a damaged m.db: the change is not saved again ------------------------------
-    if (runs(1)) {
+    if (runs(1, "3")) {
         Stick stick(scratch / "three");
         LibraryEditSession *session = open(QStringLiteral("lib-s5-three"), stick);
         check(pullMidSave(session, stick), "case 3: the pull leaves an interrupted save");
@@ -1067,7 +1093,7 @@ int main(int argc, char **argv)
     }
 
     // ---- 4. a second Save while the first runs is not a second save ------------------------------------
-    if (runs(1)) {
+    if (runs(1, "4")) {
         Stick stick(scratch / "four");
         LibraryEditSession *session = open(QStringLiteral("lib-s5-four"), stick);
         check(pullMidSave(session, stick), "case 4: the pull leaves an interrupted save");
@@ -1085,7 +1111,7 @@ int main(int argc, char **argv)
     }
 
     // ---- 5. a save nobody asked about is refused -------------------------------------------------------
-    if (runs(1)) {
+    if (runs(1, "5")) {
         Stick stick(scratch / "five");
         LibraryEditSession *session = open(QStringLiteral("lib-s5-five"), stick);
         check(pullMidSave(session, stick), "case 5: the pull leaves an interrupted save");
@@ -1107,7 +1133,7 @@ int main(int argc, char **argv)
     }
 
     // ---- 6. a file the cut-off save wrote changed since: refused, named --------------------------------
-    if (runs(1)) {
+    if (runs(1, "6")) {
         Stick stick(scratch / "six");
         LibraryEditSession *session = open(QStringLiteral("lib-s5-six"), stick);
         check(pullMidSave(session, stick), "case 6: the pull leaves an interrupted save");
@@ -1131,7 +1157,7 @@ int main(int argc, char **argv)
     }
 
     // ---- 6b. a file that cannot be read, and a stick that does not answer: neither is "changed" (#418) --
-    if (runs(1)) {
+    if (runs(1, "6b")) {
         Stick stick(scratch / "six-b");
         LibraryEditSession *session = open(QStringLiteral("lib-s5-six-b"), stick);
         check(pullMidSave(session, stick), "case 6b: the pull leaves an interrupted save");
@@ -1167,7 +1193,7 @@ int main(int argc, char **argv)
     }
 
     // ---- 6c. its own note does not fit, and the other has gone meanwhile: said with what to do (#591) ----
-    if (runs(1)) {
+    if (runs(1, "6c")) {
         Stick stick(scratch / "six-c");
         LibraryEditSession *session = open(QStringLiteral("lib-s5-six-c"), stick);
         check(pullMidSave(session, stick), "case 6c: the pull leaves an interrupted save");
@@ -1194,7 +1220,7 @@ int main(int argc, char **argv)
     }
 
     // ---- 7. the note names other records: refused ------------------------------------------------------
-    if (runs(1)) {
+    if (runs(1, "7")) {
         Stick stick(scratch / "seven");
         LibraryEditSession *session = open(QStringLiteral("lib-s5-seven"), stick);
         check(pullMidSave(session, stick), "case 7: the pull leaves an interrupted save");
@@ -1218,7 +1244,7 @@ int main(int argc, char **argv)
     enum class Since { AsLeft, OneChanged, Undone };
     for (const std::string how : {"gone", "empty", "garbage", "older", "with a copy"}) {
         for (const Since since : {Since::AsLeft, Since::OneChanged, Since::Undone}) {
-            if (!runs(1)) {
+            if (!runs(1, "8")) {
                 break;
             }
             const bool older = how == "older";
@@ -1279,7 +1305,11 @@ int main(int argc, char **argv)
             check((error.find("Seabass's note of the save that did not finish is no longer on the stick as it was") != std::string::npos) == !older
                       && (error.find("make your changes again afterwards") != std::string::npos) == !older,
                   c + ": it says so, but not of an older note: " + error);
-            check(error.find("the rekordbox library") != std::string::npos && error.find("did not write anything") != std::string::npos
+            // Undone: every file was written again since, those of the Engine
+            // library too, and so none is as the save left it. By its time
+            // alone where the save had not come to it: that is what is known.
+            check(error.find(since == Since::Undone ? "the rekordbox and Engine libraries" : "the rekordbox library") != std::string::npos
+                      && error.find("did not write anything") != std::string::npos
                       && error.find("Undo Last Save") != std::string::npos,
                   c + ": what, and what to do: " + error);
             infrastructure::backup::FilesystemBackupStore store(session->stickBackupDir());
@@ -1301,7 +1331,7 @@ int main(int argc, char **argv)
     enum class Left { NoNote, AnotherToo, WrittenSince };
     for (const Left left : {Left::NoNote, Left::AnotherToo, Left::WrittenSince}) {
         for (const bool written : {false, true}) {
-            if (!runs(1)) {
+            if (!runs(1, "8a")) {
                 break;
             }
             const std::string c = std::string("case 8a (") + (left == Left::NoNote ? "note gone" : left == Left::AnotherToo ? "another record named too" : "a forced write finished")
@@ -1376,7 +1406,7 @@ int main(int argc, char **argv)
     // session opened later has only the note. A finished save's undo that
     // goes back leaves none.
     for (const std::string which : {"undo", "carry on", "finished"}) {
-        if (!runs(1)) {
+        if (!runs(1, "8c")) {
             break;
         }
         const std::string c = "case 8c (" + which + ")";
@@ -1431,7 +1461,7 @@ int main(int argc, char **argv)
     // note is said first.
     for (const char *how : {"gone", "empty", "garbage"}) {
         for (const bool changed : {false, true}) {
-            if (!runs(1)) {
+            if (!runs(1, "8b")) {
                 break;
             }
             const std::string c = std::string("case 8b (") + how + (changed ? ", a file changed)" : ")");
@@ -1464,7 +1494,7 @@ int main(int argc, char **argv)
 
     // ---- 9. two halves, cut off in the second: the first stays saved -----------------------------------
     for (const bool tight : {false, true}) {
-        if (!runs(1)) {
+        if (!runs(1, "9")) {
             break;
         }
         const std::string c9 = tight ? "case 9b (short of room)" : "case 9";
@@ -1540,7 +1570,7 @@ int main(int argc, char **argv)
     }
 
     // ---- 10. byte for byte, in every format's folder; made files gone ----------------------------------
-    if (runs(1)) {
+    if (runs(1, "10")) {
         Stick stick(scratch / "ten", Pullable::OneFolder);
         std::vector<std::string> before;
         for (std::size_t i = 0; i < stick.standIns.size(); ++i) {
@@ -1619,7 +1649,7 @@ int main(int argc, char **argv)
     }
 
     // ---- 11. Cancel during the check ends at once ------------------------------------------------------
-    if (runs(1)) {
+    if (runs(1, "11")) {
         Stick stick(scratch / "eleven");
         LibraryEditSession *session = open(QStringLiteral("lib-s5-eleven"), stick);
         check(pullMidSave(session, stick), "case 11: the pull leaves an interrupted save");
@@ -1648,7 +1678,7 @@ int main(int argc, char **argv)
     }
 
     // ---- 12. a check that does not answer in time ends the save ----------------------------------------
-    if (runs(1)) {
+    if (runs(1, "12")) {
         Stick stick(scratch / "twelve");
         LibraryEditSession *session = open(QStringLiteral("lib-s5-twelve"), stick);
         check(pullMidSave(session, stick), "case 12: the pull leaves an interrupted save");
@@ -1673,7 +1703,7 @@ int main(int argc, char **argv)
     }
 
     // ---- 13. Save All from the quit dialog --------------------------------------------------------------
-    if (runs(1)) {
+    if (runs(1, "13")) {
         registry.discardAll();
         Stick stick(scratch / "thirteen");
         LibraryEditSession *session = open(QStringLiteral("lib-s5-thirteen"), stick);
@@ -1696,7 +1726,7 @@ int main(int argc, char **argv)
     }
 
     // ---- 14. a file that could not be seen is named --------------------------------------------------
-    if (runs(1)) {
+    if (runs(1, "14")) {
         registry.discardAll();
         Stick stick(scratch / "fourteen", Pullable::OneFolder);
         const fs::path folder = stick.pioneer / "rekordbox" / "dbdir";
@@ -1738,7 +1768,7 @@ int main(int argc, char **argv)
     // Nothing runs by itself: a background save nobody confirmed is
     // refused, and only the yes to Carry On puts the cut-off save back
     // and writes the rest.
-    if (runs(1)) {
+    if (runs(1, "15")) {
         Stick stick(scratch / "fifteen");
         const QString id = QStringLiteral("lib-s5-fifteen");
         LibraryEditSession *session = open(id, stick);
@@ -1802,7 +1832,7 @@ int main(int argc, char **argv)
     // another stick reads its library: Save, Save in the background, Save
     // All, Undo Last Save and Carry On. Nothing is written, what is staged
     // stays, and each goes through once that save is over.
-    if (runs(1)) {
+    if (runs(1, "16")) {
         registry.discardAll();
         Stick stick(scratch / "sixteen");
         Stick other(scratch / "sixteen-b");
@@ -1871,7 +1901,7 @@ int main(int argc, char **argv)
     // A save names its files as its writer does (Engine's with forward
     // slashes on Windows too), the restore as the record resolves them
     // (backslashes there, no "." anywhere).
-    if (runs(1)) {
+    if (runs(1, "17")) {
         Stick stick(scratch / "seventeen");
         std::vector<std::string> spelled;
         for (const auto &file : stick.standIns) {
@@ -1906,7 +1936,7 @@ int main(int argc, char **argv)
     }
 
     // ---- 18. Undo restores the records its save made, known by identity --------------------------------
-    if (runs(1)) {
+    if (runs(1, "18")) {
         const auto backupsOf = [](const Stick &stick) { return stick.root / "Seabass" / "backups"; };
         const auto recordsOf = [&](const Stick &stick) {
             std::vector<fs::path> out;
@@ -2343,7 +2373,7 @@ int main(int argc, char **argv)
     }
 
     // ---- 20-22. pulled while Carry On compares: a pull, not a note gone or a file changed ----------------
-    if (runs(1)) {
+    if (runs(1, "20 21 22")) {
         const std::string Gone = "Seabass could not check what the save that did not finish had written, because the stick, "
                                  "or its backups folder, was not there. Check that the stick is plugged in and press Carry "
                                  "On again, or discard your changes. Your changes were not saved and are still staged.";
@@ -2388,7 +2418,7 @@ int main(int argc, char **argv)
     // ---- 23-24. the note cannot be read just now, or a folder is in its place ----------------------------
     // Not "changed", not another save: nothing written, and carried on once
     // it reads, or can be written, again.
-    if (runs(1)) {
+    if (runs(1, "23 24")) {
         const std::string Unreadable = "Seabass could not read its note of the save that did not finish, so it cannot "
                                        "tell what that save left on the stick. Press Carry On again, or discard your "
                                        "changes. Your changes were not saved and are still staged.";
@@ -2432,7 +2462,7 @@ int main(int argc, char **argv)
     // files the undo would put back no longer holds what the save left.
     // The undo refuses and writes nothing. A time alone that moved, the
     // content as the save left it, is no reason to refuse.
-    if (runs(1)) {
+    if (runs(1, "19")) {
         Stick stick(scratch / "nineteen");
         LibraryEditSession *session = open(QStringLiteral("lib-s5-nineteen"), stick);
         QSignalSpy finished(session, &LibraryEditSession::saveFinished);
@@ -2454,7 +2484,7 @@ int main(int argc, char **argv)
               "case 19: and restores nothing (lines " + said(stick.lines()) + "/ " + said(stick.lines(player)) + ")");
         std::cout << "case 19 (Undo over newer work on the stick: refused, nothing restored) done\n";
     }
-    if (runs(1)) {
+    if (runs(1, "19b")) {
         Stick stick(scratch / "nineteen-b");
         LibraryEditSession *session = open(QStringLiteral("lib-s5-nineteen-b"), stick);
         QSignalSpy finished(session, &LibraryEditSession::saveFinished);
@@ -2469,7 +2499,7 @@ int main(int argc, char **argv)
         std::cout << "case 19b (only a file time moved: Undo goes through) done\n";
     }
     // 19c-f: what else the check sees, and what it leaves alone.
-    if (runs(1)) {
+    if (runs(1, "19c 19d 19e 19f 19g 19h 19k 19l 19m 19p")) {
         const auto savedOn = [&](const char *name, std::vector<std::string> creates = {}) {
             auto stick = std::make_unique<Stick>(scratch / name);
             LibraryEditSession *session = open(QStringLiteral("lib-s5-") + QString::fromLatin1(name), *stick);
@@ -2762,7 +2792,7 @@ int main(int argc, char **argv)
     //     MB of each song, or all of it where its time is one a stick
     //     rounded. Sizes from SEABASS_UNDO_COST_SONG_KB and
     //     SEABASS_UNDO_COST_ANALYSIS_KB, for a measurement.
-    if (runs(1)) {
+    if (runs(1, "27")) {
         const auto sizeFrom = [](const char *name, std::size_t fallback) {
             const char *value = std::getenv(name);
             return value ? static_cast<std::size_t>(std::stoul(value)) * 1024 : fallback;
@@ -2838,7 +2868,7 @@ int main(int argc, char **argv)
     //      disk's times are too coarse to tell another write (FAT, exFAT),
     //      the save reads the small stand-ins again (#492), but no song and
     //      no analysis file.
-    if (runs(1)) {
+    if (runs(1, "27a")) {
         Stick stick(scratch / "twenty-one-a");
         LibraryEditSession *session = open(QStringLiteral("lib-s5-twenty-one-a"), stick);
         const std::size_t analysisBytes = 8 * 1024;
@@ -2867,7 +2897,7 @@ int main(int argc, char **argv)
     }
     // 27b. A song's tag rewritten since, its time put back as it was:
     //      its last MB tells, refused.
-    if (runs(1)) {
+    if (runs(1, "27b")) {
         auto stick = std::make_unique<Stick>(scratch / "twenty-one-b");
         LibraryEditSession *session = open(QStringLiteral("lib-s5-twenty-one-b"), *stick);
         const fs::path source = scratch / "twenty-one-b-song.mp3";
@@ -2897,7 +2927,7 @@ int main(int argc, char **argv)
     //      and last MB) and dated a whole quarter hour later; a later save
     //      then wrote it, failed and put it back. Its time is not taken
     //      over by the zone rule: the whole hash decides, and refuses.
-    if (runs(1)) {
+    if (runs(1, "27c")) {
         auto stick = std::make_unique<Stick>(scratch / "twenty-one-c");
         LibraryEditSession *session = open(QStringLiteral("lib-s5-twenty-one-c"), *stick);
         const fs::path source = scratch / "twenty-one-c-song.mp3";
@@ -2954,8 +2984,8 @@ int main(int argc, char **argv)
     // 28h: the same as 28g, Carry On's save cut off after it wrote the
     // file: the undo asks; what that save wrote does not prove it.
     for (const char *variant : {"28", "28b", "28c", "28d", "28e", "28f", "28g", "28h"}) {
-        if (!runs(2)) {
-            break;
+        if (!runs(2, variant)) {
+            continue;
         }
         const std::string what = std::string("case ") + variant;
         const bool rowAgain = std::string(variant) == "28b";
@@ -3147,7 +3177,7 @@ int main(int argc, char **argv)
     //     needs. A file that reads otherwise is refused and named; one
     //     only its time moved on is not; one that cannot be read keeps
     //     the offer.
-    if (runs(2)) {
+    if (runs(2, "26")) {
         const auto cutOff = [&](const char *name, const std::function<void(Stick &)> &prepare = {}) {
             auto stick = std::make_unique<Stick>(scratch / name);
             if (prepare) {
@@ -3215,7 +3245,7 @@ int main(int argc, char **argv)
     // ---- 29. Undo Last Save pulled halfway, pressed again (#413) ------------------------------------
     // A file is then as the save left it, or as the undo began to put it
     // back; anything else is newer work.
-    if (runs(2)) {
+    if (runs(2, "29")) {
         // The undo of a finished save, pulled as it begins to write `at`
         // (a step of that write: Write or Flush).
         const auto pulledUndo = [&](const char *name, const std::string &at, infrastructure::DurableStep when) {
@@ -3562,7 +3592,7 @@ int main(int argc, char **argv)
     // The -wal is settled into the database before the restored bytes
     // take its name: a pull between the rename and the -wal's removal
     // then leaves nothing SQLite would replay over the restored file.
-    if (runs(2)) {
+    if (runs(2, "30")) {
         // A save cut off with its row in the -wal; the offer of its undo,
         // the -wal still beside the database.
         // `before`: a -wal beside it before the save, so the record holds
@@ -3788,7 +3818,7 @@ int main(int argc, char **argv)
     // Nothing refuses for a file's content after a cut-off run: what is
     // proven Seabass's own passes, everything else goes into one question.
     // Each pull takes the stick's folder away, as a pulled stick does.
-    if (runs(2)) {
+    if (runs(2, "31")) {
         const auto pullNow = [](const fs::path &root) {
             pull(root);
             pulled = true;
@@ -4347,7 +4377,7 @@ int main(int argc, char **argv)
     // It would write on whatever the cut-off save or its rollback left, and
     // end the offer to undo. Over a damaged database it is refused. Cut off by
     // writes that fail: the stick's folder stays where it is.
-    if (runs(2)) {
+    if (runs(2, "32")) {
         enum class Left { Whole, DamagedBefore, MDbDamaged, OneLibraryDamaged };
         const auto cutOffLeaving = [&](const std::string &name, Stick &stick, Left left, LibraryEditSession *session,
                                        bool backsUpMDb = true) {
@@ -4767,7 +4797,7 @@ int main(int argc, char **argv)
     // ---- 33. A failed save settles an earlier save's log on its way back (#418) ------------------------
     // The earlier save's Undo still knows the files for its own: nothing is
     // refused, and nothing asked. Nothing is pulled.
-    if (runs(2)) {
+    if (runs(2, "33")) {
         Stick stick(scratch / "thirty-three");
         const fs::path db = stick.engine / "Database2" / "m.db";
         check(runSql(db, "PRAGMA journal_mode=WAL; CREATE TABLE t (x TEXT); INSERT INTO t VALUES ('before')"),
@@ -4801,7 +4831,7 @@ int main(int argc, char **argv)
     }
 
     // ---- 34. the stick is gone when the save takes its lock (#418) --------------------------------------
-    if (runs(2)) {
+    if (runs(2, "34")) {
         Stick stick(scratch / "thirty-four", Pullable::Yes);
         LibraryEditSession *session = open(QStringLiteral("lib-s5-34"), stick);
         pulled = false;
@@ -4821,7 +4851,7 @@ int main(int argc, char **argv)
 
     // ---- 35. Undo after a cut-off save, over a file that does not read (#428) --------------------------
     // Cut off by writes that fail: the stick's folder stays where it is.
-    if (runs(2)) {
+    if (runs(2, "35")) {
         // The save staged, its writes failing from the first to a file named
         // like `at` on (not a record's own), the stick back, the rest
         // discarded: the undo on offer.
@@ -5712,7 +5742,7 @@ int main(int argc, char **argv)
     }
 
     // ---- 36. A plain undo releases the records it undid, short of room (#428) ----------------------------
-    if (runs(2)) {
+    if (runs(2, "36")) {
         seabass::infrastructure::backup::StickSpace space;
         space.capacityBytes = std::uint64_t{64} << 30;
         space.freeBytes = std::uint64_t{60} << 30;
@@ -5799,7 +5829,7 @@ int main(int argc, char **argv)
 
     // ---- 37. A save in two halves over a torn note, short of room: neither deletes a backup (#428) --------
     for (const bool cutOff : {false, true}) {
-        if (!runs(2)) {
+        if (!runs(2, "37")) {
             break;
         }
         const std::string c37 = cutOff ? "case 37b" : "case 37";
@@ -5840,7 +5870,7 @@ int main(int argc, char **argv)
     // a save stopped nobody knows where: the stick byte for byte as it
     // was, its backups and note included, nothing interrupted, the changes
     // still staged, and Undo Last Save still takes back the save before.
-    if (runs(2)) {
+    if (runs(2, "38")) {
         Stick stick(scratch / "thirty-eight");
         LibraryEditSession *session = open(QStringLiteral("lib-s5-38"), stick);
         QSignalSpy finished(session, &LibraryEditSession::saveFinished);
@@ -5894,7 +5924,7 @@ int main(int argc, char **argv)
     }
 
     // ---- 39. all in, but the stick did not take the last flush (#542) ------------------------------------
-    if (runs(2)) {
+    if (runs(2, "39")) {
         pulled = false;
         // The flush of the whole stick fails while `when` holds, once.
         const auto loseWhen = [](const Stick &stick, std::function<bool()> when) {
@@ -5945,7 +5975,8 @@ int main(int argc, char **argv)
                       && !fs::exists(infrastructure::backup::interruptedSaveNote(session->stickBackupDir())),
                   "case 39a: and nothing is offered after it");
         }
-        // The same with its note lost too (#600): undone when every file is
+        // The same with its note lost too: about the undo (#600), not about
+        // Carry On (#602), and green without that. Undone when every file is
         // as the save left it, asked about otherwise.
         for (const bool lostAFile : {false, true}) {
             const std::string c = lostAFile ? "case 39a, no note, a file lost" : "case 39a, no note";
@@ -6318,6 +6349,8 @@ int main(int argc, char **argv)
     }
 
     infrastructure::setDurableStepFailureForTests(nullptr);
+    check(notRun.isEmpty(), "SEABASS_CARRY_ON_CASES names what is no case here, or not in this part: "
+                                + notRun.join(QLatin1Char(' ')).toStdString());
     if (failures > 0) {
         std::cerr << "carry_on_interrupted_save_test: " << failures << " FAILED\n";
         return 1;
