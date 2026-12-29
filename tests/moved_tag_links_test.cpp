@@ -742,7 +742,12 @@ void keptCase()
     const SaveLoopResult result = save(stick,
                                        {std::make_shared<DeleteTracksChange>(pathToQString(stick.pioneer()), QString(),
                                                                              std::vector<DeleteTracksChange::Entry>{entry})});
-    check(result.error.isEmpty() && result.appliedIds.isEmpty(), "the track is left alone");
+    // Left alone counts as applied too, see SaveLoopResult.
+    check(result.error.isEmpty() && result.skippedIds.size() == 1 && result.appliedIds == result.skippedIds,
+          "the track is left alone");
+    const auto left = deviceRows(stick);
+    check(std::any_of(left.begin(), left.end(), [](const domain::Track &row) { return row.sourceId == "3"; }),
+          "rekordbox's library still has it");
     check(bytesOf(stick.ext()) == before, "exportExt.pdb is not written");
     checkTags(stick, kAsExported, "every track has its tags");
 }
