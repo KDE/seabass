@@ -712,6 +712,97 @@ double newPlaylistRenamed(const Stick &stick, int count)
     return took;
 }
 
+// Every track of makeLargeStick(), as the page hands them over.
+QVariantList largeTracks(const Stick &stick, int count)
+{
+    QVariantList tracks;
+    for (int i = 0; i < count; ++i) {
+        const std::string file = pathToUtf8(stick.root / "Contents" / "Tone Artist" / "Tone Album"
+                                            / ("track " + std::to_string(i) + ".mp3"));
+        tracks << QVariantMap{{QStringLiteral("filePath"), QString::fromStdString(file)},
+                              {QStringLiteral("title"), QStringLiteral("Tone")}};
+    }
+    return tracks;
+}
+
+// The staged removals of these tracks from `playlist` taken back.
+bool putBack(PlaylistEditController &edits, const QString &playlist, const QVariantList &tracks)
+{
+    return QMetaObject::invokeMethod(&edits, "keepTracksInPlaylist", Q_ARG(QString, playlist),
+                                     Q_ARG(QVariantList, tracks));
+}
+
+// Moves of tracks within `playlist` taken back.
+bool keepPlaces(PlaylistEditController &edits, const QString &playlist, const QVariantList &tracks)
+{
+    return QMetaObject::invokeMethod(&edits, "keepPositionsInPlaylist", Q_ARG(QString, playlist),
+                                     Q_ARG(QVariantList, tracks));
+}
+
+LibraryEditSession *largeSessionOf(const Stick &stick)
+{
+    auto *registry = EditSessionRegistry::instance();
+    return registry->sessionFor(registry->libraryIdForPath(stick.engine));
+}
+
+// All of Q1 moved into an unsaved playlist, and then put back into Q1, or
+// kept out of the new one. The milliseconds the second step took, and the
+// page reading what is staged after it.
+double movesPutBack(const Stick &stick, int count, bool inSource)
+{
+    const QString fresh = QStringLiteral("Fresh");
+    const QString q1 = QStringLiteral("Q1");
+    const std::string what = std::string("13: ") + (inSource ? "put back " : "kept out ") + std::to_string(count);
+    const QVariantList tracks = largeTracks(stick, count);
+    PlaylistEditController edits;
+    waitStaged(edits, edits.createPlaylist({}, stick.engine, fresh), what + ": create");
+    waitStaged(edits, edits.addTracksToPlaylist({}, stick.engine, fresh, tracks, q1, {fresh}, {q1}), what + ": move");
+    QSignalSpy changed(&edits, &PlaylistEditController::pendingChanged);
+    QElapsedTimer clock;
+    clock.start();
+    check(edits.pendingRemovals().value(q1).toStringList().size() == count, what + ": all leave");
+    if (inSource) {
+        check(putBack(edits, q1, tracks), what + ": in one call");
+    } else {
+        edits.keepTracksOutOfPlaylist(fresh, tracks);
+    }
+    check(edits.pendingRemovals().isEmpty(), what + ": none leaves");
+    check(edits.pendingAdditions().value(fresh).toStringList().size() == (inSource ? count : 0), what + ": added");
+    const double took = static_cast<double>(clock.nsecsElapsed()) / 1e6;
+    check(changed.count() == 1, what + ": the page is told once");
+    check(largeSessionOf(stick)->pendingCount() == 1 + (inSource ? count : 0), what + ": what is left");
+    largeSessionOf(stick)->discard();
+    return took;
+}
+double putBackInSource(const Stick &stick, int count) { return movesPutBack(stick, count, true); }
+double keptOutOfTarget(const Stick &stick, int count) { return movesPutBack(stick, count, false); }
+
+// Every track of Q1 moved within it, one by one as the page does it, and
+// all of them kept at their places. The milliseconds that took.
+double placesKept(const Stick &stick, int count)
+{
+    const QString q1 = QStringLiteral("Q1");
+    const std::string what = "13: places kept of " + std::to_string(count);
+    const QVariantList tracks = largeTracks(stick, count);
+    PlaylistEditController edits;
+    for (const QVariant &track : tracks) {
+        check(edits.moveInPlaylist({}, stick.engine, q1, track.toMap().value(QStringLiteral("filePath")).toString(),
+                                   QStringLiteral("Tone"), 0, {q1}),
+              what + ": move");
+    }
+    check(QTest::qWaitFor([&]() { return !edits.busy(); }, 600000), what + ": the lookups end");
+    check(largeSessionOf(stick)->pendingCount() == count, what + ": all moved: " + edits.errorMessage().toStdString());
+    QSignalSpy changed(&edits, &PlaylistEditController::pendingChanged);
+    QElapsedTimer clock;
+    clock.start();
+    check(keepPlaces(edits, q1, tracks), what + ": in one call");
+    const double took = static_cast<double>(clock.nsecsElapsed()) / 1e6;
+    check(changed.count() == 1, what + ": the page is told once");
+    check(largeSessionOf(stick)->pendingCount() == 0 && edits.pendingMoves().isEmpty(), what + ": none is left");
+    largeSessionOf(stick)->discard();
+    return took;
+}
+
 // `steps` steps drawn by `seed`, asked for as the page would; one the
 // controller refuses changes nothing. What went wrong and after which
 // steps, or "". Each playlist is known by the name it has when the step is
@@ -792,9 +883,21 @@ std::string randomSteps(const Stick &stick, unsigned seed, int steps, bool saved
             said = "add " + joined(names) + ">" + to.toStdString();
             edits->addTracksToPlaylist(stick.pioneer, stick.engine, to, stick.tracks(names), {}, titles(to));
         } else if (kind == 11) {
-            const Names names = some(held[from]);
+            // Those that leave it already are asked for as well: they leave
+            // as they did, and count as taken out on purpose no more.
+            std::set<std::string> listed = held[from];
+            for (const std::string &name : all) {
+                if (edits->isRemovalStaged(from, QString::fromStdString(stick.file(name)))) {
+                    listed.insert(name);
+                }
+            }
+            const Names names = some(listed);
             said = "remove " + joined(names) + " " + from.toStdString();
-            takenOut.insert(names.begin(), names.end());
+            for (const std::string &name : names) {
+                if (held[from].count(name) > 0) {
+                    takenOut.insert(name);
+                }
+            }
             if (!names.empty()) {
                 edits->removeTracksFromPlaylist(stick.pioneer, stick.engine, from, stick.tracks(names), titles(from));
             }
@@ -813,10 +916,20 @@ std::string randomSteps(const Stick &stick, unsigned seed, int steps, bool saved
             const QString named = drawnName();
             said = "create " + named.toStdString();
             edits->createPlaylist(stick.pioneer, stick.engine, named);
+        } else if (kind == 18 && draw(2) == 0) {
+            const Names names = some(any);
+            said = "put back " + joined(names) + " " + from.toStdString();
+            if (!putBack(*edits, from, stick.tracks(names))) {
+                return wrong("several cannot be put back at once");
+            }
         } else if (kind == 18) {
             const std::string name = all[draw(all.size())];
             said = "put back " + name + " " + from.toStdString();
             edits->keepInPlaylist(from, QString::fromStdString(stick.file(name)));
+        } else if (kind == 19) {
+            const Names names = some(any);
+            said = "take back " + joined(names) + " " + to.toStdString();
+            edits->keepTracksOutOfPlaylist(to, stick.tracks(names));
         } else if (kind < 21) {
             const std::string name = all[draw(all.size())];
             said = "take back " + name + " " + to.toStdString();
@@ -1671,7 +1784,8 @@ int main(int argc, char **argv)
                          what + ": what is left");
             check(told.count() == (one ? 2 : 1)
                       && told.first().at(0).toString()
-                             == QStringLiteral("What was to move to \"F1/F1A\" stays where it is."),
+                             == (one ? QStringLiteral("What was to move to \"F1/F1A\" stays where it is.")
+                                     : QStringLiteral("2 tracks that were to move to \"F1/F1A\" stay where they are.")),
                   what + ": and it says so");
             save(stick, what);
             const Names stays{"a01", "a02", "a03", "a04"};
@@ -1694,11 +1808,167 @@ int main(int argc, char **argv)
                              + removed(stick, "Q1", {"a04", "a05"}),
                          "8: that one stays in Q1");
             QSignalSpy changed(&edits, &PlaylistEditController::pendingChanged);
+            QSignalSpy told(&edits, &PlaylistEditController::movesTakenBack);
             check(QMetaObject::invokeMethod(&edits, "keepTracksOutOfPlaylist", Q_ARG(QString, fresh),
                                             Q_ARG(QVariantList, stick.tracks({"a04", "a05"}))),
                   "8: the page can take several back");
             check(changed.count() == 1, "8: several taken back, told once");
+            check(told.count() == 1
+                      && told.first().at(0).toString()
+                             == QStringLiteral("2 tracks that were to move to \"Fresh\" stay where they are."),
+                  "8: and that they are not moved");
             checkPending(stick, {CreatePlaylistChange::idFor("Fresh")}, "8: all of them stay");
+            sessionOf(stick)->discard();
+        }
+        for (const bool one : {false, true}) {
+            // Removed from the playlist it is to leave anyway: the removal
+            // stays the move's, so the take-back puts it back.
+            const std::string what = one ? "8: leaving, removed alone" : "8: leaving, removed with another";
+            const Stick stick = makeStick(pdbFixtures, olFixture);
+            PlaylistEditController edits;
+            const auto removeFromQ1 = [&](const Names &names) {
+                if (!one) {
+                    waitStaged(edits,
+                               edits.removeTracksFromPlaylist(stick.pioneer, stick.engine, q1, stick.tracks(names), q1Titles),
+                               what);
+                    return;
+                }
+                for (const std::string &name : names) {
+                    waitStaged(edits,
+                               edits.removeFromPlaylist(stick.pioneer, stick.engine, q1,
+                                                        QString::fromStdString(stick.file(name)),
+                                                        QStringLiteral("Tone"), q1Titles),
+                               what);
+                }
+            };
+            move(edits, stick, inFolder, {"a03"});
+            removeFromQ1({"a03", "a01"});
+            checkPending(stick, added(stick, "F1/F1A", {"a03"}) + removed(stick, "Q1", {"a03", "a01"}), what);
+            check(movesStaged(stick, what) == 1, what + ": a move still");
+            edits.keepTracksOutOfPlaylist(inFolder, stick.tracks({"a03"}));
+            checkPending(stick, removed(stick, "Q1", {"a01"}), what + ": it stays in Q1");
+            // Added to Q1 again since, that is what a removal takes back.
+            move(edits, stick, inFolder, {"a03"});
+            waitStaged(edits,
+                       edits.addTracksToPlaylist(stick.pioneer, stick.engine, q1, stick.tracks({"a03"}), {}, q1Titles),
+                       what + ": added again");
+            removeFromQ1({"a03", "a02"});
+            checkPending(stick, removed(stick, "Q1", {"a01"}) + added(stick, "F1/F1A", {"a03"})
+                                    + removed(stick, "Q1", {"a03", "a02"}),
+                         what + ": as it was moved");
+            check(movesStaged(stick, what + ": added again") == 1, what + ": a move again");
+            edits.keepTracksOutOfPlaylist(inFolder, stick.tracks({"a03"}));
+            save(stick, what);
+            const Names left{"a03", "a04", "a05"};
+            checkHolds(stick, "Q1", "Q1", left, left, what);
+            checkHolds(stick, "F1/F1A", "F1A", {"b01", "c01"}, {"b01", "c01"}, what);
+        }
+        {
+            // The same with the add left alone at Save.
+            const Stick stick = makeStick(pdbFixtures, olFixture);
+            PlaylistEditController edits;
+            move(edits, stick, inFolder, {"a03"});
+            waitStaged(edits,
+                       edits.removeTracksFromPlaylist(stick.pioneer, stick.engine, q1, stick.tracks({"a03", "a01"}),
+                                                      q1Titles),
+                       "8: leaving, and removed");
+            check(sessionOf(stick)->stage(std::make_unique<AddLeftAlone>(stick.pioneer, stick.engine, "F1/F1A",
+                                                                         stick.file("a03"), QStringLiteral("Tone a03"),
+                                                                         everyLibrary)),
+                  "8: the add in its place");
+            checkPending(stick, added(stick, "F1/F1A", {"a03"}) + removed(stick, "Q1", {"a03", "a01"}), "8: staged");
+            save(stick, "8: the add left alone");
+            const Names left{"a02", "a03", "a04", "a05"};
+            checkHolds(stick, "Q1", "Q1", left, left, "8: the add left alone");
+        }
+        {
+            // The libraries of a move are not widened by a removal of it.
+            const Stick stick = makeStick(pdbFixtures, olFixture);
+            deletePlaylist(stick, {"F1", "F1A"}, {QStringLiteral("engine")});
+            PlaylistEditController edits;
+            move(edits, stick, inFolder, {"a04"});
+            waitStaged(edits,
+                       edits.removeTracksFromPlaylist(stick.pioneer, stick.engine, q1, stick.tracks({"a04"}), q1Titles),
+                       "8: leaving some libraries");
+            check(librariesStaged(stick) == "rekordbox+onelibrary rekordbox+onelibrary",
+                  "8: only where it goes in: " + librariesStaged(stick));
+            sessionOf(stick)->discard();
+        }
+        for (const QString &shown : {QStringLiteral("rekordbox"), QStringLiteral("engine")}) {
+            // Another library's playlist has the track that is staged into
+            // the one shown: with others or alone, the same is taken back.
+            const std::string what = "8: a track of Engine's list, " + shown.toStdString() + " shown";
+            const Stick stick = makeStick(pdbFixtures, olFixture);
+            check(sessionOf(stick)->stage(std::make_unique<AddToPlaylistChange>(
+                      stick.pioneer, stick.engine, "F1/F1A", stick.file("a03"), QStringLiteral("Tone a03"),
+                      QStringList{QStringLiteral("engine")})),
+                  what);
+            save(stick, what);
+            PlaylistEditController edits;
+            edits.setProperty("libraryShown", shown);
+            move(edits, stick, inFolder, {"a03"});
+            waitStaged(edits,
+                       edits.removeTracksFromPlaylist(stick.pioneer, stick.engine, inFolder, stick.tracks({"a03", "b01"}),
+                                                      inFolderTitles),
+                       what);
+            const Names out = shown == QStringLiteral("engine") ? Names{"a03", "b01"} : Names{"b01"};
+            checkPending(stick, removed(stick, "F1/F1A", out), what + ": what is taken out");
+            save(stick, what);
+            const Names all{"a01", "a02", "a03", "a04", "a05"};
+            checkHolds(stick, "Q1", "Q1", all, all, what);
+            checkHolds(stick, "F1/F1A", "F1A", {"c01"},
+                       shown == QStringLiteral("engine") ? Names{"c01"} : Names{"c01", "a03"}, what);
+        }
+        for (const bool made : {false, true}) {
+            // Asked twice before the stick was read: the second finds the
+            // adds gone, and has nothing more to take out.
+            const std::string what = made ? "8: asked twice, a new playlist" : "8: asked twice";
+            const Stick stick = makeStick(pdbFixtures, olFixture);
+            const QString into = made ? QStringLiteral("Fresh") : inFolder;
+            const QStringList intoTitles = made ? QStringList{into} : inFolderTitles;
+            PlaylistEditController edits;
+            if (made) {
+                waitStaged(edits, edits.createPlaylist(stick.pioneer, stick.engine, into), what + ": create");
+            }
+            move(edits, stick, into, {"a03", "a04"});
+            const QVariantList tracks = stick.tracks(made ? Names{"a03", "a04"} : Names{"a03", "a04", "b01"});
+            check(edits.removeTracksFromPlaylist(stick.pioneer, stick.engine, into, tracks, intoTitles), what);
+            waitStaged(edits, edits.removeTracksFromPlaylist(stick.pioneer, stick.engine, into, tracks, intoTitles), what);
+            checkPending(stick,
+                         made ? QStringList{CreatePlaylistChange::idFor("Fresh")} : removed(stick, "F1/F1A", {"b01"}),
+                         what + ": once is enough");
+            sessionOf(stick)->discard();
+        }
+        {
+            // Several put back, or kept at their places, told once.
+            const Stick stick = makeStick(pdbFixtures, olFixture);
+            PlaylistEditController edits;
+            move(edits, stick, inFolder, {"a03", "a04"});
+            waitStaged(edits,
+                       edits.removeTracksFromPlaylist(stick.pioneer, stick.engine, q1, stick.tracks({"a05", "a01"}),
+                                                      q1Titles),
+                       "8: remove");
+            QSignalSpy changed(&edits, &PlaylistEditController::pendingChanged);
+            check(putBack(edits, q1, stick.tracks({"a03", "a05", "a02"})), "8: several can be put back");
+            check(changed.count() == 1, "8: put back, told once");
+            checkPending(stick, added(stick, "F1/F1A", {"a03", "a04"}) + removed(stick, "Q1", {"a04", "a01"}),
+                         "8: those are in Q1 still");
+            check(putBack(edits, q1, stick.tracks({"a02"})) && changed.count() == 1, "8: nothing to put back");
+            sessionOf(stick)->discard();
+        }
+        {
+            const Stick stick = makeStick(pdbFixtures, olFixture);
+            PlaylistEditController edits;
+            for (const char *name : {"a01", "a02", "a03"}) {
+                waitStaged(edits,
+                           edits.moveInPlaylist(stick.pioneer, stick.engine, q1, file(stick, name), QStringLiteral("Tone"),
+                                                4, q1Titles),
+                           "8: move within Q1");
+            }
+            QSignalSpy changed(&edits, &PlaylistEditController::pendingChanged);
+            check(keepPlaces(edits, q1, stick.tracks({"a01", "a03"})), "8: several can be kept at their places");
+            check(changed.count() == 1 && sessionOf(stick)->pendingCount() == 1 && edits.isMoveStaged(q1, file(stick, "a02")),
+                  "8: kept at their places, told once");
             sessionOf(stick)->discard();
         }
         {
@@ -2117,21 +2387,30 @@ int main(int argc, char **argv)
     //     make up such a factor.
     {
         const auto measure = [](const std::string &what, const Stick &fewOn, const Stick &manyOn,
-                                double (*took)(const Stick &, int)) {
+                                double (*took)(const Stick &, int), int manyTracks = 2000, int runs = 3) {
             double few = took(fewOn, 500);
-            double many = took(manyOn, 2000);
-            for (int run = 1; run < 3; ++run) {
+            double many = took(manyOn, manyTracks);
+            for (int run = 1; run < runs; ++run) {
                 few = std::min(few, took(fewOn, 500));
-                many = std::min(many, took(manyOn, 2000));
+                many = std::min(many, took(manyOn, manyTracks));
             }
-            std::cout << "case 13: " << what << ": 500 in " << few << " ms, 2000 in " << many << " ms" << std::endl;
-            check(many < 10000, "13: " + what + ": 2000 took more than 10 s");
-            check(many < 1000 || many < 8 * few, "13: " + what + ": it grows faster than the number of tracks");
+            const std::string count = std::to_string(manyTracks);
+            std::cout << "case 13: " << what << ": 500 in " << few << " ms, " << count << " in " << many << " ms" << std::endl;
+            check(many < 10000, "13: " + what + ": " + count + " took more than 10 s");
+            check(many < 1000 || many < 2 * manyTracks / 500 * few,
+                  "13: " + what + ": it grows faster than the number of tracks");
         };
         const Stick stick = makeStick(pdbFixtures, olFixture);
         measure("moves staged again", stick, stick, removalsStagedAgain);
         // What the person waits for, the look at the stick with it.
         measure("a new playlist renamed", makeLargeStick(500), makeLargeStick(2000), newPlaylistRenamed);
+        // Several taken back at once.
+        const Stick few = makeLargeStick(500);
+        const Stick many = makeLargeStick(1500);
+        measure("moves put back", few, many, putBackInSource, 1500);
+        measure("moves kept out of the new playlist", few, many, keptOutOfTarget, 1500);
+        // Once each: every move before it is a look at the stick.
+        measure("places kept", few, many, placesKept, 1500, 1);
     }
     std::cout << "case 13 (a large batch staged again) OK" << std::endl;
 
