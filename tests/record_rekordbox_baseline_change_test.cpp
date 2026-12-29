@@ -192,7 +192,7 @@ public:
     {
         std::string error;
         if (!infrastructure::local::noteTagsBeingWritten(
-                pathFromUtf8(m_stickRoot),
+                pathFromUtf8(m_stickRoot), {},
                 [&](const std::string &file) { ctx.backupOnceRemovable(file, rekordboxExportSyncOwner().toStdString()); },
                 &error)) {
             throw std::runtime_error(error);

@@ -148,6 +148,7 @@
 #include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/engine/libdjinterop_engine_library_creator.hpp"
 #include "gui/rekordbox_export_sync_list_model.hpp"
+#include "domain/engine_tag_planning.hpp"
 #include "domain/engine_update_planning.hpp"
 #include "domain/rekordbox_baseline.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
@@ -356,6 +357,7 @@ std::string describe(const Row &row)
         {
             return "Engine's cues onto rekordbox's grid " + e.pathKey;
         }
+        std::string operator()(const d::TagEdit &e) const { return d::tagShown(e.tag) + ": " + d::tagEditSummary(e); }
     };
     return std::visit(Describe{}, *row.edit);
 }
@@ -5321,7 +5323,8 @@ void testReusedAtAPathEngineHas()
     assert(!after->findPlaylistByPath("T73 Delete Me") && "the old playlist is in no record");
     assert(after->findPlaylist(renamedId) && after->findPlaylist(renamedId)->path == "T73 Renamed");
     for (const auto &[key, state] : after->declined) {
-        assert((d::parseItemKey(key) || d::isItemOriginKey(key)) && "of the file's grammar");  // or an origin's (#559)
+        assert((d::parseItemKey(d::leftOpenItem(key).value_or(key)) || d::isItemOriginKey(key))  // or an origin's (#559)
+               && "of the file's grammar");
     }
     // rekordbox's playlist under the reused id is new to the record, not
     // the old one's (#559): Engine had it before the Sync, so nothing says

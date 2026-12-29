@@ -654,12 +654,13 @@ EngineUpdateProposal answered(const EngineUpdateProposal &p, const std::string &
 
 // Every key a record holds in its x lines is of the file's grammar
 // (rekordbox_baseline.hpp's itemKey), the grammar Seabass 1.0.1 reads:
-// nothing of a plan's own reaches the stick. Who put an item there (#559)
-// has keys of its own, which 1.0.1's reader takes as any x line.
+// nothing of a plan's own reaches the stick. Who put an item there (#559),
+// and that one was left open (#570), have keys of their own, which 1.0.1's
+// reader takes as any x line.
 bool keysOfTheFileGrammar(const RekordboxBaseline &record)
 {
     for (const auto &[key, state] : record.declined) {
-        if (!parseItemKey(key) && !isItemOriginKey(key)) {  // or who put an item there (#559)
+        if (!parseItemKey(leftOpenItem(key).value_or(key)) && !isItemOriginKey(key)) {
             std::cerr << "FAIL: the record holds the key \"" << key << "\", outside the file's grammar\n";
             return false;
         }

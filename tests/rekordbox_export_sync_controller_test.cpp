@@ -288,6 +288,13 @@ std::set<std::string> keysListed(RekordboxExportSyncController &controller)
     return keys;
 }
 
+// An item's, an origin's (#559) or the mark of an item left open (#570).
+bool ofTheRecordsGrammar(const std::string &declinedKey)
+{
+    namespace d = seabass::domain;
+    return d::parseItemKey(d::leftOpenItem(declinedKey).value_or(declinedKey)) || d::isItemOriginKey(declinedKey);
+}
+
 LibraryEditSession *sessionOf(const testing::EngineChangeStick &stick)
 {
     auto *registry = EditSessionRegistry::instance();
@@ -1963,12 +1970,13 @@ void testReusedPlaylistId(const fs::path &fixture, ReusedSave how)
         }
         assert(!record->findPlaylistByPath(oldName));
         for (const auto &[declinedKey, state] : record->declined) {
-            if (!d::parseItemKey(declinedKey) && !d::isItemOriginKey(declinedKey)) {  // or an origin's (#559)
+            if (!ofTheRecordsGrammar(declinedKey)) {
                 std::cerr << "FAIL: the record holds the key \"" << declinedKey << "\"\n";
                 assert(false);
             }
-            if (all && (declinedKey == key || declinedKey == "order:" + std::to_string(id)
-                        || declinedKey.rfind("member:" + std::to_string(id) + ":", 0) == 0)) {
+            const std::string item = d::leftOpenItem(declinedKey).value_or(declinedKey);
+            if (all && (item == key || item == "order:" + std::to_string(id)
+                        || item.rfind("member:" + std::to_string(id) + ":", 0) == 0)) {
                 std::cerr << "FAIL: everything saved, and the record still declines " << declinedKey << "\n";
                 assert(false);
             }
@@ -2560,7 +2568,8 @@ void testPlacesFollowTheirTrack()
     const auto ticked = [&] {
         std::set<std::string> keys;
         for (const Row &row : model.rows()) {
-            if (row.included) {
+            // Not an answered question's own row, which counts as included.
+            if (row.included && RekordboxExportSyncListModel::writable(row.section)) {
                 keys.insert(row.header.key);
             }
         }
@@ -3424,7 +3433,7 @@ void testReusedAtASharedPath(const fs::path &fixture)
     const auto after = testing::readBaseline(stick);
     assert(after && !after->findPlaylistByPath(oldName));
     for (const auto &[key, state] : after->declined) {
-        assert(d::parseItemKey(key) || d::isItemOriginKey(key));  // or an origin's (#559)
+        assert(ofTheRecordsGrammar(key));
     }
     for (const auto &row : rowsOf(controller)) {
         assert(row.header.key != oldKey);
@@ -3759,7 +3768,7 @@ void testUnsureReuse(const fs::path &fixture, UnsureSave how)
         assert(under->members == rekordboxKeys && "exactly what was applied");
         assert(!record->findPlaylistByPath(oldName));
         for (const auto &[declinedKey, state] : record->declined) {
-            assert(d::parseItemKey(declinedKey) || d::isItemOriginKey(declinedKey));  // or an origin's (#559)
+            assert(ofTheRecordsGrammar(declinedKey));
             assert(declinedKey != key && declinedKey != "order:" + std::to_string(id)
                    && declinedKey.rfind("member:" + std::to_string(id) + ":", 0) != 0);
         }
@@ -6208,24 +6217,19 @@ void testMyTagsSaved(const fs::path &fixture)
                   rekordbox / "exportExt.pdb");
     std::vector<std::uint32_t> tracks;
     {
-        const std::string root = pathToUtf8(stick.root);
-        const auto keyOf = [&](const d::Track &track) {
-            return seabass::application::normalizedPathKey(
-                seabass::application::stickRelativePathOf(track.filePath, root));
-        };
-        std::map<std::string, int> inEngine;
-        for (const auto &track : seabass::infrastructure::engine::LibdjinteropEngineReader(stick.engineUtf8()).readTracks()) {
-            ++inEngine[keyOf(track)];
-        }
+        // Paired as the page pairs them: Engine has copies of its own.
+        const auto inEngine = seabass::infrastructure::engine::LibdjinteropEngineReader(stick.engineUtf8()).readTracks();
         const auto all = seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readTracks();
-        std::map<std::string, int> inRekordbox;
-        for (const auto &track : all) {
-            ++inRekordbox[keyOf(track)];
+        std::map<std::string, int> pairs;
+        const auto matched = d::matchTracks(all, inEngine, d::MatchScope::OneStick);
+        for (const auto &[r, e] : matched) {
+            ++pairs[testing::keyOf(stick, *r)];
+            ++pairs["engine " + e->sourceId];
         }
-        for (const auto &track : all) {
-            const auto id = static_cast<std::uint32_t>(std::stoul(track.sourceId));
+        for (const auto &[r, e] : matched) {
+            const auto id = static_cast<std::uint32_t>(std::stoul(r->sourceId));
             // 1 to 3 have tags in that file already.
-            if (tracks.size() < 2 && id > 3 && inRekordbox[keyOf(track)] == 1 && inEngine[keyOf(track)] == 1) {
+            if (tracks.size() < 2 && id > 3 && pairs[testing::keyOf(stick, *r)] == 1 && pairs["engine " + e->sourceId] == 1) {
                 tracks.push_back(id);
             }
         }
