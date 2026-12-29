@@ -90,9 +90,18 @@ struct FileStat
     bool ok = false;
 };
 
-FileStat statFile(const std::string &path)
+FileStat statFile(const std::string &utf8Path)
 {
     FileStat out;
+    // As DurationCache's own statFile(): on Windows a std::string path is
+    // read in the ANSI code page, and bytes that are not UTF-8 throw,
+    // which reads as "no such file".
+    std::filesystem::path path;
+    try {
+        path = pathFromUtf8(utf8Path);
+    } catch (const std::exception &) {
+        return out;
+    }
     std::error_code ec;
     auto size = std::filesystem::file_size(path, ec);
     if (ec) {

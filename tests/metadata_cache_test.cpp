@@ -578,6 +578,31 @@ int main(int argc, char **argv)
         std::cout << "case 15 (no save to a stick a restore has; written once it is over) OK\n";
     }
 
+    // Case 16 (#612): a file with an accent in its name is looked at under
+    // that name. In a program whose ANSI code page is not UTF-8 it was
+    // never found, so it was read again on every scan.
+    {
+        const fs::path root16 = root / "case16";
+        const std::string accented =
+            writeFile(root16 / seabass::pathFromUtf8("Contents/Bj\xc3\xb6" "rk.mp3"), "accented");
+        MetadataCache cache(seabass::pathToUtf8(root16));
+        cache.store(accented, sample());
+        assert(cache.lookup(accented).has_value());
+        assert(cache.save());
+        MetadataCache reloaded(seabass::pathToUtf8(root16));
+        assert(reloaded.lookup(accented).has_value());
+
+        // An entry another machine wrote under this name is found too.
+        {
+            std::ofstream out(root16 / "Seabass" / "caches" / "metadata.jsonl", std::ios::binary | std::ios::trunc);
+            out << "{\"path\":\"Contents/Bj\xc3\xb6" "rk.mp3\",\"size\":\"" << currentSizeBytes(accented)
+                << "\",\"mtime\":\"" << currentMtimeSeconds(accented) << "\",\"duration\":\"100.000000\"}\n";
+        }
+        MetadataCache fromElsewhere(seabass::pathToUtf8(root16));
+        assert(fromElsewhere.lookup(accented).has_value());
+        std::cout << "case 16 (a file with an accent in its name is found again) OK\n";
+    }
+
     fs::remove_all(root);
     std::cout << "all metadata_cache_test cases passed\n";
     return 0;
