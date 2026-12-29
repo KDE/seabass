@@ -1238,11 +1238,12 @@ void anotherTargetThanTheOnePicked()
 // again before the first write and before the extras are removed.
 void anotherTargetThanTheOneRestoredTo()
 {
-    enum class When { Never, BeforeTheFirstWrite, BeforeTheExtrasGo, NoNumber, KnownLater, GoneAtTheFirstLook, GoneBeforeTheExtrasGo };
+    enum class When { Never, BeforeTheFirstWrite, BeforeTheExtrasGo, NoNumber, KnownLater, GoneAtTheFirstLook, GoneBeforeTheExtrasGo,
+                      GoneAfterAStoppedOne };
     // Never first: only as an undisturbed restore writes and removes here
     // does "not touched" say anything.
     for (const When when : {When::Never, When::BeforeTheFirstWrite, When::BeforeTheExtrasGo, When::NoNumber, When::KnownLater,
-                            When::GoneAtTheFirstLook, When::GoneBeforeTheExtrasGo}) {
+                            When::GoneAtTheFirstLook, When::GoneBeforeTheExtrasGo, When::GoneAfterAStoppedOne}) {
         const std::string what = "restore, the target "
             + std::string(when == When::Never                 ? "left alone"
                           : when == When::BeforeTheFirstWrite ? "exchanged after Restore was pressed"
@@ -1250,6 +1251,7 @@ void anotherTargetThanTheOneRestoredTo()
                           : when == When::NoNumber            ? "without any number"
                           : when == When::GoneAtTheFirstLook  ? "gone after Restore was pressed"
                           : when == When::GoneBeforeTheExtrasGo ? "gone once it is written"
+                          : when == When::GoneAfterAStoppedOne ? "gone again, after a restore of it that stopped"
                                                               : "with a number that can only be read later");
         Fixture f;
         f.backUpA(f.archive);
@@ -1258,20 +1260,25 @@ void anotherTargetThanTheOneRestoredTo()
         const fs::path library = target / "PIONEER" / "rekordbox" / "export.pdb";
         writeFile(extra, "keep me");
         const fs::path away = f.root / "AWAY";
+        // Every case has a stick of its own: a restore that stops is noted
+        // for its stick until one ends complete, and changes what the next
+        // one says. The last case is the stick of the one before it, for that.
+        const char own = static_cast<char>('a' + static_cast<int>(when == When::GoneAfterAStoppedOne ? When::GoneBeforeTheExtrasGo : when));
         std::atomic<bool> pressed = false;
-        seabass::gui::EditSessionRegistry::setStickIdentityProbeForTesting([&pressed, when, target, library, away](const QString &root) {
+        seabass::gui::EditSessionRegistry::setStickIdentityProbeForTesting([&pressed, when, own, target, library, away](const QString &root) {
             char id = '-';
             // Pulled as the restore itself looks, on its own thread.
             const bool restoreAsks = pressed && QThread::currentThread() != QCoreApplication::instance()->thread();
             if (restoreAsks && fs::exists(target)
-                && (when == When::GoneAtTheFirstLook || (when == When::GoneBeforeTheExtrasGo && fs::exists(library)))) {
+                && (when == When::GoneAtTheFirstLook || when == When::GoneAfterAStoppedOne
+                    || (when == When::GoneBeforeTheExtrasGo && fs::exists(library)))) {
                 fs::rename(target, away);
             }
             if (seabass::gui::pathFromQString(root) == target && fs::exists(target)) {
                 const bool other = (when == When::BeforeTheFirstWrite && pressed)
                     || (when == When::BeforeTheExtrasGo && fs::exists(library));
                 const bool none = when == When::NoNumber || (when == When::KnownLater && !pressed);
-                id = none ? '-' : other ? 'O' : 'T';
+                id = none ? '-' : other ? 'O' : own;
             }
             seabass::gui::EditSessionRegistry::ProbedIdentity stick;
             stick.strong = id != '-';
@@ -1296,12 +1303,16 @@ void anotherTargetThanTheOneRestoredTo()
         const std::string said = " (" + why.toStdString() + " | " + page.statusMessage().toStdString() + ")";
         if (when == When::Never || when == When::NoNumber) {
             expect(why.isEmpty() && fs::exists(library) && !fs::exists(extra), what + ": restored, and the extra is gone" + said);
-        } else if (when == When::GoneAtTheFirstLook || when == When::GoneBeforeTheExtrasGo) {
+        } else if (when == When::GoneAtTheFirstLook || when == When::GoneBeforeTheExtrasGo || when == When::GoneAfterAStoppedOne) {
             expect(!fs::exists(target) && fs::exists(away / "of-this-stick.txt")
                        && fs::exists(away / "PIONEER") == (when == When::GoneBeforeTheExtrasGo),
                    what + ": nothing is written or removed after that" + said);
             expect(page.result().value(QStringLiteral("extrasRemoved")).toInt() == 0, what + ": and none counted as removed");
-            expect(why.contains(QStringLiteral("Reconnect it and restore again")), what + ": said, with a way on" + said);
+            expect(when == When::GoneAfterAStoppedOne
+                       ? why.contains(QStringLiteral("It is still only partly restored from the restore that stopped earlier: "
+                                                     "reconnect it and carry on, or restore again."))
+                       : why.contains(QStringLiteral("Reconnect it and restore again")),
+                   what + ": said, with a way on" + said);
         } else if (when == When::BeforeTheExtrasGo) {
             expect(fs::exists(library) && fs::exists(extra), what + ": nothing is removed" + said);
             expect(why.contains(QStringLiteral("Nothing was removed")) && why.contains(QStringLiteral("start again")),
