@@ -503,6 +503,12 @@ struct RestoreSummary
     int coverLinksUnknown = 0;
     int coverLinksOtherPicture = 0;
     int coverLinksNamedThis = 0;
+    // Of the links renamed or left, the ones whose picture could not be compared
+    // with rekordbox's list, so it was not copied for good, and how the list
+    // was found. They show what they showed before.
+    enum class RekordboxList { Read, NotTheBackups, Unreadable };
+    int coverLinksNotCompared = 0;
+    RekordboxList rekordboxList = RekordboxList::Read;
     std::string coverLinksLabel;
     // The libraries this run did not write, by the names a DJ knows: the
     // target had the backup's by size and time, m.db by its fingerprint too,

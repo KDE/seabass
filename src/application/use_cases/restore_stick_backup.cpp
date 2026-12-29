@@ -2106,24 +2106,61 @@ bool folderIsWritable(const fs::path &folder)
     return true;
 }
 
-// The pictures rekordbox's list on this drive has for each song. None when it
-// cannot be read: then nothing says a picture of the backup's is wrong, and it
-// is copied as it always was.
-engine::ArtworkSourceByTrackFile rekordboxPicturesOn(const fs::path &root)
+// The pictures rekordbox's list on this drive has for each song.
+engine::RekordboxCovers rekordboxCoversOn(const fs::path &root)
 {
-    engine::ArtworkSourceByTrackFile pictures;
+    engine::RekordboxCovers covers;
     try {
         infrastructure::rekordbox::KaitaiRekordboxReader reader(seabass::pathToUtf8(root / "PIONEER"));
         reader.setTolerateDamagedEntries(true);
         for (const domain::Track &track : reader.readTracks()) {
-            if (!track.filePath.empty() && !track.artworkPath.empty()) {
-                pictures[engine::artworkSourceKey(track.filePath)].push_back(track.artworkPath);
+            if (track.filePath.empty()) {
+                continue;
+            }
+            if (track.artworkUnread) {
+                covers.unread.insert(engine::artworkSourceKey(track.filePath));
+            } else if (!track.artworkPath.empty()) {
+                covers.pictures[engine::artworkSourceKey(track.filePath)].push_back(track.artworkPath);
             }
         }
+        covers.whole = !reader.damage().tracksMissing();
     } catch (const std::exception &e) {
+        covers = {};
+        covers.whole = false;
         std::cerr << "warning: the covers were not compared with rekordbox's list: " << e.what() << "\n";
     }
-    return pictures;
+    return covers;
+}
+
+// Whether the file on this drive is the one the backup holds, byte for byte.
+bool isTheBackups(const fs::path &file, const ManifestRow &row)
+{
+    std::error_code ec;
+    if (fs::file_size(longPathSafe(file), ec) != row.size || ec) {
+        return false;
+    }
+    std::ifstream in(longPathSafe(file), std::ios::binary);
+    infrastructure::hashing::Sha256 sha;
+    std::vector<char> block(1 << 20);
+    std::uint64_t came = 0;
+    while (in.read(block.data(), static_cast<std::streamsize>(block.size())) || in.gcount() > 0) {
+        sha.update(std::string_view(block.data(), static_cast<std::size_t>(in.gcount())));
+        came += static_cast<std::uint64_t>(in.gcount());
+    }
+    return came == row.size && sha.finish() == row.sha256;
+}
+
+// Why covers were left on their links, after "N covers ".
+std::string notComparedText(RestoreSummary::RekordboxList list)
+{
+    switch (list) {
+    case RestoreSummary::RekordboxList::Read: break;
+    case RestoreSummary::RekordboxList::NotTheBackups:
+        return "could not be compared, because rekordbox's list from the backup is not on this drive.";
+    case RestoreSummary::RekordboxList::Unreadable:
+        return "could not be compared, because rekordbox's list could not be read.";
+    }
+    return "could not be compared with rekordbox's list.";
 }
 
 }  // namespace
@@ -2148,7 +2185,7 @@ std::string coverLinksSentence(const RestoreSummary &summary)
         text = std::to_string(summary.coversCopied) + " covers copied into the " + std::string(domain::product_names::kEngineDjLibrary) + ", "
             + std::to_string(summary.coverLinksLeft) + " left naming another drive.";
     }
-    // Three reasons, one thing to do about them.
+    // Several reasons, one thing to do about them.
     const auto say = [&text](int covers, const std::string &one, const std::string &many) {
         if (covers > 0) {
             text += (text.empty() ? "" : " ") + (covers == 1 ? "1 cover " + one : std::to_string(covers) + " covers " + many);
@@ -2160,7 +2197,11 @@ std::string coverLinksSentence(const RestoreSummary &summary)
         "still name another stick, because this drive has other pictures under their numbers.");
     say(summary.coverLinksNamedThis, "named this stick before it was restored, so players may show another picture for it.",
         "named this stick before it was restored, so players may show other pictures for them.");
-    if (const int left = summary.coverLinksUnknown + summary.coverLinksOtherPicture + summary.coverLinksNamedThis; left > 0) {
+    const std::string notCompared = notComparedText(summary.rekordboxList);
+    say(summary.coverLinksNotCompared, notCompared, notCompared);
+    if (const int left = summary.coverLinksUnknown + summary.coverLinksOtherPicture + summary.coverLinksNamedThis
+            + summary.coverLinksNotCompared;
+        left > 0) {
         text += std::string(" Open Library Health > Cover Art: it looks for the right ") + (left == 1 ? "one." : "ones.");
     }
     return text;
@@ -4321,12 +4362,30 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                                        return picture != pictures.end() && picture->second == size;
                                    }};
         source.again = plan.setsAsRestored.count(engineMain->name) != 0;
-        // Its rekordbox library, when the backup has one: on this drive now,
-        // and it says which picture belongs to which song.
-        if (std::any_of(opened.manifest->rows.begin(), opened.manifest->rows.end(), [&](const ManifestRow &row) {
-                return row.kind == ManifestRow::Kind::File && lowered(row.path) == "pioneer/rekordbox/export.pdb";
-            })) {
-            source.rekordboxPictures = [&] { return rekordboxPicturesOn(options.targetRoot); };
+        // Its rekordbox library, when the backup has one, says which picture
+        // belongs to which song. Only while the list on this drive is the
+        // backup's: it may not have been written, or the drive kept its own,
+        // whose numbers mean other pictures.
+        auto listWas = RestoreSummary::RekordboxList::Read;
+        const auto list = std::find_if(opened.manifest->rows.begin(), opened.manifest->rows.end(), [&](const ManifestRow &row) {
+            return row.kind == ManifestRow::Kind::File && lowered(row.path) == "pioneer/rekordbox/export.pdb";
+        });
+        if (list != opened.manifest->rows.end()) {
+            source.rekordboxPictures = [&, list] {
+                engine::RekordboxCovers covers;
+                if (!isTheBackups(options.targetRoot / seabass::pathFromUtf8(list->path), *list)) {
+                    listWas = RestoreSummary::RekordboxList::NotTheBackups;
+                    covers.whole = false;
+                    return covers;
+                }
+                covers = rekordboxCoversOn(options.targetRoot);
+                // Part of a list says nothing of the songs in the rest.
+                covers.whole = covers.whole && list->salvagedFromSize == 0;
+                if (!covers.whole) {
+                    listWas = RestoreSummary::RekordboxList::Unreadable;
+                }
+                return covers;
+            };
         }
         const engine::LabelProofArtwork proof = [&] {
             // The restore or the copy this is part of holds the target.
@@ -4413,6 +4472,8 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             summary.coverLinksUnknown = proof.otherSticks;
             summary.coverLinksOtherPicture = proof.otherPicture;
             summary.coverLinksNamedThis = proof.namesThisStick;
+            summary.coverLinksNotCompared = proof.couldNotCompare;
+            summary.rekordboxList = listWas;
         }
         if (proof.error.empty() && !proof.notAsExpected && proof.linkedTracks > 0) {
             for (const std::string &file : proof.artworkFiles) {

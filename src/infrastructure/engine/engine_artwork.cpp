@@ -280,6 +280,36 @@ std::string bestOf(const std::vector<std::string> &pictures)
     return {};
 }
 
+// The same as isOneOf(), going only by pictures `isSources` says are the
+// source's: another library's can lie under the same name. `best`: the first
+// of those a repair can use, in its larger size when that is there.
+std::optional<bool> isOneOfTheSources(const std::string &shown, const std::vector<std::string> &pictures,
+                                      const std::function<bool(const fs::path &)> &isSources, std::string &best)
+{
+    const std::string bytes = readImageFile(pathFromUtf8(shown));
+    std::optional<bool> right = pictures.empty() || bytes.empty() ? std::nullopt : std::optional<bool>(false);
+    for (const std::string &picture : pictures) {
+        bool compared = false;
+        for (const fs::path &size : {largerSizeOf(pathFromUtf8(picture)), pathFromUtf8(picture)}) {
+            if (!isSources(size)) {
+                continue;
+            }
+            const std::string other = readImageFile(size);
+            if (!bytes.empty() && other == bytes) {
+                return true;
+            }
+            compared = compared || !other.empty();
+            if (best.empty() && isImageARepairCanName(size)) {
+                best = pathToUtf8(size);
+            }
+        }
+        if (!compared) {
+            right.reset();
+        }
+    }
+    return right;
+}
+
 // What rekordbox's list has for this audio file; nothing for a song it does
 // not have, or has without a picture.
 std::vector<std::string> rekordboxPicturesOf(const ArtworkSourceByTrackFile &sources, const std::string &trackFile)
@@ -2170,7 +2200,16 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
     std::set<std::string> images;
     // Links whose number has a picture here that is not the source's.
     std::set<std::string> notTheSources;
-    const ArtworkSourceByTrackFile rekordbox = source.rekordboxPictures ? source.rekordboxPictures() : ArtworkSourceByTrackFile{};
+    // Tracks whose cover could not be compared with rekordbox's list.
+    std::set<std::int64_t> notCompared;
+    const RekordboxCovers rekordbox = source.rekordboxPictures ? source.rekordboxPictures() : RekordboxCovers{};
+    const auto isSources = [&](const fs::path &picture) {
+        std::error_code missing;
+        const std::uintmax_t size = fs::file_size(picture, missing);
+        return !missing && source.hasPicture
+            && source.hasPicture(pathToGenericUtf8(picture.lexically_normal().lexically_relative(pathFromUtf8(stickRoot).lexically_normal())),
+                  size);
+    };
     for (const auto &[trackId, reference] : linked) {
         ArtworkEntry entry;
         entry.trackId = trackId;
@@ -2193,17 +2232,23 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
         }
         // The source's picture, and still maybe not the song's.
         const auto file = trackFiles.find(trackId);
-        const std::vector<std::string> covers =
-            rekordboxPicturesOf(rekordbox, file == trackFiles.end() ? std::string() : file->second);
+        const std::string song = file == trackFiles.end() ? std::string() : file->second;
+        const std::vector<std::string> covers = rekordboxPicturesOf(rekordbox.pictures, song);
+        // Whether that is all rekordbox's list has for it.
+        const bool allKnown = rekordbox.whole && !rekordbox.unread.contains(artworkSourceKey(song));
         std::uintmax_t toCopy = size;
-        if (!covers.empty() && !namesOneOf(reference, covers)) {
-            const std::optional<bool> right = isOneOf(entry.imageOnStick, covers);
-            if (right == std::optional<bool>(false)) {
-                entry.imageOnStick = bestOf(covers);
-                toCopy = entry.imageOnStick.empty() ? 0 : fs::file_size(pathFromUtf8(entry.imageOnStick), ec);
-            }
-            if (!right || entry.imageOnStick.empty() || ec) {
+        if (covers.empty() ? !allKnown : !namesOneOf(reference, covers)) {
+            std::string rekordboxs;
+            const std::optional<bool> right = isOneOfTheSources(entry.imageOnStick, covers, isSources, rekordboxs);
+            if (right == std::optional<bool>(false) && allKnown && !rekordboxs.empty()) {
+                entry.imageOnStick = rekordboxs;
+                toCopy = fs::file_size(pathFromUtf8(entry.imageOnStick), ec);
+            } else if (right != std::optional<bool>(true)) {
+                notCompared.insert(trackId);
                 continue;  // renamed below: a link can still be checked, a copy cannot
+            }
+            if (ec) {
+                continue;
             }
         }
         if (images.insert(entry.imageOnStick).second) {
@@ -2223,6 +2268,7 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
     int renamed = 0;
     int left = 0;
     int otherPicture = 0;
+    int couldNotCompare = 0;
     std::int64_t version = -1;
     AroundArtworkRepair around;
     around.begun = [&](sqlite3 *handle) -> std::string {
@@ -2255,6 +2301,7 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
                 continue;
             }
             (notTheSources.count(reference) != 0 ? otherPicture : nameForLinks ? renamed : left)++;
+            couldNotCompare += static_cast<int>(notCompared.count(trackId));
         }
         // A stick without a name: there is nothing to rename a link to, and
         // what a player mounts such a stick as is not known here. On any
@@ -2294,6 +2341,7 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
     result.renamed = renamed;
     result.left = left;
     result.otherPicture = otherPicture;
+    result.couldNotCompare = couldNotCompare;
     return result;
 }
 

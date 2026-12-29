@@ -378,6 +378,40 @@ int main()
     std::cout << "case 5 (label-proof copies what it can, renames the rest of the source's links, leaves those of "
                  "other sticks, refuses to fill a full stick, and renames nothing on a stick without a name) OK\n";
 
+    // 6. rekordbox's list has a picture for the first song and that does not
+    //    read (#641): its link stays one. The second is not in the list at
+    //    all, so nothing could prove its picture wrong: copied.
+    {
+        const fs::path stick = root / "unread-in-the-list" / "C";
+        fs::create_directories(stick);
+        fs::copy(pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "anonymized_library" / "engine",
+                 stick / "Engine Library", fs::copy_options::recursive);
+        const fs::path db = stick / "Engine Library" / "Database2" / "m.db";
+        sqlite3 *handle = nullptr;
+        assert(sqlite3_open(pathToUtf8(db).c_str(), &handle) == SQLITE_OK);
+        for (const auto &[track, name] : {std::pair<std::string, std::string>{"1", "one"}, {"2", "two"}}) {
+            const std::int64_t art = plant(handle, "image://fileart//media/A/PIONEER/Artwork/00001/" + name + ".jpg", true);
+            exec(handle, "UPDATE Track SET albumArtId = " + std::to_string(art) + ", path = '../Contents/" + name
+                             + ".mp3' WHERE id = " + track + ";");
+            const fs::path image = stick / "PIONEER" / "Artwork" / "00001" / (name + ".jpg");
+            fs::create_directories(image.parent_path());
+            std::ofstream(image, std::ios::binary) << "\xFF\xD8\xFF" << name;
+        }
+        sqlite3_close(handle);
+        LinksSource source{"A", [](const std::string &, std::uint64_t) { return true; }};
+        source.rekordboxPictures = [&] {
+            RekordboxCovers covers;
+            covers.unread.insert(artworkSourceKey(pathToUtf8(stick / "Contents" / "one.mp3")));
+            return covers;
+        };
+        const LabelProofArtwork proof = makeArtworkLinksLabelProof(pathToUtf8(stick / "Engine Library"), source, "C", 0, 0);
+        assert(proof.error.empty());
+        assert(proof.linkedTracks == 2 && proof.copied == 1 && proof.renamed == 1 && proof.couldNotCompare == 1);
+        std::string error;
+        assert(countImportedArtworkLinks(pathToUtf8(db), "C", &error) == 1);
+        std::cout << "case 6 (a picture that does not read in rekordbox's list: the link stays one) OK\n";
+    }
+
     std::cout << "All engine_artwork_relabel tests passed." << std::endl;
     return 0;
 }

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -345,6 +346,9 @@ struct LabelProofArtwork
     // their number is not the source's (#641): renamed, the link would show
     // another song's cover.
     int otherPicture = 0;
+    // Of the ones renamed or left: how many could not be compared with
+    // rekordbox's list, so that a copy might have been of a wrong picture.
+    int couldNotCompare = 0;
     // What the images to copy take up, and whether the stick lacked it,
     // in which case nothing was copied and every link was renamed (or,
     // on a stick without a name, left).
@@ -369,6 +373,17 @@ struct LabelProofArtwork
     std::string error;
 };
 
+// What rekordbox's list has for each song. `whole` false: the list is there
+// and could not be read, or not all of it, so a song without a picture in it
+// may well have one. Its link then stays a link.
+struct RekordboxCovers
+{
+    ArtworkSourceByTrackFile pictures;
+    bool whole = true;
+    // By artworkSourceKey(): songs it has a picture for that did not read.
+    std::set<std::string> unread;
+};
+
 // The stick a library was backed up from.
 struct LinksSource
 {
@@ -385,7 +400,7 @@ struct LinksSource
     // nothing can find that out any more (#641). Asked for once, and only
     // when there are links to the source. Unset, or no row for a song: the
     // source's picture is copied, since nothing could prove it wrong.
-    std::function<ArtworkSourceByTrackFile()> rekordboxPictures = {};
+    std::function<RekordboxCovers()> rekordboxPictures = {};
     // The library is one this was done to before.
     bool again = false;
 };
