@@ -333,7 +333,7 @@ struct StickBackupDescription
     // it was on the stick. A database that is not in here is held in part,
     // or was rewritten by a vacuum, and its hash on the stick is not known.
     std::map<std::string, std::string> databaseContents;
-    // When the library in it was last written, as libraryCatalogModifiedAt()
+    // When the library in it was last written, as libraryChangedAt()
     // says it of a stick, by the times its files had there. Not when the
     // backup was made: a clone's has the source's times. 0: unknown.
     std::int64_t catalogModifiedAtUnix = 0;

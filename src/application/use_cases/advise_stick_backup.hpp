@@ -55,7 +55,8 @@ struct StickBackupAdviceInput
     // When the catalog was last written: the newest mtime among the
     // library databases (export.pdb, m.db and its WAL, hm.db). The only
     // signal that orders two copies of the same library; fingerprints
-    // say "same" or "different", never "newer". 0: unknown.
+    // say "same" or "different", never "newer". 0: unknown, also where a
+    // player without a clock wrote it (stick_backup::libraryChangedAt()).
     std::int64_t catalogModifiedAtUnix = 0;
     std::uint64_t usedBytes = 0;  // of the whole volume; 0: unknown
     std::uint64_t freeBytes = 0;  // available; 0: unknown

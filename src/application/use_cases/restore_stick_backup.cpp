@@ -2400,12 +2400,15 @@ StickBackupDescription RestoreStickBackup::describe(const fs::path &archivePath,
             }
         }
     }
-    for (const fs::path &file : infrastructure::stick_backup::libraryCatalogFiles({})) {
-        if (const ManifestRow *row = opened.manifest->findRow(pathToGenericUtf8(file))) {
-            description.catalogModifiedAtUnix =
-                std::max(description.catalogModifiedAtUnix, row->stickSize != 0 ? row->stickMtimeUnix : row->mtimeUnix);
-        }
-    }
+    description.catalogModifiedAtUnix = infrastructure::stick_backup::libraryChangedAt(
+        [&opened](const fs::path &file) -> std::optional<std::int64_t> {
+            const ManifestRow *row = opened.manifest->findRow(pathToGenericUtf8(file));
+            if (row == nullptr) {
+                return std::nullopt;
+            }
+            return row->stickSize != 0 ? row->stickMtimeUnix : row->mtimeUnix;
+        },
+        description.createdAtUnix);
     description.lacksCatalog = lacksCatalog(*opened.manifest);
     if (measureVacuum) {
         // The reader above, over the settled view when an update did not

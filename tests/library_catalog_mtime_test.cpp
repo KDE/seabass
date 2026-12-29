@@ -67,6 +67,24 @@ int main()
     writeFile(root / "Engine Library" / "Database2" / "m.db-shm", 1'900'000'000);
     assert(libraryCatalogModifiedAt(root) == 1'700'000'300);
 
+    // As the time of a change: the same, while each of them can be right.
+    constexpr std::int64_t Now = 1'700'100'000;  // November 2023
+    assert(libraryChangedAt(root, Now) == 1'700'000'300);
+    // Beside a database only what can be right counts.
+    writeFile(root / "Engine Library" / "Database2" / "hm.db", 2'000'000'000);
+    assert(libraryChangedAt(root, Now) == 1'700'000'200);
+    // One database with the time of a player without a clock: not known. The
+    // last New Year's Day is a day like any other.
+    const fs::path pdb = root / "PIONEER" / "rekordbox" / "export.pdb";
+    for (const std::int64_t noClock : {1'483'228'800, 1'483'232'700, 1'483'196'400, 315'532'800}) {
+        writeFile(pdb, noClock);
+        assert(libraryChangedAt(root, Now) == 0);
+    }
+    writeFile(pdb, 1'672'531'200);  // 1 January 2023
+    assert(libraryChangedAt(root, Now) == 1'700'000'200);
+    writeFile(pdb, 2'000'000'000);
+    assert(libraryChangedAt(root, Now) == 0);
+
     fs::remove_all(root);
     std::cout << "All library_catalog_mtime tests passed." << std::endl;
     return 0;

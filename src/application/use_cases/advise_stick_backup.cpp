@@ -469,15 +469,18 @@ StickBackupAdvice adviseDiskBackup(const StickBackupAdviceInput &input, const St
         advice.detail = "The backup holds a newer copy of this library than the stick.";
     } else if (!isComplete(*candidate.backup)
                && (holdsThisLibrary(input, *candidate.backup)
+                   || input.catalogModifiedAtUnix == 0
                    || newerThan(candidate.backup->createdAtUnix, input.catalogModifiedAtUnix))) {
         advice.state = StickBackupAdvice::State::Outdated;
         advice.detail = candidate.backup->wholeLibraryFrom ? "The last update of this backup was not finished."
                                                            : "The last backup of this library is not complete.";
     } else if (!holdsThisLibrary(input, *candidate.backup)
-               && newerThan(libraryDate(*candidate.backup), input.catalogModifiedAtUnix)
-               && !newerThan(input.catalogModifiedAtUnix, candidate.backup->catalogModifiedAtUnix)) {
-        // Made after the stick's library was last written, and the times of
-        // the library files do not say which of the two came later.
+               && (input.catalogModifiedAtUnix == 0
+                   || (newerThan(libraryDate(*candidate.backup), input.catalogModifiedAtUnix)
+                       && !newerThan(input.catalogModifiedAtUnix, candidate.backup->catalogModifiedAtUnix)))) {
+        // When the stick's library was last written is not known, or it was
+        // before the backup was made, and the times of the library files do
+        // not say which of the two came later.
         advice.state = StickBackupAdvice::State::Outdated;
         advice.newerUnknown = true;
         advice.detail = "The library is not the one in its last backup, and Seabass cannot tell which is newer. "

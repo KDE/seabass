@@ -16,6 +16,9 @@
 
 #include "application/use_cases/advise_stick_backup.hpp"
 #include "application/use_cases/backup_stick.hpp"
+#include "application/use_cases/restore_stick_backup.hpp"
+#include "infrastructure/stick_backup/library_catalog_mtime.hpp"
+#include "infrastructure/stick_backup/stick_tree_walker.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass::application;
@@ -72,6 +75,71 @@ Peer makePeer(const std::string &mount, const std::string &label, const std::vec
 }
 
 constexpr std::uint64_t GiB = 1024ull * 1024 * 1024;
+
+// A backup, and then a change on a player: nothing offers to put the backup,
+// or an older stick, over it.
+void theNewestWorkIsNotWrittenOver()
+{
+    namespace fs = std::filesystem;
+    namespace stick_backup = seabass::infrastructure::stick_backup;
+    const fs::path root = seabass::testing::scratchRoot() / "advise-stick-player";
+    fs::remove_all(root);
+    const fs::path pdb = root / "stick" / "PIONEER" / "rekordbox" / "export.pdb";
+    const std::int64_t now = static_cast<std::int64_t>(std::time(nullptr));
+    const auto writtenAt = [&pdb](std::int64_t at) {
+        fs::create_directories(pdb.parent_path());
+        std::ofstream(pdb, std::ios::binary) << std::string(4096, 'o');
+        fs::last_write_time(pdb, stick_backup::fromUnixSeconds(at));
+    };
+    const std::vector<Track> library = makeLibrary(300, 1);
+    std::vector<Track> played = library;
+    played.front().cues.front().positionMs += 500.0;
+
+    writtenAt(now - 3600);
+    BackupStickOptions options;
+    options.stickRoot = root / "stick";
+    options.archivePath = root / "backups" / "STICK.zip";
+    options.stickIdentifier = "uuid-stick";
+    options.stickLabel = "STICK";
+    options.readLibraryFingerprint = [&library] { return fingerprintLibrary(library).serialize(); };
+    assert(BackupStick::execute(options).status == BackupOutcomeStatus::Complete);
+
+    StickBackupAdviceInput input;
+    input.hasLibrary = true;
+    input.stickIdentifier = "uuid-stick";
+    input.liveFingerprint = fingerprintLibrary(played);
+    input.liveDatabaseFingerprints = {{"PIONEER/rekordbox/export.pdb", "db-played"}};
+    input.backups = {RestoreStickBackup::describe(options.archivePath)};
+    assert(input.backups[0].catalogModifiedAtUnix == now - 3600 || input.backups[0].catalogModifiedAtUnix == now - 3601);
+    const std::vector<Peer> second = {makePeer("/m/second", "SECOND", library, "db-second", now - 7200, GiB)};
+
+    // An XDJ-RX2, which has no clock: 1 January 2017, 01:05.
+    writtenAt(1'483'232'700);
+    input.catalogModifiedAtUnix = stick_backup::libraryChangedAt(options.stickRoot, now);
+    StickBackupAdvice advice = adviseStickBackup(input);
+    std::cout << "changed on an RX2: " << toString(advice.state) << ": " << advice.detail << std::endl;
+    assert(advice.state == StickBackupAdvice::State::Outdated && advice.updateSource.kind == Kind::None);
+    assert(advice.newerUnknown && advice.detail.find("cannot tell which is newer") != std::string::npos);
+    input.peers = second;
+    assert(adviseStickBackup(input).updateSource.kind == Kind::None && "nor from a second stick");
+
+    // A cue that leaves the date of the database as it was.
+    input.peers.clear();
+    writtenAt(now - 3600);
+    input.catalogModifiedAtUnix = stick_backup::libraryChangedAt(options.stickRoot, now);
+    advice = adviseStickBackup(input);
+    assert(advice.state == StickBackupAdvice::State::Outdated && advice.updateSource.kind == Kind::None);
+
+    // The older library of the two, with a time that can be right: offered.
+    writtenAt(now - 86400);
+    input.catalogModifiedAtUnix = stick_backup::libraryChangedAt(options.stickRoot, now);
+    advice = adviseStickBackup(input);
+    assert(advice.state == StickBackupAdvice::State::BehindBackup && advice.updateSource.kind == Kind::DiskBackup);
+    input.backups.clear();
+    input.peers = second;
+    assert(adviseStickBackup(input).updateSource.kind == Kind::Stick);
+    fs::remove_all(root);
+}
 
 // A library stick with a changed catalog, whose backup was cancelled before
 // the catalog was read, and kept: what the stick list says about it.
@@ -197,6 +265,7 @@ void cancelledAndKeptIsNotNewer()
 
 int main()
 {
+    theNewestWorkIsNotWrittenOver();
     cancelledAndKeptIsNotNewer();
     const std::vector<Track> libraryA = makeLibrary(300, 1);
     const std::vector<Track> libraryB = makeLibrary(300, 2);
@@ -384,6 +453,7 @@ int main()
         StickBackupAdviceInput input;
         input.hasLibrary = true;
         input.liveFingerprint = fingerprintLibrary(noCues);
+        input.catalogModifiedAtUnix = 500;
         input.backups = {backupA};
         StickBackupAdvice advice = adviseStickBackup(input);
         assert(advice.state == StickBackupAdvice::State::Outdated);

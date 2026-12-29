@@ -44,6 +44,7 @@
 #include "gui/library_catalog_cache.hpp"
 #include "gui/library_fingerprint_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/stick_backup/stick_tree_walker.hpp"
 #include "hang_limit.hpp"
 #include "scratch_path.hpp"
 
@@ -312,7 +313,7 @@ void newerUnknownReachesThePages(const fs::path &root)
 {
     const fs::path mount = root / "same_time";
     const fs::path database = mount / "PIONEER" / "rekordbox" / "export.pdb";
-    const auto written = fs::file_time_type::clock::now() - std::chrono::hours(1);
+    auto written = fs::file_time_type::clock::now() - std::chrono::hours(1);
     const auto write = [&](char content) {
         fs::create_directories(database.parent_path());
         std::ofstream(database, std::ios::binary) << std::string(4096, content);
@@ -352,6 +353,13 @@ void newerUnknownReachesThePages(const fs::path &root)
               << advice.value("detail").toString().toStdString() << std::endl;
     assert(advice.value("state").toString() == QStringLiteral("outdated"));
     assert(advice.value("newerUnknown").toBool());
+
+    // Written by a player without a clock since: 1 January 2017, noon.
+    written = seabass::infrastructure::stick_backup::fromUnixSeconds(1'483'272'000);
+    write('b');
+    advice = advised(19);
+    assert(advice.value("state").toString() == QStringLiteral("outdated") && advice.value("newerUnknown").toBool());
+    assert(advice.value("updateSource").toMap().value("kind").toString() == QStringLiteral("none"));
     std::cout << "not known which is newer: said to the pages as such OK\n";
 }
 

@@ -5,6 +5,10 @@
 #include "infrastructure/stick_backup/library_catalog_mtime.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <optional>
 #include <system_error>
 #include <vector>
 
@@ -50,6 +54,68 @@ std::int64_t libraryCatalogModifiedAt(const fs::path &stickRoot)
         newest = std::max(newest, toUnixSeconds(time));
     }
     return newest;
+}
+
+namespace
+{
+
+// Not of a time to come, and not 1 January, wherever the player thinks it is,
+// unless that is the last New Year's Day.
+bool canBeRight(std::int64_t unix, std::int64_t now)
+{
+    using namespace std::chrono;
+    constexpr std::int64_t HourSeconds = 60 * 60;
+    constexpr std::int64_t DaySeconds = 24 * HourSeconds;
+    if (unix > now + DaySeconds) {
+        return false;
+    }
+    if (unix > now - 366 * DaySeconds) {
+        return true;
+    }
+    for (const std::int64_t shift : {-14 * HourSeconds, std::int64_t(0), 14 * HourSeconds}) {
+        const year_month_day date(floor<days>(sys_seconds(seconds(unix + shift))));
+        if (date.month() == January && date.day() == day(1)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::int64_t changedAtOf(const std::vector<fs::path> &files,
+                         const std::function<std::optional<std::int64_t>(const fs::path &)> &timeOf, std::int64_t now)
+{
+    std::int64_t newest = 0;
+    for (const fs::path &file : files) {
+        const std::optional<std::int64_t> time = timeOf(file);
+        if (!time) {
+            continue;
+        }
+        if (canBeRight(*time, now)) {
+            newest = std::max(newest, *time);
+        } else if (file.extension() != ".db-wal" && file.filename() != engine::HistoryDbName) {
+            return 0;
+        }
+    }
+    return newest;
+}
+
+}  // namespace
+
+std::int64_t libraryChangedAt(const std::function<std::optional<std::int64_t>(const fs::path &)> &timeOf, std::int64_t now)
+{
+    return changedAtOf(libraryCatalogFiles({}), timeOf, now);
+}
+
+std::int64_t libraryChangedAt(const fs::path &stickRoot, std::int64_t now)
+{
+    return changedAtOf(
+        libraryCatalogFiles(stickRoot),
+        [](const fs::path &file) {
+            std::error_code ec;
+            const fs::file_time_type time = seabass::infrastructure::lastWriteTime(file, ec);
+            return ec ? std::nullopt : std::optional<std::int64_t>(toUnixSeconds(time));
+        },
+        now);
 }
 
 }  // namespace seabass::infrastructure::stick_backup
