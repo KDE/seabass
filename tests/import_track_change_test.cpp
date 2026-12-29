@@ -2532,6 +2532,41 @@ int main(int argc, char **argv)
         }
     }
 
+    // 23f. A song of 9 MB: once all of it is written the line says that the
+    //      copy is checked, and no longer how much is copied.
+    {
+        const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_status");
+        const RemovedAfterwards stickGoes{stick.root};
+        testing::levelImportCounter(stick);
+        const fs::path big = stick.root.parent_path() / "import_track_status_big.flac";
+        const RemovedAfterwards bigGoes{big};
+        fs::copy_file(source, big, fs::copy_options::overwrite_existing);
+        fs::resize_file(big, 9u << 20);
+        QStringList said;
+        const SaveLoopResult saved = [&] {
+            application::CancellationToken token;
+            SaveContext ctx(token, application::NullProgressReporter::instance(),
+                            [&](const QString &text) {
+                                if (text.startsWith(QStringLiteral("Copying"))) {
+                                    said.append(text);
+                                }
+                            },
+                            stick.pioneerPath(), stick.enginePath());
+            return runSaveLoop({std::make_shared<ImportTrackChange>(
+                                   pathToUtf8(big), pathToQString(stick.root), stick.pioneerPath(), stick.enginePath(),
+                                   description("/Contents/Hand Built/Big/big.flac"), AllThree, 3)},
+                               ctx);
+        }();
+        infrastructure::drainDeferredCloses();
+        const bool right = saved.error.isEmpty() && said.size() == 3 && said[1] == said[0] + QStringLiteral(" (8 of 9 MB)")
+            && said[2] == said[0] + QStringLiteral(": checking the copy");
+        if (!right) {
+            std::cerr << "23f: " << said.join(QStringLiteral(" | ")).toStdString() << "; " << saved.error.toStdString() << "\n";
+        }
+        assert(right);
+        std::cout << "case 23f (a big song's copy is said to be checked) OK\n";
+    }
+
     // 24. The second song's place is taken while it is copied, and the first
     //     song, in place already, is replaced by another file.
     {

@@ -2419,7 +2419,10 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
             std::uint64_t said = 0;
             ctx.status(QStringLiteral("Copying %1").arg(subject()));
             copying.progress = [&](std::uint64_t written) {
-                if (written - said >= (8u << 20)) {
+                // All written: what follows is the flush and the read-back.
+                if (written == sourceSize && written >= (8u << 20)) {
+                    ctx.status(QStringLiteral("Copying %1: checking the copy").arg(subject()));
+                } else if (written - said >= (8u << 20)) {
                     said = written;
                     ctx.status(QStringLiteral("Copying %1 (%2 of %3 MB)").arg(subject()).arg(written >> 20).arg(megabytes));
                 }
