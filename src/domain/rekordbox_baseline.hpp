@@ -471,7 +471,7 @@ struct SeabassWrite
     std::optional<std::vector<CuePoint>> cuesBefore;
     // The write moved the track's cues with its grid (Analyse Again, Restore
     // Analysis, #586): cues[i] is cuesBefore[i] at its new place. Engine's
-    // cues of the file moved in the same change, from and to.
+    // cues of the file, from and to: also one that stayed where it was.
     bool cuesMoved = false;
     std::vector<std::pair<CuePoint, CuePoint>> engineMoved;
 };
@@ -491,7 +491,8 @@ struct SeabassWrite
 // track row needs more than a write knows. Before a track's cues become
 // the written set, what the write replaced is marked (replacedCues, #560).
 // Of cues moved with their grid (cuesMoved), one rekordbox had otherwise
-// than the record stays the record's, moved as Engine's was (#586).
+// than the record stays the record's, moved as Engine's was, or without one
+// there as rekordbox's; a "no" to such a cue moves along (#586).
 std::vector<std::string> recordSeabassWrites(RekordboxBaseline &baseline, const std::vector<SeabassWrite> &writes,
                                              const std::set<std::string> &cueKeysLeft);
 

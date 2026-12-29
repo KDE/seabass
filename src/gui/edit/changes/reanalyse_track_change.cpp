@@ -2463,12 +2463,10 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
             }
             if (m_written) {
                 m_written->cuesMoved = true;
-                for (const auto &[id, moved] : engineCues) {
-                    for (const EngineRow &row : engineRows) {
-                        if (row.id == id) {
-                            m_written->addEngineMoved(row.track.cues, moved);
-                        }
-                    }
+                for (const EngineRow &row : engineRows) {
+                    const auto moved = std::find_if(engineCues.begin(), engineCues.end(),
+                                                    [&](const auto &cues) { return cues.first == row.id; });
+                    m_written->addEngineMoved(row.track.cues, moved == engineCues.end() ? row.track.cues : moved->second);
                 }
             }
             if (!engineCues.empty()) {

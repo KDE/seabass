@@ -1680,12 +1680,10 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
             catalogs.invalidateWithOneLibraryMirror("onelibrary", pioneer);
             if (m_written) {
                 m_written->cuesMoved = true;
-                for (const auto &[id, moved] : engineCues) {
-                    for (const EngineCues &row : engineRows) {
-                        if (row.id == id) {
-                            m_written->addEngineMoved(row.cues, moved);
-                        }
-                    }
+                for (const EngineCues &row : engineRows) {
+                    const auto moved = std::find_if(engineCues.begin(), engineCues.end(),
+                                                    [&](const auto &cues) { return cues.first == row.id; });
+                    m_written->addEngineMoved(row.cues, moved == engineCues.end() ? row.cues : moved->second);
                 }
             }
             if (!engineCues.empty()) {

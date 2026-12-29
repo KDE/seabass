@@ -845,6 +845,10 @@ public:
 // canonical spelling of rekordbox's state of it. Stable across runs and
 // builds, unlike std::hash.
 std::string engineUpdateStateHash(std::string_view canonicalState);
+// The canonical spelling of a cue item: what rekordbox holds on a pad, or
+// its memory cue at a place (nullptr: none).
+std::string cuePadState(int pad, const std::vector<CuePoint> &cues);
+std::string cueMemoryState(const CuePoint *cue);
 
 // One rename of a save, in its order: the id it renames, from, to.
 struct RenameStep

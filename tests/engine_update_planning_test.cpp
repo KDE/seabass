@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -1397,10 +1398,10 @@ void testSeabassReplacedCuesRound3()
 void testMovedCuesStayUndecided()
 {
     const std::string A = "music/a.mp3";
-    constexpr double By = 40.0;  // every cue, with the grid
-    const auto movedBy = [](std::vector<CuePoint> cues) {
+    double by = 40.0;  // every cue, with the grid
+    const auto movedBy = [&by](std::vector<CuePoint> cues) {
         for (CuePoint &cue : cues) {
-            cue.positionMs += By;
+            cue.positionMs += by;
         }
         return cues;
     };
@@ -1416,7 +1417,11 @@ void testMovedCuesStayUndecided()
             move.engineMoved.emplace_back(cue, movedBy({cue}).front());
         }
         assert(recordSeabassWrites(record, {move}, {}).empty());
-        return plan(cuePair(movedBy(rekordbox), movedBy(both)), record);
+        std::vector<CuePoint> stored = movedBy(rekordbox);
+        for (CuePoint &cue : stored) {
+            cue.positionMs = std::trunc(cue.positionMs);  // rekordbox's files hold whole milliseconds
+        }
+        return plan(cuePair(stored, movedBy(both)), record);
     };
     int failed = 0;
     const auto expect = [&failed](bool ok, const std::string &what) {
@@ -1465,6 +1470,58 @@ void testMovedCuesStayUndecided()
         expect(p.cuesToEngine.empty() && p.conflicts.empty() && p.cuesToRekordbox.size() == 1
                    && p.cuesToRekordbox[0].header.reason == EngineUpdateReason::ExportBroughtBack,
                "a pad the export brought back");
+    }
+    // Left out before the move: still left out after it, wherever the cue is.
+    const auto staysLeftOut = [&](const std::vector<CuePoint> &engine, const std::vector<CuePoint> &recorded,
+                                  const std::vector<CuePoint> &rekordbox, const std::string &what) {
+        RekordboxBaseline record = baselineOf(cuePair(recorded, engine));
+        setOrigin(record, ValueOrigin::Rekordbox);
+        const auto before = plan(cuePair(rekordbox, engine), record);
+        const auto leaveOut = [&record](const auto &rows) {
+            for (const auto &row : rows) {
+                for (const auto &item : row.header.cueItems) {
+                    record.declined[item.key] = item.rekordboxState;
+                }
+            }
+        };
+        leaveOut(before.cuesToEngine);
+        leaveOut(before.cuesToRekordbox);
+        leaveOut(before.conflicts);
+        expect(record.declined.size() == 1, what + ": offered before the move");
+        const auto p = after(engine, rekordbox, record);
+        expect(p.cuesToEngine.empty() && p.cuesToRekordbox.empty() && p.conflicts.empty(),
+               what + ", left out: not offered after the move");
+        expect(p.declinedSuppressed.size() == 1, what + ", left out: still counted as left out");
+        expect(record.declined.size() == 1, what + ", left out: one answer, not two");
+    };
+    CuePoint memory;
+    memory.kind = CuePoint::Kind::Memory;
+    memory.positionMs = 70000;
+    for (const double amount : {40.0, 40.6, -300.0}) {
+        by = amount;
+        const std::string with = " (moved by " + std::to_string(amount) + ")";
+        staysLeftOut(both, both, {hot(1, 5000), hot(2, 12000), hot(3, 30000)}, "a pad moved in rekordbox" + with);
+        staysLeftOut(both, both, {hot(1, 5000), hot(2, 10000), hot(3, 30000), hot(4, 50000)},
+                     "a pad set in rekordbox" + with);
+        staysLeftOut(both, both, {hot(1, 5000), hot(3, 30000)}, "a pad cleared in rekordbox" + with);
+        staysLeftOut(both, both, {hot(1, 5000), hot(2, 10000), hot(3, 30000), memory},
+                     "a memory cue set in rekordbox" + with);
+        // Engine has the memory cue on its first free pad.
+        staysLeftOut({hot(1, 5000), hot(2, 10000), hot(3, 30000), hot(4, 70000)},
+                     {hot(1, 5000), hot(2, 10000), hot(3, 30000), memory},
+                     both, "a memory cue removed in rekordbox" + with);
+    }
+    // Engine has the pad elsewhere, or no longer: the recorded cue goes with
+    // rekordbox's own, so the two are still told apart. Half a beat is 250 ms.
+    by = -200.0;
+    for (const std::vector<CuePoint> &engine :
+         {std::vector<CuePoint>{hot(1, 5000), hot(2, 20000), hot(3, 30000)},
+          std::vector<CuePoint>{hot(1, 5000), hot(3, 30000)}}) {
+        RekordboxBaseline record = baselineOf(cuePair(both, both));
+        setOrigin(record, ValueOrigin::Rekordbox);
+        const auto p = after(engine, {hot(1, 5000), hot(2, 10350), hot(3, 30000)}, record);
+        expect(p.conflicts.size() == 1 && p.cuesToEngine.empty(),
+               "a pad changed in both: asked, also after a move the other way");
     }
     assert(failed == 0);
     std::cout << "a cue rekordbox changed is still offered after its track's grid moved (#586) OK\n";

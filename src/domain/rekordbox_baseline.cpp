@@ -5,6 +5,8 @@
 #include "domain/rekordbox_baseline.hpp"
 
 #include "domain/cue_tolerance.hpp"
+#include "domain/engine_update_planning.hpp"
+#include "domain/junk_cue.hpp"
 
 #include <algorithm>
 #include <concepts>
@@ -1062,29 +1064,102 @@ MovedCues undecidedOfMove(const std::vector<BaselineCue> &recorded, const std::v
 }
 
 // A recorded cue that stays recorded, moved as Engine's one was: else it
-// would read as changed in Engine too.
-CuePoint movedAsInEngine(CuePoint cue, const std::vector<std::pair<CuePoint, CuePoint>> &engineMoved, double toleranceMs)
+// would read as changed in Engine too. Engine has none near it (the DJ set
+// that pad elsewhere, or cleared it): as rekordbox's on the pad was, else
+// as its nearest one was.
+CuePoint movedWithTheGrid(CuePoint cue, const std::vector<std::pair<CuePoint, CuePoint>> &engineMoved,
+                          const std::vector<std::pair<CuePoint, CuePoint>> &rekordboxMoved, double toleranceMs)
 {
-    const std::pair<CuePoint, CuePoint> *nearest = nullptr;
-    for (const auto &move : engineMoved) {
-        const CuePoint &from = move.first;
-        if (cue.kind == CuePoint::Kind::Hot
-            && (from.kind != CuePoint::Kind::Hot || from.hotCueNumber != cue.hotCueNumber)) {
-            continue;
+    using Move = std::pair<CuePoint, CuePoint>;
+    const auto onItsPad = [&](const Move &move) {
+        return cue.kind != CuePoint::Kind::Hot
+            || (move.first.kind == CuePoint::Kind::Hot && move.first.hotCueNumber == cue.hotCueNumber);
+    };
+    const auto nearestOf = [&](const std::vector<Move> &moves, const auto &counts) {
+        const Move *nearest = nullptr;
+        for (const Move &move : moves) {
+            if (counts(move)
+                && (!nearest
+                    || std::abs(move.first.positionMs - cue.positionMs)
+                        < std::abs(nearest->first.positionMs - cue.positionMs))) {
+                nearest = &move;
+            }
         }
-        if (sameCuePlace(from, cue, toleranceMs)
-            && (!nearest
-                || std::abs(from.positionMs - cue.positionMs) < std::abs(nearest->first.positionMs - cue.positionMs))) {
-            nearest = &move;
-        }
+        return nearest;
+    };
+    const Move *move = nearestOf(engineMoved, [&](const Move &m) {
+        return onItsPad(m) && sameCuePlace(m.first, cue, toleranceMs);
+    });
+    if (!move) {
+        move = nearestOf(rekordboxMoved, onItsPad);
     }
-    if (nearest) {
-        cue.positionMs = std::max(0.0, cue.positionMs + nearest->second.positionMs - nearest->first.positionMs);
+    if (!move) {
+        move = nearestOf(rekordboxMoved, [](const Move &) { return true; });
+    }
+    if (move) {
+        const double by = move->second.positionMs - move->first.positionMs;
+        cue.positionMs = std::max(0.0, cue.positionMs + by);
         if (cue.isLoop) {
-            cue.loopEndMs += nearest->second.loopEndMs - nearest->first.loopEndMs;
+            cue.loopEndMs += move->first.isLoop ? move->second.loopEndMs - move->first.loopEndMs : by;
         }
     }
     return cue;
+}
+
+// A "no" to a cue of rekordbox's holds for its state, which names its place
+// (and a memory cue's key does too): the ones that held before the cues
+// moved are written anew for where each is now. `recorded` are the record's
+// cues that stay, from and to: the key of a memory cue rekordbox took out.
+void moveAnswers(RekordboxBaseline &record, const std::string &pathKey, const std::vector<CuePoint> &before,
+                 const std::vector<CuePoint> &after, const std::vector<std::pair<CuePoint, CuePoint>> &recorded)
+{
+    std::map<std::string, std::string> moved;
+    std::set<std::string> gone;
+    const auto move = [&](const std::string &key, const std::string &state, const std::string &keyNow,
+                          const std::string &stateNow) {
+        const auto answer = record.declined.find(key);
+        if (answer == record.declined.end()) {
+            return;
+        }
+        const std::string held = engineUpdateStateHash(state);
+        const std::string holds = engineUpdateStateHash(stateNow);
+        if (answer->second == held || answer->second == declinedForEither(held)) {
+            gone.insert(key);
+            moved[keyNow] = answer->second == held ? holds : declinedForEither(holds);
+        }
+    };
+    const auto stored = [](CuePoint cue) {
+        cue.positionMs = storedCueMs(cue.positionMs);
+        cue.loopEndMs = cue.isLoop ? storedCueMs(cue.loopEndMs) : cue.loopEndMs;
+        return cue;
+    };
+    std::map<int, std::pair<std::vector<CuePoint>, std::vector<CuePoint>>> pads;
+    for (std::size_t i = 0; i < before.size(); ++i) {
+        const CuePoint now = stored(after[i]);
+        if (before[i].kind == CuePoint::Kind::Hot) {
+            auto &[were, are] = pads[before[i].hotCueNumber];
+            were.push_back(before[i]);
+            are.push_back(now);
+        } else {
+            move(cueItemKey(pathKey, before[i]), cueMemoryState(&before[i]), cueItemKey(pathKey, now),
+                 cueMemoryState(&now));
+        }
+    }
+    for (const auto &[pad, cues] : pads) {
+        const std::string key = cueItemKey(pathKey, cues.first.front());
+        move(key, cuePadState(pad, withoutJunkCues(cues.first)), key, cuePadState(pad, withoutJunkCues(cues.second)));
+    }
+    for (const auto &[from, to] : recorded) {
+        if (from.kind != CuePoint::Kind::Hot) {
+            move(cueItemKey(pathKey, from), cueMemoryState(nullptr), cueItemKey(pathKey, to), cueMemoryState(nullptr));
+        }
+    }
+    for (const std::string &key : gone) {
+        record.declined.erase(key);
+    }
+    for (auto &[key, state] : moved) {
+        record.declined[key] = std::move(state);
+    }
 }
 
 // What the marks say rekordbox had, moved with its cues where rekordbox has
@@ -1611,13 +1686,25 @@ std::vector<std::string> recordSeabassWrites(RekordboxBaseline &baseline, const 
                            && sameCuePlace(stays, cue, 1.0);
                    }));
         };
+        std::vector<std::pair<CuePoint, CuePoint>> rekordboxMoved;
+        for (std::size_t i = 0; moved && i < write.cues->size(); ++i) {
+            rekordboxMoved.emplace_back((*write.cuesBefore)[i], (*write.cues)[i]);
+        }
+        const auto movedStaying = [&](const CuePoint &cue, double bpm) {
+            return movedWithTheGrid(cue, write.engineMoved, rekordboxMoved, cueToleranceMsFor(bpm, bpm));
+        };
         std::vector<CuePoint> written;
         if (moved) {
             for (std::size_t i = 0; i < write.cues->size(); ++i) {
-                if (!moved->undecided[i] && !cueKeysLeft.contains(cueItemKey(write.pathKey, (*write.cues)[i]))) {
+                if (!moved->undecided[i] && !cueKeysLeft.contains(cueItemKey(write.pathKey, (*write.cuesBefore)[i]))) {
                     written.push_back((*write.cues)[i]);
                 }
             }
+            std::vector<std::pair<CuePoint, CuePoint>> staying;
+            for (const CuePoint &cue : moved->recordedStays) {
+                staying.emplace_back(cue, movedStaying(cue, baseline.tracks[rows.front()].bpm));
+            }
+            moveAnswers(baseline, write.pathKey, *write.cuesBefore, *write.cues, staying);
             moveReplacedMarks(baseline, write.pathKey, *write.cuesBefore, *write.cues, moved->undecided);
         } else if (write.cues) {
             std::copy_if(write.cues->begin(), write.cues->end(), std::back_inserter(written),
@@ -1637,8 +1724,7 @@ std::vector<std::string> recordSeabassWrites(RekordboxBaseline &baseline, const 
                     if (left(cue.cue)) {
                         row.cues.push_back(cue);
                         if (moved) {
-                            row.cues.back().cue =
-                                movedAsInEngine(cue.cue, write.engineMoved, cueToleranceMsFor(row.bpm, row.bpm));
+                            row.cues.back().cue = movedStaying(cue.cue, row.bpm);
                         }
                     }
                 }

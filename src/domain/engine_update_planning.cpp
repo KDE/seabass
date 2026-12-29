@@ -134,27 +134,6 @@ std::vector<CuePoint> byPosition(std::vector<CuePoint> cues)
     return cues;
 }
 
-// rekordbox's state of a pad: what it holds there, or none.
-std::string padState(int pad, const std::vector<CuePoint> &cues)
-{
-    std::string state = "cue:hot:" + std::to_string(pad) + ":";
-    if (cues.empty()) {
-        return state + "none";
-    }
-    bool first = true;
-    for (const CuePoint &cue : byPosition(cues)) {
-        state += (first ? "" : ",") + spellCue(cue);
-        first = false;
-    }
-    return state;
-}
-
-// rekordbox's state of a memory cue's place: the cue there, or none.
-std::string memoryState(const CuePoint *cue)
-{
-    return cue ? std::string("cue:") + (cue->isLoop ? "loop:" : "memory:") + spellCue(*cue) : "cue:memory:none";
-}
-
 CuePoint padCue(int pad)
 {
     CuePoint cue;
@@ -4842,17 +4821,17 @@ private:
             }
         };
         for (const auto &[pad, cues] : pads) {
-            add(cueItemKey(key, padCue(pad)), padState(pad, cues));
+            add(cueItemKey(key, padCue(pad)), cuePadState(pad, cues));
         }
         for (const CuePoint &cue : byPosition(memory)) {
-            add(cueItemKey(key, cue), memoryState(&cue));
+            add(cueItemKey(key, cue), cueMemoryState(&cue));
         }
         for (const CuePoint &cue : eMain) {
             const bool rekordboxHas = std::any_of(memory.begin(), memory.end(), [&](const CuePoint &own) {
                 return sameCuePlace(own, cue, toleranceMs);
             });
             if (!rekordboxHas) {
-                add(cueItemKey(key, cue), memoryState(nullptr));
+                add(cueItemKey(key, cue), cueMemoryState(nullptr));
             }
         }
         return items;
@@ -4911,7 +4890,7 @@ private:
                                             [&](const CueItemState &item) { return item.key == itemKeyText; });
             if (!listed) {
                 const std::string state =
-                    isHotCue(cue.cue) ? padState(cue.cue.hotCueNumber, {}) : memoryState(nullptr);  // rekordbox has none
+                    isHotCue(cue.cue) ? cuePadState(cue.cue.hotCueNumber, {}) : cueMemoryState(nullptr);  // rekordbox has none
                 items.push_back(CueItemState{itemKeyText, engineUpdateStateHash(state)});
             }
         }
@@ -5375,7 +5354,7 @@ private:
                 continue;
             }
             const std::string itemKeyText = cueItemKey(key, padCue(pad));
-            const std::string state = padState(pad, rn);
+            const std::string state = cuePadState(pad, rn);
             const CueItemState item{itemKeyText, engineUpdateStateHash(state)};
             const std::string padName = "pad " + std::to_string(pad);
             // Before the three-way rule: whatever the baseline says, a 0:00
@@ -5547,7 +5526,7 @@ private:
                 if (within(seen.memoryCues, rc) > 0 || within(eMain, rc) > 0 || within(leftOut, rc) > 0) {
                     continue;
                 }
-                keptAsEngineOwn(itemKeyText, memoryState(&rc), engineName + " took out " + memoryName(bc));
+                keptAsEngineOwn(itemKeyText, cueMemoryState(&rc), engineName + " took out " + memoryName(bc));
                 continue;
             }
             // rekordbox lacks it. Engine's cue point alone is not a pad to
@@ -5562,7 +5541,7 @@ private:
             if (translations == 0) {
                 continue;
             }
-            const CueItemState item{itemKeyText, engineUpdateStateHash(memoryState(nullptr))};
+            const CueItemState item{itemKeyText, engineUpdateStateHash(cueMemoryState(nullptr))};
             if (declinedAt(item)) {
                 cueSuppressed.insert(item.key);
                 continue;
@@ -5641,7 +5620,7 @@ private:
             if (!marked && (within(eMain, rc) > 0 || within(leftOut, rc) > 0)) {
                 continue;  // no pad is free for it on Engine
             }
-            const CueItemState item{cueItemKey(key, rc), engineUpdateStateHash(memoryState(&rc))};
+            const CueItemState item{cueItemKey(key, rc), engineUpdateStateHash(cueMemoryState(&rc))};
             if (declinedAt(item)) {
                 cueSuppressed.insert(item.key);
                 continue;
@@ -6547,6 +6526,25 @@ std::string pathAfterRenames(std::string path, const std::vector<RenameStep> &re
         }
     }
     return path;
+}
+
+std::string cuePadState(int pad, const std::vector<CuePoint> &cues)
+{
+    std::string state = "cue:hot:" + std::to_string(pad) + ":";
+    if (cues.empty()) {
+        return state + "none";
+    }
+    bool first = true;
+    for (const CuePoint &cue : byPosition(cues)) {
+        state += (first ? "" : ",") + spellCue(cue);
+        first = false;
+    }
+    return state;
+}
+
+std::string cueMemoryState(const CuePoint *cue)
+{
+    return cue ? std::string("cue:") + (cue->isLoop ? "loop:" : "memory:") + spellCue(*cue) : "cue:memory:none";
 }
 
 std::string engineUpdateStateHash(std::string_view canonicalState)
