@@ -1484,7 +1484,7 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
     }
     // Closed or pulled halfway, this undo is offered again (#271). With a
     // damaged file, only once the backups are checked, below.
-    if (uncopied.empty() && !ctx.noteUndoInProgress(ids)) {
+    if (uncopied.empty() && !ctx.noteUndoInProgress(ids, m_lookAtNote || m_keepWrittenTimes)) {
         return refuse(refusalWithoutNote(ctx));
     }
     // Until the end says how the record is (logRecordInStep): the stick may
@@ -1581,7 +1581,7 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
                 return !ctx.cancel().cancelled();
             }, &refusedAt);
             if (checksOut) {
-                if (!ctx.noteUndoInProgress(ids)) {
+                if (!ctx.noteUndoInProgress(ids, m_lookAtNote || m_keepWrittenTimes)) {
                     return refuse(refusalWithoutNote(ctx));
                 }
             } else {

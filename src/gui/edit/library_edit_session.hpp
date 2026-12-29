@@ -505,8 +505,9 @@ private:
         enum class Found { Same, NoteUnreadable, NoteOther, Changed, Unknown, Unreadable, TimedOut, StickGone };
         Found found = Found::Same;
         std::vector<std::string> files;  // Found::Changed, Found::Unknown, Found::Unreadable
-        // The note is gone or damaged: the pull may have done that, or an
-        // undo in another Seabass (#602). Only the files tell.
+        // The note is gone or damaged, or names more than this save: the
+        // pull may have done that, or another Seabass (#602). Only the files
+        // tell, and one the save has no stamp of tells nothing.
         bool noteLost = false;
     };
     // The root of the stick the cut-off save wrote (m_cutOff is set).

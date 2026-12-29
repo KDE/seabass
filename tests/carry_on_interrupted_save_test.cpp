@@ -34,6 +34,8 @@
 // - case 8: the note is gone, empty, garbage or older (#602): with the files
 //   as the cut-off save left them it carries on; with one changed, or that
 //   save undone elsewhere, it writes nothing and keeps the backups.
+//   Case 8a: so it does over a file the save has no stamp of. Case 8c: an undo
+//   that goes back whole leaves the note it wrote anew.
 // - case 9: a save in two halves cut off in its second: only the second
 //   half is put back, the first stays saved, and Undo Last Save takes
 //   back both. Once with room on the stick and once with the stick short
@@ -1226,7 +1228,6 @@ int main(int argc, char **argv)
             Stick stick(scratch / ("eight-" + name.toStdString()));
             LibraryEditSession *session = open(QStringLiteral("lib-s5-eight-") + name, stick);
             const std::string TreeLine = "the tree edit\n";
-            std::vector<int> cutAt{1, 0, 0};
             if (older) {
                 // Two halves: the older note names the first half's record alone.
                 QSignalSpy finished(session, &LibraryEditSession::saveFinished);
@@ -1275,8 +1276,9 @@ int main(int argc, char **argv)
             for (std::size_t i = 0; i < were.size(); ++i) {
                 check(read(stick.standIns[i]) == were[i], c + ": nothing is written (" + std::to_string(i) + ")");
             }
-            check((error.find("Seabass's note of the save that did not finish is no longer on the stick as it was") != std::string::npos) == lost,
-                  c + ": it says so of a lost note alone: " + error);
+            check((error.find("Seabass's note of the save that did not finish is no longer on the stick as it was") != std::string::npos) == !older
+                      && (error.find("make your changes again afterwards") != std::string::npos) == !older,
+                  c + ": it says so, but not of an older note: " + error);
             check(error.find("the rekordbox library") != std::string::npos && error.find("did not write anything") != std::string::npos
                       && error.find("Undo Last Save") != std::string::npos,
                   c + ": what, and what to do: " + error);
@@ -1290,6 +1292,132 @@ int main(int argc, char **argv)
         }
     }
     std::cout << "case 8 (the note lost, older or longer: the files decide) done\n";
+
+    // ---- 8a. the note lost, and a database the save has no stamp of (#602) -------------------------------
+    // As after a real pull: it could not be seen when the save ended.
+    // Another Seabass may have finished a save in it alone, so that what is
+    // known is as left: nothing is put back, and Undo Last Save asks.
+    for (const bool foreign : {false, true}) {
+        for (const bool written : {false, true}) {
+            if (!runs(1)) {
+                break;
+            }
+            const std::string c = std::string("case 8a (") + (foreign ? "another record named too" : "note gone")
+                + (written ? ", m.db written elsewhere)" : ")");
+            const QString name = QString::number(int(foreign)) + QString::number(int(written));
+            Stick stick(scratch / ("eight-a-" + name.toStdString()), Pullable::OneFolder);
+            const fs::path folder = stick.engine / "dbdir";
+            makePullable(folder);
+            const fs::path db = folder / "m.db";
+            write(db, Before);
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-8a-") + name, stick);
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            pulled = false;
+            onPull = [&folder] { pull(folder); };
+            check(session->stage(std::make_unique<LineChange>(
+                      std::vector<std::string>{pathToUtf8(stick.standIns[0]), pathToUtf8(db)}, true)),
+                  c + ": the change stages");
+            session->save();
+            finishOne(finished);
+            onPull = nullptr;
+            session->setStickPresent(false, QStringLiteral("hardware"));
+            pulled = false;
+            putBack(folder);
+            const std::string pdbLeft = read(stick.standIns[0]);
+            const std::string dbThere = written ? std::string(Before) + "saved in another Seabass\n" : Before;
+            if (written) {
+                write(db, dbThere);
+            }
+            const QStringList ours = session->lastSaveBackupIds();
+            infrastructure::backup::FilesystemBackupStore store(session->stickBackupDir());
+            if (foreign) {
+                const fs::path note = infrastructure::backup::interruptedSaveNote(session->stickBackupDir());
+                write(note, read(note) + store.backup({pathToUtf8(db)}, "another-save").id + "\n");
+            } else {
+                loseNote(session, "gone");
+            }
+            session->setStickPresent(true, QStringLiteral("hardware"));
+            check(session->saveFinishesInterruptedFirst() && !session->carryOnUnknownFiles().isEmpty(),
+                  c + ": Carry On is offered, with a file it knows nothing of");
+            const std::string error = carryOn(session).value("error").toString().toStdString();
+            check(error.find("Seabass can't tell how that save left the Engine library") != std::string::npos
+                      && error.find("use Undo Last Save") != std::string::npos
+                      && error.find("make your changes again afterwards") != std::string::npos,
+                  c + ": it says what, and what to do: " + error);
+            check(read(stick.standIns[0]) == pdbLeft && read(db) == dbThere, c + ": nothing is written");
+            check(session->pendingCount() == 1 && session->canUndo() && session->lastSaveBackupIds() == ours
+                      && store.isRestorable(ours.front().toStdString()),
+                  c + ": the change stays staged, the backup and its undo too");
+            session->discard();
+            if (written) {
+                const QVariantMap summary = undo(session);
+                check(summary.value("undoQuestion").toString().contains(QStringLiteral("the Engine library")) && read(db) == dbThere,
+                      c + ": the undo asks about the newer m.db: " + summary.value("undoQuestion").toString().toStdString()
+                          + summary.value("error").toString().toStdString());
+                session->declineUndoQuestion();
+            } else {
+                const QVariantMap summary = undoAnsweringYes(session);
+                check(summary.value("error").toString().isEmpty() && read(stick.standIns[0]) == Before && read(db) == Before,
+                      c + ": undone: " + summary.value("error").toString().toStdString());
+            }
+        }
+    }
+    std::cout << "case 8a (the note lost, and a file without a stamp: nothing written, the undo asks) done\n";
+
+    // ---- 8c. an undo that goes back whole leaves the note it wrote (#600) --------------------------------
+    // The pull took the note; the undo, or Carry On's put-back, wrote it
+    // anew and then failed. That save is as unfinished as before, and a
+    // session opened later has only the note. A finished save's undo that
+    // goes back leaves none.
+    for (const std::string which : {"undo", "carry on", "finished"}) {
+        if (!runs(1)) {
+            break;
+        }
+        const std::string c = "case 8c (" + which + ")";
+        const QString name = QString::fromStdString(which.substr(0, 4)).trimmed();
+        Stick stick(scratch / ("eight-c-" + name.toStdString()));
+        LibraryEditSession *session = open(QStringLiteral("lib-s5-8c-") + name, stick);
+        if (which == "finished") {
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            pulled = false;
+            session->stage(std::make_unique<LineChange>(stick.files(), false));
+            session->save();
+            check(finishOne(finished).value("error").toString().isEmpty(), c + ": saved");
+        } else {
+            check(pullMidSave(session, stick), c + ": the pull leaves an interrupted save");
+            pulled = false;
+            loseNote(session, "gone");
+            session->setStickPresent(true, QStringLiteral("hardware"));
+            if (which == "undo") {
+                session->discard();
+            }
+        }
+        const std::vector<int> lines = stick.lines();
+        const QStringList ours = session->lastSaveBackupIds();
+        const fs::path note = infrastructure::backup::interruptedSaveNote(session->stickBackupDir());
+        bool failedOnce = false;
+        bool noted = false;
+        infrastructure::setDurableStepFailureForTests([&](const std::string &path, infrastructure::DurableStep step) {
+            if (!failedOnce && step == infrastructure::DurableStep::Write && path.find("stand-in-pdb") != std::string::npos
+                && path.find("/Seabass/") == std::string::npos) {
+                failedOnce = true;
+                noted = fs::exists(note);
+                return ENOSPC;
+            }
+            return 0;
+        });
+        const QVariantMap summary = which == "carry on" ? carryOn(session) : undo(session);
+        infrastructure::setDurableStepFailureForTests(pullsTheStick);
+        check(failedOnce && noted && !summary.value("error").toString().isEmpty() && stick.lines() == lines && session->canUndo(),
+              c + ": the note was written, then it failed and went back whole: " + summary.value("error").toString().toStdString()
+                  + summary.value("undoQuestion").toString().toStdString());
+        QStringList named;
+        for (const std::string &id : infrastructure::backup::interruptedSaveRecords(session->stickBackupDir())) {
+            named << QString::fromStdString(id);
+        }
+        check(named == (which == "finished" ? QStringList() : ours), c + ": what the note names after it: " + named.join(QLatin1Char(' ')).toStdString());
+    }
+    std::cout << "case 8c (an undo that goes back whole leaves the note it wrote) done\n";
 
     // ---- 8b. Undo Last Save with the note lost by the pull (#600) ---------------------------------------
     // In the session that saved, the files prove themselves: as the save

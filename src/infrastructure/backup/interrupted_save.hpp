@@ -111,18 +111,19 @@ inline InterruptedSaveNote readInterruptedSaveNote(const std::string &backupDir)
 // not finish. The pull that cut the save off can take the note too, damage
 // it, or leave an older version of it, which names fewer of them (#542). So
 // only a note naming another save alone tells that the stick was saved to
-// since: a save names its own records and no others. Without one, only the
-// files can tell.
+// since: a save in Seabass names its own records and no others. Without one,
+// only the files can tell. (`seabass-cli --force` names the earlier save's
+// before its own.)
 enum class NoteNames
 {
-    Ours,         // one of `ours` at least; an undo of them cut off names its copy too
+    Ours,         // one of `ours` at least; `othersToo` says whether it names more
     Another,      // none of `ours`, and a record that is on the stick
     Gone,         // no note
     Damaged,      // something is there, but no note any more
     NotReadable,  // an I/O error: it may read later
 };
 
-inline NoteNames whatTheNoteNames(const std::string &backupDir, const std::set<std::string> &ours)
+inline NoteNames whatTheNoteNames(const std::string &backupDir, const std::set<std::string> &ours, bool *othersToo = nullptr)
 {
     const InterruptedSaveNote note = readInterruptedSaveNote(backupDir);
     if (note.unreadable) {
@@ -131,13 +132,18 @@ inline NoteNames whatTheNoteNames(const std::string &backupDir, const std::set<s
     if (note.ids.empty()) {
         return NoteNames::Gone;
     }
-    if (std::any_of(note.ids.begin(), note.ids.end(), [&ours](const std::string &id) { return ours.contains(id); })) {
+    const auto isOurs = [&ours](const std::string &id) { return ours.contains(id); };
+    if (std::any_of(note.ids.begin(), note.ids.end(), isOurs)) {
+        if (othersToo) {
+            *othersToo = !std::all_of(note.ids.begin(), note.ids.end(), isOurs);
+        }
         return NoteNames::Ours;
     }
     // Text that is no record's name is what is left of a note, not a save.
     const bool another = std::any_of(note.ids.begin(), note.ids.end(), [&backupDir](const std::string &id) {
         std::error_code ec;
-        return !id.starts_with('.') && std::filesystem::is_directory(pathFromUtf8(backupDir) / pathFromUtf8(id), ec);
+        return !id.starts_with('.') && id.find(':') == std::string::npos
+            && std::filesystem::is_directory(pathFromUtf8(backupDir) / pathFromUtf8(id), ec);
     });
     return another ? NoteNames::Another : NoteNames::Damaged;
 }

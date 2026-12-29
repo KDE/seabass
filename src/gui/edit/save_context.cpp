@@ -583,9 +583,10 @@ void SaveContext::noteBeforeWriting()
     throw std::runtime_error(NoteNotWritten);
 }
 
-bool SaveContext::noteUndoInProgress(std::vector<std::string> recordIds)
+bool SaveContext::noteUndoInProgress(std::vector<std::string> recordIds, bool ofUnfinishedSave)
 {
     m_undoRecords = std::move(recordIds);
+    m_undoesUnfinishedSave = ofUnfinishedSave;
     if (!hasStick() || noteSaveInProgress()) {
         return true;
     }
@@ -603,15 +604,30 @@ bool SaveContext::noteFoundStickFull() const
 
 void SaveContext::noteAsBeforeSave()
 {
-    m_undoRecords.clear();
+    const std::vector<std::string> undoing = std::exchange(m_undoRecords, {});
     m_noteStands = false;
     if (!m_noteBefore) {
         return;  // this save never wrote it
     }
+    // The save an undo was to take back is as unfinished as before. A note of
+    // it that the pull had taken, damaged or left short is not wanted back:
+    // the whole one stays, for a session opened later (#600).
+    std::vector<std::string> note = *m_noteBefore;
+    const bool namesThem = std::all_of(undoing.begin(), undoing.end(), [&note](const std::string &id) {
+        return std::find(note.begin(), note.end(), id) != note.end();
+    });
+    if (m_undoesUnfinishedSave && !namesThem) {
+        note = m_spareOfThisClick;
+        for (const std::string &id : undoing) {
+            if (std::find(note.begin(), note.end(), id) == note.end()) {
+                note.push_back(id);
+            }
+        }
+    }
     const std::string backupDir = infrastructure::backup::backupDirForStickRoot(stickRoot());
-    if (m_noteBefore->empty()) {
+    if (note.empty()) {
         infrastructure::backup::clearSaveInProgress(backupDir);
-    } else if (!infrastructure::backup::noteSaveInProgress(backupDir, *m_noteBefore)) {
+    } else if (!infrastructure::backup::noteSaveInProgress(backupDir, note)) {
         log().record("could not note the earlier interrupted save in " + backupDir
                      + " again; Undo Last Save may not be offered for it any more, its backup stays there");
     }

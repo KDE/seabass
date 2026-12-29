@@ -177,7 +177,10 @@ public:
     // name them all: cut off then, the undo would not be offered again, so
     // it does not begin (#591). Named there already, after a save that was
     // cut off, it may go on.
-    [[nodiscard]] bool noteUndoInProgress(std::vector<std::string> recordIds);
+    // `ofUnfinishedSave`: the undo, or Carry On's put-back, of a save that did
+    // not finish. Should it go back whole, the note goes on naming these
+    // records, also where the pull had taken or damaged it (#600).
+    [[nodiscard]] bool noteUndoInProgress(std::vector<std::string> recordIds, bool ofUnfinishedSave = false);
     // Why the last note was not written: the stick is full.
     bool noteFoundStickFull() const;
     // The save wrote nothing, or went back whole: the note is again what
@@ -1566,6 +1569,7 @@ private:
     // stick with their own -wal and -journal: normalizedPathKey.
     std::set<std::string> m_leftWhole;
     std::vector<std::string> m_undoRecords;
+    bool m_undoesUnfinishedSave = false;
     // The note's records when this save first wrote it.
     std::optional<std::vector<std::string>> m_noteBefore;
     bool m_noteStands = false;

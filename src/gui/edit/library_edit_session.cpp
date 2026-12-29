@@ -3182,7 +3182,8 @@ void LibraryEditSession::startCarryOn()
         CarryOnComparison cmp{CarryOnComparison::Found::Same, {}};
         try {
             using infrastructure::backup::NoteNames;
-            const NoteNames note = infrastructure::backup::whatTheNoteNames(backupDir, ours);
+            bool othersToo = false;
+            const NoteNames note = infrastructure::backup::whatTheNoteNames(backupDir, ours, &othersToo);
             if (noteRead) {
                 noteRead();
             }
@@ -3194,9 +3195,11 @@ void LibraryEditSession::startCarryOn()
                 cmp.found = CarryOnComparison::Found::NoteOther;
                 return cmp;
             }
-            cmp.noteLost = note != NoteNames::Ours;
-            if (cmp.noteLost && known.empty()) {
-                // Nothing to go by.
+            cmp.noteLost = note != NoteNames::Ours || othersToo;
+            if (cmp.noteLost && (known.empty() || !unknown.empty())) {
+                // After a real pull that is the usual answer: the stick was
+                // out as the save ended, so its databases have no stamp. A
+                // save finished in another Seabass may be in one of them.
                 cmp.found = CarryOnComparison::Found::Unknown;
                 cmp.files = unknown;
                 return cmp;
@@ -3308,15 +3311,17 @@ void LibraryEditSession::carryOnCompared(quint64 generation, const CarryOnCompar
     case CarryOnComparison::Found::Changed:
         // Kept: nothing was written, and the user decides.
         if (cmp.noteLost) {
-            // Undone in another Seabass, or damaged by the pull that took
-            // the note: Undo Last Save asks before it writes over either.
-            qCWarning(lcSave) << "session: the note of the save that was cut off is gone or damaged, and its files are not as it left them";
+            // Changed in another Seabass, or damaged by the pull that took
+            // the note: Undo Last Save goes by what the files hold, and asks
+            // before it writes over either.
+            qCWarning(lcSave) << "session: the note of the save that was cut off is not as it was, and its files are not known to be as it left them";
             endCarryOn(QStringLiteral("Seabass's note of the save that did not finish is no longer on the stick as it was, "
-                                      "and %1. Taking the stick out may have done that, or that save was undone in "
-                                      "another Seabass. Seabass did not write anything, and the backup of that save is still "
-                                      "there. If you have used this stick in another Seabass since, discard your changes to "
-                                      "keep it as it is. If not, discard your changes and use Undo Last Save to go back to "
-                                      "before that save")
+                                      "and %1. Taking the stick out may have done that, or the stick was used in another "
+                                      "Seabass. Seabass did not write anything, and the backup of that save is still there. "
+                                      "To go back to before that save, discard your changes and use Undo Last Save: it asks "
+                                      "before it replaces anything it does not know. If you have used this stick in another "
+                                      "Seabass since, only discard your changes, and the stick stays as it is. Either way, "
+                                      "make your changes again afterwards if you still want them")
                            .arg(cmp.files.empty()
                                     ? QStringLiteral("Seabass can't tell how that save left its files")
                                     : cmp.found == CarryOnComparison::Found::Unknown
@@ -3335,7 +3340,7 @@ void LibraryEditSession::carryOnCompared(quint64 generation, const CarryOnCompar
         return;
     case CarryOnComparison::Found::Same:
         if (cmp.noteLost) {
-            qCInfo(lcSave) << "session: the note of the save that was cut off is gone or damaged, its files are as it left them";
+            qCInfo(lcSave) << "session: the note of the save that was cut off is gone or damaged, all its files are as it left them";
         }
         break;
     }
