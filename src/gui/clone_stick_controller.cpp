@@ -340,6 +340,7 @@ void CloneStickController::applyProgress(const CloneProgress &progress)
     bool phaseChanged = false;
     m_comparesAfterACut = progress.stage == CloneProgress::Stage::Restore
         && progress.restore.phase == RestoreProgress::Phase::Comparing && progress.restore.afterACut;
+    m_comparesForThePlace = progress.restore.onlyThePlace;
     if (progress.stage == CloneProgress::Stage::Backup) {
         const BackupProgress &b = progress.backup;
         m_phase = backupPhaseName(b.phase);

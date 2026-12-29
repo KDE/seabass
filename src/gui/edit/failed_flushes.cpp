@@ -160,7 +160,9 @@ std::optional<application::EarlierFailedFlush> FailedFlushStore::find(const QStr
     if (it == notes.cend() || (!backup.isEmpty() && it->wholeBackup == stampOf(backup))) {
         return std::nullopt;
     }
-    return it->flush;
+    application::EarlierFailedFlush flush = it->flush;
+    flush.onlyThePlace = key.startsWith(PlaceKey);
+    return flush;
 }
 
 FailedFlushStore::Note &FailedFlushStore::noteOf(Notes &notes, const QString &key, const QString &mountPoint, const QString &backup)
@@ -212,7 +214,9 @@ void FailedFlushStore::noteSound(const QString &key, const QString &backup) cons
             return false;
         }
         it->cutBackups.removeAll(backup);
-        if (it->cutBackups.isEmpty()) {
+        // By its place alone: that stick was looked at, and the next one there
+        // may be another. The note does not follow every stick put in.
+        if (it->cutBackups.isEmpty() || key.startsWith(PlaceKey)) {
             notes.erase(it);
             return true;
         }
@@ -237,12 +241,14 @@ bool FailedFlushStore::noteUnplugged(Notes &notes, const std::function<bool(cons
             continue;
         }
         changed = true;
+        it->flush.unplugged = true;
         if (it.key().startsWith(PlaceKey)) {
-            it = notes.erase(it);  // the next stick there may be another one
-        } else {
-            it->flush.unplugged = true;
-            ++it;
+            // The next stick there may be another one: it is looked at, and
+            // not told that it failed before.
+            it->flush.again = false;
+            it->flush.onlyPulled = true;
         }
+        ++it;
     }
     return changed;
 }

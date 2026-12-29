@@ -3535,10 +3535,16 @@ bool theSongOnBIsWhole(const Fixture &f)
 // computer's memory and the flush has nothing to report any more, so the
 // second run must not take the stick as done, nor remove what is not in the
 // backup. Once the stick was unplugged it does as asked.
-void aStickThatDidNotTakeEverythingIsUnpluggedFirst(bool copy, bool exact)
+void aStickThatDidNotTakeEverythingIsUnpluggedFirst(bool copy, bool exact, bool named)
 {
-    const std::string what = std::string(copy ? "copy" : "restore") + (exact ? ", exact: " : ": ");
+    const std::string what = std::string(copy ? "copy" : "restore") + (exact ? ", exact" : "") + (named ? ": " : ", no identity: ");
     Fixture f;
+    if (named) {
+        EditSessionRegistry::setStickIdentityProbeForTesting([](const QString &root) {
+            return EditSessionRegistry::ProbedIdentity{
+                root.endsWith(QStringLiteral("STICKA")) ? QStringLiteral("uuid-A") : QStringLiteral("uuid-B"), true};
+        });
+    }
     listTheSticks({f.stickA, f.stickB});
     const QString target = pathToQString(f.stickB);
     const fs::path archive = backUpToTheComputer(f, f.stickA, "STICKA", true);
@@ -3575,22 +3581,21 @@ void aStickThatDidNotTakeEverythingIsUnpluggedFirst(bool copy, bool exact)
         key.stickIdentifier = "hw:lost-a-write";
         return std::optional(key);
     });
-    if (!copy) {
-        tearTheSongOnB(f);
-    }
+    tearTheSongOnB(f);
     const QString third = run();
     expect(fs::exists(extra) != exact, what + "unplugged since: as asked", third.toStdString());
     expect(!third.contains(QStringLiteral("with problems")) && !third.contains(QStringLiteral("Unplug")),
            what + "and done", third.toStdString());
-    if (!copy) {
+    expect(theSongOnBIsWhole(f), what + "the song it lost is written again");
+    if (!copy && named) {
         // The stick lost a write while it was plugged in, and it shows: that
         // counts as a read error of it, so the next restore reads all again.
-        expect(theSongOnBIsWhole(f), what + "the song it lost is written again");
         tearTheSongOnB(f);
         run();
         expect(theSongOnBIsWhole(f), what + "and the stick is not trusted after it");
     }
     seabass::gui::setStickWriteKeyLookupForTesting({});
+    EditSessionRegistry::setStickIdentityProbeForTesting({});
     seabass::infrastructure::setFilesystemFlushForTests({});
     seabass::infrastructure::media::setStandInSticksForTesting({});
     EditSessionRegistry::setStickRootOfFolderForTesting({});
@@ -3805,8 +3810,9 @@ int main(int argc, char **argv)
     aRestoreWaitsForACopyFromAStickItTouches();
 #if !defined(_WIN32)
     for (const bool copy : {false, true}) {
-        aStickThatDidNotTakeEverythingIsUnpluggedFirst(copy, true);
-        aStickThatDidNotTakeEverythingIsUnpluggedFirst(copy, false);
+        aStickThatDidNotTakeEverythingIsUnpluggedFirst(copy, true, true);
+        aStickThatDidNotTakeEverythingIsUnpluggedFirst(copy, false, true);
+        aStickThatDidNotTakeEverythingIsUnpluggedFirst(copy, false, false);
     }
     aPulledCopyStartedAgainIsWhole();
     aRunNeverHeardOfAgainIsDoubted(true);

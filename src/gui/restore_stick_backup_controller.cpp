@@ -614,6 +614,7 @@ void RestoreStickBackupController::applyProgress(const RestoreProgress &progress
     const bool phaseChanged = phase != m_phase;
     m_phase = phase;
     m_comparesAfterACut = progress.phase == RestoreProgress::Phase::Comparing && progress.afterACut;
+    m_comparesForThePlace = progress.onlyThePlace;
     m_filesDone = static_cast<qlonglong>(progress.filesDone);
     m_filesTotal = static_cast<qlonglong>(progress.filesTotal);
     m_bytesDone = static_cast<qlonglong>(progress.bytesDone);

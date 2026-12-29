@@ -66,6 +66,9 @@ class RestoreStickBackupController : public QObject
     // The files that look unchanged are all read, because an earlier restore or
     // copy onto this drive was cut short (#604).
     Q_PROPERTY(bool comparesAfterACut READ comparesAfterACut NOTIFY progressChanged)
+    // With it: that was a drive at this place, and nothing tells whether it
+    // was this one.
+    Q_PROPERTY(bool comparesForThePlace READ comparesForThePlace NOTIFY progressChanged)
     Q_PROPERTY(qlonglong filesDone READ filesDone NOTIFY progressChanged)
     Q_PROPERTY(qlonglong filesTotal READ filesTotal NOTIFY progressChanged)
     Q_PROPERTY(qlonglong bytesDone READ bytesDone NOTIFY progressChanged)
@@ -143,6 +146,7 @@ public:
     bool mounting() const { return m_mounting; }
     QString phase() const { return m_phase; }
     bool comparesAfterACut() const { return m_comparesAfterACut; }
+    bool comparesForThePlace() const { return m_comparesAfterACut && m_comparesForThePlace; }
     qlonglong filesDone() const { return m_filesDone; }
     qlonglong filesTotal() const { return m_filesTotal; }
     qlonglong bytesDone() const { return m_bytesDone; }
@@ -323,6 +327,7 @@ private:
     bool m_mounting = false;
     QString m_phase;
     bool m_comparesAfterACut = false;
+    bool m_comparesForThePlace = false;
     qlonglong m_filesDone = 0;
     qlonglong m_filesTotal = 0;
     qlonglong m_bytesDone = 0;

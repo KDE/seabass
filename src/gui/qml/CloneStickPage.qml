@@ -276,7 +276,9 @@ Page {
                 text: root.controller.stage === "restore"
                     ? "Writing " + root.targetName + ". Do not remove either stick until this finishes."
                         + (root.controller.comparesAfterACut === true
-                           ? " The last restore or copy onto it did not finish, so every file already there is compared "
+                           ? (root.controller.comparesForThePlace === true
+                               ? " The last restore or copy onto a USB Stick in this place did not finish" : " The last restore or copy onto it did not finish")
+                             + ", so every file already there is compared "
                              + "first. That can take a while, and is only done until a copy is complete." : "")
                     : "Reading " + root.sourceLabel + ". Do not remove either stick until this finishes."
             }

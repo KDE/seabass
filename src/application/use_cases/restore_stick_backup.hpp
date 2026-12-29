@@ -65,6 +65,7 @@ struct RestoreProgress
     // Comparing because an earlier restore or clone onto this target was cut
     // short: every file that looks unchanged is read.
     bool afterACut = false;
+    bool onlyThePlace = false;  // that was a stick at this place, perhaps another one
 };
 
 // Runs after the files are in place and reports every track the restored
@@ -101,6 +102,8 @@ struct EarlierFailedFlush
     // No flush failed: it was pulled before the last files were confirmed
     // (#604). A flush that fails after that is the first one.
     bool onlyPulled = false;
+    // The stick has no identity: it was one at this place, perhaps another.
+    bool onlyThePlace = false;
 };
 
 struct RestoreOptions

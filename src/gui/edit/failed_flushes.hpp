@@ -35,7 +35,8 @@ public:
     explicit FailedFlushStore(QString path);
 
     // The key of the stick at `mountPoint`: its strong identity, or without
-    // one the place, whose note goes as soon as that stick does.
+    // one the place. Once that stick is unplugged, its note only says to
+    // compare whatever is there next, once.
     static QString keyFor(const QString &strongId, const QString &mountPoint);
 
     // For a run of `backup`: nothing when it has been put on the stick whole

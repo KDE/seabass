@@ -273,6 +273,11 @@ TestCase {
             const text = findChild(page, "cloneStickWarning").text;
             compare(text.indexOf("did not finish, so every file already there is compared") > 0, cut);
         }
+        // Known by its place alone: it may have been another stick.
+        const other = makePage({busy: true, cloning: true, stage: "restore", phase: "comparing", comparesAfterACut: true, comparesForThePlace: true});
+        const said = findChild(other, "cloneStickWarning").text;
+        verify(said.indexOf("onto a USB Stick in this place did not finish, so every file") > 0, said);
+        compare(said.indexOf("onto it"), -1);
     }
 
     function test_resultFrameShowsAfterARunAndStartOverClears() {

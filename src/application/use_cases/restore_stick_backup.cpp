@@ -2742,6 +2742,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     // stands: the stick reads well from the computer's memory then.
     const bool flushStands = options.earlierFailedFlush && !options.earlierFailedFlush->unplugged;
     progress.afterACut = options.earlierFailedFlush && !flushStands;
+    progress.onlyThePlace = progress.afterACut && options.earlierFailedFlush->onlyThePlace;
     const bool checkUnchanged = options.checkEveryFile || options.readErrorsSeen || plan.targetStatFailed || progress.afterACut;
     bar.toRead = plan.totalBytes - plan.bytesToWrite;
     const bool writesAfter = plan.bytesToWrite > 0;

@@ -85,7 +85,14 @@ int main(int argc, char **argv)
     store.sticksAtStart({{placeA, QStringLiteral("hw:C")}, {placeB, nameless}});
     check(state(store, a) == Is::Unplugged && state(store, nameless) == Is::Standing, "another stick at the place of one");
     store.stickGone(placeB);
-    check(state(store, nameless) == Is::Unknown, "a stick without an identity: its note goes with it");
+    check(state(store, nameless) == Is::Unplugged && store.find(nameless)->onlyPulled && store.find(nameless)->onlyThePlace
+              && !store.find(a)->onlyThePlace,
+          "a stick without an identity: whatever is there next is compared, and not said to have failed before");
+    store.noteFailed(nameless, placeB);
+    check(state(store, nameless) == Is::Standing, "a flush that fails there then is the first");
+    store.stickGone(placeB);
+    store.noteSound(nameless, QStringLiteral("/backups/any.zip"));
+    check(state(store, nameless) == Is::Unknown, "compared once, whatever the backup: the next stick there is not");
     store.remove(a);
     check(state(store, a) == Is::Unknown, "removed");
 

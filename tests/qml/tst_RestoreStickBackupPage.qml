@@ -903,6 +903,11 @@ TestCase {
             verify(text.startsWith("Do not remove the drive until this finishes."), text);
             compare(text.indexOf("did not finish, so every file already there is compared") > 0, cut);
         }
+        // Known by its place alone: it may have been another stick.
+        const other = makePage([makeDisk({})], {busy: true, restoring: true, phase: "comparing", comparesAfterACut: true, comparesForThePlace: true});
+        const said = findChild(findChild(other, "restoreOverlay"), "restoreStickWarning").text;
+        verify(said.indexOf("onto a USB Stick in this place did not finish, so every file") > 0, said);
+        compare(said.indexOf("onto it"), -1);
     }
 
     // Cancel is under the warning not to remove the drive, and both are
