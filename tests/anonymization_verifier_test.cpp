@@ -315,6 +315,25 @@ int main(int argc, char **argv)
         std::cout << "case 3d (a file with no anonymizer inside Database2 is refused) OK\n";
     }
 
+    // A folder beside m.db and a file among the analysis files that nothing
+    // cleans: refused, and not named, for somebody gave them their name.
+    {
+        const fs::path folder = copy / "engine" / "Database2" / "Wintertour";
+        fs::create_directories(folder);
+        auto v = infrastructure::verifyAnonymizedExport(pathToUtf8(copy));
+        assert(mentions(v.problems, "engine/Database2 has a folder that nothing has cleaned"));
+        assert(!mentions(v.problems, "Wintertour"));
+        fs::remove_all(folder);
+        const fs::path stray = copy / "rekordbox" / "USBANLZ" / "Winternotes";
+        fs::create_directories(stray.parent_path());
+        std::ofstream(stray) << "x";
+        v = infrastructure::verifyAnonymizedExport(pathToUtf8(copy));
+        assert(mentions(v.problems, "rekordbox/USBANLZ has a file that is no analysis file"));
+        assert(!mentions(v.problems, "Winternotes"));
+        fs::remove(stray);
+        std::cout << "case 3d2 (an unknown folder and a stray file are refused without their names) OK\n";
+    }
+
     // One word where no name is expected (#598): the readers do not look
     // there, the byte sweep takes one word for no prose, and OneLibrary is
     // encrypted besides. The column is named, what is in it is not.

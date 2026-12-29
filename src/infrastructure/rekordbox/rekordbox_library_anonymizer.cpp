@@ -468,6 +468,21 @@ void copyTreeIfPresent(const fs::path &from, const fs::path &to)
     }
 }
 
+// removeEntry(), and for a folder all that is in it.
+bool removeWhole(const fs::path &entry, std::string &failure)
+{
+    std::error_code ec;
+    if (fs::is_directory(entry, ec)) {
+        fs::remove_all(entry, ec);
+        if (ec) {
+            failure = ec.message();
+            return false;
+        }
+        return true;
+    }
+    return infrastructure::removeEntry(entry, failure);
+}
+
 }  // namespace
 
 RekordboxAnonymizationResult anonymizeRekordboxLibrary(const std::string &sourceRoot, const std::string &destinationRoot,
@@ -507,9 +522,7 @@ RekordboxAnonymizationResult anonymizeRekordboxLibrary(const std::string &source
             const fs::path catalogDir = destinationDir / "rekordbox";
             std::vector<fs::path> unknown;
             for (const auto &entry : fs::directory_iterator(catalogDir, listEc)) {
-                if (!entry.is_regular_file()) {
-                    continue;
-                }
+                // A folder in there is nothing rekordbox makes.
                 const std::string name = pathToUtf8(entry.path().filename());
                 if (!isKeptRekordboxCatalogFile(name)) {
                     unknown.push_back(entry.path());
@@ -522,7 +535,7 @@ RekordboxAnonymizationResult anonymizeRekordboxLibrary(const std::string &source
                 // removed is the one outcome this whole class exists to
                 // prevent.
                 std::string failure;
-                if (infrastructure::removeEntry(path, failure)) {
+                if (removeWhole(path, failure)) {
                     result.removedUnanonymizableFiles.push_back(pathToUtf8(path.filename()));
                 } else {
                     result.unremovedUnanonymizableFiles.push_back(pathToUtf8(path.filename()) + ": " + failure);
@@ -596,7 +609,9 @@ RekordboxAnonymizationResult anonymizeRekordboxLibrary(const std::string &source
                     // cleanup: if it cannot be dropped, the export is
                     // unsafe and has to say so.
                     std::string failure;
-                    if (!infrastructure::removeEntry(oneLibrary, failure)) {
+                    if (infrastructure::removeEntry(oneLibrary, failure)) {
+                        result.removedUnanonymizableFiles.push_back(pathToUtf8(oneLibrary.filename()));
+                    } else {
                         result.unremovedUnanonymizableFiles.push_back(
                             pathToUtf8(oneLibrary.filename()) + " (unscrubbed Device Library Plus mirror): " + failure);
                     }
@@ -924,6 +939,14 @@ RekordboxAnonymizationResult anonymizeRekordboxLibrary(const std::string &source
                 }
                 const fs::path ext = entry.path().extension();
                 if (ext != ".DAT" && ext != ".EXT" && ext != ".2EX") {
+                    // Nothing rekordbox puts here, and nothing that cleans it.
+                    std::string failure;
+                    const std::string shown = insideExport(pathToUtf8(entry.path()), destinationRoot);
+                    if (infrastructure::removeEntry(entry.path(), failure)) {
+                        result.removedUnanonymizableFiles.push_back(shown);
+                    } else {
+                        result.unremovedUnanonymizableFiles.push_back(shown + ": " + failure);
+                    }
                     continue;
                 }
                 if (visitedAnlz.count(application::normalizedPathKey(pathToUtf8(entry.path()))) > 0) {

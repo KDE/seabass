@@ -779,6 +779,34 @@ int main()
         std::cout << "case 18 (" << name << ": only what is meant to be is emptied) OK\n";
     }
 
+    // What nothing cleans stays out: the cues of a track that is gone, and a
+    // folder somebody made beside the database.
+    {
+        const fs::path source = root / "left-source" / "Engine Library";
+        const fs::path dest = root / "left-dest" / "Engine Library";
+        fs::create_directories(source.parent_path());
+        {
+            auto db = djinterop::engine::create_database(seabass::pathToUtf8(source));
+            djinterop::track_snapshot snapshot;
+            snapshot.title = "Kept";
+            snapshot.relative_path = "../Contents/kept.mp3";
+            db.create_track(snapshot);
+        }
+        const fs::path sourceDb = source / "Database2" / "m.db";
+        rowsOf(sourceDb, "INSERT INTO PerformanceData (trackId, quickCues) VALUES (9001, CAST('Leftovercue' AS BLOB))");
+        assert(rowsOf(sourceDb, "SELECT count(*) FROM PerformanceData")[0] == "2");
+        fs::create_directories(source / "Database2" / "Wintertour" / "deep");
+        std::ofstream(source / "Database2" / "Wintertour" / "deep" / "list.txt") << "Wintertour";
+        fs::create_directories(source / "Database2" / "OverviewData");
+        const auto result = anonymizeEngineLibrary(seabass::pathToUtf8(source), seabass::pathToUtf8(dest));
+        assert(result.errorMessage.empty());
+        assert(rowsOf(dest / "Database2" / "m.db", "SELECT count(*) FROM PerformanceData")[0] == "1");
+        assert(!fs::exists(dest / "Database2" / "Wintertour") && fs::is_directory(dest / "Database2" / "OverviewData"));
+        assert(result.removedUnanonymizableFiles == std::vector<std::string>{"Wintertour"});
+        assert(fs::exists(source / "Database2" / "Wintertour" / "deep" / "list.txt") && "the library keeps its own");
+        std::cout << "case 19 (cues of a track that is gone and an unknown folder stay out) OK\n";
+    }
+
     std::cout << "all cases passed\n";
     return 0;
 }

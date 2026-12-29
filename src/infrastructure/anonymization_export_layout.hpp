@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <regex>
 #include <string>
 #include <string_view>
 
@@ -71,6 +72,19 @@ inline bool isKeptRekordboxCatalogFile(std::string_view name)
 inline bool isKeptEngineDatabaseFile(std::string_view name)
 {
     return name == "m.db";
+}
+
+// Whether MANIFEST.txt may name a file or folder that was left out: one that
+// rekordbox, Engine or SQLite named. Any other, a copy made by hand or by a
+// program that syncs folders, can have the name of a person or a computer in
+// it, and is only counted.
+inline bool mayNameDroppedFile(const std::string &name)
+{
+    static const std::regex form(
+        "(hm|sm|stm)\\.db(-journal|-wal|-shm)?|m\\.db-(journal|wal|shm)|(export|exportExt)\\.pdb|RBFLTR\\.DAT"
+        "|exportLibrary\\.db(-journal|-wal|-shm)?|playlists[0-9](Plus)?\\.sync"
+        "|USBANLZ[/\\\\]P[0-9A-F]{3}[/\\\\][0-9A-F]{8}[/\\\\]ANLZ[0-9A-F]{4}\\.(DAT|EXT|2EX)( \\(.*)?");
+    return std::regex_match(name, form);
 }
 
 }  // namespace seabass::infrastructure

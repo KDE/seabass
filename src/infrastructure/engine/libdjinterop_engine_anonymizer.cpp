@@ -354,6 +354,11 @@ std::string takeOutOtherTexts(const std::string &engineLibraryPath)
             const LibraryDatabaseAccess access = accessTo(db.get());
             access.run("PRAGMA secure_delete = ON");
             access.run("BEGIN");
+            // What is left of tracks that are gone: no track leads to these
+            // rows, so nothing above replaced the names of their cues.
+            if (!access.rows("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'PerformanceData'", 1).empty()) {
+                access.run("DELETE FROM PerformanceData WHERE trackId NOT IN (SELECT id FROM Track)");
+            }
             clearOtherTexts(LibraryDatabase::Engine, access);
             ids = replaceLibraryIds(access);
             access.run("COMMIT");
@@ -531,9 +536,9 @@ EngineAnonymizationResult anonymizeEngineLibrary(const std::string &sourceRoot, 
         //
         // Allowlisted rather than removed by name, for the same reason
         // the rekordbox side is: a future Engine version adding a file
-        // must not be able to ship it unexamined. Subdirectories are
-        // kept: OverviewData holds the low-resolution waveform previews,
-        // which are derived numbers with no text in them.
+        // must not be able to ship it unexamined. Of the folders only
+        // OverviewData is kept: it holds the low-resolution waveform
+        // previews, which are derived numbers with no text in them.
         {
             const fs::path databaseDir = destination / "Database2";
             std::vector<fs::path> unknown;
@@ -560,7 +565,8 @@ EngineAnonymizationResult anonymizeEngineLibrary(const std::string &sourceRoot, 
                         + " in Database2 is: " + kindEc.message();
                     return result;
                 }
-                if (isFile && !isKeptEngineDatabaseFile(pathToUtf8(entry->path().filename()))) {
+                const std::string name = pathToUtf8(entry->path().filename());
+                if (isFile ? !isKeptEngineDatabaseFile(name) : name != "OverviewData") {
                     unknown.push_back(entry->path());
                 }
                 entry.increment(listEc);
@@ -577,7 +583,16 @@ EngineAnonymizationResult anonymizeEngineLibrary(const std::string &sourceRoot, 
                 // removed while it is still in Database2 ships the exact
                 // content the anonymizer exists to keep out.
                 std::string failure;
-                if (infrastructure::removeEntry(path, failure)) {
+                std::error_code folderEc;
+                bool gone = false;
+                if (fs::is_directory(path, folderEc)) {
+                    fs::remove_all(path, folderEc);
+                    gone = !folderEc;
+                    failure = folderEc.message();
+                } else {
+                    gone = infrastructure::removeEntry(path, failure);
+                }
+                if (gone) {
                     result.removedUnanonymizableFiles.push_back(pathToUtf8(path.filename()));
                 } else {
                     result.unremovedUnanonymizableFiles.push_back(pathToUtf8(path.filename()) + ": " + failure);

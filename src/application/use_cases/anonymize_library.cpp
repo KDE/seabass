@@ -7,6 +7,7 @@
 
 #include "application/stick_path_match.hpp"
 #include <algorithm>
+#include "infrastructure/anonymization_export_layout.hpp"
 #include "infrastructure/anonymization_placeholder.hpp"
 #include "infrastructure/cleanup/audio_file_walk.hpp"
 
@@ -179,8 +180,17 @@ void writeManifest(const fs::path &manifestPath, const AnonymizationSummary &sum
     // file as a bug in the export or in their own copy.
     if (!summary.unanonymizableFilesDropped.empty()) {
         m << "Dropped, because nothing in Seabass can anonymize them:\n";
+        std::size_t unnamed = 0;
         for (const std::string &name : summary.unanonymizableFilesDropped) {
-            m << "  " << name << "\n";
+            if (infrastructure::mayNameDroppedFile(name)) {
+                m << "  " << name << "\n";
+            } else {
+                ++unnamed;
+            }
+        }
+        if (unnamed > 0) {
+            m << "  " << unnamed << " more, not named here: a name somebody gave can say whose\n"
+                 "  library this is.\n";
         }
         m << "They are missing from this export on purpose. " + std::string(domain::product_names::kEngineDj) + "'s play history\n"
              "(hm.db) is one of them: real titles, artists and paths, plus which\n"
@@ -242,7 +252,8 @@ void writeManifest(const fs::path &manifestPath, const AnonymizationSummary &sum
          "    and friends). They hold settings like LCD brightness and\n"
          "    jog feel, nothing about you or your music, and this app's\n"
          "    Device Profile feature cannot be tested without them.\n"
-         "  ALSO SCRUBBED AND INCLUDED: your Device Library Plus\n"
+         "  ALSO SCRUBBED AND INCLUDED, unless it is listed as dropped\n"
+         "    above: your Device Library Plus\n"
          "    database (exportLibrary.db), the mirror rekordbox keeps\n"
          "    beside export.pdb. Its titles, artists, albums, genres,\n"
          "    labels, playlist names, cue comments and file paths are\n"

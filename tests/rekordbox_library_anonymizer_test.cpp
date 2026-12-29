@@ -1221,6 +1221,30 @@ int main()
         std::cout << "case 22 (own key, colour and history names, and rekordbox's own track numbers, are replaced) OK\n";
     }
 
+    // What nothing cleans stays out, and is said to have: a file somebody
+    // put beside the analysis files, a folder beside the catalog, and an
+    // exportLibrary.db that could not be cleaned.
+    {
+        const fs::path src = root / "strays-source";
+        const fs::path dst = root / "strays-dest";
+        writeFile(src / "rekordbox" / "export.pdb", buildSyntheticPdb());
+        writeFile(src / "rekordbox" / "exportLibrary.db", std::string(8192, '\x01'));
+        writeFile(src / "rekordbox" / "Wintertour" / "deep" / "list.txt", "Wintertour");
+        writeSyntheticAnlz(src / "USBANLZ" / "P001" / "00000001" / "ANLZ0000.DAT");
+        writeFile(src / "USBANLZ" / "P001" / "Winternotes.txt", "Winternotes");
+        const auto result = anonymizeRekordboxLibrary(seabass::pathToUtf8(src), seabass::pathToUtf8(dst));
+        assert(result.errorMessage.empty());
+        assert(!fs::exists(dst / "rekordbox" / "Wintertour") && !fs::exists(dst / "USBANLZ" / "P001" / "Winternotes.txt"));
+        assert(!fs::exists(dst / "rekordbox" / "exportLibrary.db"));
+        assert(fs::exists(dst / "USBANLZ" / "P001" / "00000001" / "ANLZ0000.DAT"));
+        const auto &dropped = result.removedUnanonymizableFiles;
+        assert(dropped.size() == 3);
+        assert(std::find(dropped.begin(), dropped.end(), "exportLibrary.db") != dropped.end()
+               && "the manifest has to say it is not there");
+        assert(fs::exists(src / "rekordbox" / "Wintertour" / "deep" / "list.txt") && "the library keeps its own");
+        std::cout << "case 23 (a stray file, an unknown folder and a OneLibrary not cleaned stay out, and it says so) OK\n";
+    }
+
     std::cout << "all cases passed\n";
     return 0;
 }

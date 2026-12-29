@@ -539,8 +539,9 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
         if (auto stopped = walk(engineRoot / "Database2", root, [&](const fs::directory_entry &entry) {
                 std::error_code kindEc;
                 if (!entry.is_regular_file(kindEc) || kindEc) {
-                    // A directory here is OverviewData and friends:
-                    // derived numbers, no text. An entry that could not
+                    // A directory here is OverviewData: derived numbers,
+                    // no text. Any other is not named, since somebody
+                    // gave it its name. An entry that could not
                     // be asked which it is gets said out loud rather than
                     // skipped with them -- except when the answer is that
                     // it is gone, which is a dangling symlink or an entry
@@ -550,6 +551,9 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
                         fail("could not tell what engine/Database2/" + pathToUtf8(entry.path().filename())
                              + " is: " + kindEc.message());
                     }  // filename only: never the local absolute path, see below
+                    if (!kindEc && pathToUtf8(entry.path().filename()) != "OverviewData") {
+                        fail("engine/Database2 has a folder that nothing has cleaned. Please report it.");
+                    }
                     return;
                 }
                 const std::string name = pathToUtf8(entry.path().filename());
@@ -573,6 +577,7 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
                 return;
             }
             if (!isAnalysisFile(entry.path())) {
+                fail("rekordbox/USBANLZ has a file that is no analysis file and that nothing has cleaned. Please report it.");
                 return;
             }
             ++result.analysisFilesChecked;

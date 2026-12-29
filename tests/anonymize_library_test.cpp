@@ -390,6 +390,22 @@ int main()
         std::cout << "case 1b (same real filename -> same obfuscated filename across independently-run anonymizers) OK\n";
     }
 
+    // A file somebody or a program that syncs folders made: dropped like
+    // hm.db, but its name stays out of the manifest.
+    {
+        const fs::path copied = engineSource / "Database2" / "m (conflicted copy of Winterlaptop).db";
+        writeFile(copied, "x");
+        const auto summary = AnonymizeLibrary().execute(std::nullopt, seabass::pathToUtf8(engineSource),
+                                                        seabass::pathToUtf8(root / "out_conflicted"), AnonymizationOptions{});
+        fs::remove(copied);
+        assert(summary.succeeded());
+        assert(summary.unanonymizableFilesDropped.size() == 2);
+        assert(summary.manifestText.find("  hm.db\n") != std::string::npos);
+        assert(summary.manifestText.find("Winterlaptop") == std::string::npos);
+        assert(summary.manifestText.find("  1 more, not named here") != std::string::npos);
+        std::cout << "case 1d (a dropped file's name is only given when no person gave it) OK\n";
+    }
+
     // Only rekordbox -- engine side untouched/unattempted.
     {
         fs::path outDir = root / "out_rekordbox_only";
