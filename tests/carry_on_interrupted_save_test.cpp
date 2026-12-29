@@ -4368,6 +4368,48 @@ int main(int argc, char **argv)
             fs::remove(source);
             std::cout << "case 35d (damage found while copying: asked too) done\n";
         }
+        // 35u. A library that save did not back up does not read as Carry
+        //      On is pressed (#640): the put-back would remove the song the
+        //      save copied. Refused, in words that say what to do, with
+        //      nothing changed; once it is gone again, Carry On goes through.
+        {
+            Stick stick(scratch / "thirty-five-u", Pullable::Yes);
+            const fs::path source = scratch / "thirty-five-u-source.mp3";
+            const fs::path song = stick.root / "Contents" / "House" / "new.mp3";
+            write(source, std::string(4096, 's'));
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-35u"), stick);
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            pulled = false;
+            session->stage(std::make_unique<BulkChange>(std::vector<std::pair<fs::path, fs::path>>{{source, song}},
+                                                        std::vector<fs::path>{}, std::string(), stick.files()));
+            pullAt(stick.root, "stand-in-onelibrary");
+            session->save();
+            const QString cut = finishOne(finished).value("error").toString();
+            disarm();
+            session->setStickPresent(false, QStringLiteral("hardware"));
+            plugBack(stick.root);
+            session->setStickPresent(true, QStringLiteral("hardware"));
+            check(!cut.isEmpty() && session->interruptedSave() && fs::exists(song),
+                  "case 35u: cut off after the song: " + cut.toStdString());
+            const fs::path db = stick.engine / "Database2" / "m.db";
+            write(db, std::string(8192, 'x'));
+            const QString error = carryOn(session).value("error").toString();
+            check(error.startsWith(QStringLiteral("Seabass could not first put back what the save that did not finish had written: "))
+                      && error.contains(QStringLiteral("could not read the Engine library"))
+                      && error.contains(QStringLiteral("then press Carry On again"))
+                      && error.contains(QStringLiteral("Your changes were not saved and are still staged"))
+                      && !error.contains(QStringLiteral("plugged in")),
+                  "case 35u: the words: " + error.toStdString());
+            check(fs::exists(song) && stick.lines() == std::vector<int>{1, 0, 0} && session->pendingCount() == 1
+                      && session->interruptedSave(),
+                  "case 35u: nothing changed, Carry On still offered");
+            fs::remove(db);
+            const QString after = carryOn(session).value("error").toString();
+            check(after.isEmpty() && fs::exists(song) && stick.lines() == std::vector<int>{1, 1, 1} && session->pendingCount() == 0,
+                  "case 35u: carried on once it is gone: " + after.toStdString());
+            fs::remove(source);
+            std::cout << "case 35u (a library that does not read stops Carry On's put-back) done\n";
+        }
         // 35f. A guard, green without #428 too.
         //      A song the save only moved does not read: refused as ever,
         //      the undo would neither replace nor remove it.
