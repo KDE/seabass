@@ -122,6 +122,15 @@ bool PrefetchRegistry::WriteScope::interrupted() const
     return m_registry->m_quitting || m_registry->m_writers.at(m_id).lost;
 }
 
+bool PrefetchRegistry::WriteScope::stickWent() const
+{
+    if (m_registry == nullptr) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(m_registry->m_mutex);
+    return m_registry->m_writers.at(m_id).went;
+}
+
 void PrefetchRegistry::WriteScope::leave()
 {
     if (PrefetchRegistry *registry = std::exchange(m_registry, nullptr)) {
@@ -408,6 +417,7 @@ PrefetchRegistry::WriteScope PrefetchRegistry::beginWrite(const std::string &sti
             // Under the lock, before the task goes on: anyone asking the
             // task whether it still waits sees the answer flip with it.
             m_writers.at(id).lost = false;
+            m_writers.at(id).went = false;
             m_writers.at(id).writes = true;
             if (options.onClear) {
                 options.onClear();
@@ -536,6 +546,7 @@ void PrefetchRegistry::stickGone(const std::string &mountPoint)
             if (pathIsAtOrUnder(writer.root, mountPoint)) {
                 writer.gone = true;
                 writer.lost = true;
+                writer.went = true;
             }
         }
         stop = goneLocked(mountPoint, false);
@@ -588,6 +599,9 @@ void PrefetchRegistry::stickBack(const std::string &mountPoint, const std::strin
                 } else if (!itsOwn) {
                     writer.notIt = true;
                     writer.lost = true;
+                    // Only where both are known: one nobody can tell apart
+                    // may be its own, seen again.
+                    writer.went = writer.went || (!writer.identity.empty() && !strongId.empty());
                 }
             } else if (itsOwn && writer.gone) {
                 writer.elsewhere = true;

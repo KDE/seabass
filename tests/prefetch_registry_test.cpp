@@ -331,6 +331,38 @@ int main()
         std::cout << "case 11 (a folder library inside the stick closed or gone: the writer is unaffected) OK\n";
     }
 
+    // Case 11b (#619): the stick went while the task wrote, back since or not,
+    // and only that. Before the wait ended Clear it is stickCameBack()'s.
+    {
+        PrefetchRegistry registry;
+        PrefetchRegistry::WaitOptions options;
+        options.stickIdentity = "uuid-a";
+        auto scope = writeAsync(registry, "/media/a", options).get();
+        assert(scope.clear() && !scope.stickWent());
+        registry.libraryClosed("/media/a");
+        assert(scope.interrupted() && !scope.stickWent() && "a folder library closed is no pull");
+        registry.stickGone("/media/b");
+        assert(!scope.stickWent() && "another stick");
+        registry.stickGone("/media/a");
+        assert(scope.stickWent());
+        registry.stickBack("/media/a", "uuid-a", true);
+        assert(scope.stickWent() && "it did go, though it is back");
+        scope.leave();
+
+        auto swapped = writeAsync(registry, "/media/a", options).get();
+        assert(swapped.clear() && !swapped.stickWent() && "the next task starts anew");
+        registry.stickBack("/media/a", "", false);
+        assert(!swapped.stickWent() && "a stick nobody can tell apart may be its own");
+        registry.stickBack("/media/a", "uuid-b", false);
+        assert(swapped.stickWent() && "another stick is there now");
+        swapped.leave();
+
+        auto last = writeAsync(registry, "/media/a", options).get();
+        registry.beginShutdown();
+        assert(last.interrupted() && !last.stickWent() && "the process ending is no pull");
+        std::cout << "case 11b (the stick went while the task wrote) OK\n";
+    }
+
     // The reads the user asked for (#271). Off, as it is except on Windows,
     // a save and a read do not wait for each other.
     const CancellationToken none;

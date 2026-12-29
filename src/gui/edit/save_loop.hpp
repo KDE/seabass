@@ -118,6 +118,7 @@ struct SaveLoopResult
     // The stick did not take a flush of this save (#542): with no error the
     // changes are in, for all this computer knows. Its note stands and names
     // the records, and Undo Last Save stays on offer, as after a pull.
+    // The same of one whose stick went before its last step (#619).
     bool inDoubt = false;
     // The same of an undo that has let go of a record it restored from
     // (SaveContext::undoRecordsReleased()), instead of inDoubt: it is not
@@ -166,8 +167,8 @@ bool leavesOutUndoCopy(const std::vector<std::shared_ptr<PendingChange>> &change
 // The same before the save, which has not collected them yet.
 bool wouldLeaveOutUndoCopy(const std::vector<std::shared_ptr<PendingChange>> &changes, SaveContext &ctx);
 
-// What is said of a save whose flush the stick did not take (#542): why, and
-// what to do. `hasBackups`: this save's are there to go back to. The session,
+// What is said of a save whose flush the stick did not take (#542), or whose
+// stick went before its last step (#619): why, and what to do. `hasBackups`: this save's are there to go back to. The session,
 // which knows whether edits are still staged after it, then puts
 // PressUndoOverEdits for PressUndo: the button is called that.
 inline constexpr const char *PressUndo =

@@ -343,6 +343,14 @@ public:
     // what the filesystem answered.
     void setStickWentAway(std::function<bool()> check) { m_stickWentAway = std::move(check); }
     bool stickWentAway() const { return m_stickWentAway && m_stickWentAway(); }
+    // Whether the device monitor saw the stick go since the save began to
+    // write, back by now or not (#619). Set by the session.
+    void setStickWasPulled(std::function<bool()> check) { m_stickWasPulled = std::move(check); }
+    // Asked at the end of a save that went through: whether its stick went
+    // before its last step (#619). What was still to be written, removed or
+    // flushed then may not be done, and a file looked for since reads as
+    // absent. Once true it stays so.
+    bool stickWentBeforeTheEnd();
     // The strong id of the stick at that place now, "" for one not known
     // for certain; nullopt where nobody can say (no lookup set, or the save
     // is being ended). Asked from the save's thread; the stick list lives
@@ -1325,6 +1333,9 @@ private:
     std::vector<std::string> m_undoMayNeed;       // setBackupsUndoMayNeed()
     application::PathsAtOrUnder m_stagedNeed;     // setPlacesStagedChangesNeed()
     std::function<bool()> m_stickWentAway;        // setStickWentAway()
+    std::function<bool()> m_stickWasPulled;       // setStickWasPulled()
+    bool m_hadRoot = false;                       // the stick's own folder was there at the start
+    bool m_wentBeforeTheEnd = false;              // stickWentBeforeTheEnd()
     std::function<std::optional<QString>(const QString &)> m_stickIdentityLookup;
     std::function<bool()> m_unitBegun;
     // Engine databases this save may write in place. Noted when the save

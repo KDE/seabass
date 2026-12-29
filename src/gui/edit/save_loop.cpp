@@ -284,7 +284,11 @@ bool allSaveWithoutUndoCopy(const std::vector<std::shared_ptr<PendingChange>> &c
 QString lostFlushText(const SaveContext &ctx, const std::vector<std::shared_ptr<PendingChange>> &changes, bool failed,
                       bool hasBackups)
 {
-    const QString why = QString::fromStdString(ctx.notTakenText());
+    // Without a lost flush the stick went before the end (#619).
+    const bool undo = !changes.empty() && dynamic_cast<const RestoreBackupsChange *>(changes.front().get());
+    const QString why = ctx.aFlushWasLost() ? QString::fromStdString(ctx.notTakenText())
+        : undo ? QStringLiteral("This USB Stick was removed before everything was put back, so some of it may be missing there")
+               : QStringLiteral("This USB Stick was removed before this save was finished, so some of it may be missing there");
     const QString toDo = afterLostFlush(ctx, changes, failed, hasBackups);
     return toDo.isEmpty() ? why : why + QStringLiteral(". ") + toDo + QLatin1Char('.');
 }
@@ -1387,9 +1391,16 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     if (const std::string stick = ctx.stickRoot(); !stick.empty()) {
         infrastructure::flushFilesystemOf(stick);
     }
+    // The changes went through, and the stick went before the save's last step
+    // (#619): the hooks above, their records and the flush did not all reach
+    // it. No flush counts as lost then, as there was nothing to flush. One
+    // that failed says itself what became of it.
+    const auto wentBeforeTheEnd = [&] {
+        return !nothingRun && !ctx.saveFailed() && !finish.error && result.error.isEmpty() && ctx.stickWentBeforeTheEnd();
+    };
     // Nobody knows then what the stick holds of this save, or of what put it
     // back. The one place it is said.
-    const bool inDoubt = ctx.aFlushWasLost();
+    const bool inDoubt = wentBeforeTheEnd() || ctx.aFlushWasLost();
     if (inDoubt) {
         const QString said = QString::fromUtf8(StickDidNotTakeIt::NotTaken);
         const QString why = QString::fromStdString(ctx.notTakenText());
@@ -1666,8 +1677,9 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         ctx.status(QStringLiteral("Committing changes to the stick"));
         infrastructure::flushFilesystemOf(stick);
     }
-    // Lost only here (#542). Nothing into the stick's log any more.
-    if (!inDoubt && ctx.aFlushWasLost()) {
+    // Lost only here (#542), or pulled since (#619). Nothing into the stick's
+    // log any more.
+    if (!inDoubt && (wentBeforeTheEnd() || ctx.aFlushWasLost())) {
         result.undoneInDoubt = ctx.undoRecordsReleased();
         result.inDoubt = !result.undoneInDoubt;
         if (result.error.isEmpty()) {

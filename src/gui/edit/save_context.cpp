@@ -71,6 +71,8 @@ SaveContext::SaveContext(application::CancellationToken cancel, application::Pro
       m_enginePath(std::move(enginePath))
 {
     m_hadLibrary = hasStick() && stickIsThere();
+    std::error_code ec;
+    m_hadRoot = hasStick() && fs::is_directory(pathFromUtf8(stickRoot()), ec);
     if (hasStick()) {
         m_stickWrites.emplace(stickRoot());
     }
@@ -79,7 +81,7 @@ SaveContext::SaveContext(application::CancellationToken cancel, application::Pro
 std::string SaveContext::notTakenText() const
 {
     return std::string(StickDidNotTakeIt::NotTaken)
-        + (stickWent()                                      ? ", because it was removed"
+        + (stickWent() || m_wentBeforeTheEnd                ? ", because it was removed"
                : m_stickWrites && m_stickWrites->lostForRoom() ? ", because it is full"
                                                                : " and may be failing");
 }
@@ -3178,6 +3180,23 @@ void SaveContext::noteOwnPutBack(const std::string &path, const std::string &fro
         log = stampOf(path, true);
         (wal ? source->second.wal : source->second.journal) = infrastructure::ContentStamp::of(pathFromUtf8(path), log);
     }
+}
+
+bool SaveContext::stickWentBeforeTheEnd()
+{
+    if (m_wentBeforeTheEnd || !hasStick()) {
+        return m_wentBeforeTheEnd;
+    }
+    if (m_stickWasPulled && m_stickWasPulled()) {
+        m_wentBeforeTheEnd = true;
+    } else if (m_hadRoot) {
+        // Not by the library folders: an undo of the save that made them
+        // takes them away. A mount point can stay behind, empty.
+        std::error_code ec;
+        const fs::path root = pathFromUtf8(stickRoot());
+        m_wentBeforeTheEnd = !fs::is_directory(root, ec) || (fs::is_empty(root, ec) && !ec);
+    }
+    return m_wentBeforeTheEnd;
 }
 
 bool SaveContext::stickIsThere() const

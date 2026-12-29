@@ -175,6 +175,9 @@ public:
         // Since the wait ended Clear: the stick went, or the process is
         // ending. Whatever the task waits for now, it waits no longer.
         bool interrupted() const;
+        // Since the wait ended Clear the stick went, whether it is back or
+        // not (#619). Not a folder library closed, nor the process ending.
+        bool stickWent() const;
         void leave();
 
     private:
@@ -314,6 +317,7 @@ private:
         bool elsewhere = false;  // went and came back at another place
         bool closed = false;     // the folder library was closed
         bool lost = false;       // went or was closed since the wait ended Clear
+        bool went = false;       // went since then
         bool writes = false;     // the wait ended Clear
     };
 

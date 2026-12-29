@@ -142,6 +142,16 @@ UndoFingerprints afterFingerprintsOf(const std::vector<std::string> &files, Save
         }
         prints.insert_or_assign(application::normalizedPathKey(file), std::move(print));
     }
+    // Without the stick every file reads as absent. That is not how the save
+    // left it: nothing vouches for such a file, and the undo looks at the file
+    // itself, or asks (#619).
+    if (ctx.stickWentBeforeTheEnd()) {
+        for (auto &[key, print] : prints) {
+            if (!print.present) {
+                print = infrastructure::undoFingerprintUnknown();
+            }
+        }
+    }
     return prints;
 }
 

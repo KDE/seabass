@@ -2342,6 +2342,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             // A pull from here on: the changes that may skip stop and say
             // so (#232).
             ctx->setStickWentAway([&reads] { return reads.interrupted(); });
+            ctx->setStickWasPulled([&reads] { return reads.stickWent(); });
             // Asked on the registry's thread, which never waits for a save.
             ctx->setStickIdentityLookup([registry, &reads](const QString &root) -> std::optional<QString> {
                 auto asked = std::make_shared<std::promise<QString>>();
@@ -2573,7 +2574,7 @@ void LibraryEditSession::onSaveFinished()
             || (result.wentWithoutUndoCopy && !result.removedWithoutUndoCopy && result.backups.empty()))
         && !(result.inDoubt && !result.backups.empty());
     // In, for all this computer knows, but the stick did not take all of it
-    // (#542): after the replug it may hold less. The note stays, and the undo
+    // (#542), or went before the save's last step (#619): after the replug it may hold less. The note stays, and the undo
     // compares as after a cut-off save, since a file the stick lost is no
     // other program's work.
     // Not where there is nothing to go back to.

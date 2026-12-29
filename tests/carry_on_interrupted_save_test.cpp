@@ -81,6 +81,8 @@
 // - case 39: everything was written, but the stick did not take the last
 //   flush: the undo and its note stay, after a save, an undo and Carry On's
 //   put-back (#542).
+// - case 40: the stick pulled after everything was written, before the last
+//   step: said, and the undo goes by the files, as after a cut-off (#619).
 
 #include <sqlite3.h>
 
@@ -115,6 +117,8 @@
 #include <utility>
 #include <vector>
 
+#include "application/ports/cancellation_token.hpp"
+#include "application/ports/progress_reporter.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/pending_change.hpp"
@@ -6355,6 +6359,170 @@ int main(int argc, char **argv)
                   "case 39i, Carry On: saved after the look: " + saved.toStdString());
         }
         std::cout << "case 39 (the stick did not take the last flush: the undo stays) done\n";
+    }
+
+    // ---- 40. pulled once all is written, before the save's last step (#619) ------------------------------
+    // Every file then reads as absent, also for what the undo is to compare
+    // with. That proves nothing: the undo goes by the files.
+    if (runs(2, "40")) {
+        pulled = false;
+        const auto said = [](const QVariantMap &summary, const char *key) { return summary.value(QLatin1String(key)).toString(); };
+        const auto warned = [&said](const QVariantMap &summary) {
+            return said(summary, "error").toStdString() + said(summary, "warning").toStdString();
+        };
+        // Pulled in flush `which` of the whole stick from `from` on: the
+        // first is before the save notes what it left, the second its very last
+        // step.
+        const auto pullAtFlush = [](const Stick &stick, int which, std::function<bool()> from) {
+            infrastructure::setFilesystemFlushForTests([folder = stick.root, root = pathToUtf8(stick.root), which,
+                                                        from = std::move(from), made = 0](const std::string &path,
+                                                                                          std::error_code &error) mutable {
+                if (path != root || made >= which || !from() || ++made < which) {
+                    return infrastructure::FilesystemFlush::Done;
+                }
+                pull(folder);
+                error = std::make_error_code(std::errc::no_such_file_or_directory);
+                return infrastructure::FilesystemFlush::Failed;
+            });
+        };
+        const auto replug = [](LibraryEditSession *session, const Stick &stick) {
+            infrastructure::setFilesystemFlushForTests({});
+            session->setStickPresent(false, QStringLiteral("hardware"));
+            putBack(stick.root);
+            session->setStickPresent(true, QStringLiteral("hardware"));
+        };
+        const auto offered = [](LibraryEditSession *session) {
+            return session->canUndo() && session->interruptedSave()
+                && fs::exists(infrastructure::backup::interruptedSaveNote(session->stickBackupDir()));
+        };
+        const auto saveIt = [](LibraryEditSession *session, std::unique_ptr<PendingChange> change) {
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            check(session->stage(std::move(change)), "case 40: staged");
+            session->save();
+            return finishOne(finished);
+        };
+        const QString Removed = QStringLiteral("This USB Stick was removed before this save was finished");
+        const QString RemovedPuttingBack = QStringLiteral("This USB Stick was removed before everything was put back");
+
+        for (const int flush : {1, 2}) {
+            for (const std::string found : {"as left", "written by a player", "a database"}) {
+                const std::string c = "case 40a (" + found + ", flush " + std::to_string(flush) + ")";
+                const std::string name = "forty-a-" + std::to_string(flush) + found.substr(0, 1) + std::to_string(found.size());
+                Stick stick(scratch / name, Pullable::Yes);
+                const fs::path db = stick.engine / "Database2" / "m.db";
+                const bool database = found == "a database";
+                if (database) {
+                    check(runSql(db, "PRAGMA journal_mode=DELETE; CREATE TABLE t (x TEXT); INSERT INTO t VALUES ('before')"),
+                          c + ": a database made");
+                }
+                const std::string dbBefore = read(db);
+                LibraryEditSession *session = open(QString::fromStdString("lib-" + name), stick);
+                pullAtFlush(stick, flush, [&stick] { return stick.lines() == std::vector<int>{1, 1, 1}; });
+                const QVariantMap saved = database
+                    ? saveIt(session, std::make_unique<HalfChange>(QStringLiteral("test:40"), false, db, stick.files(), false, false))
+                    : saveIt(session, std::make_unique<LineChange>(stick.files(), false));
+                replug(session, stick);
+                check(said(saved, "error").isEmpty() && said(saved, "warning").count(Removed) == 1
+                          && said(saved, "warning").contains(QStringLiteral("Plug it in again, then press Undo Last Save if "
+                                                                            "something is missing or damaged")),
+                      c + ": said once, and what to do: " + warned(saved));
+                check(offered(session) && session->pendingCount() == 0 && stick.lines() == std::vector<int>{1, 1, 1},
+                      c + ": it is in, and its undo and note stay");
+                const std::string theirs = "a play written by a player\n";
+                if (found == "written by a player") {
+                    write(stick.standIns[1], read(stick.standIns[1]) + theirs);
+                }
+                const QVariantMap first = undo(session);
+                const QString asked = said(first, "undoQuestion");
+                if (found == "as left") {
+                    check(asked.isEmpty(), c + ": every file is proven, so it does not ask: " + asked.toStdString());
+                } else {
+                    check(asked.startsWith(CannotTell) && asked.contains(QStringLiteral("after the interrupted save"))
+                              && !asked.contains(QStringLiteral("since that save")) && !asked.contains(QStringLiteral("by a player")),
+                          c + ": it asks, and says why: " + asked.toStdString() + said(first, "error").toStdString());
+                    check(stick.lines() == std::vector<int>{1, 1, 1} && session->canUndo(), c + ": nothing is written before the yes");
+                    QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+                    session->undoLastSaveOverAsked();
+                    const QString error = said(finishPressed(session, finished), "error");
+                    check(error.isEmpty(), c + ": undone after the yes: " + error.toStdString());
+                }
+                check(said(first, "error").isEmpty() || !asked.isEmpty(), c + ": undone: " + said(first, "error").toStdString());
+                check(stick.asBefore() && read(db) == dbBefore, c + ": all is as before (lines " + ::said(stick.lines()) + ")");
+                check(!session->canUndo() && !session->interruptedSave()
+                          && !fs::exists(infrastructure::backup::interruptedSaveNote(session->stickBackupDir())),
+                      c + ": and nothing is offered after it");
+            }
+
+            // The undo itself: offered again, and goes through.
+            {
+                const std::string c = "case 40b (flush " + std::to_string(flush) + ")";
+                Stick stick(scratch / ("forty-b-" + std::to_string(flush)), Pullable::Yes);
+                LibraryEditSession *session = open(QStringLiteral("lib-40b-%1").arg(flush), stick);
+                const QVariantMap saved = saveIt(session, std::make_unique<LineChange>(stick.files(), false));
+                check(warned(saved).empty() && !session->interruptedSave(), c + ": a save that is in: " + warned(saved));
+                pullAtFlush(stick, flush, [&stick] { return stick.asBefore(); });
+                const QVariantMap undone = undo(session);
+                replug(session, stick);
+                check(said(undone, "error").isEmpty() && said(undone, "warning").count(RemovedPuttingBack) == 1
+                          && said(undone, "warning").contains(QStringLiteral("press Undo Last Save again")),
+                      c + ": said: " + warned(undone));
+                check(offered(session), c + ": the undo and its note stay");
+                const QVariantMap again = undoAnsweringYes(session);
+                check(said(again, "error").isEmpty() && stick.asBefore() && !session->canUndo(),
+                      c + ": undone the second time: " + said(again, "error").toStdString());
+            }
+
+            // Carry On's put-back: nothing is saved on top of it.
+            {
+                const std::string c = "case 40c (flush " + std::to_string(flush) + ")";
+                Stick stick(scratch / ("forty-c-" + std::to_string(flush)), Pullable::Yes);
+                LibraryEditSession *session = open(QStringLiteral("lib-40c-%1").arg(flush), stick);
+                check(pullMidSave(session, stick), c + ": the pull leaves an interrupted save");
+                pulled = false;
+                session->setStickPresent(true, QStringLiteral("hardware"));
+                pullAtFlush(stick, flush, [&stick] { return stick.asBefore(); });
+                const QString error = said(carryOn(session), "error");
+                replug(session, stick);
+                check(error.contains(QStringLiteral("could not first put back")) && error.contains(RemovedPuttingBack)
+                          && error.contains(QStringLiteral("press Carry On again")),
+                      c + ": said: " + error.toStdString());
+                check(stick.asBefore() && session->pendingCount() == 1 && offered(session),
+                      c + ": nothing saved on top (lines " + ::said(stick.lines()) + ")");
+                const QString again = said(carryOn(session), "error");
+                check(again.isEmpty() && stick.lines() == std::vector<int>{1, 1, 1},
+                      c + ": carried on the second time: " + again.toStdString());
+            }
+        }
+
+        // What counts as the stick gone: its folder, or all that was in it. Not
+        // its library folders, which the undo of the save that made them takes
+        // away.
+        {
+            Stick stick(scratch / "forty-d", Pullable::Yes);
+            write(stick.root / "Seabass" / "kept", "a backup");
+            const auto context = [&stick] {
+                return std::make_unique<SaveContext>(application::CancellationToken(), application::NullProgressReporter::instance(),
+                                                     nullptr, pathToQString(stick.pioneer), pathToQString(stick.engine));
+            };
+            auto ctx = context();
+            check(!ctx->stickWentBeforeTheEnd(), "case 40d: the stick is there");
+            fs::remove_all(stick.pioneer);
+            fs::remove_all(stick.engine);
+            check(!ctx->stickWentBeforeTheEnd(), "case 40d: without its libraries it is still there");
+            pull(stick.root);
+            check(ctx->stickWentBeforeTheEnd(), "case 40d: pulled");
+            putBack(stick.root);
+            check(ctx->stickWentBeforeTheEnd(), "case 40d: back, it did go");
+            ctx = context();
+            fs::remove_all(stick.root / "Seabass");
+            check(ctx->stickWentBeforeTheEnd(), "case 40d: an empty mount point left behind");
+            ctx = context();
+            write(stick.root / "Seabass" / "kept", "a backup");
+            check(!ctx->stickWentBeforeTheEnd(), "case 40d: there again");
+            ctx->setStickWasPulled([] { return true; });
+            check(ctx->stickWentBeforeTheEnd(), "case 40d: seen to go by the device monitor");
+        }
+        std::cout << "case 40 (pulled before the save's last step: said, and the undo goes by the files) done\n";
     }
 
     infrastructure::setDurableStepFailureForTests(nullptr);
