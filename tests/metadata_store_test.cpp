@@ -1973,7 +1973,7 @@ int main()
             assert(stored.cues.size() == 1 && std::abs(stored.cues[0].positionMs - 5000.0) < 1e-9);
             assert(!stored.storedEngineCueShiftMs.has_value());
             assert(stored.cues[0].color == "#00FF00" && stored.cues[0].comment == "drop" && "label and colour kept");
-            assert(authoredAt("Misread") == "2020-01-01T00:00:00Z" && "not the DJ's edit");
+            assert(authoredAt("Misread") == "2020-02-02T00:00:00Z" && "not the DJ's edit");
         }
 
         // (2) The same reading without the flag: nothing changes.
@@ -1983,7 +1983,7 @@ int main()
             const Track stored = rowOf(metadata, "Unflagged");
             assert(std::abs(stored.cues.at(0).positionMs - (5000.0 + shiftMs)) < 1e-9);
             assert(stored.storedEngineCueShiftMs && std::abs(*stored.storedEngineCueShiftMs - shiftMs) < 1e-9);
-            assert(authoredAt("Unflagged") == "2020-01-01T00:00:00Z");
+            assert(authoredAt("Unflagged") == "2020-02-02T00:00:00Z");
         }
 
         // (1b) The same with a stray stored beside it: the stray is not
