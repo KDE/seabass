@@ -153,7 +153,11 @@ CloneStickOutcome CloneStick::execute(const CloneStickOptions &options, Progress
     if (options.targetRefusal) {
         if (const std::string refusal = options.targetRefusal(); !refusal.empty()) {
             outcome.status = CloneStickOutcome::Status::Refused;
-            outcome.message = refusal;
+            // Gone, which no other stick can be told from by its number.
+            std::error_code ec;
+            outcome.message = fs::is_directory(options.targetRoot, ec)
+                ? refusal
+                : "The target went before anything was written to it. Reconnect it and start again.";
             return outcome;
         }
     }

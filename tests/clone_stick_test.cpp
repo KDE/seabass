@@ -237,6 +237,31 @@ int main()
         std::cout << "case 5c (another target at look " << exchangedAt << ": nothing is removed) OK\n";
     }
 
+    // ---- Gone at one of the looks: that is said, and nothing counts as removed (#626) ----
+    for (const int goneAt : {1, 2, 3}) {
+        Fixture f("gone-at-" + std::to_string(goneAt));
+        writeFile(f.target / "not-in-the-source.txt", "keep me", 1'700'000'100);
+        f.options.exact = true;
+        const fs::path away = f.root / "away";
+        int asked = 0;
+        f.options.targetRefusal = [&]() -> std::string {
+            if (++asked < goneAt) {
+                return "";
+            }
+            fs::rename(f.target, away);
+            return "Not known which stick is there.";
+        };
+        CloneStickOutcome outcome = CloneStick::execute(f.options);
+        assert(asked == goneAt);
+        assert(!fs::exists(f.target) && fs::exists(away / "not-in-the-source.txt"));
+        assert(fs::exists(away / "Contents") == (goneAt == 3));
+        assert(outcome.restore.extrasRemoved == 0 && !outcome.restore.notTheTarget);
+        assert(outcome.message.find("Reconnect it") != std::string::npos);
+        assert(outcome.status == (goneAt == 1 ? CloneStickOutcome::Status::Refused : CloneStickOutcome::Status::RestoreFailed));
+        assert(outcome.restoreStarted == (goneAt > 1));
+        std::cout << "case 5d (the target gone at look " << goneAt << ": said, nothing counted as removed) OK\n";
+    }
+
     // ---- Target is not a directory: preview says so ----
     {
         Fixture f("notarget");

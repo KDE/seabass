@@ -523,15 +523,11 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
         }
     }
     // The writing takes a while, and so does the comparing before it: asked
-    // on the worker, of the system itself. A drive that is gone is the
-    // restore's own to say, which waits for it.
+    // on the worker, of the system itself. Of a drive that is gone the
+    // restore itself says so (lookAtTarget()).
     options.targetRefusal = [picked = confirmed ? EditSessionRegistry::instance()->stickIdentityAt(targetRoot)
                                                 : m_analyzedTarget,
-                             targetRoot, root = options.targetRoot, label = QString::fromStdString(options.targetLabel)] {
-        std::error_code ec;
-        if (!fs::is_directory(root, ec)) {
-            return std::string();
-        }
+                             targetRoot, label = QString::fromStdString(options.targetLabel)] {
         return targetRefusal(picked, EditSessionRegistry::freshStickIdentityAt(targetRoot), label, TargetPickedIn::DriveList)
             .toStdString();
     };

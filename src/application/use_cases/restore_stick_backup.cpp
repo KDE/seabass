@@ -1324,6 +1324,31 @@ void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &p
 }
 }  // namespace
 
+namespace
+{
+// What is at the target's place at a look before the first write or before the
+// extras go. A target that went is not another stick: asked for its number it
+// tells none, and one that comes at that very moment is not looked at.
+enum class TargetLook {
+    TheOnePicked,
+    Gone,
+    Another,
+};
+
+TargetLook lookAtTarget(const RestoreOptions &options, std::string &refusal)
+{
+    if (!options.targetRefusal) {
+        return TargetLook::TheOnePicked;
+    }
+    refusal = options.targetRefusal();
+    std::error_code ec;
+    if (!fs::is_directory(longPathSafe(options.targetRoot), ec)) {
+        return TargetLook::Gone;
+    }
+    return refusal.empty() ? TargetLook::TheOnePicked : TargetLook::Another;
+}
+}  // namespace
+
 RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, ProgressReporter &reporter)
 {
     RestoreSummary summary;
@@ -1449,7 +1474,13 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
         summary.message = "cancelled; nothing was changed";
         return summary;
     }
-    if (const std::string refusal = options.targetRefusal ? options.targetRefusal() : std::string(); !refusal.empty()) {
+    std::string refusal;
+    const TargetLook beforeWriting = lookAtTarget(options, refusal);
+    if (beforeWriting == TargetLook::Gone) {
+        summary.message = "The drive went before anything was written. Reconnect it and restore again.";
+        return summary;
+    }
+    if (beforeWriting == TargetLook::Another) {
         summary.notTheTarget = true;
         summary.message = refusal;
         return summary;
@@ -1852,7 +1883,16 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     } else if (options.exact && !extras.empty()) {
         // The writing took a while: these are the files of the stick that was
         // there before it.
-        if (options.targetRefusal && !options.targetRefusal().empty()) {
+        const TargetLook beforeRemoving = lookAtTarget(options, refusal);
+        if (beforeRemoving == TargetLook::Gone) {
+            reporter.finish();
+            summary.status = RestoreSummary::Status::Failed;
+            summary.message = "the drive disappeared after " + std::to_string(summary.filesWritten)
+                              + " files were restored; the files already restored are complete. Reconnect it and "
+                                "restore again to continue where this left off.";
+            return summary;
+        }
+        if (beforeRemoving == TargetLook::Another) {
             reporter.finish();
             summary.status = RestoreSummary::Status::Failed;
             summary.message = "Nothing was removed, as Seabass could not make sure that the stick that is there now is still "
