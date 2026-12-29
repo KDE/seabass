@@ -1813,6 +1813,27 @@ int main(int argc, char **argv)
         std::cout << "case 32 (a cover that could not be read is not offered for repair) OK\n";
     }
 
+    // 33. #612: a cover with an accent in its file name is repaired. In a
+    //     program whose ANSI code page is not UTF-8 the audit offered it
+    //     and the repair did not find it.
+    {
+        Fixture fixture(seabass::testing::scratchRoot() / "seabass_engine_artwork_accent");
+        write(fixture.stick / "PIONEER" / "Artwork" / "00001" / pathFromUtf8("Bj\xc3\xb6" "rk.jpg"), jpeg("ACCENTED"));
+        sqlite3 *db = fixture.open();
+        exec(db, "INSERT INTO AlbumArt (id, hash) VALUES "
+                 "(1, 'image://fileart//media/WHALESHARK2/PIONEER/Artwork/00001/Bj\xc3\xb6" "rk.jpg');");
+        exec(db, "INSERT INTO Track (id, title, artist, albumArtId) VALUES (1, 'T', 'A', 1);");
+        sqlite3_close(db);
+        const ArtworkAudit audit = auditArtwork(pathToUtf8(fixture.library));
+        assert(audit.error.empty());
+        assert(audit.repairable() == 1);
+        const ArtworkRepair repair = repairArtwork(pathToUtf8(fixture.library), audit.unreadable);
+        assert(repair.error.empty());
+        assert(repair.repaired == 1);
+        assert(auditArtwork(pathToUtf8(fixture.library)).readableByAPlayer == 1);
+        std::cout << "case 33 (a cover with an accent in its file name is repaired) OK\n";
+    }
+
     std::cout << "engine_artwork_test: all cases passed\n";
     return 0;
 }

@@ -1536,7 +1536,7 @@ ArtworkRepair repairArtwork(const std::string &engineLibraryPath, const std::vec
                 std::string bytes;
                 if (!entry.imageOnStick.empty()) {
                     std::string why;
-                    bytes = readImageFile(entry.imageOnStick, &why);
+                    bytes = readImageFile(pathFromUtf8(entry.imageOnStick), &why);
                     if (bytes.empty() && !why.empty()) {
                         notReadWhole(entry, why);
                         continue;
@@ -1629,7 +1629,7 @@ ArtworkRepair repairArtwork(const std::string &engineLibraryPath, const std::vec
             std::string bytes = std::move(ownRowBytes);
             if (bytes.empty() && !entry.imageOnStick.empty()) {
                 std::string why;
-                bytes = readImageFile(entry.imageOnStick, &why);
+                bytes = readImageFile(pathFromUtf8(entry.imageOnStick), &why);
                 if (bytes.empty() && !why.empty()) {
                     notReadWhole(entry, why);
                     continue;
