@@ -126,11 +126,15 @@ ReorderedHere orderAskedAbout(const ReorderedHere &note, const std::vector<std::
 void noteReorderedHere(RekordboxBaseline &record, std::uint32_t id, std::uint64_t sequenceBefore,
                        std::uint64_t sequenceAfter, const std::vector<std::string> &before,
                        const std::vector<std::string> &after, const std::vector<std::string> &recorded);
-// As carryRenameNotes, but a third order that the record did not take is noted
-// in place of the earlier one, so it is asked about and never ticked. A track
-// put in since is noted where rekordbox has it, so that a move of it is seen
-// too. An answer to keep Engine's order goes along.
-void carryOrderNotes(RekordboxBaseline &next, const RekordboxBaseline *previous, const RekordboxBaseline &rekordbox);
+// As carryRenameNotes, but the note goes only with an answer, in `applied`,
+// that gives Engine rekordbox's order, or where the record has the noted one:
+// the same order in both may be Seabass's own, under a number a player raised.
+// A third order that the record did not take is noted in place of the earlier
+// one, so it is asked about and never ticked. A track put in since is noted
+// where rekordbox has it, so that a move of it is seen too. An answer to keep
+// Engine's order goes along.
+void carryOrderNotes(RekordboxBaseline &next, const RekordboxBaseline *previous, const RekordboxBaseline &rekordbox,
+                     const std::set<std::string> &applied);
 
 // Whether a declined entry's key is one of these notes.
 bool isNoteOfBefore(const std::string &key);

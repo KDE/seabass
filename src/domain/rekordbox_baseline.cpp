@@ -2048,7 +2048,7 @@ RekordboxBaseline nextBaseline(const RekordboxBaseline *previous, const std::vec
         }
     }
     carryRenameNotes(next, previous, exported);
-    carryOrderNotes(next, previous, exported);
+    carryOrderNotes(next, previous, exported, applied);
     return next;
 }
 

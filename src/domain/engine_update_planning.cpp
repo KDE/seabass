@@ -3834,10 +3834,8 @@ private:
                     const auto bb = keepOnly(firstOccurrences(bp->members), inAll);
                     if (rb != bb) {
                         orderOfBefore = reorderedHere(*base, r.id);
-                        earlierOrder = orderOfBefore && hasOrderOfBefore(*orderOfBefore, rm, bp->members);
-                        if (orderOfBefore && !earlierOrder && orderOfBefore->pdbSequence == in.currentSequence) {
-                            orderOfBefore.reset();  // Seabass's own order, which the record has yet to take
-                        } else if (orderOfBefore) {
+                        if (orderOfBefore) {
+                            earlierOrder = hasOrderOfBefore(*orderOfBefore, rm, bp->members);
                             orderOfBefore = orderAskedAbout(*orderOfBefore, rm, bp->members);
                         }
                     }
