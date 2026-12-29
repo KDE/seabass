@@ -5,12 +5,16 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "application/path_key.hpp"
 #include "infrastructure/content_stamp.hpp"
@@ -31,7 +35,8 @@ inline bool isLibraryFile(std::string_view file)
 // What the libraries of a stick held when an Undo last compared them, for
 // the question right before each is replaced: the copies made in between can
 // take minutes, and another program may save meanwhile (#500). A library is
-// its file and the two logs beside it, asked about together.
+// its file and the two logs beside it, asked about together. A song, a cover or
+// an analysis file is asked about too once it was looked at (#585): it by itself.
 //
 // Left open: a write between the answer and the replace or the removal, by a
 // program that opens, writes and closes the file within those milliseconds. For
@@ -51,12 +56,23 @@ public:
 
     // From here on the library `file` belongs to is as it is now: at the
     // start, and after each write of Seabass's own. `written`: what that write
-    // put into the library's own file. A virus scanner that has it at this
+    // put into the file itself, not a log. A virus scanner that has it at this
     // look and lets it go is told from a program that wrote it by that (#543).
     void look(const std::string &file, const std::string *written = nullptr)
     {
         const std::string main = mainFileOf(file);
         Library now{main, {}};
+        if (!isLibraryFile(main)) {
+            const auto path = pathFromUtf8(main);
+            now.files[0] = ContentStamp::of(path, stampOf(main, 0));
+            now.files[0].goByTimesAhead(m_timeTells, path);
+            now.held[0] = now.files[0].wasHeld() || heldWithNoSharing(main, 0, now.files[0].stamp);
+            noteWritten(now, written);
+            const std::string key = application::normalizedPathKey(main);
+            m_others.insert(key);
+            m_libraries[key] = std::move(now);
+            return;
+        }
         // The logs first: one written before the look at the database differs
         // from its stamp then, and is not taken for the older one (#517).
         // The database before them as well: SinceLooked::look() says why.
@@ -74,13 +90,17 @@ public:
         if (now.files[0].writtenSince()) {
             now.held[1] = now.held[2] = true;
         }
-        if (written && now.files[0].heldInStep()) {
-            now.known = [whole = hashing::toHex(hashing::Sha256::of(*written))](const std::string &its) -> std::optional<bool> {
-                return its == whole;
-            };
-        }
+        noteWritten(now, written);
         m_libraries[application::normalizedPathKey(main)] = std::move(now);
     }
+    // Whether `file` is asked about here: each library, and what else was
+    // looked at.
+    bool watches(const std::string &file) const
+    {
+        return isLibraryFile(file) || m_others.contains(application::normalizedPathKey(file));
+    }
+    // As the constructor's, for the looks from here on.
+    void goByTimesAhead(std::map<std::string, std::filesystem::file_time_type> timeTells) { m_timeTells = std::move(timeTells); }
     // Seabass is about to write it in steps: what differs is its own work
     // until the next look().
     void forget(const std::string &file) { m_libraries.erase(application::normalizedPathKey(mainFileOf(file))); }
@@ -151,6 +171,16 @@ private:
         ContentStamp::Known known;
     };
 
+    static void noteWritten(Library &library, const std::string *written)
+    {
+        if (written && library.files[0].heldInStep()) {
+            library.known = [whole = hashing::toHex(hashing::Sha256::of(*written))](const std::string &its) -> std::optional<bool> {
+                return its == whole;
+            };
+        }
+    }
+    // How many of Suffixes `library` has: only a library has logs.
+    static std::size_t filesOf(const Library &library) { return isLibraryFile(library.main) ? Suffixes.size() : 1; }
     static std::string mainFileOf(const std::string &file)
     {
         for (const std::string_view log : {std::string_view("-wal"), std::string_view("-journal")}) {
@@ -175,7 +205,7 @@ private:
     static std::vector<std::string> writtenByOthers(const Library &library)
     {
         std::vector<std::string> files{library.main};
-        for (std::size_t i = 1; i < Suffixes.size(); ++i) {
+        for (std::size_t i = 1; i < filesOf(library); ++i) {
             const auto now = stampOf(library.main, i);
             if (now.looked && library.files[i].stamp.looked && !now.sameAsFarAsRead(library.files[i].stamp)) {
                 files.push_back(library.main + Suffixes[i]);
@@ -190,7 +220,7 @@ private:
         if (!library.held[0]) {
             return;
         }
-        for (std::size_t i = 1; i < Suffixes.size(); ++i) {
+        for (std::size_t i = 1; i < filesOf(library); ++i) {
             const auto now = stampOf(library.main, i);
             ContentStamp &before = library.files[i];
             if (!now.looked || !now.present || !before.stamp.looked || !now.sameAsFarAsRead(before.stamp)) {
@@ -215,7 +245,7 @@ private:
     {
         Since found = Since::Same;
         why.clear();
-        for (std::size_t i = 0; i < Suffixes.size(); ++i) {
+        for (std::size_t i = 0; i < filesOf(library); ++i) {
             const auto now = stampOf(library.main, i);
             ContentStamp &before = library.files[i];
             library.held[0] = library.held[0] || (i == 0 && heldWithNoSharing(library.main, i, now));
@@ -244,6 +274,7 @@ private:
     std::function<bool()> m_stickGone;
     std::map<std::string, std::filesystem::file_time_type> m_timeTells;
     std::map<std::string, Library> m_libraries;  // by normalizedPathKey of the main file
+    std::set<std::string> m_others;              // the keys of those that are no library
 };
 
 }  // namespace seabass::infrastructure

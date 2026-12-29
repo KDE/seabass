@@ -1463,7 +1463,7 @@ bool FilesystemBackupStore::settleBeforePuttingBack(const fs::path &recordDir, c
 bool FilesystemBackupStore::libraryAsLastSeen(const fs::path &target, std::string &why)
 {
     const std::string file = pathToUtf8(target);
-    if (!m_libraryWatch || !infrastructure::isLibraryFile(file)) {
+    if (!m_libraryWatch || !m_libraryWatch->watches(file)) {
         return true;
     }
     // No until the look says yes: a wait that ends because another program
@@ -1571,7 +1571,9 @@ bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const 
         std::string why;
         std::function<MayReplace()> stillSame;
         const bool library = m_libraryWatch && infrastructure::isLibraryFile(pathToUtf8(target));
-        if (library) {
+        // A song, a cover or an analysis file is asked about as well (#585).
+        const bool watched = m_libraryWatch && m_libraryWatch->watches(pathToUtf8(target));
+        if (watched) {
             stillSame = [&] { return m_libraryWatch->mayReplace(pathToUtf8(target), why); };
         }
         if (target.extension() == ".db") {
@@ -1609,7 +1611,7 @@ bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const 
             return false;
         }
         ++*filesWritten;
-        if (library) {
+        if (watched) {
             // Ours now, and looked at anew below: when that is not reached,
             // it is not one another program changed.
             m_libraryWatch->forget(pathToUtf8(target));
@@ -1625,6 +1627,9 @@ bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const 
             // all, so a bare one does not compile there.
             const std::chrono::system_clock::time_point asSystem{std::chrono::seconds(recorded)};
             fs::last_write_time(target, infrastructure::toFileClock(asSystem), timeEc);
+        }
+        if (watched && !library) {
+            m_libraryWatch->look(pathToUtf8(target), &contents);  // an older backup of this undo may have it too
         }
         if (library) {
             // At once, and before anything beside it is removed: what differs
@@ -2504,7 +2509,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id, bool onlyCha
             beforeRemoveEntryHook()(pathToUtf8(target));
         }
         std::string removeFailure;
-        const bool watched = m_libraryWatch && infrastructure::isLibraryFile(pathToUtf8(target));
+        const bool watched = m_libraryWatch && m_libraryWatch->watches(pathToUtf8(target));
         // Asked again before every try to remove it: another program may
         // have opened and written it since, or while Seabass waited (#577).
         const auto asLastSeen = [&] { return m_libraryWatch->mayReplace(pathToUtf8(target), removeFailure); };
@@ -2538,7 +2543,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id, bool onlyCha
             break;
         }
         ++filesWritten;
-        if (m_libraryWatch && infrastructure::isLibraryFile(pathToUtf8(target))) {
+        if (watched) {
             m_libraryWatch->look(pathToUtf8(target));
         }
         afterFile();
@@ -2620,6 +2625,13 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id, bool onlyCha
     }
     // Once for all of them, also when they were moved back again.
     fsyncDirectoriesContaining(renamed);
+    // A move is Seabass's own work: an older backup may put back a file under
+    // either name.
+    for (const std::string &file : renamed) {
+        if (m_libraryWatch && m_libraryWatch->watches(file)) {
+            m_libraryWatch->look(file);
+        }
+    }
     for (const PreparedRestore::PendingMove *move : made) {
         m_lastRestoreMoves.push_back({pathToUtf8(move->to), pathToUtf8(move->from), move->sizeBytes});
     }

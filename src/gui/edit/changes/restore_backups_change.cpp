@@ -56,7 +56,11 @@ RestoreBackupsChange::RestoreBackupsChange(std::vector<UndoableBackup> backups,
 {
 }
 
-std::vector<std::string> recordFilesOf(const std::vector<UndoableBackup> &backups)
+namespace
+{
+// Every file `backups` name: those they put back or remove and, with `moved`,
+// both places of each they move back.
+std::vector<std::string> filesNamedBy(const std::vector<UndoableBackup> &backups, bool moved)
 {
     std::vector<std::string> files;
     std::set<std::string> seen;
@@ -78,12 +82,21 @@ std::vector<std::string> recordFilesOf(const std::vector<UndoableBackup> &backup
                 take(file);
             }
             for (const auto &[from, to] : record.movedPaths) {
-                take(from);
-                take(to);
+                if (moved) {
+                    take(from);
+                    take(to);
+                }
             }
         }
     }
     return files;
+}
+
+}  // namespace
+
+std::vector<std::string> recordFilesOf(const std::vector<UndoableBackup> &backups)
+{
+    return filesNamedBy(backups, true);
 }
 
 UndoFingerprints afterFingerprintsOf(const std::vector<std::string> &files, SaveContext &ctx)
@@ -1217,6 +1230,28 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
                 .arg(reasons.isEmpty() ? QString() : QStringLiteral(": ") + reasons.join(QStringLiteral(", and "))));
     }
 
+    // The songs, covers and analysis files as they are before they are
+    // compared, for the question right before each is replaced or removed:
+    // with many files that is minutes later (#585). A -shm holds nothing.
+    std::map<std::string, std::filesystem::file_time_type> timeTells;
+    for (const auto &[key, state] : m_allowedOver) {
+        if (state.timeAhead) {
+            timeTells.emplace(key, state.modified);
+        }
+    }
+    infrastructure::LibraryWatch libraries([folder = m_backups.front().backupDir.toStdString()] {
+        std::error_code ec;
+        return !std::filesystem::exists(pathFromUtf8(folder), ec);
+    }, timeTells);
+    for (const std::string &file : filesNamedBy(m_backups, false)) {
+        if (ctx.cancel().cancelled()) {
+            return cancelledWhileChecking(ctx, m_keepWrittenTimes);
+        }
+        if (!infrastructure::isLibraryFile(file) && !file.ends_with("-shm")) {
+            libraries.look(file);
+        }
+    }
+
     // Nothing put back over work written on the stick since the save
     // (#413): compared here, under this save's lock, and restored right
     // after without letting go of it.
@@ -1325,12 +1360,6 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
     // What they hold is kept first, for the question before each is replaced:
     // the backups are checked and one more copy is made until then (#500). A
     // damaged one has no content to go by, but its time tells by now (#517).
-    std::map<std::string, std::filesystem::file_time_type> timeTells;
-    for (const auto &[key, state] : m_allowedOver) {
-        if (state.timeAhead) {
-            timeTells.emplace(key, state.modified);
-        }
-    }
     if (!m_cutOffMode && !m_after) {
         std::vector<std::string> unread;
         for (const std::string &file : uncopied) {
@@ -1363,10 +1392,7 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
             timeTells = std::move(waited.ahead);
         }
     }
-    infrastructure::LibraryWatch libraries([folder = m_backups.front().backupDir.toStdString()] {
-        std::error_code ec;
-        return !std::filesystem::exists(pathFromUtf8(folder), ec);
-    }, timeTells);
+    libraries.goByTimesAhead(timeTells);
     for (const std::string &file : recordFilesOf(m_backups)) {
         if (infrastructure::isLibraryFile(file)) {
             libraries.look(file);
