@@ -49,6 +49,18 @@ struct KnownOrigins
     bool isThisStick(const std::string &from) const { return !stick.empty() && from == stick; }
 };
 
+// Of a backup, each value for itself: another copy of the song on this stick
+// has the backup's, so that this one differs was no question of which is
+// newer. store() keeps it.
+struct AmongCopies
+{
+    bool cues = false;
+    bool engineCues = false;
+    bool rating = false;
+    bool comment = false;
+    bool genre = false;
+};
+
 // The values of a track that go when others are written over them. One tick
 // takes every value that wins, so each that goes over another is told apart
 // from one that fills a blank. Only what the DJ would miss: not details or the
@@ -73,9 +85,7 @@ struct ReplacedValues
     bool conflict = false;
     // Which of the two is newer is not known (#658). A conflict as well.
     bool orderUnknown = false;
-    // Of a backup: another copy of the song on this stick has what the backup
-    // has, so what this one differs in was no question. store() keeps it.
-    bool amongCopies = false;
+    AmongCopies amongCopies;
     // Each cue, name, rating and comment of these by itself, to compare what
     // goes with what was said would go. Filled for a backup.
     std::set<std::string> each;

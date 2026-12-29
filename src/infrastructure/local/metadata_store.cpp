@@ -1486,15 +1486,19 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
         // was shown is replaced; without that the store keeps its own.
         const bool shown = exists && i < source.replacesAsShown.size();
         // What another copy of the song on this stick brought stays, in this
-        // run or as the plan found it: no question of which is newer.
-        const bool asks = shown && !writtenNow.contains(id) && !source.replacesAsShown[i].amongCopies;
+        // run or as the plan found each value: no question of which is newer.
+        const bool mayAsk = shown && !writtenNow.contains(id);
+        const auto among = shown ? source.replacesAsShown[i].amongCopies : domain::AmongCopies{};
         bool unsure = false;
-        const auto takesAsOf = [&](std::int64_t incomingAt, std::int64_t storedFieldAt, const auto &rule) {
+        const auto takesAsOf = [&](std::int64_t incomingAt, std::int64_t storedFieldAt, bool amongCopies, const auto &rule) {
+            const bool asks = mayAsk && !amongCopies;
             const domain::Weighed weighed = domain::weigh(incomingAt, storedFieldAt, rule);
             unsure = unsure || (weighed.unsure && asks);
             return weighed.takes && (!weighed.unsure || asks);
         };
-        const auto takes = [&](std::int64_t storedFieldAt, const auto &rule) { return takesAsOf(stickAt, storedFieldAt, rule); };
+        const auto takes = [&](std::int64_t storedFieldAt, bool amongCopies, const auto &rule) {
+            return takesAsOf(stickAt, storedFieldAt, amongCopies, rule);
+        };
         // The same look at the analysis files as the page's plan takes.
         // Without a row shown to anybody the store keeps its own either way.
         domain::CuesMayBeLater mayBeLater;
@@ -1505,16 +1509,16 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
         }
         const std::int64_t cuesAt =
             domain::cuesChangedAt(track, incomingCues, storedCues, stickAt, dates.cues, cueToleranceMs, mayBeLater);
-        const bool writeCues = takesAsOf(cuesAt, dates.cues, [&](std::int64_t at, std::int64_t storedAt) {
+        const bool writeCues = takesAsOf(cuesAt, dates.cues, among.cues, [&](std::int64_t at, std::int64_t storedAt) {
             return domain::backupTakesCues(track, incomingCues, storedCues, at, storedAt, cueToleranceMs);
         });
-        const bool writeEngineCues = takes(dates.engineCues, [&](std::int64_t at, std::int64_t storedAt) {
+        const bool writeEngineCues = takes(dates.engineCues, among.engineCues, [&](std::int64_t at, std::int64_t storedAt) {
             return domain::backupTakesEngineCues(track, split.engine, storedEngineCues, at, storedAt, cueToleranceMs);
         });
-        const bool writeRating = takes(dates.rating, [&](std::int64_t at, std::int64_t storedAt) {
+        const bool writeRating = takes(dates.rating, among.rating, [&](std::int64_t at, std::int64_t storedAt) {
             return domain::takeIncomingRating(track.rating, storedRating, at, storedAt);
         });
-        const bool writeComment = takes(dates.comment, [&](std::int64_t at, std::int64_t storedAt) {
+        const bool writeComment = takes(dates.comment, among.comment, [&](std::int64_t at, std::int64_t storedAt) {
             return domain::takeIncomingComment(track.comment, storedComment, at, storedAt);
         });
         const bool writePlayCount =
@@ -1525,7 +1529,7 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
         const std::optional<std::string> incomingGenre = domain::genreForBackup(track);
         const std::optional<std::string> storedGenre = exists ? storedGenreFor(id) : std::nullopt;
         const bool writeGenre = incomingGenre
-            && takes(dates.genre, [&](std::int64_t at, std::int64_t storedAt) {
+            && takes(dates.genre, among.genre, [&](std::int64_t at, std::int64_t storedAt) {
                    return domain::takeIncomingGenre(*incomingGenre, storedGenre.value_or(std::string()), at, storedAt, sameGenre);
                });
 

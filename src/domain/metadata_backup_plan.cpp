@@ -300,33 +300,33 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
         proposal.cuesConflict =
             !storedCues.empty() && !stickCues.empty() && !cueSetsEqual(storedCues, stickCues, toleranceMs);
         bool unsure = false;
-        bool amongCopies = false;
+        AmongCopies amongCopies;
         // Two copies on one stick that differ are no question of which is
         // newer (#658): where `isStored` finds the backup's value on another
         // one, it stays, or every backup would ask again.
-        const auto offersAsOf = [&](std::int64_t stickAt, std::int64_t storedFieldAt, const auto &rule, const auto &isStored) {
+        const auto offersAsOf = [&](std::int64_t stickAt, std::int64_t storedFieldAt, bool &among, const auto &rule, const auto &isStored) {
             const Weighed weighed = weigh(stickAt, storedFieldAt, rule);
             const std::vector<const Track *> &copies = copiesOf[stored];
             if (weighed.unsure && std::any_of(copies.begin(), copies.end(), [&](const Track *other) {
                     return other != &stick && isStored(*other);
                 })) {
-                amongCopies = true;
+                among = true;
                 return false;
             }
             unsure = unsure || weighed.unsure;
             return weighed.takes;
         };
-        const auto offers = [&](std::int64_t storedFieldAt, const auto &rule, const auto &isStored) {
-            return offersAsOf(stickModifiedAt, storedFieldAt, rule, isStored);
+        const auto offers = [&](std::int64_t storedFieldAt, bool &among, const auto &rule, const auto &isStored) {
+            return offersAsOf(stickModifiedAt, storedFieldAt, among, rule, isStored);
         };
         const std::int64_t stickCuesAt =
             cuesChangedAt(stick, stickCues, storedCues, stickModifiedAt, storedAt.cues, toleranceMs, cuesMayBeLater);
-        proposal.cuesOffered = offersAsOf(stickCuesAt, storedAt.cues, [&](std::int64_t now, std::int64_t then) {
+        proposal.cuesOffered = offersAsOf(stickCuesAt, storedAt.cues, amongCopies.cues, [&](std::int64_t now, std::int64_t then) {
             return backupTakesCues(stick, stickCues, storedCues, now, then, toleranceMs);
         }, [&](const Track &other) {
             return cueSetsEqual(storedCues, splitCues(other, storedCues, stored->engineCues).cues, toleranceMs);
         });
-        proposal.engineCuesOffered = offers(storedAt.engineCues, [&](std::int64_t now, std::int64_t then) {
+        proposal.engineCuesOffered = offers(storedAt.engineCues, amongCopies.engineCues, [&](std::int64_t now, std::int64_t then) {
             return backupTakesEngineCues(stick, split.engine, stored->engineCues, now, then, toleranceMs);
         }, [&](const Track &other) {
             return cueSetsEqual(stored->engineCues, splitCues(other, storedCues, stored->engineCues).engine, toleranceMs);
@@ -344,14 +344,14 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
 
         // ---- rating ----
         proposal.ratingConflict = stick.rating && stored->rating && *stick.rating != *stored->rating;
-        proposal.ratingOffered = offers(storedAt.rating, [&](std::int64_t now, std::int64_t then) {
+        proposal.ratingOffered = offers(storedAt.rating, amongCopies.rating, [&](std::int64_t now, std::int64_t then) {
             return takeIncomingRating(stick.rating, stored->rating, now, then);
         }, [&](const Track &other) { return other.rating == stored->rating; });
 
         // ---- comment ----
         proposal.commentConflict =
             !stick.comment.empty() && !stored->comment.empty() && stick.comment != stored->comment;
-        proposal.commentOffered = offers(storedAt.comment, [&](std::int64_t now, std::int64_t then) {
+        proposal.commentOffered = offers(storedAt.comment, amongCopies.comment, [&](std::int64_t now, std::int64_t then) {
             return takeIncomingComment(stick.comment, stored->comment, now, then);
         }, [&](const Track &other) { return other.comment == stored->comment; });
 
@@ -361,7 +361,7 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
             const std::string storedGenre = stored->genreUnread ? std::string() : stored->genre;
             proposal.genreConflict = !genre->empty() && !storedGenre.empty()
                 && !(sameGenre ? sameGenre(*genre, storedGenre) : *genre == storedGenre);
-            proposal.genreOffered = offers(storedAt.genre, [&](std::int64_t now, std::int64_t then) {
+            proposal.genreOffered = offers(storedAt.genre, amongCopies.genre, [&](std::int64_t now, std::int64_t then) {
                 return takeIncomingGenre(*genre, storedGenre, now, then, sameGenre);
             }, [&](const Track &other) {
                 const std::string its = genreForBackup(other).value_or(std::string());
@@ -420,7 +420,9 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
     // one with the most cues, as the richest copy. When a copy is already
     // current, another is offered only if it adds cues beyond what the
     // store holds -- cues set on that copy since are real work to keep, and
-    // once stored that copy is the current one, so the list still settles.
+    // once stored that copy is the current one, so the list still settles --
+    // or has something to ask: no copy has what is stored then, and what is
+    // taken is that copy's, so it settles too.
     const auto recordingOf = [](const MetadataBackupProposal &p) -> std::string {
         if (!p.storedId.empty()) {
             return "stored:" + p.storedId;
@@ -486,7 +488,8 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
         if (!recording.empty()) {
             const bool addsCues =
                 proposal.cuesOffered && static_cast<int>(proposal.stickTrack.cues.size()) - proposal.engineCueCount > proposal.storedCueCount;
-            if (!proposal.storedId.empty() && currentStoredIds.contains(proposal.storedId) && !addsCues) {
+            if (!proposal.storedId.empty() && currentStoredIds.contains(proposal.storedId) && !addsCues
+                && !proposal.replaced.orderUnknown) {
                 plan.otherCopies++;
                 continue;
             }

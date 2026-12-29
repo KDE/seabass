@@ -3370,6 +3370,32 @@ int main()
         ran = backUp(later, {theirs}, CatalogNew, "B");
         assert(ran.plan.proposals.size() == 1 && ran.plan.proposals[0].ratingOffered && ran.plan.proposals[0].replaced.orderUnknown);
         assert(ran.summary.leftAlone.empty() && later.readAll().at(0).rating == 1 && "agreed to");
+
+        // Each value for itself: the rating is among the copies, the moved
+        // cue is in neither as the backup has it, so it is asked about and,
+        // agreed to, taken.
+        MetadataStore each(root / "copies-each" / "metadata.db");
+        backUp(each, {copy("Eins", "Zweimal", 4, {hotCue(1, 1000.0)})}, CatalogMid, "C");
+        const Track differs = copy("Zwei", "Doppelt", 2, {hotCue(1, 5000.0)});
+        const Track agrees = copy("Eins", "Zweimal", 4, {hotCue(1, 5000.0)});
+        ran = backUp(each, {differs, agrees}, CatalogMid, "A");
+        assert(ran.plan.proposals.size() == 1 && ran.plan.proposals[0].stickTrack.title == "Doppelt");
+        assert(ran.plan.proposals[0].cuesOffered && ran.plan.proposals[0].replaced.orderUnknown
+               && !ran.plan.proposals[0].ratingOffered);
+        assert(ran.summary.leftAlone.empty() && each.trackCount() == 1);
+        assert(each.readAll().at(0).cues.at(0).positionMs == 5000.0 && each.readAll().at(0).rating == 4);
+        assert(backUp(each, {differs, agrees}, CatalogMid, "A").plan.proposals.empty() && "asked once");
+
+        // A copy with nothing to offer takes no question off the list.
+        MetadataStore asked(root / "copies-asked" / "metadata.db");
+        backUp(asked, {copy("Eins", "Zweimal", 4, {hotCue(1, 1000.0)})}, CatalogMid, "C");
+        Track nothingNew = copy("Zwei", "Zweimal", 2, {});
+        nothingNew.playlists = agrees.playlists;
+        ran = backUp(asked, {nothingNew, agrees}, CatalogMid, "A");
+        assert(ran.plan.alreadyCurrent == 1 && ran.plan.proposals.size() == 1 && ran.plan.proposals[0].cuesOffered
+               && ran.plan.proposals[0].replaced.orderUnknown);
+        assert(ran.summary.leftAlone.empty() && asked.readAll().at(0).cues.at(0).positionMs == 5000.0);
+        assert(backUp(asked, {nothingNew, agrees}, CatalogMid, "A").plan.proposals.empty() && "asked once");
         std::cout << "case 51 (copies on one stick that differ are not asked about) OK\n";
     }
 
