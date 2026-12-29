@@ -1429,9 +1429,21 @@ int main()
     //      nor is anything asked about it (#517).
     enum class When { BeforeAsked, WhileChecked, WhilePutBack, WhilePutBackByName };
     //      Windows naming the program: the refusal names it too (#520).
+    //      Let go of right after a look at its time, or right before the
+    //      question who has it open: the look had the time from before their
+    //      write, and by the next step the file is free. Whichever look or
+    //      question it is, their write stays (#577).
+    bool wentOver = false;
     for (const When when : {When::BeforeAsked, When::WhileChecked, When::WhilePutBack, When::WhilePutBackByName}) {
-        for (const int how : {0, 1, 2}) {
-            const bool letsGo = how == 0;
+        std::vector<int> hows{0, 1, 2};
+        for (int nth = 1; nth <= 8 && when == When::WhilePutBack; ++nth) {
+            hows.push_back(10 + nth);
+            hows.push_back(20 + nth);
+        }
+        for (const int how : hows) {
+            const int afterLook = how > 10 && how < 20 ? how - 10 : 0;
+            const int beforeQuestion = how > 20 ? how - 20 : 0;
+            const bool letsGo = how == 0 || how > 10;
             const bool named = how == 2;
             if (named && when != When::BeforeAsked && when != When::WhileChecked) {
                 continue;
@@ -1441,7 +1453,10 @@ int main()
                        : when == When::WhileChecked ? "while the backups are checked"
                        : when == When::WhilePutBack ? "while it is written beside"
                                                     : "while it is written beside, with a log")
-                + (letsGo ? ", let go of" : named ? ", held to the end by Engine DJ" : ", held to the end");
+                + (afterLook            ? ", let go of after look " + std::to_string(afterLook) + " at its time"
+                       : beforeQuestion ? ", let go of before question " + std::to_string(beforeQuestion) + " who has it"
+                                        : std::string())
+                + (how > 10 ? "" : letsGo ? ", let go of" : named ? ", held to the end by Engine DJ" : ", held to the end");
             const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_damaged_held");
             const SavedStick saved(scratch.path);
             const fs::path db = scratch.path / "Engine Library" / "Database2" / "m.db";
@@ -1472,14 +1487,34 @@ int main()
             };
             const FatTimes times;
             std::atomic<bool> open{false};
+            std::atomic<int> soFar{0};
             fs::file_time_type wasWritten;
             seabass::infrastructure::fileTimeHooksForTesting().time =
                 [&, step = seabass::infrastructure::fileTimeHooksForTesting().time](const fs::path &file, fs::file_time_type real) {
-                    return open && file.filename() == "m.db" ? wasWritten : step(file, real);
+                    if (!open || file.filename() != "m.db") {
+                        return step(file, real);
+                    }
+                    if (afterLook && ++soFar == afterLook) {
+                        open = false;
+                    }
+                    return wasWritten;
                 };
             seabass::infrastructure::fileIsOpenForTesting() = [&](const std::string &path) { return open && pathFromUtf8(path) == db; };
             if (named) {
                 heldByEngineDj(db, &open);
+            }
+            if (beforeQuestion) {
+                using seabass::infrastructure::FileHolders;
+                seabass::infrastructure::whoHasOpenForTesting() = [&](const std::string &path) -> std::optional<FileHolders> {
+                    if (!open || pathFromUtf8(path) != db) {
+                        return std::nullopt;
+                    }
+                    if (++soFar == beforeQuestion) {
+                        open = false;
+                        return FileHolders{FileHolders::Answer::Nobody, {}};
+                    }
+                    return FileHolders{FileHolders::Answer::Others, {{4242, "Engine DJ"}}};
+                };
             }
             std::thread closes;
             const auto writesAndKeepsItOpen = [&](std::chrono::milliseconds until) {
@@ -1487,7 +1522,7 @@ int main()
                 std::this_thread::sleep_for(std::chrono::milliseconds(2100));  // its time, when it comes, is a later one
                 open = true;
                 write(db, theirs);
-                if (letsGo) {
+                if (how == 0) {
                     closes = std::thread([&open, until] {
                         std::this_thread::sleep_for(until);
                         open = false;
@@ -1559,10 +1594,17 @@ int main()
             if (!asMeant || read(db) != theirs || read(saved.pdb) != "pdb-after") {
                 std::cerr << "FAILED: " << what << ": m.db " << (read(db) == theirs ? "theirs" : "NOT theirs") << ", \"" << read(saved.pdb)
                           << "\", asked about " << result.undoAsk.size() << ": " << result.error.toStdString() << std::endl;
+                if (how > 10) {
+                    wentOver = true;
+                    continue;  // all of them are told
+                }
                 return 1;
             }
             std::cout << what << " (a damaged database another program has open) OK\n";
         }
+    }
+    if (wentOver) {
+        return 1;
     }
 
     // 18e. The -wal does not read when the undo copies it, so no copy of it is
