@@ -731,6 +731,9 @@ TestCase {
         tryCompare(t.menu, "opened", true, 3000);
         mouseRelease(row, x, row.height / 2);
         check("a press and hold");
+        // In a plain window Qt 6.8 gives the keys to nobody once a menu has
+        // closed; in the app's the list has them (tst_TracksMenu.qml).
+        t.page.focusTrackList();
         keyClick(Qt.Key_Menu);
         check("the Menu key");
         // The mark of hot cues not saved sits on that button in a narrow

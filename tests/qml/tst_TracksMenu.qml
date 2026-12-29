@@ -26,6 +26,23 @@ TestCase {
         id: pageComponent
         ScanPage {}
     }
+    // The page as the app holds it: in a stack in an ApplicationWindow.
+    Component {
+        id: appWindowComponent
+        ApplicationWindow {
+            property alias stack: pageStack
+            property alias keys: windowKeys
+            width: 1000
+            height: 700
+            visible: true
+            StackView {
+                id: pageStack
+                anchors.fill: parent
+                // keyClick() of the TestCase goes to the test's own window.
+                TestEvent { id: windowKeys }
+            }
+        }
+    }
     Component {
         id: fakeEditsComponent
         QtObject {
@@ -97,12 +114,15 @@ TestCase {
         mouseMove(testCase, testCase.width - 1, testCase.height - 1);
     }
 
-    function makePage(trackCount) {
+    // In the test's window, or on the stack of an appWindowComponent.
+    function makePage(trackCount, stack) {
         browseFixture.holdCues(trackCount, true, true);
-        const page = createTemporaryObject(pageComponent, testCase, {
+        const properties = {
             width: 1000, height: 660, stickLabel: "TESTSTICK",
             rekordboxPath: "/nonexistent/TESTSTICK/PIONEER", enginePath: "/nonexistent/TESTSTICK/Engine Library",
-            playbackController: realPlayback, appSettingsController: realAppSettings});
+            playbackController: realPlayback, appSettingsController: realAppSettings};
+        const page = stack ? stack.push(pageComponent, properties, StackView.Immediate)
+                           : createTemporaryObject(pageComponent, testCase, properties);
         page.playlistSidebarOpen = false;
         const edits = createTemporaryObject(fakeEditsComponent, testCase);
         page.playlistEditController = edits;
@@ -183,7 +203,10 @@ TestCase {
         openMenu(t, 3);
         t.several.close();
         tryCompare(t.several, "visible", false);
-        // The Menu key: of all of them too.
+        // The Menu key: of all of them too. A closed menu gives the keys back
+        // to the list in the app's window; in the test's plain one Qt 6.8
+        // gives them to nobody (test_theKeysAreTheListsAfterAMenu).
+        t.page.focusTrackList();
         keyClick(Qt.Key_Menu);
         tryCompare(t.several, "opened", true);
         t.several.close();
@@ -203,6 +226,23 @@ TestCase {
         compare(t.tracks.selectedCount, 1);
         t.one.close();
         tryCompare(t.one, "visible", false);
+    }
+
+    // Closing a menu leaves the keys where they were: with the list.
+    function test_theKeysAreTheListsAfterAMenu() {
+        const app = createTemporaryObject(appWindowComponent, testCase);
+        app.requestActivate();
+        tryCompare(app, "active", true);
+        const t = makePage(6, app.stack);
+        openMenu(t, 3);
+        compare(t.list.activeFocus, false, "the menu has them");
+        t.several.close();
+        tryCompare(t.several, "visible", false);
+        tryCompare(t.list, "activeFocus", true);
+        app.keys.keyClick(Qt.Key_Menu, Qt.NoModifier, -1);
+        tryCompare(t.several, "opened", true);
+        t.several.close();
+        tryCompare(t.several, "visible", false);
     }
 
     function test_whatOnlyOneTrackHasSaysSo() {
