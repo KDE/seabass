@@ -283,7 +283,7 @@ int main()
         f.expectCoversStored();
         f.expect(f.target, f.source, State::Current, Kind::None, false, "after a second run");
         assert(libraryKeptSentence(outcome.restore)
-               == "Already on the drive as on the source stick, so not written: DeviceLibrary, Engine DJ library.");
+               == "Already on the drive as on the source stick, so not written: Engine DJ library.");
         std::cout << "case 1 (clone reads current, a second run writes nothing) OK\n";
 
         // ---- The source really changes: the update is offered, applied, and current again ----
@@ -297,7 +297,7 @@ int main()
         assert(outcome.status == CloneStickOutcome::Status::Cloned);
         assert(outcome.backupStatus == BackupOutcomeStatus::Complete);
         assert(outcome.restore.filesWritten >= 1);
-        assert(libraryKeptSentence(outcome.restore) == "Already on the drive as on the source stick, so not written: DeviceLibrary.");
+        assert(libraryKeptSentence(outcome.restore).empty() && "the database was written");
         assert(outcome.restore.coversCopied == 3 && outcome.restore.coverLinksRenamed == 1);
         f.expectCoversStored();
         f.expect(f.target, f.source, State::Current, Kind::None, false, "after the update");
@@ -467,8 +467,31 @@ int main()
         assert(outcome.restore.filesWritten == 0 && readFile(Fixture::mdb(f.target)) == before);
         const std::string sentence = libraryKeptSentence(outcome.restore);
         std::cout << "covers failed halfway: " << sentence << "\n";
-        assert(sentence == "Already on the drive as on the source stick, so not written: DeviceLibrary.");
+        assert(sentence.empty());
         std::cout << "case 3h (covers failed halfway: the library is not called unwritten) OK\n";
+    }
+
+    // ---- Each library left as it is gets named, rekordbox's too ----
+    // The fixture's cover links go without rekordbox's list; with the
+    // source's own name on the target the links stay, and nothing reads it.
+    {
+        Fixture f("kept");
+        writeFile(f.source / "PIONEER" / "rekordbox" / "export.pdb", pseudoRandom(4096, 4), 1'700'000'003);
+        f.options.targetLabel = "SOURCE";
+        CloneStickOutcome outcome = f.clone();
+        assert(outcome.status == CloneStickOutcome::Status::Cloned && libraryKeptSentence(outcome.restore).empty());
+        outcome = f.clone();
+        assert(outcome.status == CloneStickOutcome::Status::Cloned);
+        std::cout << "a second run: " << libraryKeptSentence(outcome.restore) << "\n";
+        assert(libraryKeptSentence(outcome.restore)
+               == "Already on the drive as on the source stick, so not written: DeviceLibrary, Engine DJ library.");
+        appendEngineDbRow(Fixture::mdb(f.source), "Contents/b.mp3");
+        setMtime(Fixture::mdb(f.source), now() + 60);
+        outcome = f.clone();
+        assert(outcome.status == CloneStickOutcome::Status::Cloned);
+        std::cout << "Engine's changed: " << libraryKeptSentence(outcome.restore) << "\n";
+        assert(libraryKeptSentence(outcome.restore) == "Already on the drive as on the source stick, so not written: DeviceLibrary.");
+        std::cout << "case 3h2 (each library left as it is gets named) OK\n";
     }
 
     // ---- The clone's backup is the newest, and the source is not behind it; a newer library is still offered ----
