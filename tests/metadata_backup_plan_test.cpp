@@ -919,7 +919,9 @@ int main()
         assert(kept.cuesKept.size() == 1 && (kept.proposals.empty() || !kept.proposals.front().cuesOffered));
         // Its play count was stored with this stick's date while its cues
         // could not be read: the kept ones are as old as before, and the one
-        // moved meanwhile is offered. The rating goes by the row's own date.
+        // moved meanwhile is offered. The rating goes by the row's own date,
+        // here the stick's own: which is newer is not known, so it is asked
+        // about (#658). By a later one the backup's stays, unasked.
         Track played = stored;
         played.metadataModifiedAt = StickWrittenRecently;
         played.storedDates = seabass::domain::StoredDates::all(StickWrittenRecently);
@@ -928,9 +930,17 @@ int main()
         Track movedSince = engineRow("Geraten", {hotCue(1, 3500.0)});
         movedSince.rating = 2;
         const auto moved = planMetadataBackup({movedSince}, {played}, StickWrittenRecently);
-        assert(moved.proposals.size() == 1 && moved.proposals.front().cuesOffered && !moved.proposals.front().ratingOffered);
-        // Nothing moved, nothing offered; and without that date a tie keeps
-        // the backup's.
+        assert(moved.proposals.size() == 1 && moved.proposals.front().cuesOffered && moved.proposals.front().ratingOffered);
+        assert(moved.proposals.front().replaced.orderUnknown && moved.proposals.front().replaced.rating == 5);
+        constexpr std::int64_t Later = StickWrittenRecently + 1'000'000;
+        played.metadataModifiedAt = Later;
+        played.storedDates = seabass::domain::StoredDates::all(Later);
+        played.storedDates->cues = StoredAt;
+        const auto known = planMetadataBackup({movedSince}, {played}, StickWrittenRecently);
+        assert(known.proposals.size() == 1 && known.proposals.front().cuesOffered && !known.proposals.front().ratingOffered
+               && !known.proposals.front().replaced.orderUnknown);
+        // Nothing moved, nothing offered; and without a date of their own the
+        // cues are as late as the row, and stay.
         movedSince.cues = stored.cues;
         assert(planMetadataBackup({movedSince}, {played}, StickWrittenRecently).proposals.empty());
         movedSince.cues = {hotCue(1, 3500.0)};
