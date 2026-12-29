@@ -82,6 +82,12 @@ int stripAlbumArtImages(const std::string &engineLibraryPath);
 // False when that could not be done.
 bool compactDatabase(const std::string &dbPath);
 
+// "table.column" of every column of the Engine library at
+// `engineLibraryPath` that holds a text an export may not (#598), and
+// "OverviewData" when a folder there still has the id of a real library.
+// Throws when the database cannot be read.
+std::vector<std::string> engineColumnsWithOtherTexts(const std::string &engineLibraryPath);
+
 // sourceRoot/destinationRoot are both "engineLibraryPath" paths -- the
 // directory directly containing Database2/, matching
 // LibdjinteropEngineReader's own convention.

@@ -5,6 +5,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 namespace seabass::infrastructure::onelibrary
 {
@@ -41,5 +42,12 @@ struct OneLibraryAnonymizationResult
 // Operates in place on `dbPath`, which must already be a copy. It never
 // touches a stick.
 OneLibraryAnonymizationResult anonymizeOneLibraryDatabase(const std::string &dbPath);
+
+// "table.column" of every column of that database that holds a text an
+// export may not (#598), and "content.masterContentId" when a track still
+// has the number it has in the rekordbox database it came from. The file is
+// encrypted, so nothing that reads bytes sees any of it. Throws when the
+// database cannot be read.
+std::vector<std::string> oneLibraryColumnsWithOtherTexts(const std::string &dbPath);
 
 }  // namespace seabass::infrastructure::onelibrary

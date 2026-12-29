@@ -732,6 +732,7 @@ add_library(seabass_core STATIC
     src/infrastructure/settle_for_put_back.cpp
     src/infrastructure/utc_timestamp.cpp
     src/infrastructure/anonymization_byte_sweep.cpp
+    src/infrastructure/anonymization_text_columns.cpp
     src/infrastructure/anonymization_verifier.cpp
     src/infrastructure/zip_archive_reader.cpp
     src/infrastructure/onelibrary/onelibrary_anonymizer.cpp
@@ -8268,6 +8269,7 @@ target_link_libraries(duplicate_cleanup_interruption_test PRIVATE DjInterop ZLIB
 add_test(NAME duplicate_cleanup_interruption_test COMMAND duplicate_cleanup_interruption_test)
 
 add_executable(libdjinterop_engine_anonymizer_test
+    src/infrastructure/anonymization_text_columns.cpp
     src/infrastructure/engine/libdjinterop_engine_anonymizer.cpp
     # The anonymizer counts a file as dropped only once removeEntry()
     # says it is gone, so this test links the real one rather than

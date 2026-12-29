@@ -8,10 +8,14 @@
 #include "infrastructure/paths/utf8_path.hpp"
 
 #include "infrastructure/anonymization_export_layout.hpp"
+#include "infrastructure/anonymization_text_columns.hpp"
 #include "infrastructure/fs_remove.hpp"
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdio>
 #include <filesystem>
+#include <memory>
 
 #include <sqlite3.h>
 #include <stdexcept>
@@ -246,7 +250,134 @@ int scrubArtworkLinks(const std::string &destinationRoot)
     return ok ? static_cast<int>(rewrites.size()) : -1;
 }
 
+using DatabaseHandle = std::unique_ptr<sqlite3, decltype(&sqlite3_close)>;
+
+DatabaseHandle openEngineDatabase(const std::string &engineLibraryPath)
+{
+    sqlite3 *db = nullptr;
+    const int opened =
+        sqlite3_open_v2(pathToUtf8(pathFromUtf8(engineLibraryPath) / "Database2" / "m.db").c_str(), &db, SQLITE_OPEN_READWRITE, nullptr);
+    DatabaseHandle handle(db, &sqlite3_close);
+    if (opened != SQLITE_OK) {
+        throw std::runtime_error(db != nullptr ? sqlite3_errmsg(db) : "out of memory");
+    }
+    return handle;
+}
+
+LibraryDatabaseAccess accessTo(sqlite3 *db)
+{
+    LibraryDatabaseAccess access;
+    access.rows = [db](const std::string &sql, int columns) {
+        sqlite3_stmt *stmt = nullptr;
+        if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+            throw std::runtime_error(sqlite3_errmsg(db));
+        }
+        std::vector<std::vector<std::string>> rows;
+        int stepped = SQLITE_ROW;
+        while ((stepped = sqlite3_step(stmt)) == SQLITE_ROW) {
+            std::vector<std::string> row;
+            for (int i = 0; i < columns; ++i) {
+                const auto *text = reinterpret_cast<const char *>(sqlite3_column_text(stmt, i));
+                row.emplace_back(text != nullptr ? text : "");
+            }
+            rows.push_back(std::move(row));
+        }
+        const std::string why = sqlite3_errmsg(db);
+        sqlite3_finalize(stmt);
+        if (stepped != SQLITE_DONE) {
+            throw std::runtime_error(why);
+        }
+        return rows;
+    };
+    access.run = [db](const std::string &sql) {
+        if (sqlite3_exec(db, sql.c_str(), nullptr, nullptr, nullptr) != SQLITE_OK) {
+            throw std::runtime_error(sqlite3_errmsg(db));
+        }
+    };
+    return access;
+}
+
+// The names of the folders in Database2/OverviewData. None when it is not
+// there.
+std::vector<std::string> overviewFolders(const std::filesystem::path &overviewData)
+{
+    std::vector<std::string> names;
+    std::error_code ec;
+    std::filesystem::directory_iterator entry(overviewData, ec);
+    if (ec == std::errc::no_such_file_or_directory) {
+        return names;
+    }
+    for (const std::filesystem::directory_iterator end; !ec && entry != end; entry.increment(ec)) {
+        names.push_back(pathToUtf8(entry->path().filename()));
+    }
+    if (ec) {
+        throw std::runtime_error("OverviewData could not be listed: " + ec.message());
+    }
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
+// The overview files sit in a folder named after the library's id, or after
+// that of the library their tracks came from, so the folders go with the ids.
+void renameOverviewFolders(const std::string &engineLibraryPath, std::vector<std::string> ids)
+{
+    const std::filesystem::path overviewData = pathFromUtf8(engineLibraryPath) / "Database2" / "OverviewData";
+    for (const std::string &name : overviewFolders(overviewData)) {
+        auto id = std::find(ids.begin(), ids.end(), name);
+        if (id == ids.end()) {
+            if (!isRealLibraryId(name)) {
+                continue;
+            }
+            // Of a library no track names any more.
+            id = ids.insert(ids.end(), name);
+        }
+        const std::string neutral = neutralLibraryId(static_cast<std::size_t>(id - ids.begin()));
+        if (neutral == name) {
+            continue;
+        }
+        std::error_code ec;
+        std::filesystem::rename(overviewData / pathFromUtf8(name), overviewData / pathFromUtf8(neutral), ec);
+        if (ec) {
+            throw std::runtime_error("a folder in OverviewData could not be renamed: " + ec.message());
+        }
+    }
+}
+
+// Everything no step above knows: see anonymization_text_columns.hpp.
+// Returns why the export must not be shared, empty when all of it is out.
+std::string takeOutOtherTexts(const std::string &engineLibraryPath)
+{
+    try {
+        std::vector<std::string> ids;
+        {
+            const DatabaseHandle db = openEngineDatabase(engineLibraryPath);
+            const LibraryDatabaseAccess access = accessTo(db.get());
+            access.run("PRAGMA secure_delete = ON");
+            access.run("BEGIN");
+            clearOtherTexts(LibraryDatabase::Engine, access);
+            ids = replaceLibraryIds(access);
+            access.run("COMMIT");
+        }
+        renameOverviewFolders(engineLibraryPath, std::move(ids));
+    } catch (const std::exception &e) {
+        return "some texts in the Engine database are not known to be harmless and could not be taken out: "
+            + std::string(e.what()) + ". This export must not be shared. Please report this.";
+    }
+    return {};
+}
+
 }  // namespace
+
+std::vector<std::string> engineColumnsWithOtherTexts(const std::string &engineLibraryPath)
+{
+    const DatabaseHandle db = openEngineDatabase(engineLibraryPath);
+    std::vector<std::string> found = columnsWithOtherTexts(LibraryDatabase::Engine, accessTo(db.get()));
+    const auto folders = overviewFolders(pathFromUtf8(engineLibraryPath) / "Database2" / "OverviewData");
+    if (std::any_of(folders.begin(), folders.end(), isRealLibraryId)) {
+        found.push_back("OverviewData");
+    }
+    return found;
+}
 
 // Compacts the database so that no value any earlier step overwrote is
 // still legible in the file.
@@ -637,6 +768,10 @@ EngineAnonymizationResult anonymizeEngineLibrary(const std::string &sourceRoot, 
         if (result.errorMessage.empty() && result.artworkLinksScrubbed < 0) {
             result.errorMessage = "the cover links in the Engine database still name the stick or a computer's "
                                   "folders, and could not be rewritten. This export must not be shared.";
+        }
+        // After the steps above: they replace what a column may keep.
+        if (result.errorMessage.empty()) {
+            result.errorMessage = takeOutOtherTexts(destinationRoot);
         }
         // Last thing, after every writer above: see compactDatabase().
         if (result.errorMessage.empty() && !compactDatabase(pathToUtf8(destination / "Database2" / "m.db"))) {
