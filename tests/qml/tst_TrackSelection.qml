@@ -755,6 +755,23 @@ TestCase {
         compare(selectedId(t), "");
     }
 
+    // Nor does a range in the next list start where one did in this one,
+    // also when nothing was selected any more.
+    function test_anotherListForgetsTheRange() {
+        const t = makePage(12);
+        clickRow(t, 1);
+        clickRow(t, 3, Qt.LeftButton, Qt.ShiftModifier);
+        t.tracks.clearSelection();
+        // The row the keyboard is on goes, the one the range began at stays.
+        t.controller.search("Held Track 1001");
+        compare(t.list.count, 1);
+        t.controller.search("");
+        t.page.selectPlaylist(1, "Held Playlist", false);
+        tryCompare(t.list, "count", 12);
+        t.tracks.selectRangeTo("7", false);
+        compare(selectedId(t), "7");
+    }
+
     // A playlist staged to be renamed is the same list under both names.
     function test_aRenameKeepsIt() {
         const t = makePage(12);

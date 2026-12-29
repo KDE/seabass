@@ -38,12 +38,17 @@ TestCase {
             property var pendingMoves: ({})
             property var calls: []
             property var chosen: []
+            // The files staged to leave the playlist.
+            property var leaving: []
             // The stick could not be read: deleteTrack() stages nothing.
             property bool refuses: false
             signal pendingChanged()
             signal deleteTrackPlanned(var plan)
             function removeTracksFromPlaylist(rekordboxPath, enginePath, playlist, tracks, titles) {
                 calls.push("remove " + tracks.length + " from " + playlist);
+                leaving = leaving.concat(tracks.map(track => track.filePath));
+                ++fake.pendingRevision;
+                fake.pendingChanged();
                 return true;
             }
             function keepTracksOutOfPlaylist(playlist, tracks) { calls.push("keep out " + tracks.length); }
@@ -66,7 +71,7 @@ TestCase {
             }
             function isTrackChosenForDelete(filePath) { return chosen.indexOf(filePath) >= 0; }
             function isTrackDeleteStaged(filePath) { return chosen.indexOf(filePath) >= 0; }
-            function isRemovalStaged(playlist, filePath) { return false; }
+            function isRemovalStaged(playlist, filePath) { return leaving.indexOf(filePath) >= 0; }
             function isAdditionStaged(playlist, filePath) { return false; }
         }
     }
@@ -169,9 +174,69 @@ TestCase {
         t.keyDialog.dontAskChecked = true;
         answer(t.keyDialog, "deleteKeyRemoveButton");
         compare(realAppSettings.deleteKeyAction, "remove");
+        // It leaves already: nothing more to do, and it says so.
         pressAgain(t);
-        compare(calls(t), "remove 1 from Held Playlist; remove 1 from Held Playlist");
+        compare(calls(t), "remove 1 from Held Playlist");
         compare(t.keyDialog.visible, false);
+        tryCompare(t.message, "visible", true);
+        verify(t.message.headline.indexOf("is taken out of \"Held Playlist\" when you Save") > 0, t.message.headline);
+        t.message.close();
+        clickRow(t, 3);
+        keyClick(Qt.Key_Delete);
+        compare(calls(t), "remove 1 from Held Playlist; remove 1 from Held Playlist", "another one, unasked");
+        compare(t.toast.text, "", "nothing was left out");
+    }
+
+    // What leaves already is left to its removal, and that is said: in the
+    // question, or where there is none, over the list.
+    function test_someLeaveAlready() {
+        const t = makePage(true);
+        t.edits.leaving = [t.list.itemAtIndex(0).filePath, t.list.itemAtIndex(2).filePath];
+        ++t.edits.pendingRevision;
+        clickRow(t, 0);
+        clickRow(t, 4, Qt.ShiftModifier);
+        keyClick(Qt.Key_Delete);
+        tryCompare(t.keyDialog, "opened", true);
+        const said = "2 of the 5 selected tracks stay as they are: 2 leaving the playlist already.";
+        compare(t.keyDialog.headline, "Take 3 of the 5 selected tracks out of \"Held Playlist\"?");
+        verify(t.keyDialog.detailText.indexOf(said) === 0, t.keyDialog.detailText);
+        // It acts on the playlist it asked about.
+        t.page.shownPlaylist = "Another";
+        answer(t.keyDialog, "deleteKeyRemoveButton");
+        compare(calls(t), "remove 3 from Held Playlist");
+        t.page.shownPlaylist = "Held Playlist";
+
+        realAppSettings.deleteKeyAction = "remove";
+        t.edits.calls = [];
+        t.edits.leaving = t.edits.leaving.slice(0, 2);
+        ++t.edits.pendingRevision;
+        clickRow(t, 0);
+        clickRow(t, 4, Qt.ShiftModifier);
+        keyClick(Qt.Key_Delete);
+        compare(calls(t), "remove 3 from Held Playlist");
+        compare(t.toast.text, said);
+    }
+
+    // The question would open under the card.
+    function test_notDuringADrag() {
+        const t = makePage(true);
+        clickRow(t, 3);
+        const keys = findChild(t.page, "trackSelectionKeys");
+        const card = findChild(t.page, "trackDragItem");
+        const row = t.list.itemAtIndex(1);
+        mousePress(row, 200, row.height / 2, Qt.LeftButton);
+        for (let i = 1; i <= 5; ++i) {
+            mouseMove(row, 200 - 8 * i, row.height / 2, 0, Qt.LeftButton);
+        }
+        compare(card.dragging, true);
+        const event = {key: Qt.Key_Delete, modifiers: Qt.NoModifier, isAutoRepeat: false, accepted: false};
+        keys.press(event);
+        compare(t.keyDialog.visible, false);
+        keyClick(Qt.Key_Escape);
+        compare(card.dragging, false);
+        mouseRelease(row, 160, row.height / 2, Qt.LeftButton);
+        compare(calls(t), "");
+        compare(t.tracks.selectedCount, 1);
     }
 
     // Remembered, the delete still comes with its own question, stages only,

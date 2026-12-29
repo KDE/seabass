@@ -280,6 +280,29 @@ TestCase {
         compare(sidebarRows(page)[0].isCurrent, true);
     }
 
+    // The Delete key on recordings says what they are, not that they wait
+    // for something (#564).
+    function test_theDeleteKeyOnRecordings() {
+        const root = makeStick(testCase.threeRecordings);
+        const page = makePage(root, true);
+        const scan = findChild(page, "scanController");
+        tryCompare(scan, "recordingCount", 3);
+        page.showOwnRecordings();
+        tryCompare(findChild(page, "trackListView"), "count", 3);
+        const message = findChild(page, "playlistEditMessage");
+        scan.tracks.selectAll();
+        page.deleteSelected();
+        tryCompare(message, "visible", true);
+        verify(message.headline.indexOf("These are recordings") === 0, message.headline);
+        message.close();
+        tryCompare(message, "visible", false);
+        scan.tracks.selectOnly(scan.tracks.sourceIdAt(0));
+        page.deleteSelected();
+        tryCompare(message, "visible", true);
+        verify(message.headline.indexOf("This is a recording") === 0, message.headline);
+        message.close();
+    }
+
     Component {
         id: recordingsControllerComponent
         RecordingsController {}

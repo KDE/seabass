@@ -68,7 +68,11 @@ TestCase {
             function isAdditionStaged(playlist, filePath) {
                 return staged && added.indexOf(playlist + "|" + filePath) >= 0;
             }
-            function isRemovalStaged(playlist, filePath) { return staged; }
+            // "<playlist>|<file>" of those staged out of one before.
+            property var leaving: []
+            function isRemovalStaged(playlist, filePath) {
+                return staged || leaving.indexOf(playlist + "|" + filePath) >= 0;
+            }
         }
     }
 
@@ -247,6 +251,108 @@ TestCase {
         t.edits.stage();
         tryCompare(note, "visible", true);
         compare(note.text, "2 tracks moved to \"Fresh\"");
+    }
+
+    // Unasked, the note says as well what the card would have.
+    function test_theNoteSaysWhoStays() {
+        const t = makePage("Held Playlist");
+        const target = playlistRow(t, "Some");
+        clickRow(t, 0);
+        clickRow(t, 4, Qt.ShiftModifier);
+        const row = trackRow(t, 0);
+        drag(row, target);
+        drop(row, target, Qt.ControlModifier);
+        compare(calls(t), "move from Held Playlist to Some: 1002,1003,1004");
+        t.edits.stage();
+        const note = findChild(t.page, "dropNote");
+        tryCompare(note, "visible", true);
+        compare(note.text, "3 tracks moved to \"Some\"\n2 are in it already and stay where they are.");
+    }
+
+    // One staged to leave the target is not in it after Save: a drop adds
+    // it again, as the menu does.
+    function test_oneThatLeavesTheTargetIsAddedAgain() {
+        const t = makePage("Held Playlist");
+        clickRow(t, 0);
+        clickRow(t, 2, Qt.ShiftModifier);
+        t.edits.leaving = ["Some|" + t.tracks.selectedTracks()[0].filePath];
+        const target = playlistRow(t, "Some");
+        const row = trackRow(t, 0);
+        drag(row, target);
+        drop(row, target);
+        compare(findChild(t.card, "dropAlreadyInLabel").text, "1 of 3 are already in \"Some\" and stay as they are");
+        choose(t, "dropAddButton");
+        compare(calls(t), "add to Some: 1000,1002");
+    }
+
+    // A track that cannot come along is named on the card.
+    function test_whoDoesNotComeAlongIsSaid() {
+        const t = makePage();
+        t.controller.setStagedImport({revision: 1, playlist: "", isNew: false, atIndex: -1, landed: [], rows: [
+            {changeId: "addcue:import-track:/Contents/New/new.mp3", existing: false,
+             filePath: "/nonexistent/HELD/Contents/New/new.mp3", title: "New", artist: "Newcomer", album: "First",
+             durationSeconds: 200, bpm: 0, key: "", artworkPath: "", bitrate: 320, playlists: [], changeIds: []}]});
+        tryCompare(t.list, "count", 7);
+        t.tracks.selectAll();
+        const rows = t.tracks.selectedTracks();
+        let index = 0;
+        while (rows[index].pendingImport === true) {
+            ++index;
+        }
+        const row = trackRow(t, index);
+        const target = playlistRow(t, "Fresh");
+        drag(row, target);
+        compare(findChild(t.card, "dragCount").text, "6 tracks");
+        const label = findChild(t.card, "dragLeftOutLabel");
+        compare(label.visible, true);
+        compare(label.text, "1 of the 7 selected tracks stays as it is: 1 waiting to be imported.");
+        drop(row, target);
+        choose(t, "dropAddButton");
+        // The next drag has nothing of it.
+        t.tracks.clearSelection();
+        const next = trackRow(t, index + 1);
+        drag(next, target);
+        compare(label.visible, false);
+        drop(next, target);
+        choose(t, "dropCancelButton");
+    }
+
+    function test_escapeKeepsTheSelection() {
+        const t = makePage("Held Playlist");
+        clickRow(t, 0);
+        clickRow(t, 2, Qt.ShiftModifier);
+        const row = trackRow(t, 0);
+        const target = playlistRow(t, "Fresh");
+        drag(row, target);
+        compare(t.page.dragging, true);
+        keyClick(Qt.Key_Escape);
+        compare(t.page.dragging, false);
+        drop(row, target);
+        compare(calls(t), "");
+        compare(t.tracks.selectedCount, 3);
+    }
+
+    // The tracks dropped on "New Playlist..." go with a cancel, and are not
+    // in the next new one.
+    function test_aNewPlaylistCancelled() {
+        const t = makePage();
+        clickRow(t, 0);
+        clickRow(t, 2, Qt.ShiftModifier);
+        const row = trackRow(t, 1);
+        const create = findChild(t.page, "createPlaylistRow");
+        drag(row, create);
+        drop(row, create);
+        const dialog = findChild(t.page, "createPlaylistDialog");
+        tryCompare(dialog, "opened", true);
+        dialog.reject();
+        tryCompare(dialog, "visible", false);
+        compare(calls(t), "");
+        dialog.open();
+        tryCompare(dialog, "opened", true);
+        findChild(t.page, "newPlaylistNameField").text = "Brand New";
+        dialog.accept();
+        compare(calls(t), "create Brand New");
+        compare(t.tracks.selectedCount, 3);
     }
 
     function test_aNewPlaylistTakesThemAll() {

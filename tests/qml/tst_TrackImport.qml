@@ -131,6 +131,15 @@ TestCase {
                 }
                 return true;
             }
+            // How often it was asked, for however many tracks.
+            property int drops: 0
+            function dropStagedTracks(changeIds) {
+                drops++;
+                for (const changeId of changeIds) {
+                    dropStagedTrack(changeId);
+                }
+                return true;
+            }
             property int stagedCount: 0
             property string stagedPlaylist: ""
             property bool stagedPlaylistIsNew: false
@@ -3266,6 +3275,56 @@ TestCase {
         compare(findChild(page, "addToAfterSaveItem").visible, false);
         compare(findChild(page, "findMatchingItem").enabled, true);
         menu.close();
+    }
+
+    // Several selected, some of them the import's (#564): those are taken
+    // out of it in one call, and whatever else is done with the selection
+    // says that they stay as they are.
+    function test_severalWithRowsOfTheImport() {
+        const page = makeHeldPage();
+        const fake = page.trackImportController;
+        const list = findChild(page, "trackListView");
+        const tracks = findChild(page, "scanController").tracks;
+        page.selectPlaylist(1, "Held Playlist");
+        stageTwoIntoHeld(fake);
+        tryCompare(list, "count", 6);
+        verify(waitForPolish(page.Window.window), "the rows are laid out");
+        tracks.selectAll();
+        compare(tracks.selectedCount, 6);
+        const row = list.itemAtIndex(0);
+        compare(row.pendingImport, false);
+
+        const said = "2 of the 6 selected tracks stay as they are: 2 waiting to be imported.";
+        const actionBefore = realAppSettings.deleteKeyAction;
+        realAppSettings.deleteKeyAction = "ask";
+        page.deleteSelected();
+        realAppSettings.deleteKeyAction = actionBefore;
+        const question = findChild(page, "deleteKeyDialog");
+        tryCompare(question, "opened", true);
+        compare(question.headline, "Take 4 of the 6 selected tracks out of \"Held Playlist\"?");
+        verify(question.detailText.indexOf(said) === 0, question.detailText);
+        question.reject();
+        tryCompare(question, "visible", false);
+
+        const card = findChild(page, "trackDragItem");
+        card.arm(row, row, 1, 1);
+        page.takeSelectedAlong(row);
+        compare(card.tracks.length, 4);
+        compare(card.leftOut, said);
+
+        page.openMenuOf(row, row);
+        const menu = findChild(page, "tracksMenu");
+        tryCompare(menu, "opened", true);
+        compare(findChild(page, "tracksRemoveItem").text, "Remove 4 of 6 Tracks from \"Held Playlist\"");
+        const dontImport = findChild(page, "tracksDontImportItem");
+        compare(dontImport.visible, true);
+        compare(dontImport.text, "Don't Import 2 of 6 Tracks");
+        fake.calls = [];
+        dontImport.triggered();
+        compare(fake.drops, 1, "one call");
+        compare(JSON.stringify(fake.calls), JSON.stringify([["dropTrack", testCase.newOneId], ["dropTrack", testCase.newTwoId]]));
+        menu.close();
+        tryCompare(menu, "visible", false);
     }
 
     // Browse's track search and playlist filter (#106) over a staged

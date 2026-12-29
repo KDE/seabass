@@ -36,6 +36,10 @@ TestCase {
             property var pendingRemovals: ({})
             property var pendingMoves: ({})
             property string lastAddPlaylist: ""
+            // The files staged to leave the playlist shown, and how many of
+            // those staged into one are moves.
+            property var leaving: []
+            property int moves: 0
             property var calls: []
             signal pendingChanged()
             function files(tracks) {
@@ -53,10 +57,17 @@ TestCase {
             function keepTracksOutOfPlaylist(playlist, tracks) {
                 calls.push("keep out " + tracks.length + " " + playlist + ": " + files(tracks));
             }
+            function keepTracksInPlaylist(playlist, tracks) {
+                calls.push("keep in " + tracks.length + " " + playlist + ": " + files(tracks));
+            }
+            function keepPositionsInPlaylist(playlist, tracks) {
+                calls.push("keep places " + tracks.length + " " + playlist + ": " + files(tracks));
+            }
+            function movesAmong(playlist, tracks) { return Math.min(moves, tracks.length); }
             function planDeleteTrack() { calls.push("delete"); }
             function isTrackChosenForDelete(filePath) { return false; }
             function isTrackDeleteStaged(filePath) { return false; }
-            function isRemovalStaged(playlist, filePath) { return false; }
+            function isRemovalStaged(playlist, filePath) { return leaving.indexOf(filePath) >= 0; }
             function isAdditionStaged(playlist, filePath) {
                 return (pendingAdditions[playlist] ?? []).indexOf(filePath) >= 0;
             }
@@ -194,8 +205,57 @@ TestCase {
         const item = entry(t.several, "tracksRemoveItem");
         compare(item.text, "Remove 5 Tracks from \"Held Playlist\"");
         const files = paths(t, 5);
-        pick(t, item);
+        // A real click: the menu closes by itself, and forgets its tracks.
+        verify(waitForPolish(item), "the entry is laid out");
+        mouseClick(item);
+        tryCompare(t.several, "visible", false);
+        compare(t.several.tracks.length, 0);
         compare(t.edits.calls.join("; "), "remove 5 Held Playlist: " + files.join(","));
+    }
+
+    // Those that leave already are not removed again; with no other one
+    // left, the entry is their way back.
+    function test_thoseLeavingAreKept() {
+        const t = makePage(6);
+        t.page.selectPlaylist(t.controller.playlistNames.indexOf("Held Playlist") + 1, "Held Playlist", false);
+        openMenu(t, 5);
+        const item = entry(t.several, "tracksRemoveItem");
+        const files = paths(t, 5);
+        t.edits.leaving = files.slice(0, 2);
+        ++t.edits.pendingRevision;
+        compare(item.text, "Remove 3 of 5 Tracks from \"Held Playlist\"");
+        pick(t, item);
+        compare(t.edits.calls.join("; "), "remove 3 Held Playlist: " + files.slice(2).join(","));
+
+        t.edits.calls = [];
+        t.edits.leaving = files;
+        ++t.edits.pendingRevision;
+        openMenu(t, 5);
+        compare(item.visible, true);
+        compare(item.text, "Keep 5 Tracks in \"Held Playlist\"");
+        pick(t, item);
+        compare(t.edits.calls.join("; "), "keep in 5 Held Playlist: " + files.join(","));
+    }
+
+    function test_keepAtTheirPlacesIsOneCall() {
+        const t = makePage(6);
+        t.page.selectPlaylist(t.controller.playlistNames.indexOf("Held Playlist") + 1, "Held Playlist", false);
+        clickRow(t, 0);
+        const files = t.tracks.selectedTracks().map(track => track.filePath);
+        clickRow(t, 1);
+        files.push(t.tracks.selectedTracks()[0].filePath);
+        t.edits.pendingMoves = {"Held Playlist": files.map(file => ({filePath: file, toIndex: 4}))};
+        ++t.edits.pendingRevision;
+        openMenu(t, 6);
+        const item = entry(t.several, "tracksKeepPositionItem");
+        compare(item.visible, true);
+        compare(item.text, "Keep 2 of 6 Tracks at Their Places in \"Held Playlist\"");
+        pick(t, item);
+        compare(t.edits.calls.length, 1);
+        verify(t.edits.calls[0].indexOf("keep places 2 Held Playlist: ") === 0, t.edits.calls[0]);
+        for (const file of files) {
+            verify(t.edits.calls[0].indexOf(file) > 0, file);
+        }
     }
 
     // Added all at once, those that are not in it yet; all of them in it,
@@ -223,8 +283,59 @@ TestCase {
         openMenu(t, 5);
         compare(entry(menu, "tracksAddTo_Fresh").checked, true);
         compare(entry(t.several, "tracksAddToLastItem").text, "Don't Add 5 Tracks to \"Fresh\"");
+        // All of them moves, they stay where they are.
+        t.edits.moves = 5;
+        ++t.edits.pendingRevision;
+        compare(entry(t.several, "tracksAddToLastItem").text, "Don't Move 5 Tracks to \"Fresh\"");
+        t.edits.moves = 4;
+        ++t.edits.pendingRevision;
+        compare(entry(t.several, "tracksAddToLastItem").text, "Don't Add 5 Tracks to \"Fresh\"");
         pick(t, entry(t.several, "tracksAddToLastItem"));
         compare(t.edits.calls.join("; "), "keep out 5 Fresh: " + files.join(","));
+    }
+
+    Component {
+        id: spyComponent
+        SignalSpy {}
+    }
+    // The entries live as long as the page: closed, they do not look at
+    // what is staged. Open, with many tracks and playlists, it is read once
+    // for all of them.
+    function test_whatIsStagedIsReadWhileItIsOpen() {
+        const t = makePage(1500);
+        const lists = [];
+        for (let i = 0; i < 200; ++i) {
+            lists.push("List " + i);
+        }
+        t.edits.newPlaylists = lists;
+        openMenu(t, 2);
+        const menu = findChild(t.page, "tracksAddToMenu");
+        t.several.close();
+        tryCompare(t.several, "visible", false);
+        const item = entry(menu, "tracksAddTo_List 7");
+        verify(item !== null);
+        const spy = createTemporaryObject(spyComponent, testCase, {target: item, signalName: "placesChanged"});
+        compare(spy.valid, true);
+        t.tracks.selectAll();
+        const all = t.tracks.selectedTracks();
+        compare(all.length, 1500);
+        const files = all.map(track => track.filePath);
+        const start = Date.now();
+        t.edits.pendingRemovals = {"Held Playlist": files};
+        ++t.edits.pendingRevision;
+        compare(spy.count, 0, "closed, it is not read");
+        const closed = Date.now();
+        t.several.tracks = all;
+        compare(item.places.left.length, 1500);
+        const opened = Date.now();
+        t.edits.pendingAdditions = {"List 7": files};
+        ++t.edits.pendingRevision;
+        compare(item.places.staged.length, 1500);
+        const edited = Date.now();
+        t.several.tracks = [];
+        console.log("1500 tracks, 200 playlists: closed", closed - start, "ms, opened", opened - closed, "ms, edited",
+                    edited - opened, "ms");
+        verify(edited - start < 10000, "it took " + (edited - start) + " ms");
     }
 
     // It acts on those it can, and says on how many.
