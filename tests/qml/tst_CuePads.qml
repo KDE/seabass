@@ -1302,6 +1302,10 @@ TestCase {
         compare(status.text, text);
         compare(status.lineCount, 1);
         verify(status.truncated, "shortened");
+        // The pointer may be on a pad's menu button here. Straight from there,
+        // the pad would take the one tooltip there is right after the text has.
+        mouseMove(w.contentItem, 1, 1);
+        waitForPolish(w);
         mouseMove(status, status.width / 2, line / 2);
         tryVerify(() => status.ToolTip.visible, 5000, "the whole text in a tooltip");
         compare(status.ToolTip.text, text);
