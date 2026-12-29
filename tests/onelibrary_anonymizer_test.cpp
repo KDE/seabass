@@ -119,6 +119,20 @@ int main(int argc, char **argv)
     const std::string artist = "SECRET_ARTIST_do_not_ship";
     const std::string playlist = "SECRET_PLAYLIST_do_not_ship";
     const std::string searchTitle = "SECRET_SEARCH_TITLE_do_not_ship";
+    // Found by nobody but a look at every column (#598): the file is
+    // encrypted, so the byte sweep of the export sees nothing in it. The
+    // last three are in a column and a table no rekordbox has yet.
+    const std::string searchArtist = "Searchartistword";
+    const std::string searchAlbum = "Searchalbumword";
+    const std::string device = "Deviceword";
+    const std::string history = "Historyword";
+    const std::string cueBank = "Cuebankword";
+    const std::string keyName = "Keyword";
+    const std::string colorName = "Colorword";
+    const std::string newColumn = "Newcolumnword";
+    const std::string newTable = "Newtableword";
+    const std::vector<std::string> others = {searchArtist, searchAlbum, device,    history, cueBank,
+                                             keyName,      colorName,   newColumn, newTable};
     {
         Db handle(db);
         setValue(handle.db, "UPDATE content SET title = ? WHERE content_id = (SELECT MIN(content_id) FROM content)", title);
@@ -128,6 +142,21 @@ int main(int argc, char **argv)
         setValue(handle.db, "UPDATE myTag SET name = ? WHERE myTag_id = (SELECT MIN(myTag_id) FROM myTag)", tag);
         setValue(handle.db, "UPDATE artist SET name = ? WHERE artist_id = (SELECT MIN(artist_id) FROM artist)", artist);
         setValue(handle.db, "UPDATE playlist SET name = ? WHERE playlist_id = (SELECT MIN(playlist_id) FROM playlist)", playlist);
+        setValue(handle.db, "UPDATE artist SET nameForSearch = ? WHERE artist_id = (SELECT MIN(artist_id) FROM artist)", searchArtist);
+        setValue(handle.db, "UPDATE album SET nameForSearch = ? WHERE album_id = (SELECT MIN(album_id) FROM album)", searchAlbum);
+        setValue(handle.db, "UPDATE property SET deviceName = ?", device);
+        setValue(handle.db, "INSERT INTO history (history_id, sequenceNo, name) VALUES (9001, 1, ?)", history);
+        setValue(handle.db, "INSERT INTO hotCueBankList (hotCueBankList_id, sequenceNo, name) VALUES (9001, 1, ?)", cueBank);
+        setValue(handle.db, "INSERT INTO key (key_id, name) VALUES (9001, ?)", keyName);
+        setValue(handle.db, "UPDATE color SET name = ? WHERE color_id = (SELECT MIN(color_id) FROM color)", colorName);
+        handle.db.exec("ALTER TABLE album ADD COLUMN memo varchar");
+        setValue(handle.db, "UPDATE album SET memo = ? WHERE album_id = (SELECT MIN(album_id) FROM album)", newColumn);
+        handle.db.exec("CREATE TABLE note (note_id integer primary key, body varchar NOT NULL)");
+        setValue(handle.db, "INSERT INTO note (body) VALUES (?)", newTable);
+        // The number a track has in the rekordbox database it came from,
+        // the same in every export; 0 for one Seabass added.
+        handle.db.exec("UPDATE content SET masterContentId = 77000000 + content_id");
+        handle.db.exec("UPDATE content SET masterContentId = 0 WHERE content_id = (SELECT MAX(content_id) FROM content)");
     }
 
     // Planting has to actually take, or every "it is gone" below is
@@ -135,6 +164,9 @@ int main(int argc, char **argv)
     {
         Db handle(db, true);
         for (const auto &secret : {title, comment, isrc, tag, artist, playlist, searchTitle}) {
+            assert(!findAnywhere(handle.db, secret).empty());
+        }
+        for (const auto &secret : others) {
             assert(!findAnywhere(handle.db, secret).empty());
         }
         std::cout << "case 1 (the secrets really are in the database before scrubbing) OK\n";
@@ -166,6 +198,25 @@ int main(int argc, char **argv)
             }
             assert(found.empty());
         }
+        bool clean = true;
+        for (const auto &secret : others) {
+            const std::string found = findAnywhere(handle.db, secret);
+            if (!found.empty()) {
+                std::cerr << "LEAK: " << secret << " survived in " << found << "\n";
+                clean = false;
+            }
+        }
+        assert(clean);
+        const auto count = [&](const std::string &sql) {
+            SqlCipherStatement s(handle.db, sql);
+            return s.step() ? s.columnInt64(0) : -1;
+        };
+        assert(count("SELECT count(*) FROM content WHERE masterContentId = 0") == 1);
+        assert(count("SELECT count(*) FROM content WHERE masterContentId NOT IN (0, content_id)") == 0);
+        assert(count("SELECT count(*) FROM history WHERE history_id = 9001") == 1 && "the row stays, without its name");
+        assert(count("SELECT count(*) FROM key WHERE name IS NOT NULL") > 0 && "a key that reads as one stays");
+        assert(count("SELECT count(*) FROM color WHERE name IS NOT NULL") > 0 && "and so does a colour of rekordbox's own");
+        assert(count("SELECT count(*) FROM menuItem WHERE name IS NOT NULL") > 0 && "and what the player's menu says");
         std::cout << "case 3 (every planted secret is gone from every column of every table) OK\n";
     }
 
