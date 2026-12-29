@@ -458,7 +458,8 @@ void aVerifyQuestionKeepsItsBackupAndItsStick()
     // Written since: no longer the file that was verified.
     std::ofstream(gig, std::ios::binary | std::ios::app) << "a newer backup";
     page->deleteBackup(backup.value(QStringLiteral("path")).toString(), backup.value(QStringLiteral("stamp")).toString());
-    expect(fs::exists(gig) && page->errorMessage().contains(QStringLiteral("\"Before the gig.zip\" was not deleted")),
+    expect(fs::exists(gig) && page->errorMessage().contains(QStringLiteral("\"Before the gig.zip\" was not deleted"))
+               && page->errorMessage().contains(QStringLiteral("choose \"Before the gig\" again under Name")),
            "a file written since is not deleted, and it says why", page->errorMessage().toStdString());
     settled(page);
     jobs->takeUnseen(page);

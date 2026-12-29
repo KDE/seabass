@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -44,6 +45,7 @@ struct DeleteStickBackupResult
         Deleted,
         Busy,    // a backup, restore, compaction or vacuum is writing this archive right now
         Refused, // write-protected, a link, or could not be checked (message says which)
+        Changed, // `stillTheOne` said no: left alone
         Gone,    // not there any more; a journal it left behind was removed
         Failed,  // the filesystem refused
     };
@@ -72,7 +74,11 @@ public:
     // refused, not pulled out from under it, whichever process or window
     // that is. A write-protected archive or a link is refused before any of
     // that (archive_refusal.hpp): pass the path as listed, links and all.
-    static DeleteStickBackupResult remove(const std::filesystem::path &archivePath);
+    // `stillTheOne`, when given, is asked with that lock held, right before
+    // the archive goes: whether it is still the file the person agreed to
+    // delete. No backup can finish between its answer and the delete.
+    static DeleteStickBackupResult remove(const std::filesystem::path &archivePath,
+                                          const std::function<bool()> &stillTheOne = {});
 };
 
 }  // namespace seabass::application

@@ -71,7 +71,7 @@ std::vector<ManagedStickBackup> ManageStickBackups::list(const fs::path &directo
     return backups;
 }
 
-DeleteStickBackupResult ManageStickBackups::remove(const fs::path &archivePath)
+DeleteStickBackupResult ManageStickBackups::remove(const fs::path &archivePath, const std::function<bool()> &stillTheOne)
 {
     DeleteStickBackupResult result;
     // Before the lock file is made or anything is removed.
@@ -125,6 +125,13 @@ DeleteStickBackupResult ManageStickBackups::remove(const fs::path &archivePath)
     if (gone) {
         result.status = DeleteStickBackupResult::Status::Busy;
         result.message = "A backup was just made as " + pathToUtf8(archivePath.filename()) + ", so it was not deleted.";
+        return result;
+    }
+
+    if (stillTheOne && !stillTheOne()) {
+        result.status = DeleteStickBackupResult::Status::Changed;
+        result.message = pathToUtf8(archivePath.filename()) + " was written again meanwhile, so it was not deleted. Look at "
+            "it again before you delete it.";
         return result;
     }
 

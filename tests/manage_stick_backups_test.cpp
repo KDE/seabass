@@ -105,6 +105,23 @@ int main()
     }
     std::cout << "case 2 (an archive something is writing is refused and kept) OK\n";
 
+    // ---- deleting one that is no longer the file agreed to (#649) ----
+    {
+        bool locked = false;
+        const DeleteStickBackupResult changed = ManageStickBackups::remove(main, [&] {
+            try {
+                seabass::infrastructure::backup::StickWriteLock writer(seabass::pathToUtf8(journal::lockPathFor(main)));
+            } catch (const seabass::infrastructure::backup::StickBusyError &) {
+                locked = true;
+            }
+            return false;
+        });
+        assert(locked && "asked with the archive's lock held: nothing can write it in between");
+        assert(changed.status == DeleteStickBackupResult::Status::Changed && !changed.message.empty());
+        assert(fs::exists(main) && "another file by now is left alone");
+    }
+    std::cout << "case 2b (an archive that is another file by now is kept) OK\n";
+
     // ---- deleting ----
     {
         writeFile(journal::journalPathFor(main), "");

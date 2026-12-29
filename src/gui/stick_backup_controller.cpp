@@ -1112,27 +1112,28 @@ void StickBackupController::deleteBackup(const QString &path, const QString &sta
         return;
     }
     const QString name = QFileInfo(path).fileName();
-    // The yes was for the file Verify read. Written since (a new backup, by
-    // this page or another program), it is another one, and may be good
-    // (#649). One that is gone is said as gone, below.
-    if (QFileInfo::exists(path) && stampOf(path) != stamp) {
+    const bool pagesOwn = sameArchiveFile(path, m_archivePath);
+    // As Manage Backups deletes one: the archive's own lock, its journal
+    // too, and not a write-protected one or a link. The yes was for the
+    // file Verify read. Written since (a new backup, by this page or another
+    // program), it is another one, and may be good (#649): asked under that
+    // lock, so that no backup can finish in between.
+    const application::DeleteStickBackupResult result =
+        application::ManageStickBackups::remove(pathFromQString(path), [&] { return stampOf(path) == stamp; });
+    if (result.status == application::DeleteStickBackupResult::Status::Changed) {
         m_writeHold.release(true);
         setErrorMessage(QStringLiteral("\"%1\" was not deleted: it changed after Verify Backup read it, so it may be a "
-                                       "newer, good backup. Press Verify Backup to check it again.")
-                            .arg(name));
+                                       "newer, good backup. To check it again, choose \"%2\" again under Name, then press "
+                                       "Verify Backup.")
+                            .arg(name, QFileInfo(path).completeBaseName()));
         emit actionFeedback(m_errorMessage, true);
         refreshPreview(true);
         return;
     }
-    const bool pagesOwn = sameArchiveFile(path, m_archivePath);
-    // The archive a Carry On would go on with is going.
+    // The archive a Carry On would go on with is gone, or could not go.
     if (pagesOwn) {
         m_rerun.cancel();
     }
-    // As Manage Backups deletes one: the archive's own lock, its journal
-    // too, and not a write-protected one or a link.
-    const application::DeleteStickBackupResult result =
-        application::ManageStickBackups::remove(pathFromQString(path));
     const bool gone = result.status == application::DeleteStickBackupResult::Status::Gone;
     // A clean delete lets the mark go at once; a failed one leaves it to the settle timer.
     m_writeHold.release(gone || result.status == application::DeleteStickBackupResult::Status::Deleted);
