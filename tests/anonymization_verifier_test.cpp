@@ -36,6 +36,7 @@
 #include <vector>
 
 #include "infrastructure/anonymization_byte_sweep.hpp"
+#include "infrastructure/anonymization_export_layout.hpp"
 #include "infrastructure/anonymization_verifier.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
@@ -341,7 +342,8 @@ int main(int argc, char **argv)
         std::ofstream(stray) << "real content";
         auto v = infrastructure::verifyAnonymizedExport(pathToUtf8(copy));
         assert(!v.problems.empty());
-        assert(mentions(v.problems, "my-real-library.txt"));
+        assert(mentions(v.problems, "unexpected file at the top level of the export: (name left out).txt"));
+        assert(!mentions(v.problems, "my-real-library") && "a file can have a song's name");
         fs::remove(stray);
         std::cout << "case 2 (an unexpected file at the top level is refused) OK\n";
     }
@@ -365,6 +367,30 @@ int main(int argc, char **argv)
         }));
         fs::remove(stray);
         std::cout << "case 3 (an unscrubbed exportExt.pdb is refused for its contents) OK\n";
+    }
+
+    // Where nobody expects one: its folder and its ending, not its name, in
+    // every check that comes across it.
+    {
+        const fs::path folder = copy / "rekordbox" / "Mr. Wintertour";
+        fs::create_directories(folder);
+        std::ofstream(folder / "Winter Monday Song.mp3", std::ios::binary) << "x Winter Monday Song x";
+        const auto v = infrastructure::verifyAnonymizedExport(pathToUtf8(copy));
+        assert(mentions(v.problems, "unexpected entry in the rekordbox tree: rekordbox/(name left out)"));
+        assert(mentions(v.problems, "rekordbox/(name left out)/(name left out).mp3 still has readable text in its raw bytes"));
+        assert(mentions(v.problems, "Places: 1, the first at byte 2."));
+        assert(!mentions(v.problems, "Winter") && !mentions(v.warnings, "Winter"));
+        fs::remove_all(folder);
+
+        using infrastructure::pathInReport;
+        for (const char *known : {"rekordbox/USBANLZ/P05D/000117F3/ANLZ0000.2EX", "engine/Database2/hm.db",
+                                  "engine/Database2/OverviewData/00000000-0000-4000-8000-000000000001/12.rgb",
+                                  "rekordbox/rekordbox/exportLibrary.db-wal", "rekordbox/DJMMYSETTING.DAT"}) {
+            assert(pathInReport(known) == known);
+        }
+        assert(pathInReport("USBANLZ\\Winter.DAT") == "USBANLZ/(name left out).DAT");
+        assert(pathInReport("Mr.Win", true) == "(name left out)" && pathInReport("Winter") == "(name left out)");
+        std::cout << "case 3a (an unexpected file is reported by its folder and its ending) OK\n";
     }
 
     // The outer level, which the case above used to cover and stopped
@@ -697,7 +723,8 @@ int main(int argc, char **argv)
         }
         assert(!rest.empty());
         assert(mentions(rest, pathToUtf8(blob.filename())));
-        assert(mentions(rest, "Blue Monday"));
+        assert(mentions(rest, "Places: 1, the first at byte 0."));
+        assert(!mentions(rest, "Blue Monday") && !mentions(rest, "New Order") && "the report does not repeat it");
         // And nothing that reads rows noticed, which is the whole point.
         assert(!mentions(rest, "still has a real title"));
 

@@ -535,7 +535,9 @@ RekordboxAnonymizationResult anonymizeRekordboxLibrary(const std::string &source
                 if (removeWhole(path, failure)) {
                     result.removedUnanonymizableFiles.push_back(pathToUtf8(path.filename()));
                 } else {
-                    result.unremovedUnanonymizableFiles.push_back(pathToUtf8(path.filename()) + ": " + failure);
+                    std::error_code kindEc;
+                    result.unremovedUnanonymizableFiles.push_back(
+                        pathInReport(pathToUtf8(path.filename()), fs::is_directory(path, kindEc)) + ": " + failure);
                 }
             }
         }
@@ -900,8 +902,10 @@ RekordboxAnonymizationResult anonymizeRekordboxLibrary(const std::string &source
                 result.removedUnanonymizableFiles.push_back(shown + " (" + what + ", could not be scrubbed: " + why
                                                             + ")");
             } else {
-                result.unremovedUnanonymizableFiles.push_back(shown + " (" + what
-                                                              + ", still holds the real path: " + why
+                // `why` can have the file's path in it.
+                const std::string reported = pathInReport(shown);
+                result.unremovedUnanonymizableFiles.push_back(reported + " (" + what + ", still holds the real path"
+                                                              + (reported == shown ? ": " + why : std::string())
                                                               + ") and could not be removed: " + removalFailure);
             }
             return false;
@@ -948,7 +952,7 @@ RekordboxAnonymizationResult anonymizeRekordboxLibrary(const std::string &source
                     if (infrastructure::removeEntry(entry.path(), failure)) {
                         result.removedUnanonymizableFiles.push_back(shown);
                     } else {
-                        result.unremovedUnanonymizableFiles.push_back(shown + ": " + failure);
+                        result.unremovedUnanonymizableFiles.push_back(pathInReport(shown) + ": " + failure);
                     }
                     continue;
                 }
@@ -967,7 +971,7 @@ RekordboxAnonymizationResult anonymizeRekordboxLibrary(const std::string &source
                         ++result.orphanedAnalysisFilesRemoved;
                     } else {
                         result.unremovedUnanonymizableFiles.push_back(
-                            insideExport(pathToUtf8(entry.path()), destinationRoot)
+                            pathInReport(insideExport(pathToUtf8(entry.path()), destinationRoot))
                             + " (orphaned analysis file): " + failure);
                     }
                     continue;

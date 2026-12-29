@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <regex>
 #include <string>
 #include <string_view>
@@ -85,6 +86,40 @@ inline bool mayNameDroppedFile(const std::string &name)
         "|exportLibrary\\.db(-journal|-wal|-shm)?|playlists[0-9](Plus)?\\.sync"
         "|USBANLZ[/\\\\]P[0-9A-F]{3}[/\\\\][0-9A-F]{8}[/\\\\]ANLZ[0-9A-F]{4}\\.(DAT|EXT|2EX)( \\(.*)?");
     return std::regex_match(name, form);
+}
+
+// A path inside an export, as a report may say it: reports are pasted into
+// tickets, and a file somebody named can have a song's name. What rekordbox,
+// Engine, SQLite and Seabass name stays; of anything else, only the ending of
+// a file. `folder`: the last part is a folder, which has no ending.
+inline std::string pathInReport(const std::string &path, bool folder = false)
+{
+    static const std::regex known(
+        "\\.|\\.\\.|rekordbox|engine|USBANLZ|P[0-9A-F]{3}|[0-9A-F]{8}|ANLZ[0-9A-F]{4}\\.(DAT|EXT|2EX)"
+        "|(MYSETTING2?|DEVSETTING|DJMMYSETTING)\\.DAT|Database2|m\\.db|OverviewData|[0-9]+\\.rgb"
+        "|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|MANIFEST\\.txt|files\\.tsv"
+        "|SET-EXPECTATIONS\\.txt|REFUSAL-BASELINE\\.txt");
+    static const std::regex ending(".*(\\.[A-Za-z0-9]{1,4})");
+    std::string shown;
+    for (std::size_t from = 0; from <= path.size();) {
+        const std::size_t slash = path.find_first_of("/\\", from);
+        const bool last = slash == std::string::npos;
+        const std::string part = path.substr(from, last ? std::string::npos : slash - from);
+        std::smatch end;
+        if (part.empty() || std::regex_match(part, known) || mayNameDroppedFile(part)) {
+            shown += part;
+        } else if (last && !folder && std::regex_match(part, end, ending)) {
+            shown += "(name left out)" + end[1].str();
+        } else {
+            shown += "(name left out)";
+        }
+        if (last) {
+            break;
+        }
+        shown += '/';
+        from = slash + 1;
+    }
+    return shown;
 }
 
 }  // namespace seabass::infrastructure
