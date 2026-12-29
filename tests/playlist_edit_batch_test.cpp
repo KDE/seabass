@@ -3103,36 +3103,48 @@ int main(int argc, char **argv)
     }
     std::cout << "case 26 (a delete with its tracks takes only those agreed to) OK" << std::endl;
 
-    // 27. The songs in Engine's playlists do not read (#647): each of the
-    //     three questions before a delete says so, and none once they do.
+    // 27. The songs in Engine's playlists do not read (#647): the questions
+    //     before tracks are deleted say so, and a playlist with its tracks is
+    //     not asked about at all, as which songs it holds is not known. Once
+    //     they read, all three are asked and say nothing of it.
     {
         const Stick stick = makeStick(pdbFixtures, olFixture);
         PlaylistEditController edits;
-        const auto questions = [&](const std::string &what) {
+        const auto questions = [&](const std::string &what, bool reads) {
             std::vector<QVariantMap> plans{planOf(stick, edits, stick.tracks({"a01", "a02"}), what)};
             QSignalSpy one(&edits, &PlaylistEditController::deleteTrackPlanned);
             waitStaged(edits, edits.planDeleteTrack(stick.pioneer, stick.engine, QString::fromStdString(stick.file("a01")),
                                                     QStringLiteral("Tone a01")),
                        what + ": one track");
-            QSignalSpy withTracks(&edits, &PlaylistEditController::deleteWithTracksPlanned);
-            waitStaged(edits, edits.planDeleteWithTracks(stick.pioneer, stick.engine, QStringLiteral("Q1"), {QStringLiteral("Q1")}),
-                       what + ": a playlist and its tracks");
-            check(one.count() == 1 && withTracks.count() == 1, what + ": both are asked");
+            check(one.count() == 1, what + ": one track is asked about");
             plans.push_back(one.first().at(0).toMap());
-            plans.push_back(withTracks.first().at(0).toMap());
+            QSignalSpy withTracks(&edits, &PlaylistEditController::deleteWithTracksPlanned);
+            const bool looks = edits.planDeleteWithTracks(stick.pioneer, stick.engine, QStringLiteral("Q1"), {QStringLiteral("Q1")});
+            if (reads) {
+                waitStaged(edits, looks, what + ": a playlist and its tracks");
+                check(withTracks.count() == 1, what + ": and is asked about");
+                plans.push_back(withTracks.first().at(0).toMap());
+                return plans;
+            }
+            check(looks, what + ": a playlist and its tracks: looked for");
+            wait(edits, what + ": a playlist and its tracks");
+            check(withTracks.isEmpty() && sessionOf(stick)->pendingIds().isEmpty()
+                      && edits.errorMessage().contains(QStringLiteral("could not read the playlists of Engine DJ on this stick, "
+                                                                      "so nothing is staged")),
+                  what + ": a playlist and its tracks: refused: " + edits.errorMessage().toStdString());
             return plans;
         };
         testing::UnreadEnginePlaylists damage(pathToUtf8(pathFromQString(stick.engine) / "Database2" / "m.db"));
-        const std::vector<QVariantMap> unread = questions("27, unread");
+        const std::vector<QVariantMap> unread = questions("27, unread", false);
         for (std::size_t i = 0; i < unread.size(); ++i) {
             const QString said = unread[i].value(QStringLiteral("engineUnread")).toString();
             check(said.contains(QStringLiteral("playlists of this stick's Engine Library could not be read"))
-                      && said.contains(i == 2 ? QStringLiteral("may be counted here as going") : QStringLiteral("are not named here"))
+                      && said.contains(QStringLiteral("are not named here"))
                       && !said.contains(QStringLiteral("Nothing was changed")),
                   "27: question " + std::to_string(i) + " says so: " + said.toStdString());
         }
         damage.putBack();
-        for (const QVariantMap &plan : questions("27, read again")) {
+        for (const QVariantMap &plan : questions("27, read again", true)) {
             check(plan.contains(QStringLiteral("engineUnread")) && plan.value(QStringLiteral("engineUnread")).toString().isEmpty(),
                   "27: read again, nothing to say");
         }
