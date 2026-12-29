@@ -863,6 +863,32 @@ void waitsForOneLeftOut()
     require(stick.plan().tags.size() == 1 && stick.plan().conflicts.empty() && stick.work(stick.plan()),
             "9b: a tag in it goes in under Engine's name");
 
+    // A tag renamed in a category whose change of name is left out, and a new
+    // one in it: either would make a second folder.
+    stick = synced();
+    stick.categories[1] = "Style";
+    stick.tags[10].second = "Deep";
+    stick.tags[30] = {1, "Trance"};
+    stick.rekordbox["c"] = {30};
+    {
+        const auto proposal = stick.plan();
+        const std::vector<std::string> folder{tagCategoryItemKey("Genre")};
+        require(proposal.tags.size() == 3 && proposal.tags[1].header.dependsOn == folder && proposal.tags[2].header.dependsOn == folder,
+                "9b: both need the category");
+        require(!stick.work(proposal, false, {1, 2}), "9b: and do nothing without it");
+    }
+    leaveOut(stick, tagCategoryItemKey("Genre"));
+    const std::string style = "Waits for the change of name of the category \"Genre\" to \"Style\", which you left out. Show it again to ";
+    waits(stick, {{{"Style", "Deep"}, style + "change this one too"}, {{"Style", "Trance"}, style + "add this My Tag"}},
+          "in a category left out");
+    stick.declined.clear();
+    stick.sync();
+    require(stick.engine
+                    == std::map<MyTagName, std::set<std::string>>{
+                        {{"Style", "Deep"}, {"a", "b"}}, {{"Style", "Techno"}, {"b"}}, {{"Style", "Trance"}, {"c"}}}
+                && nothing(stick.plan()),
+            "9b: shown again and taken: one folder");
+
     // A question answered with Engine's side is not shown again.
     stick = synced();
     stick.engine[House].insert("c");

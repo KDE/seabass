@@ -296,6 +296,61 @@ std::map<std::string, std::string> foldersToRename(const TagPlanInput &input, co
     return out;
 }
 
+// The row that takes its name off a playlist.
+std::string keyThatFrees(const TagPlanInput &input, const TagNames &names, const ListsNow &lists,
+                         const std::map<std::string, std::string> &folders, const EngineTagList &list)
+{
+    if (std::find(lists.gone.begin(), lists.gone.end(), &list) != lists.gone.end()) {
+        return deletedTagItemKey(list.tag);
+    }
+    const MyTagName now = tagNow(input, names, list);
+    const auto category = folders.find(list.tag.category);
+    return category != folders.end() && category->second == now.category && list.tag.name == now.name
+        ? tagCategoryItemKey(list.tag.category)
+        : tagItemKey(now);
+}
+
+// The rows that must be done before a tag's playlist can be made, renamed or
+// moved; none where it only goes along with its category's folder.
+// `folders`: foldersToRename().
+std::vector<std::string> rowsBefore(const TagPlanInput &input, const TagNames &names, const ListsNow &lists,
+                                    const std::map<std::string, std::string> &folders, const MyTagName &tag)
+{
+    std::vector<std::string> keys;
+    const auto need = [&](std::string key) {
+        if (std::find(keys.begin(), keys.end(), key) == keys.end()) {
+            keys.push_back(std::move(key));
+        }
+    };
+    const auto own = lists.tags.find(tag);
+    if (own != lists.tags.end()) {
+        const MyTagName &was = own->second->tag;
+        const auto category = folders.find(was.category);
+        const std::string then = category == folders.end() ? was.category : category->second;
+        if (was == tag || (then == tag.category && was.name == tag.name)) {
+            return keys;
+        }
+    }
+    // The folder that is to be this category's, or there would be two.
+    for (const auto &[was, now] : folders) {
+        if (now == tag.category) {
+            need(tagCategoryItemKey(was));
+        }
+    }
+    // The playlist that has the name now goes first, or the two swap: neither
+    // without the other. A new one would be taken for it.
+    for (const EngineTagList &other : input.lists) {
+        if (other.role == Role::Tag && other.tag == tag && (own == lists.tags.end() || other.id != own->second->id)) {
+            need(keyThatFrees(input, names, lists, folders, other));
+        }
+    }
+    // Nor into a folder that is another category's.
+    if (folders.contains(tag.category)) {
+        need(tagCategoryItemKey(tag.category));
+    }
+    return keys;
+}
+
 std::set<MyTagName> tagsOf(const TagPlanInput::File &file)
 {
     std::set<MyTagName> out;
@@ -503,11 +558,10 @@ private:
         edit.tag = tag;
         edit.header.key = tagItemKey(tag);
         edit.make = list == m_lists.tags.end();
-        bool alongWithIt = false;
         if (!edit.make) {
             const MyTagName &was = list->second->tag;
             const auto category = m_categoryRows.find(was.category);
-            alongWithIt = category != m_categoryRows.end() && category->second == tag.category;
+            const bool alongWithIt = category != m_categoryRows.end() && category->second == tag.category;
             if (alongWithIt) {
                 edit.header.dependsOn.push_back(tagCategoryItemKey(was.category));
             }
@@ -515,24 +569,13 @@ private:
                 edit.renamedFrom = was;
             }
         }
-        if (edit.make || edit.renamedFrom) {
-            const auto need = [&](std::string key) {
-                m_needsName[edit.header.key].push_back(key);
+        if (const auto keys = rowsBefore(m_input, m_names, m_lists, m_categoryRows, tag); !keys.empty()) {
+            m_needsName[edit.header.key] = keys;
+            for (const std::string &key : keys) {
                 auto &needs = edit.header.dependsOn;
                 if (std::find(needs.begin(), needs.end(), key) == needs.end()) {
-                    needs.push_back(std::move(key));
+                    needs.push_back(key);
                 }
-            };
-            // The playlist that has the name now goes first, or the two swap:
-            // neither without the other. A new one would be taken for it.
-            for (const EngineTagList &other : m_input.lists) {
-                if (other.role == Role::Tag && other.tag == tag && (edit.make || other.id != list->second->id)) {
-                    need(keyThatFrees(other));
-                }
-            }
-            // Nor into a folder that is another category's.
-            if (m_categoryRows.contains(tag.category)) {
-                need(tagCategoryItemKey(tag.category));
             }
         }
         const std::size_t playersOwn = row.playersOwn;
@@ -580,24 +623,6 @@ private:
             own.trackCount = static_cast<int>(playersOwn + playersRemoved);
             m_proposal.engineOwnKept.push_back(std::move(own));
         }
-    }
-
-    // The row that takes its name off a playlist.
-    std::string keyThatFrees(const EngineTagList &list) const
-    {
-        if (isGone(list)) {
-            return deletedTagItemKey(list.tag);
-        }
-        const MyTagName now = tagNow(m_input, m_names, list);
-        const auto category = m_categoryRows.find(list.tag.category);
-        return category != m_categoryRows.end() && category->second == now.category && list.tag.name == now.name
-            ? tagCategoryItemKey(list.tag.category)
-            : tagItemKey(now);
-    }
-
-    bool isGone(const EngineTagList &list) const
-    {
-        return std::find(m_lists.gone.begin(), m_lists.gone.end(), &list) != m_lists.gone.end();
     }
 
     void deletedRow(const EngineTagList &list)
@@ -704,7 +729,9 @@ private:
     }
 
     // A row whose name is still another's, by a row left out, would do nothing
-    // when ticked: it says what it waits for instead, with nothing to tick.
+    // when ticked, and one for a category whose change of name was left out
+    // would make that a second folder. It says what it waits for instead, with
+    // nothing to tick.
     void holdWhatWaits()
     {
         std::map<std::string, LeftOut> waits = m_leftOut;
@@ -775,7 +802,8 @@ private:
     std::set<std::int64_t> m_files;  // Engine's rows of rekordbox's tracks
     std::map<MyTagName, Row> m_rows;
     std::map<std::string, std::string> m_categoryRows;  // renamed as a whole, old name to new
-    // By a row's key: the rows that free the name or the folder it takes.
+    // By a row's key: the rows that free the name or the folder it takes, or
+    // give the folder its name.
     std::map<std::string, std::vector<std::string>> m_needsName;
     std::map<std::string, LeftOut> m_leftOut;  // by the row's key
     bool m_folderLost = false;  // the record has tags, Engine no tag's playlist
@@ -817,7 +845,8 @@ std::optional<TagTreeWork> tagTreeWork(const TagPlanInput &input, const std::vec
     work.tree.rekordboxTopTitles = input.rekordboxTopTitles;
     // Renames and new playlists whose name another one keeps are left out:
     // that one's own row was, and one playlist would have the tracks of two
-    // tags. So are those that go to a folder which is another category's.
+    // tags. So are those that go to a folder which is another category's, or
+    // to a category whose folder has its old name still.
     const TagNames names(input);
     const ListsNow lists(input, names);
     std::map<std::string, std::string> categories;
@@ -840,8 +869,10 @@ std::optional<TagTreeWork> tagTreeWork(const TagPlanInput &input, const std::vec
         }
     }
     const std::map<std::string, std::string> folders = foldersToRename(input, names, lists);
-    const auto folderIsAnothers = [&](const MyTagName &tag) {
-        return folders.contains(tag.category) && !categories.contains(tag.category);
+    const auto folderNotReady = [&](const MyTagName &tag) {
+        return std::any_of(folders.begin(), folders.end(), [&](const auto &rename) {
+            return (rename.first == tag.category || rename.second == tag.category) && !categories.contains(rename.first);
+        });
     };
     for (bool again = true; again;) {
         again = std::erase_if(categories, [&](const auto &rename) {
@@ -850,7 +881,7 @@ std::optional<TagTreeWork> tagTreeWork(const TagPlanInput &input, const std::vec
             });
         }) > 0;
         again = std::erase_if(moved, [&](const auto &rename) {
-            return folderIsAnothers(rename.second)
+            return folderNotReady(rename.second)
                 || (!moved.contains(rename.second) && !deleted.contains(rename.second)
                     && std::any_of(input.lists.begin(), input.lists.end(), [&](const auto &list) {
                            return list.role == Role::Tag && list.tag == rename.second && !categories.contains(list.tag.category);
@@ -881,7 +912,7 @@ std::optional<TagTreeWork> tagTreeWork(const TagPlanInput &input, const std::vec
         if (edit->category || edit->deletes) {
             continue;
         }
-        if (edit->make && (taken.contains(edit->tag) || folderIsAnothers(edit->tag))) {
+        if (edit->make && (taken.contains(edit->tag) || folderNotReady(edit->tag))) {
             continue;
         }
         const auto own = lists.tags.find(edit->tag);
