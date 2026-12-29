@@ -2946,6 +2946,46 @@ int main(int argc, char **argv)
     }
     std::cout << "case 24 (places beside a track that leaves) OK" << std::endl;
 
+    // 25. Moved or added elsewhere, their playlist deleted with its tracks,
+    //     and the other playlist gone from every library before Save: they
+    //     stay on the stick, and the summary says so (#587). Where the
+    //     other one is still there, they are in it.
+    for (const std::string how : {"one moved", "two moved", "one added", "still there"}) {
+        const std::string what = "25, " + how;
+        const Stick stick = makeStick(pdbFixtures, olFixture);
+        const Names kept = how == "two moved" ? Names{"a03", "a04"} : Names{"a03"};
+        const bool gone = how != "still there";
+        PlaylistEditController edits;
+        waitStaged(edits,
+                   edits.addTracksToPlaylist(stick.pioneer, stick.engine, inFolder, stick.tracks(kept),
+                                             how == "one added" ? QString() : q1, inFolderTitles,
+                                             how == "one added" ? QStringList() : q1Titles),
+                   what + ": staged");
+        waitStaged(edits, edits.deletePlaylistWithTracks(stick.pioneer, stick.engine, q1, -1, q1Titles), what + ": delete");
+        check(sessionOf(stick)->pendingIds().contains(DeleteTracksChange::idForPlaylist("Q1")), what + ": with its tracks");
+        if (gone) {
+            deletePlaylist(stick, {"F1", "F1A"}, everyLibrary);
+        }
+        const SaveLoopResult result = saveLoop(stick);
+        sessionOf(stick)->discard();
+        const std::string notes = result.notes.join(QLatin1Char(' ')).toStdString();
+        std::cout << "  " << what << " says: " << notes << std::endl;
+        for (const std::string name : {"a01", "a02", "a03", "a04", "a05"}) {
+            const bool stays = std::find(kept.begin(), kept.end(), name) != kept.end();
+            const QStringList in = listedIn(stick, name);
+            check(stays ? in.size() == 3 : in.isEmpty(), what + ": " + name + " is in " + in.join(QStringLiteral(", ")).toStdString());
+        }
+        if (!gone) {
+            Names all{"b01", "c01"};
+            all.insert(all.end(), kept.begin(), kept.end());
+            checkHolds(stick, "F1/F1A", "F1A", all, all, what);
+        }
+        const std::string said = kept.size() == 1 ? "\"Tone A03\" was not deleted with \"Q1\"" : "2 tracks were not deleted with \"Q1\"";
+        check((notes.find(said) != std::string::npos) == gone, what + ": the summary");
+        check((notes.find("that playlist is no longer on the stick") != std::string::npos) == gone, what + ": and why");
+    }
+    std::cout << "case 25 (moved away from a playlist deleted with its tracks) OK" << std::endl;
+
     std::cout << "playlist_edit_batch_test OK, " << seedsRun << std::endl;
     return 0;
 }
