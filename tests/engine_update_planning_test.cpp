@@ -18,6 +18,7 @@
 #include <set>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 using namespace seabass::domain;
@@ -521,6 +522,12 @@ EngineUpdateProposal tickedOnly(const EngineUpdateProposal &p, const std::set<st
 // conflict leaves the list.
 EngineUpdateProposal answered(const EngineUpdateProposal &p, const std::string &key, bool rekordboxSide)
 {
+    const auto asked = std::count_if(p.conflicts.begin(), p.conflicts.end(),
+                                     [&](const EngineUpdateConflict &c) { return c.header.key == key; });
+    if (asked != 1) {
+        std::cerr << "FAIL: " << asked << " questions under " << key << " to answer, not one\n";
+    }
+    assert(asked == 1);
     EngineUpdateProposal out = p;
     out.conflicts.clear();
     for (const auto &c : p.conflicts) {
@@ -876,6 +883,152 @@ void testSeabassAdditionsReview()
     }
     assert(seabassAdditionsFailures == 0);
     std::cout << "#559 review: reused id, a deleted playlist's entries, a rename: asked OK\n";
+}
+
+// What a plan offers, for a failure's text.
+std::string offeredBy(const EngineUpdateProposal &p)
+{
+    std::string text;
+    eachRow(p, [&](const EngineUpdateItemHeader &h) {
+        text += std::string("\n  ") + (h.conflict ? "[?] " : h.checkedByDefault ? "[x] " : "[ ] ") + h.key + ": "
+            + h.reasonText;
+    });
+    return text.empty() ? " nothing" : text;
+}
+
+// #560: a hot cue or a rating Seabass wrote onto rekordbox, and an export
+// that brings back what rekordbox's own collection has there. Nothing on the
+// stick says whether that is a change made in rekordbox, so it is asked and
+// never ticked; the cues only rekordbox changed go to Engine as before.
+void testSeabassWritesOverwritten()
+{
+    int failed = 0;
+    const auto expect = [&failed](bool ok, const std::string &what) {
+        if (!ok) {
+            std::cerr << "FAIL #560: " << what << "\n";
+            ++failed;
+        }
+    };
+    const std::string A = "music/a.mp3";
+    const std::string pad2 = "cue:hot:2:" + A;
+
+    // Pad 2 moved to 0:20 in Engine and synced to rekordbox: the record as
+    // that save leaves it, pad 1 of it rekordbox's own since.
+    const World level = cuePair({hot(1, 5000), hot(2, 20000)}, {hot(1, 5000), hot(2, 20000)});
+    RekordboxBaseline base = baselineOf(cuePair({hot(1, 5000), hot(2, 10000)}, {}));
+    assert(recordSeabassWrites(base, {{A, level.rekordbox[0].cues, std::nullopt}}).empty());
+    base.tracks[0].cues[0].origin = ValueOrigin::Rekordbox;
+    assert(plan(level, base).empty());
+
+    World w = level;
+    w.rekordbox[0].cues = {hot(1, 5000), hot(2, 10000)};
+    {
+        const auto p = plan(w, base);
+        expect(p.cuesToEngine.empty() && p.cuesToRekordbox.empty(), "pad 2 brought back: nothing ticked, got" + offeredBy(p));
+        const EngineUpdateConflict *c = conflictAbout(p, pad2);
+        expect(c != nullptr, "pad 2 brought back: a question, got" + offeredBy(p));
+        if (c) {
+            expect(c->header.conflict && !c->header.checkedByDefault, "pad 2 brought back: unticked");
+            expect(c->header.reason == EngineUpdateReason::OriginUnknown, "pad 2 brought back: the reason");
+            expect(c->header.reasonText
+                       == "rekordbox has pad 2 at 0:10.000 where Seabass wrote 0:20.000, which Engine still has: "
+                          "nothing recorded whether rekordbox changed it or an export brought back an older one",
+                   "pad 2 brought back, the text: " + c->header.reasonText);
+            expect(c->rekordboxSide == "Set pad 2 in Engine to 0:10.000, rekordbox's position"
+                       && c->engineSide == "Keep pad 2 in Engine at 0:20.000",
+                   "pad 2 brought back, the answers: " + c->rekordboxSide + " / " + c->engineSide);
+
+            // Unanswered: the record keeps what Seabass wrote and asks again.
+            const auto open = plan(w, recordAfterSave(base, w, p));
+            expect(conflictAbout(open, pad2) && open.cuesToEngine.empty(), "left open: asked again, got" + offeredBy(open));
+            // Engine's: it stays, and that same old cue is not asked again.
+            {
+                const auto q = answered(p, pad2, false);
+                World after = w;
+                apply(after, q);
+                expect(sameCueList(after.engine[0].cues, level.engine[0].cues), "Engine's answer keeps Engine's cues");
+                const auto next = plan(after, recordAfterSave(base, after, q));
+                expect(next.empty(), "Engine's answer: asked once, got" + offeredBy(next));
+            }
+            // rekordbox's: Engine has it, and both are level.
+            World after = w;
+            apply(after, p, true);
+            expect(sameCueList(after.engine[0].cues, {hot(1, 5000), hot(2, 10000)}), "rekordbox's answer sets pad 2");
+            expect(plan(after, base).empty(), "rekordbox's answer: level");
+        }
+    }
+    // A cue rekordbox added and one only it changed go along, ticked; the
+    // write leaves pad 2 as Engine has it.
+    {
+        World v = w;
+        v.rekordbox[0].cues = {hot(1, 7000), hot(2, 10000), hot(3, 40000)};
+        const auto p = plan(v, base);
+        expect(p.cuesToEngine.size() == 1 && conflictAbout(p, pad2), "beside rekordbox's changes, got" + offeredBy(p));
+        if (p.cuesToEngine.size() == 1) {
+            const auto &c = p.cuesToEngine[0];
+            expect(c.header.checkedByDefault
+                       && itemKeys(c.header) == std::vector<std::string>{"cue:hot:1:" + A, "cue:hot:3:" + A},
+                   "rekordbox's pads 1 and 3 are ticked, got" + offeredBy(p));
+            expect(sameCueList(c.plan.cuesToApply, {hot(1, 7000), hot(2, 20000), hot(3, 40000)}),
+                   "that write leaves pad 2 alone");
+        }
+    }
+    // A loop Seabass wrote, and rekordbox's loop where it was before.
+    {
+        const World loops = cuePair({hotLoop(2, 20000, 24000)}, {hotLoop(2, 20000, 24000)});
+        RekordboxBaseline loopBase = baselineOf(loops);
+        setOrigin(loopBase, ValueOrigin::Seabass);
+        World v = loops;
+        v.rekordbox[0].cues = {hotLoop(2, 10000, 14000)};
+        const auto p = plan(v, loopBase);
+        expect(p.cuesToEngine.empty() && conflictAbout(p, pad2), "a loop brought back is asked, got" + offeredBy(p));
+    }
+    // Not Seabass's: rekordbox's change, ticked as before.
+    for (const ValueOrigin origin : {ValueOrigin::Rekordbox, ValueOrigin::Unknown}) {
+        RekordboxBaseline own = base;
+        setOrigin(own, origin);
+        const auto p = plan(w, own);
+        expect(p.conflicts.empty() && p.cuesToEngine.size() == 1 && p.cuesToEngine[0].header.checkedByDefault
+                   && p.cuesToEngine[0].header.reason == EngineUpdateReason::RekordboxChanged,
+               "a pad Seabass did not write is ticked as before, got" + offeredBy(p));
+    }
+
+    // The rating: 4 stars restored by Seabass, rekordbox's 2 come back.
+    {
+        World r;
+        r.rekordbox = {rb("1", "Music/A.mp3", {}, 2)};
+        r.engine = {en("e1", "Music/A.mp3", {}, 4)};
+        RekordboxBaseline rated = baselineOf(r);
+        assert(recordSeabassWrites(rated, {{A, std::nullopt, 4}}).empty());
+        const auto p = plan(r, rated);
+        const EngineUpdateConflict *c = conflictAbout(p, "rating:" + A);
+        expect(p.metadataToEngine.empty() && c, "a rating brought back is asked, got" + offeredBy(p));
+        if (c) {
+            expect(!c->header.checkedByDefault && c->header.reason == EngineUpdateReason::OriginUnknown
+                       && c->header.reasonText
+                           == "rekordbox has 2 stars where Seabass wrote 4 stars, which Engine still has: nothing "
+                              "recorded whether rekordbox changed it or an export brought back an older one",
+                   "a rating brought back, the text: " + c->header.reasonText);
+            expect(c->rekordboxSide == "Set the rating in Engine to 2 stars (rekordbox's)"
+                       && c->engineSide == "Keep Engine's 4 stars" && c->engineChoice.empty(),
+                   "a rating brought back, the answers: " + c->rekordboxSide + " / " + c->engineSide);
+            const auto q = answered(p, "rating:" + A, false);
+            const auto next = plan(r, recordAfterSave(rated, r, q));
+            expect(next.empty(), "Engine's rating kept: asked once, got" + offeredBy(next));
+            World after = r;
+            apply(after, p, true);
+            expect(after.engine[0].rating == 2, "rekordbox's rating taken");
+        }
+        for (const ValueOrigin origin : {ValueOrigin::Rekordbox, ValueOrigin::Unknown}) {
+            RekordboxBaseline own = rated;
+            own.tracks[0].ratingOrigin = origin;
+            const auto o = plan(r, own);
+            expect(o.conflicts.empty() && o.metadataToEngine.size() == 1 && o.metadataToEngine[0].header.checkedByDefault,
+                   "a rating Seabass did not write is ticked as before, got" + offeredBy(o));
+        }
+    }
+    assert(failed == 0);
+    std::cout << "#560: what Seabass wrote is not ticked to be overwritten OK\n";
 }
 
 int main()
@@ -4760,6 +4913,7 @@ int main()
 
     testSeabassAdditions();
     testSeabassAdditionsReview();
+    testSeabassWritesOverwritten();
     std::cout << "engine_update_planning_test: all OK\n";
     return 0;
 }
