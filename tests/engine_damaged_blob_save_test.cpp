@@ -265,26 +265,6 @@ Stick freshStick(const fs::path &fixtures, const std::string &name)
     return s;
 }
 
-// rekordbox tracks with a file, the first with a cue.
-std::vector<Track> mirroredTracks(const fs::path &pioneer, std::size_t wanted)
-{
-    std::vector<Track> picked;
-    const std::string root = seabass::pathToUtf8(pioneer);
-    // Every rekordbox track of the fixture is in exportLibrary.db too.
-    seabass::infrastructure::rekordbox::KaitaiRekordboxReader reader(root);
-    for (const Track &track : reader.readAll()) {
-        if (track.filePath.empty() || (picked.empty() && track.cues.empty())) {
-            continue;
-        }
-        picked.push_back(track);
-        if (picked.size() == wanted) {
-            return picked;
-        }
-    }
-    std::cerr << "the fixture offers no " << wanted << " mirrored rekordbox tracks\n";
-    std::exit(1);
-}
-
 bool notesName(const SaveLoopResult &result, const std::vector<QString> &words)
 {
     for (const QString &note : result.notes) {
@@ -355,6 +335,46 @@ void caseThreeTracks()
     std::cout << "case 1 OK\n";
 }
 
+void pointEngineAtTheFiles(const fs::path &mdb);
+std::vector<Track> filesOnStick(const Stick &s);
+const CatalogRowRef *rowIn(const Track &file, const std::string &format);
+
+// One song's rows in all three libraries, folded by the file they name as
+// the Restore page folds them: its rekordbox row as read (what is staged),
+// its Engine row, one with cues, and its OneLibrary row. A restore unit is
+// the rows of one song; rows of others would be left alone as another
+// track's (#626) before the damage is ever looked at.
+struct OneSong
+{
+    Track rekordbox;
+    std::int64_t engineRow = 0;
+    std::string oneLibraryId;
+};
+
+OneSong oneSongInAllThree(const Stick &s)
+{
+    pointEngineAtTheFiles(s.mdb);
+    const std::vector<std::int64_t> engineRows = engineRowsWithCues(s.mdb);
+    const std::vector<Track> rekordbox =
+        seabass::infrastructure::rekordbox::KaitaiRekordboxReader(seabass::pathToUtf8(s.pioneer)).readAll();
+    for (const Track &file : filesOnStick(s)) {
+        const CatalogRowRef *rb = rowIn(file, "rekordbox");
+        const CatalogRowRef *en = rowIn(file, "engine");
+        const CatalogRowRef *ol = rowIn(file, "onelibrary");
+        if (!rb || !en || !ol || file.cuesDamaged
+            || !std::binary_search(engineRows.begin(), engineRows.end(), std::stoll(en->sourceId))) {
+            continue;
+        }
+        for (const Track &row : rekordbox) {
+            if (row.sourceId == rb->sourceId && !row.cues.empty()) {
+                return {row, std::stoll(en->sourceId), ol->sourceId};
+            }
+        }
+    }
+    std::cerr << "the fixture offers no song with cues in all three libraries\n";
+    std::exit(1);
+}
+
 std::shared_ptr<PendingChange> restoreOf(const QString &format, const QString &path, const std::string &sourceId,
                                          const Track &track)
 {
@@ -379,10 +399,11 @@ void caseRestoreUnit(const fs::path &fixtures)
     for (const bool engineFirst : {true, false}) {
         const std::string what = engineFirst ? "case 2a (Engine first)" : "case 2b (rekordbox first)";
         Stick s = freshStick(fixtures, engineFirst ? "restore-a" : "restore-b");
-        const Track track = mirroredTracks(s.pioneer, 1).front();
+        const OneSong song = oneSongInAllThree(s);
+        const Track &track = song.rekordbox;
         const std::vector<std::int64_t> rows = engineRowsWithCues(s.mdb);
-        const std::int64_t damagedRow = rows.at(0);
-        const std::int64_t otherRow = rows.at(1);
+        const std::int64_t damagedRow = song.engineRow;
+        const std::int64_t otherRow = rows.at(0) != damagedRow ? rows.at(0) : rows.at(1);
         damageQuickCues(s.mdb, damagedRow);
         const auto pioneerBefore = snapshot(s.pioneer);
         const auto engineBefore = snapshot(s.engine);
@@ -393,7 +414,7 @@ void caseRestoreUnit(const fs::path &fixtures)
         const QString en = pathToQString(s.engine);
         const auto rekordbox = restoreOf(QStringLiteral("rekordbox"), rb, track.sourceId, track);
         const auto engine = restoreOf(QStringLiteral("engine"), en, std::to_string(damagedRow), track);
-        const auto oneLibrary = restoreOf(QStringLiteral("onelibrary"), rb, "1", track);
+        const auto oneLibrary = restoreOf(QStringLiteral("onelibrary"), rb, song.oneLibraryId, track);
         assert(rekordbox->unitKeys() == engine->unitKeys() && engine->unitKeys() == oneLibrary->unitKeys()
                && "one restore is one unit");
         // A change outside the unit, to show the rest of the save lands.
@@ -435,10 +456,11 @@ void caseRestoreUnitLeftAloneFirst(const fs::path &fixtures)
 {
     const std::string what = "case 2c (rekordbox left alone first)";
     Stick s = freshStick(fixtures, "restore-c");
-    const Track track = mirroredTracks(s.pioneer, 1).front();
+    const OneSong song = oneSongInAllThree(s);
+    const Track &track = song.rekordbox;
     const std::vector<std::int64_t> rows = engineRowsWithCues(s.mdb);
-    const std::int64_t damagedRow = rows.at(0);
-    const std::int64_t otherRow = rows.at(1);
+    const std::int64_t damagedRow = song.engineRow;
+    const std::int64_t otherRow = rows.at(0) != damagedRow ? rows.at(0) : rows.at(1);
     damageQuickCues(s.mdb, damagedRow);
     const auto pioneerBefore = snapshot(s.pioneer);
     const std::string damagedBefore = quickCuesOf(s.mdb, damagedRow);
@@ -456,7 +478,7 @@ void caseRestoreUnitLeftAloneFirst(const fs::path &fixtures)
     const QString en = pathToQString(s.engine);
     const auto rekordbox = restoreOf(QStringLiteral("rekordbox"), rb, track.sourceId, staged);
     const auto engine = restoreOf(QStringLiteral("engine"), en, std::to_string(damagedRow), track);
-    const auto oneLibrary = restoreOf(QStringLiteral("onelibrary"), rb, "1", track);
+    const auto oneLibrary = restoreOf(QStringLiteral("onelibrary"), rb, song.oneLibraryId, track);
     assert(rekordbox->unitKeys() == engine->unitKeys() && engine->unitKeys() == oneLibrary->unitKeys());
     const auto outside =
         std::make_shared<AddCueChange>(QStringLiteral("engine"), en, QString::number(otherRow), 3000.0,
