@@ -1738,6 +1738,156 @@ void anotherBackupPickedAtTheNewCount()
     expect(!r.page->preview().isEmpty() && r.asked == 0 && r.untouched(), r.what + ": compared, not asked" + r.said());
 }
 
+// After a comparison without an answer the target is compared again by itself:
+// when its row in the list turns normal, and after each of two saves. It never
+// answers for the person who has the confirmation open (#637).
+void aSilentTargetIsComparedAgain()
+{
+    enum class Again { TheListTurns, TwoSaves, TheDialogIsOpen };
+    struct Drive
+    {
+        std::atomic<bool> silent{true};
+        std::atomic<bool> listSilent{false};
+        std::atomic<int> hanging{0};
+        std::atomic<int> asked{0};
+    };
+    namespace media = seabass::infrastructure::media;
+    using Page = seabass::gui::RestoreStickBackupController;
+    auto *registry = EditSessionRegistry::instance();
+    for (const Again again : {Again::TheListTurns, Again::TwoSaves, Again::TheDialogIsOpen}) {
+        const std::string what = std::string("compared again, ")
+            + (again == Again::TheListTurns ? "the list turns normal"
+               : again == Again::TwoSaves   ? "two saves"
+                                            : "the dialog is open");
+        Fixture f;
+        f.backUpA(f.archive);
+        const fs::path target = f.root / "TARGET";
+        const QString targetQ = pathToQString(target);
+        writeFile(target / "of-this-stick.txt", "keep me");
+        const auto drive = std::make_shared<Drive>();
+        media::setStandInSticksForTesting([target] {
+            DetectedStick stick;
+            stick.mounted = true;
+            stick.devicePath = "/dev/target1";
+            stick.mountPoint = seabass::pathToUtf8(target);
+            stick.label = "TARGET";
+            return std::vector<DetectedStick>{stick};
+        });
+        media::setStandInDriveAskedForTesting([drive](const std::string &) {
+            ++drive->hanging;
+            seabass::tests::holdUntil("the list's look", [&] { return !drive->listSilent.load(); });
+            --drive->hanging;
+        });
+        Page::setTargetAskedHookForTesting([drive] {
+            ++drive->hanging;
+            ++drive->asked;
+            seabass::tests::holdUntil("the target that does not answer", [&] { return !drive->silent.load(); });
+            --drive->hanging;
+        });
+        EditSessionRegistry::setStickIdentityProbeForTesting([target](const QString &root) {
+            EditSessionRegistry::ProbedIdentity stick;
+            stick.strong = seabass::gui::pathFromQString(root) == target;
+            stick.id = stick.strong ? QStringLiteral("uuid-T") : QString();
+            return stick;
+        });
+        const QString id = QStringLiteral("compared-again");
+        {
+            Page page;
+            int askedAgain = 0;
+            QObject::connect(&page, &Page::confirmAgain, &page, [&] { ++askedAgain; });
+            const auto until = [&](const std::function<bool()> &done, const std::string &step) {
+                expect(seabass::tests::waitUntil([&] { return !page.busy() && done(); }),
+                       what + ": " + step + " (" + page.errorMessage().toStdString() + ")");
+            };
+            const auto compared = [&] { return !page.preview().isEmpty() && page.errorMessage().isEmpty(); };
+            const auto answers = [&] {
+                driveAnswersWithinMs = seabass::tests::HangLimitMs;
+                drive->silent = false;
+                expect(seabass::tests::waitUntil([&] { return drive->hanging == 0; }), what + ": the looks end");
+            };
+            until([&] { return !page.disks().isEmpty(); }, "listed");
+            page.setArchivePath(pathToQString(f.archive));
+            driveAnswersWithinMs = 500;
+
+            if (again == Again::TheListTurns) {
+                page.analyze(targetQ);
+                until([&] { return page.canTryAgain(); }, "the comparison ends");
+                media::driveListedWithinMs = 300;
+                drive->listSilent = true;
+                page.refresh();
+                until([&] { return page.disks().front().toMap().value(QStringLiteral("silent")).toBool(); }, "listed as silent");
+                expect(page.canTryAgain() && drive->asked == 1, what + ": nothing is compared while it is silent");
+                media::driveListedWithinMs = seabass::tests::HangLimitMs;
+                drive->listSilent = false;
+                // The list turns, but the comparison gets no answer again: said, and not tried on and on.
+                until([&] { return drive->asked == 2 && page.canTryAgain(); }, "compared as the row turns");
+                page.refresh();
+                (void)seabass::tests::waitUntil([] { return false; }, 1000);
+                expect(drive->asked == 2 && page.canTryAgain(), what + ": once for each turn");
+                answers();
+                page.tryAgain();
+                until(compared, "compared");
+            } else if (again == Again::TwoSaves) {
+                auto *session = registry->openSession(id, QStringLiteral("TARGET"), pathToQString(target / "PIONEER"));
+                const auto save = [&] {
+                    const auto mayEnd = std::make_shared<std::atomic<bool>>(false);
+                    expect(session->stage(std::make_unique<HeldChange>(mayEnd)), what + ": staged");
+                    session->saveInBackground();
+                    expect(session->writing(), what + ": the save runs");
+                    return mayEnd;
+                };
+                const auto saysSaving = [&] {
+                    return page.canTryAgain() && page.errorMessage().contains(QStringLiteral("Seabass is still saving."));
+                };
+                const auto first = save();
+                page.analyze(targetQ);
+                until(saysSaving, "said during the first save");
+                *first = true;
+                expect(seabass::tests::waitUntil([&] { return !session->writing() && drive->asked == 2; }),
+                       what + ": compared after the first save");
+                const auto second = save();
+                until(saysSaving, "no answer, said during the second save");
+                expect(drive->asked == 2, what + ": one comparison for the first save");
+                answers();
+                *second = true;
+                until(compared, "compared after the second save");
+                expect(drive->asked == 3, what + ": and one for the second");
+                expect(seabass::tests::waitUntil([&] { return !session->writing(); }), what + ": the save ends");
+                registry->closeSession(id);
+            } else {
+                drive->silent = false;
+                page.analyze(targetQ);
+                until([&] { return page.preview().value(QStringLiteral("extras")).toInt() == 1; }, "compared at first");
+                drive->silent = true;
+                expect(!registry
+                            ->enterDirectWrite(id, QStringLiteral("STICK"), EditSessionRegistry::HoldKind::Plain, true,
+                                               QStringLiteral("restore"), targetQ)
+                            .has_value(),
+                       what + ": the write is held");
+                page.confirming();
+                page.restore(targetQ, true);
+                expect(page.canTryAgain() && !page.busy(), what + ": Restore got no answer");
+                page.confirming();  // the dialog is open again, for one file
+                writeFile(target / "came-since.txt", "keep me too");
+                answers();
+                registry->leaveDirectWrite(id);
+                until([&] { return page.preview().value(QStringLiteral("extras")).toInt() == 2; }, "compared by itself");
+                expect(askedAgain == 0 && !page.restoring(), what + ": nothing is answered for the person");
+                page.restore(targetQ, true);
+                until([&] { return askedAgain != 0; }, "accepted, it asks again: two files now");
+                expect(askedAgain == 1 && fs::exists(target / "came-since.txt"), what + ": asked once, nothing removed");
+            }
+            expect(fs::exists(target / "of-this-stick.txt") && !fs::exists(target / "PIONEER"), what + ": nothing is restored by itself");
+        }
+        driveAnswersWithinMs = 30000;
+        media::driveListedWithinMs = 3000;
+        Page::setTargetAskedHookForTesting({});
+        EditSessionRegistry::setStickIdentityProbeForTesting({});
+        media::setStandInDriveAskedForTesting({});
+        media::setStandInSticksForTesting({});
+    }
+}
+
 // Unsaved changes stay while their stick does not answer (#637), and are only
 // spoken of as those of a pulled stick when it really is pulled.
 void aSilentStickKeepsItsChanges()
@@ -2110,6 +2260,7 @@ int main(int argc, char **argv)
     anotherBackupPickedAtTheNewCount();
     aDriveThatDoesNotAnswer();
     aSilentTargetThatIsWritten();
+    aSilentTargetIsComparedAgain();
     aSilentStickKeepsItsChanges();
     pulledCloneRunsAgainWhenTheStickIsBack();
     pullHeardLateCountsOnlyWhenTheBackupBrokeOff();

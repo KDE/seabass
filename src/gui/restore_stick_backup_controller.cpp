@@ -366,8 +366,14 @@ void RestoreStickBackupController::onDisks(std::vector<application::DetectedStic
     for (const auto &disk : found) {
         disks.push_back(diskToVariant(disk));
     }
+    const bool wasSilent = listedAsSilent(m_silentTarget);
     m_disks = std::move(disks);
     emit disksChanged();
+    // It answers again: compared once, as its row turns. While it is written
+    // the end of that write does it (onWritesChanged()).
+    if (wasSilent && !m_silentWhileSaving && labelInList(m_silentTarget) && !listedAsSilent(m_silentTarget)) {
+        tryAgain();
+    }
     // A listing that worked takes its own error away, and no other (a restore's, a mount's).
     if (!m_listError.isEmpty() && m_errorMessage == m_listError) {
         setErrorMessage({});
@@ -571,6 +577,14 @@ std::optional<QString> RestoreStickBackupController::labelInList(const QString &
         }
     }
     return std::nullopt;
+}
+
+bool RestoreStickBackupController::listedAsSilent(const QString &targetRoot) const
+{
+    return !targetRoot.isEmpty() && std::any_of(m_disks.begin(), m_disks.end(), [&](const QVariant &disk) {
+        const QVariantMap map = disk.toMap();
+        return map["mountPoint"].toString() == targetRoot && map["silent"].toBool();
+    });
 }
 
 bool RestoreStickBackupController::savingTo(const QString &targetRoot) const

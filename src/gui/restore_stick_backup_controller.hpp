@@ -330,6 +330,7 @@ private:
     // The words follow what is written there, and when that is done the
     // target is compared again.
     void onWritesChanged();
+    bool listedAsSilent(const QString &targetRoot) const;
     // Which stick the target is, asked on the GUI thread and so not for long.
     // Unset: no answer, which has been said.
     std::optional<std::pair<QString, application::StickIdentity>> stickOrSaySilent(const QString &targetRoot);
