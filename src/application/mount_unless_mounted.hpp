@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <functional>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -38,18 +39,13 @@ struct MountOutcome
 inline MountOutcome mountUnlessMounted(RemovableMediaLocator &locator, RemovableMediaMounter &mounter,
                                        const std::string &devicePath)
 {
-    bool present = false;
-    for (const DetectedStick &stick : locator.detect()) {
-        if (stick.devicePath == devicePath) {
-            if (stick.mounted) {
-                return {true, false, {}};
-            }
-            present = true;
-            break;
-        }
-    }
-    if (!present) {
+    // Of this drive only: another one may not answer (#637).
+    const std::optional<DetectedStick> stick = locator.onDevice(devicePath);
+    if (!stick) {
         return {false, false, "The stick is no longer there."};
+    }
+    if (stick->mounted) {
+        return {true, false, {}};
     }
     MountOutcome outcome;
     outcome.success = mounter.mount(devicePath, outcome.errorMessage).has_value();

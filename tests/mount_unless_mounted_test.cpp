@@ -112,6 +112,29 @@ int main()
         assert(rig.mounter.mounts == 0);
     }
 
+    // 5. Another drive does not answer (#637): only the one to be mounted is
+    //    asked, never all of them.
+    {
+        struct OnlyThatOne : FakeLocator
+        {
+            std::string asked;
+            std::vector<DetectedStick> detect() override
+            {
+                assert(false && "every drive was asked");
+                return {};
+            }
+            std::optional<DetectedStick> onDevice(const std::string &devicePath) override
+            {
+                asked = devicePath;
+                return ofDevice(FakeLocator::detect(), devicePath);
+            }
+        } locator;
+        FakeMounter mounter;
+        mounter.locator = &locator;
+        const auto outcome = mountUnlessMounted(locator, mounter, "/dev/disk4s1");
+        assert(outcome.success && outcome.mountedHere && locator.asked == "/dev/disk4s1");
+    }
+
     // Unmounting keeps trying before it reports a refusal: a stick busy
     // for a moment unmounts on the third attempt and nothing is said.
     {
