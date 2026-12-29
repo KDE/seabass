@@ -18,10 +18,9 @@ namespace seabass::infrastructure::rekordbox
 // memory cues (hotCueNumber == 0, per the kaitai spec's own
 // classification: a cue_extended_entry_t is only "hot" when its
 // hot_cue field is nonzero, regardless of which list/section it's in).
-// Freshly encoded entries carry no comment (the byte shape validated
-// against real rekordbox-written entries has an empty one). Entries read
-// from a file keep their exact bytes in rawBytes, and the encoder writes
-// those back verbatim: a rewrite that replaces the whole list must not
+// Freshly encoded entries carry no comment unless they are given a name.
+// Entries read from a file keep their exact bytes in rawBytes, and the
+// encoder writes those back verbatim: a rewrite that replaces the whole list must not
 // flatten the comment, legacy colour id or loop of a cue it did not
 // touch, which is what every save used to do.
 struct RawHotCueEntry
@@ -38,7 +37,30 @@ struct RawHotCueEntry
     // present, encodeHotCues() appends it unchanged instead of encoding
     // the fields above.
     std::string rawBytes;
+    // The cue's name for a freshly encoded entry (UTF-8), written as the
+    // entry's comment; empty, none. An entry with stored bytes takes a
+    // name through withComment().
+    std::string comment;
 };
+
+// A cue name as an entry's comment stores it: UTF-16BE with one NUL
+// character after it, as rekordbox writes it; nothing for an empty name.
+std::string anlzCommentBytes(const std::string &utf8);
+
+// `entry` named `utf8` (its comment): an entry with stored bytes keeps
+// every byte but the comment and the two lengths it changes (len_entry,
+// len_comment), so the colour and whatever follows the comment are as
+// they were; one without takes the name for its fresh encoding. Throws
+// when the stored bytes do not hold together (a comment longer than the
+// entry).
+RawHotCueEntry withComment(RawHotCueEntry entry, const std::string &utf8);
+
+// Whether an entry's comment is `utf8` (as anlzCommentBytes() writes
+// it). An entry without stored bytes compares its `comment`.
+bool hasComment(const RawHotCueEntry &entry, const std::string &utf8);
+
+// An entry's name as text.
+std::string commentOf(const RawHotCueEntry &entry);
 
 // cue_list_type values for the PCO2 section's `type` field -- which of
 // the two independent cue lists (hot cues vs memory cues) a given PCO2

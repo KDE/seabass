@@ -4,6 +4,7 @@
 
 #include "domain/track_matching.hpp"
 
+#include "domain/engine_pad_colours.hpp"
 #include "domain/matching_policy.hpp"
 
 #include <algorithm>
@@ -292,6 +293,73 @@ std::vector<CuePoint> keepExistingColours(std::vector<CuePoint> incoming, const 
         }
     }
     return incoming;
+}
+
+namespace
+{
+
+// A colour a DJ gave the cue: not none, not black, and on Engine's side not
+// the pad's default.
+bool isChosenColour(const CuePoint &cue, bool onEngine)
+{
+    return !cue.color.empty() && cue.color != "#000000"
+        && !(onEngine && cue.kind == CuePoint::Kind::Hot && isEngineDefaultPadColourHex(cue.hotCueNumber, cue.color));
+}
+
+// The one of `cues` that is `cue`: same kind, pad and place. Null: none is.
+const CuePoint *sameCueAmong(const std::vector<CuePoint> &cues, const CuePoint &cue, double toleranceMs)
+{
+    const CuePoint *found = nullptr;
+    for (const CuePoint &other : cues) {
+        if (other.kind != cue.kind || (cue.kind == CuePoint::Kind::Hot && other.hotCueNumber != cue.hotCueNumber)
+            || !sameCuePlace(other, cue, toleranceMs)) {
+            continue;
+        }
+        if (found == nullptr || std::abs(other.positionMs - cue.positionMs) < std::abs(found->positionMs - cue.positionMs)) {
+            found = &other;
+        }
+    }
+    return found;
+}
+
+}  // namespace
+
+std::vector<CuePoint> bringNamesAndColours(std::vector<CuePoint> written, const std::vector<CuePoint> &fromSource,
+                                           double toleranceMs, bool sourceIsEngine)
+{
+    for (CuePoint &cue : written) {
+        const CuePoint *source = sameCueAmong(fromSource, cue, toleranceMs);
+        if (source == nullptr) {
+            continue;
+        }
+        if (isTypedCueName(*source)) {
+            cue.comment = source->comment;
+        }
+        if (isChosenColour(*source, sourceIsEngine)) {
+            cue.color = source->color;
+        }
+    }
+    return written;
+}
+
+std::vector<CuePoint> keepNamesAndColours(std::vector<CuePoint> written, const std::vector<CuePoint> &onTarget,
+                                          double toleranceMs, bool targetIsEngine,
+                                          const std::function<LabelsBrought(const CuePoint &)> &brought)
+{
+    for (CuePoint &cue : written) {
+        const LabelsBrought brings = brought(cue);
+        cue.nameDecided = brings.name && isTypedCueName(cue);
+        const CuePoint *had = sameCueAmong(onTarget, cue, toleranceMs);
+        if (had == nullptr) {
+            continue;
+        }
+        cue.comment = keptCueName(*had, cue);
+        const bool takes = isChosenColour(cue, !targetIsEngine);
+        if (isChosenColour(*had, targetIsEngine) ? !(takes && brings.color) : cue.color.empty()) {
+            cue.color = had->color == "#000000" ? std::string() : had->color;  // black is none
+        }
+    }
+    return written;
 }
 
 bool cueSetsEqual(const std::vector<CuePoint> &a, const std::vector<CuePoint> &b, double toleranceMs)

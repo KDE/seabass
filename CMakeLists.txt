@@ -3898,6 +3898,17 @@ if(TARGET seabass_edit)
     endif()
     add_test(NAME sync_mirror_claim_test COMMAND sync_mirror_claim_test)
 
+    # #549: a sync keeps the names typed in the library it writes to.
+    add_executable(sync_kept_names_test tests/sync_kept_names_test.cpp)
+    target_include_directories(sync_kept_names_test PRIVATE src)
+    target_compile_definitions(sync_kept_names_test PRIVATE
+        SEABASS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(sync_kept_names_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB)
+    if(NOT WIN32)
+        target_link_libraries(sync_kept_names_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    add_test(NAME sync_kept_names_test COMMAND sync_kept_names_test)
+
     add_executable(onelibrary_wal_checkpoint_test tests/onelibrary_wal_checkpoint_test.cpp)
     target_include_directories(onelibrary_wal_checkpoint_test PRIVATE src)
     target_compile_definitions(onelibrary_wal_checkpoint_test PRIVATE

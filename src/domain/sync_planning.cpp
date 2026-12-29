@@ -1184,6 +1184,30 @@ std::string describeNoPadLeft(const std::vector<CuePoint> &noPad, const std::vec
 
 }  // namespace
 
+namespace
+{
+
+// Every write of the plan with the names and colours of the cues it keeps
+// (#549): the target's own where nothing was asked, the picked side's in an
+// answer to a question.
+void keepLabels(SyncPlan &plan)
+{
+    const auto onto = [&](std::vector<CuePoint> &cues, bool a, bool answer) {
+        const Track &target = a ? plan.match.trackA : plan.match.trackB;
+        const Track &source = a ? plan.match.trackB : plan.match.trackA;
+        cues = bringNamesAndColours(std::move(cues), source.cues, plan.positionToleranceMs, source.format == "engine");
+        cues = keepNamesAndColours(std::move(cues), target.cues, plan.positionToleranceMs, target.format == "engine",
+                                   [&](const CuePoint &) { return LabelsBrought{answer, answer}; });
+    };
+    if (plan.direction != SyncPlan::Direction::None) {
+        onto(plan.cuesToApply, plan.direction == SyncPlan::Direction::ToA, false);
+    }
+    onto(plan.cuesIfAWins, false, true);
+    onto(plan.cuesIfBWins, true, true);
+}
+
+}  // namespace
+
 SyncPlan SyncPlanner::plan(const SyncMatch &original, std::chrono::system_clock::time_point /*mtimeA*/,
                             std::chrono::system_clock::time_point /*mtimeB*/)
 {
@@ -1406,6 +1430,7 @@ SyncPlan SyncPlanner::plan(const SyncMatch &original, std::chrono::system_clock:
             }
         }
     }
+    keepLabels(result);
     return result;
 }
 

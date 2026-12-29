@@ -31,6 +31,205 @@ Track makeTrack(std::string id, std::string filename, double duration, std::vect
     return t;
 }
 
+// Printing checks, so a build without asserts still fails: each prints
+// FAILED with its name, and main returns non-zero.
+namespace moved_loop
+{
+
+int failures = 0;
+
+void check(bool ok, const std::string &name, const std::string &what)
+{
+    if (!ok) {
+        ++failures;
+        std::cerr << "FAILED " << name << ": " << what << "\n";
+    }
+}
+
+CuePoint hot(int pad, double ms)
+{
+    CuePoint c;
+    c.kind = CuePoint::Kind::Hot;
+    c.hotCueNumber = pad;
+    c.positionMs = ms;
+    return c;
+}
+
+CuePoint loop(int pad, double ms, double endMs)
+{
+    CuePoint c = hot(pad, ms);
+    c.isLoop = true;
+    c.loopEndMs = endMs;
+    return c;
+}
+
+Track side(const std::string &format, std::vector<CuePoint> cues)
+{
+    Track t = makeTrack(format == "engine" ? "e1" : "r1", "Nachtfahrt.mp3", 240.0, std::move(cues), "Nachtfahrt",
+                        "Seabass Test");
+    t.format = format;
+    t.bpm = 128.0;
+    return t;
+}
+
+SyncPlan planOf(const Track &x, const Track &e, bool engineIsA)
+{
+    const auto now = std::chrono::system_clock::now();
+    return engineIsA ? SyncPlanner::plan(SyncMatch{e, x}, now, now) : SyncPlanner::plan(SyncMatch{x, e}, now, now);
+}
+
+// What each answer writes, named by the side it goes onto.
+const std::vector<CuePoint> &ontoX(const SyncPlan &plan, bool engineIsA)
+{
+    return engineIsA ? plan.cuesIfAWins : plan.cuesIfBWins;
+}
+const std::vector<CuePoint> &ontoE(const SyncPlan &plan, bool engineIsA)
+{
+    return engineIsA ? plan.cuesIfBWins : plan.cuesIfAWins;
+}
+SyncPlan::Direction toX(bool engineIsA)
+{
+    return engineIsA ? SyncPlan::Direction::ToB : SyncPlan::Direction::ToA;
+}
+SyncPlan::Direction toE(bool engineIsA)
+{
+    return engineIsA ? SyncPlan::Direction::ToA : SyncPlan::Direction::ToB;
+}
+
+}  // namespace moved_loop
+
+// #549: a cue a sync keeps has the name and colour the DJ gave it on the
+// track written onto; the picked side's where a question was answered.
+namespace kept_labels
+{
+using namespace moved_loop;
+
+CuePoint named(CuePoint cue, const std::string &name, const std::string &colour)
+{
+    cue.comment = name;
+    cue.color = colour;
+    return cue;
+}
+
+std::string label(const std::vector<CuePoint> &cues, int pad)
+{
+    for (const CuePoint &cue : cues) {
+        if (cue.kind == CuePoint::Kind::Hot && cue.hotCueNumber == pad) {
+            return cue.comment + "|" + cue.color;
+        }
+    }
+    return "no cue";
+}
+
+void is(const std::vector<CuePoint> &cues, int pad, const std::string &want, const std::string &name, bool engineIsA)
+{
+    const std::string got = label(cues, pad);
+    check(got == want, std::string("#549, ") + (engineIsA ? "Engine first: " : "Engine second: ") + name,
+          "pad " + std::to_string(pad) + " is " + got + ", not " + want);
+}
+
+void run(bool engineIsA)
+{
+    const std::string red = "#FF0000";
+    const std::string green = "#00FF00";
+    const std::string engines1 = "#F4D338";  // Engine's default for pad 1
+    const CuePoint one = hot(1, 5000.0);
+    const CuePoint two = hot(2, 20000.0);
+
+    // Nothing asked, onto Engine, which has no memory cue.
+    CuePoint start;
+    start.positionMs = 1500.0;
+    const auto filledE = [&](const CuePoint &x1, const CuePoint &e1) {
+        const SyncPlan plan = planOf(side("rekordbox", {x1, start}), side("engine", {e1}), engineIsA);
+        check(plan.direction == toE(engineIsA) && !plan.needsChoice, "#549", "the memory cue goes onto Engine");
+        // Written, it is settled: the names that still differ list nothing.
+        const SyncPlan again =
+            planOf(side("rekordbox", {x1, start}), side("engine", plan.cuesToApply), engineIsA);
+        check(again.kind == SyncPlan::Kind::AlreadyConsistent, "#549", "a second Sync finds nothing");
+        return plan.cuesToApply;
+    };
+    is(filledE(named(one, "Theirs", red), named(one, "Drop", green)), 1, "Drop|" + green, "Engine's stay", engineIsA);
+    is(filledE(one, named(one, "Drop", green)), 1, "Drop|" + green, "nothing clears nothing", engineIsA);
+    is(filledE(named(one, "1.1Bars", ""), named(one, "Drop", engines1)), 1, "Drop|" + engines1, "a label over a name",
+       engineIsA);
+    is(filledE(named(one, "Theirs", red), named(one, "Cue 1", engines1)), 1, "Theirs|" + red, "Engine's defaults go",
+       engineIsA);
+    is(filledE(one, named(one, "Cue 1", engines1)), 1, "Cue 1|" + engines1, "Engine's defaults over nothing", engineIsA);
+    is(filledE(named(one, "Theirs", red), named(one, "", "")), 1, "Theirs|" + red, "none there", engineIsA);
+
+    // Nothing asked, onto rekordbox.
+    const auto filledX = [&](const CuePoint &x1, const CuePoint &e1) {
+        const SyncPlan plan = planOf(side("rekordbox", {x1}), side("engine", {e1, named(two, "New", red)}), engineIsA);
+        check(plan.direction == toX(engineIsA) && !plan.needsChoice, "#549", "pad 2 goes onto rekordbox");
+        is(plan.cuesToApply, 2, "New|" + red, "a new pad brings its own", engineIsA);
+        return plan.cuesToApply;
+    };
+    is(filledX(named(one, "Drop", green), named(one, "Theirs", red)), 1, "Drop|" + green, "rekordbox's stay", engineIsA);
+    is(filledX(named(one, "Drop", green), one), 1, "Drop|" + green, "nothing clears rekordbox's", engineIsA);
+    is(filledX(one, named(one, "Theirs", red)), 1, "Theirs|" + red, "none in rekordbox", engineIsA);
+    is(filledX(one, named(one, "Cue 1", engines1)), 1, "|", "Engine's defaults stay in Engine", engineIsA);
+    is(filledX(named(one, "1.1Bars", "#000000"), named(one, "Theirs", red)), 1, "Theirs|" + red, "rekordbox's label",
+       engineIsA);
+
+    // A loop, and a memory cue.
+    {
+        const CuePoint l = loop(3, 30000.0, 32000.0);
+        const SyncPlan plan = planOf(side("rekordbox", {named(l, "Theirs", red), start}),
+                                     side("engine", {named(l, "Roll", green)}), engineIsA);
+        check(plan.direction == toE(engineIsA), "#549", "a loop: onto Engine");
+        is(plan.cuesToApply, 3, "Roll|" + green, "a loop's", engineIsA);
+        CuePoint m;
+        m.positionMs = 40000.0;
+        const SyncPlan memory = planOf(side("rekordbox", {named(m, "Intro", green)}),
+                                       side("engine", {named(hot(1, 40000.0), "Theirs", red), named(two, "New", red)}),
+                                       engineIsA);
+        const std::vector<CuePoint> &onto = memory.direction == toX(engineIsA) ? memory.cuesToApply
+                                                                               : ontoX(memory, engineIsA);
+        const auto found = std::find_if(onto.begin(), onto.end(),
+                                        [](const CuePoint &c) { return c.kind == CuePoint::Kind::Memory; });
+        check(found != onto.end() && found->comment == "Intro" && found->color == green, "#549", "a memory cue's");
+    }
+
+    // A question: pad 2 is elsewhere on each side.
+    const auto asked = [&](const CuePoint &x1, const CuePoint &e1) {
+        const SyncPlan plan = planOf(side("rekordbox", {x1, two}),
+                                     side("engine", {e1, named(hot(2, 60000.0), "Old", green)}), engineIsA);
+        check(plan.needsChoice, "#549", "pad 2 is asked about");
+        is(ontoE(plan, engineIsA), 2, "|" + green, "a cue that moved keeps no name", engineIsA);
+        return plan;
+    };
+    {
+        const SyncPlan plan = asked(named(one, "Theirs", red), named(one, "Drop", green));
+        is(ontoE(plan, engineIsA), 1, "Theirs|" + red, "rekordbox picked", engineIsA);
+        is(ontoX(plan, engineIsA), 1, "Drop|" + green, "Engine picked", engineIsA);
+        for (const std::vector<CuePoint> *cues : {&plan.cuesIfAWins, &plan.cuesIfBWins}) {
+            check(std::any_of(cues->begin(), cues->end(),
+                              [](const CuePoint &c) { return c.hotCueNumber == 1 && c.nameDecided; }),
+                  "#549", "the writers are told the name was decided on");
+        }
+    }
+    {
+        const SyncPlan plan = asked(one, named(one, "Drop", green));
+        is(ontoE(plan, engineIsA), 1, "Drop|" + green, "rekordbox picked, which has none", engineIsA);
+    }
+    {
+        const SyncPlan plan = asked(named(one, "1.1Bars", ""), named(one, "Drop", green));
+        is(ontoE(plan, engineIsA), 1, "Drop|" + green, "rekordbox picked, which has only its label", engineIsA);
+    }
+    {
+        const SyncPlan plan = asked(named(one, "Drop", green), named(one, "Cue 1", engines1));
+        is(ontoX(plan, engineIsA), 1, "Drop|" + green, "Engine picked, which has only its defaults", engineIsA);
+    }
+
+    // Names and colours alone are no difference.
+    check(planOf(side("rekordbox", {named(one, "Theirs", red)}), side("engine", {named(one, "Drop", green)}), engineIsA)
+                  .kind
+              == SyncPlan::Kind::AlreadyConsistent,
+          "#549", "names alone list nothing");
+}
+
+}  // namespace kept_labels
+
 int main()
 {
     auto now = system_clock::now();
@@ -1317,14 +1516,17 @@ int main()
             e.cues = plan.cuesToApply;
             settled(r, e);
         }
-        // A choice about another pad: both sides' writes keep the target's.
+        // A choice about another pad: both sides' writes keep the target's
+        // cue. rekordbox picked, it gets the name and colour typed there;
+        // Engine's are only automatic ones (#549).
         {
             const CuePoint other{CuePoint::Kind::Hot, 1, 180.0, "#F4D338", "1.1Bars"};
             const Track r = side("rekordbox", 122.0, {bar, hot(6, 100000.0)});
             const Track e = side("engine", 122.0, {other, hot(6, 120000.0)});
             const auto plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
             assert(plan.needsChoice && plan.reasonText == "Pad 6: rekordbox 1:40.000, Engine 2:00.000");
-            assert(has(plan.cuesIfAWins, other) && has(plan.cuesIfBWins, bar));
+            const CuePoint otherNamed{CuePoint::Kind::Hot, 1, 180.0, "#FF0017", "Intro"};
+            assert(has(plan.cuesIfAWins, otherNamed) && has(plan.cuesIfBWins, bar));
             Track written = e;
             written.cues = plan.cuesIfAWins;
             settled(r, written);
@@ -1776,6 +1978,14 @@ int main()
                    != std::string::npos
                && "said with its pads");
         std::cout << "case (all eight Engine pads taken: no pad left, said, no tempo) OK\n";
+    }
+
+    for (const bool engineIsA : {false, true}) {
+        kept_labels::run(engineIsA);
+    }
+    if (moved_loop::failures > 0) {
+        std::cerr << moved_loop::failures << " kept label checks FAILED\n";
+        return 1;
     }
 
     std::cout << "all cases passed\n";

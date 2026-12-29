@@ -40,6 +40,10 @@ struct CuePoint
     // needing an update for an unrelated field.
     bool isLoop = false;
     double loopEndMs = 0.0;  // meaningful only when isLoop
+    // Set by a cue sync, for the writers (#549): the DJ picked this cue's
+    // side in a question and it has a typed name, so the name goes over the
+    // one the target has. Unset, a typed name there stays (keptCueName()).
+    bool nameDecided = false;
 };
 
 // A cue comment as Seabass keeps it: without trailing NUL characters.
@@ -55,6 +59,58 @@ inline std::string withoutTrailingNuls(std::string text)
         text.pop_back();
     }
     return text;
+}
+
+// "Cue 3" or "Loop 3" on pad 3: what Engine OS calls a cue nobody named
+// (the cue-offsets fixture, WHALESHARK2).
+inline bool isEngineDefaultCueName(const CuePoint &cue)
+{
+    const std::string pad = std::to_string(cue.hotCueNumber);
+    const std::string name = withoutTrailingNuls(cue.comment);
+    return cue.kind == CuePoint::Kind::Hot && (name == "Cue " + pad || name == "Loop " + pad);
+}
+
+// "1.1Bars": what rekordbox calls a hot cue it set itself.
+inline bool isRekordboxAutomaticCueName(const std::string &comment)
+{
+    const std::string name = withoutTrailingNuls(comment);
+    const std::size_t dot = name.find('.');
+    const auto digit = [&](std::size_t i) { return name[i] >= '0' && name[i] <= '9'; };
+    if (dot == std::string::npos || dot == 0 || name.size() != dot + 6 || name.compare(dot + 2, 4, "Bars") != 0) {
+        return false;
+    }
+    for (std::size_t i = 0; i < dot; ++i) {
+        if (!digit(i)) {
+            return false;
+        }
+    }
+    return digit(dot + 1);
+}
+
+// Whether a DJ gave the cue its name: it has one, and it is none a program
+// gives by itself. A loop's "Loop 3" counts as Engine's on any pad: a sync
+// may put the loop on another pad than Engine has it on (#516).
+inline bool isTypedCueName(const CuePoint &cue)
+{
+    const std::string name = withoutTrailingNuls(cue.comment);
+    const bool loopName = cue.isLoop && name.size() == 6 && name.compare(0, 5, "Loop ") == 0 && name[5] >= '1'
+        && name[5] <= '8';
+    return !name.empty() && !loopName && !isEngineDefaultCueName(cue) && !isRekordboxAutomaticCueName(name);
+}
+
+// The name a cue the target keeps has after a sync wrote `written` over it
+// (#549). A typed one stays unless the DJ decided for the written one
+// (nameDecided). Any other gives way to a typed one, and to rekordbox's own
+// label where there is none or only Engine's "Cue 3". Never cleared.
+inline std::string keptCueName(const CuePoint &onTarget, const CuePoint &written)
+{
+    const std::string had = withoutTrailingNuls(onTarget.comment);
+    const std::string name = withoutTrailingNuls(written.comment);
+    if (isTypedCueName(written)) {
+        return isTypedCueName(onTarget) && !written.nameDecided ? had : name;
+    }
+    const bool nothingSaid = !isTypedCueName(onTarget) && !isRekordboxAutomaticCueName(had);
+    return isRekordboxAutomaticCueName(name) && nothingSaid ? name : had;
 }
 
 // Whether Engine can hold this memory cue. Engine keeps one memory-style

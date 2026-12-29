@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -20,6 +21,7 @@
 #include <stdexcept>
 
 #include "application/path_key.hpp"
+#include "domain/cue_tolerance.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
@@ -406,6 +408,7 @@ void OneLibraryCueWriter::writeCuesForPath(const std::string &filePath, const st
     };
     try {
         rekordbox::RekordboxCueWriter fileWriter(m_anlzRoot);
+        fileWriter.setKeepsTypedNames(m_keepsTypedNames);
         for (const std::string &analysisFile : analysisFilesOf(db, contentIds, hasAnalysisPathColumn(db))) {
             std::error_code ec;
             if (!fs::is_regular_file(pathFromUtf8(rekordbox::extAnlzPath(m_anlzRoot, analysisFile)), ec)) {
@@ -447,13 +450,37 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
     // whole-set rewrite used to reset every cue to colour 0. A cue that
     // keeps its slot and position keeps its colour.
     std::map<int64_t, std::map<std::pair<int64_t, int64_t>, int64_t>> coloursByContentId;
+    // And its name: this table can name a cue the list knows without one, or
+    // with another, as the list was made from the analysis file (#549).
+    std::map<int64_t, std::vector<CuePoint>> hadByContentId;
     for (int64_t contentId : contentIds) {
-        SqlCipherStatement colours(db, "SELECT kind, inUsec, colorTableIndex FROM cue WHERE content_id = ?");
+        SqlCipherStatement colours(db, "SELECT kind, inUsec, colorTableIndex, outUsec, isActiveLoop, cueComment FROM cue "
+                                       "WHERE content_id = ?");
         colours.bindInt64(1, contentId);
         while (colours.step()) {
             coloursByContentId[contentId][{colours.columnInt64(0), colours.columnInt64(1)}] = colours.columnInt64(2);
+            CuePoint had;
+            had.kind = colours.columnInt64(0) > 0 ? CuePoint::Kind::Hot : CuePoint::Kind::Memory;
+            had.hotCueNumber = static_cast<int>(colours.columnInt64(0));
+            had.positionMs = static_cast<double>(colours.columnInt64(1)) / 1000.0;
+            had.loopEndMs = static_cast<double>(colours.columnInt64(3)) / 1000.0;
+            had.isLoop = colours.columnInt64(4) != 0 || had.loopEndMs > had.positionMs;
+            had.comment = colours.columnText(5);
+            hadByContentId[contentId].push_back(std::move(had));
         }
     }
+    const auto nameFor = [&](const CuePoint &cue, int64_t contentId) {
+        const CuePoint *had = nullptr;
+        for (const CuePoint &other : hadByContentId[contentId]) {
+            if (m_keepsTypedNames && other.kind == cue.kind
+                && (cue.kind == CuePoint::Kind::Memory || other.hotCueNumber == cue.hotCueNumber)
+                && domain::sameCuePlace(other, cue, domain::CueFallbackToleranceMs)
+                && (had == nullptr || std::abs(other.positionMs - cue.positionMs) < std::abs(had->positionMs - cue.positionMs))) {
+                had = &other;
+            }
+        }
+        return had == nullptr ? cue.comment : domain::keptCueName(*had, cue);
+    };
 
     db.exec("BEGIN IMMEDIATE;");
     try {
@@ -507,7 +534,7 @@ void OneLibraryCueWriter::writeCueRows(SqlCipherDb &db, const std::vector<int64_
                     insert.bindInt64(3, knownColour == colorByKindAndPosition.end() ? 0 : knownColour->second);
                     // Never rekordbox's trailing NUL (#100), whatever the
                     // cue came through.
-                    const std::string comment = domain::withoutTrailingNuls(cue.comment);
+                    const std::string comment = domain::withoutTrailingNuls(nameFor(cue, contentId));
                     if (comment.empty()) {
                         insert.bindNull(4);
                     } else {

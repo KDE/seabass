@@ -49,6 +49,8 @@ struct SyncFormatWriter
         if (format == "rekordbox") {
             rekordbox = std::make_unique<infrastructure::rekordbox::RekordboxCueWriter>(session.realRoot(),
                                                                                             pathIndex);
+            // Shared by every sync change of the save, all of which want it.
+            rekordbox->setKeepsTypedNames(true);
         } else if (format == "engine") {
             engine = std::make_unique<infrastructure::engine::LibdjinteropEngineCueWriter>(session.writeRoot());
             // The scratch copy holds the database, not the audio.
@@ -228,6 +230,8 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
         // "does not list this file; nothing to mirror" -- so the line
         // #14 wanted to assert on can actually carry that weight.
         if (!tgt.filePath.empty() && infrastructure::onelibrary::OneLibraryCueWriter::existsFor(catalogPath)) {
+            // Its table may name the cue otherwise than the analysis file.
+            const infrastructure::onelibrary::KeepsTypedNames keepsNames(sharedOneLibraryWriter(ctx, catalogPath));
             const QString failed =
                 mirrorCuesOrExplain(sharedOneLibraryWriter(ctx, catalogPath), tgt.filePath, m_plan.cuesToApply, ctx,
                                     "sync", QStringLiteral("write the cues for \"%1\"")
@@ -239,6 +243,7 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
     } else if (targetFormat == "engine") {
         writer.engine->writeHotCues(tgt.sourceId, m_plan.cuesToApply);
     } else {
+        const infrastructure::onelibrary::KeepsTypedNames keepsNames(*writer.oneLibrary);
         writer.oneLibrary->writeCuesForPath(tgt.filePath, m_plan.cuesToApply);
     }
     writer.session.noteItemApplied();

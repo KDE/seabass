@@ -85,6 +85,12 @@ public:
     bool writeCuesToAnalysisFile(const std::string &analyzePath, const std::vector<domain::CuePoint> &cues,
                                  Rewrite rewrite = Rewrite::Always, const BeforeWrite &beforeWrite = {});
 
+    // On: a cue the file has on the same pad (or a memory cue at the place)
+    // gets the name domain::keptCueName() says: its own where the DJ typed
+    // it, unless the list's was decided on; otherwise the list's, where that
+    // one is typed. Never none for one it has. For a sync (#549).
+    void setKeepsTypedNames(bool on) { m_keepsTypedNames = on; }
+
     // Runs after each file is written, before it is read back, so a test
     // can damage a file there. Empty to turn it off.
     static void setAfterWriteForTesting(std::function<void(const std::string &path)> hook);
@@ -94,6 +100,7 @@ private:
 
     std::string m_pioneerRoot;
     const AnlzPathIndex *m_pathIndex = nullptr;
+    bool m_keepsTypedNames = false;
 };
 
 // Why the analysis file at `path` is not what was just written to it, or

@@ -6,6 +6,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -15,6 +16,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "domain/cue_tolerance.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/rekordbox/anlz_cue_codec.hpp"
 #include "infrastructure/rekordbox/anlz_legacy_cue_codec.hpp"
@@ -357,6 +359,36 @@ bool RekordboxCueWriter::writeCuesToAnalysisFile(const std::string &analyzePath,
         return std::nullopt;
     };
 
+    // An entry encoded fresh loses the name the file has for its cue, so it
+    // is looked up in what the file held.
+    const std::vector<RawHotCueEntry> hadHot = existingHot;
+    const std::vector<RawHotCueEntry> hadMemory = existingMemory;
+    const auto named = [this](RawHotCueEntry entry, const domain::CuePoint &cue, const std::vector<RawHotCueEntry> &from) {
+        if (!m_keepsTypedNames) {
+            return entry;
+        }
+        const RawHotCueEntry *had = nullptr;
+        double nearest = domain::CueFallbackToleranceMs;
+        for (const RawHotCueEntry &other : from) {
+            const double apart = std::abs(static_cast<double>(other.timeMs) - cue.positionMs);
+            // A loop with another end is another loop (sameCuePlace()).
+            const bool sameEnd = !entry.isLoop
+                || std::abs(static_cast<double>(other.loopEndMs) - cue.loopEndMs) < domain::CueFallbackToleranceMs;
+            if (other.hotCueNumber == entry.hotCueNumber && other.isLoop == entry.isLoop && sameEnd && apart < nearest) {
+                had = &other;
+                nearest = apart;
+            }
+        }
+        if (had == nullptr) {
+            return entry;
+        }
+        domain::CuePoint before = cue;
+        before.comment = commentOf(entry.rawBytes.empty() ? *had : entry);
+        const std::string name = domain::keptCueName(before, cue);
+        // An entry carried over whole stays as it is, down to its bytes.
+        return name == commentOf(entry) ? entry : withComment(std::move(entry), name);
+    };
+
     std::vector<RawHotCueEntry> hotEntries;
     std::vector<RawHotCueEntry> memoryEntries;
     for (const auto &cue : cues) {
@@ -367,10 +399,10 @@ bool RekordboxCueWriter::writeCuesToAnalysisFile(const std::string &analyzePath,
         entry.loopEndMs = cue.isLoop ? static_cast<uint32_t>(cue.loopEndMs) : 0;
         if (cue.kind == domain::CuePoint::Kind::Hot) {
             entry.hotCueNumber = static_cast<uint32_t>(cue.hotCueNumber);
-            hotEntries.push_back(carryOver(entry, existingHot).value_or(entry));
+            hotEntries.push_back(named(carryOver(entry, existingHot).value_or(entry), cue, hadHot));
         } else {
             entry.hotCueNumber = 0;  // memory cues carry no hot-cue slot
-            memoryEntries.push_back(carryOver(entry, existingMemory).value_or(entry));
+            memoryEntries.push_back(named(carryOver(entry, existingMemory).value_or(entry), cue, hadMemory));
         }
     }
 

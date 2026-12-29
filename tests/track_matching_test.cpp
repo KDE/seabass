@@ -430,5 +430,76 @@ int main()
         std::cout << "case 5e (keepExistingColours: a loop is its in and out point) OK\n";
     }
 
+    // The name a kept cue has after a sync wrote another over it (#549).
+    {
+        struct
+        {
+            const char *had;
+            const char *written;
+            const char *undecided;  // no question asked, or the target's side picked
+            const char *decided;    // the written cue's side picked
+        } const rows[] = {
+            {"Drop", "Break", "Drop", "Break"},
+            {"Drop", "", "Drop", "Drop"},
+            {"Drop", "Cue 3", "Drop", "Drop"},
+            {"Drop", "1.1Bars", "Drop", "Drop"},
+            {"", "Break", "Break", "Break"},
+            {"Cue 3", "Break", "Break", "Break"},
+            {"1.1Bars", "Break", "Break", "Break"},
+            {"", "1.1Bars", "1.1Bars", "1.1Bars"},
+            {"Cue 3", "12.4Bars", "12.4Bars", "12.4Bars"},
+            {"1.1Bars", "5.2Bars", "1.1Bars", "1.1Bars"},
+            {"Cue 3", "", "Cue 3", "Cue 3"},
+            {"", "Cue 3", "", ""},
+            {"Cue 4", "Break", "Cue 4", "Break"},  // not what Engine calls pad 3
+            {"1.Bars", "Break", "1.Bars", "Break"},
+            {"1.1Bars!", "Break", "1.1Bars!", "Break"},
+            {"x.1Bars", "Break", "x.1Bars", "Break"},
+        };
+        for (const auto &row : rows) {
+            for (const bool decided : {false, true}) {
+                const CuePoint had{CuePoint::Kind::Hot, 3, 1000.0, "", row.had};
+                CuePoint written{CuePoint::Kind::Hot, 3, 1000.0, "", row.written};
+                written.nameDecided = decided;
+                const std::string name = keptCueName(had, written);
+                if (name != (decided ? row.decided : row.undecided)) {
+                    std::cerr << "\"" << row.written << "\" over \"" << row.had << "\"" << (decided ? ", decided" : "")
+                              << ": \"" << name << "\"\n";
+                    return 1;
+                }
+            }
+        }
+        // Engine's loop 2, which a sync put on pad 3.
+        CuePoint loop{CuePoint::Kind::Hot, 3, 1000.0, "", "Loop 2", true, 2000.0};
+        if (isTypedCueName(loop) || !isTypedCueName(CuePoint{CuePoint::Kind::Hot, 3, 1000.0, "", "Loop 2"})) {
+            std::cerr << "Loop 2 on pad 3\n";
+            return 1;
+        }
+        std::cout << "case 8 (the name a kept cue has) OK\n";
+    }
+
+    // The colour a kept cue has: the picked side's when somebody chose one
+    // there. None, black and Engine's own colour for the pad are no choice.
+    {
+        const std::string engines = "#AA55C4";
+        const struct { const char *had; std::string written; bool brought; const char *kept; } rows[] = {
+            {"#00FF00", "#0000FF", true, "#0000FF"}, {"#00FF00", "#0000FF", false, "#00FF00"},
+            {"#00FF00", "", true, "#00FF00"},        {"#00FF00", "#000000", true, "#00FF00"},
+            {"#00FF00", engines, true, "#00FF00"},   {"#000000", "", true, ""},
+            {"", "#0000FF", false, "#0000FF"},
+        };
+        for (const auto &row : rows) {
+            const std::vector<CuePoint> had = {{CuePoint::Kind::Hot, 3, 1000.0, row.had, ""}};
+            const auto kept = keepNamesAndColours({{CuePoint::Kind::Hot, 3, 1000.0, row.written, ""}}, had, 5.0, false,
+                                                  [&](const CuePoint &) { return LabelsBrought{true, row.brought}; });
+            if (kept.size() != 1 || kept[0].color != row.kept) {
+                std::cerr << "\"" << row.written << "\" over \"" << row.had << "\"" << (row.brought ? ", picked" : "")
+                          << ": \"" << kept[0].color << "\"\n";
+                return 1;
+            }
+        }
+        std::cout << "case 9 (the colour a kept cue has) OK\n";
+    }
+
     return 0;
 }

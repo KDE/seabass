@@ -1715,6 +1715,7 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         size_t rekordboxCuesCopied = 0;
         if (!toRekordbox.empty()) {
             seabass::infrastructure::rekordbox::RekordboxCueWriter writer(*resolved.rekordboxPath);
+            writer.setKeepsTypedNames(true);
 
             for (const auto *plan : toRekordbox) {
                 const auto *target = targetOf(*plan);
@@ -1732,6 +1733,7 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                 if (hasOneLibrary && !target->filePath.empty()) {
                     try {
                         seabass::infrastructure::onelibrary::OneLibraryCueWriter mirror(*resolved.rekordboxPath);
+                        mirror.setKeepsTypedNames(true);
                         mirror.writeCuesForPath(target->filePath, plan->cuesToApply);
                         rekordboxLogOpt->record("sync: also wrote cues to the OneLibrary copy of track id="
                                                 + target->sourceId);
@@ -1750,6 +1752,7 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         size_t oneLibraryCuesCopied = 0;
         if (!toOneLibrary.empty()) {
             seabass::infrastructure::onelibrary::OneLibraryCueWriter writer(*resolved.rekordboxPath);
+            writer.setKeepsTypedNames(true);
             for (const auto *plan : toOneLibrary) {
                 const auto *target = targetOf(*plan);
                 const auto &source =

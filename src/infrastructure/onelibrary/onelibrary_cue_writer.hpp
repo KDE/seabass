@@ -176,6 +176,10 @@ public:
     // up before a save must cover them too: cueFilesForPath() names them,
     // and setBeforeCueFileWrite() lets a save back each one up as it goes.
     void writeCuesForPath(const std::string &filePath, const std::vector<domain::CuePoint> &cues);
+    // On: a cue the table has keeps the name it has there, as
+    // domain::keptCueName() says, and one of the analysis files too
+    // (RekordboxCueWriter::setKeepsTypedNames()). For a sync (#549).
+    void setKeepsTypedNames(bool on) { m_keepsTypedNames = on; }
 
     // Library Health's #57 repair: removes these cue rows, each named by
     // (content_id, cue_id), with their hotCueBankList_cue links, in one
@@ -434,6 +438,7 @@ private:
     // Set once finishWriting() has folded and closed: the baseline this
     // writer holds no longer describes the file.
     bool m_finished = false;
+    bool m_keepsTypedNames = false;
     std::unique_ptr<SqlCipherLibrary> m_lib;
     std::unique_ptr<SqlCipherDb> m_writeDb;
     std::unique_ptr<SqlCipherDb> m_verifyDb;
@@ -499,5 +504,18 @@ private:
 // out, all of them for a database without the column. Throws when it cannot
 // be read.
 std::map<std::int64_t, std::string> oneLibraryAnalysisPaths(const std::string &pioneerRoot);
+
+// setKeepsTypedNames() on while it lives.
+class KeepsTypedNames
+{
+public:
+    explicit KeepsTypedNames(OneLibraryCueWriter &writer) : m_writer(writer) { m_writer.setKeepsTypedNames(true); }
+    ~KeepsTypedNames() { m_writer.setKeepsTypedNames(false); }
+    KeepsTypedNames(const KeepsTypedNames &) = delete;
+    KeepsTypedNames &operator=(const KeepsTypedNames &) = delete;
+
+private:
+    OneLibraryCueWriter &m_writer;
+};
 
 }  // namespace seabass::infrastructure::onelibrary
