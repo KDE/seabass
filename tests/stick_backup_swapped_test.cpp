@@ -1693,6 +1693,83 @@ void noAnswerAtTheNewCount()
     }
 }
 
+// The same, and nobody presses anything: the drive's row turns silent and then
+// normal, which compares by itself (#637). It is still the stick that was
+// confirmed first that counts (#631).
+void theRowTurnsAfterNoAnswerAtTheNewCount()
+{
+    namespace media = seabass::infrastructure::media;
+    struct List
+    {
+        std::atomic<bool> silent{false};
+        std::atomic<bool> exchanged{false};
+        std::atomic<int> hanging{0};
+    };
+    for (const bool exchanged : {true, false}) {
+        const auto list = std::make_shared<List>();
+        media::setStandInSticksForTesting([list] {
+            DetectedStick stick;
+            stick.mounted = true;
+            stick.devicePath = "/dev/target1";
+            stick.mountPoint = seabass::pathToUtf8(seabass::testing::scratchRoot() / "stick_backup_swapped_test" / "TARGET");
+            stick.label = stick.identity.label = "TARGET";
+            stick.identity.filesystemUuid = list->exchanged ? "O" : "T";
+            return std::vector<DetectedStick>{stick};
+        });
+        media::setStandInDriveAskedForTesting([list](const std::string &) {
+            ++list->hanging;
+            seabass::tests::holdUntil("the list's look", [&] { return !list->silent.load(); });
+            --list->hanging;
+        });
+        {
+            RestoreThatAsks r(std::string("no answer at the new count, then the row turns with ")
+                                  + (exchanged ? "another stick" : "the same stick"),
+                              RestoreThatAsks::ToldApartBy::Number);
+            const auto listedSilent = [&r] {
+                return !r.page->disks().isEmpty() && r.page->disks().front().toMap().value(QStringLiteral("silent")).toBool();
+            };
+            expect(seabass::tests::waitUntil([&r] { return !r.page->disks().isEmpty(); }), r.what + ": listed");
+            r.add("came-since.txt");
+            r.beforeTheNewCount = [&r] {
+                driveAnswersWithinMs = 500;
+                r.stick->silent = true;
+            };
+            r.confirmAndRestore();
+            expect(r.asked == 0 && r.page->canTryAgain() && r.untouched(), r.what + ": said" + r.said());
+            media::driveListedWithinMs = 300;
+            list->silent = true;
+            r.page->refresh();
+            expect(seabass::tests::waitUntil(listedSilent), r.what + ": listed as silent");
+            expect(r.page->canTryAgain() && r.untouched(), r.what + ": nothing is compared yet" + r.said());
+
+            r.stick->exchanged = exchanged;
+            list->exchanged = exchanged;
+            driveAnswersWithinMs = seabass::tests::HangLimitMs;
+            media::driveListedWithinMs = seabass::tests::HangLimitMs;
+            r.stick->silent = false;
+            list->silent = false;
+            expect(seabass::tests::waitUntil([&r] { return !r.page->canTryAgain() && !r.page->busy(); }),
+                   r.what + ": compared by itself" + r.said());
+            expect(!listedSilent() && r.page->errorMessage().contains(QStringLiteral("Another stick is where")) == exchanged,
+                   r.what + ": " + (exchanged ? "said" : "nothing to say") + r.said());
+            expect(r.asked == 0 && r.notTheDrive == 0 && r.untouched(), r.what + ": nothing written, nothing removed" + r.said());
+            if (exchanged) {
+                r.confirmAndRestore();
+                expect(r.notTheDrive == 1 && r.untouched(), r.what + ", confirmed: not touched" + r.said());
+                r.stick->exchanged = false;
+                list->exchanged = false;
+            }
+            r.confirmAndRestore();
+            expect(r.restored() && r.asked == 0 && r.notTheDrive == (exchanged ? 1 : 0),
+                   r.what + (exchanged ? ", the first one put back" : "") + ", confirmed: restored" + r.said());
+        }
+        expect(seabass::tests::waitUntil([&] { return list->hanging == 0; }), "the list's looks end");
+        media::driveListedWithinMs = 3000;
+        media::setStandInDriveAskedForTesting({});
+        media::setStandInSticksForTesting({});
+    }
+}
+
 // Asked a second and a third time, it is still the first stick that counts.
 void askedAThirdTime()
 {
@@ -2256,6 +2333,7 @@ int main(int argc, char **argv)
     askedAgainIsAboutTheStickConfirmedFirst();
     anotherVolumeAtTheNewCount();
     noAnswerAtTheNewCount();
+    theRowTurnsAfterNoAnswerAtTheNewCount();
     askedAThirdTime();
     anotherBackupPickedAtTheNewCount();
     aDriveThatDoesNotAnswer();
