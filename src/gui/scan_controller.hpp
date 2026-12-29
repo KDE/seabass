@@ -569,6 +569,12 @@ public:
     // A cheap file-existence check, not a scan, safe to call directly
     // from a QML binding.
     Q_INVOKABLE bool hasOneLibrary(const QString &pioneerRoot) const;
+    // Whether the tracks listed are this library's. While another one is
+    // read, and after a read that failed, they are those of the one before.
+    Q_INVOKABLE bool listsLibrary(const QString &format, const QString &path) const
+    {
+        return !m_listedFormat.isEmpty() && m_listedFormat == format && m_listedPath == path;
+    }
 
     // playlistName empty shows every scanned track again.
     Q_INVOKABLE void filterByPlaylist(const QString &playlistName);
@@ -1138,6 +1144,8 @@ private:
     // What the last scan() read, for the listen pass.
     QString m_scanFormat;
     QString m_scanPath;
+    QString m_listedFormat;  // listsLibrary()
+    QString m_listedPath;
     MixFitController *m_mixFit = nullptr;
     void offerTracksForListening();
     QString m_sortField = "playlist";

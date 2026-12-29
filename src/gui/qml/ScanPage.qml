@@ -5180,12 +5180,24 @@ Page {
         if (!player.hasTrack || id.length === 0) {
             return null;
         }
-        const index = scanController.tracks.indexOfSourceId(id);
+        // The rows of the library before have numbers of their own (#573).
+        const index = scanController.listsLibrary(root.format, root.currentPath())
+            ? scanController.tracks.indexOfSourceId(id) : -1;
         if (index >= 0) {
             const row = scanController.tracks.trackAt(index);
             return row.unreadable === true || row.recording === true ? null : row;
         }
-        return trackDetailPanel.trackSourceId === id ? ({}) : null;
+        return trackDetailPanel.trackSourceId === id && trackDetailPanel.trackFormat === root.format
+            && trackDetailPanel.trackLibraryPath === root.currentPath() ? ({}) : null;
+    }
+    // Where canShowPlayingTrackDetails() is false: why, for the person.
+    function whyNoPlayingTrackDetails() {
+        const player = root.playbackController;
+        if (scanController.busy && player.hasTrack && player.loadedIdIn(root.format, root.currentPath()).length > 0
+                && !scanController.listsLibrary(root.format, root.currentPath())) {
+            return qsTr("This library is still being read. Wait until its tracks are listed, then press the button again.");
+        }
+        return qsTr("Open the library this track is from in Browse to see its details.");
     }
     // A playlist staged to be renamed is listed under its new name, its
     // tracks the scanned playlist's.

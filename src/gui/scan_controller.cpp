@@ -1180,6 +1180,8 @@ void ScanController::nameMemberships(std::vector<domain::Track> &tracks) const
 void ScanController::publishTracks(ScanTaskResult &result)
 {
     m_listedGeneration = result.generation;
+    m_listedFormat = m_scanFormat;
+    m_listedPath = m_scanPath;
     // First of all what each playlist is called: by the tree, which has the
     // empty ones, and by the tracks, for one the tree does not list.
     m_playlistsNamed = {};
