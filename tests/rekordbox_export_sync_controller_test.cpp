@@ -1485,6 +1485,8 @@ void testDeclinedByDependency(const fs::path &fixture)
 //        and the next analysis offers the delete and the create again.
 //     k: as i, one of "Playlist 006"'s members unticked.
 //     l: as i, the create unticked (the delete ticked).
+//     m: as i, "Reused Old" made in Seabass (#579): its delete is asked,
+//        answered with it, and asked again afterwards, never ticked.
 enum class ReusedSave {
     Members,
     Bare,
@@ -1497,7 +1499,8 @@ enum class ReusedSave {
     CancelBeforeBoth,
     CancelAfterDeleteMemberUnticked,
     CancelBeforeBothMemberUnticked,
-    CancelBeforeBothCreateUnticked
+    CancelBeforeBothCreateUnticked,
+    CancelBeforeBothMarked
 };
 
 // A staged change, forwarded, that stops the save once it has landed
@@ -1566,11 +1569,13 @@ void testReusedPlaylistId(const fs::path &fixture, ReusedSave how)
                                  "export_sync_reused_id_member_declined", "export_sync_reused_id_cancel_after_delete",
                                  "export_sync_reused_id_cancel_before_both", "export_sync_reused_id_cancel_after_delete_member",
                                  "export_sync_reused_id_cancel_member_unticked",
-                                 "export_sync_reused_id_cancel_create_unticked"};
-    const char *const letters[] = {"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"};
+                                 "export_sync_reused_id_cancel_create_unticked",
+                                 "export_sync_reused_id_cancel_marked"};
+    const char *const letters[] = {"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m"};
+    const bool marked = how == ReusedSave::CancelBeforeBothMarked;
     const bool afterDelete = how == ReusedSave::CancelAfterDelete || how == ReusedSave::CancelAfterDeleteMemberUnticked;
     const bool beforeBoth = how == ReusedSave::CancelBeforeBoth || how == ReusedSave::CancelBeforeBothMemberUnticked
-        || how == ReusedSave::CancelBeforeBothCreateUnticked;
+        || how == ReusedSave::CancelBeforeBothCreateUnticked || marked;
     const bool cancelled = afterDelete || beforeBoth;
     const bool all = how == ReusedSave::Members || how == ReusedSave::RenameDeclined || cancelled;
     const bool tickDelete = all || how == ReusedSave::Bare || how == ReusedSave::NewLeft;
@@ -1667,6 +1672,9 @@ void testReusedPlaylistId(const fs::path &fixture, ReusedSave how)
     if (beforeBoth) {
         baseline->declined["order:" + std::to_string(id)] = "planted for the old playlist";
     }
+    if (marked) {
+        d::setItemOrigin(*baseline, key, d::ItemOrigin::Seabass);
+    }
     if (how == ReusedSave::RenameDeclined) {
         baseline->declined[key] = d::engineUpdateStateHash("list:" + newName);
     }
@@ -1711,6 +1719,20 @@ void testReusedPlaylistId(const fs::path &fixture, ReusedSave how)
     int create = -1;
     int del = -1;
     std::string oldKey;
+    const std::string markedKey = d::reusedPlaylistItemKey(id, oldName);
+    const auto asksAboutTheOldOne = [&]() {
+        for (std::size_t i = 0; i < rowsOf(controller).size(); ++i) {
+            const Row &row = rowsOf(controller)[i];
+            if (row.section == Section::Conflicts && row.header.key == markedKey) {
+                return static_cast<int>(i);
+            }
+        }
+        return -1;
+    };
+    if (marked) {
+        assert(asksAboutTheOldOne() >= 0 && "Seabass made it: its delete is asked");
+        controller.resolveConflict(asksAboutTheOldOne(), true);
+    }
     {
         bool renamed = false;
         const auto &rows = rowsOf(controller);
@@ -1868,6 +1890,13 @@ void testReusedPlaylistId(const fs::path &fixture, ReusedSave how)
                 }
             }
             assert(createAgain && deleteAgain && "both halves offered again");
+            if (marked) {
+                if (d::itemOrigin(*record, key) != d::ItemOrigin::Seabass) {
+                    std::cerr << "FAIL #579: the record no longer says that Seabass made \"" << oldName << "\"\n";
+                }
+                assert(d::itemOrigin(*record, key) == d::ItemOrigin::Seabass);
+                assert(asksAboutTheOldOne() >= 0 && "asked again, never ticked");
+            }
             session->unstageAll(session->pendingIds());
             std::cout << "case 12" << letter << " (#99: a cancel before both halves keeps the old playlist in the "
                       << "record, both offered again) OK\n";
@@ -3439,6 +3468,133 @@ void testReusedAtASharedPath(const fs::path &fixture)
         assert(row.header.key != oldKey);
     }
     std::cout << "case 13 (#126: a reused id in a group sharing a path: the old playlist offered and deleted) OK\n";
+}
+
+// #579: a playlist renamed in rekordbox, and a track in it that Engine lists
+// twice, its row in the playlist the one Seabass did not pair with
+// rekordbox's. Both libraries had the entry before the rename, and nothing
+// says who put it there: the rename did not bring it.
+void testRenamedWithATwiceListedTrack(const fs::path &fixture)
+{
+    namespace d = seabass::domain;
+    namespace engine = seabass::infrastructure::engine;
+    const auto stick = testing::makeEngineChangeStick(fixture, "export_sync_renamed_twice_listed");
+    const std::string newName = "Playlist 006";
+    const std::string oldName = "Before The Rename";
+    const std::string enginePath = pathToUtf8(stick.engine);
+    const char *sections[] = {"playlists", "tracksToAdd", "tracksToRemove", "membership", "metadataToEngine",
+                              "cuesToEngine", "restoresToRekordbox"};
+
+    RekordboxExportSyncController controller;
+    analyze(controller, stick);
+    assert(controller.errorMessage().isEmpty());
+    LibraryEditSession *session = sessionOf(stick);
+    for (const char *section : sections) {
+        controller.setSectionIncluded(QString::fromLatin1(section), false);
+    }
+    seabass::testing::stageLeavingOut(controller);
+    saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
+    auto baseline = testing::readBaseline(stick);
+    assert(baseline);
+
+    const std::vector<d::Track> rekordbox =
+        seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll();
+    // Engine's row paired with each of rekordbox's tracks, by its key.
+    const auto pairedRows = [&]() {
+        engine::LibdjinteropEngineReader reader(enginePath);
+        const std::vector<d::Track> rows = seabass::application::ScanLibrary(reader).execute();
+        std::map<std::string, std::int64_t> ids;
+        for (const auto &[r, e] : seabass::application::engineUpdatePairs(rekordbox, rows)) {
+            ids[testing::keyOf(stick, *r)] = std::stoll(e->sourceId);
+        }
+        return ids;
+    };
+    std::vector<std::pair<int, const d::Track *>> placed;
+    for (const auto &track : rekordbox) {
+        for (const auto &membership : track.playlists) {
+            if (membership.name == newName) {
+                placed.emplace_back(membership.position, &track);
+            }
+        }
+    }
+    std::sort(placed.begin(), placed.end());
+    assert(placed.size() >= 3 && "the fixture's playlist has tracks");
+    const d::Track &twice = *placed.back().second;
+    const std::string twiceKey = testing::keyOf(stick, twice);
+
+    // The record: under its old name, without that entry.
+    std::uint32_t id = 0;
+    for (auto &playlist : baseline->playlists) {
+        if (playlist.path == newName) {
+            id = playlist.id;
+            playlist.path = oldName;
+            playlist.members.clear();
+            for (const auto &[position, track] : placed) {
+                if (track != &twice) {
+                    playlist.members.push_back(testing::keyOf(stick, *track));
+                }
+            }
+        }
+    }
+    assert(id != 0);
+    const std::string key = d::playlistItemKey(id);
+    const std::string twiceItem = d::memberItemKey(id, twiceKey);
+    d::setItemOrigin(*baseline, twiceItem, d::ItemOrigin::Rekordbox);  // takes its lines out
+    std::erase_if(baseline->declined, [&](const auto &entry) {
+        return entry.first == key || entry.first == d::orderItemKey(id)
+            || entry.first.rfind("member:" + std::to_string(id) + ":", 0) == 0;
+    });
+    testing::plantBaseline(stick, *baseline);
+
+    // Engine: the same under its old name, and the second row of the file.
+    const std::int64_t first = pairedRows().at(twiceKey);
+    testing::plantEngineRowFor(stick, seabass::gui::baselineStickRelativePath(testing::stickRootOf(stick), twice.filePath),
+                               "Listed Twice");
+    const std::int64_t second = testing::sqlScalar(stick.db, "SELECT max(id) FROM Track;");
+    const auto paired = pairedRows();
+    const std::int64_t unpaired = paired.at(twiceKey) == first ? second : first;
+    assert(first != second);
+    assert(testing::sqlExec(stick.db, "UPDATE Playlist SET title = '" + oldName + "' WHERE title = '" + newName
+                                          + "' AND parentListId = 0;"));
+    const std::int64_t list = engine::resolveEnginePlaylistId(enginePath, std::vector<std::string>{oldName});
+    for (const std::int64_t track : testing::rootPlaylistTracks(stick.db, oldName)) {
+        engine::removeFromEnginePlaylistById(enginePath, list, track);
+    }
+    for (const auto &[position, track] : placed) {
+        engine::addToEnginePlaylistById(enginePath, list,
+                                        track == &twice ? unpaired : paired.at(testing::keyOf(stick, *track)));
+    }
+
+    analyze(controller, stick);
+    assert(controller.errorMessage().isEmpty());
+    for (const char *section : sections) {
+        controller.setSectionIncluded(QString::fromLatin1(section), false);
+    }
+    int rename = -1;
+    for (std::size_t i = 0; i < rowsOf(controller).size(); ++i) {
+        const Row &row = rowsOf(controller)[i];
+        const auto *edit = row.edit ? std::get_if<d::PlaylistRename>(&*row.edit) : nullptr;
+        if (edit && edit->fromPath == oldName && edit->toPath == newName) {
+            rename = static_cast<int>(i);
+        }
+    }
+    assert(rename >= 0 && "the rename is offered");
+    controller.setIncluded(rename, true);
+    seabass::testing::stageLeavingOut(controller);
+    const QVariantMap saved =
+        saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
+    assert(saved.value("error").toString().isEmpty());
+
+    const auto record = testing::readBaseline(stick);
+    assert(record);
+    const auto *under = record->findPlaylist(id);
+    assert(under && under->path == newName);
+    assert(std::find(under->members.begin(), under->members.end(), twiceKey) != under->members.end() && "both have it");
+    if (d::itemOrigin(*record, twiceItem) != d::ItemOrigin::Unknown) {
+        std::cerr << "FAIL #579: the record says rekordbox put in an entry nobody knows the maker of\n";
+    }
+    assert(d::itemOrigin(*record, twiceItem) == d::ItemOrigin::Unknown);
+    std::cout << "an entry Engine had through a row that was not paired is not taken for rekordbox's (#579) OK\n";
 }
 
 // 14. Issue #125 on a copy of the fixture's stick: the record says id N
@@ -6642,6 +6798,8 @@ std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::pa
         {"testReusedPlaylistId(CancelAfterDeleteMemberUnticked)", [&] { testReusedPlaylistId(fixture, ReusedSave::CancelAfterDeleteMemberUnticked); }},
         {"testReusedPlaylistId(CancelBeforeBothMemberUnticked)", [&] { testReusedPlaylistId(fixture, ReusedSave::CancelBeforeBothMemberUnticked); }},
         {"testReusedPlaylistId(CancelBeforeBothCreateUnticked)", [&] { testReusedPlaylistId(fixture, ReusedSave::CancelBeforeBothCreateUnticked); }},
+        {"testReusedPlaylistId(CancelBeforeBothMarked)", [&] { testReusedPlaylistId(fixture, ReusedSave::CancelBeforeBothMarked); }},
+        {"testRenamedWithATwiceListedTrack", [&] { testRenamedWithATwiceListedTrack(fixture); }},
         {"testReusedAtASharedPath", [&] { testReusedAtASharedPath(fixture); }},
         {"testUnsureReuse(Rekordbox)", [&] { testUnsureReuse(fixture, UnsureSave::Rekordbox); }},
         {"testUnsureReuse(Engine)", [&] { testUnsureReuse(fixture, UnsureSave::Engine); }},
