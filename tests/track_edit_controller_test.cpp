@@ -999,6 +999,15 @@ int main(int argc, char **argv)
         assert(b.tracksWithOwnGenre(files) == files.mid(0, 2));
 
         // Set again, it replaces their own, and one step takes all back.
+        staged.clear();
+        assert(b.setGenreForTracks(rb, en, rows, QStringLiteral("Zz Again"), each) == 3);
+        assert(staged.count() == 1 && "in one step with the ones it replaces");
+        assert(b.genreBatchCount(QStringLiteral("P")) == 0 && b.tracksWithOwnGenre(files) == files);
+        // The genre that lies under it, chosen for it: staged as that.
+        assert(b.setGenreForTracks(rb, en, {rows[1]}, QStringLiteral("House"), each) == 0);
+        assert(b.stagedGenre(files[1]) == QStringLiteral("House"));
+        assert(b.setGenreForTracks(rb, en, {rows[0]}, QStringLiteral("Mine"), each) == 0);
+        assert(b.stagedGenre(files[0]) == QStringLiteral("Mine"));
         assert(b.setGenreForTracks(rb, en, rows, QStringLiteral("Zz Again"), each) == 3);
         staged.clear();
         assert(b.unstageTrackGenres(files));
@@ -1006,6 +1015,18 @@ int main(int argc, char **argv)
         assert(b.stagedGenre(files[0]) == QStringLiteral("Mine") && b.stagedGenre(files[1]) == QStringLiteral("House")
                && !b.hasStagedGenre(files[2]) && "each has what it had before");
         assert(b.genreBatchCount(QStringLiteral("P")) == 1 && b.tracksWithOwnGenre(files).isEmpty());
+        session->discard();
+
+        // Set again with nothing else staged: the session is not emptied on
+        // the way, which would let go of the stick, where another Seabass
+        // could take it and the genre set before be gone.
+        assert(b.setGenreForTracks(rb, en, {rows[2]}, several, each) == 1);
+        int fewest = session->pendingCount();
+        const auto counted = QObject::connect(session, &LibraryEditSession::pendingChanged, session,
+                                              [&] { fewest = std::min(fewest, session->pendingCount()); });
+        assert(b.setGenreForTracks(rb, en, {rows[2]}, QStringLiteral("Zz Again"), each) == 1);
+        QObject::disconnect(counted);
+        assert(fewest == 1 && b.stagedGenre(files[2]) == QStringLiteral("Zz Again"));
         session->discard();
 
         // While a save writes: none is staged, and it says so. The save

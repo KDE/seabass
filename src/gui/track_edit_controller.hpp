@@ -318,6 +318,24 @@ private:
         return stack.serial != 0 && stack.serial == genreSerialOf(file);
     }
     std::map<QString, GenreStack> m_genreStacks;
+    // What taking a batch back comes to, before any of it is done.
+    struct GenreTakeBack
+    {
+        // Every stack without the batch's layers; one left with none is
+        // still there, for what lay under it.
+        std::map<QString, GenreStack> stacks;
+        std::vector<FieldStaging> under;  // to be staged again
+        QStringList none;  // nothing lay under the batch
+    };
+    using GenreBatchOf = std::function<QString(const QString &file)>;
+    // The files whose stack holds the batch `batchOf` names for them. The
+    // stacks no longer live go first.
+    QStringList filesOfGenreBatch(const GenreBatchOf &batchOf);
+    // For those files. The index has to be ready.
+    GenreTakeBack genresWithout(const QStringList &files, const GenreBatchOf &batchOf) const;
+    // The session has `staged` now: the rest of taking back, in the lists
+    // and what is to be unstaged.
+    void finishGenres(GenreTakeBack without, const std::vector<FieldStaging> &staged);
     std::map<QString, QString> m_files;
     // The track's name in each change's notes, by change id.
     std::map<QString, QString> m_names;
