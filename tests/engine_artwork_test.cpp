@@ -262,25 +262,27 @@ int main(int argc, char **argv)
         exec(db, "INSERT INTO Track (id, title, artist, albumArtId) VALUES (4, 'On the player, no image', 'D', 4);");
         sqlite3_close(db);
 
-        const ArtworkSourceByTrackFile sources = rekordboxHas(fixture.library, {{3, "a5_m.jpg"}});
+        const ArtworkSourceByTrackFile sources = rekordboxHas(fixture.library, {{1, "a5_m.jpg"}, {3, "a5_m.jpg"}});
         const ArtworkAudit audit = auditArtwork(pathToUtf8(fixture.library), sources);
         assert(audit.error.empty());
         assert(audit.tracksWithArt == 4);
         assert(audit.playerOnly.size() == 2 && "the two under this stick's label with the image here");
         assert(audit.playerOnly[0].storage == ArtworkStorage::ImportedPathOnPlayer);
-        assert(!audit.playerOnly[0].imageOnStick.empty());
+        assert(!audit.playerOnly[0].imageOnStick.empty() && "rekordbox has the same picture for it");
+        assert(audit.playerOnly[1].imageOnStick.empty() && "nothing says the picture is this song's (#641)");
         assert(audit.readableByAPlayer == 2 && "a player shows them");
         assert(audit.unreadable.size() == 2 && "the other computer's path, and the one with no image");
         assert(audit.unreadable[0].storage == ArtworkStorage::ImportedPath);
         assert(audit.repairable() == 1 && "only the other computer's, whose cover rekordbox has here");
-        assert(audit.playerOnlyNotCompared == 2 && "rekordbox has no picture to compare these two with");
+        assert(audit.playerOnlyNotCompared == 1 && "rekordbox has no picture to compare the second with");
 
-        // The optional copy: the same repair, after which the library is
-        // self-contained and nothing is player-only any more.
+        // The optional copy: the same repair. It takes the cover known to be
+        // the song's; the other stays a link, which a later check can still
+        // compare. Copied, it would be under a hash and look healthy for good.
         const ArtworkRepair embed = repairArtwork(pathToUtf8(fixture.library), audit.playerOnly);
-        assert(embed.error.empty() && embed.repaired == 2);
+        assert(embed.error.empty() && embed.repaired == 1);
         const ArtworkAudit after = auditArtwork(pathToUtf8(fixture.library), sources);
-        assert(after.playerOnly.empty());
+        assert(after.playerOnly.size() == 1 && after.playerOnly[0].trackId == 2 && after.playerOnlyNotCompared == 1);
         assert(after.readableByAPlayer == 2);
         assert(after.unreadable.size() == 2);
         std::cout << "case 2c (a path a Denon player wrote for this stick is shown, not missing) OK\n";
@@ -2022,6 +2024,117 @@ int main(int argc, char **argv)
         assert(songsAsked == 0);
         assert(picturesOpened <= 3 * Links);
         std::cout << "case 36 (a look in the list per link, no song opened) OK\n";
+    }
+
+    // 37. #641: this stick's own link, and rekordbox has no row for the
+    //     song, or one whose accents are written another way, which nothing
+    //     here takes for the same file. The cover inside the song is copied
+    //     when there is one; the picture with the link's number never is.
+    {
+        Fixture fixture(seabass::testing::scratchRoot() / "NOTCOMPARED");
+        const fs::path pictures = fixture.stick / "PIONEER" / "Artwork" / "00001";
+        write(pictures / "a9.jpg", jpeg("REKORDBOXS"));
+        sqlite3 *db = fixture.open();
+        exec(db, "ALTER TABLE Track ADD COLUMN path TEXT;");
+        exec(db, "INSERT INTO AlbumArt (id, hash) VALUES "
+                 "(1, 'image://fileart//media/NOTCOMPARED/PIONEER/Artwork/00001/a5_m.jpg');");
+        exec(db, "INSERT INTO Track (id, title, artist, albumArtId, path) VALUES "
+                 "(1, 'A cover inside', 'A', 1, '../Contents/one.mp3'), "
+                 "(2, 'None inside', 'A', 1, '../Contents/two.mp3'), "
+                 "(3, 'Accents', 'A', 1, '../Contents/caf\xC3\xA9.mp3');");
+        sqlite3_close(db);
+        ArtworkSourceByTrackFile sources;
+        sources[artworkSourceKey(pathToUtf8(fixture.stick / "Contents" / pathFromUtf8("cafe\xCC\x81.mp3")))].push_back(
+            pathToUtf8(pictures / "a9.jpg"));
+        const auto inTheSong = [](const ArtworkEntry &entry) { return entry.trackId == 1; };
+        const ArtworkAudit audit = auditArtwork(pathToUtf8(fixture.library), sources, inTheSong);
+        assert(audit.error.empty());
+        assert(audit.unreadable.empty() && audit.playerOnly.size() == 3 && audit.playerOnlyNotCompared == 3);
+        for (const ArtworkEntry &entry : audit.playerOnly) {
+            assert(entry.imageOnStick.empty() && entry.otherSource == (entry.trackId == 1));
+        }
+        const ArtworkRepair embed = repairArtwork(pathToUtf8(fixture.library), audit.playerOnly, {}, {},
+                                                  [](const ArtworkEntry &) { return jpeg("INSIDE-THE-SONG"); });
+        assert(embed.error.empty() && embed.repaired == 1);
+        bool copied = false;
+        for (const auto &file : fs::directory_iterator(fixture.library / "Artwork")) {
+            std::ifstream in(file.path(), std::ios::binary);
+            const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            assert(bytes == jpeg("INSIDE-THE-SONG"));
+            copied = true;
+        }
+        assert(copied);
+        const ArtworkAudit after = auditArtwork(pathToUtf8(fixture.library), sources, inTheSong);
+        assert(after.playerOnly.size() == 2 && after.readableByAPlayer == 3);
+        std::cout << "case 37 (a link nothing can be compared with: the song's own cover, never the number's) OK\n";
+    }
+
+    // 38. #641: two rows of rekordbox's for one file, each with a picture. A
+    //     link that agrees with either of them is right, by its number or by
+    //     the picture's bytes, and stays. One that agrees with neither gets
+    //     the first.
+    {
+        Fixture fixture(seabass::testing::scratchRoot() / "TWOROWS");
+        const fs::path pictures = fixture.stick / "PIONEER" / "Artwork" / "00001";
+        write(pictures / "a5.jpg", jpeg("SECOND-SMALL"));
+        write(pictures / "a5_m.jpg", jpeg("SECOND"));
+        write(pictures / "a6_m.jpg", jpeg("SECOND"));
+        write(pictures / "a7_m.jpg", jpeg("SOMETHING-ELSE"));
+        write(pictures / "a9.jpg", jpeg("FIRST-SMALL"));
+        write(pictures / "a9_m.jpg", jpeg("FIRST"));
+        sqlite3 *db = fixture.open();
+        exec(db, "ALTER TABLE Track ADD COLUMN path TEXT;");
+        exec(db, "INSERT INTO AlbumArt (id, hash) VALUES "
+                 "(1, 'image://fileart//media/TWOROWS/PIONEER/Artwork/00001/a5_m.jpg'), "
+                 "(2, 'image://fileart//media/TWOROWS/PIONEER/Artwork/00001/a6_m.jpg'), "
+                 "(3, 'image://fileart//media/TWOROWS/PIONEER/Artwork/00001/a7_m.jpg'), "
+                 "(4, 'image://fileart//media/OTHERSTICK/PIONEER/Artwork/00001/a5_m.jpg');");
+        exec(db, "INSERT INTO Track (id, title, artist, albumArtId, path) VALUES "
+                 "(1, 'The second row''s number', 'A', 1, '../Contents/one.mp3'), "
+                 "(2, 'The second row''s picture', 'A', 2, '../Contents/one.mp3'), "
+                 "(3, 'Neither', 'A', 3, '../Contents/one.mp3'), "
+                 "(4, 'Another stick, the second row''s number', 'A', 4, '../Contents/one.mp3');");
+        sqlite3_close(db);
+        ArtworkSourceByTrackFile sources;
+        for (const char *picture : {"a9.jpg", "a5.jpg"}) {
+            sources[artworkSourceKey(pathToUtf8(fixture.stick / "Contents" / "one.mp3"))].push_back(
+                pathToUtf8(pictures / picture));
+        }
+        const ArtworkAudit audit = auditArtwork(pathToUtf8(fixture.library), sources);
+        assert(audit.error.empty());
+        assert(audit.playerOnly.size() == 2 && audit.playerOnlyNotCompared == 0);
+        assert(fs::equivalent(pathFromUtf8(audit.playerOnly[0].imageOnStick), pictures / "a5_m.jpg"));
+        assert(fs::equivalent(pathFromUtf8(audit.playerOnly[1].imageOnStick), pictures / "a6_m.jpg"));
+        assert(audit.unreadable.size() == 2 && audit.unreadable[0].trackId == 3);
+        assert(audit.unreadable[0].storage == ArtworkStorage::ImportedPathOtherCover);
+        assert(fs::equivalent(pathFromUtf8(audit.unreadable[0].imageOnStick), pictures / "a9_m.jpg"));
+        assert(fs::equivalent(pathFromUtf8(audit.unreadable[1].imageOnStick), pictures / "a5_m.jpg"));
+        std::cout << "case 38 (two rekordbox rows for one file: a link that agrees with either is right) OK\n";
+    }
+
+    // 39. #641: a link to a cover inside a song file has no number. It gets
+    //     the cover rekordbox has for the song, or else the one in the song.
+    {
+        Fixture fixture(seabass::testing::scratchRoot() / "INSONGS");
+        sqlite3 *db = fixture.open();
+        exec(db, "ALTER TABLE Track ADD COLUMN path TEXT;");
+        exec(db, "INSERT INTO AlbumArt (id, hash) VALUES (1, 'image://fileart//Contents/one.mp3'), "
+                 "(2, 'image://fileart//Contents/two.mp3'), (3, 'image://fileart//Contents/three.mp3');");
+        exec(db, "INSERT INTO Track (id, title, artist, albumArtId, path) VALUES "
+                 "(1, 'In rekordbox', 'A', 1, '../Contents/one.mp3'), (2, 'In the song', 'A', 2, '../Contents/two.mp3'), "
+                 "(3, 'Nowhere', 'A', 3, '../Contents/three.mp3');");
+        sqlite3_close(db);
+        ArtworkSourceByTrackFile sources;
+        sources[artworkSourceKey(pathToUtf8(fixture.stick / "Contents" / "one.mp3"))].push_back(
+            pathToUtf8(fixture.stick / "PIONEER" / "Artwork" / "00001" / "a5_m.jpg"));
+        const ArtworkAudit audit = auditArtwork(pathToUtf8(fixture.library), sources,
+                                                [](const ArtworkEntry &entry) { return entry.trackId == 2; });
+        assert(audit.error.empty() && audit.unreadable.size() == 3 && audit.repairable() == 2);
+        assert(audit.unreadable[0].imageOnStick.ends_with("a5_m.jpg") && !audit.unreadable[0].otherSource);
+        assert(audit.unreadable[1].imageOnStick.empty() && audit.unreadable[1].otherSource);
+        assert(audit.unreadable[2].imageOnStick.empty() && !audit.unreadable[2].otherSource);
+        assert(audit.unreadable[2].storage == ArtworkStorage::ImportedPath && "no picture here has its number");
+        std::cout << "case 39 (a link to a cover inside a song gets the song's cover) OK\n";
     }
 
     std::cout << "engine_artwork_test: all cases passed\n";

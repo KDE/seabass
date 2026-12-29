@@ -9013,6 +9013,7 @@ add_test(NAME backup_archive_refusals_test COMMAND backup_archive_refusals_test)
 add_executable(backup_restore_test tests/backup_restore_test.cpp)
 target_link_libraries(backup_restore_test PRIVATE seabass_core_testing)
 target_include_directories(backup_restore_test PRIVATE src)
+target_compile_definitions(backup_restore_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(backup_restore_test PRIVATE ZLIB::ZLIB SQLite::SQLite3)
 add_test(NAME backup_restore_test COMMAND backup_restore_test)
 

@@ -295,8 +295,10 @@ TestCase {
     // Covers a player shows only through the stick's own name: the page
     // says so in those words, and offers the copy that makes them
     // independent of it, so a library can be made label-proof before it
-    // is cloned onto a stick called something else.
+    // is cloned onto a stick called something else. Only of covers known to
+    // be the song's: copied, a wrong one could never be found again (#641).
     property string playerStickLibrary: ""
+    property string playerStickRekordbox: ""
 
     Component {
         id: playerStickPageComponent
@@ -304,12 +306,13 @@ TestCase {
             width: 980
             height: 660
             stickLabel: "STICK"
-            rekordboxPath: ""
+            rekordboxPath: testCase.playerStickRekordbox
             enginePath: testCase.playerStickLibrary
         }
     }
 
     function test_coversThatDependOnTheStickNameSaySo() {
+        testCase.playerStickRekordbox = "";
         testCase.playerStickLibrary = artworkFixture.libraryOnItsPlayerStick(testCase.fixtureEngineRoot);
         verify(testCase.playerStickLibrary.length > 0, "the fixture library must be built");
         const page = createTemporaryObject(playerStickPageComponent, testCase);
@@ -327,8 +330,58 @@ TestCase {
         compare(controller.artworkNotComparedCount, playerOnly);
         verify(text.indexOf("cannot tell whether each is the right cover") >= 0, text);
         verify(text.indexOf("Nothing is broken") < 0, text);
+        verify(text.indexOf(playerOnly + " of them stay as they are") >= 0, text);
+        verify(text.indexOf("Seabass can copy") < 0, "and no copy is promised: " + text);
         const button = findChild(page, "embedCoverArtButton");
-        verify(button !== null && button.visible, "the copy that makes them label-proof is offered");
+        verify(button !== null && !button.visible, "nothing here is known to be right, so no copy is offered");
+        controller.embedPlayerOnlyArtwork();
+        compare(controller.artworkRepairStaged, false, "and none is staged");
+        compare(findChild(page, "coverArtEditHost").session?.dirty ?? false, false);
+    }
+
+    // #641: the same library, each MP3 with its cover inside. Those covers
+    // are the songs' own, so they are offered.
+    function test_theSongsOwnCoversAreOffered() {
+        testCase.playerStickRekordbox = "";
+        testCase.playerStickLibrary = artworkFixture.libraryOnItsPlayerStickWithTaggedSongs(testCase.fixtureEngineRoot);
+        verify(testCase.playerStickLibrary.length > 0, "the fixture library must be built");
+        const page = createTemporaryObject(playerStickPageComponent, testCase);
+        const controller = page.consistencyController;
+        tryVerify(() => controller.busy === false, 300000, "the scan must finish");
+        const playerOnly = controller.artworkPlayerOnlyCount;
+        compare(controller.artworkNotComparedCount, playerOnly);
+        const text = findChild(page, "coverArtExplanation").text;
+        verify(text.indexOf("Seabass copies the cover inside the song") >= 0, text);
+        const button = findChild(page, "embedCoverArtButton");
+        verify(button.visible, "the copy is offered");
+        button.clicked();
+        const staged = /^Staged copying the covers of (\d+) track/.exec(controller.statusMessage);
+        verify(staged !== null, controller.statusMessage);
+        verify(Number(staged[1]) > 0 && Number(staged[1]) <= playerOnly, staged[1] + " of " + playerOnly);
+    }
+
+    // #641: a rekordbox library beside it that has most of the songs. The
+    // covers it says are right are copied; the rest are counted and stay.
+    function test_onlyTheComparedCoversAreCopied() {
+        testCase.playerStickLibrary =
+            artworkFixture.libraryBesideRekordboxOnItsPlayerStick(testCase.fixtureEngineRoot);
+        verify(testCase.playerStickLibrary.length > 0, "the fixture library must be built");
+        testCase.playerStickRekordbox = testCase.playerStickLibrary.replace(/Engine Library$/, "PIONEER");
+        const page = createTemporaryObject(playerStickPageComponent, testCase);
+        const controller = page.consistencyController;
+        tryVerify(() => controller.busy === false, 300000, "the scan must finish");
+        const notCompared = controller.artworkNotComparedCount;
+        const compared = controller.artworkPlayerOnlyCount - notCompared;
+        verify(notCompared > 100, "songs rekordbox does not have: " + notCompared);
+        verify(compared > 1000, "songs it has the same picture for: " + compared);
+        const text = findChild(page, "coverArtExplanation").text;
+        verify(text.indexOf("Seabass can copy " + compared + " of them into Engine Library/Artwork") >= 0, text);
+        verify(text.indexOf(notCompared + " of them stay as they are") >= 0, text);
+        const button = findChild(page, "embedCoverArtButton");
+        verify(button.visible, "the copy is offered");
+        button.clicked();
+        verify(controller.statusMessage.indexOf("Staged copying the covers of " + compared + " track(s)") === 0,
+               "only the compared ones: " + controller.statusMessage);
     }
 
     // #641: the stick has a picture with each link's number, and nothing
@@ -361,13 +414,13 @@ TestCase {
         verify(!findChild(page, "fixCoverArtButton").visible, "nothing is offered");
     }
 
-    function test_anotherSongsCoverIsSaid() {
+    function test_anotherPictureThanRekordboxsIsSaid() {
         const controller = createTemporaryObject(scannedControllerComponent, testCase, {
             artworkMissingFileCount: 0, artworkOtherCoverCount: 3, artworkRepairableCount: 3});
         const page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
-        compare(findChild(page, "coverArtHeadline").text, "3 of 3 Engine tracks show another song's cover on a player");
+        compare(findChild(page, "coverArtHeadline").text, "3 of 3 Engine tracks show another picture on a player than rekordbox has");
         const text = findChild(page, "coverArtExplanation").text;
-        verify(text.indexOf("3 show another song's cover on a player") === 0, text);
+        verify(text.indexOf("3 show another picture on a player than rekordbox has for the song") === 0, text);
         verify(findChild(page, "fixCoverArtButton").visible, "the fix is offered");
     }
 

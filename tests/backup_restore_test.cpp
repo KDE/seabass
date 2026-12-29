@@ -2015,6 +2015,75 @@ int main()
         std::cout << "case label-proof (another label: covers stored, the rest renamed, no room refused) OK\n";
     }
 
+    // ---- The covers a restore copies, compared with rekordbox's list (#641) ----
+    //
+    // The backed-up stick was exported again after the player imported it, so
+    // one of its own links names a picture that is another song's by now.
+    // Copied under a hash, nothing could find that out any more. The list is
+    // the anonymized library's own export.pdb.
+    {
+        Fixture f("labelproof-rekordbox");
+        const std::vector<std::int64_t> tracks = plantPlayerCoverLinks(f.stick, "STICK", 4, 0);
+        const fs::path rekordbox = pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "anonymized_library" / "rekordbox";
+        writeFile(f.stick / "PIONEER" / "rekordbox" / "export.pdb", readFile(rekordbox / "rekordbox" / "export.pdb"),
+                  1'700'000'003);
+        const auto picture = [](const std::string &name) { return std::string("\xFF\xD8\xFF", 3) + "picture " + name; };
+        for (const char *name : {"00001/a2.jpg", "00001/a2_m.jpg", "00023/a451.jpg", "00023/a451_m.jpg", "00019/a365.jpg",
+                                 "00019/a365_m.jpg", "00001/a5.jpg", "00001/a5_m.jpg", "00023/a452_m.jpg"}) {
+            writeFile(f.stick / "PIONEER" / "Artwork" / pathFromUtf8(name), picture(name), 1'700'000'200);
+        }
+        struct Song
+        {
+            const char *path;
+            const char *link;
+            const char *copied;  // the picture the library ends up with; null: none
+        };
+        const std::vector<Song> songs = {
+            {"48601.mp3", "00001/a2_m.jpg", "00001/a2_m.jpg"},      // rekordbox names the same
+            {"9b55b1.mp3", "00023/a451_m.jpg", "00019/a365_m.jpg"},  // rekordbox names another
+            {"795079.mp3", "00001/a5_m.jpg", "00001/a5_m.jpg"},      // rekordbox does not have the song
+            // rekordbox names another, 00019/a366.jpg, and that is not
+            // there to compare with: the link stays one, for Cover Art.
+            {"d2073c.mp3", "00023/a452_m.jpg", nullptr},
+        };
+        sqlite3 *db = nullptr;
+        assert(sqlite3_open(seabass::pathToUtf8(f.stick / "Engine Library" / "Database2" / "m.db").c_str(), &db) == SQLITE_OK);
+        for (std::size_t i = 0; i < songs.size(); ++i) {
+            const std::string id = std::to_string(tracks[i]);
+            const std::string sql = "UPDATE Track SET path = '../Contents/" + std::string(songs[i].path) + "' WHERE id = " + id
+                + "; UPDATE AlbumArt SET hash = CAST('image://fileart//media/STICK/PIONEER/Artwork/" + songs[i].link
+                + "' AS BLOB) WHERE id = (SELECT albumArtId FROM Track WHERE id = " + id + ");";
+            assert(sqlite3_exec(db, sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK);
+        }
+        sqlite3_close(db);
+        assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
+        RestoreOptions options = f.restore;
+        options.targetLabel = "C";
+        const RestoreSummary summary = RestoreStickBackup::execute(options);
+        for (std::size_t i = 0; i < songs.size(); ++i) {
+            const CoverRow cover = coverOf(f.target, tracks[i]);
+            if (songs[i].copied == nullptr) {
+                assert(cover.hash == std::string("image://fileart//media/C/PIONEER/Artwork/") + songs[i].link);
+                continue;
+            }
+            // How the library names the image it keeps: SHA-256, cut to 20 bytes.
+            const auto digest = Sha256::of(picture(songs[i].copied));
+            const std::string expected(reinterpret_cast<const char *>(digest.data()), 20);
+            if (cover.hash != expected) {
+                std::cerr << "  " << songs[i].path << " did not get " << songs[i].copied << "\n";
+            }
+            assert(cover.hash == expected && isStoredCoverFile(f.target, cover));
+        }
+        assert(summary.status == RestoreSummary::Status::Restored);
+        assert(summary.coversCopied == 3 && summary.coverLinksRenamed == 1);
+        assert(coverLinksSentence(summary) == "3 covers copied into the Engine DJ library, 1 renamed to C.");
+        // Once more: the link renamed to C is this restore's own work, not
+        // one the backup had.
+        assert(coverLinksSentence(RestoreStickBackup::execute(options)).find("named this stick before") == std::string::npos);
+        std::cout << "case label-proof-rekordbox (#641: the same picture copied, another replaced by rekordbox's, a song only "
+                     "in Engine as before, one that cannot be compared left a link) OK\n";
+    }
+
     // ---- Links to a third name, a stick without a label, a folder, the backup's own stick ----
     //
     // The backup was taken off STICK, whose library still names ELSEWHERE,
@@ -2048,11 +2117,26 @@ int main()
         summary = RestoreStickBackup::execute(options);
         assert(summary.coversCopied == 2 && summary.coverLinksRenamed == 0 && summary.coverLinksUnknown == 1);
         assert(coverLinksSentence(summary)
-               == "2 covers copied into the Engine DJ library, 0 renamed to C. 1 cover was left as before, because nothing on "
-                  "this drive says which picture belongs to the song. Library Health > Cover Art looks for them in "
-                  "rekordbox's own list and in the songs themselves.");
+               == "2 covers copied into the Engine DJ library, 0 renamed to C. 1 cover still names another stick, because this "
+                  "drive has another picture under its number. Open Library Health > Cover Art: it looks for the right one.");
         assert(isStoredCoverFile(p.target, coverOf(p.target, own[0])));
         assert(coverOf(p.target, own[2]).hash == "image://fileart//media/STICK/PIONEER/Artwork/00001/cover2.jpg");
+
+        // The backed-up library has links to C as well, from a stick of that
+        // name it was on before. On this C they look like its own, with the
+        // backup's pictures under their numbers. Left, counted and said.
+        Fixture n("labelproof-names-target");
+        const std::vector<std::int64_t> ours = plantPlayerCoverLinks(n.stick, "C", 3, 2);
+        assert(BackupStick::execute(n.backup).status == BackupOutcomeStatus::Complete);
+        options = n.restore;
+        options.targetLabel = "C";
+        summary = RestoreStickBackup::execute(options);
+        assert(summary.status == RestoreSummary::Status::Restored);
+        assert(summary.coversCopied == 0 && summary.coverLinksRenamed == 0);
+        assert(coverLinksSentence(summary)
+               == "3 covers named this stick before it was restored, so players may show other pictures for them. Open "
+                  "Library Health > Cover Art: it looks for the right ones.");
+        assert(coverOf(n.target, ours[0]).hash == "image://fileart//media/C/PIONEER/Artwork/00001/cover0.jpg");
 
         // Onto a stick with no label: copied, the imageless one left and said.
         Fixture g("labelproof-nolabel");
