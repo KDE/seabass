@@ -220,6 +220,46 @@ public:
         }
     };
 
+    // The job's own writes through SQLite to the stick at `root`, on this
+    // thread, for as long as this lives: the last step of a restore or a
+    // copy prepares the Engine covers in the database it has just written.
+    // Every other open for writing there is refused (writeRefused()).
+    class OwnWrites
+    {
+    public:
+        explicit OwnWrites(const std::filesystem::path &root) : m_before(std::exchange(own(), utf8(root))) {}
+        ~OwnWrites() { own() = std::move(m_before); }
+        OwnWrites(const OwnWrites &) = delete;
+        OwnWrites &operator=(const OwnWrites &) = delete;
+
+    private:
+        friend class StickJobGate;
+        static std::string &own()
+        {
+            thread_local std::string root;
+            return root;
+        }
+        std::string m_before;
+    };
+
+    // Whether a database at `anyPath` may not be opened for writing: a job
+    // has its stick, and this thread is not at that job's OwnWrites there.
+    bool writeRefused(const std::filesystem::path &anyPath) const
+    {
+        if (!m_any.load(std::memory_order_acquire) || anyPath.empty()) {
+            return false;
+        }
+        const std::string path = utf8(anyPath);
+        const std::string &own = OwnWrites::own();
+        const std::lock_guard<std::mutex> lock(m_mutex);
+        for (const auto &[root, entry] : m_held) {
+            if (entry.matcher(path, root) && (own.empty() || !entry.matcher(own, root))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // Why a read of a stick a restore or a copy is replacing is refused
     // (#342): what, why, what next.
     static std::string readRefusalSentence(const std::string &purpose = "restore")

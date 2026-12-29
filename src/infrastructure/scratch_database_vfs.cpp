@@ -308,9 +308,10 @@ int vfsOpen(sqlite3_vfs *, const char *name, sqlite3_file *file, int flags, int 
     // Not a database opened for writing on a stick a backup or a restore
     // has (#402): whoever opens it, Seabass's own Engine writers, an
     // ATTACH, or libdjinterop (whose open hook has said why already). A
-    // read-only open, a journal or a temporary file goes on as before.
+    // read-only open, a journal or a temporary file goes on as before, and
+    // so does the job's own last step (StickJobGate::OwnWrites).
     if (name != nullptr && (flags & SQLITE_OPEN_MAIN_DB) != 0 && (flags & SQLITE_OPEN_READWRITE) != 0
-        && StickJobGate::instance().holds(pathFromUtf8(name))) {
+        && StickJobGate::instance().writeRefused(pathFromUtf8(name))) {
         return SQLITE_CANTOPEN;
     }
     own->real = reinterpret_cast<sqlite3_file *>(reinterpret_cast<char *>(file) + HeaderBytes);

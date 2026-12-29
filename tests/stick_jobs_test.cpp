@@ -1034,6 +1034,28 @@ fs::path moveBackupInto(const fs::path &archive, const fs::path &folder)
     return folder / archive.filename();
 }
 
+// How many covers of the Engine library on `stick` go by a stick's name other
+// than `label`, as a player's import leaves them. -1: not read.
+int coversByAnotherName(const fs::path &stick, const std::string &label)
+{
+    sqlite3 *db = nullptr;
+    int count = -1;
+    if (sqlite3_open_v2(seabass::pathToUtf8(stick / "Engine Library" / "Database2" / "m.db").c_str(), &db,
+                        SQLITE_OPEN_READONLY, nullptr)
+        == SQLITE_OK) {
+        const std::string sql = "SELECT count(*) FROM AlbumArt WHERE CAST(hash AS TEXT) LIKE 'image://fileart//media/%'"
+                                " AND CAST(hash AS TEXT) NOT LIKE 'image://fileart//media/"
+            + label + "/%'";
+        sqlite3_stmt *read = nullptr;
+        if (sqlite3_prepare_v2(db, sql.c_str(), -1, &read, nullptr) == SQLITE_OK && sqlite3_step(read) == SQLITE_ROW) {
+            count = sqlite3_column_int(read, 0);
+        }
+        sqlite3_finalize(read);
+    }
+    sqlite3_close(db);
+    return count;
+}
+
 // The restore of `archive` onto `target`, held at its first step.
 QPointer<RestoreStickBackupController> holdARestore(Fixture &f, const fs::path &archive, const fs::path &target)
 {
@@ -3519,11 +3541,20 @@ void aCopyKeepsReadersOffTheStickItReplaces()
     spinUntil([&] { return !clone->busy() && !clone->result().isEmpty(); });
     const QVariantMap result = clone->result();
     const QStringList warnings = result.value(QStringLiteral("warnings")).toStringList();
-    expect(result.value(QStringLiteral("status")).toString() == QStringLiteral("cloned")
-               && result.value(QStringLiteral("databaseChecked")).toBool() && warnings.isEmpty(),
+    // The library lists songs stick A does not have: the check names them, and
+    // that alone makes it a copy with problems.
+    const QString status = result.value(QStringLiteral("status")).toString();
+    expect(status == QStringLiteral("cloned-with-problems") && result.value(QStringLiteral("databaseChecked")).toBool()
+               && !result.value(QStringLiteral("missingTracks")).toList().isEmpty() && warnings.isEmpty()
+               && result.value(QStringLiteral("rejected")).toList().isEmpty()
+               && result.value(QStringLiteral("writeErrors")).toList().isEmpty(),
            "the copy is done, and read what it wrote to check it",
-           (result.value(QStringLiteral("message")).toString() + QStringLiteral(" | ")
+           (status + QStringLiteral(" | ") + result.value(QStringLiteral("message")).toString() + QStringLiteral(" | ")
             + warnings.join(QStringLiteral(" | "))).toStdString());
+    expect(coversByAnotherName(f.stickA, "STICKB") > 0 && coversByAnotherName(f.stickB, "STICKB") == 0,
+           "no cover of the copy goes by another stick's name",
+           std::to_string(coversByAnotherName(f.stickA, "STICKB")) + " before, "
+               + std::to_string(coversByAnotherName(f.stickB, "STICKB")) + " after");
     expect(registry->readRefusedPlaces().isEmpty()
                && !seabass::infrastructure::StickJobGate::instance().holds(f.stickB),
            "stick B is read again once it is over");
@@ -3776,9 +3807,19 @@ void theDjSoftwareGuardWatchesDuringABackup()
 // A restore checks the Engine library it has just written (#342): its
 // target refuses every other reader until the restore is done, but not the
 // restore's own check, which still reads it while the hold is held.
+// Onto a stick with another name it then prepares the Engine covers in the
+// database it holds: that step is not refused either.
 void aRestoreChecksTheLibraryItWrote()
 {
     Fixture f;
+    seabass::infrastructure::media::setStandInSticksForTesting([root = f.stickB] {
+        seabass::application::DetectedStick stick;
+        stick.devicePath = "/dev/stick-b";
+        stick.mountPoint = seabass::pathToUtf8(root);
+        stick.label = "STICKB";
+        stick.mounted = true;
+        return std::vector<seabass::application::DetectedStick>{stick};
+    });
     StickJobs *jobs = StickJobs::instance();
     const fs::path fixtureDatabase =
         fs::path(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "anonymized_library" / "engine" / "Database2";
@@ -3802,6 +3843,8 @@ void aRestoreChecksTheLibraryItWrote()
     auto *page = qobject_cast<RestoreStickBackupController *>(jobs->openRestore(pathToQString(f.backups)));
     const QString target = pathToQString(f.stickB);
     page->setArchivePath(pathToQString(archive));
+    page->refresh();
+    expect(spinUntil([&] { return page->property("disks").toList().size() == 1; }), "stick B is listed with its name");
     page->analyze(target);
     expect(spinUntil([&] { return !page->busy() && !page->preview().isEmpty(); }), "the restore is previewed");
     page->restore(target, false);
@@ -3811,6 +3854,11 @@ void aRestoreChecksTheLibraryItWrote()
     expect(fs::exists(f.stickB / "Engine Library" / "Database2" / "m.db"), "the Engine library is restored");
     expect(result.value(QStringLiteral("databaseChecked")).toBool() && warnings.isEmpty(),
            "the restore read what it wrote to check it", warnings.join(QStringLiteral(" | ")).toStdString());
+    expect(coversByAnotherName(f.stickA, "STICKB") > 0 && coversByAnotherName(f.stickB, "STICKB") == 0,
+           "no restored cover goes by another stick's name",
+           std::to_string(coversByAnotherName(f.stickA, "STICKB")) + " before, "
+               + std::to_string(coversByAnotherName(f.stickB, "STICKB")) + " after");
+    seabass::infrastructure::media::setStandInSticksForTesting({});
     jobs->takeUnseen(page);
     jobs->close(page);
     spinUntil([jobs] { return jobs->countForTesting() == 0; });

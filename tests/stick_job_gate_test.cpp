@@ -90,6 +90,21 @@ int main()
             check(run(db, SQLITE_OPEN_READWRITE, "INSERT INTO Track VALUES(1)") != SQLITE_OK,
                   "no open for writing while the restore has the stick");
             check(run(db, SQLITE_OPEN_READONLY, "SELECT count(*) FROM Track") == SQLITE_OK, "a read still opens");
+            {
+                const StickJobGate::OwnWrites own(stick);
+                check(run(db, SQLITE_OPEN_READWRITE, "UPDATE Track SET id = id") == SQLITE_OK,
+                      "the restore's own last step writes what it restored");
+                int others = SQLITE_OK;
+                std::thread other([&] { others = run(db, SQLITE_OPEN_READWRITE, "INSERT INTO Track VALUES(1)"); });
+                other.join();
+                check(others != SQLITE_OK, "another thread is refused meanwhile: the step's writes are its own");
+            }
+            {
+                const StickJobGate::OwnWrites own(scratch / "another stick");
+                check(run(db, SQLITE_OPEN_READWRITE, "INSERT INTO Track VALUES(1)") != SQLITE_OK,
+                      "nor does a step on another stick write here");
+            }
+            check(run(db, SQLITE_OPEN_READWRITE, "INSERT INTO Track VALUES(1)") != SQLITE_OK, "and nobody after it");
             const fs::path elsewhere = scratch / "elsewhere.db";
             check(run(elsewhere, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, "CREATE TABLE t(x)") == SQLITE_OK,
                   "a database off the stick is written as before");

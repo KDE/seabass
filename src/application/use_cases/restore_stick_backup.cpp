@@ -44,6 +44,7 @@
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/stick_catalog_stamps.hpp"
 #include "infrastructure/stick_file_writer.hpp"
+#include "infrastructure/stick_job_gate.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
 #include "infrastructure/stick_backup/archive_recovery.hpp"
@@ -3919,10 +3920,14 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         // Still writing, as far as the steps a page shows go: a write,
         // and one that only some restores make.
         report(RestoreProgress::Phase::Writing);
-        const engine::LabelProofArtwork proof = engine::makeArtworkLinksLabelProof(
-            seabass::pathToUtf8(targetDatabase.parent_path().parent_path()), options.targetLabel,
-            freeBytesAtTarget().value_or(0), options.freeSpaceMarginBytes,  // 0: unknown, not checked there
-            asItShouldStand);
+        const engine::LabelProofArtwork proof = [&] {
+            // The restore or the copy this is part of holds the target.
+            const infrastructure::StickJobGate::OwnWrites ownWrites(options.targetRoot);
+            return engine::makeArtworkLinksLabelProof(
+                seabass::pathToUtf8(targetDatabase.parent_path().parent_path()), options.targetLabel,
+                freeBytesAtTarget().value_or(0), options.freeSpaceMarginBytes,  // 0: unknown, not checked there
+                asItShouldStand);
+        }();
         if (restoreCoverStepHookForTesting) {
             restoreCoverStepHookForTesting(targetDatabase, CoverStep::After);
         }
