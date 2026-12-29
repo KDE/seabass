@@ -138,7 +138,7 @@ public:
         // its content as for a library. Asked here, before the look: on FAT
         // and exFAT under Windows the time of what a program wrote moves only
         // as it lets go of it (#577).
-        const bool open = !isLibraryFile(library->second.main) && openWithoutSharingRefused(library->second.main);
+        const OpenAlone alone = isLibraryFile(library->second.main) ? OpenAlone::Free : openWithoutSharing(library->second.main);
         switch (ask(library->second, why)) {
         case Since::Changed:
             noteChangedByAnother(writtenByOthers(library->second));
@@ -153,10 +153,18 @@ public:
         }
         // Its time tells that nothing was written yet: the program that has
         // it to itself may still do so.
-        if (open || heldWithNoSharing(library->second.main, 0, stampOf(library->second.main, 0))) {
+        if (alone == OpenAlone::Refused || heldWithNoSharing(library->second.main, 0, stampOf(library->second.main, 0))) {
             return MayReplace::NotNow;
         }
-        return m_stickGone() ? MayReplace::NotNow : MayReplace::Yes;
+        if (m_stickGone()) {
+            return MayReplace::NotNow;
+        }
+        // Can't tell is not nobody: its time says nothing then.
+        if (alone == OpenAlone::CannotTell) {
+            why = pathToUtf8(pathFromUtf8(library->second.main).filename()) + " could not be looked at";
+            return MayReplace::CannotTell;
+        }
+        return MayReplace::Yes;
     }
 
     // Before a rollback: each library another program changed is told to

@@ -1530,6 +1530,29 @@ int main()
                   what + "once it is let go of, the undo goes through: " + again.error.toStdString());
         }
     }
+    // Whether another program has it open can't be told: that is not nobody.
+    for (const bool removes : {true, false}) {
+        const Stick stick("open_or_not_untold");
+        const fs::path song = stick.root / "Contents" / "Song.mp3";
+        fs::create_directories(song.parent_path());
+        if (!removes) {
+            write(song, "before");
+        }
+        const std::string what = std::string("undo ") + (removes ? "removes" : "puts back") + " a song, open or not can't be told: ";
+        const SaveLoopResult saved = stick.save({std::make_shared<ScriptedChange>("writes", "engine", pathToUtf8(song), [&](SaveContext &) {
+            write(song, "after!");
+            return ChangeOutcome::success();
+        })});
+        check(saved.error.isEmpty() && !saved.backups.empty(), what + "saved: " + saved.error.toStdString());
+        infrastructure::openWithoutSharingCannotTellForTesting() = [&](const std::string &path) { return pathFromUtf8(path) == song; };
+        const SaveLoopResult undone = stick.save({std::make_shared<RestoreBackupsChange>(saved.backups)});
+        infrastructure::openWithoutSharingCannotTellForTesting() = nullptr;
+        check(fs::exists(song) && read(song) == "after!" && undone.error.contains("Song.mp3"),
+              what + "it stays, and is named: " + undone.error.toStdString());
+        const SaveLoopResult again = stick.save({std::make_shared<RestoreBackupsChange>(saved.backups)});
+        check(again.error.isEmpty() && (removes ? !fs::exists(song) : read(song) == "before"),
+              what + "once it can be told, the undo goes through: " + again.error.toStdString());
+    }
     for (const char *name : {"new.db", "new.db-wal", "Song.mp3"}) {
         // One the stick refuses to remove is not told as one to put back.
         const Stick stick("removal_refused");

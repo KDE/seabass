@@ -127,6 +127,12 @@ private:
 // Windows always false. Counted by opensWithoutSharing().
 bool openWithoutSharingRefused(const std::string &path);
 
+// The same open, where it can also fail for another reason than sharing: then
+// it does not tell whether anybody has the file. One that is not there,
+// nobody has. Off Windows never CannotTell, unless the test hook says so.
+enum class OpenAlone { Free, Refused, CannotTell };
+OpenAlone openWithoutSharing(const std::string &path);
+
 // Asked right after a read of `path` failed: whether that was for want of
 // sharing, another program having it open with no sharing for reading. Not
 // where it opens now while a program that shares it has it: the read failed
@@ -147,5 +153,8 @@ std::function<std::optional<FileHolders>(const std::string &path)> &whoHasOpenFo
 // Answers for openWithoutSharingRefused() where it returns a value: whether
 // that open was refused. Still counted by opensWithoutSharing().
 std::function<std::optional<bool>(const std::string &path)> &openWithoutSharingForTesting();
+
+// Whether openWithoutSharing() can't tell about `path`.
+std::function<bool(const std::string &path)> &openWithoutSharingCannotTellForTesting();
 
 }  // namespace seabass::infrastructure

@@ -337,13 +337,27 @@ HeldOpenQuestion::~HeldOpenQuestion()
 
 bool openWithoutSharingRefused(const std::string &path)
 {
+    return openWithoutSharing(path) == OpenAlone::Refused;
+}
+
+std::function<bool(const std::string &path)> &openWithoutSharingCannotTellForTesting()
+{
+    static std::function<bool(const std::string &path)> hook;
+    return hook;
+}
+
+OpenAlone openWithoutSharing(const std::string &path)
+{
     if (asksWhoHasOpen(path)) {
         ++opensShared;
     }
     if (const auto &hook = openWithoutSharingForTesting()) {
         if (const std::optional<bool> refused = hook(path)) {
-            return *refused;
+            return *refused ? OpenAlone::Refused : OpenAlone::Free;
         }
+    }
+    if (const auto &hook = openWithoutSharingCannotTellForTesting(); hook && hook(path)) {
+        return OpenAlone::CannotTell;
     }
 #if defined(_WIN32)
     // Shared with nobody, so refused while anybody has it open. A folder, a
@@ -353,13 +367,16 @@ bool openWithoutSharingRefused(const std::string &path)
                            nullptr);
     if (h == INVALID_HANDLE_VALUE) {
         const DWORD error = GetLastError();
-        return error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION;
+        if (error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION) {
+            return OpenAlone::Refused;
+        }
+        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? OpenAlone::Free : OpenAlone::CannotTell;
     }
     CloseHandle(h);
 #else
     (void)path;
 #endif
-    return false;
+    return OpenAlone::Free;
 }
 
 bool readRefusedForSharing(const std::string &path)
