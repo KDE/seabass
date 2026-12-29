@@ -769,6 +769,82 @@ int main()
         fs::remove_all(dir, ec);
     }
 
+    // 2c. As "alone", in one time step: m.db can't be read while the other
+    //     program has it, and its time says nothing after (#543). Its content
+    //     then does, by the save's copy and its log. What isn't proven isn't
+    //     claimed.
+    enum class In { Nothing, OurCheckpoint, TheirWrite, Both };
+    for (const auto &[in, name] : {std::pair<In, std::string>{In::Nothing, "nothing written"},
+                                   std::pair<In, std::string>{In::OurCheckpoint, "our own log checkpointed into it"},
+                                   std::pair<In, std::string>{In::TheirWrite, "written by the other program"},
+                                   std::pair<In, std::string>{In::Both, "our own log checkpointed into it, and written by the other program"}}) {
+        const std::string what = "m.db held with no sharing in one time step, " + name;
+        const bool theyWrite = in == In::TheirWrite || in == In::Both;
+        const testing::OneTimeStep step(1s);
+        const Stick stick("one_step_alone_" + std::to_string(static_cast<int>(in)), "wal");
+        const std::string before = read(stick.db);
+        std::unique_ptr<OtherProgram> other;
+        std::string expected;
+        const SaveLoopResult result = stick.save({
+            std::make_shared<ScriptedChange>("engine", "engine", pathToUtf8(stick.db), [&](SaveContext &) {
+                sqlite3 *once = open(stick.db);
+                const bool wrote = sqlite3_exec(once, "UPDATE Track SET title = 'ours' WHERE id = 1;", nullptr, nullptr, nullptr) == SQLITE_OK;
+                if (in == In::OurCheckpoint || in == In::Both) {
+                    sqlite3_exec(once, "PRAGMA wal_checkpoint(PASSIVE);", nullptr, nullptr, nullptr);
+                }
+                const infrastructure::SqliteHoldShared theirReader(pathToUtf8(stick.db));
+                sqlite3_close(once);
+                return wrote ? ChangeOutcome::success() : ChangeOutcome::failure("m.db not written");
+            }),
+            std::make_shared<ScriptedChange>("pdb", "rekordbox", pathToUtf8(stick.pdb), [&](SaveContext &) {
+                expected = read(stick.db);
+                check((expected != before) == (in == In::OurCheckpoint || in == In::Both), what + ": the precondition of m.db");
+                if (in == In::TheirWrite) {
+                    expected = theirBytes(stick.db);
+                } else if (in == In::Both) {
+                    expected.back() = static_cast<char>(expected.back() ^ 0x55);
+                }
+                other = std::make_unique<OtherProgram>(stick.pdb, stick.db, theyWrite ? expected : std::string(), fs::path(),
+                                                       OtherProgram::Has::Alone);
+                return infrastructure::writeFileDurablyAtomic(pathToUtf8(stick.pdb), "pdb after")
+                    ? ChangeOutcome::success()
+                    : ChangeOutcome::failure("export.pdb not written");
+            }),
+        });
+        check(other && other->wroteSameSize() == theyWrite, what + ": at the size m.db had");
+        other.reset();
+        const fs::path wal = pathFromUtf8(pathToUtf8(stick.db) + "-wal");
+        const fs::path stale = pathFromUtf8(pathToUtf8(wal) + ".seabass-stale");
+        check(result.error.isEmpty() && result.appliedIds.size() == 2, what + ": the save landed: " + result.error.toStdString());
+        check(read(stick.pdb) == "pdb after" && read(stick.db) == expected, what + ": export.pdb is written, and m.db left as it is");
+        if (!theyWrite) {
+            check(!result.warning.contains(QStringLiteral("nother program")), what + ": nothing is said: " + result.warning.toStdString());
+            check(!fs::exists(stale) && fs::exists(wal), what + ": the log stays where it is");
+            check(seenByTheNextProgram(stick.db, Title) == "ours", what + ": m.db has the save's write");
+            continue;
+        }
+        const QString happened = QStringLiteral(
+            "Another program had the Engine library open during this save and may have changed it, so some of these changes "
+            "may be missing there. Close rekordbox and Engine DJ");
+        check(result.warning.contains(happened), what + ": the save says what it knows: " + result.warning.toStdString());
+        check(result.warning.contains(QStringLiteral("removes anything the other program wrote.")),
+              what + ": and what Undo Last Save would remove: " + result.warning.toStdString());
+        check(!result.warning.contains(QStringLiteral("nother program changed")) && !stickLog(stick.root).contains("was changed by another"),
+              what + ": and claims no more");
+        if (in == In::TheirWrite) {
+            check(fs::exists(stale) && !(fs::exists(wal) && fs::file_size(wal) > 0), what + ": our log is kept aside");
+            check(seenByTheNextProgram(stick.db, Title) == "theirs", what + ": the next program finds their write");
+        } else {
+            check(!fs::exists(stale) && fs::exists(wal) && fs::file_size(wal) > 0, what + ": the log stays, m.db has pages of it");
+            check(result.warning.contains(logStays(QStringLiteral("the Engine library"))),
+                  what + ": and that is said: " + result.warning.toStdString());
+        }
+        const std::string key = application::normalizedPathKey(pathToUtf8(stick.db));
+        const SaveLoopResult undone = stick.save({std::make_shared<RestoreBackupsChange>(result.backups, keptForUndo(result))});
+        check(!undone.error.isEmpty() && undone.undoAsk.contains(key), what + ": Undo Last Save asks first: " + undone.error.toStdString());
+        check(read(stick.db) == expected, what + ": and leaves m.db until then");
+    }
+
     const QString maybeOlder = logStays(QStringLiteral("the Engine library")) + QLatin1Char(' ') + undoToBeSafe;
 
     // 3. The other program shares m.db through SQLite (#514 review, M1). Its
