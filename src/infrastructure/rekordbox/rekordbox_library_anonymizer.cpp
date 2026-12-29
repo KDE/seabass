@@ -177,11 +177,7 @@ std::string twoExAnlzPath(const std::string &pioneerRoot, const std::string &ana
 // anonymization run).
 bool isLargeUnusedWaveformSection(const AnlzRawSection &s)
 {
-    return s.fourcc == static_cast<uint32_t>(Anlz::SECTION_TAGS_WAVE_SCROLL) ||
-           s.fourcc == static_cast<uint32_t>(Anlz::SECTION_TAGS_WAVE_COLOR_PREVIEW) ||
-           s.fourcc == static_cast<uint32_t>(Anlz::SECTION_TAGS_WAVE_COLOR_SCROLL) ||
-           s.fourcc == static_cast<uint32_t>(Anlz::SECTION_TAGS_WAVE_3BAND_PREVIEW) ||
-           s.fourcc == static_cast<uint32_t>(Anlz::SECTION_TAGS_WAVE_3BAND_SCROLL);
+    return isWaveformSection(s.fourcc);
 }
 
 // Writes `text` over the one at `span`, cut or padded with spaces to its
@@ -295,7 +291,8 @@ std::string insideExport(const std::string &text, const std::string &destination
     return out;
 }
 
-std::string anonymizeAnlzFile(const std::string &path, size_t &nextCueCommentIndex)
+std::string anonymizeAnlzFile(const std::string &path, size_t &nextCueCommentIndex,
+                              int &unknownSectionsRemoved)
 {
     std::error_code ec;
     const bool there = fs::exists(pathFromUtf8(path), ec);
@@ -315,7 +312,9 @@ std::string anonymizeAnlzFile(const std::string &path, size_t &nextCueCommentInd
         AnlzFile file = AnlzFile::readRaw(path);
         // Nobody knows what is in these, and nothing here reads them. The
         // rest of the file is as good without.
-        std::erase_if(file.sections, [](const AnlzRawSection &s) { return !isKnownAnlzSection(s.fourcc); });
+        const auto unknown = std::erase_if(file.sections, [](const AnlzRawSection &s) { return !isKnownAnlzSection(s.fourcc); });
+        file.sections.erase(std::remove_if(file.sections.begin(), file.sections.end(), isLargeUnusedWaveformSection),
+                             file.sections.end());
         if (const char *why = whyAnlzTextsAreUncertain(file)) {
             return why;
         }
@@ -330,9 +329,8 @@ std::string anonymizeAnlzFile(const std::string &path, size_t &nextCueCommentInd
                 }
             }
         }
-        file.sections.erase(std::remove_if(file.sections.begin(), file.sections.end(), isLargeUnusedWaveformSection),
-                             file.sections.end());
         file.writeRaw(path);  // the path is in every one of them
+        unknownSectionsRemoved += static_cast<int>(unknown);
     } catch (const std::exception &e) {
         return std::string("could not read or rewrite it: ") + e.what();
     }
@@ -348,6 +346,42 @@ void copyTreeIfPresent(const fs::path &from, const fs::path &to)
     fs::copy(from, to, fs::copy_options::recursive, ec);
     if (ec) {
         throw std::runtime_error("failed to copy " + pathToUtf8(from) + " to " + pathToUtf8(to) + ": " + ec.message());
+    }
+}
+
+// removeEntry(), and for a folder all that is in it.
+bool removeWhole(const fs::path &entry, std::string &failure)
+{
+    std::error_code ec;
+    if (fs::is_directory(entry, ec)) {
+        fs::remove_all(entry, ec);
+        failure = ec.message();
+        return !ec && !fs::exists(entry, ec) && !ec;
+    }
+    return infrastructure::removeEntry(entry, failure);
+}
+
+// Takes out of the copied USBANLZ what does not have a name of rekordbox's
+// own. Its name is on no list, only that there was one.
+void leaveOutOtherNames(const fs::path &analysisRoot, RekordboxAnonymizationResult &result)
+{
+    std::vector<fs::path> others;
+    for (fs::recursive_directory_iterator it(analysisRoot), end; it != end; ++it) {
+        const bool folder = it->is_directory();
+        if (!isAnalysisTreeEntry(pathToGenericUtf8(it->path().lexically_relative(analysisRoot)), folder)) {
+            others.push_back(it->path());
+            if (folder) {
+                it.disable_recursion_pending();
+            }
+        }
+    }
+    for (const fs::path &other : others) {
+        std::string failure;
+        if (removeWhole(other, failure)) {
+            result.removedUnanonymizableFiles.push_back("a file or folder in USBANLZ with a name of its own");
+        } else {
+            result.unremovedUnanonymizableFiles.push_back("a file or folder in USBANLZ with a name of its own: " + failure);
+        }
     }
 }
 
@@ -415,6 +449,9 @@ RekordboxAnonymizationResult anonymizeRekordboxLibrary(const std::string &source
             }
         }
         copyTreeIfPresent(sourceDir / "USBANLZ", destinationDir / "USBANLZ");
+        if (std::error_code thereEc; fs::exists(destinationDir / "USBANLZ", thereEc)) {
+            leaveOutOtherNames(destinationDir / "USBANLZ", result);
+        }
         // Device Profile reads these and nothing else does. They hold
         // player preferences (LCD brightness, quantize, jog feel), not
         // anything about the person or their music, so they go in as-is --
@@ -626,6 +663,20 @@ RekordboxAnonymizationResult anonymizeRekordboxLibrary(const std::string &source
         renameOthers(PdbRowWriter::NameTable::Keys, isUsualKeyName, "Key", "key");
         renameOthers(PdbRowWriter::NameTable::Colours, isUsualColourName, "Colour", "colour");
         renameOthers(PdbRowWriter::NameTable::Histories, isUsualHistoryName, "History", "history");
+        int textsLeftAlone = 0;
+        otherEdits += writer.overwriteOtherTrackTexts(&textsLeftAlone);
+        if (textsLeftAlone > 0) {
+            result.rowsNotAnonymized.push_back(std::to_string(textsLeftAlone)
+                                               + " text(s) in track rows could not be read or replaced");
+        }
+        // The pictures are not in the export, so where one was says nothing.
+        int artworksLeftAlone = 0;
+        otherEdits += writer.overwriteOtherNames(
+            PdbRowWriter::NameTable::Artworks, isUsualArtworkPath, [](size_t) { return std::string(RemovedArtworkPath); },
+            &artworksLeftAlone);
+        if (artworksLeftAlone > 0) {
+            result.rowsNotAnonymized.push_back(std::to_string(artworksLeftAlone) + " artwork row(s) kept their real paths");
+        }
         int recordsLeftAlone = 0;
         otherEdits += writer.emptyExportRecordTexts(&recordsLeftAlone);
         if (recordsLeftAlone > 0) {
@@ -762,7 +813,8 @@ RekordboxAnonymizationResult anonymizeRekordboxLibrary(const std::string &source
         // MANIFEST.txt and in whatever a contributor pastes into a bug
         // thread.
         auto scrubOrDrop = [&](const std::string &anlz, const char *what) {
-            const std::string failure = anonymizeAnlzFile(anlz, nextCueCommentIndex);
+            const std::string failure = anonymizeAnlzFile(anlz, nextCueCommentIndex,
+                                                              result.unknownSectionsRemoved);
             if (failure.empty()) {
                 return true;
             }
@@ -813,10 +865,6 @@ RekordboxAnonymizationResult anonymizeRekordboxLibrary(const std::string &source
         if (fs::is_directory(anlzRoot, sweepEc)) {
             for (const auto &entry : fs::recursive_directory_iterator(anlzRoot, sweepEc)) {
                 if (!entry.is_regular_file()) {
-                    continue;
-                }
-                const fs::path ext = entry.path().extension();
-                if (ext != ".DAT" && ext != ".EXT" && ext != ".2EX") {
                     continue;
                 }
                 if (visitedAnlz.count(application::normalizedPathKey(pathToUtf8(entry.path()))) > 0) {
@@ -873,6 +921,7 @@ std::vector<std::string> exportPdbFieldsWithOtherTexts(const std::string &export
     bool key = false;
     bool colour = false;
     bool history = false;
+    bool artwork = false;
     for (const UsualName &row : usualNames(bytes)) {
         switch (row.kind) {
         case UsualName::Kind::Key:
@@ -883,6 +932,9 @@ std::vector<std::string> exportPdbFieldsWithOtherTexts(const std::string &export
             break;
         case UsualName::Kind::History:
             history = history || !row.name || !(isUsualHistoryName(*row.name) || isReplacedHistoryName(*row.name));
+            break;
+        case UsualName::Kind::Artwork:
+            artwork = artwork || !row.name || !(isUsualArtworkPath(*row.name) || isReplacedArtworkPath(*row.name));
             break;
         }
     }
@@ -907,6 +959,18 @@ std::vector<std::string> exportPdbFieldsWithOtherTexts(const std::string &export
     }
     const std::vector<TrackLibraryNumber> numbers = trackLibraryNumbers(bytes);
     const std::vector<ExportRecordText> records = exportRecordTexts(bytes);
+    bool analysisPath = false;
+    bool filePath = false;
+    bool otherText = false;
+    for (const TrackText &track : trackTexts(bytes)) {
+        if (track.place == TrackText::AnalysisPath) {
+            analysisPath = analysisPath || !track.text || !isUsualAnalysisPath(*track.text);
+        } else if (track.place == TrackText::FilePath) {
+            filePath = filePath || !track.text || !isReplacedTrackFolder(*track.text);
+        } else {
+            otherText = otherText || !track.text || !isUsualTrackText(*track.text);
+        }
+    }
     std::vector<std::string> found;
     if (std::any_of(records.begin(), records.end(), [](const ExportRecordText &text) { return !text.empty; })) {
         found.push_back("export.text");
@@ -919,6 +983,18 @@ std::vector<std::string> exportPdbFieldsWithOtherTexts(const std::string &export
     }
     if (history) {
         found.push_back("history.name");
+    }
+    if (artwork) {
+        found.push_back("artwork.path");
+    }
+    if (analysisPath) {
+        found.push_back("track.analyze_path");
+    }
+    if (filePath) {
+        found.push_back("track.file_path");
+    }
+    if (otherText) {
+        found.push_back("track.text");
     }
     for (const NameList &list : lists) {
         if (list.other) {

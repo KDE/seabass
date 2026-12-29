@@ -136,6 +136,17 @@ inline bool isKnownAnlzSection(std::uint32_t tag)
     return std::find(std::begin(Known), std::end(Known), tag) != std::end(Known);
 }
 
+// The large waveforms, which only stay in an export when asked for.
+inline bool isWaveformSection(std::uint32_t tag)
+{
+    using Anlz = rekordbox_anlz_t;
+    constexpr std::uint32_t Waveforms[] = {
+        Anlz::SECTION_TAGS_WAVE_SCROLL, Anlz::SECTION_TAGS_WAVE_COLOR_PREVIEW, Anlz::SECTION_TAGS_WAVE_COLOR_SCROLL,
+        Anlz::SECTION_TAGS_WAVE_3BAND_PREVIEW, Anlz::SECTION_TAGS_WAVE_3BAND_SCROLL,
+    };
+    return std::find(std::begin(Waveforms), std::end(Waveforms), tag) != std::end(Waveforms);
+}
+
 // Why it can't be told where all texts in `file` are, or nullptr when it can:
 // then they are what the two functions above find. A fixed text, for it is
 // shown in reports.
@@ -170,6 +181,14 @@ inline const char *whyAnlzTextsAreUncertain(const AnlzFile &file)
             if (bytes.size() < CueListHeaderSize
                 || bytes.size() != CueListHeaderSize + CueListEntrySize * readU16BE(bytes, 18)) {
                 return "the length of its cue list does not add up";
+            }
+        } else if (isWaveformSection(section.fourcc)) {
+            // One entry size and one number of entries behind the lengths.
+            const std::size_t header =
+                section.fourcc == static_cast<std::uint32_t>(Anlz::SECTION_TAGS_WAVE_3BAND_PREVIEW) ? 20 : 24;
+            if (bytes.size() < header || readU32BE(bytes, 4) != header
+                || bytes.size() - header != std::uint64_t(readU32BE(bytes, 12)) * readU32BE(bytes, 16)) {
+                return "the length of a waveform does not add up";
             }
         }
     }

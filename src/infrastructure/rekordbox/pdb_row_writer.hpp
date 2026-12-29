@@ -156,6 +156,13 @@ public:
     // this id exists.
     bool overwriteTrackExtraText(uint32_t trackId, const TrackExtraTextOverride &text);
 
+    // The texts of trackTexts() that are not what rekordbox writes there: the
+    // path of an analysis file becomes RemovedAnalysisPath, any other is
+    // emptied (#613). A track's own path is overwriteTrackText()'s. Returns
+    // how many were changed; `rowsLeftAlone` counts those that could not be
+    // read or written, and still say what they said.
+    int overwriteOtherTrackTexts(int *rowsLeftAlone);
+
     // Zeroes every byte of every data page that no *present* row
     // occupies, and returns how many bytes that was.
     //
@@ -202,7 +209,7 @@ public:
     // title, artist and path. Found by the byte sweep in
     // anonymization_byte_sweep.hpp.
     //
-    // Keys, colours and histories only with a `keep` (#598): "Am" and "Red" say
+    // Keys, colours, histories and artworks only with a `keep` (#598): "Am" and "Red" say
     // nothing about whose library this is, a colour renamed in rekordbox
     // or a word typed as a key does.
     enum class NameTable
@@ -215,6 +222,7 @@ public:
         Keys,
         Colours,
         Histories,
+        Artworks,  // a row's name is the path of its picture
     };
 
     // Every My Tag and tag category name in an exportExt.pdb, replaced

@@ -38,6 +38,7 @@
 #include <string>
 #include <vector>
 
+#include "infrastructure/anonymization_placeholder.hpp"
 #include "infrastructure/anonymization_byte_sweep.hpp"
 #include "infrastructure/anonymization_export_layout.hpp"
 #include "infrastructure/anonymization_verifier.hpp"
@@ -233,6 +234,14 @@ int main(int argc, char **argv)
             assert(pathInReport(known) == known);
         }
         assert(pathInReport("USBANLZ\\Winter.DAT") == "USBANLZ/(name left out).DAT");
+        // Behind the dot too, unless it is an ending that is known (#613).
+        for (const char *name : {"Mr.Mara", "Winter.Zoe", "a.DJ", "Winter.mp3x"}) {
+            if (pathInReport(name) != "(name left out)") {
+                std::cerr << "a report shows " << pathInReport(name) << "\n";
+            }
+            assert(pathInReport(name) == "(name left out)");
+        }
+        assert(pathInReport("Winter.MP3") == "(name left out).MP3" && pathInReport("Winter.jpg") == "(name left out).jpg");
         assert(pathInReport("Mr.Win", true) == "(name left out)" && pathInReport("Winter") == "(name left out)");
         std::cout << "case 3a (an unexpected file is reported by its folder and its ending) OK\n";
     }
@@ -378,20 +387,31 @@ int main(int argc, char **argv)
         assert(mentions(unread, "exportLibrary.db could not be looked through"));
         assert(!mentions(unread, pathToUtf8(root)) && "nor the folder it is in");
         // A key and a colour in export.pdb the same way.
-        const auto inExportPdb = [&](const std::string &usual, const std::string &own) {
+        const auto inExportPdb = [&](const std::string &usual, const std::string &own, bool inTrackRow = false) {
             return problemsWith(pdb, [&] {
                 std::string bytes;
                 {
                     std::ifstream in(pdb, std::ios::binary);
                     bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
                 }
-                const std::size_t at = bytes.find(usual);
+                // Texts of removed rows are in the file too, so look from
+                // the first row that counts.
+                const std::size_t from =
+                    inTrackRow ? infrastructure::rekordbox::trackTexts(bytes).front().rowAt : 0;
+                const std::size_t at = bytes.find(usual, from);
                 assert(at != std::string::npos && usual.size() == own.size());
                 bytes.replace(at, own.size(), own);
                 std::ofstream(pdb, std::ios::binary | std::ios::trunc) << bytes;
             });
         };
+        const auto inTrackRow = [&](const std::string &usual, const std::string &own) {
+            return inExportPdb(usual, own, true);
+        };
         assert(mentions(inExportPdb("\x09" "Abm", "\x09" "Zed"), "key.name"));
+        assert(mentions(inExportPdb("/PIONEER/Artwork/00001/a1.jpg", "/PIONEER/Artwork/Coverwordjpg"), "artwork.path"));
+        assert(mentions(inTrackRow("/PIONEER/USBANLZ/", "/PIONEER/Velding/"), "track.analyze_path"));
+        assert(mentions(inTrackRow("/Contents/", "/Veldings/"), "track.file_path"));
+        assert(mentions(inTrackRow("\x17" "20", "\x17" "Zo"), "track.text"));
         assert(mentions(inExportPdb("\x0f" "Orange", "\x0f" "Sunset"), "color.name"));
         assert(!mentions(inExportPdb("\x0f" "Orange", "\x0f" "Colour"), "color.name") && "as the anonymizer cuts it");
         // And one name in each list that is all placeholders, whether a track
@@ -768,6 +788,9 @@ int main(int argc, char **argv)
             {"len_path 0", fileWith(pathOf(0, path)), "path section do not add up"},
             {"another tag for the path", fileWith(good + pathOf(exact, path, "PPTX")), "unknown kind"},
             {"no path", fileWith(cueList({})), "exactly one path"},
+            {"a waveform runs over the comments",
+             fileWith(good + section("PWV3", 24, be32(1) + be32(4) + be32(0) + std::string(4, '\x10') + cue(66, 22, "Glasstides"))),
+             "length of a waveform"},
             {"two paths", fileWith(good + good), "exactly one path"},
             {"the header runs over the path", fileWith(good, pathOf(exact, path)), "length of its header"},
             {"the older cue list runs over the comments", fileWith(good + cueList(cue(66, 22, "Glasstides"))),
@@ -799,6 +822,37 @@ int main(int argc, char **argv)
                 std::cerr << "a whole one is refused: " << problems.front() << "\n";
                 ++bad;
             }
+        }
+        // Whole ones, under a name that rekordbox did not give.
+        for (const char *name : {"Velding/ANLZ0000.DAT", "P0FF/0000FFFF/ANLZ0000 (Velding's conflicted copy).EXT",
+                                 "P0FF/Velding/ANLZ0000.DAT", "Velding/", "P0FF/0000FFFF/ANLZ0000"}) {
+            const std::string relative = name;
+            const fs::path analysisRoot = copy / "rekordbox" / "USBANLZ";
+            const fs::path file = analysisRoot / pathFromUtf8(relative);
+            fs::create_directories(file.parent_path());
+            if (relative.back() != '/') {
+                std::ofstream(file, std::ios::binary) << fileWith(good);
+            }
+            const auto v = infrastructure::verifyAnonymizedExport(pathToUtf8(copy));
+            if (!mentions(v.problems, "whose name is not one of rekordbox's")
+                || mentions(v.problems, "Velding")) {
+                std::cerr << "not refused as it should be: " << name << ", " << v.problems.size() << " problems\n";
+                ++bad;
+            }
+            fs::remove(file);
+            fs::remove_all(analysisRoot / "Velding");
+            fs::remove_all(analysisRoot / "P0FF" / "Velding");
+        }
+        // The list of audio files names no folder either.
+        for (const auto &[folder, wrong] : {std::pair{"d0/d1/", false}, std::pair{"d0/Velding/", true}}) {
+            const fs::path listing = copy / "files.tsv";
+            assert(!fs::exists(listing));
+            std::ofstream(listing, std::ios::binary)
+                << folder << infrastructure::anonymizationFilenamePlaceholder("Glasstides.mp3") << "\t5\n";
+            const auto v = infrastructure::verifyAnonymizedExport(pathToUtf8(copy));
+            fs::remove(listing);
+            assert(mentions(v.problems, "files.tsv still names a real file or folder, in line 1") == wrong);
+            assert(!mentions(v.problems, "Velding"));
         }
         assert(bad == 0);
         fs::remove_all(copy / "rekordbox" / "USBANLZ" / "P0FF");
