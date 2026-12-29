@@ -540,6 +540,10 @@ struct EngineUpdateConflict
     // the playlist's key). A save that stops before that answer lands puts
     // them back too (RekordboxExportSyncController::stageSelected).
     std::vector<std::string> heldWhileOpen;
+    // Items the answer does not settle and no record can place, so they are
+    // asked after it (askedWithoutRecord): another order in a playlist that
+    // was renamed.
+    std::vector<std::string> askedAfter;
 };
 
 // Shown, never written.

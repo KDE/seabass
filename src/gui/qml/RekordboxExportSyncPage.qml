@@ -1149,6 +1149,7 @@ Page {
                     readonly property int modelRow: DelegateModel.itemsIndex
                     required property string section
                     required property string kind
+                    required property string key
                     required property string title
                     required property string artist
                     required property string detail
@@ -1272,7 +1273,11 @@ Page {
                                             enabled: root.idle
                                             checked: row.included
                                             ToolTip.visible: hovered
-                                            ToolTip.text: row.included ? "Not now. The next sync offers it again" : "Include this when staging"
+                                            // The delete of a playlist whose id rekordbox gave to another
+                                            // one: left alone, the record cannot hold it beside that one.
+                                            ToolTip.text: !row.included ? "Include this when staging"
+                                                : row.key.startsWith("reused:") ? qsTr("Keep this playlist in %1").arg(FormatLabels.label("engine"))
+                                                : "Not now. The next sync offers it again"
                                             onToggled: {
                                                 root.controller.setIncluded(row.modelRow, checked);
                                                 rowCheck.checked = Qt.binding(() => row.included);

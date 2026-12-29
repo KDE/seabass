@@ -3090,6 +3090,10 @@ private:
                             heldBack.insert(memberItemKey(r.id, member));
                         }
                     }
+                    const std::set<std::string> rKeys(r.members.begin(), r.members.end());
+                    if (keepOnly(firstOccurrences(r.members), eKeys) != keepOnly(firstOccurrences(eSet), rKeys)) {
+                        out.conflicts.back().askedAfter.push_back(orderItemKey(r.id));
+                    }
                     st.deps = {key};
                     status[r.id] = st;
                     continue;
@@ -6463,6 +6467,7 @@ std::set<std::string> askedWithoutRecord(const EngineUpdateProposal &proposal)
                 && item->kind != ItemKey::Kind::MemoryCue && item->kind != ItemKey::Kind::MemoryLoop) {
                 keys.insert(conflict.header.key);
             }
+            keys.insert(conflict.askedAfter.begin(), conflict.askedAfter.end());
             break;
         default:
             break;
