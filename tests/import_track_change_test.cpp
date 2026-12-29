@@ -2503,7 +2503,7 @@ int main(int argc, char **argv)
                                                 fs::create_directories(folder);
                                                 for (const std::string extension : {"DAT", "EXT"}) {
                                                     fs::copy_file(from / ("ANLZ0000." + extension), folder / ("ANLZ0000." + extension));
-                                                    old[(folder / ("ANLZ0000." + extension)).string()] =
+                                                    old[pathToUtf8(folder / ("ANLZ0000." + extension))] =
                                                         testing::fileBytes(folder / ("ANLZ0000." + extension));
                                                 }
                                             });

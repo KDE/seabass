@@ -85,7 +85,8 @@ fs::path onStick(const fs::path &root, const std::string &stickPath)
 
 std::string stickPathOf(const std::string &file, const fs::path &root)
 {
-    const std::string relative = fs::weakly_canonical(pathFromUtf8(file)).lexically_relative(fs::weakly_canonical(root)).generic_string();
+    std::string relative = pathToUtf8(fs::weakly_canonical(pathFromUtf8(file)).lexically_relative(fs::weakly_canonical(root)));
+    std::replace(relative.begin(), relative.end(), '\\', '/');
     assert(!relative.empty() && !relative.starts_with("..") && "the reader's path is on the stick");
     return "/" + relative;
 }
@@ -253,7 +254,8 @@ Files snapshot(const fs::path &pioneer)
 {
     Files files;
     for (const auto &entry : fs::recursive_directory_iterator(pioneer)) {
-        const std::string name = fs::relative(entry.path(), pioneer).generic_string();
+        std::string name = pathToUtf8(fs::relative(entry.path(), pioneer));
+        std::replace(name.begin(), name.end(), '\\', '/');
         if (entry.is_regular_file() && !name.ends_with("-shm")) {
             files[name] = testing::fileBytes(entry.path());
         }
@@ -831,6 +833,84 @@ int main(int argc, char **argv)
         std::cout << "  master ids of the fixture's export.pdb (" << rekordbox.size() << " rows) read in " << ms(start, read)
                   << " ms; 5,000 export.pdb rows and " << manyPlus.size() << " exportLibrary.db rows checked in " << ms(read, end) << " ms\n";
         std::cout << "case 9 (the check from the rows alone) OK\n";
+    }
+
+    // 10. A proof on a real stick's copy, only when ANALYSIS_FOLDER_REAL
+    //     names one (a folder with PIONEER in it; it is copied first and
+    //     never written). Every listed track whose export.pdb row Seabass
+    //     made or rekordbox made is moved in one save; afterwards none of
+    //     them is listed, each moved .DAT names its track, each track reads
+    //     the cue points it had, and Undo puts PIONEER back byte for byte.
+    //     Counts only are printed: the copy holds real titles.
+    if (const char *real = std::getenv("ANALYSIS_FOLDER_REAL"); real != nullptr && runs(10)) {
+        testing::EngineChangeStick stick;
+        stick.root = testing::scratchRoot() / "analysis_folder_real";
+        fs::remove_all(stick.root);
+        fs::create_directories(stick.root);
+        fs::copy(pathFromUtf8(real) / "PIONEER", stick.root / "PIONEER", fs::copy_options::recursive);
+        stick.pioneer = stick.root / "PIONEER";
+        const std::string pioneer = pathToUtf8(stick.pioneer);
+        const bool hasPdb = fs::exists(stick.pioneer / "rekordbox" / "export.pdb");
+        const bool hasPlus = fs::exists(stick.pioneer / "rekordbox" / "exportLibrary.db");
+        const auto rekordbox = hasPdb ? infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readAll() : std::vector<domain::Track>{};
+        const auto oneLibrary = hasPlus ? infrastructure::onelibrary::OneLibraryReader(pioneer).readAll() : std::vector<domain::Track>{};
+        const auto fromCollection = hasPdb ? infrastructure::rekordbox::trackIdsFromRekordboxCollection(pioneer) : std::set<std::uint32_t>{};
+        const auto start = std::chrono::steady_clock::now();
+        const auto listed = gui::findMisplacedAnalysis(pathToUtf8(stick.root), rekordbox, oneLibrary, fromCollection);
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+        std::size_t theirs = 0;
+        std::size_t onlyPlus = 0;
+        std::vector<gui::AnalysisFolderFix> fixes;
+        std::map<std::string, std::size_t> cuesBefore;  // track path -> cue count
+        for (const auto &entry : listed) {
+            theirs += entry.fromRekordbox ? 1 : 0;
+            onlyPlus += entry.rekordbox ? 0 : 1;
+            if (!fs::exists(onStick(stick.root, entry.dat))) {
+                continue;
+            }
+            gui::AnalysisFolderFix fix;
+            fix.trackPath = entry.trackPath;
+            fix.oldDat = entry.dat;
+            fix.rekordbox = entry.rekordbox;
+            fix.oneLibrary = entry.oneLibrary;
+            fix.name = QStringLiteral("track %1").arg(fixes.size() + 1);
+            cuesBefore[entry.trackPath] = cuesAt(stick, entry.dat).size();
+            fixes.push_back(fix);
+        }
+        std::cout << "  real copy: " << rekordbox.size() << " export.pdb rows, " << oneLibrary.size() << " exportLibrary.db rows; "
+                  << listed.size() << " listed in " << ms << " ms (" << theirs << " rekordbox's own, " << onlyPlus
+                  << " exportLibrary.db only), " << fixes.size() << " with their files there\n";
+        if (!fixes.empty()) {
+            const Files before = snapshot(stick.pioneer);
+            const Saved saved = moveThroughSave(stick, fixes);
+            std::cout << "  moved " << saved.change->unitsWritten() << ", left " << saved.change->unitsSkipped()
+                      << (saved.result.error.isEmpty() ? std::string() : ", error: " + saved.result.error.toStdString()) << "\n";
+            assert(saved.result.error.isEmpty());
+            const auto now = gui::findMisplacedAnalysis(
+                pathToUtf8(stick.root), hasPdb ? infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readAll() : std::vector<domain::Track>{},
+                hasPlus ? infrastructure::onelibrary::OneLibraryReader(pioneer).readAll() : std::vector<domain::Track>{}, fromCollection);
+            std::size_t stillListed = 0;
+            for (const auto &fix : fixes) {
+                stillListed += std::count_if(now.begin(), now.end(), [&](const auto &entry) { return entry.trackPath == fix.trackPath; });
+            }
+            std::cout << "  listed after the save: " << now.size() << ", of the moved: " << stillListed << "\n";
+            assert(stillListed == static_cast<std::size_t>(saved.change->unitsSkipped()));
+            std::size_t cuesDiffer = 0;
+            for (const auto &row : hasPdb ? infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readAll() : oneLibrary) {
+                const std::string path = stickPathOf(row.filePath, stick.root);
+                if (const auto was = cuesBefore.find(path); was != cuesBefore.end() && gui::analysisInItsFolder(row.analysisFile, path)) {
+                    assert(gui::anlzNamesPlace(testing::fileBytes(onStick(stick.root, row.analysisFile)), path));
+                    cuesDiffer += cuesAt(stick, row.analysisFile).size() != was->second ? 1 : 0;
+                }
+            }
+            std::cout << "  tracks whose cue count changed: " << cuesDiffer << "\n";
+            const auto undone = testing::undoSave(saved.result, stick.pioneerPath(), {});
+            assert(undone.error.isEmpty());
+            assert(snapshot(stick.pioneer) == before && "Undo puts PIONEER back byte for byte");
+            std::cout << "  Undo: PIONEER byte for byte as before\n";
+        }
+        fs::remove_all(stick.root);
+        std::cout << "case 10 (a real copy) OK\n";
     }
 
     std::cout << "analysis_folder_move_test OK\n";

@@ -18,6 +18,7 @@
 #include "domain/cue_tolerance.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/save_context.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/long_paths.hpp"
@@ -397,7 +398,10 @@ bool writeAnalysisAtPlace(SaveContext &ctx, const std::string &label, const std:
         const std::string to = sibling(place.targetDat, extension);
         const fs::path file = onStick(stickRoot, to);
         if (const auto bytes = renamed.find(extension); bytes != renamed.end()) {
-            fs::create_directories(file.parent_path());
+            // Only while the stick is there: a pulled stick's mount point is the computer's own disk.
+            if (std::error_code ec; !infrastructure::paths::makeFolderOnStick(file.parent_path(), seabass::pathFromUtf8(stickRoot), ec)) {
+                throw std::runtime_error("could not make the folder for " + to + ": " + ec.message());
+            }
             if (!infrastructure::writeFileDurablyAtomic(seabass::pathToUtf8(file), bytes->second)) {
                 throw std::runtime_error("could not write " + to);
             }
