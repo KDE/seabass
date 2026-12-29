@@ -786,8 +786,14 @@ ReplacedValues MetadataRestoreProposal::replaced(bool withAnalysis) const
         gone.moreComments.assign(std::next(comments.begin()), comments.end());
     }
     gone.orderUnknown = orderUnknown() && (gone.cues + gone.cueNames > 0 || gone.rating || !gone.comment.empty());
-    gone.conflict = gone.conflict || gone.rating || !gone.comment.empty() || gone.orderUnknown;
+    gone.libraryUnread = cannotCompare();
+    gone.conflict = gone.conflict || gone.rating || !gone.comment.empty() || gone.orderUnknown || gone.libraryUnread;
     return gone;
+}
+
+void MetadataRestoreProposal::leaveOutUnread(const std::vector<std::string> &formats)
+{
+    librariesUnread.insert(formats.begin(), formats.end());
 }
 
 bool MetadataRestoreProposal::orderUnknown() const

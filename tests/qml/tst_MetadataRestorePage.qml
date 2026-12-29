@@ -455,6 +455,11 @@ TestCase {
         verify(label, "the page must carry the unreadable-catalog warning");
         verify(label.visible, "and show it once the scan is over");
         verify(label.text.indexOf("OneLibrary") >= 0, "naming the catalog it left out: " + label.text);
+        // And what it means for a restore, and what to do first (#661).
+        for (const said of ["Select All leaves the tracks for you to decide",
+                            "open this page again", "restore the stick from a backup"]) {
+            verify(label.text.indexOf(said) >= 0, said + ": " + label.text);
+        }
     }
 
     // The real-scale case: every track of the committed anonymized library

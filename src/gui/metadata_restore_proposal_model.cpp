@@ -66,6 +66,20 @@ QString analysisNote(const domain::RestoreAnalysisOffer &offer)
     return {};
 }
 
+// Why a track cannot be compared, what a restore then does and what to do
+// (#661); empty where every library could be read.
+QString unreadLibraryNote(const MetadataRestoreProposal &proposal)
+{
+    if (!proposal.cannotCompare()) {
+        return {};
+    }
+    const QString names = unreadLibraryNames(proposal.librariesUnread);
+    return QStringLiteral("Can't be compared: Seabass couldn't read %1, which may have something newer for this track. "
+                          "Restoring leaves %1 out, so your libraries may differ afterwards. Read the stick again once "
+                          "%1 can be read, or tick this track to restore it anyway.")
+        .arg(names);
+}
+
 // Why the backed-up grid stays off the track (#453); empty where it goes.
 QString gridOverCuesNote(const domain::RestoreAnalysisOffer &offer, bool cuesToo)
 {
@@ -207,6 +221,17 @@ QString analysisOfferName(const domain::RestoreAnalysisOffer &offer)
 
 }  // namespace
 
+QString unreadLibraryNames(const std::set<std::string> &formats)
+{
+    QStringList names;
+    for (const char *format : {"rekordbox", "onelibrary", "engine"}) {
+        if (formats.count(format) != 0) {
+            names << catalogName(format);
+        }
+    }
+    return metadataSpokenList(names);
+}
+
 QString restoreSummaryFor(const MetadataRestoreProposal &proposal, int copiesOnStick, bool analysesCompared)
 {
     // Staging writes one change per catalog row; with none there is
@@ -275,6 +300,9 @@ QString restoreSummaryFor(const MetadataRestoreProposal &proposal, int copiesOnS
                                                   QStringLiteral("Replaced on the stick"));
         !gone.isEmpty()) {
         text += QLatin1Char(' ') + gone;
+    }
+    if (const QString note = unreadLibraryNote(proposal); !note.isEmpty()) {
+        text += QLatin1Char(' ') + note;
     }
     if (const auto loops = std::count_if(replaced.begin(), replaced.end(), [](const domain::CuePoint &cue) { return cue.isLoop; }); loops > 0) {
         text += loops == 1 ? QStringLiteral(" One of the cues replaced is a loop.")
@@ -407,12 +435,21 @@ QVariant RestoreProposalListModel::data(const QModelIndex &index, int role) cons
         return proposal.cuesAdded();
     case CuesReplacedRole:
         return static_cast<int>(proposal.cuesReplaced().size());
-    case ReplacesTextRole:
-        return metadataReplacesText(proposal.replaced(proposal.analysis.offered()));
+    case ReplacesTextRole: {
+        QStringList text{metadataReplacesText(proposal.replaced(proposal.analysis.offered()))};
+        if (proposal.cannotCompare()) {
+            text << QStringLiteral("can't be compared");
+        }
+        text.removeAll(QString());
+        return text.join(QStringLiteral(", "));
+    }
     case ReplacesNoteRole:
-        return metadataReplacesNote(proposal.replaced(proposal.analysis.offered()), cuesOnStick(proposal),
-                                    QStringLiteral("Restoring replaces what the stick has"),
-                                    QStringLiteral(" Select All leaves this track for you to tick."));
+        return QStringList{metadataReplacesNote(proposal.replaced(proposal.analysis.offered()), cuesOnStick(proposal),
+                                                QStringLiteral("Restoring replaces what the stick has"),
+                                                QStringLiteral(" Select All leaves this track for you to tick.")),
+                           unreadLibraryNote(proposal)}
+            .join(QLatin1Char(' '))
+            .trimmed();
     case LeftBySelectAllRole: {
         const bool withAnalysis = proposal.analysis.offered();
         return proposal.replaced(withAnalysis).conflict || proposal.replacesUnreadCues(withAnalysis)

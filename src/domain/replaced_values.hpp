@@ -86,6 +86,10 @@ struct ReplacedValues
     // Which of the two is newer is not known (#658). A conflict as well.
     bool orderUnknown = false;
     AmongCopies amongCopies;
+    // Of a restore: a library on the stick could not be read, so what goes, or
+    // is newer there, is not known (#661). A conflict as well, also where
+    // nothing else of this goes.
+    bool libraryUnread = false;
     // Each cue, name, rating and comment of these by itself, to compare what
     // goes with what was said would go. Filled for a backup.
     std::set<std::string> each;

@@ -688,5 +688,40 @@ int main(int argc, char **argv)
         std::cout << "case 12 (cues that went with the files are not replaced) OK\n";
     }
 
+    // ---- case 13 (#661): a library on the stick could not be read -------
+    {
+        const auto textAt = [](const RestoreProposalListModel &model, int role) {
+            return model.data(model.index(0), role).toString();
+        };
+        for (const bool replaces : {false, true}) {
+            MetadataRestoreProposal p = proposal("21", "Unread.mp3", {"rekordbox"});
+            p.ratingOffered = true;
+            p.rating = 3;
+            if (replaces) {
+                p.stickTrack.rating = 1;
+                p.stickTrack.catalogRows[0].annotation.rating = 1;
+                p.ratingUnsure = true;
+            }
+            for (const bool unread : {false, true}) {
+                p.leaveOutUnread(unread ? std::vector<std::string>{"engine"} : std::vector<std::string>{});
+                RestoreProposalListModel model;
+                model.setProposals({p});
+                assert(model.data(model.index(0), RestoreProposalListModel::LeftBySelectAllRole).toBool() == (unread || replaces));
+                const QString badge = textAt(model, RestoreProposalListModel::ReplacesTextRole);
+                const QString note = textAt(model, RestoreProposalListModel::ReplacesNoteRole);
+                assert(badge.contains("can't be compared") == unread);
+                assert(badge.contains("replaces 1 star") == replaces);
+                assert(note.contains("couldn't read Engine DJ") == unread);
+                assert(note.contains("tick this track to restore it anyway") == unread && "what next");
+                assert(note.contains("Seabass can't tell which is newer") == (replaces && !unread) && "one reason, not two");
+                assert(note.contains("its 1 star") == replaces && "what goes is said all the same");
+                assert(summaryAtRow(model, 0).contains("couldn't read Engine DJ") == unread);
+            }
+        }
+        assert(seabass::gui::unreadLibraryNames({"engine", "onelibrary", "rekordbox"})
+               == QStringLiteral("DeviceLibrary, OneLibrary and Engine DJ"));
+        std::cout << "case 13 (a track that cannot be compared says why, and what next) OK\n";
+    }
+
     return 0;
 }

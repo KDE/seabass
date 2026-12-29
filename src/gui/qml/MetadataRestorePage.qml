@@ -327,7 +327,9 @@ Page {
                     + controller.mergeRuleHelp
                     + "\n\n## What Select All leaves to you\n\n"
                     + "A track where cues, their names, a rating or a comment the stick has now would be replaced is "
-                    + "not ticked by Select All. Its row says what would go. Tick it by hand to restore it."
+                    + "not ticked by Select All. Its row says what would go. Tick it by hand to restore it.\n\n"
+                    + "While a library on the stick can't be read, that goes for every track with cues, a rating or a "
+                    + "comment to restore: the library may have something newer that Seabass can't see."
                     + "\n\n## Nothing is written until you press Restore\n\n"
                     + "Staged tracks are held until then, and the save backs up every file it is about "
                     + "to change before it changes it."
@@ -479,7 +481,9 @@ Page {
         // Said before the save, as the backup page says it (#158): a
         // catalog the scan could not read is missing from the proposals
         // below, and a restore that leaves its rows as they are names the
-        // library it left out rather than looking complete.
+        // library it left out rather than looking complete. Nor can the
+        // others be compared with it (#661), so what that means for a restore
+        // is said too, and what to do first.
         WarningBanner {
             objectName: "unreadableCatalogsLabel"
             visible: controller.catalogsUnreadable.length > 0 && !controller.busy && controller.hasScanned
@@ -488,12 +492,17 @@ Page {
                 for (let i = 0; i < controller.catalogsUnreadable.length; i++) {
                     names.push(FormatLabels.label(controller.catalogsUnreadable[i]));
                 }
-                const joined = names.join(", ");
-                return (controller.catalogsUnreadable.length === 1
-                        ? "One catalog on this stick could not be read: "
-                        : "Some catalogs on this stick could not be read: ")
-                     + joined + ". Tracks only " + (controller.catalogsUnreadable.length === 1 ? "it" : "they")
-                     + " listed are missing from the list below, and this restore leaves them as they are.";
+                const one = names.length === 1;
+                const joined = one ? names[0] : names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+                return (one ? "One library on this stick could not be read: "
+                            : "Some libraries on this stick could not be read: ")
+                     + joined + ". Tracks only " + (one ? "it lists" : "they list") + " are missing from the list below. "
+                     + (one ? "It" : "They") + " may have newer cues, ratings or comments than the backup, so Select All "
+                     + "leaves the tracks for you to decide. Restoring one writes only to the libraries that could be "
+                     + "read, and they may then differ from " + joined + "."
+                     + "\nClose any other program that uses the stick, then open this page again. If " + joined
+                     + (one ? " is" : " are") + " damaged, restore the stick from a backup or create "
+                     + (one ? "that library" : "those libraries") + " again first, then use Sync.";
             }
         }
 
@@ -538,6 +547,8 @@ Page {
                 + "including any the search is hiding"
                 + ". Tracks are left as they are where cues, their names, a rating or a comment the stick has now "
                 + "would be replaced, or a cue list Seabass could not read"
+                + (controller.catalogsUnreadable.length > 0
+                   ? ", and where a library that could not be read may have something newer" : "")
                 + (controller.analysesChosen ? ". Beat grids that would replace another are left as they are" : "")
             // Counted over the pickers' selection, which is what a
             // restore covers: "3 of 1,200 staged" on a page narrowed to a

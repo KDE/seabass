@@ -31,6 +31,8 @@
 //    (#463); one message for both reasons, naming what else is to choose.
 // 11. A track that changed on the stick since it was chosen (#425) is left
 //    out of it too, said in the same message; ticked by hand it goes.
+// 12. With a library on the stick unread (#661) its tracks are listed, and only
+//    a tick by hand restores them.
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -345,6 +347,206 @@ void padsThroughTheApp(const fs::path &fixture, const fs::path &scratch, gui::Ed
     restore.unstageAll();
 }
 
+// A library's database put aside with what SQLite keeps beside it, a file that
+// is none in its place, and back again.
+class UnreadLibrary
+{
+public:
+    UnreadLibrary(const fs::path &root, const std::string &format, const fs::path &aside)
+        : m_root(root)
+        , m_file(format == "engine" ? root / "Engine Library" / "Database2" / "m.db"
+                                    : root / "PIONEER" / "rekordbox" / (format == "rekordbox" ? "export.pdb" : "exportLibrary.db"))
+        , m_aside(aside)
+    {
+        fs::remove_all(m_aside);
+        fs::create_directories(m_aside);
+        move(m_file.parent_path(), m_aside);
+        check(fs::exists(m_aside / m_file.filename()), "12: put aside: " + pathToUtf8(m_file));
+        std::ofstream(m_file, std::ios::binary) << "this is no library at all";
+        gui::LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(m_root));
+    }
+    ~UnreadLibrary()
+    {
+        putBack();
+    }
+    UnreadLibrary(const UnreadLibrary &) = delete;
+    UnreadLibrary &operator=(const UnreadLibrary &) = delete;
+
+    void putBack()
+    {
+        if (!fs::exists(m_aside / m_file.filename())) {
+            return;
+        }
+        for (const char *beside : {"", "-wal", "-shm", "-journal"}) {
+            fs::remove(m_file.parent_path() / named(beside));
+        }
+        move(m_aside, m_file.parent_path());
+        gui::LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(m_root));
+    }
+
+private:
+    fs::path named(const char *beside) const
+    {
+        return pathFromUtf8(pathToUtf8(m_file.filename()) + beside);
+    }
+    void move(const fs::path &from, const fs::path &to) const
+    {
+        for (const char *beside : {"", "-wal", "-shm", "-journal"}) {
+            if (fs::exists(from / named(beside))) {
+                fs::rename(from / named(beside), to / named(beside));
+            }
+        }
+    }
+
+    fs::path m_root;
+    fs::path m_file;
+    fs::path m_aside;
+};
+
+// 12. #661, through the controller and a real save.
+void withALibraryUnread(const fs::path &fixture, const fs::path &scratch, gui::EditSessionRegistry &registry)
+{
+    testing::detail::setPathEnv("SEABASS_HOME", scratch / "unread-home");
+    const fs::path root = scratch / "unread-stick";
+    fs::copy(fixture, root, fs::copy_options::recursive);
+    testing::giveRowsASampleRate(root / "Engine Library");
+    testing::dateLibraryBack(root);
+    const std::string pioneer = pathToUtf8(root / "PIONEER");
+    const QString libraryPath = gui::pathToQString(root / "PIONEER");
+    const QString libraryId = registry.libraryIdForPath(libraryPath);
+
+    // A track in all three libraries, with no rating or comment in any.
+    domain::Track track;
+    std::string rekordboxSet;
+    std::string engineId;
+    for (const auto &one : tracksOf(root)) {
+        std::string set;
+        std::string id;
+        bool oneLibrary = false;
+        bool blank = true;
+        for (const auto &row : one.catalogRows) {
+            set = row.format == "rekordbox" && !row.cues.empty() ? row.analysisFile : set;
+            id = row.format == "engine" ? row.sourceId : id;
+            oneLibrary = oneLibrary || row.format == "onelibrary";
+            blank = blank && !row.annotation.rating && row.annotation.comment.empty();
+        }
+        if (!set.empty() && !id.empty() && oneLibrary && blank) {
+            track = one;
+            rekordboxSet = set;
+            engineId = id;
+            break;
+        }
+    }
+    check(!track.filePath.empty(), "12: a track in all three libraries, without a rating or a comment");
+    if (track.filePath.empty()) {
+        return;
+    }
+    const auto pad = [](int number, double ms) {
+        domain::CuePoint one;
+        one.kind = domain::CuePoint::Kind::Hot;
+        one.hotCueNumber = number;
+        one.positionMs = ms;
+        return one;
+    };
+    const auto set = [&](const std::vector<domain::CuePoint> &rekordbox, const std::vector<domain::CuePoint> &engine) {
+        infrastructure::rekordbox::RekordboxCueWriter(pioneer).writeCuesToAnalysisFile(rekordboxSet, rekordbox);
+        infrastructure::onelibrary::OneLibraryCueWriter(pioneer).writeCuesForPath(track.filePath, rekordbox);
+        infrastructure::engine::LibdjinteropEngineCueWriter(pathToUtf8(root / "Engine Library")).writeHotCues(engineId, engine);
+        gui::LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(root));
+    };
+
+    // The backup: pads 1 and 3, two stars and a comment.
+    set({pad(1, 10'000), pad(3, 30'000)}, {pad(1, 10'000), pad(3, 30'000)});
+    {
+        std::vector<domain::Track> kept;
+        for (domain::Track one : tracksOf(root)) {
+            if (one.filePath == track.filePath) {
+                one.rating = 2;
+                one.comment = "the backup's";
+                kept.push_back(std::move(one));
+            }
+        }
+        local::MetadataStore store;
+        local::MetadataSource source;
+        source.stickRoot = root;
+        source.libraryId = "library-661";
+        source.stickLabel = "FIX661";
+        source.wholeStick = kept;
+        source.catalogModifiedAt = infrastructure::stick_backup::libraryCatalogModifiedAt(root);
+        application::NullProgressReporter quiet;
+        application::CancellationToken cancel;
+        store.store(kept, source, quiet, cancel);
+        check(store.trackCount() == 1, "12: backed up");
+    }
+
+    MetadataRestoreController restore;
+    auto *model = restore.proposals();
+    auto *session = registry.sessionFor(libraryId);
+    session->setLibraryPaths(libraryPath, gui::pathToQString(root / "Engine Library"));
+    QStringList said;
+    QObject::connect(&restore, &MetadataRestoreController::actionFeedback, [&](const QString &message, bool) { said << message; });
+    const auto scan = [&](const std::string &what) {
+        restore.scan(libraryPath);
+        waitFor([&] { return !restore.busy(); }, what + ": the scan");
+        for (int i = 0; i < model->totalCount(); ++i) {
+            if (model->proposals()[static_cast<std::size_t>(i)].stickTrack.filePath == track.filePath) {
+                return i;
+            }
+        }
+        return -1;
+    };
+    const auto listed = [&](int row, const std::string &what) {
+        check(row >= 0, what + ": the track is listed: " + restore.errorMessage().toStdString());
+        return row >= 0;
+    };
+    const auto at = [&](int index) -> const domain::MetadataRestoreProposal & {
+        return model->proposals()[static_cast<std::size_t>(index)];
+    };
+
+    const auto leftToThePerson = [&](const std::string &library) {
+        const std::string what = "12, " + library + " unread";
+        if (library == "engine") {
+            // Engine's own, newer: pad 3 elsewhere, four stars.
+            set({pad(1, 10'000)}, {pad(1, 10'000), pad(3, 45'000)});
+            infrastructure::engine::LibdjinteropEngineCueWriter(pathToUtf8(root / "Engine Library"))
+                .writeAnnotation(engineId, 4, std::string("Engine's"));
+        } else {
+            set({pad(1, 10'000)}, {pad(1, 10'000)});
+        }
+        UnreadLibrary unread(root, library, scratch / "unread-aside");
+        const int row = scan(what);
+        if (!listed(row, what)) {
+            return;
+        }
+        check(restore.catalogsUnreadable() == QStringList{QString::fromStdString(library)},
+              what + ": named: " + restore.catalogsUnreadable().join(QLatin1Char(',')).toStdString());
+        check(at(row).cuesOffered && at(row).ratingOffered && at(row).commentOffered && at(row).metadataGoes(false),
+              what + ": everything is offered");
+        check(!at(row).replaced(false).any() && at(row).cannotCompare(), what + ": nothing is seen to go, and it cannot be compared");
+        said.clear();
+        restore.stageAll();
+        check(!model->isStaged(row), what + ": Select All leaves it");
+        check(said.size() == 1 && said[0].contains(QStringLiteral("couldn't read ") + gui::unreadLibraryNames({library}))
+                  && said[0].contains(QStringLiteral("by hand")),
+              what + ": and says why: " + said.join(QStringLiteral(" | ")).toStdString());
+        restore.stage(model->rowOfSourceIndex(row));
+        check(model->isMetadataStaged(row), what + ": ticked by hand, it is staged");
+        restore.unstageAll();
+
+        unread.putBack();
+        scan(what + ", read again");
+        const auto &all = model->proposals();
+        check(restore.hasScanned() && restore.catalogsUnreadable().isEmpty()
+                  && std::none_of(all.begin(), all.end(), [](const auto &p) { return p.cannotCompare(); }),
+              what + ": read again, it is compared");
+    };
+    leftToThePerson("rekordbox");
+
+    leftToThePerson("engine");
+
+    restore.unstageAll();
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -605,6 +807,9 @@ int main(int argc, char **argv)
 
     // 8.
     padsThroughTheApp(pathFromUtf8(argv[1]), scratch, *registry);
+
+    // 12.
+    withALibraryUnread(pathFromUtf8(argv[1]), scratch, *registry);
 
     // 9. #446: a track whose rekordbox cue list could not be read, offered
     //    the backup's cues for that row alone, beside one whose list could.

@@ -277,6 +277,15 @@ struct MetadataRestoreProposal
     std::set<std::string> rowsCuesComeBackTo() const;
     static std::string rowKey(const CatalogRowRef &row) { return row.format + ":" + row.sourceId; }
 
+    // The libraries on the stick that could not be read, by format (#661).
+    std::set<std::string> librariesUnread;
+    // Takes them in; call once, after planMetadataRestore(), which sees only
+    // the rows that did read.
+    void leaveOutUnread(const std::vector<std::string> &formats);
+    // Whether one of them may have something newer than what is offered here.
+    // Listed, and for the person to tick: Select All leaves it.
+    bool cannotCompare() const { return !librariesUnread.empty() && offersAnything(); }
+
     // Cues, rating or comment: what there is to restore. Whether it can be
     // is metadataGoes().
     bool offersAnything() const { return cuesOffered || ratingOffered || commentOffered || genreOffered; }

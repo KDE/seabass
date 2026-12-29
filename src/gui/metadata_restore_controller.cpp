@@ -434,6 +434,8 @@ MetadataRestoreTaskResult runScanTask(QString libraryPath, std::string stick, st
         // kept is not counted here: the page says it of the pickers'
         // selection, so refreshScope() counts it over the scope.
         for (auto &proposal : result.proposals) {
+            // The plan saw only the libraries that read (#661).
+            proposal.leaveOutUnread(read.failed);
             if (proposal.cuesConflict) {
                 result.conflictCount++;
             }
@@ -493,6 +495,18 @@ QString leftOutText(int replacing, int unread, int padTracks, int gridTracks)
     }
     return choices.isEmpty() ? text
                              : text + QStringLiteral(" Still for you to choose: ") + metadataSpokenList(choices) + QLatin1Char('.');
+}
+
+// And of those it left because a library could not be read (#661).
+QString unreadLibraryLeftText(int tracks, const std::set<std::string> &unread)
+{
+    const QString names = unreadLibraryNames(unread);
+    return tracks == 1 ? QStringLiteral("1 track was left as it is: Seabass couldn't read %1, so it can't tell whether "
+                                        "something newer is there. Tick it by hand to restore it anyway.")
+                             .arg(names)
+                       : QStringLiteral("%1 tracks were left as they are: Seabass couldn't read %2, so it can't tell "
+                                        "whether something newer is there. Tick them by hand to restore them anyway.")
+                             .arg(QString::number(tracks), names);
 }
 
 }  // namespace
@@ -1527,10 +1541,13 @@ void MetadataRestoreController::stageAll()
     // track. Nor are cues that go over a rekordbox or OneLibrary list that
     // could not be read (#446): a player may still read that list, and it
     // may be newer than the backup. Nor a track where something the stick has
-    // now would go (#463), but for a pad the DJ chose a side for.
+    // now would go (#463), but for a pad the DJ chose a side for. Nor any
+    // while a library could not be read, which may have something newer (#661).
     std::vector<Wanted> all;
     int unreadLeft = 0;
     int replacingLeft = 0;
+    int notComparedLeft = 0;
+    std::set<std::string> librariesUnread;
     int padTracks = 0;
     int gridTracks = 0;
     for (int index = 0; index < m_model.totalCount(); ++index) {
@@ -1553,6 +1570,11 @@ void MetadataRestoreController::stageAll()
                 ++unreadLeft;
                 continue;
             }
+            if (proposal.cannotCompare()) {
+                ++notComparedLeft;
+                librariesUnread.insert(proposal.librariesUnread.begin(), proposal.librariesUnread.end());
+                continue;
+            }
             if (proposal.replaced(analysis).conflict) {
                 ++replacingLeft;
                 continue;
@@ -1573,6 +1595,9 @@ void MetadataRestoreController::stageAll()
     QStringList left;
     if (replacingLeft + unreadLeft > 0) {
         left << leftOutText(replacingLeft, unreadLeft, padTracks, gridTracks);
+    }
+    if (notComparedLeft > 0) {
+        left << unreadLibraryLeftText(notComparedLeft, librariesUnread);
     }
     if (const int changed = m_model.changedSinceChosenInScope(); changed > 0) {
         left << (changed == 1 ? QStringLiteral("1 track changed on the stick since you chose it. Look at it, then tick "

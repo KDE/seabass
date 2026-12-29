@@ -10,6 +10,7 @@
 #include <QStringList>
 
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -18,6 +19,10 @@
 
 namespace seabass::gui
 {
+
+// "OneLibrary and Engine DJ": the libraries of these formats, as a person reads
+// them.
+QString unreadLibraryNames(const std::set<std::string> &formats);
 
 // One sentence for a person: what restoring this proposal writes to the
 // track on the stick, in which catalogs, and -- when the same stored track

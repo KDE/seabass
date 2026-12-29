@@ -111,7 +111,8 @@ inline QString metadataReplacesText(const domain::ReplacedValues &replaced)
 // The same as a sentence that starts with `opening`, with the comment's text,
 // which a badge has no room for. `cueCount` is how many cues are there now;
 // `onConflict` is added where the row is left to be ticked by hand, unless the
-// reason is that nothing tells which is newer.
+// reason is that nothing tells which is newer, or that a library could not be
+// read, which the caller says itself: that one also counts where nothing goes.
 inline QString metadataReplacesNote(const domain::ReplacedValues &replaced, int cueCount, const QString &opening,
                                     const QString &onConflict = {})
 {
@@ -154,7 +155,8 @@ inline QString metadataReplacesNote(const domain::ReplacedValues &replaced, int 
     }
     // Concatenated: a comment may hold a "%1" of its own.
     return opening + QStringLiteral(": ") + metadataSpokenList(gone) + QLatin1Char('.')
-        + (replaced.orderUnknown ? QStringLiteral(" Seabass can't tell which is newer: compare the two before you tick this track.")
+        + (replaced.libraryUnread  ? QString()
+           : replaced.orderUnknown ? QStringLiteral(" Seabass can't tell which is newer: compare the two before you tick this track.")
            : replaced.conflict   ? onConflict
                                  : QString());
 }

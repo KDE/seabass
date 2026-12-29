@@ -1854,5 +1854,47 @@ int main()
         std::cout << "case unknown (offered as such where nothing tells which is newer) OK\n";
     }
 
+    // ---- a library on the stick could not be read (#661) --------------
+    // The backup's values look like gaps, as the plan never saw what the
+    // unread library has.
+    {
+        const auto onStick = [](const std::vector<std::string> &formats) {
+            Track one = stickTrack("Morgen");
+            one.cues = {hotCue(1, 1000.0)};
+            for (const std::string &format : formats) {
+                seabass::domain::CatalogRowRef row{format, "42"};
+                row.cues = one.cues;
+                one.catalogRows.push_back(row);
+            }
+            return one;
+        };
+        Track stored = storedTrack("Morgen");
+        stored.cues = {hotCue(1, 1000.0), hotCue(3, 30000.0)};
+        stored.rating = 3;
+        stored.comment = "peak time";
+        const auto planned = [&](const std::vector<std::string> &formats, const std::vector<std::string> &unread) {
+            auto plan = planMetadataRestore({onStick(formats)}, {stored}, StickWrittenRecently);
+            assert(plan.size() == 1);
+            plan[0].leaveOutUnread(unread);
+            return plan[0];
+        };
+
+        const MetadataRestoreProposal whole = planned({"rekordbox", "onelibrary", "engine"}, {});
+        assert(whole.cuesOffered && whole.ratingOffered && whole.commentOffered);
+        assert(!whole.cannotCompare() && !whole.replaced(false).libraryUnread && !whole.replaced(false).conflict
+               && "every library read: gaps, which Select All fills");
+
+        for (const auto &[unread, formats] : std::vector<std::pair<std::string, std::vector<std::string>>>{
+                 {"engine", {"rekordbox", "onelibrary"}}, {"rekordbox", {"onelibrary", "engine"}}}) {
+            const MetadataRestoreProposal p = planned(formats, {unread});
+            assert(p.cuesOffered && p.ratingOffered && p.commentOffered && "still to be had, track by track");
+            const auto gone = p.replaced(false);
+            assert(p.cannotCompare() && gone.libraryUnread && gone.conflict && "for the person to decide");
+            assert(!gone.any() && !gone.orderUnknown && "with nothing seen to go, and for its own reason");
+        }
+
+        std::cout << "case library unread (listed as not to be compared, never a gap) OK\n";
+    }
+
     return 0;
 }
