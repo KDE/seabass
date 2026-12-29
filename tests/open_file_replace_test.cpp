@@ -28,6 +28,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <mutex>
 #include <thread>
 #include <tuple>
@@ -49,6 +50,7 @@
 #include "infrastructure/content_stamp.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/file_holders.hpp"
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/library_watch.hpp"
 #include "infrastructure/paths/file_times.hpp"
@@ -1364,16 +1366,16 @@ int main()
     // another program opened after Seabass's look at it and wrote before it
     // let go, stays: by Undo, and by the rollback of a save that failed.
     for (const bool undoes : {true, false}) {
-        for (const char *name : {"new.db", "Song.mp3"}) {
-            const bool library = std::string_view(name).ends_with(".db");
-            if (library && !undoes) {
-                continue;  // the rollback knows a library by its scratch copy only
-            }
+        for (const char *name : {"new.db", "new.db-wal", "ANLZ0000.DAT", "Song.mp3"}) {
+            const bool library = infrastructure::isLibraryFile(name);
+            const bool song = std::string_view(name).ends_with(".mp3");
             int hit = 0;
             for (int nth = 1; nth <= 6; ++nth) {
                 for (const int tries : {0, 1, 3}) {
                     const Stick stick("removal_waits");
-                    const fs::path file = library ? stick.db.parent_path() / name : stick.root / "Contents" / name;
+                    const fs::path file = library ? stick.db.parent_path() / name
+                                          : song  ? stick.root / "Contents" / name
+                                                  : stick.root / "PIONEER" / "USBANLZ" / "P001" / "00000001" / name;
                     fs::create_directories(file.parent_path());
                     const std::string theirs = "theirs, as long as it";
                     const std::string ours = "ours, just as long !!";
@@ -1398,7 +1400,7 @@ int main()
                     };
                     const SaveLoopResult saved = stick.save({std::make_shared<Creates>(file, [&](SaveContext &ctx) {
                         write(file, ours);
-                        if (!library) {
+                        if (song) {
                             ctx.noteWrittenFile(pathToUtf8(file), infrastructure::hashing::toHex(infrastructure::hashing::Sha256::of(ours)), {});
                         }
                         if (!undoes) {
@@ -1432,6 +1434,33 @@ int main()
             check(hit > 0,
                   std::string(undoes ? "undo" : "rollback") + " of " + name + ": the other program came in between in " + std::to_string(hit));
         }
+    }
+    for (const char *name : {"new.db", "Song.mp3"}) {
+        // One the stick refuses to remove is not told as one to put back.
+        const Stick stick("removal_refused");
+        const bool library = infrastructure::isLibraryFile(name);
+        const fs::path file = library ? stick.db.parent_path() / name : stick.root / "Contents" / name;
+        fs::create_directories(file.parent_path());
+        const SaveLoopResult saved = stick.save({std::make_shared<ScriptedChange>("creates", "engine", pathToUtf8(file), [&](SaveContext &) {
+            write(file, "ours");
+            return ChangeOutcome::success();
+        })});
+        check(saved.error.isEmpty() && !saved.backups.empty(), "a removal refused: saved: " + saved.error.toStdString());
+        infrastructure::backup::FilesystemBackupStore::setBeforeRemoveEntryForTesting([&](const std::string &target) {
+            if (pathFromUtf8(target).filename() == file.filename()) {
+                infrastructure::doubtAboutNameForTesting = [&](const fs::path &asked) {
+                    return asked.filename() == file.filename() ? std::make_error_code(std::errc::read_only_file_system) : std::error_code();
+                };
+            }
+        });
+        const SaveLoopResult undone = stick.save({std::make_shared<RestoreBackupsChange>(saved.backups)});
+        infrastructure::backup::FilesystemBackupStore::setBeforeRemoveEntryForTesting(nullptr);
+        infrastructure::doubtAboutNameForTesting = nullptr;
+        const QString reason = QString::fromStdString(std::make_error_code(std::errc::read_only_file_system).message());
+        check(fs::exists(file) && !undone.error.isEmpty() && !undone.error.contains("could not be put back")
+                  && !undone.error.contains("could not be written")
+                  && (!library || (undone.error.contains(" could not be removed: ") && undone.error.contains(reason))),
+              std::string("a removal of ") + name + " refused: told: " + undone.error.toStdString());
     }
     {
         // Let go of with nothing written: removed after the wait.
