@@ -2109,6 +2109,8 @@ TestCase {
         tryCompare(strip, "visible", true);
         verify(waitForPolish(page.Window.window));
         verify(strip.y >= Theme.scaled(100) - 1, "room for the playlists above it: " + strip.y);
+        verify(playlists.height >= playlists.usableHeight - 2 * playlists.rowHeight - 1,
+               "the first playlist stays in sight: " + playlists.height);
         fuzzyCompare(strip.y + strip.height, sidebar.availableHeight, 1, "down to the sidebar's end");
         verify(playlists.mapToItem(sidebar, 0, playlists.height).y <= strip.y + 1, "no playlist over it");
         const view = findChild(strip, "passiveProgressActivity");
@@ -3710,6 +3712,9 @@ TestCase {
             }
         })(list.contentItem);
         verify(found !== null, "a sidebar row for " + name);
+        // The open panel leaves the first playlist in sight: not scrolled to.
+        const top = found.mapToItem(list, 0, 0).y;
+        verify(top >= 0 && top + found.height <= list.height + 0.5, name + " can be seen whole: " + top + " of " + list.height);
         return found;
     }
     function dragAndDrop(row, target) {
@@ -3723,6 +3728,24 @@ TestCase {
             mouseMove(row, p.x + (4 - i) * 12, p.y + (4 - i) * 6, 0, Qt.LeftButton);
         }
         mouseRelease(row, p.x + 1, p.y, Qt.LeftButton);
+    }
+
+    // In a window of the size Seabass opens with (720 high), "Artists",
+    // "Albums" and three playlists are in sight above the open panel (#554).
+    function test_playlistsStayInSightAboveTheOpenPanel() {
+        const page = makeHeldPage();
+        page.height = 720;
+        const fake = page.trackImportController;
+        fake.progressStep = "files";
+        fake.progressTotal = 4;
+        fake.busy = true;
+        tryCompare(findChild(page, "importProgress"), "expanded", true);
+        verify(waitForPolish(page.Window.window), "the panel is laid out");
+        const row = dropRow(page, "Held Playlist");
+        const list = findChild(page, "playlistList");
+        const top = row.mapToItem(list, 0, 0).y;
+        verify(top + 3 * row.height <= list.height, "room for three playlists: " + top + " of " + list.height);
+        fake.busy = false;
     }
 
     // The open panel lies over the foot of the tracks: the last row can be

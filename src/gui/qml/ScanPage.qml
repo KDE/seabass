@@ -7437,7 +7437,15 @@ Page {
                 if (!item.expanded) {
                     return item.implicitHeight;
                 }
-                const room = availableHeight - Theme.scaled(100) - (other.visible && !other.expanded ? other.implicitHeight : 0);
+                const under = other.visible && !other.expanded ? other.implicitHeight : 0;
+                // Three playlists stay in sight, below "Artists" and "Albums":
+                // tracks are dragged to them during a run too. In a low
+                // window two of them make room for the steps and one line of
+                // what is in hand; the first stays, and the panel gives way.
+                const list = playlistSidebarList.usableHeight;
+                const spare = availableHeight - under - playlistSidebarList.y - item.heightForLines(4 + 1);
+                const room = availableHeight - under - Math.max(Theme.scaled(100), playlistSidebarList.y
+                    + Math.max(list - 2 * playlistSidebarList.rowHeight, Math.min(list, spare)));
                 // Nothing to list, as while a save copies: no empty room.
                 if (item.compact) {
                     return Math.max(0, Math.min(room, item.compactHeight));

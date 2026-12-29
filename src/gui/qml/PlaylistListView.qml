@@ -196,6 +196,13 @@ ListView {
     readonly property bool listsViews: typeof root.scanController.viewsListed === "function"
     readonly property var viewKeys: root.listsViews && root.scanController.viewsRevision >= 0
         ? Array.from(root.scanController.viewsListed(root.viewsFolded ? [] : root.openViews, root.searchQuery)) : []
+    // High enough for the rows above the playlists ("Artists", "Albums" and
+    // "My Tags" closed) and three playlists. Not by what is listed: what
+    // takes its size from this does not move while a list is opened or
+    // filtered.
+    readonly property int rowHeight: 32
+    readonly property int usableHeight: root.rowHeight * (root.fixedRowCount + 3
+        + (root.listsViews ? (root.scanController.hasMyTags === true ? 3 : 2) : 0))
     function isViewKey(key) {
         return key.startsWith(root.viewMark);
     }
