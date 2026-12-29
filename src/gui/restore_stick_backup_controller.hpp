@@ -129,6 +129,9 @@ public:
     // Tests: called where the target's numbers are read, on that thread; a
     // drive that does not answer blocks there. Set and used on the GUI thread.
     static void setTargetAskedHookForTesting(std::function<void()> hook);
+    // Tests: stands in for the target's identifier, which a folder does not
+    // have. Empty turns it off.
+    static void setTargetIdentifierForTesting(std::function<QString(const QString &)> reader);
     void setPlayerCheckLimitForTesting(int milliseconds) { m_playerCheckLimit.setInterval(milliseconds); }
 
     QVariantList disks() const { return m_disks; }
@@ -327,9 +330,9 @@ private:
     // The words follow what is written there, and when that is done the
     // target is compared again.
     void onWritesChanged();
-    // The target's identifier, asked on the GUI thread and so not for long.
+    // Which stick the target is, asked on the GUI thread and so not for long.
     // Unset: no answer, which has been said.
-    std::optional<QString> identifierOrSaySilent(const QString &targetRoot);
+    std::optional<std::pair<QString, application::StickIdentity>> stickOrSaySilent(const QString &targetRoot);
     void startCarryOn();
 
     QString m_silentTarget;  // the one errorMessage is about, or empty

@@ -1321,7 +1321,10 @@ void aRestoreGoesByWhatItsDialogOpenedWith()
         });
         seabass::gui::RestoreStickBackupController page;
         bool askedAgain = false;
+        bool notTheDrive = false;
         QObject::connect(&page, &seabass::gui::RestoreStickBackupController::confirmAgain, &page, [&] { askedAgain = true; });
+        QObject::connect(&page, &seabass::gui::RestoreStickBackupController::targetChangedSinceAnalysis, &page,
+                         [&] { notTheDrive = true; });
         const auto wait = [&page](const std::function<bool()> &done) {
             for (int i = 0; i < 3000 && (page.busy() || !done()); ++i) {
                 QCoreApplication::processEvents(QEventLoop::AllEvents);
@@ -1338,16 +1341,22 @@ void aRestoreGoesByWhatItsDialogOpenedWith()
         page.analyze(pathToQString(target));
         wait([&page] { return page.preview().value(QStringLiteral("extras")).toInt() == 2; });
         page.restore(pathToQString(target), true);
-        wait([&] { return askedAgain || !page.errorMessage().isEmpty() || !page.statusMessage().isEmpty(); });
+        wait([&] { return askedAgain || notTheDrive || !page.errorMessage().isEmpty() || !page.statusMessage().isEmpty(); });
         const std::string said = " (" + page.errorMessage().toStdString() + " | " + page.statusMessage().toStdString() + ")";
         expect(fs::exists(target / "of-this-stick.txt") && fs::exists(target / "came-since.txt") && !fs::exists(target / "PIONEER"),
                what + ": not touched" + said);
         if (anotherStick) {
-            expect(!askedAgain && page.errorMessage().contains(QStringLiteral("Another stick is where"))
-                       && page.errorMessage().contains(QStringLiteral("The target was not touched.")),
-                   what + ": said, with a way on" + said);
+            expect(!askedAgain && notTheDrive, what + ": asked to look again" + said);
+            // The way on: the stick that is there, once it was looked at.
+            page.analyze(pathToQString(target));
+            wait([&page] { return !page.preview().isEmpty(); });
+            page.confirming();
+            page.restore(pathToQString(target), true);
+            wait([&page] { return !page.errorMessage().isEmpty() || !page.statusMessage().isEmpty(); });
+            expect(page.errorMessage().isEmpty() && !fs::exists(target / "came-since.txt") && fs::exists(target / "PIONEER"),
+                   what + ": looked at again and confirmed, restored");
         } else {
-            expect(askedAgain, what + ": asked again" + said);
+            expect(askedAgain && !notTheDrive, what + ": asked again" + said);
             page.confirming();
             page.restore(pathToQString(target), true);
             wait([&page] { return !page.errorMessage().isEmpty() || !page.statusMessage().isEmpty(); });
@@ -1494,84 +1503,239 @@ void aSilentTargetThatIsWritten()
     }
 }
 
+// A restore page with a target whose stick a test can exchange, or let hang,
+// at the moment it needs.
+struct RestoreThatAsks
+{
+    // Outlives the looks that are left behind.
+    struct Stick
+    {
+        std::atomic<bool> exchanged{false};
+        std::atomic<bool> silent{false};
+        std::atomic<int> hanging{0};
+    };
+    enum class ToldApartBy { Number, VolumeOnly };
+    std::string what;
+    Fixture f;
+    fs::path target = f.root / "TARGET";
+    std::shared_ptr<Stick> stick = std::make_shared<Stick>();
+    std::unique_ptr<seabass::gui::RestoreStickBackupController> page;
+    int asked = 0;
+    int notTheDrive = 0;
+    // Once, when the restore has ended and the new count has not begun.
+    std::function<void()> beforeTheNewCount;
+
+    RestoreThatAsks(const std::string &name, ToldApartBy by) : what("restore, " + name)
+    {
+        using Page = seabass::gui::RestoreStickBackupController;
+        f.backUpA(f.archive);
+        writeFile(target / "of-this-stick.txt", "keep me");
+        EditSessionRegistry::setStickIdentityProbeForTesting([by, stick = stick, target = target](const QString &root) {
+            EditSessionRegistry::ProbedIdentity probed;
+            probed.strong = by == ToldApartBy::Number && seabass::gui::pathFromQString(root) == target;
+            probed.id = !probed.strong ? QString() : stick->exchanged ? QStringLiteral("uuid-O") : QStringLiteral("uuid-T");
+            return probed;
+        });
+        Page::setTargetIdentifierForTesting([by, stick = stick](const QString &) {
+            return by == ToldApartBy::VolumeOnly && stick->exchanged ? QStringLiteral("volume-O") : QStringLiteral("volume-T");
+        });
+        Page::setTargetAskedHookForTesting([stick = stick] {
+            if (stick->silent) {
+                ++stick->hanging;
+                seabass::tests::holdUntil("the target that does not answer", [&] { return !stick->silent.load(); });
+                --stick->hanging;
+            }
+        });
+        page = std::make_unique<Page>();
+        QObject::connect(page.get(), &Page::confirmAgain, page.get(), [this] { ++asked; });
+        QObject::connect(page.get(), &Page::targetChangedSinceAnalysis, page.get(), [this] { ++notTheDrive; });
+        QObject::connect(page.get(), &Page::busyChanged, page.get(), [this, ran = false]() mutable {
+            if (page->restoring()) {
+                ran = true;
+            } else if (std::exchange(ran, false) && beforeTheNewCount) {
+                std::exchange(beforeTheNewCount, {})();
+            }
+        });
+        page->setArchivePath(pathToQString(f.archive));
+        lookAgain();
+    }
+    ~RestoreThatAsks()
+    {
+        using Page = seabass::gui::RestoreStickBackupController;
+        stick->silent = false;
+        page.reset();
+        expect(seabass::tests::waitUntil([this] { return stick->hanging == 0; }), what + ": the looks end");
+        driveAnswersWithinMs = 30000;
+        Page::setTargetAskedHookForTesting({});
+        Page::setTargetIdentifierForTesting({});
+        EditSessionRegistry::setStickIdentityProbeForTesting({});
+    }
+    RestoreThatAsks(const RestoreThatAsks &) = delete;
+    RestoreThatAsks &operator=(const RestoreThatAsks &) = delete;
+
+    void settle()
+    {
+        expect(seabass::tests::waitUntil([this] { return !page->busy(); }), what + ": it ends");
+    }
+    void lookAgain()
+    {
+        page->analyze(pathToQString(target));
+        settle();
+        expect(!page->preview().isEmpty(), what + ": compared" + said());
+    }
+    // The confirmation opens and is answered with yes.
+    void confirmAndRestore()
+    {
+        page->confirming();
+        page->restore(pathToQString(target), true);
+        settle();
+    }
+    void add(const std::string &name) { writeFile(target / name, "keep me too"); }
+    bool untouched() const
+    {
+        return fs::exists(target / "of-this-stick.txt") && fs::exists(target / "came-since.txt") && !fs::exists(target / "PIONEER");
+    }
+    bool restored() const
+    {
+        return page->errorMessage().isEmpty() && fs::exists(target / "PIONEER") && !fs::exists(target / "of-this-stick.txt")
+            && !fs::exists(target / "came-since.txt");
+    }
+    std::string said() const
+    {
+        return " (" + page->errorMessage().toStdString() + " | " + page->statusMessage().toStdString() + ")";
+    }
+};
+
 // A restore that asks again (#631) asks about the stick that was confirmed
 // first. Another one put there before the new count, or while the second
 // question is open, gets nothing written, however often it is confirmed.
 void askedAgainIsAboutTheStickConfirmedFirst()
 {
     for (const bool beforeTheNewCount : {true, false}) {
-        const std::string what =
-            std::string("restore, another stick ") + (beforeTheNewCount ? "before the new count" : "while it is asked again");
-        Fixture f;
-        f.backUpA(f.archive);
-        const fs::path target = f.root / "TARGET";
-        writeFile(target / "of-this-stick.txt", "keep me");
-        std::atomic<bool> exchanged = false;
-        seabass::gui::EditSessionRegistry::setStickIdentityProbeForTesting([&exchanged, target](const QString &root) {
-            seabass::gui::EditSessionRegistry::ProbedIdentity stick;
-            stick.strong = seabass::gui::pathFromQString(root) == target;
-            stick.id = !stick.strong ? QString() : exchanged ? QStringLiteral("uuid-O") : QStringLiteral("uuid-T");
-            return stick;
-        });
-        seabass::gui::RestoreStickBackupController page;
-        int asked = 0;
-        bool pressed = false;
-        QObject::connect(&page, &seabass::gui::RestoreStickBackupController::confirmAgain, &page, [&] { ++asked; });
-        // The restore has ended and the new count has not begun.
-        QObject::connect(&page, &seabass::gui::RestoreStickBackupController::busyChanged, &page, [&] {
-            if (beforeTheNewCount && pressed && !page.busy()) {
-                exchanged = true;
-            }
-        });
-        const auto wait = [&page](const std::function<bool()> &done) {
-            for (int i = 0; i < 3000 && (page.busy() || !done()); ++i) {
-                QCoreApplication::processEvents(QEventLoop::AllEvents);
-                QThread::msleep(10);
-            }
-            assert(!page.busy() && done());
-        };
-        const auto restore = [&] {
-            const int before = asked;
-            page.confirming();
-            page.restore(pathToQString(target), true);
-            wait([&] { return asked > before || !page.errorMessage().isEmpty() || !page.statusMessage().isEmpty(); });
-        };
-        const auto said = [&page] {
-            return " (" + page.errorMessage().toStdString() + " | " + page.statusMessage().toStdString() + ")";
-        };
-        page.setArchivePath(pathToQString(f.archive));
-        page.analyze(pathToQString(target));
-        wait([&page] { return !page.preview().isEmpty(); });
-        writeFile(target / "came-since.txt", "keep me too");
-        pressed = true;
-        restore();
-        pressed = false;
-        const int questions = beforeTheNewCount ? 0 : 1;
-        expect(asked == questions, what + ": asked again only about the first stick" + said());
+        RestoreThatAsks r(std::string("another stick ") + (beforeTheNewCount ? "before the new count" : "while it is asked again"),
+                          RestoreThatAsks::ToldApartBy::Number);
+        r.add("came-since.txt");
         if (beforeTheNewCount) {
-            expect(page.errorMessage().contains(QStringLiteral("Another stick is where")), what + ": said at once" + said());
-        } else {
-            exchanged = true;
-            writeFile(target / "of-the-other.txt", "keep me as well");
+            r.beforeTheNewCount = [&r] { r.stick->exchanged = true; };
         }
-        for (const std::string time : {"confirmed", "confirmed once more"}) {
-            restore();
-            expect(asked == questions && page.errorMessage().contains(QStringLiteral("Another stick is where")),
-                   what + ", " + time + ": refused" + said());
-            expect(fs::exists(target / "of-this-stick.txt") && fs::exists(target / "came-since.txt")
-                       && fs::exists(target / "of-the-other.txt") != beforeTheNewCount && !fs::exists(target / "PIONEER"),
-                   what + ", " + time + ": nothing written, nothing removed");
+        r.confirmAndRestore();
+        const int questions = beforeTheNewCount ? 0 : 1;
+        expect(r.asked == questions && r.notTheDrive == 0, r.what + ": asked again only about the first stick" + r.said());
+        if (beforeTheNewCount) {
+            expect(r.page->errorMessage().contains(QStringLiteral("Another stick is where")), r.what + ": said at once" + r.said());
+        } else {
+            r.stick->exchanged = true;
+            r.add("of-the-other.txt");
+        }
+        for (const int time : {1, 2}) {
+            r.confirmAndRestore();
+            expect(r.asked == questions && r.notTheDrive == time,
+                   r.what + ", confirmed " + std::to_string(time) + " times: not the drive that was confirmed" + r.said());
+            expect(r.untouched() && fs::exists(r.target / "of-the-other.txt") != beforeTheNewCount,
+                   r.what + ", confirmed " + std::to_string(time) + " times: nothing written, nothing removed");
         }
 
         // The first one is back, as it was counted.
-        fs::remove(target / "of-the-other.txt");
-        exchanged = false;
-        restore();
-        expect(page.errorMessage().isEmpty() && asked == questions && !fs::exists(target / "came-since.txt")
-                   && fs::exists(target / "PIONEER"),
-               what + ", the first one put back: restored" + said());
-        seabass::gui::EditSessionRegistry::setStickIdentityProbeForTesting({});
+        fs::remove(r.target / "of-the-other.txt");
+        r.stick->exchanged = false;
+        r.confirmAndRestore();
+        expect(r.restored() && r.asked == questions && r.notTheDrive == 2, r.what + ", the first one put back: restored" + r.said());
     }
+}
+
+// The same when only the volume number tells the two apart: asked whether to
+// look again, and only after that the other stick can be restored to.
+void anotherVolumeAtTheNewCount()
+{
+    RestoreThatAsks r("another volume number at the new count", RestoreThatAsks::ToldApartBy::VolumeOnly);
+    r.add("came-since.txt");
+    r.beforeTheNewCount = [&r] { r.stick->exchanged = true; };
+    r.confirmAndRestore();
+    expect(r.asked == 0 && r.notTheDrive == 1 && r.untouched(), r.what + ": not asked again, but to look again" + r.said());
+    r.confirmAndRestore();
+    expect(r.asked == 0 && r.notTheDrive == 2 && r.untouched(), r.what + ", confirmed all the same: not touched" + r.said());
+    r.lookAgain();
+    expect(r.notTheDrive == 2 && r.untouched(), r.what + ", looked at again: nothing starts by itself" + r.said());
+    r.confirmAndRestore();
+    expect(r.restored() && r.notTheDrive == 2, r.what + ", looked at again and confirmed: restored" + r.said());
+}
+
+// The target gives no answer at the new count, nor when Restore is pressed
+// then. Try Again still compares with the stick that was confirmed (#637).
+void noAnswerAtTheNewCount()
+{
+    for (const bool exchanged : {true, false}) {
+        RestoreThatAsks r(std::string("no answer at the new count, then ") + (exchanged ? "another stick" : "the same stick"),
+                          RestoreThatAsks::ToldApartBy::Number);
+        r.add("came-since.txt");
+        r.beforeTheNewCount = [&r] {
+            driveAnswersWithinMs = 500;
+            r.stick->silent = true;
+        };
+        r.confirmAndRestore();
+        expect(r.asked == 0 && r.page->canTryAgain() && r.untouched(), r.what + ": said, and it can be tried again" + r.said());
+        r.confirmAndRestore();
+        expect(r.notTheDrive == 0 && r.page->canTryAgain() && r.untouched(), r.what + ", Restore pressed: the same" + r.said());
+        r.stick->exchanged = exchanged;
+        driveAnswersWithinMs = seabass::tests::HangLimitMs;
+        r.stick->silent = false;
+        r.page->tryAgain();
+        r.settle();
+        expect(r.page->errorMessage().contains(QStringLiteral("Another stick is where")) == exchanged && !r.page->canTryAgain()
+                   && r.untouched(),
+               r.what + ", tried again: " + (exchanged ? "said" : "compared") + r.said());
+        r.confirmAndRestore();
+        if (exchanged) {
+            expect(r.notTheDrive == 1 && r.untouched(), r.what + ", confirmed: not touched" + r.said());
+        } else {
+            expect(r.notTheDrive == 0 && r.restored(), r.what + ", confirmed: restored" + r.said());
+        }
+    }
+}
+
+// Asked a second and a third time, it is still the first stick that counts.
+void askedAThirdTime()
+{
+    RestoreThatAsks r("asked again three times", RestoreThatAsks::ToldApartBy::Number);
+    for (const int time : {1, 2, 3}) {
+        r.add(time == 1 ? "came-since.txt" : "came-since-" + std::to_string(time) + ".txt");
+        r.confirmAndRestore();
+        expect(r.asked == time && r.untouched(), r.what + ": time " + std::to_string(time) + r.said());
+    }
+    r.stick->exchanged = true;
+    r.confirmAndRestore();
+    expect(r.asked == 3 && r.notTheDrive == 1 && r.untouched(), r.what + ", another stick: not touched" + r.said());
+    r.stick->exchanged = false;
+    r.confirmAndRestore();
+    expect(r.restored() && r.asked == 3, r.what + ", the first one put back: restored" + r.said());
+}
+
+// Another backup is picked while the drive is counted anew: what was
+// confirmed was the restore of the first one, so nothing is asked again.
+void anotherBackupPickedAtTheNewCount()
+{
+    RestoreThatAsks r("another backup picked at the new count", RestoreThatAsks::ToldApartBy::Number);
+    const fs::path other = r.f.backups / "ANOTHER.zip";
+    fs::copy_file(r.f.archive, other);
+    r.add("came-since.txt");
+    // Behind the new count, which starts in the same call.
+    r.beforeTheNewCount = [&r, other] {
+        QMetaObject::invokeMethod(
+            r.page.get(),
+            [&r, other] {
+                r.page->setArchivePath(pathToQString(other));
+                r.page->analyze(pathToQString(r.target));
+            },
+            Qt::QueuedConnection);
+        // Held until then: the new count must not have ended before.
+        r.stick->silent = true;
+    };
+    r.page->confirming();
+    r.page->restore(pathToQString(r.target), true);
+    expect(seabass::tests::waitUntil([&r, other] { return r.page->archivePath() == pathToQString(other); }), r.what + ": picked");
+    r.stick->silent = false;
+    r.settle();
+    expect(!r.page->preview().isEmpty() && r.asked == 0 && r.untouched(), r.what + ": compared, not asked" + r.said());
 }
 
 // The same for a restore (#626): the drive that was previewed is looked at
@@ -1636,7 +1800,12 @@ void anotherTargetThanTheOneRestoredTo()
         page.setArchivePath(pathToQString(f.archive));
         page.analyze(pathToQString(target));
         wait([&page] { return !page.preview().isEmpty(); });
-        pressed = true;
+        // Once it runs: at the press the page looks for itself.
+        QObject::connect(&page, &seabass::gui::RestoreStickBackupController::busyChanged, &page, [&] {
+            if (page.restoring()) {
+                pressed = true;
+            }
+        });
         page.restore(pathToQString(target), true);
         wait([&page] { return !page.errorMessage().isEmpty() || !page.statusMessage().isEmpty(); });
         const QString why = page.errorMessage();
@@ -1768,7 +1937,18 @@ void aDriveThatDoesNotAnswer()
             driveAnswersWithinMs = when == When::TargetIsSilent || when == When::SilentBeforeTheExtras ? 1000 : seabass::tests::HangLimitMs;
             drives->asked = 0;
             drives->armed = true;
-            drives->silent = when != When::SilentBeforeTheExtras;
+            // At the press the restore page looks for itself, and says so
+            // (aSilentTargetThatIsWritten()): here it is the run that looks.
+            const bool silentOnceItRuns = restores && when != When::AnotherIsSilent && when != When::SilentBeforeTheExtras;
+            if (silentOnceItRuns) {
+                QObject::connect(restore.get(), &seabass::gui::RestoreStickBackupController::busyChanged, restore.get(),
+                                 [&restore, drives] {
+                                     if (restore && restore->restoring()) {
+                                         drives->silent = true;
+                                     }
+                                 });
+            }
+            drives->silent = !silentOnceItRuns && when != When::SilentBeforeTheExtras;
             const auto busy = [&] { return restores ? restore->busy() : clone->busy(); };
             if (restores) {
                 restore->restore(pathToQString(target), true);
@@ -1855,6 +2035,10 @@ int main(int argc, char **argv)
     aCopyGoesByWhatItsDialogOpenedWith();
     aRestoreGoesByWhatItsDialogOpenedWith();
     askedAgainIsAboutTheStickConfirmedFirst();
+    anotherVolumeAtTheNewCount();
+    noAnswerAtTheNewCount();
+    askedAThirdTime();
+    anotherBackupPickedAtTheNewCount();
     aDriveThatDoesNotAnswer();
     aSilentTargetThatIsWritten();
     pulledCloneRunsAgainWhenTheStickIsBack();

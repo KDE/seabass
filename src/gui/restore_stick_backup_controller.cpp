@@ -81,15 +81,26 @@ std::function<void()> &targetAskedHookForTesting()
     return hook;
 }
 
-// To be run through lookWithin(): it blocks while the drive does not answer.
-std::function<QString()> identifierAt(const QString &root)
+std::function<QString(const QString &)> &targetIdentifierForTesting()
 {
-    return [root, hook = targetAskedHookForTesting()] {
+    static std::function<QString(const QString &)> reader;
+    return reader;
+}
+
+// The identifier a stick backup records for the stick at `root`, and the
+// stick as the system tells it apart. To be run through lookWithin(): it
+// blocks while the drive does not answer.
+std::function<std::pair<QString, application::StickIdentity>()> stickAt(const QString &root)
+{
+    return [root, hook = targetAskedHookForTesting(), reader = targetIdentifierForTesting()] {
         if (hook) {
             hook();
         }
-        return QString::fromStdString(
-            infrastructure::system::readStickHardwareInfo(root.toStdString(), std::string()).stickIdentifier);
+        const QString identifier = reader ? reader(root)
+                                          : QString::fromStdString(infrastructure::system::readStickHardwareInfo(
+                                                                       root.toStdString(), std::string())
+                                                                       .stickIdentifier);
+        return std::pair(identifier, EditSessionRegistry::freshStickIdentityAt(root));
     };
 }
 
@@ -289,6 +300,11 @@ void RestoreStickBackupController::setTargetAskedHookForTesting(std::function<vo
     targetAskedHookForTesting() = std::move(hook);
 }
 
+void RestoreStickBackupController::setTargetIdentifierForTesting(std::function<QString(const QString &)> reader)
+{
+    targetIdentifierForTesting() = std::move(reader);
+}
+
 void RestoreStickBackupController::setPlayerCheckHookForTesting(std::function<void()> hook)
 {
     playerCheckHookForTesting() = std::move(hook);
@@ -407,6 +423,9 @@ void RestoreStickBackupController::setArchivePath(const QString &path)
         return;
     }
     m_archivePath = cleaned;
+    // What was confirmed was the restore of the backup being left (#631).
+    m_confirmAgainFor.clear();
+    m_keepFirstConfirmed = false;
     // Carry On restores the backup whose restore stopped: another one
     // picked drops the wait for the stick and the offer (review MUST 5).
     if (!m_restoring) {
@@ -609,10 +628,10 @@ void RestoreStickBackupController::onWritesChanged()
     }
 }
 
-std::optional<QString> RestoreStickBackupController::identifierOrSaySilent(const QString &targetRoot)
+std::optional<std::pair<QString, application::StickIdentity>> RestoreStickBackupController::stickOrSaySilent(const QString &targetRoot)
 {
     auto look = application::lookWithin(std::min(application::driveAnswersWithin(), std::chrono::milliseconds(3000)),
-                                        application::CancellationToken::none(), identifierAt(targetRoot));
+                                        application::CancellationToken::none(), stickAt(targetRoot));
     if (!look.answer) {
         saySilent(targetRoot);
         emit actionFeedback(m_errorMessage, true, QString());
@@ -637,7 +656,7 @@ void RestoreStickBackupController::analyze(const QString &targetRoot)
     options.targetRoot = pathFromQString(targetRoot);
     bool targetGiven = !targetRoot.isEmpty();
     m_analyze.start(m_archivePath + QLatin1Char('\n') + targetRoot, targetRoot,
-                    [options, targetGiven, targetRoot, identifier = identifierAt(targetRoot)](
+                    [options, targetGiven, targetRoot, askStick = stickAt(targetRoot)](
                         application::CancellationToken cancel) mutable {
         // Nothing to read for an analysis nobody waits for any more; the
         // preview inside stops on the same token.
@@ -648,9 +667,7 @@ void RestoreStickBackupController::analyze(const QString &targetRoot)
             // The same identity a stick backup records for the stick it
             // was taken from. An empty label on both this read and the one
             // in restore(), so the two can only differ if the drive does.
-            const auto look = application::lookWithin(application::driveAnswersWithin(), cancel, [targetRoot, identifier] {
-                return std::pair(identifier(), EditSessionRegistry::freshStickIdentityAt(targetRoot));
-            });
+            const auto look = application::lookWithin(application::driveAnswersWithin(), cancel, askStick);
             cancel.throwIfCancelled();
             if (look.answer) {
                 result->targetRoot = targetRoot;
@@ -908,7 +925,6 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
         emit registry->directWriteRefused(registry->libraryIdForPath(targetRoot), copying, QStringLiteral("waits"));
         return;
     }
-    m_keepFirstConfirmed = false;
     // The drive about to be written has to be the drive the user saw the
     // preview for. Between that preview and pressing Restore, a stick can
     // be pulled and another plugged in at the same mount point -- same
@@ -921,13 +937,22 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     // empty): there is nothing to tell them apart with, and warning on
     // every restore to such a drive would teach the user to click through
     // the warning.
+    //
+    // The volume number alone is the same on a stick and on an exact copy of
+    // it. Told only by the run, there would be no way on to that other one:
+    // it is picked in the list already (#631).
     {
-        const std::optional<QString> identifierNow = identifierOrSaySilent(targetRoot);
-        if (!identifierNow) {
+        const auto now = stickOrSaySilent(targetRoot);
+        if (!now) {
             keepCarryOnOffer();
             return;
         }
-        const bool sameDrive = targetRoot == m_analyzedTargetRoot && *identifierNow == confirmed.identifier;
+        // Only once it answered: until then Try Again still compares with the
+        // stick that was confirmed first. From here on it is the run that
+        // does, or Look Again, which starts over with the stick that is there.
+        m_keepFirstConfirmed = false;
+        const bool sameDrive = targetRoot == m_analyzedTargetRoot && now->first == confirmed.identifier
+            && targetRefusal(confirmed.target, now->second, QString(), TargetPickedIn::DriveList).isEmpty();
         if (!sameDrive) {
             keepCarryOnOffer();
             emit targetChangedSinceAnalysis(targetRoot);
@@ -1282,8 +1307,8 @@ void RestoreStickBackupController::startCarryOn()
     if (refuseCarryOnForArchive()) {
         return;
     }
-    const std::optional<QString> identifier = identifierOrSaySilent(target);
-    if (!identifier) {
+    const auto stick = stickOrSaySilent(target);
+    if (!stick) {
         return;  // the offer stays
     }
     if (!m_rerun.takeCarryOn()) {
@@ -1292,7 +1317,7 @@ void RestoreStickBackupController::startCarryOn()
     // The same stick as the restore that stopped, checked above: the
     // preview's drive check would only ask again.
     m_analyzedTargetRoot = target;
-    m_analyzedTargetIdentifier = *identifier;
+    m_analyzedTargetIdentifier = stick->first;
     m_analyzedTarget = EditSessionRegistry::instance()->stickIdentityAt(target);
     // Every file is read and compared: one the pull cut short has the
     // backup's size but not all its bytes.
