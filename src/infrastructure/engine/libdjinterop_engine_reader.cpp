@@ -968,6 +968,7 @@ std::optional<size_t> LibdjinteropEngineReader::countTracks()
 std::vector<domain::Track> LibdjinteropEngineReader::readTracks()
 {
     takeCorrectionSetting();
+    m_playlistsUnread.clear();
     // Before anything opens a database here, database_exists() included:
     // that one opens m.db read-write, and SQLite rolled a journal a pulled
     // stick left behind back right there, silently, before a copy of it
@@ -994,7 +995,11 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracks()
             collectPlaylistMemberships(root, "", playlistsByTrackId);
         }
     } catch (const std::exception &e) {
-        m_progress->warn(std::string("could not read playlists: ") + e.what());
+        m_playlistsUnread = e.what();
+        if (m_playlistsUnread.empty()) {
+            m_playlistsUnread = "unknown error";
+        }
+        m_progress->warn("could not read playlists: " + m_playlistsUnread);
     }
 
     std::unordered_map<int64_t, std::string> artworkByTrackId;

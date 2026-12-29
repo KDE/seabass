@@ -74,6 +74,7 @@
 #include "infrastructure/local/engine_update_stick_facts.hpp"
 #include "mp3_fixture.hpp"
 #include "rekordbox_baseline_fixture.hpp"
+#include "unread_engine_playlists_fixture.hpp"
 
 using namespace seabass;
 using namespace seabass::gui;
@@ -841,6 +842,61 @@ int main(int argc, char **argv)
         std::cout << "case 14 (two rekordbox tracks only an accent tells apart: the record takes neither) OK\n";
     }
 #endif
+
+    // The songs in Engine's playlists do not read when the save looks.
+    {
+        const Planted p = plantedStick(fixture, "ledger_engine_playlists_unread", testing::FixtureSequence);
+        const std::string engine = p.stick.engineUtf8();
+        const std::string pioneer = pathToUtf8(p.stick.pioneer);
+        const std::string path = "Taken Out";
+        const std::string name = pathToUtf8(pathFromUtf8(p.tracks[1].filePath).filename());
+        const bool fixed = testing::sqlExec(p.stick.db, "UPDATE Track SET path = '../Contents/" + name + "' WHERE filename = '"
+                                                            + name + "';");
+        assert(fixed);
+        (void)fixed;
+        const auto ids = testing::sqlRows(p.stick.db, "SELECT id FROM Track WHERE filename = '" + name + "';");
+        assert(ids.size() == 1);
+        const SaveLoopResult made = testing::saveChanges(
+            {std::make_shared<CreatePlaylistChange>(p.stick.pioneerPath(), p.stick.enginePath(), path,
+                                                    QStringList{QStringLiteral("rekordbox"), QStringLiteral("engine")})},
+            p.stick.pioneerPath(), p.stick.enginePath());
+        reportError(made, "making the list");
+        assert(made.error.isEmpty());
+        // Recorded with the track, which Engine still has there and
+        // rekordbox took out.
+        const bool added = infrastructure::engine::addToEnginePlaylist(engine, path, std::stoll(ids[0][0]));
+        assert(added);
+        (void)added;
+        auto record = *testing::readBaseline(p.stick);
+        record.playlists = domain::baselineFrom({}, infrastructure::local::readEngineUpdateStickFacts(pioneer, engine).rekordboxPlaylists,
+                                                0, [](const std::string &) { return std::string(); },
+                                                [](const std::string &) { return std::string(); })
+                               .playlists;
+        for (auto &playlist : record.playlists) {
+            if (playlist.path == path) {
+                playlist.members = {p.k2};
+            }
+        }
+        record.pdbSequence = testing::pdbSequence(p.stick);
+        testing::plantBaseline(p.stick, record);
+
+        const testing::UnreadEnginePlaylists damage(p.stick.db);
+        const SaveLoopResult saved = testing::saveChanges(
+            {std::make_shared<CreatePlaylistChange>(p.stick.pioneerPath(), p.stick.enginePath(), "Made in Seabass",
+                                                    QStringList{QStringLiteral("rekordbox")})},
+            p.stick.pioneerPath(), p.stick.enginePath());
+        reportError(saved, "save");
+        assert(saved.error.isEmpty() && saved.appliedIds.size() == 1);
+        const auto b = testing::readBaseline(p.stick);
+        const auto after = b ? std::find_if(b->playlists.begin(), b->playlists.end(),
+                                            [&](const domain::BaselinePlaylist &playlist) { return playlist.path == path; })
+                             : std::vector<domain::BaselinePlaylist>::const_iterator();
+        if (!b || after == b->playlists.end() || after->members != std::vector<std::string>{p.k2}) {
+            std::cerr << "FAIL: a song Engine may still have went out of the record\n";
+            return 1;
+        }
+        std::cout << "case (Engine's playlists do not read: the record keeps what it has) OK\n";
+    }
 
     std::cout << "rekordbox_baseline_ledger_test: all passed\n";
     return 0;

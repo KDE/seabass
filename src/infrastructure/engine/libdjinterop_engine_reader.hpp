@@ -75,6 +75,11 @@ public:
     // again for every cued MP3 row (see setLeadInSource()).
     std::vector<domain::Track> readAll() override;
     std::vector<domain::Track> readTracks() override;
+    // Why some or all of the last readTracks()' playlists are missing from
+    // its tracks: they could not be read, though the tracks were (a damaged
+    // page of m.db). Empty when they were read. Whoever takes a track in no
+    // playlist for something the DJ did has to ask (#643).
+    const std::string &playlistsUnread() const { return m_playlistsUnread; }
     void fillCues(std::vector<domain::Track> &tracks) override;
     void setSampleRateSource(SampleRateSource source) { m_sampleRateSource = std::move(source); }
 
@@ -149,6 +154,7 @@ private:
     // Takes the setting for the pass about to start.
     void takeCorrectionSetting();
     std::string m_volumeIdentity;
+    std::string m_playlistsUnread;
     SampleRateSource m_sampleRateSource;
     LeadInSource m_leadInSource;
 };

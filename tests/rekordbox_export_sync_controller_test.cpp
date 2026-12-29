@@ -87,7 +87,9 @@
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "rekordbox_baseline_fixture.hpp"
+#include "gui/library_catalog_cache.hpp"
 #include "scratch_path.hpp"
+#include "unread_engine_playlists_fixture.hpp"
 
 using seabass::pathFromUtf8;
 using seabass::pathToUtf8;
@@ -2857,6 +2859,36 @@ void testSlashNameCreate(const fs::path &fixture)
                  "OK\n";
 }
 
+// Engine's playlists read by name and not their songs (#643): Sync stops
+// and offers nothing. Every song would count as taken out in Engine, and
+// a playlist rekordbox deleted as an empty one, ticked. Once they read,
+// the page is as it was.
+void testUnreadEnginePlaylists(const fs::path &fixture)
+{
+    const auto stick = testing::makeEngineChangeStick(fixture, "export_sync_unread_engine_playlists");
+    RekordboxExportSyncController controller;
+    analyze(controller, stick);
+    assert(controller.errorMessage().isEmpty() && controller.analyzed());
+    const int rows = controller.rows()->rowCount();
+    assert(rows > 0);
+
+    testing::UnreadEnginePlaylists damage(stick.db);
+    seabass::gui::LibraryCatalogCache::instance().invalidateEveryCatalogOn(testing::stickRootOf(stick));
+    analyze(controller, stick);
+    const QString said = controller.errorMessage();
+    std::cout << "  said: " << said.toStdString() << "\n";
+    assert(said.startsWith(QStringLiteral("The songs in the playlists of this stick's Engine Library could not be read ("))
+           && said.contains(QStringLiteral("Nothing was changed.")) && said.contains(QStringLiteral("restore the stick from a backup"))
+           && "Sync says what happened, why and what to do");
+    assert(!controller.analyzed() && controller.rows()->rowCount() == 0 && controller.checkedCount() == 0
+           && "and offers nothing from such a read");
+
+    damage.putBack();
+    analyze(controller, stick);
+    assert(controller.errorMessage().isEmpty() && controller.rows()->rowCount() == rows && "tried again, it reads them");
+    std::cout << "case (#643: Engine's playlists do not read: Sync stops, saying so) OK\n";
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) {
@@ -2929,6 +2961,7 @@ int main(int argc, char **argv)
     testUnsureReuse(fixture, UnsureSave::EngineAdded);
     testUnsureReuse(fixture, UnsureSave::EngineAddedCancel);
     testSlashNameCreate(fixture);
+    testUnreadEnginePlaylists(fixture);
     std::cout << "rekordbox_export_sync_controller_test: all cases OK\n";
     return 0;
 }

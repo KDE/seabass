@@ -1219,6 +1219,13 @@ int runSyncAfterExportCommand(const std::optional<std::string> &rekordboxPathArg
         engineReader.setSampleRateSource([&rates](const std::string &file) { return rates.rateOf(file); });
         engineReader.setLeadInSource([&rates](const std::string &file) { return rates.leadInOf(file); });
         engineTracks = engineReader.readTracks();
+        if (!engineReader.playlistsUnread().empty()) {
+            throw std::runtime_error("The songs in the playlists of this stick's Engine Library could not be read ("
+                                     + engineReader.playlistsUnread()
+                                     + "), so nothing was compared: every song would look as if it had been taken out in "
+                                       "Engine. Try again; if it says the same, that library is damaged: restore the stick "
+                                       "from a backup, or export your playlists to it again from Engine DJ.");
+        }
         Console::verbose("sample rates probed: " + std::to_string(rates.probes()));
 
         // The sizes: a row whose file is on the stick is that file, and

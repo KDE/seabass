@@ -243,6 +243,8 @@ void realStage(LibraryCatalogCache::Detail stage, const std::string &format, con
             engine->setLeadInSource([&leadIns](const std::string &file) { return leadIns->leadInByPathOf(file); });
         }
         tracks = reader->readTracks();
+        const auto *engine = dynamic_cast<const infrastructure::engine::LibdjinteropEngineReader *>(reader.get());
+        notes.enginePlaylistsUnread = engine != nullptr ? engine->playlistsUnread() : std::string();
         // Every GUI scan goes through here, so this is the one place the
         // lengths neither catalog recorded get filled in -- duplicate
         // detection needs them to tell a radio edit from an extended mix,
@@ -732,7 +734,8 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksFor(const std
             }
             // The stage with the tracks, under this one lock.
             return {entry.tracks,
-                    cuesVouchedFor ? detailOf(entry.stage) : std::min(detailOf(entry.stage), Detail::Tracks)};
+                    cuesVouchedFor ? detailOf(entry.stage) : std::min(detailOf(entry.stage), Detail::Tracks),
+                    entry.notes.enginePlaylistsUnread};
         }
         if (entry.passInFlight == 0) {
             if (!fresh) {
@@ -903,7 +906,7 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksFor(const std
     if (marks && anyDatabaseThere(*marks)) {
         StickReadMarks::instance().publish(stickRoot, format, *marks, !committing);
     }
-    return {std::move(work), detailOf(have)};
+    return {std::move(work), detailOf(have), std::move(notes.enginePlaylistsUnread)};
 }
 
 void LibraryCatalogCache::prefetch(const std::string &format, const std::string &path)

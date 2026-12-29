@@ -35,6 +35,7 @@
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/pending_change.hpp"
 #include "gui/edit/rekordbox_baseline_ledger.hpp"
+#include "gui/engine_playlists_unread.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_path.hpp"
@@ -214,9 +215,21 @@ RekordboxExportSyncAnalysis runAnalysis(const QString &rekordboxPath, const QStr
         // source), so a 48 kHz file's cues are not read 9 percent late.
         std::vector<domain::Track> rekordboxTracks =
             cache.tracksFor("rekordbox", pioneer, LibraryCatalogCache::Detail::Full, progress, cancel);
-        std::vector<domain::Track> engineTracks =
-            cache.tracksFor("engine", engine, LibraryCatalogCache::Detail::Full, progress, cancel);
+        LibraryCatalogCache::StagedTracks engineRead =
+            cache.stagedTracksFor("engine", engine, LibraryCatalogCache::Detail::Full, progress, cancel);
         cancel.throwIfCancelled();
+        // The playlists' names may read where their songs do not, and every
+        // song would count as taken out in Engine, a playlist as one with
+        // nothing in it to lose (#643).
+        if (!engineRead.enginePlaylistsUnread.empty()) {
+            cache.invalidate("engine", engine);
+            throw std::runtime_error(
+                enginePlaylistsUnreadMessage(engineRead.enginePlaylistsUnread,
+                                             QStringLiteral("Seabass did not compare them with rekordbox's: every song "
+                                                            "would look as if you had taken it out in Engine"))
+                    .toStdString());
+        }
+        std::vector<domain::Track> engineTracks = std::move(engineRead.tracks);
 
         result.rekordbox = rekordboxTracks;
         result.rekordboxPlaylists = facts.rekordboxPlaylists;

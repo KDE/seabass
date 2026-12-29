@@ -15,6 +15,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <stdexcept>
 
 #include "application/path_key.hpp"
 #include "application/phased_progress.hpp"
@@ -28,6 +29,7 @@
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/pending_change.hpp"
 #include "gui/edit/save_context.hpp"
+#include "gui/engine_playlists_unread.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/local_file_url.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cleanup_writer.hpp"
@@ -414,12 +416,18 @@ namespace
 
 std::vector<domain::Track> scanTracks(const QString &format, const QString &path,
                                        application::ProgressReporter &progress,
-                                       application::CancellationToken cancel = application::CancellationToken::none())
+                                       application::CancellationToken cancel = application::CancellationToken::none(),
+                                       std::string *playlistsUnread = nullptr)
 {
     // No explicit format check here -- LibraryCatalogCache::tracksFor()
     // already throws for anything unrecognized (see its own realScan()),
     // caught by the same catch (const std::exception &) below either way.
-    return LibraryCatalogCache::instance().tracksFor(format.toStdString(), path.toStdString(), progress, cancel);
+    LibraryCatalogCache::StagedTracks read = LibraryCatalogCache::instance().stagedTracksFor(
+        format.toStdString(), path.toStdString(), LibraryCatalogCache::Detail::Full, progress, cancel);
+    if (playlistsUnread != nullptr && !read.enginePlaylistsUnread.empty()) {
+        *playlistsUnread = std::move(read.enginePlaylistsUnread);
+    }
+    return std::move(read.tracks);
 }
 
 // What one leg of the scan will announce, from the catalogs' row counts:
@@ -596,7 +604,8 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
     application::PhasedProgress progress(*reporter, "Checking the library", total, chain.offsetOf(format),
                                          /*announce=*/firstLeg, /*endsOperation=*/lastLeg);
     try {
-        auto tracks = scanTracks(format, path, progress, cancel);
+        std::string enginePlaylistsUnread;
+        auto tracks = scanTracks(format, path, progress, cancel, &enginePlaylistsUnread);
         cancel.throwIfCancelled();
 
         tallyPlaylists(tracks, result);
@@ -613,8 +622,19 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                 for (const QString &f : chain.formats) {
                     const QString at = f == QStringLiteral("engine") ? enginePath : rekordboxPath;
                     auto rows = f == format ? tracks
-                                            : scanTracks(f, at, application::NullProgressReporter::instance(), cancel);
+                                            : scanTracks(f, at, application::NullProgressReporter::instance(), cancel,
+                                                         &enginePlaylistsUnread);
                     catalogs.push_back({f.toStdString(), std::move(rows)});
+                }
+                // Every playlist would be called missing in Engine, and each
+                // track there one in no playlist (#643).
+                if (!enginePlaylistsUnread.empty()) {
+                    LibraryCatalogCache::instance().invalidate("engine", enginePath.toStdString());
+                    throw std::runtime_error(
+                        enginePlaylistsUnreadMessage(enginePlaylistsUnread,
+                                                     QStringLiteral("Seabass did not compare the playlists: every one "
+                                                                    "would look as if it were missing in Engine"))
+                            .toStdString());
                 }
                 const auto key = [](const std::string &file) { return application::normalizedPathKey(file); };
                 // The rekordbox playlist's files, for the rule that

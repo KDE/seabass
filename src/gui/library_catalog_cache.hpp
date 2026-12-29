@@ -113,6 +113,10 @@ public:
         // Preferences change during the pass never yields rows read under
         // one setting in an entry stamped with the other.
         bool correctMp3CueTiming = true;
+        // Why playlists are missing from an Engine library's tracks
+        // (LibdjinteropEngineReader::playlistsUnread()), empty when they
+        // were read.
+        std::string enginePlaylistsUnread;
     };
 
     // One pass of a staged read. For Detail::Tracks, `tracks` arrives
@@ -209,6 +213,11 @@ public:
     {
         std::vector<domain::Track> tracks;
         Detail stage = Detail::Tracks;
+        // The tracks and their cues are whole then. Who takes "in no
+        // playlist" for the DJ's doing asks this (#643), and drops the entry
+        // (invalidate()) where the DJ is told to try again: m.db itself
+        // looks unchanged.
+        std::string enginePlaylistsUnread;
     };
     StagedTracks stagedTracksFor(const std::string &format, const std::string &path, Detail detail,
                                  application::ProgressReporter &progress = application::NullProgressReporter::instance(),

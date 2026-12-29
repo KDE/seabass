@@ -6,6 +6,7 @@
 // row, only when its file surely is not there (#477). A file that cannot be
 // read, one a Mac cannot open or tell from another by name, and a missing one
 // whose only copy is such a file are left out and named with the reason.
+// At the end, playlists in Engine whose songs do not read (#643).
 
 // First: sqlite3.h would replace constants of sqlcipher_dyn.hpp.
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
@@ -16,6 +17,7 @@
 #include "gui/library_consistency_controller.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/paths/twin_names.hpp"
+#include "unread_engine_playlists_fixture.hpp"
 
 #include <QAbstractItemModel>
 #include <QGuiApplication>
@@ -196,6 +198,20 @@ int main(int argc, char **argv)
     fs::remove(file);
     scan();
     check(rows()->rowCount() == before && health.leftOut().isEmpty(), "a new scan starts over");
+
+    // The songs in Engine's playlists do not read (#643): no playlist is
+    // called missing there and no track one in no playlist.
+    {
+        const seabass::testing::UnreadEnginePlaylists damage(stick.db);
+        health.scan(stick.pioneerPath(), stick.enginePath(), {});
+        require(QTest::qWaitFor([&] { return !health.busy(); }, 120000), "the scan of unread playlists ends");
+        QCoreApplication::processEvents();
+        check(health.playlistsError().contains(QStringLiteral("could not be read"))
+                  && health.playlistsError().contains(QStringLiteral("did not compare the playlists")),
+              "Library Health says that the playlists were not compared: " + health.playlistsError().toStdString());
+        check(!health.playlistsChecked() && health.playlistDifferenceCount() == 0 && health.noPlaylistTrackCount() == 0,
+              "and finds nothing by them: " + std::to_string(health.playlistDifferenceCount()));
+    }
 
     std::cout << (failed == 0 ? "all ok" : "FAILED") << std::endl;
     return failed == 0 ? 0 : 1;
