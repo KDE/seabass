@@ -1144,6 +1144,48 @@ TestCase {
         cleanupExperimental();
     }
 
+    // Opened on a track that can't be added anywhere, the menu does without
+    // "Add to..."; on the next one that can, it is back. removeMenu() had
+    // destroyed it, and the page crashed as it was left (Qt 6.8.3).
+    function test_addToComesBackAfterATrackWithoutIt() {
+        const page = makeEditingPage(true);
+        page.playlistEditController.newPlaylists = ["Peak", "Chill"];
+        const menu = findChild(page, "trackMenu");
+        const track = createTemporaryObject(fakeRowComponent, testCase);
+        const streaming = createTemporaryObject(fakeRowComponent, testCase, {streamingSource: "TIDAL", filePath: ""});
+        const addTo = () => {
+            const last = menu.itemAt(menu.count - 1);
+            return last.subMenu !== null && last.subMenu.objectName === "addToMenu" ? last.subMenu : null;
+        };
+        for (let i = 0; i < 3; ++i) {
+            page.openTrackMenu(track, page);
+            tryCompare(menu, "opened", true);
+            verify(addTo() !== null, "a track that can be added, time " + i);
+            compare(addTo().count, 2);
+            menu.close();
+            tryCompare(menu, "visible", false);
+
+            page.openTrackMenu(streaming, page);
+            tryCompare(menu, "opened", true);
+            compare(addTo(), null, "a streaming track, time " + i);
+            menu.close();
+            tryCompare(menu, "visible", false);
+            // Nothing that was let go is still about.
+            wait(0);
+            gc();
+            wait(0);
+        }
+        page.openTrackMenu(track, page);
+        tryCompare(menu, "opened", true);
+        verify(addTo() !== null, "and once more");
+        menu.close();
+        tryCompare(menu, "visible", false);
+        // Leaving Browse.
+        page.destroy();
+        wait(50);
+        cleanupExperimental();
+    }
+
     // Every close of the row menu takes every Add to entry out of the
     // submenu and the next open puts each back, by its playlist's name:
     // hundreds of times in a session. Kept in a plain object's names,

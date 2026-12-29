@@ -533,11 +533,15 @@ Page {
         }
         // The submenu only while it has somewhere to add to.
         onAboutToShow: {
-            const shown = trackMenu.indexOfMenu(addToMenu) >= 0;
-            if (canAdd && addTargets.length > 0 && !shown) {
+            // Taken out, not removed: removeMenu() destroys the submenu,
+            // so it could not come back, and leaving the page crashed
+            // (Qt 6.8.3).
+            const addToAt = trackMenu.indexOfMenu(addToMenu);
+            const wantsAddTo = canAdd && addTargets.length > 0;
+            if (wantsAddTo && addToAt < 0) {
                 trackMenu.addMenu(addToMenu);
-            } else if (!(canAdd && addTargets.length > 0) && shown) {
-                trackMenu.removeMenu(addToMenu);
+            } else if (!wantsAddTo && addToAt >= 0) {
+                trackMenu.takeMenu(addToAt);
             }
         }
         function indexOfMenu(menu) {
