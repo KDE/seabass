@@ -700,6 +700,36 @@ int main(int argc, char **argv)
         std::cout << "case 18 (no length by another version is asked again) OK\n";
     }
 
+    // Case 19: a cached "no lead-in" is not believed. The song was damaged
+    // when it was read and is whole now, at the same size and time.
+    {
+        const fs::path root19 = root / "case19";
+        const std::string stick = seabass::pathToUtf8(root19);
+        const fs::path mp3 = root19 / "Contents" / "lame.mp3";
+        fs::create_directories(mp3.parent_path());
+        fs::copy_file(seabass::pathFromUtf8(fixtures) / "lame-cbr-44100.mp3", mp3);
+        const std::string file = seabass::pathToUtf8(mp3);
+        {
+            FileMetadata damaged = sample();
+            damaged.mp3LeadInRead = true;
+            MetadataCache cache(stick);
+            cache.store(file, damaged);
+            assert(cache.save());
+        }
+        CountingProbe none;
+        {
+            CachedSampleRates rates(stick, none);
+            const auto byPath = rates.leadInByPathOf(file);
+            assert(byPath && byPath->encoderDelay == 576);
+            const auto now = rates.leadInOf(file);
+            assert(now && now->encoderDelay == 576 && none.calls == 0 && "from its start, without the probe");
+            assert(rates.save());
+        }
+        const auto entry = MetadataCache(stick).lookup(file);
+        assert(entry && entry->mp3LeadIn && entry->durationSeconds == 266.376 && "kept with the rest");
+        std::cout << "case 19 (a cached \"no lead-in\" is read again) OK\n";
+    }
+
     fs::remove_all(root);
     std::cout << "all metadata_cache_test cases passed\n";
     return 0;
