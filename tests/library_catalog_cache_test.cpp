@@ -1227,7 +1227,13 @@ void heldCatalogCases(const std::filesystem::path &fixture)
         const fs::path m = root / "Engine Library" / "Database2" / "m.db";
         const fs::path pdb = root / "PIONEER" / "rekordbox" / "export.pdb";
         seabass::infrastructure::fileTimeHooksForTesting() = {[old](const fs::path &, fs::file_time_type) { return old; }, {}};
-        seabass::infrastructure::whoHasOpenForTesting() = [holder](const std::string &) -> std::optional<FileHolders> {
+        // At first m.db alone: Engine's stamp is of rekordbox's lists as well
+        // (#644), and an open export.pdb is read whole.
+        bool mdbAlone = true;
+        seabass::infrastructure::whoHasOpenForTesting() = [holder, &mdbAlone](const std::string &path) -> std::optional<FileHolders> {
+            if (mdbAlone && path.find("m.db") == std::string::npos) {
+                return FileHolders{FileHolders::Answer::Nobody, {}};
+            }
             FileHolders answer{holder, {}};
             if (holder == FileHolders::Answer::Others) {
                 answer.others = {{4242, "Engine DJ"}};
@@ -1248,6 +1254,7 @@ void heldCatalogCases(const std::filesystem::path &fixture)
         if (seabass::infrastructure::undoFingerprintBytesRead() != read) {
             fail(who + ", m.db in rollback mode: read whole");
         }
+        mdbAlone = false;
 
         // m.db in WAL mode, the -wal started over: only its content tells.
         exec(other, "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0");
