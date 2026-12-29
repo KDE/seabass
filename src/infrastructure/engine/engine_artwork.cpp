@@ -27,6 +27,7 @@
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <map>
 #include <set>
 #include <system_error>
 #include <unordered_map>
@@ -2019,6 +2020,36 @@ bool tracksOnPlayerLinks(sqlite3 *handle, std::vector<std::pair<std::int64_t, st
 namespace
 {
 
+// Each track's audio file, from the path the library keeps relative to
+// itself. None at all in a library without the column.
+bool audioFilesOf(sqlite3 *handle, const std::string &engineLibraryPath, std::map<std::int64_t, std::string> &out,
+                  std::string *error)
+{
+    if (!hasColumn(handle, "Track", "path")) {
+        return true;
+    }
+    sqlite3_stmt *stmt = nullptr;
+    int step = SQLITE_ERROR;
+    if (sqlite3_prepare_v2(handle, "SELECT id, path FROM Track WHERE path IS NOT NULL;", -1, &stmt, nullptr) == SQLITE_OK) {
+        while ((step = sqlite3_step(stmt)) == SQLITE_ROW) {
+            const char *path = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 1));
+            if (path == nullptr) {
+                continue;
+            }
+            try {
+                out.emplace(sqlite3_column_int64(stmt, 0), pathToUtf8(pathFromUtf8(engineLibraryPath) / pathFromUtf8(path)));
+            } catch (const std::exception &) {
+                // Bytes Windows makes no path of: a song nothing is known of.
+            }
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (step != SQLITE_DONE) {
+        *error = std::string("could not read the tracks: ") + sqlite3_errmsg(handle);
+    }
+    return step == SQLITE_DONE;
+}
+
 // PRAGMA data_version: another number once another connection committed.
 std::int64_t dataVersion(sqlite3 *handle)
 {
@@ -2098,12 +2129,14 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
     }
 
     std::vector<std::pair<std::int64_t, std::string>> linked;
+    std::map<std::int64_t, std::string> trackFiles;
     {
         sqlite3 *handle = openExisting(db, SQLITE_OPEN_READONLY, &result.error);
         if (handle == nullptr) {
             return result;
         }
-        const bool read = tracksOnPlayerLinks(handle, linked, &result.error);
+        const bool read = tracksOnPlayerLinks(handle, linked, &result.error)
+            && (!source.rekordboxPictures || audioFilesOf(handle, engineLibraryPath, trackFiles, &result.error));
         result.inUse = !read && heldByAnother(handle);
         sqlite3_close(handle);
         if (!read) {
@@ -2116,8 +2149,12 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
     // this stick's own: it stays as it is, and is counted.
     std::erase_if(linked, [&](const std::pair<std::int64_t, std::string> &link) {
         const bool ofSource = importedPathIsThisStickOnAPlayer(link.second, source.label);
-        if (!ofSource && !importedPathIsThisStickOnAPlayer(link.second, newLabel)) {
-            result.otherSticks++;
+        if (!ofSource) {
+            if (!importedPathIsThisStickOnAPlayer(link.second, newLabel)) {
+                result.otherSticks++;
+            } else if (!source.again) {
+                result.namesThisStick++;
+            }
         }
         return !ofSource;
     });
@@ -2133,6 +2170,7 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
     std::set<std::string> images;
     // Links whose number has a picture here that is not the source's.
     std::set<std::string> notTheSources;
+    const ArtworkSourceByTrackFile rekordbox = source.rekordboxPictures ? source.rekordboxPictures() : ArtworkSourceByTrackFile{};
     for (const auto &[trackId, reference] : linked) {
         ArtworkEntry entry;
         entry.trackId = trackId;
@@ -2153,8 +2191,23 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
         if (!isImageARepairCanName(pathFromUtf8(entry.imageOnStick))) {
             continue;  // renamed below, as one whose picture is not here
         }
+        // The source's picture, and still maybe not the song's.
+        const auto file = trackFiles.find(trackId);
+        const std::vector<std::string> covers =
+            rekordboxPicturesOf(rekordbox, file == trackFiles.end() ? std::string() : file->second);
+        std::uintmax_t toCopy = size;
+        if (!covers.empty() && !namesOneOf(reference, covers)) {
+            const std::optional<bool> right = isOneOf(entry.imageOnStick, covers);
+            if (right == std::optional<bool>(false)) {
+                entry.imageOnStick = bestOf(covers);
+                toCopy = entry.imageOnStick.empty() ? 0 : fs::file_size(pathFromUtf8(entry.imageOnStick), ec);
+            }
+            if (!right || entry.imageOnStick.empty() || ec) {
+                continue;  // renamed below: a link can still be checked, a copy cannot
+            }
+        }
         if (images.insert(entry.imageOnStick).second) {
-            result.bytesNeeded += size;
+            result.bytesNeeded += toCopy;
         }
         entries.push_back(std::move(entry));
     }

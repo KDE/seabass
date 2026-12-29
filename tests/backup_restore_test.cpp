@@ -2115,7 +2115,7 @@ int main()
         options = p.restore;
         options.targetLabel = "C";
         summary = RestoreStickBackup::execute(options);
-        assert(summary.coversCopied == 2 && summary.coverLinksRenamed == 0 && summary.coverLinksUnknown == 1);
+        assert(summary.coversCopied == 2 && summary.coverLinksRenamed == 0 && summary.coverLinksOtherPicture == 1);
         assert(coverLinksSentence(summary)
                == "2 covers copied into the Engine DJ library, 0 renamed to C. 1 cover still names another stick, because this "
                   "drive has another picture under its number. Open Library Health > Cover Art: it looks for the right one.");

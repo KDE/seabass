@@ -495,11 +495,14 @@ struct RestoreSummary
     int coverLinksRenamed = 0;
     int coverLinksLeft = 0;
     // Tracks whose cover is a link this restore cannot tell the picture of
-    // (#641): it names a drive that is neither the backup's nor this one, or
-    // this drive has a picture under its number that is not the backup's.
+    // (#641): it names a drive that is neither the backup's nor this one;
+    // this drive has a picture under its number that is not the backup's; or
+    // it named this drive already in the backup, where that was another one.
     // Left as they are, and no reason to call the restore less than whole:
     // they were so on the backed-up stick too.
     int coverLinksUnknown = 0;
+    int coverLinksOtherPicture = 0;
+    int coverLinksNamedThis = 0;
     std::string coverLinksLabel;
     // The libraries this run did not write, by the names a DJ knows: the
     // target had the backup's by size and time, m.db by its fingerprint too,

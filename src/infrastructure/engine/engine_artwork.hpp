@@ -327,6 +327,12 @@ struct LabelProofArtwork
     // Tracks on a link to a stick that is neither the source nor this one:
     // left as they are, since nothing says which picture they mean (#641).
     int otherSticks = 0;
+    // Tracks whose link named this stick before the library was put on it:
+    // written for a stick of the same name, so the picture this one has
+    // under the number may be another. Left as they are too. Not counted for
+    // a library an earlier restore made label-proof (LinksSource::again):
+    // most of those are links that restore renamed itself.
+    int namesThisStick = 0;
     // Of those, the ones whose cover is now in the library's own storage.
     int copied = 0;
     // And the ones still on a link, renamed to the new label: the image
@@ -372,14 +378,25 @@ struct LinksSource
     // the stick's root) of this size, so that the one here is that one. A
     // stick restored onto can have pictures of its own under the same
     // numbers. Unset: not known, so nothing is copied.
-    std::function<bool(const std::string &relativePath, std::uint64_t size)> hasPicture;
+    std::function<bool(const std::string &relativePath, std::uint64_t size)> hasPicture = {};
+    // What rekordbox's list says in the library just put on the stick. The
+    // source's own link is wrong when its rekordbox library was exported
+    // again after the player imported it, and once copied under a hash,
+    // nothing can find that out any more (#641). Asked for once, and only
+    // when there are links to the source. Unset, or no row for a song: the
+    // source's picture is copied, since nothing could prove it wrong.
+    std::function<ArtworkSourceByTrackFile()> rekordboxPictures = {};
+    // The library is one this was done to before.
+    bool again = false;
 };
 
 // For a library put on a stick whose label is not the one it was backed
 // up under (a restore or a clone onto a stick called something else):
 // every track on a player's link to `source` whose image, the source's own,
 // this stick holds gets it copied into the library's own storage by
-// repairArtwork(), so the cover no longer depends on any label. Only
+// repairArtwork(), so the cover no longer depends on any label. Where
+// rekordbox's list has another picture for the song, that one is copied;
+// where it has one that cannot be compared, the link stays a link. Only
 // those tracks are handed to the repair; no other row is looked at. What
 // cannot be copied, and every link when the images need more than
 // `freeBytes` less `marginBytes` (0 free means unknown, which never
