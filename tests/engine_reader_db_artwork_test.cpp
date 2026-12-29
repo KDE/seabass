@@ -620,7 +620,7 @@ int main()
         fs::copy(source, engine, fs::copy_options::recursive);
         fs::copy(source.parent_path() / "rekordbox", pioneer, fs::copy_options::recursive);
         // Songs rekordbox has here with a cover; Engine's rows of the fixture
-        // share no file with them, so five get one of theirs.
+        // share no file with them, so six get one of theirs.
         std::map<std::string, std::string> inOneLibrary;
         for (const auto &track : seabass::infrastructure::onelibrary::OneLibraryReader(seabass::pathToUtf8(pioneer)).readTracks()) {
             if (!track.filePath.empty() && !track.artworkPath.empty()) {
@@ -629,11 +629,11 @@ int main()
         }
         std::vector<seabass::domain::Track> songs;
         for (auto &track : seabass::infrastructure::rekordbox::KaitaiRekordboxReader(seabass::pathToUtf8(pioneer)).readTracks()) {
-            if (!track.artworkPath.empty() && inOneLibrary.count(track.filePath) != 0 && songs.size() < 5) {
+            if (!track.artworkPath.empty() && inOneLibrary.count(track.filePath) != 0 && songs.size() < 6) {
                 songs.push_back(std::move(track));
             }
         }
-        assert(songs.size() == 5);
+        assert(songs.size() == 6);
         const std::string number = "PIONEER/Artwork/00001/a7_m.jpg";
         const std::string numbered = seabass::pathToUtf8((stick / seabass::pathFromUtf8(number)).make_preferred());
         for (const auto &song : songs) {
@@ -664,7 +664,7 @@ int main()
         link(37, -1, "image://fileart/E:/" + number);
         link(38, -1, "image://fileart/E:\\PIONEER\\Artwork\\00001\\a7_m.jpg");
         link(39, -1, "image://fileart//" + number);
-        link(40, 3, "image://fileart/E:/" + number);
+        link(40, 5, "image://fileart/E:/" + number);
         link(41, -1, "image://fileart//Volumes/MINE/" + number);
         link(42, -1, "image://fileart//media/MINE/" + number);
         setRow(db, 90042, "image://fileart//media/MINE/" + number, pngImage);
@@ -702,7 +702,7 @@ int main()
             assert(!tracks[1].artworkByNumber && slurp(tracks[1].artworkPath) == pngImage && "the row's own image");
         }
         assert(read.at("33").artworkPath == songs[3].artworkPath && "no name in it: by the song");
-        assert(read.at("40").artworkPath == songs[3].artworkPath && "a drive letter: by the song");
+        assert(read.at("40").artworkPath == songs[5].artworkPath && "a drive letter: by the song");
         assert(read.at("36").artworkPath == songs[4].artworkPath && "the stick was renamed: its cover stays");
         for (const char *id : {"30", "31", "32", "33", "36", "40"}) {
             assert(!read.at(id).artworkElsewhere);
