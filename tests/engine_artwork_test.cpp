@@ -90,8 +90,8 @@ ArtworkSourceByTrackFile rekordboxHas(const fs::path &library, const std::vector
     for (const auto &[track, picture] : pictures) {
         const std::string song = "song" + std::to_string(track) + ".mp3";
         exec(db, "UPDATE Track SET path = '../Contents/" + song + "' WHERE id = " + std::to_string(track) + ";");
-        sources.emplace(artworkSourceKey(pathToUtf8(library.parent_path() / "Contents" / song)),
-                        pathToUtf8(library.parent_path() / "PIONEER" / "Artwork" / "00001" / pathFromUtf8(picture)));
+        sources[artworkSourceKey(pathToUtf8(library.parent_path() / "Contents" / song))]
+            .push_back(pathToUtf8(library.parent_path() / "PIONEER" / "Artwork" / "00001" / pathFromUtf8(picture)));
     }
     sqlite3_close(db);
     return sources;
@@ -577,8 +577,8 @@ int main(int argc, char **argv)
 
         // With it: the same fault, now repairable from the art beside it.
         ArtworkSourceByTrackFile sources;
-        sources.emplace(artworkSourceKey(pathToUtf8(fixture.stick / "Contents" / "song.mp3")),
-                        pathToUtf8(fixture.stick / "PIONEER" / "Artwork" / "00002" / "cover.jpg"));
+        sources[artworkSourceKey(pathToUtf8(fixture.stick / "Contents" / "song.mp3"))]
+            .push_back(pathToUtf8(fixture.stick / "PIONEER" / "Artwork" / "00002" / "cover.jpg"));
         const ArtworkAudit audit = auditArtwork(pathToUtf8(fixture.library), sources);
         assert(audit.repairable() == 1);
         assert(!audit.unreadable[0].imageOnStick.empty());
@@ -1563,8 +1563,8 @@ int main(int argc, char **argv)
         sqlite3_close(db);
         ArtworkSourceByTrackFile sources;
         const auto rekordboxHas = [&](const char *song, const char *picture) {
-            sources.emplace(artworkSourceKey(pathToUtf8(fixture.stick / "Contents" / song)),
-                            pathToUtf8(pictures / picture));
+            sources[artworkSourceKey(pathToUtf8(fixture.stick / "Contents" / song))]
+                .push_back(pathToUtf8(pictures / picture));
         };
         rekordboxHas("one.mp3", "a9.jpg");
         rekordboxHas("five.mp3", "a7.jpg");
@@ -1637,7 +1637,8 @@ int main(int argc, char **argv)
         sqlite3_close(db);
         ArtworkSourceByTrackFile sources;
         for (const auto &[song, picture] : {std::pair{"one.mp3", "a9.jpg"}, {"two.mp3", "a5.jpg"}, {"three.mp3", "a6.jpg"}}) {
-            sources.emplace(artworkSourceKey(pathToUtf8(fixture.stick / "Contents" / song)), pathToUtf8(pictures / picture));
+            sources[artworkSourceKey(pathToUtf8(fixture.stick / "Contents" / song))]
+                .push_back(pathToUtf8(pictures / picture));
         }
         const ArtworkAudit audit = auditArtwork(pathToUtf8(fixture.library), sources);
         assert(audit.error.empty());
@@ -1668,8 +1669,8 @@ int main(int argc, char **argv)
                          + "_m.jpg');");
             exec(db, "INSERT INTO Track (id, title, artist, albumArtId, path) VALUES (" + id + ", 'T', 'A', " + id
                          + ", '../Contents/" + id + ".mp3');");
-            sources.emplace(artworkSourceKey(pathToUtf8(fixture.stick / "Contents" / (id + ".mp3"))),
-                            pathToUtf8(fixture.stick / "PIONEER" / "Artwork" / "00001" / ("a" + number + ".jpg")));
+            sources[artworkSourceKey(pathToUtf8(fixture.stick / "Contents" / (id + ".mp3")))]
+                .push_back(pathToUtf8(fixture.stick / "PIONEER" / "Artwork" / "00001" / ("a" + number + ".jpg")));
         }
         sqlite3_close(db);
         int songsAsked = 0;
