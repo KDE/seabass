@@ -5642,6 +5642,9 @@ void saveOwn(const testing::EngineChangeStick &stick, Changes changes)
         std::cerr << "save: " << summary.value("error").toString().toStdString() << "\n";
     }
     assert(summary.value("error").toString().isEmpty());
+    // The save has the playlists read again in the background. What the test
+    // does to m.db next is behind that read's back, as nothing in the app is.
+    seabass::gui::LibraryCatalogCache::instance().waitUntilRefreshesIdle();
 }
 
 // Creates its playlist, then the user presses Cancel.
