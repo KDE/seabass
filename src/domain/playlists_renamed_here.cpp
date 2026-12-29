@@ -348,14 +348,17 @@ void carryRenameNotes(RekordboxBaseline &next, const RekordboxBaseline *previous
                 if (!note->unsure || placeOf(next, *recorded) == place) {
                     continue;
                 }
-                // A third name that the record did not take: that one from now
-                // on. An answer about the one before does not go for it.
-                note->was = place;
+                // A third name that the record did not take: noted once it is
+                // answered, as until then it may be another playlist's. An
+                // answer about the one before does not go for it.
                 const std::string key = playlistItemKey(id);
                 const auto earlier = previous->declined.find(key);
-                if (const auto now = next.declined.find(key); now != next.declined.end()
-                    && earlier != previous->declined.end() && now->second == earlier->second) {
-                    next.declined.erase(now);
+                if (const auto now = next.declined.find(key); now != next.declined.end()) {
+                    if (earlier != previous->declined.end() && now->second == earlier->second) {
+                        next.declined.erase(now);
+                    } else {
+                        note->was = place;
+                    }
                 }
                 writeNote(next, id, *note);
                 continue;

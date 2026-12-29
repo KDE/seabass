@@ -604,6 +604,35 @@ void testNameAfterAPlayersVisit()
     }
 }
 
+// rekordbox gave the id to another playlist, with a track of the renamed one:
+// whether it is the same comes before its name, as an answer about the name
+// alone would have the other's tracks put into the one kept.
+void testReusedIdAfterAPlayersVisit()
+{
+    Lists was = Old;
+    was[0].members = {"a.mp3", "b.mp3", "c.mp3"};
+    const Lists renamed = with(was, 12, 0, "New");
+    RekordboxBaseline record = read(was, 10);
+    save(record, was, renamed, 10);
+    Engine engine = engineOf(renamed);
+    sync(record, renamed, engine, 15);
+    Lists another = with(was, 12, 0, "Third");
+    another[0].members = {"a.mp3", "e.mp3", "f.mp3"};
+    for (const std::uint64_t sequence : {20, 21}) {
+        const auto p = sync(record, another, engine, sequence);
+        expect(p.playlistsToRename.empty() && p.membership.empty() && p.playlistsToDelete.empty(), "another's: nothing ticked");
+        expect(p.conflicts.size() == 1 && p.conflicts[0].header.key == "playlist:12" && !p.conflicts[0].keepDeclines
+                   && !p.conflicts[0].rekordboxChoice.empty() && !p.conflicts[0].engineChoice.empty(),
+               "another's: asked whether it is the same");
+        expect(engine == engineOf(renamed) && pathIn(record, 12) == "New"
+                   && record.findPlaylist(12)->members == was[0].members,
+               "another's: Engine and the record keep theirs");
+    }
+    // The noted name says which one it is.
+    another[0].title = "Old";
+    expectNameAsked(planOf(another, engine, record, 22), 12, "New", "Old", "the noted name with other tracks");
+}
+
 void testFolderAfterAPlayersVisit()
 {
     const Lists renamed = with(Old, 20, 0, "Crate");
@@ -1204,6 +1233,7 @@ int main()
     testRenamedBackInEngine();
     testRenamedBeforeTheSync();
     testNameAfterAPlayersVisit();
+    testReusedIdAfterAPlayersVisit();
     testFolderAfterAPlayersVisit();
     testRenamedAgainAfterAPlayersVisit();
     testStoppedSave();

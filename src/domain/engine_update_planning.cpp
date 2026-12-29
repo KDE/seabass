@@ -2962,8 +2962,10 @@ private:
                 && (recordedLeaf(*b) != ownLeaf(r) || b->parentId != r.parentId
                     || (folderStays && pathAfterRenames(*b) != r.path));
             const bool nameAsked = b && ownChange && asksAboutName(now, *base, r.id);
-            const bool nameOfBefore = b && ownChange && (nameAsked || keepsNameOfBefore(now, *base, r.id));
-            const bool unsureWhich = !nameOfBefore && b && (b->path != r.path || comesBack) && countOf(*b) == 1 && !b->folder
+            const bool notedName = b && ownChange && keepsNameOfBefore(now, *base, r.id);
+            const bool nameOfBefore = nameAsked || notedName;
+            // Any name but the noted one may also be another playlist's.
+            const bool unsureWhich = !notedName && b && (b->path != r.path || comesBack) && countOf(*b) == 1 && !b->folder
                 && !r.folder && ownChange && membersUnsure(*b, r);
             if (unsureWhich && engineCopyOf(*b).exactlyRecorded) {
                 unsureReuse(*b, r, state, parentDeps);

@@ -92,7 +92,7 @@ std::set<std::uint32_t> nameAsHere(RekordboxBaseline &rekordbox, const Rekordbox
 // exported): previous's, as long as rekordbox has the old name and `next`
 // the new one. With one name in both it is unsure from then on, unless
 // export.pdb is still as Seabass left it. Gone where rekordbox has a third
-// name; an unsure note takes that one instead, if the record did not. The
+// name; an unsure note stays, and has that one once it is answered. The
 // answer to keep the new name goes along with its note.
 void carryRenameNotes(RekordboxBaseline &next, const RekordboxBaseline *previous, const RekordboxBaseline &rekordbox);
 
