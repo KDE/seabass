@@ -7370,6 +7370,45 @@ void testOldAnswersOnNewValues()
             assert(model.rows()[static_cast<std::size_t>(rowOf("genre:1"))].included);
             assert(model.rows()[static_cast<std::size_t>(rowOf("genre:2"))].included == ownChanged);
         }
+
+        // Nothing chosen, or discarded: the unticking goes with the rest.
+        d::EngineUpdateProposal later = genres;
+        std::get<d::MetadataEdit>(later.conflicts[0].rekordboxChoice[0]).rekordbox.genre = "Dub";
+        model.setProposal(later, "/stick");
+        model.choose(chosen);
+        model.selectNone();
+        assert(model.resolveConflict(0, true) && model.checkedCount() == 2);
+    }
+    // A question about one thing, its row unticked under the answer: so it
+    // stays while the answer does. Asked again, here as the row would bring a
+    // changed playlist along, the new answer ticks it.
+    {
+        d::EngineUpdateProposal one;
+        d::MetadataEdit rating = words("rating:1", Field::Rating);
+        rating.header.dependsOn = {"playlist:7"};
+        one.conflicts = {question("rating:1", rating)};
+        one.playlistsToCreate = {create};
+        RekordboxExportSyncListModel model;
+        model.setProposal(one, "/stick");
+        const auto answerRow = [&model]() -> const Row & {
+            const auto &rows = model.rows();
+            const auto it = std::find_if(rows.begin(), rows.end(), [](const Row &row) { return row.fromConflictUid >= 0; });
+            assert(it != rows.end());
+            return *it;
+        };
+        assert(model.setIncluded(at(model, "playlist:7", false), true));
+        assert(model.resolveConflict(0, true) && answerRow().included);
+        assert(model.setIncluded(static_cast<int>(&answerRow() - model.rows().data()), false));
+        const auto chosen = model.choices();
+        model.setProposal(one, "/stick");
+        model.choose(chosen);
+        assert(!model.rows()[0].resolvedSide.isEmpty() && !answerRow().included);
+        d::EngineUpdateProposal later = one;
+        later.playlistsToCreate[0].path = "Newer";
+        model.setProposal(later, "/stick");
+        model.choose(chosen);
+        assert(model.rows()[0].resolvedSide.isEmpty());
+        assert(model.resolveConflict(0, true) && answerRow().included);
     }
     // A question for several tracks: one gone, the others are still answered;
     // one more, and nobody has answered for that.

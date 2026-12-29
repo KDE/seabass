@@ -2139,6 +2139,31 @@ void RekordboxExportSyncListModel::choose(const Choices &chosen)
     for (const auto &[uid, rekordboxSide] : answers) {
         resolveConflict(rowIndexOfUid(uid), rekordboxSide);
     }
+    // Remembered for the next answer only where that is about several tracks,
+    // and one of them would go unnoticed. The answer to any other question is
+    // about its one item, and ticks it.
+    if (!m_outOfAnswers.empty()) {
+        std::set<std::string> amongSeveral;
+        for (const Row &row : m_rows) {
+            if (row.section != Section::Conflicts) {
+                continue;
+            }
+            for (const auto *conflict : conflictsOf(row)) {
+                if (conflict->header.key == domain::UnrecordedGenresItemKey) {
+                    for (const auto *side : {&conflict->rekordboxChoice, &conflict->engineChoice}) {
+                        for (const auto &edit : *side) {
+                            amongSeveral.insert(headerOf(edit).key);
+                        }
+                    }
+                } else if (!row.group.empty()) {
+                    amongSeveral.insert(conflict->header.key);
+                }
+            }
+        }
+        for (auto it = m_outOfAnswers.begin(); it != m_outOfAnswers.end();) {
+            it = amongSeveral.count(it->first) ? std::next(it) : m_outOfAnswers.erase(it);
+        }
+    }
     // No row comes or goes from here on, but the answers' rows moved these.
     rowOf.clear();
     for (std::size_t i = 0; i < m_rows.size(); ++i) {
@@ -2266,6 +2291,7 @@ QVariantMap RekordboxExportSyncListModel::safeCounts() const
 
 bool RekordboxExportSyncListModel::selectNone()
 {
+    m_outOfAnswers.clear();  // nothing is chosen any more, nor unticked
     std::vector<int> answered;
     bool chosen = false;
     for (const Row &row : m_rows) {

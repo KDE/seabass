@@ -303,8 +303,8 @@ public:
         std::map<std::string, Choice> ticks;
         std::map<std::string, Choice> answers;
         // The rows of an answer unticked by hand: one track's genre out of a
-        // question about many. Kept while the question is asked again, and
-        // left out of its next answer.
+        // question about many. While a question about several tracks is asked
+        // again they are kept, and left out of its next answer.
         std::map<std::string, Seen> outOfAnswers;
         std::map<std::string, Choice> keptOut;
         std::map<std::string, Choice> waiting;  // to come with what they need
