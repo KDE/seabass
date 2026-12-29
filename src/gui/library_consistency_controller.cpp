@@ -4212,6 +4212,7 @@ QVariantList LibraryConsistencyController::analysisFolders() const
         m["ourCues"] = look == m_analysisFolderLooks.end() ? QString() : look->second.ourCues;
         m["theirCues"] = look == m_analysisFolderLooks.end() ? QString() : look->second.theirCues;
         m["why"] = look == m_analysisFolderLooks.end() ? QString() : look->second.why;
+        m["differs"] = look == m_analysisFolderLooks.end() ? QString() : look->second.differs;
         list << m;
     }
     return list;
@@ -4378,15 +4379,18 @@ void LibraryConsistencyController::startAnalysisFolderLook()
     m_analysisFolderLookWatcher.setFuture(QtConcurrent::run([pioneer, root, rows = std::move(rows)]() {
         std::map<std::string, AnalysisFolderLook> looks;
         std::function<bool(const std::string &)> names;
+        std::function<bool(const std::string &)> listed;
         try {
             names = libraryRowsNaming(pioneer);
+            listed = libraryFilesListed(pioneer);
         } catch (const std::exception &) {
             names = [](const std::string &) { return true; };
+            listed = [](const std::string &) { return true; };
         }
         for (const auto &[trackPath, dat] : rows) {
             AnalysisFolderLook look;
             try {
-                const AnalysisFolderPlace place = placeForAnalysis(root, trackPath, dat, names);
+                const AnalysisFolderPlace place = placeForAnalysis(root, trackPath, dat, names, listed);
                 using Kind = AnalysisFolderPlace::Kind;
                 switch (place.kind) {
                 case Kind::Free: look.place = QStringLiteral("free"); break;
@@ -4397,6 +4401,7 @@ void LibraryConsistencyController::startAnalysisFolderLook()
                 case Kind::CannotTell: look.place = QStringLiteral("cannottell"); break;
                 case Kind::NoFolder: look.place = QStringLiteral("nofolder"); break;
                 case Kind::NothingToMove: look.place = QStringLiteral("nothing"); break;
+                case Kind::AnotherSongs: look.place = QStringLiteral("another"); break;
                 }
                 const auto said = [](const std::optional<std::vector<domain::CuePoint>> &cues) {
                     return !cues ? QStringLiteral("cue points that could not be read")
@@ -4405,6 +4410,7 @@ void LibraryConsistencyController::startAnalysisFolderLook()
                 look.ourCues = said(place.ourCues);
                 look.theirCues = place.theirCues || place.kind == Kind::Conflict ? said(place.theirCues) : QString();
                 look.why = QString::fromStdString(place.why);
+                look.differs = QString::fromStdString(place.differs);
             } catch (const std::exception &e) {
                 look.place = QStringLiteral("cannottell");
                 look.why = QString::fromUtf8(e.what());

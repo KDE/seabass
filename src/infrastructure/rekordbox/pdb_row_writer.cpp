@@ -1443,6 +1443,22 @@ bool PdbRowWriter::setTrackFilePath(uint32_t trackId, const std::string &filenam
     return true;
 }
 
+std::optional<std::size_t> PdbRowWriter::trackAnalyzePathCapacity(uint32_t trackId)
+{
+    auto found = findRow(m_buffer, Pdb::PAGE_TYPE_TRACKS, [&](kaitai::kstruct *body) {
+        auto *t = dynamic_cast<Pdb::track_row_t *>(body);
+        return t != nullptr && t->id() == trackId;
+    });
+    if (!found) {
+        return std::nullopt;
+    }
+    const auto capacity = trackStringCapacity(m_buffer, found->rowBodyOffset, TrackStringIndexAnalyzePath);
+    if (!capacity) {
+        return std::nullopt;
+    }
+    return static_cast<std::size_t>(*capacity);
+}
+
 bool PdbRowWriter::setTrackAnalyzePath(uint32_t trackId, const std::string &analyzePath, std::string *refusal)
 {
     dropIndex(Pdb::PAGE_TYPE_TRACKS);

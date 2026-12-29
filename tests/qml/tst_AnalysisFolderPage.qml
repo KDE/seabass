@@ -39,7 +39,7 @@ TestCase {
                  folder: "/PIONEER/USBANLZ/P003/00000003", rekordboxOwn: false, seabassMade: false},
                 {key: "kept", title: "Kept", artist: "", path: "/Contents/A/Kept.mp3",
                  folder: "/PIONEER/USBANLZ/P005/00000005", rekordboxOwn: false, seabassMade: true}
-            ].map(t => Object.assign({ticked: false, staged: false, place: "", ourCues: "", theirCues: "", why: ""}, t))
+            ].map(t => Object.assign({ticked: false, staged: false, place: "", ourCues: "", theirCues: "", why: "", differs: ""}, t))
             readonly property var movable: ["free", "player", "same"]
             property int analysisFolderSeabassMadeCount: analysisFoldersLooked
                 ? analysisFolders.filter(t => t.seabassMade && movable.includes(t.place)).length : 0
@@ -53,7 +53,10 @@ TestCase {
             function finishLook() {
                 analysisFolders = analysisFolders.map(t => Object.assign({}, t, {
                     place: places[t.key], ourCues: "2 hot", theirCues: places[t.key] === "conflict" ? "3 hot" : "",
-                    why: places[t.key] === "kept" ? "a player's cue list that does not decode" : ""}));
+                    why: places[t.key] === "kept" ? "a player's cue list that does not decode" : "",
+                    differs: places[t.key] === "conflict"
+                        ? "the beat grid; the cue points (hot cue B is at 0:12.0 in the one the library names, at 0:14.5 in the other)"
+                        : ""}));
                 analysisFoldersLooked = true;
             }
             function setAnalysisFolderTicked(key, ticked) {
@@ -111,7 +114,8 @@ TestCase {
         t.controller.finishLook();
         verify(!findChild(t.page, "place_two").visible, "a free place needs no word");
         const conflict = findChild(t.page, "place_conflict").text;
-        verify(conflict.includes("3 hot") && conflict.includes("2 hot"), "both sides' cue points: " + conflict);
+        verify(conflict.includes("the beat grid") && conflict.includes("hot cue B is at 0:12.0"),
+               "what differs, by part and by pad: " + conflict);
         verify(conflict.includes("Undo Last Save brings it back"), conflict);
         compare(findChild(t.page, "place_kept").text, "Left as it is: a player's cue list that does not decode");
         for (const name of ["analysisFolderSummary", "place_conflict", "place_kept", "allSeabassMade"]) {

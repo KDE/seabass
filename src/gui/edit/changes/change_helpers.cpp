@@ -715,10 +715,26 @@ struct SharedAnlzIndex
 };
 }  // namespace
 
-const infrastructure::rekordbox::AnlzPathIndex *sharedAnlzPathIndex(SaveContext &ctx, const QString &pioneerRoot)
+namespace
+{
+// One key however the root is spelled: the change that points rows and the
+// change that writes cue points may be given it differently.
+std::string rootKey(const QString &pioneerRoot)
+{
+    std::string root = seabass::pathToUtf8(seabass::pathFromUtf8(pioneerRoot.toStdString()).lexically_normal());
+    while (root.size() > 1 && (root.back() == '/' || root.back() == '\\')) {
+        root.pop_back();
+    }
+    return application::normalizedPathKey(root);
+}
+}  // namespace
+
+namespace
+{
+infrastructure::rekordbox::AnlzPathIndex *sharedAnlzPathIndexToChange(SaveContext &ctx, const QString &pioneerRoot)
 {
     SharedAnlzIndex &shared = ctx.shared<SharedAnlzIndex>(
-        "anlz-index:" + pioneerRoot.toStdString(), [&]() {
+        "anlz-index:" + rootKey(pioneerRoot), [&]() {
             auto holder = std::make_unique<SharedAnlzIndex>();
             try {
                 holder->index = std::make_unique<infrastructure::rekordbox::AnlzPathIndex>(pioneerRoot.toStdString());
@@ -731,6 +747,12 @@ const infrastructure::rekordbox::AnlzPathIndex *sharedAnlzPathIndex(SaveContext 
             return holder;
         });
     return shared.index.get();
+}
+}  // namespace
+
+const infrastructure::rekordbox::AnlzPathIndex *sharedAnlzPathIndex(SaveContext &ctx, const QString &pioneerRoot)
+{
+    return sharedAnlzPathIndexToChange(ctx, pioneerRoot);
 }
 
 namespace
@@ -751,7 +773,7 @@ std::vector<std::string> oneLibraryCueFiles(SaveContext &ctx, const std::string 
         return {};  // no row: the writer refuses such an id itself
     }
     const auto &shared = ctx.sharedForWholeSave<SharedOneLibraryAnalysis>(
-        "onelibrary-analysis:" + application::normalizedPathKey(pioneerRoot), [&]() {
+        "onelibrary-analysis:" + rootKey(QString::fromStdString(pioneerRoot)), [&]() {
             auto holder = std::make_unique<SharedOneLibraryAnalysis>();
             try {
                 holder->paths = infrastructure::onelibrary::oneLibraryAnalysisPaths(pioneerRoot);
@@ -774,6 +796,29 @@ std::vector<std::string> oneLibraryCueFiles(SaveContext &ctx, const std::string 
         return {};
     }
     return infrastructure::rekordbox::rekordboxCueFilesFor(pioneerRoot, named->second);
+}
+
+void analysisPathsRepointed(SaveContext &ctx, const QString &pioneerRoot, const std::vector<std::uint32_t> &pdbIds,
+                            const std::vector<std::int64_t> &oneLibraryIds, const std::string &analyzePath)
+{
+    if (!pdbIds.empty()) {
+        // Built now if no change asked for it yet: built later, it would
+        // read export.pdb where it is, and a save that writes a scratch
+        // copy has the new rows there only.
+        if (auto *index = sharedAnlzPathIndexToChange(ctx, pioneerRoot)) {
+            for (const std::uint32_t id : pdbIds) {
+                index->repoint(id, analyzePath);
+            }
+        }
+    }
+    if (!oneLibraryIds.empty()) {
+        auto *shared = ctx.sharedForWholeSaveIfPresent<SharedOneLibraryAnalysis>("onelibrary-analysis:" + rootKey(pioneerRoot));
+        if (shared && shared->paths) {
+            for (const std::int64_t id : oneLibraryIds) {
+                (*shared->paths)[id] = analyzePath;
+            }
+        }
+    }
 }
 
 namespace

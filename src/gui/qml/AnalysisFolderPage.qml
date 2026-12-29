@@ -37,14 +37,15 @@ HealthCheckPage {
         case "same":
             return "The same analysis is there already, with no row naming it: it is replaced, and backed up.";
         case "conflict":
-            return "Another analysis of this song is already there, with " + row.theirCues
-                + ". The library names the one with " + row.ourCues + ". Ticked, the one the library names "
+            return "Another analysis of this song is already there, and it differs from the one the library names: "
+                + row.differs + ". Ticked, the one the library names "
                 + "goes there and the other one goes: it is backed up and named in the save's summary, "
                 + "and Undo Last Save brings it back.";
         case "kept":
         case "cannottell":
         case "nofolder":
         case "nothing":
+        case "another":
             return "Left as it is: " + row.why;
         default:
             return "";
@@ -67,8 +68,8 @@ HealthCheckPage {
         wrapMode: Text.WordWrap
         text: root.error.length > 0 ? "The check could not run: " + root.error
             : root.tracks.length === 0 ? "Every song's analysis is in the folder its path gives."
-            : "Players look for a song's analysis in a folder its path gives, and these songs have it elsewhere, "
-              + "so they play without waveform and beat grid. Moving the files fixes that, and the old files go "
+            : "Players look for a song's analysis in the folder its path gives, and the library names files "
+              + "elsewhere for these songs. Moving the files puts them where players look, and the old files go "
               + "once nothing names them."
     }
 

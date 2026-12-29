@@ -45,6 +45,9 @@ AnlzPathIndex::AnlzPathIndex(const std::string &pioneerRoot)
                     if (!rowTrack) {
                         continue;
                     }
+                    if (std::string file = sqlText(rowTrack->file_path()); !file.empty()) {
+                        m_fileKeys.insert(application::normalizedPathKey(file));
+                    }
                     std::string analyzePath = sqlText(rowTrack->analyze_path());
                     if (!analyzePath.empty()) {
                         m_paths.insert(analyzePath);
@@ -56,8 +59,41 @@ AnlzPathIndex::AnlzPathIndex(const std::string &pioneerRoot)
         };
         // A track on a page that is not the table's own has no path here,
         // as the list does not have the track (#568).
-        forEachDataPage(*table, indexPage, [](std::uint32_t) {});
+        forEachDataPage(*table, indexPage, [this](std::uint32_t) { ++m_foreignPages; });
     }
+}
+
+void AnlzPathIndex::repoint(uint32_t trackId, const std::string &analyzePath)
+{
+    const auto it = m_pathById.find(trackId);
+    std::string old;
+    if (it != m_pathById.end()) {
+        old = it->second;
+        it->second = analyzePath;
+    } else {
+        m_pathById.emplace(trackId, analyzePath);
+    }
+    m_paths.insert(analyzePath);
+    m_keys.insert(application::normalizedPathKey(analyzePath));
+    if (old.empty() || old == analyzePath) {
+        return;
+    }
+    const std::string oldKey = application::normalizedPathKey(old);
+    bool stillNamed = false;
+    for (const auto &[id, path] : m_pathById) {
+        stillNamed = stillNamed || application::normalizedPathKey(path) == oldKey;
+    }
+    if (!stillNamed) {
+        m_keys.erase(oldKey);
+        for (auto spelled = m_paths.begin(); spelled != m_paths.end();) {
+            spelled = application::normalizedPathKey(*spelled) == oldKey ? m_paths.erase(spelled) : std::next(spelled);
+        }
+    }
+}
+
+bool AnlzPathIndex::listsFile(const std::string &filePath) const
+{
+    return m_fileKeys.count(application::normalizedPathKey(filePath)) > 0;
 }
 
 bool AnlzPathIndex::names(const std::string &analyzePath) const

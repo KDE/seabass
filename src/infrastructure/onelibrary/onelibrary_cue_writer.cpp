@@ -5242,18 +5242,15 @@ int OneLibraryCueWriter::setTrackPath(const std::string &filePath, const std::st
     return static_cast<int>(contentIds.size());
 }
 
-int OneLibraryCueWriter::setAnalysisPathOfTrack(const std::string &filePath, const std::string &analyzePath,
-                                                const std::string &newAnalyzePath)
+std::vector<int64_t> OneLibraryCueWriter::rowsOfTrackNamingAnalysis(const std::string &filePath, const std::string &analyzePath)
 {
-    checkNotStale();
     SqlCipherDb &db = writeConnection();
     if (!hasAnalysisPathColumn(db)) {
-        return 0;
+        return {};
     }
-    const std::string contentPath = toContentPath(m_stickRoot, filePath);
     const std::string wanted = application::normalizedPathKey(analyzePath);
     std::vector<int64_t> contentIds;
-    for (int64_t contentId : contentIdsOfFile(db, contentPath)) {
+    for (int64_t contentId : contentIdsOfFile(db, toContentPath(m_stickRoot, filePath))) {
         for (const std::string &named : analysisFilesOf(db, {contentId}, true)) {
             if (application::normalizedPathKey(named) == wanted) {
                 contentIds.push_back(contentId);
@@ -5261,6 +5258,16 @@ int OneLibraryCueWriter::setAnalysisPathOfTrack(const std::string &filePath, con
             }
         }
     }
+    return contentIds;
+}
+
+int OneLibraryCueWriter::setAnalysisPathOfTrack(const std::string &filePath, const std::string &analyzePath,
+                                                const std::string &newAnalyzePath, std::vector<int64_t> *pointedIds)
+{
+    checkNotStale();
+    SqlCipherDb &db = writeConnection();
+    const std::string contentPath = toContentPath(m_stickRoot, filePath);
+    const std::vector<int64_t> contentIds = rowsOfTrackNamingAnalysis(filePath, analyzePath);
     if (contentIds.empty()) {
         return 0;
     }
@@ -5292,6 +5299,9 @@ int OneLibraryCueWriter::setAnalysisPathOfTrack(const std::string &filePath, con
         }
     });
     refreshStalenessBaseline();
+    if (pointedIds != nullptr) {
+        pointedIds->insert(pointedIds->end(), contentIds.begin(), contentIds.end());
+    }
     return static_cast<int>(contentIds.size());
 }
 

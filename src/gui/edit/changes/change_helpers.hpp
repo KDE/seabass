@@ -369,6 +369,14 @@ std::vector<std::string> oneLibraryCueFiles(SaveContext &ctx, const std::string 
 // every caller on the old per-call lookup rather than failing the save.
 const infrastructure::rekordbox::AnlzPathIndex *sharedAnlzPathIndex(SaveContext &ctx, const QString &pioneerRoot);
 
+// A change pointed rows at other analysis files (#551): the export.pdb
+// rows `pdbIds` and the exportLibrary.db rows `oneLibraryIds` name
+// `analyzePath` now. The save's index and OneLibrary's list of named files
+// follow, so that a change after it in the same save writes cue points into
+// the files the rows name, not into the old ones its save then removes.
+void analysisPathsRepointed(SaveContext &ctx, const QString &pioneerRoot, const std::vector<std::uint32_t> &pdbIds,
+                            const std::vector<std::int64_t> &oneLibraryIds, const std::string &analyzePath);
+
 // The save's one OneLibrary writer for this database, built by whichever
 // change asks first and shared by the rest.
 //

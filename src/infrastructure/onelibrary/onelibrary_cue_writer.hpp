@@ -700,9 +700,15 @@ public:
     // application::normalizedPathKey(). Other rows of the file, naming
     // other analysis files, are left alone. One transaction, read back
     // before it is trusted. Returns how many rows were pointed: none for a
-    // database without the column, or where no such row is there.
+    // database without the column, or where no such row is there. Their
+    // content ids go into `pointedIds`, given one.
+    // The content rows of `filePath` (absolute, on the stick) that name
+    // `analyzePath`, as setAnalysisPathOfTrack() would point them: for a
+    // look before anything is written. None for a database without the
+    // column.
+    std::vector<int64_t> rowsOfTrackNamingAnalysis(const std::string &filePath, const std::string &analyzePath);
     int setAnalysisPathOfTrack(const std::string &filePath, const std::string &analyzePath,
-                               const std::string &newAnalyzePath);
+                               const std::string &newAnalyzePath, std::vector<int64_t> *pointedIds = nullptr);
 
     // One track to add to the library (the track import): a file that
     // is on the stick already and that no content row names.

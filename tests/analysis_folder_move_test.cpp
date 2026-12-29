@@ -36,6 +36,9 @@
 #include "gui/edit/changes/analysis_folder_move.hpp"
 #include "gui/edit/changes/fix_analysis_folder_change.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
+#include "gui/edit/changes/remove_junk_cue_change.hpp"
+#include "gui/edit/changes/repair_issue_change.hpp"
+#include "domain/library_consistency.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/undo_tracking.hpp"
 #include "infrastructure/backup/interrupted_save.hpp"
@@ -914,6 +917,9 @@ int main(int argc, char **argv)
     //     them is listed, each moved .DAT names its track, each track reads
     //     the cue points it had, and Undo puts PIONEER back byte for byte.
     //     Counts only are printed: the copy holds real titles.
+    if (runs(10) && std::getenv("ANALYSIS_FOLDER_REAL") == nullptr) {
+        std::cout << "case 10 not run: ANALYSIS_FOLDER_REAL names no copy of a real stick\n";
+    }
     if (const char *real = std::getenv("ANALYSIS_FOLDER_REAL"); real != nullptr && runs(10)) {
         testing::EngineChangeStick stick;
         stick.root = testing::scratchRoot() / "analysis_folder_real";
@@ -947,17 +953,31 @@ int main(int argc, char **argv)
             fix.oneLibrary = entry.oneLibrary;
             fix.name = QStringLiteral("track %1").arg(fixes.size() + 1);
             cuesBefore[entry.trackPath] = cuesAt(stick, entry.dat).size();
+            // A player's file carries its cues in: that count grows.
+            const auto place = gui::placeForAnalysis(pathToUtf8(stick.root), entry.trackPath, entry.dat,
+                                                     gui::libraryRowsNaming(pioneer), gui::libraryFilesListed(pioneer));
+            if (place.kind == gui::AnalysisFolderPlace::Kind::PlayerFile) {
+                cuesBefore.erase(entry.trackPath);
+            }
             fixes.push_back(fix);
         }
         std::cout << "  real copy: " << rekordbox.size() << " export.pdb rows, " << oneLibrary.size() << " exportLibrary.db rows; "
                   << listed.size() << " listed in " << ms << " ms (" << theirs << " rekordbox's own, " << onlyPlus
                   << " exportLibrary.db only), " << fixes.size() << " with their files there\n";
-        if (!fixes.empty()) {
+        if (fixes.empty()) {
+            std::cerr << "FAILED: case 10: the copy has nothing to move, so it proves nothing\n";
+            return 1;
+        }
+        {
             const Files before = snapshot(stick.pioneer);
             const Saved saved = moveThroughSave(stick, fixes);
+            // Counts only: the save's own text names the stick's files.
             std::cout << "  moved " << saved.change->unitsWritten() << ", left " << saved.change->unitsSkipped()
-                      << (saved.result.error.isEmpty() ? std::string() : ", error: " + saved.result.error.toStdString()) << "\n";
-            assert(saved.result.error.isEmpty());
+                      << (saved.result.error.isEmpty() ? std::string() : ", the save failed") << "\n";
+            if (!saved.result.error.isEmpty() || saved.change->unitsWritten() == 0) {
+                std::cerr << "FAILED: case 10: the save failed or moved nothing\n";
+                return 1;
+            }
             const auto now = gui::findMisplacedAnalysis(
                 pathToUtf8(stick.root), hasPdb ? infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readAll() : std::vector<domain::Track>{},
                 hasPlus ? infrastructure::onelibrary::OneLibraryReader(pioneer).readAll() : std::vector<domain::Track>{}, fromCollection);
@@ -976,6 +996,10 @@ int main(int argc, char **argv)
                 }
             }
             std::cout << "  tracks whose cue count changed: " << cuesDiffer << "\n";
+            if (cuesDiffer != 0) {
+                std::cerr << "FAILED: case 10: a moved track reads other cue points than it had\n";
+                return 1;
+            }
             const auto undone = testing::undoSave(saved.result, stick.pioneerPath(), {});
             assert(undone.error.isEmpty());
             assert(snapshot(stick.pioneer) == before && "Undo puts PIONEER back byte for byte");
@@ -983,6 +1007,213 @@ int main(int argc, char **argv)
         }
         fs::remove_all(stick.root);
         std::cout << "case 10 (a real copy) OK\n";
+    }
+
+    // 12. A cue edit in the same save as the move, before it or after it
+    //     (#551 review, M1): a cue removed and a repair's merged cues land
+    //     in the files the rows name when the save is done, and stay
+    //     there after the old ones are removed. Moved first, they went
+    //     into the old files, which were then removed.
+    if (runs(12)) {
+        const auto rowOf = [](const testing::EngineChangeStick &stick, std::uint32_t id) {
+            for (auto &row : infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll()) {
+                if (row.sourceId == std::to_string(id)) {
+                    row.format = "rekordbox";
+                    return row;
+                }
+            }
+            assert(false && "the track's row");
+            return domain::Track{};
+        };
+        const auto hasCueAt = [](const std::vector<domain::CuePoint> &cues, const domain::CuePoint &wanted) {
+            return std::any_of(cues.begin(), cues.end(), [&](const domain::CuePoint &cue) {
+                return cue.kind == wanted.kind && cue.hotCueNumber == wanted.hotCueNumber
+                    && std::fabs(cue.positionMs - wanted.positionMs) < 2.0;
+            });
+        };
+        int failed = 0;
+        for (const bool moveFirst : {true, false}) {
+            for (const bool repair : {false, true}) {
+                const std::string label = std::string(repair ? "a repair's merged cue" : "a cue removed")
+                    + (moveFirst ? ", the move staged first" : ", the move staged second");
+                const auto stick = testing::makeEngineChangeStick(
+                    fixture, "analysis_folder_12" + std::string(moveFirst ? "m" : "c") + (repair ? "r" : "j"));
+                const std::vector<Track> tracks = misplaced(stick, 2);
+                const Track &track = tracks[0];
+                const domain::Track row = rowOf(stick, track.pdbId);
+                std::shared_ptr<gui::PendingChange> edit;
+                domain::CuePoint cue;
+                if (repair) {
+                    // Another real row stands in for the broken copy, its file gone.
+                    domain::Track broken = rowOf(stick, tracks[1].pdbId);
+                    fs::remove(pathFromUtf8(broken.filePath));
+                    // The copy kept is there; the fixture has no audio.
+                    if (!fs::exists(pathFromUtf8(row.filePath))) {
+                        fs::create_directories(pathFromUtf8(row.filePath).parent_path());
+                        std::ofstream(pathFromUtf8(row.filePath), std::ios::binary) << "audio bytes";
+                    }
+                    cue = freeHotCue(track);
+                    domain::LibraryConsistencyIssue issue;
+                    issue.kind = domain::LibraryConsistencyIssue::Kind::Repairable;
+                    issue.survivor = row;
+                    issue.brokenGroup = {broken};
+                    issue.survivorCues = row.cues;
+                    issue.survivorCues.push_back(cue);
+                    edit = std::make_shared<gui::RepairIssueChange>(gui::pathToQString(stick.pioneer), issue, 1);
+                } else {
+                    const auto hot = std::find_if(row.cues.begin(), row.cues.end(),
+                                                  [](const auto &c) { return c.kind == domain::CuePoint::Kind::Hot; });
+                    assert(hot != row.cues.end());
+                    cue = *hot;
+                    edit = std::make_shared<gui::RemoveJunkCueChange>(gui::pathToQString(stick.pioneer), row,
+                                                                      std::vector<domain::CuePoint>{cue});
+                }
+                auto move = std::make_shared<gui::FixAnalysisFolderChange>(gui::pathToQString(stick.pioneer),
+                                                                           std::vector{fixOf(track)});
+                std::vector<std::shared_ptr<gui::PendingChange>> changes{move, edit};
+                if (!moveFirst) {
+                    std::swap(changes[0], changes[1]);
+                }
+                const auto saved = testing::saveChanges(changes, stick.pioneerPath(), {});
+                if (!saved.error.isEmpty() || saved.appliedIds.size() != 2) {
+                    std::cerr << "FAILED: case 12, " << label << ": the save: " << saved.error.toStdString() << ", applied "
+                              << saved.appliedIds.size() << "\n";
+                    ++failed;
+                    continue;
+                }
+                const std::string now = pdbNames(stick, track.pdbId);
+                if (!gui::analysisInItsFolder(now, track.path) || fs::exists(onStick(stick.root, track.dat))) {
+                    std::cerr << "FAILED: case 12, " << label << ": the analysis did not move\n";
+                    ++failed;
+                    continue;
+                }
+                const bool there = hasCueAt(cuesAt(stick, now), cue);
+                if (there != repair) {
+                    std::cerr << "FAILED: case 12, " << label << ": the files the rows name "
+                              << (repair ? "lack the merged cue" : "still have the removed cue") << " (skipped: "
+                              << saved.skippedIds.join(", ").toStdString() << "; notes: " << saved.notes.join(" | ").toStdString()
+                              << ")\n";
+                    ++failed;
+                    continue;
+                }
+                bool disagrees = false;
+                for (const auto &plus : infrastructure::onelibrary::OneLibraryReader(pathToUtf8(stick.pioneer)).readAll()) {
+                    disagrees = disagrees
+                        || (application::normalizedPathKey(stickPathOf(plus.filePath, stick.root)) == application::normalizedPathKey(track.path)
+                            && hasCueAt(plus.cues, cue) != repair);
+                }
+                if (disagrees) {
+                    std::cerr << "FAILED: case 12, " << label << ": exportLibrary.db's entry disagrees\n";
+                    ++failed;
+                    continue;
+                }
+                std::cout << "  " << label << ": OK\n";
+            }
+        }
+        if (failed > 0) {
+            std::cerr << "FAILED: case 12, " << failed << " of 4\n";
+            return 1;
+        }
+        std::cout << "case 12 (a cue edit in the same save as the move) OK\n";
+    }
+
+    // 13. One song's set has a damaged .EXT (#551 review, M2): empty, as a
+    //     pulled stick leaves it, or bytes with no path in them. The look
+    //     says it cannot tell; in a save of two songs the other one moves,
+    //     the damaged one stays where it is, named in the summary.
+    if (runs(13)) {
+        for (const bool empty : {true, false}) {
+            const std::string label = empty ? "an empty .EXT" : "an .EXT without a path";
+            const auto stick = testing::makeEngineChangeStick(fixture, std::string("analysis_folder_13") + (empty ? "e" : "p"));
+            const std::vector<Track> tracks = misplaced(stick, 2);
+            const fs::path ext = onStick(stick.root, sibling(tracks[0].dat, "EXT"));
+            if (!fs::exists(ext)) {
+                std::cerr << "FAILED: case 13: the fixture's set has no .EXT\n";
+                return 1;
+            }
+            std::ofstream(ext, std::ios::binary | std::ios::trunc) << (empty ? "" : "PMAI not an analysis file at all");
+            const auto look = gui::placeForAnalysis(pathToUtf8(stick.root), tracks[0].path, tracks[0].dat,
+                                                    gui::libraryRowsNaming(pathToUtf8(stick.pioneer)));
+            if (look.kind != gui::AnalysisFolderPlace::Kind::CannotTell) {
+                std::cerr << "FAILED: case 13, " << label << ": the look does not say it cannot tell (" << look.why << ")\n";
+                return 1;
+            }
+            const auto damagedBefore = setBytes(stick, tracks[0].dat);
+            const Saved saved = moveThroughSave(stick, {fixOf(tracks[0]), fixOf(tracks[1])});
+            if (!saved.result.error.isEmpty()) {
+                std::cerr << "FAILED: case 13, " << label << ": the save failed: " << saved.result.error.toStdString() << "\n";
+                return 1;
+            }
+            if (saved.change->unitsWritten() != 1 || saved.change->unitsSkipped() != 1
+                || !gui::analysisInItsFolder(pdbNames(stick, tracks[1].pdbId), tracks[1].path)) {
+                std::cerr << "FAILED: case 13, " << label << ": the other song did not move\n";
+                return 1;
+            }
+            if (pdbNames(stick, tracks[0].pdbId) != tracks[0].dat || setBytes(stick, tracks[0].dat) != damagedBefore) {
+                std::cerr << "FAILED: case 13, " << label << ": the damaged set did not stay as it was\n";
+                return 1;
+            }
+            if (!saved.result.notes.join(QStringLiteral("\n")).contains(fixOf(tracks[0]).name)) {
+                std::cerr << "FAILED: case 13, " << label << ": the summary does not name the song left\n";
+                return 1;
+            }
+            std::cout << "  " << label << ": OK\n";
+        }
+        std::cout << "case 13 (a damaged .EXT leaves that song only) OK\n";
+    }
+
+    // 14. A copy at the new place with the same cue points is the same
+    //     analysis only when all of it is (#551 review, M3): another beat
+    //     grid, or a file the moving set lacks, is a conflict, which the
+    //     row says, and a save without the DJ's choice leaves both.
+    if (runs(14)) {
+        for (const char variant : {'g', 'x'}) {
+            const std::string label = variant == 'g' ? "another beat grid" : "a .2EX only the copy has";
+            const auto stick = testing::makeEngineChangeStick(fixture, std::string("analysis_folder_14") + variant);
+            const Track track = misplaced(stick, 1).front();
+            const std::string at = freePlaceOf(stick, track);
+            plantCopy(stick, track, at, nullptr);
+            if (variant == 'g') {
+                const fs::path dat = onStick(stick.root, at);
+                std::string bytes = testing::fileBytes(dat);
+                const auto grid = bytes.find("PQTZ");
+                if (grid == std::string::npos || bytes.size() < grid + 24 + 8) {
+                    std::cerr << "FAILED: case 14: the fixture's .DAT has no beat grid\n";
+                    return 1;
+                }
+                // The first beat's time, 4 bytes after its number and tempo.
+                bytes[grid + 24 + 7] = static_cast<char>(bytes[grid + 24 + 7] + 7);
+                std::ofstream(dat, std::ios::binary | std::ios::trunc) << bytes;
+            } else {
+                const fs::path ours = onStick(stick.root, sibling(track.dat, "2EX"));
+                const fs::path theirs = onStick(stick.root, sibling(at, "2EX"));
+                if (!fs::exists(theirs)) {
+                    std::cerr << "FAILED: case 14: the fixture's set has no .2EX\n";
+                    return 1;
+                }
+                fs::remove(ours);
+            }
+            const auto look = gui::placeForAnalysis(pathToUtf8(stick.root), track.path, track.dat,
+                                                    gui::libraryRowsNaming(pathToUtf8(stick.pioneer)));
+            if (look.kind != gui::AnalysisFolderPlace::Kind::Conflict) {
+                std::cerr << "FAILED: case 14, " << label << ": taken for the same analysis (" << look.why << ")\n";
+                return 1;
+            }
+            const std::string says = variant == 'g' ? "beat grid" : ".2EX";
+            if (look.why.find(says) == std::string::npos) {
+                std::cerr << "FAILED: case 14, " << label << ": the row does not say what differs: " << look.why << "\n";
+                return 1;
+            }
+            const auto copyBefore = setBytes(stick, at);
+            const Saved saved = moveThroughSave(stick, {fixOf(track)});
+            if (!saved.result.error.isEmpty() || saved.change->unitsWritten() != 0 || setBytes(stick, at) != copyBefore
+                || pdbNames(stick, track.pdbId) != track.dat) {
+                std::cerr << "FAILED: case 14, " << label << ": a save without the DJ's choice replaced the copy\n";
+                return 1;
+            }
+            std::cout << "  " << label << ": OK\n";
+        }
+        std::cout << "case 14 (the same analysis is all of it) OK\n";
     }
 
     std::cout << "analysis_folder_move_test OK\n";

@@ -89,8 +89,9 @@ std::vector<BackupTarget> FixAnalysisFolderChange::filesToBackup(SaveContext &ct
     // until the save has gone through, and a file at the new place that
     // is replaced is kept as well (#551, 4).
     const auto names = libraryRowsNaming(pioneer);
+    const auto listed = libraryFilesListed(pioneer);
     for (const auto &fix : m_fixes) {
-        const auto more = analysisMoveBackups(root, fix.oldDat, placeForAnalysis(root, fix.trackPath, fix.oldDat, names), Label);
+        const auto more = analysisMoveBackups(root, fix.oldDat, placeForAnalysis(root, fix.trackPath, fix.oldDat, names, listed), Label);
         targets.insert(targets.end(), more.begin(), more.end());
     }
     return targets;
@@ -114,25 +115,63 @@ ChangeOutcome FixAnalysisFolderChange::apply(SaveContext &ctx)
             return ChangeOutcome::failure(QString::fromStdString(pdb->notWrittenText("the analysis folders")));
         }
     }
+    const bool oneLibrary = formatsTouched().contains(QStringLiteral("onelibrary"));
+
+    // A song left where it is: said in the summary, with why, as well as
+    // the log (#551 review, M2, S3, S8).
+    const auto leave = [&](const AnalysisFolderFix &fix, const std::string &why) {
+        ++m_left;
+        ctx.log().record(std::string(Label) + ": \"" + fix.name.toStdString() + "\" left in " + fix.oldDat + ": " + why);
+        ctx.addSummaryNote(QStringLiteral("\"%1\": its analysis stays in %2: %3.")
+                               .arg(fix.name, QString::fromStdString(fix.oldDat.substr(0, fix.oldDat.find_last_of('/'))),  // path-ok: a stick path
+                                    QString::fromStdString(why)));
+    };
 
     struct Moved
     {
         const AnalysisFolderFix *fix;
         std::string newDat;
+        std::vector<uint32_t> pdbIds;  // the rows of the track naming the old files, pointed at the new ones
+        std::vector<std::int64_t> oneLibraryIds;
     };
     std::vector<Moved> moved;
     const auto names = libraryRowsNaming(pioneer);
+    const auto listed = libraryFilesListed(pioneer);
     std::set<std::string> takenThisSave;
     try {
-        // 1. Every new file written and flushed, before any row names it.
+        // 0. The rows of each song that name its old files, as they are
+        //    now: an earlier change of this save may have pointed them
+        //    elsewhere, or removed them. A song none names any more is
+        //    left alone, before anything of it is written (#551 review, S3).
         for (const auto &fix : m_fixes) {
-            const AnalysisFolderPlace place = placeForAnalysis(root, fix.trackPath, fix.oldDat, [&](const std::string &dat) {
-                return names(dat) || takenThisSave.contains(dat);
-            });
+            Moved move{&fix, {}, {}, {}};
+            if (pdb && fix.rekordbox) {
+                std::set<uint32_t> ofTrack;
+                for (const uint32_t id : pdb->trackIdsWithFilePath(fix.trackPath)) {
+                    ofTrack.insert(id);
+                }
+                for (const uint32_t id : pdb->trackIdsNamingAnalysisFile(fix.oldDat)) {
+                    if (ofTrack.contains(id)) {
+                        move.pdbIds.push_back(id);  // another track's row naming the same files keeps them
+                    }
+                }
+            }
+            if (oneLibrary && fix.oneLibrary) {
+                move.oneLibraryIds = sharedOneLibraryWriter(ctx, pioneer)
+                                         .rowsOfTrackNamingAnalysis(pathToUtf8(pathFromUtf8(root) / pathFromUtf8(fix.trackPath.substr(1))),
+                                                                    fix.oldDat);
+            }
+            if (move.pdbIds.empty() && move.oneLibraryIds.empty()) {
+                leave(fix, "no entry of the song names those files any more. Scan the stick again");
+                continue;
+            }
+
+            // 1. Every new file written and flushed, before any row names it.
+            const AnalysisFolderPlace place = placeForAnalysis(
+                root, fix.trackPath, fix.oldDat, [&](const std::string &dat) { return names(dat) || takenThisSave.contains(dat); },
+                listed);
             if (!writeAnalysisAtPlace(ctx, Label, root, fix.trackPath, fix.oldDat, place, fix.choice)) {
-                ++m_left;
-                ctx.log().record(std::string(Label) + ": \"" + fix.name.toStdString() + "\" left in " + fix.oldDat + ": "
-                                 + place.why);
+                leave(fix, place.why);
                 continue;
             }
             takenThisSave.insert(place.targetDat);
@@ -143,7 +182,8 @@ ChangeOutcome FixAnalysisFolderChange::apply(SaveContext &ctx)
             }
             ctx.log().record(std::string(Label) + ": \"" + fix.name.toStdString() + "\": " + fix.oldDat + " written as "
                              + place.targetDat + (place.why.empty() ? std::string() : " (" + place.why + ")"));
-            moved.push_back({&fix, place.targetDat});
+            move.newDat = place.targetDat;
+            moved.push_back(std::move(move));
         }
         if (moved.empty()) {
             return ChangeOutcome::leaveAlone();
@@ -153,31 +193,14 @@ ChangeOutcome FixAnalysisFolderChange::apply(SaveContext &ctx)
         if (pdb) {
             bool edited = false;
             for (const auto &move : moved) {
-                if (!move.fix->rekordbox) {
-                    continue;
-                }
-                std::set<uint32_t> ofTrack;
-                for (const uint32_t id : pdb->trackIdsWithFilePath(move.fix->trackPath)) {
-                    ofTrack.insert(id);
-                }
-                int pointed = 0;
-                for (const uint32_t id : pdb->trackIdsNamingAnalysisFile(move.fix->oldDat)) {
-                    if (!ofTrack.contains(id)) {
-                        continue;  // another track's row naming the same files: it keeps them
-                    }
+                for (const uint32_t id : move.pdbIds) {
                     std::string refusal;
                     if (!pdb->setTrackAnalyzePath(id, move.newDat, &refusal)) {
                         return ChangeOutcome::failure(QStringLiteral("export.pdb cannot be pointed at %1 for \"%2\": %3")
                                                           .arg(QString::fromStdString(move.newDat), move.fix->name,
                                                                QString::fromStdString(refusal)));
                     }
-                    ++pointed;
                     edited = true;
-                }
-                if (pointed == 0) {
-                    return ChangeOutcome::failure(
-                        QStringLiteral("export.pdb no longer has the entry of \"%1\" that names %2. Scan the stick again.")
-                            .arg(move.fix->name, QString::fromStdString(move.fix->oldDat)));
                 }
             }
             if (edited) {
@@ -188,21 +211,29 @@ ChangeOutcome FixAnalysisFolderChange::apply(SaveContext &ctx)
             }
         }
         bool oneLibraryWritten = false;
-        for (const auto &move : moved) {
-            if (!move.fix->oneLibrary) {
+        for (auto &move : moved) {
+            if (move.oneLibraryIds.empty()) {
                 continue;
             }
             if (!oneLibraryWritten) {
                 ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), Label);
                 oneLibraryWritten = true;
             }
+            std::vector<std::int64_t> pointed;
             auto &writer = sharedOneLibraryWriter(ctx, pioneer);
             if (writer.setAnalysisPathOfTrack(pathToUtf8(pathFromUtf8(root) / pathFromUtf8(move.fix->trackPath.substr(1))),
-                                              move.fix->oldDat, move.newDat) == 0) {
+                                              move.fix->oldDat, move.newDat, &pointed) == 0) {
                 return ChangeOutcome::failure(
                     QStringLiteral("exportLibrary.db no longer has the entry of \"%1\" that names %2. Scan the stick again.")
                         .arg(move.fix->name, QString::fromStdString(move.fix->oldDat)));
             }
+            move.oneLibraryIds = std::move(pointed);
+        }
+
+        // Changes after this one in the save find the analysis where the
+        // rows name it now (#551 review, M1).
+        for (const auto &move : moved) {
+            analysisPathsRepointed(ctx, m_pioneerRoot, move.pdbIds, move.oneLibraryIds, move.newDat);
         }
 
         // 3. The old files after the commit, where no row names them.

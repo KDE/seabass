@@ -47,10 +47,28 @@ public:
 
     size_t size() const { return m_pathById.size(); }
 
+    // The track's row now names `analyzePath` (#551): a change of the same
+    // save pointed it there. Changes later in that save resolve the
+    // track's analysis through this index, and a writer built earlier
+    // holds a pointer to it, so it is changed in place. The old path stays
+    // named while another row names it.
+    void repoint(uint32_t trackId, const std::string &analyzePath);
+
+    // Whether a page of the track table was not the table's own and so was
+    // not read (#568): rows may be there that this index does not know, so
+    // "no row names it" cannot be told.
+    bool sawForeignPage() const { return m_foreignPages > 0; }
+
+    // Whether a row lists a file at `filePath` as export.pdb stores it
+    // ("/Contents/..."), by application::normalizedPathKey().
+    bool listsFile(const std::string &filePath) const;
+
 private:
     std::unordered_map<uint32_t, std::string> m_pathById;
     std::unordered_set<std::string> m_paths;
     std::unordered_set<std::string> m_keys;
+    std::unordered_set<std::string> m_fileKeys;
+    std::size_t m_foreignPages = 0;
 };
 
 }  // namespace seabass::infrastructure::rekordbox

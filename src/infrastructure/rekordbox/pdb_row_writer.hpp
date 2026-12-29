@@ -249,6 +249,10 @@ public:
     // plain ASCII or not exactly as long as the field. Returns false, and
     // no refusal, when no track with this id exists.
     bool setTrackAnalyzePath(uint32_t trackId, const std::string &analyzePath, std::string *refusal);
+    // How long an analysis path the track's row takes when written in place
+    // (setTrackAnalyzePath() takes exactly that length); nothing when it has
+    // no such row, or its field cannot be written in place.
+    std::optional<std::size_t> trackAnalyzePathCapacity(uint32_t trackId);
 
     // How long a comment the row can take (#105, #108), in UTF-16 code
     // units: one per character, two for a character outside the Basic

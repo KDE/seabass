@@ -46,12 +46,15 @@ struct AnalysisFolderPlace
         // replaced, the cues it holds (`theirCues`) carried into the set.
         PlayerFile,
         // A whole set of this same track at `targetDat` that no row names,
-        // with the cues the moving set has: replaced, with a backup.
+        // the same analysis as the moving set: every file of it byte for
+        // byte, the cue points by pad, kind, place and name (never their
+        // colour). Replaced, with a backup.
         SameCopy,
-        // Such a set with other cues, or cues that could not be read: both
-        // left as they are, unless the DJ chooses the analysis the library
-        // names (AnalysisMoveChoice::UseNamed); then it replaces that set,
-        // which is backed up and named in the save's summary.
+        // Such a set that differs in anything else (`differs` says what), or
+        // whose cues could not be read: both left as they are, unless the DJ
+        // chooses the analysis the library names (AnalysisMoveChoice::
+        // UseNamed); then it replaces that set, which is backed up and
+        // named in the save's summary.
         Conflict,
         // A player's file for this track whose cues cannot go beside the
         // moving set's without losing some (the same pad or place, a list
@@ -64,21 +67,31 @@ struct AnalysisFolderPlace
         NoFolder,
         // The moving set's .DAT is not there.
         NothingToMove,
+        // The moving set's path names another song the library lists: it
+        // is that song's analysis, and stays where it is.
+        AnotherSongs,
     };
     Kind kind = Kind::CannotTell;
     std::string targetDat;  // "/PIONEER/USBANLZ/Pxxx/xxxxxxxx/ANLZnnnn.DAT", where the set goes
     std::optional<std::vector<domain::CuePoint>> ourCues;  // the moving set's; nothing when they cannot be read
     std::optional<std::vector<domain::CuePoint>> theirCues;  // what is at targetDat, PlayerFile/SameCopy/Conflict/PlayerFileKept
     std::string why;  // one plain clause for the log, and the page for the kinds that do not move
+    std::string differs;  // Conflict: what differs between the two analyses, for the DJ to choose by
 };
 
 // Where the analysis set `oldDat` names goes for the track at `trackPath`
 // ("/Contents/..."), on the stick at `stickRoot`. `rowNames` says whether a
 // row of either library names an analysis path (any spelling of it): a
-// file a row names is that row's. Reads the folder and the files in it;
-// writes nothing.
+// file a row names is that row's. `listedAt`, given, says whether the
+// library lists a file at a place ("/Contents/..."): a set whose path names
+// such a file, other than `trackPath` or `formerPlace` (where a relinked
+// file was), is that song's (AnotherSongs). Reads the moving set whole,
+// the folder and the files in it; writes nothing. A file of the moving set
+// that does not read or does not take the path is CannotTell.
 AnalysisFolderPlace placeForAnalysis(const std::string &stickRoot, const std::string &trackPath, const std::string &oldDat,
-                                     const std::function<bool(const std::string &)> &rowNames);
+                                     const std::function<bool(const std::string &)> &rowNames,
+                                     const std::function<bool(const std::string &)> &listedAt = {},
+                                     const std::string &formerPlace = {});
 
 // What a move of the set `oldDat` to `place` backs up: the old files, kept
 // for Undo, and the files at the new place, an existing one kept as well, a
@@ -97,6 +110,12 @@ bool analysisInItsFolder(const std::string &analyzePath, const std::string &trac
 // there and cannot be read names every path. Reads both once.
 std::function<bool(const std::string &)> libraryRowsNaming(const std::string &pioneerRoot);
 
+// Whether a row of export.pdb or exportLibrary.db on the stick lists a file
+// at a place ("/Contents/..."), by application::normalizedPathKey(). A
+// library that is there and cannot be read, or has rows that cannot be
+// read, lists every place. Reads both once.
+std::function<bool(const std::string &)> libraryFilesListed(const std::string &pioneerRoot);
+
 // One track whose rows name analysis files outside the folder its path
 // gives (#551), as Library Health lists it.
 struct MisplacedAnalysis
@@ -106,9 +125,11 @@ struct MisplacedAnalysis
     bool rekordbox = false;  // export.pdb has a row of the track naming it
     bool oneLibrary = false;  // exportLibrary.db has one
     // export.pdb's row is one rekordbox exported (its master ids are not 0):
-    // rekordbox put the files there, so the row is offered unticked. Rows
-    // of exportLibrary.db alone are not known either way, and count as
-    // such.
+    // rekordbox put the files there, so the row is offered unticked. A
+    // track only exportLibrary.db lists is false here, though it is not
+    // known either way: the "All that Seabass made" tick never takes it
+    // (it takes rows of export.pdb only), and its row can be ticked one by
+    // one.
     bool fromRekordbox = false;
     std::string title;
     std::string artist;

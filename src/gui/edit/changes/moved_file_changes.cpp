@@ -853,27 +853,80 @@ ChangeOutcome RelinkMovedFileChange::apply(SaveContext &ctx)
     // and the relink goes on without it.
     std::string oldDat;
     std::string newDat;
+    std::vector<uint32_t> pdbPointedAtAnalysis;
+    std::vector<std::int64_t> oneLibraryPointedAtAnalysis;
     try {
         const std::string path = newStickPath();
+        std::optional<infrastructure::rekordbox::PdbRowWriter> pdb;
+        FormatWriteSession *pdbSession = nullptr;
+        if (spellings.contains("rekordbox")) {
+            pdbSession = &sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, label);
+            pdb.emplace(exportPdbOf(pdbSession->writeRoot()));
+        }
         if (const std::string dat = (has("rekordbox") || has("onelibrary")) ? analysisToCarry(path) : std::string();
             !dat.empty()) {
-            const AnalysisFolderPlace place = placeForAnalysis(root, path, dat, libraryRowsNaming(pioneer));
             const std::string folder = dat.substr(0, dat.find_last_of('/'));  // path-ok: a stick path, slashes
-            if (has("rekordbox") && place.targetDat.size() != dat.size()) {
-                carried.push_back("its analysis stays in " + folder + (place.why.empty() ? std::string() : " (" + place.why + ")"));
+            // The rows that name it now, before anything is written: an
+            // earlier change of this save may have moved it (#551 review, S3).
+            std::set<uint32_t> namingDat;
+            if (pdb) {
+                for (const uint32_t id : pdb->trackIdsNamingAnalysisFile(dat)) {
+                    namingDat.insert(id);
+                }
+            }
+            bool oneLibraryNames = false;
+            if (const auto rows = spellings.find("onelibrary"); rows != spellings.end()) {
+                for (const auto &[spelling, listed] : rows->second) {
+                    oneLibraryNames = oneLibraryNames || !sharedOneLibraryWriter(ctx, pioneer).rowsOfTrackNamingAnalysis(spelling, dat).empty();
+                }
+            }
+            // Each export.pdb row takes an analysis path of one length, its
+            // own (#551 review, m1).
+            std::string doesNotFit;
+            const auto fits = [&](const std::string &target) {
+                for (const uint32_t id : namingDat) {
+                    const auto capacity = pdb->trackAnalyzePathCapacity(id);
+                    if (capacity && *capacity == target.size()) {
+                        continue;
+                    }
+                    doesNotFit = "export.pdb's entry takes an analysis path of "
+                        + (capacity ? std::to_string(*capacity) + " characters" : std::string("no other length"));
+                    return false;
+                }
+                return true;
+            };
+            const std::string former = "/" + application::stickRelativePathOf(oldPath, root);
+            const AnalysisFolderPlace place =
+                namingDat.empty() && !oneLibraryNames
+                    ? AnalysisFolderPlace{}
+                    : placeForAnalysis(root, path, dat, libraryRowsNaming(pioneer), libraryFilesListed(pioneer), former);
+            std::string stays;
+            if (namingDat.empty() && !oneLibraryNames) {
+                ctx.log().record(label + ": no row names " + dat + " any more, so no analysis is carried");
+            } else if (!place.targetDat.empty() && !fits(place.targetDat)) {
+                stays = doesNotFit;
             } else if (writeAnalysisAtPlace(ctx, label, root, path, dat, place, AnalysisMoveChoice::LeaveConflict)) {
                 oldDat = dat;
                 newDat = place.targetDat;
             } else {
-                carried.push_back("its analysis stays in " + folder + " (" + place.why + ")");
+                stays = place.why;
+            }
+            if (!stays.empty()) {
+                carried.push_back("its analysis stays in " + folder + " (" + stays + ")");
+                // The DJ hears of it, not only the log (#551 review, S4).
+                ctx.addSummaryNote(QStringLiteral("\"%1\" was relinked, but its analysis stays in %2: %3. A player looks "
+                                                  "for it in the folder the new path gives, so it shows the song "
+                                                  "without waveform and beat grid there.")
+                                       .arg(QString::fromStdString(m_finding.title()), QString::fromStdString(folder),
+                                            QString::fromStdString(stays)));
             }
         }
         if (const auto rows = spellings.find("rekordbox"); rows != spellings.end()) {
-            FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, label);
-            infrastructure::rekordbox::PdbRowWriter pdb(exportPdbOf(session.writeRoot()));
+            FormatWriteSession &session = *pdbSession;
+            infrastructure::rekordbox::PdbRowWriter &pdbRows = *pdb;
             std::set<uint32_t> namingOld;
             if (!oldDat.empty()) {
-                for (const uint32_t id : pdb.trackIdsNamingAnalysisFile(oldDat)) {
+                for (const uint32_t id : pdbRows.trackIdsNamingAnalysisFile(oldDat)) {
                     namingOld.insert(id);
                 }
             }
@@ -892,7 +945,7 @@ ChangeOutcome RelinkMovedFileChange::apply(SaveContext &ctx)
                 // rekordboxLookupSpellings).
                 std::vector<uint32_t> ids;
                 for (const std::string &onStick : rekordboxLookupSpellings(pioneer, spelling)) {
-                    ids = pdb.trackIdsWithFilePath(onStick);
+                    ids = pdbRows.trackIdsWithFilePath(onStick);
                     if (!ids.empty()) {
                         break;
                     }
@@ -902,7 +955,7 @@ ChangeOutcome RelinkMovedFileChange::apply(SaveContext &ctx)
                 }
                 for (const uint32_t id : ids) {
                     std::string refusal;
-                    if (!pdb.setTrackFilePath(id, name, stored, &refusal)) {
+                    if (!pdbRows.setTrackFilePath(id, name, stored, &refusal)) {
                         if (refusal.empty()) {
                             return vanished(QStringLiteral("export.pdb"), spelling, 0, listed);
                         }
@@ -911,17 +964,20 @@ ChangeOutcome RelinkMovedFileChange::apply(SaveContext &ctx)
                                            "works for every catalog.")
                                 .arg(QString::fromStdString(newPath), QString::fromStdString(refusal)));
                     }
-                    if (namingOld.contains(id) && !pdb.setTrackAnalyzePath(id, newDat, &refusal)) {
+                    if (namingOld.contains(id) && !pdbRows.setTrackAnalyzePath(id, newDat, &refusal)) {
                         return ChangeOutcome::failure(
                             QStringLiteral("export.pdb cannot be pointed at the analysis of %1 in %2: %3.")
                                 .arg(QString::fromStdString(newPath), QString::fromStdString(newDat),
                                      QString::fromStdString(refusal)));
                     }
+                    if (namingOld.contains(id)) {
+                        pdbPointedAtAnalysis.push_back(id);
+                    }
                     ++pointed;
                 }
             }
-            if (!pdb.commit()) {
-                return ChangeOutcome::failure(QString::fromStdString(pdb.notWrittenText()));
+            if (!pdbRows.commit()) {
+                return ChangeOutcome::failure(QString::fromStdString(pdbRows.notWrittenText()));
             }
             session.noteItemApplied();
         }
@@ -940,7 +996,7 @@ ChangeOutcome RelinkMovedFileChange::apply(SaveContext &ctx)
                 }
                 if (!oldDat.empty()) {
                     // A row naming another set keeps it.
-                    writer.setAnalysisPathOfTrack(newPath, oldDat, newDat);
+                    writer.setAnalysisPathOfTrack(newPath, oldDat, newDat, &oneLibraryPointedAtAnalysis);
                 }
                 pointed += found;
             }
@@ -966,6 +1022,9 @@ ChangeOutcome RelinkMovedFileChange::apply(SaveContext &ctx)
         return ChangeOutcome::skip();
     }
     if (!oldDat.empty()) {
+        // Changes after this one in the save find the analysis where the
+        // rows name it now (#551 review, M1).
+        analysisPathsRepointed(ctx, m_pioneerRoot, pdbPointedAtAnalysis, oneLibraryPointedAtAnalysis, newDat);
         queueOldAnalysisRemoval(ctx, label, root, oldDat, id());
         carried.push_back("its analysis moved to " + newDat.substr(0, newDat.find_last_of('/')));  // path-ok: a stick path
     }

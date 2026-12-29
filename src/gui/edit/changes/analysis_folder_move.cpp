@@ -20,11 +20,13 @@
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/hashing/sha512.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_builder.hpp"
+#include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/rekordbox/anlz_byte_source.hpp"
 #include "infrastructure/rekordbox/anlz_path_index.hpp"
 #include "infrastructure/rekordbox/anlz_player_stub.hpp"
@@ -48,10 +50,19 @@ std::string upper(std::string text)
     return text;
 }
 
-// "/PIONEER/USBANLZ/P001/00000001/ANLZ0000.DAT" with another extension.
+// "/PIONEER/USBANLZ/P001/00000001/ANLZ0000.DAT" with another extension, in
+// the case the .DAT's is spelled: a player's "anlz0000.dat" has its set
+// beside it in small letters too, which a disk that tells case apart keeps
+// apart.
 std::string sibling(const std::string &dat, const std::string &extension)
 {
-    return dat.substr(0, dat.size() - 3) + extension;
+    const bool small = dat.size() >= 3 && std::islower(static_cast<unsigned char>(dat[dat.size() - 3]));
+    std::string spelled = extension;
+    if (small) {
+        std::transform(spelled.begin(), spelled.end(), spelled.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    }
+    return dat.substr(0, dat.size() - 3) + spelled;
 }
 
 fs::path onStick(const std::string &stickRoot, const std::string &stickPath)
@@ -108,6 +119,176 @@ bool sameCues(const std::vector<domain::CuePoint> &a, const std::vector<domain::
         }
     }
     return true;
+}
+
+// The same cue points, and named the same (#551 review, M3).
+bool sameCuesAndNames(const std::vector<domain::CuePoint> &a, const std::vector<domain::CuePoint> &b)
+{
+    if (!sameCues(a, b)) {
+        return false;
+    }
+    std::multiset<std::string> namesA;
+    std::multiset<std::string> namesB;
+    for (const auto &cue : a) {
+        namesA.insert(std::to_string(static_cast<int>(cue.kind)) + "/" + std::to_string(cue.hotCueNumber) + "/" + cue.comment);
+    }
+    for (const auto &cue : b) {
+        namesB.insert(std::to_string(static_cast<int>(cue.kind)) + "/" + std::to_string(cue.hotCueNumber) + "/" + cue.comment);
+    }
+    return namesA == namesB;
+}
+
+std::string clock(double ms)
+{
+    const long tenths = std::lround(ms / 100.0);
+    char text[32];
+    std::snprintf(text, sizeof text, "%ld:%02ld.%ld", tenths / 600, (tenths / 10) % 60, tenths % 10);
+    return text;
+}
+
+std::string cueName(const domain::CuePoint &cue)
+{
+    if (cue.kind == domain::CuePoint::Kind::Hot) {
+        return std::string(cue.isLoop ? "hot loop " : "hot cue ") + static_cast<char>('A' + cue.hotCueNumber - 1);
+    }
+    return std::string(cue.isLoop ? "memory loop at " : "memory cue at ") + clock(cue.positionMs);
+}
+
+// What differs between the moving set's cue points and the copy's, for a
+// DJ to choose by (#551 review, S6): which pads, at which places.
+std::string cueDifference(const std::vector<domain::CuePoint> &ours, const std::vector<domain::CuePoint> &theirs)
+{
+    std::vector<std::string> said;
+    std::vector<bool> matched(theirs.size(), false);
+    const auto near = [](double a, double b) { return std::fabs(a - b) < domain::CueFallbackToleranceMs; };
+    for (const auto &cue : ours) {
+        if (cue.kind == domain::CuePoint::Kind::Hot) {
+            bool found = false;
+            for (std::size_t i = 0; i < theirs.size() && !found; ++i) {
+                const auto &other = theirs[i];
+                if (matched[i] || other.kind != cue.kind || other.hotCueNumber != cue.hotCueNumber) {
+                    continue;
+                }
+                matched[i] = true;
+                found = true;
+                if (!near(other.positionMs, cue.positionMs) || other.isLoop != cue.isLoop
+                    || (cue.isLoop && !near(other.loopEndMs, cue.loopEndMs))) {
+                    said.push_back(cueName(cue) + " is at " + clock(cue.positionMs) + " in the one the library names, at "
+                                   + clock(other.positionMs) + " in the other");
+                }
+            }
+            if (!found) {
+                said.push_back(cueName(cue) + " only in the one the library names");
+            }
+            continue;
+        }
+        bool found = false;
+        for (std::size_t i = 0; i < theirs.size() && !found; ++i) {
+            if (!matched[i] && theirs[i].kind == cue.kind && near(theirs[i].positionMs, cue.positionMs)) {
+                matched[i] = true;
+                found = true;
+            }
+        }
+        if (!found) {
+            said.push_back(cueName(cue) + " only in the one the library names");
+        }
+    }
+    for (std::size_t i = 0; i < theirs.size(); ++i) {
+        if (!matched[i]) {
+            said.push_back(cueName(theirs[i]) + (theirs[i].kind == domain::CuePoint::Kind::Hot ? " at " + clock(theirs[i].positionMs) : "")
+                           + " only in the other");
+        }
+    }
+    std::string text;
+    for (const auto &one : said) {
+        text += (text.empty() ? "" : ", ") + one;
+    }
+    return text;
+}
+
+// What a section is, for saying what differs.
+std::string partOf(std::uint32_t fourcc)
+{
+    char name[5] = {static_cast<char>(fourcc >> 24), static_cast<char>(fourcc >> 16), static_cast<char>(fourcc >> 8),
+                    static_cast<char>(fourcc), 0};
+    const std::string tag = name;
+    if (tag == "PQTZ" || tag == "PQT2") {
+        return "beat grid";
+    }
+    if (tag.starts_with("PWV") || tag == "PWAV") {
+        return "waveforms";
+    }
+    if (tag == "PCOB" || tag == "PCO2") {
+        return "cue points";
+    }
+    if (tag == "PSSI") {
+        return "phrases";
+    }
+    if (tag == "PPTH") {
+        return "path";
+    }
+    return "other analysis (" + tag + ")";
+}
+
+// The parts of two analysis sets that differ, each set as its files'
+// bytes by extension, both naming the same path: "the beat grid", "a
+// .2EX only the other has". The cue points are not compared here: they
+// are the same by pad, kind, place and name, never by colour, and the
+// caller compares them so. Empty when the rest is the same.
+std::vector<std::string> setDifferences(const std::map<std::string, std::string> &ours,
+                                        const std::map<std::string, std::string> &theirs)
+{
+    std::vector<std::string> differ;
+    const auto note = [&](const std::string &what) {
+        if (std::find(differ.begin(), differ.end(), what) == differ.end()) {
+            differ.push_back(what);
+        }
+    };
+    for (const char *extension : Extensions) {
+        const auto mine = ours.find(extension);
+        const auto other = theirs.find(extension);
+        if (mine == ours.end() && other == theirs.end()) {
+            continue;
+        }
+        if (mine == ours.end() || other == theirs.end()) {
+            note(std::string("a .") + extension + " only " + (mine == ours.end() ? "the other" : "the one the library names")
+                 + " has");
+            continue;
+        }
+        if (mine->second == other->second) {
+            continue;
+        }
+        try {
+            const auto a = infrastructure::rekordbox::AnlzFile::fromBytes(mine->second, extension);
+            const auto b = infrastructure::rekordbox::AnlzFile::fromBytes(other->second, extension);
+            std::map<std::string, std::string> partsA;
+            std::map<std::string, std::string> partsB;
+            for (const auto &section : a.sections) {
+                partsA[partOf(section.fourcc)] += section.rawBytes;
+            }
+            for (const auto &section : b.sections) {
+                partsB[partOf(section.fourcc)] += section.rawBytes;
+            }
+            partsA.erase("cue points");
+            partsB.erase("cue points");
+            // Both name the song's place already, perhaps padded otherwise.
+            partsA.erase("path");
+            partsB.erase("path");
+            for (const auto &[part, bytes] : partsA) {
+                if (const auto it = partsB.find(part); it == partsB.end() || it->second != bytes) {
+                    note(it == partsB.end() ? part + " only in the one the library names" : "the " + part);
+                }
+            }
+            for (const auto &[part, bytes] : partsB) {
+                if (!partsA.contains(part)) {
+                    note(part + " only in the other");
+                }
+            }
+        } catch (const std::exception &) {
+            note(std::string("a .") + extension + " that does not read");
+        }
+    }
+    return differ;
 }
 
 }  // namespace
@@ -242,7 +423,8 @@ bool analysisInItsFolder(const std::string &analyzePath, const std::string &trac
 }
 
 AnalysisFolderPlace placeForAnalysis(const std::string &stickRoot, const std::string &trackPath, const std::string &oldDat,
-                                     const std::function<bool(const std::string &)> &rowNames)
+                                     const std::function<bool(const std::string &)> &rowNames,
+                                     const std::function<bool(const std::string &)> &listedAt, const std::string &formerPlace)
 {
     AnalysisFolderPlace place;
     std::string folder;
@@ -258,7 +440,53 @@ AnalysisFolderPlace placeForAnalysis(const std::string &stickRoot, const std::st
         place.why = oldDat + " is not on the stick";
         return place;
     }
+    // Every file of the moving set read and given the track's path first
+    // (#551 review, M2): one that does not read, or does not take the path
+    // (empty, as a pulled stick leaves it, or damaged), leaves the set
+    // where it is, and nothing is written for it.
+    std::map<std::string, std::string> ours;
+    std::string datBytes;
+    for (const char *extension : Extensions) {
+        const std::string from = sibling(oldDat, extension);
+        if (!exists(stickRoot, from)) {
+            continue;
+        }
+        const std::optional<std::string> bytes = infrastructure::readWholeFile(onStick(stickRoot, from));
+        if (!bytes) {
+            place.kind = AnalysisFolderPlace::Kind::CannotTell;
+            place.why = from + " cannot be read";
+            return place;
+        }
+        const std::optional<std::string> named = withAnlzPlace(*bytes, trackPath);
+        if (!named) {
+            place.kind = AnalysisFolderPlace::Kind::CannotTell;
+            place.why = from + (bytes->empty() ? std::string(" is empty") : std::string(" is damaged: the song's path cannot be written into it"));
+            return place;
+        }
+        if (std::string(extension) == "DAT") {
+            datBytes = *bytes;
+        }
+        ours[extension] = *named;
+    }
+    // Another song's analysis (#551 review, S2): its path names a file the
+    // library lists, other than this song's own (or the place a relinked
+    // song had). Moved under this song, a player would show its grid and
+    // cue points for this song.
+    if (listedAt) {
+        const std::optional<std::string> owner = anlzPlaceOf(datBytes);
+        const auto key = [](const std::string &path) { return application::normalizedPathKey(path); };
+        if (owner && !owner->empty() && key(*owner) != key(trackPath) && (formerPlace.empty() || key(*owner) != key(formerPlace))
+            && listedAt(*owner)) {
+            place.kind = AnalysisFolderPlace::Kind::AnotherSongs;
+            place.why = oldDat + " is the analysis of another song on the stick, " + *owner;
+            return place;
+        }
+    }
+    const bool hasCueList = ours.contains("EXT");
     place.ourCues = cuesOfSet(stickRoot, oldDat);
+    const std::string ownCues = !place.ourCues ? (hasCueList ? std::string(", and its own cannot be read")
+                                                             : std::string(", and it has no .EXT with cue points of its own"))
+                                               : std::string(" where its own are");
 
     // What the folder holds, by the names a row would spell.
     std::vector<std::string> inFolder;
@@ -310,8 +538,7 @@ AnalysisFolderPlace placeForAnalysis(const std::string &stickRoot, const std::st
             }
             if (!found.cues.empty() && (!place.ourCues || infrastructure::rekordbox::cuesClash(*place.ourCues, found.cues))) {
                 place.kind = AnalysisFolderPlace::Kind::PlayerFileKept;
-                place.why = name + " holds cue points a player saved for it"
-                    + (place.ourCues ? std::string(" where its own are") : std::string(", and its own cannot be read"));
+                place.why = name + " holds cue points a player saved for it" + ownCues;
                 return place;
             }
             place.kind = AnalysisFolderPlace::Kind::PlayerFile;
@@ -323,18 +550,43 @@ AnalysisFolderPlace placeForAnalysis(const std::string &stickRoot, const std::st
             continue;  // another track's set
         }
         // A whole set of this same track that no row names: a copy made by
-        // hand, or a set an earlier export left behind.
+        // hand, or a set an earlier export left behind. The same analysis
+        // only when every file of it is, byte for byte, with the path
+        // written in (#551 review, M3): a grid the DJ corrected, waveforms,
+        // phrases or a file only one has make it another one.
         place.targetDat = name;
         place.theirCues = cuesOfSet(stickRoot, name);
-        if (place.ourCues && place.theirCues && sameCues(*place.ourCues, *place.theirCues)) {
-            place.kind = AnalysisFolderPlace::Kind::SameCopy;
-            place.why = name + " is another copy of its analysis, with the same cue points";
-        } else {
-            place.kind = AnalysisFolderPlace::Kind::Conflict;
-            place.why = name + " is another copy of its analysis"
-                + (!place.ourCues || !place.theirCues ? std::string(", and whose cue points are the DJ's cannot be told")
-                                                      : std::string(", with other cue points"));
+        std::map<std::string, std::string> theirs;
+        bool theirsRead = true;
+        for (const char *extension : Extensions) {
+            const std::string file = sibling(name, extension);
+            if (!exists(stickRoot, file)) {
+                continue;
+            }
+            const auto read = infrastructure::readWholeFile(onStick(stickRoot, file));
+            theirsRead = theirsRead && read.has_value();
+            if (read) {
+                theirs[extension] = *read;
+            }
         }
+        std::vector<std::string> differ = theirsRead ? setDifferences(ours, theirs) : std::vector<std::string>{"a file of it that cannot be read"};
+        // Which cue points differ, by pad and place (#551 review, S6).
+        if (!place.ourCues || !place.theirCues) {
+            differ.push_back("whose cue points are the DJ's cannot be told");
+        } else if (!sameCuesAndNames(*place.ourCues, *place.theirCues)) {
+            const std::string cues = cueDifference(*place.ourCues, *place.theirCues);
+            differ.push_back("the cue points (" + (cues.empty() ? std::string("their names") : cues) + ")");
+        }
+        if (differ.empty()) {
+            place.kind = AnalysisFolderPlace::Kind::SameCopy;
+            place.why = name + " is another copy of the same analysis";
+            return place;
+        }
+        for (const std::string &one : differ) {
+            place.differs += (place.differs.empty() ? "" : "; ") + one;
+        }
+        place.kind = AnalysisFolderPlace::Kind::Conflict;
+        place.why = name + " is another analysis of it: " + place.differs;
         return place;
     }
     // A number a row names is taken too, its files there or not.
@@ -370,6 +622,10 @@ std::function<bool(const std::string &)> libraryRowsNaming(const std::string &pi
         if (fs::symlink_status(infrastructure::longPathSafe(seabass::pathFromUtf8(pioneerRoot) / "rekordbox" / "export.pdb"), missing).type()
             != fs::file_type::not_found) {
             named->pdb = std::make_shared<infrastructure::rekordbox::AnlzPathIndex>(pioneerRoot);
+            // Rows on a page that is not the table's own are not read: what
+            // they name is not known, so every path counts as named
+            // (#551 review, S1).
+            named->all = named->pdb->sawForeignPage();
         }
         const std::string db = infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneerRoot);
         if (fs::symlink_status(infrastructure::longPathSafe(seabass::pathFromUtf8(db)), missing).type() != fs::file_type::not_found) {
@@ -383,6 +639,37 @@ std::function<bool(const std::string &)> libraryRowsNaming(const std::string &pi
     return [named](const std::string &analyzePath) {
         return named->all || (named->pdb && named->pdb->names(analyzePath))
             || named->oneLibrary.contains(application::normalizedPathKey(analyzePath));
+    };
+}
+
+std::function<bool(const std::string &)> libraryFilesListed(const std::string &pioneerRoot)
+{
+    struct Listed
+    {
+        std::shared_ptr<infrastructure::rekordbox::AnlzPathIndex> pdb;
+        std::unordered_set<std::string> oneLibrary;
+        bool all = false;
+    };
+    auto listed = std::make_shared<Listed>();
+    std::error_code missing;
+    try {
+        if (fs::symlink_status(infrastructure::longPathSafe(seabass::pathFromUtf8(pioneerRoot) / "rekordbox" / "export.pdb"), missing).type()
+            != fs::file_type::not_found) {
+            listed->pdb = std::make_shared<infrastructure::rekordbox::AnlzPathIndex>(pioneerRoot);
+            listed->all = listed->pdb->sawForeignPage();
+        }
+        const std::string db = infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneerRoot);
+        if (fs::symlink_status(infrastructure::longPathSafe(seabass::pathFromUtf8(db)), missing).type() != fs::file_type::not_found) {
+            for (const auto &[id, path] : infrastructure::onelibrary::oneLibraryContentPaths(pioneerRoot)) {
+                listed->oneLibrary.insert(application::normalizedPathKey(path));
+            }
+        }
+    } catch (const std::exception &) {
+        listed->all = true;
+    }
+    return [listed](const std::string &place) {
+        return listed->all || (listed->pdb && listed->pdb->listsFile(place))
+            || listed->oneLibrary.contains(application::normalizedPathKey(place));
     };
 }
 
@@ -470,6 +757,10 @@ struct OldAnalysisSets
         std::string label;
         std::string dat;
         QString changeId;
+        // Each file's bytes as they were copied, by extension: a file whose
+        // bytes are others after the commit was written after the copy,
+        // and stays (#551 review, M1).
+        std::map<std::string, infrastructure::hashing::Sha512Digest> copied;
     };
     std::shared_ptr<std::vector<Set>> sets = std::make_shared<std::vector<Set>>();
 };
@@ -501,6 +792,10 @@ void removeLanded(SaveContext &ctx, const std::vector<OldAnalysisSets::Set> &set
                 if (!index) {
                     index = std::make_unique<infrastructure::rekordbox::AnlzPathIndex>(pioneer);
                 }
+                // Rows it could not read may name the file (#551 review, S1).
+                if (index->sawForeignPage()) {
+                    throw std::runtime_error("export.pdb has rows on a page that is not its table's own");
+                }
                 named = index->names(set->dat);
             }
             const std::string db = infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer);
@@ -519,6 +814,26 @@ void removeLanded(SaveContext &ctx, const std::vector<OldAnalysisSets::Set> &set
         }
         if (named) {
             ctx.log().record(set->label + ": " + set->dat + " stays: another row still names it");
+            continue;
+        }
+        std::string changed;
+        for (const char *extension : Extensions) {
+            const std::string file = sibling(set->dat, extension);
+            const auto was = set->copied.find(extension);
+            const bool there = exists(set->stickRoot, file);
+            if (!there && was == set->copied.end()) {
+                continue;
+            }
+            const auto bytes = there ? infrastructure::readWholeFile(onStick(set->stickRoot, file)) : std::nullopt;
+            if (was == set->copied.end() || !bytes || infrastructure::hashing::Sha512::of(*bytes) != was->second) {
+                changed += (changed.empty() ? "" : ", ") + file;
+            }
+        }
+        if (!changed.empty()) {
+            ctx.log().record(set->label + ": " + set->dat + " stays: " + changed + " changed after the set was copied");
+            ctx.addSummaryNote(QStringLiteral("The old analysis files %1 changed after they were copied to the song's "
+                                              "folder, so they stay on the stick.")
+                                   .arg(QString::fromStdString(sibling(set->dat, "*"))));
             continue;
         }
         if (ctx.wentWithoutUndoCopy()) {
@@ -546,10 +861,14 @@ void removeLanded(SaveContext &ctx, const std::vector<OldAnalysisSets::Set> &set
 void queueOldAnalysisRemoval(SaveContext &ctx, const std::string &label, const std::string &stickRoot,
                              const std::string &oldDat, const QString &changeId)
 {
+    std::map<std::string, infrastructure::hashing::Sha512Digest> copied;
     for (const char *extension : Extensions) {
         const std::string file = sibling(oldDat, extension);
         if (exists(stickRoot, file)) {
             ctx.backupOnce(seabass::pathToUtf8(onStick(stickRoot, file)), label);
+            if (const auto bytes = infrastructure::readWholeFile(onStick(stickRoot, file))) {
+                copied[extension] = infrastructure::hashing::Sha512::of(*bytes);
+            }
         }
     }
     auto &queued = ctx.sharedForWholeSave<OldAnalysisSets>("analysis-folder-move:old-sets", [&ctx]() {
@@ -559,7 +878,7 @@ void queueOldAnalysisRemoval(SaveContext &ctx, const std::string &label, const s
         ctx.onAfterCommit([context, sets](const SaveContext::AfterCommit &after) { removeLanded(*context, *sets, after); });
         return made;
     });
-    queued.sets->push_back({stickRoot, label, oldDat, changeId});
+    queued.sets->push_back({stickRoot, label, oldDat, changeId, std::move(copied)});
 }
 
 std::function<void(const std::string &file)> &oldAnalysisRemovalForTesting()

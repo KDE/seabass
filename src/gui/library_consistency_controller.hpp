@@ -1242,6 +1242,7 @@ private:
         QString ourCues;
         QString theirCues;
         QString why;
+        QString differs;  // a conflict: what differs between the two analyses
     };
     std::map<std::string, AnalysisFolderLook> m_analysisFolderLooks;  // by the row's .DAT
     bool m_analysisFoldersLooked = false;

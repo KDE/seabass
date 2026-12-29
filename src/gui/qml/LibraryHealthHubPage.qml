@@ -1050,8 +1050,8 @@ Page {
                 summary: healthController.analysisFolderError.length > 0 ? healthController.analysisFolderError
                     : root.scanning || !healthController.analysisFoldersChecked ? ""
                     : healthController.analysisFolderCount === 0 ? "Every song's analysis is where players look for it."
-                    : root.plural(healthController.analysisFolderCount, "song plays", "songs play")
-                        + " without waveform and beat grid: the analysis is in another folder."
+                    : root.plural(healthController.analysisFolderCount, "song has its", "songs have their")
+                        + " analysis in another folder than the one players look in."
                 running: root.scanning
                 notRun: !root.scanning && !healthController.analysisFoldersChecked
                     && healthController.analysisFolderError.length === 0

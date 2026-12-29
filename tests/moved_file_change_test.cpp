@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -44,6 +45,8 @@
 #include "gui/edit/changes/copy_analysis_change.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/changes/moved_file_changes.hpp"
+#include "gui/edit/changes/remove_junk_cue_change.hpp"
+#include "gui/edit/changes/add_cue_change.hpp"
 #include "gui/edit/changes/restore_backups_change.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/pending_change.hpp"
@@ -1617,6 +1620,120 @@ int main(int argc, char **argv)
         std::error_code ec;
         fs::remove_all(besideDir, ec);
         std::cout << "case 19 (a relink beside the stick fails at Save, nothing written) OK\n";
+    }
+
+    // 20. The relink's analysis (#551 review): a set with an empty .EXT
+    //     stays where it is and the relink goes on, the summary saying so
+    //     (M2, S4); and a cue point removed in the same save as the relink,
+    //     before it or after it, is gone from the files the rows name when
+    //     the save is done (M1).
+    if (runs(20)) {
+        const auto setUp = [&](const std::string &name, fs::path &file, std::string &oldDat) {
+            auto f = std::make_unique<FixtureStick>(fixture, name);
+            domain::MovedFileFinding finding = f->relinkableRekordboxFinding(file);
+            assert(finding.rows.size() == 2);
+            write(file, "audio bytes");
+            finding.candidates.push_back({fileAt(file), domain::MovedFileCandidate::Confidence::High, "the same"});
+            for (const auto &r : finding.rows) {
+                if (r.format == "rekordbox") {
+                    oldDat = r.analysisFile;
+                }
+            }
+            assert(!oldDat.empty());
+            return std::make_pair(std::move(f), finding);
+        };
+        const auto namedNow = [](const FixtureStick &f, const fs::path &file, const std::string &format) {
+            for (const auto &r : f.readAll()) {
+                if (r.format == format && key(r.filePath) == key(pathToUtf8(file))) {
+                    return r;
+                }
+            }
+            return domain::Track{};
+        };
+        {
+            fs::path file;
+            std::string oldDat;
+            auto [f, finding] = setUp("seabass_moved_file_20a", file, oldDat);
+            const fs::path ext = f->stick / pathFromUtf8(oldDat.substr(1, oldDat.size() - 4) + "EXT");
+            assert(fs::exists(ext) && "the set has an .EXT");
+            std::ofstream(ext, std::ios::binary | std::ios::trunc).flush();
+            auto change = std::make_shared<RelinkMovedFileChange>(pathToQString(f->pioneer), pathToQString(f->engine), finding,
+                                                                  finding.candidates[0].file);
+            const auto result = save({change}, pathToQString(f->pioneer), pathToQString(f->engine));
+            if (!result.error.isEmpty() || !result.skippedIds.isEmpty()) {
+                std::cerr << "FAILED: case 20, an empty .EXT failed the relink: " << result.error.toStdString() << "\n";
+                return 1;
+            }
+            if (namedNow(*f, file, "rekordbox").analysisFile != oldDat || namedNow(*f, file, "onelibrary").analysisFile != oldDat) {
+                std::cerr << "FAILED: case 20, the rows do not name the analysis where it stayed\n";
+                return 1;
+            }
+            if (!result.notes.join("\n").contains(QStringLiteral("its analysis stays"))) {
+                std::cerr << "FAILED: case 20, the summary does not say the analysis stayed: "
+                          << result.notes.join(" | ").toStdString() << "\n";
+                return 1;
+            }
+            std::cout << "  an empty .EXT: relinked, the analysis stays, said: OK\n";
+        }
+        for (const bool relinkFirst : {true, false}) {
+            fs::path file;
+            std::string oldDat;
+            auto [f, finding] = setUp(std::string("seabass_moved_file_20") + (relinkFirst ? "r" : "c"), file, oldDat);
+            domain::Track row;
+            for (const auto &r : finding.rows) {
+                if (r.format == "rekordbox") {
+                    row = r;
+                }
+            }
+            // A hot cue it has removed, or, with none, one added on pad A.
+            const auto hot = std::find_if(row.cues.begin(), row.cues.end(),
+                                          [](const auto &c) { return c.kind == domain::CuePoint::Kind::Hot; });
+            const bool added = hot == row.cues.end();
+            domain::CuePoint cue;
+            cue.kind = domain::CuePoint::Kind::Hot;
+            cue.hotCueNumber = 1;
+            cue.positionMs = 1234.0;
+            if (!added) {
+                cue = *hot;
+            }
+            std::shared_ptr<PendingChange> edit =
+                added ? std::shared_ptr<PendingChange>(std::make_shared<AddCueChange>(
+                            QStringLiteral("rekordbox"), pathToQString(f->pioneer), QString::fromStdString(row.sourceId), 1234.0,
+                            QStringLiteral("hot"), 1, QStringLiteral("#FF0000"), QString(), false, 0.0,
+                            QString::fromStdString(row.title)))
+                      : std::shared_ptr<PendingChange>(std::make_shared<gui::RemoveJunkCueChange>(
+                            pathToQString(f->pioneer), row, std::vector<domain::CuePoint>{cue}));
+            std::vector<std::shared_ptr<PendingChange>> changes{
+                std::make_shared<RelinkMovedFileChange>(pathToQString(f->pioneer), pathToQString(f->engine), finding,
+                                                        finding.candidates[0].file),
+                edit};
+            if (!relinkFirst) {
+                std::swap(changes[0], changes[1]);
+            }
+            const auto result = save(changes, pathToQString(f->pioneer), pathToQString(f->engine));
+            const std::string label = relinkFirst ? "the relink staged first" : "the relink staged second";
+            if (!result.error.isEmpty() || result.appliedIds.size() != 2) {
+                std::cerr << "FAILED: case 20, " << label << ": " << result.error.toStdString() << "\n";
+                return 1;
+            }
+            const domain::Track now = namedNow(*f, file, "rekordbox");
+            if (now.analysisFile == oldDat || fs::exists(f->stick / pathFromUtf8(oldDat.substr(1)))) {
+                std::cerr << "FAILED: case 20, " << label << ": the analysis was not carried\n";
+                return 1;
+            }
+            const auto still = [&](const std::vector<domain::CuePoint> &cues) {
+                return std::any_of(cues.begin(), cues.end(), [&](const auto &c) {
+                    return c.kind == cue.kind && c.hotCueNumber == cue.hotCueNumber && std::fabs(c.positionMs - cue.positionMs) < 2.0;
+                });
+            };
+            if (still(now.cues) != added || still(namedNow(*f, file, "onelibrary").cues) != added) {
+                std::cerr << "FAILED: case 20, " << label << ": the files the rows name "
+                          << (added ? "lack the added cue" : "have the removed cue again") << "\n";
+                return 1;
+            }
+            std::cout << "  a cue " << (added ? "added" : "removed") << ", " << label << ": OK\n";
+        }
+        std::cout << "case 20 (the relink's analysis: damaged, and with a cue edit) OK\n";
     }
 
     std::cout << "moved_file_change_test: all cases OK\n";
