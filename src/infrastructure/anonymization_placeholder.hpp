@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <sstream>
 #include <string>
@@ -80,6 +81,18 @@ inline std::string anonymizationFilenamePlaceholder(const std::string &realFilen
     size_t dot = realFilename.rfind('.');
     std::string ext = dot != std::string::npos ? realFilename.substr(dot) : ".mp3";
     return oss.str() + ext;
+}
+
+// What an anonymized export has for the number of the rekordbox database its
+// My Tags are of (exportExt.pdb, and property.myTagMasterDBID in
+// exportLibrary.db). It names nobody, but is the same in every export of one
+// library (#563).
+inline constexpr std::uint32_t NeutralDatabaseNumber = 1;
+
+// Whether `number` tells no library from another: the neutral one, or none.
+inline bool isNeutralDatabaseNumber(std::int64_t number)
+{
+    return number == 0 || number == NeutralDatabaseNumber;
 }
 
 }  // namespace seabass::infrastructure

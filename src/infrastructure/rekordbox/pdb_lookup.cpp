@@ -463,4 +463,39 @@ std::vector<TrackLibraryNumber> trackLibraryNumbers(const std::string &exportPdb
     return numbers;
 }
 
+std::vector<std::size_t> tagDatabaseNumberPlaces(const std::string &exportExtBytes, int *unknownRows)
+{
+    constexpr std::uint16_t RowSubtype = 0x0700;
+    constexpr std::size_t NumberAt = 0x18;
+    *unknownRows = 0;
+    std::vector<std::size_t> places;
+    std::istringstream bytes(exportExtBytes);
+    kaitai::kstream ks(&bytes);
+    Pdb pdb(true, &ks);
+    const std::size_t lenPage = pdb.len_page();
+    for (const auto &table : *pdb.tables()) {
+        if (table->type_ext() != Pdb::PAGE_TYPE_EXT_UNKNOWN_7) {
+            continue;
+        }
+        forEachDataPage(*table, [&](Pdb::page_t *page) {
+            for (const auto &group : *page->row_groups()) {
+                for (const auto &row : *group->rows()) {
+                    if (!row->present()) {
+                        continue;
+                    }
+                    const std::size_t inPage = static_cast<std::size_t>(row->row_base());
+                    const std::size_t at = lenPage * static_cast<std::size_t>(page->page_index()) + inPage;
+                    if (inPage + NumberAt + 4 > lenPage || at + NumberAt + 4 > exportExtBytes.size()
+                        || readU16LE(exportExtBytes, at) != RowSubtype) {
+                        ++*unknownRows;
+                        continue;
+                    }
+                    places.push_back(at + NumberAt);
+                }
+            }
+        });
+    }
+    return places;
+}
+
 }  // namespace seabass::infrastructure::rekordbox

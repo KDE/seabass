@@ -419,6 +419,12 @@ public:
     // cannot fail to by doing nothing.
     int overwriteAllTagNames(const std::function<std::string(size_t index)> &placeholder, int *rowsLeftAlone);
 
+    // Puts `number` in place of the number of the rekordbox database the
+    // tags are of (tagDatabaseNumberPlaces(), #563). False when a row may
+    // hold one where it is not known, or this is not an exportExt.pdb: the
+    // file is then not to be passed on.
+    bool overwriteTagDatabaseNumber(std::uint32_t number);
+
     // Replaces the name in every present row of `table` with
     // placeholder(index), and returns how many rows were rewritten.
     // Like the overwrites above this preserves each field's on-disk byte

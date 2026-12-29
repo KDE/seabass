@@ -11,6 +11,7 @@
 #include <optional>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <type_traits>
 #include <vector>
 
@@ -27,7 +28,10 @@
 #include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/rekordbox/generated/rekordbox_anlz.h"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/rekordbox/little_endian.hpp"
+#include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/rekordbox_library_anonymizer.hpp"
+#include "infrastructure/whole_file.hpp"
 
 namespace seabass::infrastructure
 {
@@ -477,6 +481,42 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
                 fail("file that has no anonymizer is present: rekordbox/rekordbox/" + name);
             })) {
                 fail(*stopped);
+            }
+            // The number of the rekordbox database: no text, so nothing
+            // below sees it (#563).
+            const std::string stillHolds = " still holds the number of the rekordbox database it came from";
+            const fs::path tagPdb = catalog / "exportExt.pdb";
+            std::error_code tagEc;
+            if (fs::is_regular_file(tagPdb, tagEc)) {
+                try {
+                    std::string why;
+                    const auto bytes = readWholeFile(tagPdb, &why);
+                    if (!bytes) {
+                        throw std::runtime_error(why);
+                    }
+                    int unknownRows = 0;
+                    const auto places = rekordbox::tagDatabaseNumberPlaces(*bytes, &unknownRows);
+                    if (std::any_of(places.begin(), places.end(), [&](std::size_t at) {
+                            return !isNeutralDatabaseNumber(rekordbox::readU32LE(*bytes, at));
+                        })) {
+                        fail(shownPath(tagPdb) + stillHolds);
+                    } else if (unknownRows > 0) {
+                        fail(shownPath(tagPdb) + " may still hold the number of the rekordbox database it came from: "
+                             + "it has a row of an unknown kind where that number stands");
+                    }
+                } catch (const std::exception &e) {
+                    warn("could not look for the database number in " + shownPath(tagPdb) + ": " + e.what());
+                }
+            }
+            const fs::path mirror = catalog / "exportLibrary.db";
+            if (fs::is_regular_file(mirror, tagEc)) {
+                try {
+                    if (!isNeutralDatabaseNumber(onelibrary::oneLibraryTagDatabaseNumber(pathToUtf8(mirror)))) {
+                        fail(shownPath(mirror) + stillHolds);
+                    }
+                } catch (const std::exception &e) {
+                    warn("could not look for the database number in " + shownPath(mirror) + ": " + e.what());
+                }
             }
         }
     }
