@@ -26,6 +26,15 @@ TestCase {
         id: pageComponent
         ScanPage {}
     }
+    Component {
+        id: lateMenuComponent
+        Menu {
+            property int needs: 90
+            enter: Transition {}
+            implicitWidth: needs
+            MenuItem { text: "Entry" }
+        }
+    }
 
     property string lastPlaylistBefore: ""
     function init() {
@@ -258,6 +267,40 @@ TestCase {
         mouseRelease(row, x, row.height / 2);
         wait(200);
         compare(menu.opened, true, "letting go chooses nothing");
+        menu.close();
+        tryCompare(menu, "visible", false);
+    }
+
+    // What a menu's entries need is known only once they are laid out, and
+    // how early that is differs between the looks: here after it opened.
+    function test_aHeldRowsMenuIsBesideTheFingerAlsoOnceItIsWider() {
+        const t = makePage("read");
+        const menu = createTemporaryObject(lateMenuComponent, t.page);
+        const row = t.list.itemAtIndex(0);
+        const x = row.width * 0.85;
+        t.page.popUpAt(menu, row, {x: x, y: row.height / 2, held: true});
+        tryCompare(menu, "opened", true);
+        menu.needs = 320;
+        tryVerify(() => menu.width >= 320);
+        verify(menu.x + menu.width < x, "at " + menu.x + ", " + menu.width + " wide, held at " + x);
+        menu.close();
+        tryCompare(menu, "visible", false);
+        // Opened from the keyboard next, it stays where it was put.
+        t.page.popUpAt(menu, row, Qt.point(40, 10));
+        tryCompare(menu, "opened", true);
+        menu.needs = 340;
+        tryVerify(() => menu.width >= 340);
+        compare(menu.x, 40);
+        // And at the right edge it is all in the window, wider or not.
+        menu.close();
+        tryCompare(menu, "visible", false);
+        menu.needs = 60;
+        t.page.popUpAt(menu, row, Qt.point(row.width - 20, 10));
+        tryCompare(menu, "opened", true);
+        menu.needs = 320;
+        tryVerify(() => menu.width >= 320);
+        const end = row.mapToItem(null, menu.x + menu.width, 0).x;
+        verify(end <= testCase.Window.width + 1, "ends at " + end + " of " + testCase.Window.width);
         menu.close();
         tryCompare(menu, "visible", false);
     }

@@ -5110,14 +5110,20 @@ Page {
     // (place.held) comes up beside the finger: under it, letting go could
     // choose the entry there, and near the window's bottom edge a menu is
     // pushed up until it is.
+    // A menu has its full width only once its entries are laid out, after it
+    // opened and before it is drawn (Breeze: 99 of 296 at its first opening).
+    // So its place follows the width.
     function popUpAt(menu, at, place) {
+        // Lets go of the finger it was opened beside last.
+        menu.x = 0;
         if (place === undefined) {
             menu.popup(at);
         } else if (place.held === true) {
-            const gap = Theme.scaled(12);
-            const width = Math.max(menu.width, menu.implicitWidth);
-            const fits = at.mapToItem(root, place.x, 0).x + gap + width <= root.width;
-            menu.popup(at, fits ? place.x + gap : place.x - gap - width, place.y);
+            const right = place.x + Theme.scaled(12);
+            const left = place.x - Theme.scaled(12);
+            const rightInPage = at.mapToItem(root, right, 0).x;
+            menu.popup(at, right, place.y);
+            menu.x = Qt.binding(() => rightInPage + menu.width <= root.width ? right : left - menu.width);
         } else {
             menu.popup(at, place.x, place.y);
         }
