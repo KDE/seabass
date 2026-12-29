@@ -251,13 +251,19 @@ TestCase {
             compare(nameOf(t, t.sidebar.model[t.sidebar.keyboardRow]), name);
             compare(findChild(sidebarRow(t, name), "playlistRowKeyboardRing").visible, true);
         };
+        // The rows are replaced as a folder opens, and another becomes the
+        // current one as a tag is picked: the keyboard stays where it was.
         down("My Tags");
         keyClick(Qt.Key_Return);
+        compare(names(t), "All tracks|Artists|Albums|My Tags|Genre|Mood|Held Playlist|Some");
+        tryCompare(keys, "activeFocus", true);
         down("Genre");
         keyClick(Qt.Key_Return);
+        tryCompare(keys, "activeFocus", true);
         down("Zulu");
         keyClick(Qt.Key_Return);
         tryCompare(t.list, "count", 3);
+        tryCompare(keys, "activeFocus", true);
         down("Alpha");
         compare(chipNames(t), "Genre:Zulu", "going there picks nothing");
         keyClick(Qt.Key_Space, Qt.ControlModifier);

@@ -1621,6 +1621,13 @@ ListView {
         // stick's (plus one for "All tracks"), whatever rows the list has
         // before it or has filtered out.
         keyboardHere: rowKeys.activeFocus && index === root.keyboardRow
+        // The view hands the focus to its current row whenever that changes
+        // or the rows are replaced, as when a folder opens.
+        onActiveFocusChanged: {
+            if (activeFocus && rowKeys.activeFocusOnTab) {
+                rowKeys.forceActiveFocus(Qt.OtherFocusReason);
+            }
+        }
         onPicked: isView ? root.pickView(modelData, (pickModifiers & Qt.ControlModifier) !== 0)
             : isNew ? root.newPlaylistPicked(modelData)
             : isFixed && !isAll ? root.fixedRowPicked(fixedKind)
