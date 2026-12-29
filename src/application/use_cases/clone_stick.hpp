@@ -47,6 +47,12 @@ struct CloneStickOptions
     // Overlay (default): files on the target that are not in the source
     // stay. Exact: they are removed after the copy.
     bool exact = false;
+    // Exact only. Set: what the person confirmed the removal of
+    // (CloneStickPreview::extras). The backup half can take an hour, and
+    // whatever else the target then holds that the source does not stays:
+    // it is in RestoreSummary::keptAddedAfterStop and its two neighbours
+    // (#631). Unset: everything the source does not have goes.
+    std::optional<RestoreExtras> confirmedExtras;
     // Of the target; see RestoreOptions.
     // Asked once the backup step is over: it can have changed the backup.
     std::function<std::optional<EarlierFailedFlush>()> earlierFailedFlush;
@@ -79,6 +85,9 @@ struct CloneStickPreview
     // What the restore step would do -- only known when the archive
     // already exists (an update); a first clone has nothing to plan from.
     std::optional<RestorePreview> restore;
+    // What the target has that the source has not, now: the source itself is
+    // asked, not its older backup, so it is known for a first clone as well.
+    RestoreExtras extras;
     std::uint64_t sourceBytes = 0;  // every file on the source stick
     std::uint64_t bytesToTarget = 0;  // best estimate of what the restore step writes
     std::optional<std::uint64_t> targetFreeBytes;  // none: could not be measured

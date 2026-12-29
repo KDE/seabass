@@ -221,6 +221,10 @@ private:
     // stick's backup under another name.
     QString m_shownArchivePath;
     QVariantMap m_preview;
+    // What an exact copy would remove as the page shows its number, and as
+    // it was when the copy that runs, or ran last, was confirmed (#631).
+    application::RestoreExtras m_previewExtras;
+    application::RestoreExtras m_confirmedExtras;
     QString m_blockedBy;
     bool m_cloning = false;
     QString m_stage;

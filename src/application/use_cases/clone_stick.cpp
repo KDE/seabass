@@ -122,11 +122,18 @@ CloneStickPreview CloneStick::preview(const CloneStickOptions &options)
     // whatever the backup step adds to it will be written too.
     preview.bytesToTarget = preview.sourceBytes;
     if (preview.backup.archiveExists) {
-        RestorePreview restore = RestoreStickBackup::preview(restoreOptionsFor(options));
+        RestoreOptions restoreOptions = restoreOptionsFor(options);
+        restoreOptions.extrasMissingFrom = options.backup.stickRoot;
+        RestorePreview restore = RestoreStickBackup::preview(restoreOptions);
         if (restore.error.empty()) {
+            preview.extras = restore.extrasSeen;
             preview.bytesToTarget = restore.bytesToWrite + preview.backup.bytesToRead;
             preview.restore = std::move(restore);
         }
+    }
+    if (!preview.restore) {
+        preview.extras =
+            RestoreStickBackup::extrasMissingFrom(options.backup.stickRoot, options.targetRoot, options.cancel);
     }
     preview.targetHasEngineLibrary = fs::exists(infrastructure::engine::engineMainDatabasePath(options.targetRoot), ec);
     preview.targetFreeBytes = availableBytes(options.targetRoot);
@@ -213,6 +220,10 @@ CloneStickOutcome CloneStick::execute(const CloneStickOptions &options, Progress
     RestoreOptions restore = restoreOptionsFor(options);
     if (options.earlierFailedFlush) {
         restore.earlierFailedFlush = options.earlierFailedFlush();
+    }
+    if (options.confirmedExtras) {
+        restore.removableExtras = options.confirmedExtras->paths;
+        restore.removableExtraStamps = options.confirmedExtras->stamps;
     }
     // What the source could not show, it may well have: nothing on the
     // target counts as extra then.

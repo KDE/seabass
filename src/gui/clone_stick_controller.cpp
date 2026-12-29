@@ -101,6 +101,37 @@ QVariantList toVariantList(const std::vector<std::string> &items)
     return list;
 }
 
+// What an exact clone left on the target because it was not in what the
+// person confirmed (#631), whichever way it came there.
+std::vector<std::string> keptExtras(const RestoreSummary &summary)
+{
+    std::vector<std::string> kept = summary.keptAddedAfterStop;
+    kept.insert(kept.end(), summary.keptChangedAfterStop.begin(), summary.keptChangedAfterStop.end());
+    kept.insert(kept.end(), summary.keptWithChangedDatabase.begin(), summary.keptWithChangedDatabase.end());
+    return kept;
+}
+
+QString keptExtrasSentence(const std::vector<std::string> &kept, const QString &sourceLabel)
+{
+    constexpr std::size_t named = 5;
+    QStringList names;
+    for (std::size_t i = 0; i < kept.size() && i < named; ++i) {
+        names << QString::fromStdString(kept[i]);
+    }
+    QString list = names.join(QStringLiteral(", "));
+    if (kept.size() > named) {
+        list += QStringLiteral(" and %1 more").arg(kept.size() - named);
+    }
+    const QString source = sourceLabel.isEmpty() ? QStringLiteral("the source stick") : sourceLabel;
+    return kept.size() == 1
+        ? QStringLiteral("Kept 1 file or folder that is not on %1, because it was not among those counted when you "
+                         "confirmed: %2. Copy again to remove it too.")
+              .arg(source, list)
+        : QStringLiteral("Kept %1 files or folders that are not on %2, because they were not among those counted when "
+                         "you confirmed: %3. Copy again to remove them too.")
+              .arg(QString::number(kept.size()), source, list);
+}
+
 }  // namespace
 
 struct CloneStickController::PreviewResult
@@ -142,7 +173,12 @@ CloneStickController::CloneStickController(QObject *parent) : QObject(parent)
 {
     connect(&m_runWatcher, &QFutureWatcher<std::shared_ptr<RunResult>>::finished, this,
             &CloneStickController::onRunFinished);
-    connect(&m_rerun, &PulledTaskRerun::rerunNow, this, [this] { start(m_lastExact); });
+    connect(&m_rerun, &PulledTaskRerun::rerunNow, this, [this] {
+        // What was confirmed for the run the pull cut short, whatever the
+        // stick holds by now (#631).
+        m_previewExtras = m_confirmedExtras;
+        start(m_lastExact);
+    });
     connect(&m_rerun, &PulledTaskRerun::carryOnChanged, this, &CloneStickController::carryOnChanged);
     connect(&m_rerun, &PulledTaskRerun::backWithProblems, this, &CloneStickController::setErrorMessage);
 }
@@ -189,6 +225,7 @@ void CloneStickController::configure(const QString &sourceLabel, const QString &
     // the time it starts.
     m_sourceIdAtRead = EditSessionRegistry::instance()->strongStickIdentityAt(m_sourceRoot);
     m_halfRestoredConfirmedFor.clear();
+    m_previewExtras = {};
     m_targetIdAtRead = EditSessionRegistry::instance()->strongStickIdentityAt(m_targetRoot);
     m_target = EditSessionRegistry::instance()->stickIdentityAt(m_targetRoot);
     m_archivePath = archivePathForLabel(backupDirectory, sourceLabel);
@@ -296,7 +333,9 @@ void CloneStickController::onPreviewFinished(const std::shared_ptr<PreviewResult
         map["targetHasEngineLibrary"] = p.targetHasEngineLibrary;
         map["restoreKnown"] = p.restore.has_value();
         map["restoreFilesToWrite"] = p.restore ? static_cast<qlonglong>(p.restore->filesToWrite) : -1;
-        map["restoreExtras"] = p.restore ? static_cast<qlonglong>(p.restore->extras) : -1;
+        // Asked of the source itself, so known before there is a backup.
+        map["restoreExtras"] = static_cast<qlonglong>(p.extras.paths.size());
+        m_previewExtras = p.extras;
         m_preview = map;
         m_blockedBy = result->blockedBy;
         // Why the run ended stays said: nothing wrong in the preview after it
@@ -508,7 +547,11 @@ void CloneStickController::start(bool exact)
     m_archiveOnSource = archiveDirIsOnStick(archiveDir, m_sourceRoot);
     m_archiveOnTarget = archiveDirIsOnStick(archiveDir, m_targetRoot);
     m_writeHold.setActivity(QStringLiteral("clone"), {}, {m_sourceLabel, m_targetLabel});
-    if (auto refusal = m_writeHold.acquire({sourceId, targetId}, m_sourceLabel, [this, exact] { start(exact); },
+    if (auto refusal = m_writeHold.acquire({sourceId, targetId}, m_sourceLabel,
+                                          [this, exact, confirmed = m_previewExtras] {
+                                              m_previewExtras = confirmed;
+                                              start(exact);
+                                          },
                                           {m_sourceRoot, m_targetRoot}, {m_sourceIdAtRead, m_targetIdAtRead},
                                           DirectWriteHold::Kind::Exclusive,
                                           sourceId == targetId || m_archiveOnSource ? QStringList() : QStringList{sourceId})) {
@@ -536,6 +579,9 @@ void CloneStickController::start(bool exact)
     m_cancel = application::CancellationToken();
     CloneStickOptions options = baseOptions();
     options.exact = exact;
+    // Only what was counted when the person confirmed is removed (#631).
+    m_confirmedExtras = m_previewExtras;
+    options.confirmedExtras = m_confirmedExtras;
     options.cancel = m_cancel;
     options.backup.conflictingProcessProbe = [] { return infrastructure::system::isConflictingDjSoftwareRunning(); };
     // It reads the target, which every other reader keeps off (#623).
@@ -772,6 +818,7 @@ void CloneStickController::onRunFinished()
         map["missingTracks"] = s.missingTrackPaths ? toVariantList(*s.missingTrackPaths) : QVariantList{};
         map["databaseChecked"] = s.missingTrackPaths.has_value();
         map["coverLinks"] = QString::fromStdString(application::coverLinksSentence(s));
+        map["keptExtras"] = toVariantList(keptExtras(s));
     }
     m_result = map;
     emit resultChanged();
@@ -785,6 +832,9 @@ void CloneStickController::onRunFinished()
             if (!sentence.empty()) {
                 notesAfter += QLatin1Char(' ') + QString::fromStdString(sentence);
             }
+        }
+        if (const std::vector<std::string> kept = keptExtras(o.restore); !kept.empty()) {
+            notesAfter += QLatin1Char(' ') + keptExtrasSentence(kept, m_sourceLabel);
         }
     }
     switch (o.status) {

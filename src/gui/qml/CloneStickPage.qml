@@ -46,7 +46,8 @@ Page {
     // nothing (extrasStayReason()), so the page promises it on that
     // condition.
     readonly property string ifBackupComplete: ", if the backup reads all of " + root.sourceLabel
-    readonly property bool needsTypedConfirmation: root.targetHoldsLibrary || exactCheckBox.checked || (root.preview.restoreExtras || 0) > 0
+    readonly property bool needsTypedConfirmation: root.targetHoldsLibrary || exactCheckBox.checked
+        || (root.preview.restoreKnown === true && (root.preview.restoreExtras || 0) > 0)
         || root.targetReportedFixed
     readonly property bool canStart: root.preview.ready === true && root.controller.busy !== true && root.blockedBy.length === 0
         && root.preview.enoughTargetSpace !== false && root.preview.enoughBackupSpace !== false
@@ -95,7 +96,8 @@ Page {
     // plain "done" is a toast.
     function feedbackTitle(isError) {
         const links = root.controller.result ? root.controller.result.coverLinks : "";
-        return !isError && ((links && links.length > 0) || root.feedbackWarns(isError)) ? qsTr("Cloned") : "";
+        return !isError && ((links && links.length > 0) || ((root.controller.result || {}).keptExtras || []).length > 0
+                             || root.feedbackWarns(isError)) ? qsTr("Cloned") : "";
     }
     // Files the target did not give back: it may be failing (#373).
     function feedbackWarns(isError) {
@@ -409,7 +411,7 @@ Page {
                             id: exactCheckBox
                             objectName: "exactCheckBox"
                             text: "Exact copy: also remove files on " + root.targetName + " that " + root.sourceLabel + " doesn't have"
-                                + (root.preview.restoreKnown === true && (root.preview.restoreExtras || 0) > 0
+                                + ((root.preview.restoreExtras || 0) > 0
                                     ? " (" + root.preview.restoreExtras + " now)" : "")
                             enabled: root.controller.busy !== true
                         }

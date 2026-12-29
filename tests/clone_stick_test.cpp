@@ -2,9 +2,12 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include <algorithm>
 #include <cassert>
 #include <filesystem>
 #include <iostream>
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -143,6 +146,117 @@ int main()
         assert(!fs::exists(f.target / "holiday-photos.txt"));
         assert(snapshot(f.target) == snapshot(f.source));
         std::cout << "case 2 (overlay keeps extras, exact removes them) OK\n";
+    }
+
+    // ---- Exact removes only what was counted when it was confirmed (#631) ----
+    {
+        Fixture f("confirmed");
+        writeFile(f.target / "holiday-photos.txt", "counted", 1'700'000'100);
+        writeFile(f.target / "Notes" / "set.txt", "counted", 1'700'000'100);
+        // Known before there is any backup: the source itself is asked.
+        CloneStickPreview preview = CloneStick::preview(f.options);
+        assert(!preview.restore);
+        assert((preview.extras.paths == std::set<std::string>{"Notes", "Notes/set.txt", "holiday-photos.txt"}));
+
+        // After the confirmation: one file more, and one counted file is another.
+        writeFile(f.target / "Notes" / "new.txt", "copied meanwhile", 1'700'000'200);
+        writeFile(f.target / "holiday-photos.txt", "changed since", 1'700'000'300);
+        f.options.exact = true;
+        f.options.confirmedExtras = preview.extras;
+        CloneStickOutcome outcome = CloneStick::execute(f.options);
+        assert(outcome.status == CloneStickOutcome::Status::Cloned);
+        assert(outcome.restore.extrasRemoved == 1);
+        assert(!fs::exists(f.target / "Notes" / "set.txt"));
+        assert(readFile(f.target / "Notes" / "new.txt") == "copied meanwhile");
+        assert(readFile(f.target / "holiday-photos.txt") == "changed since");
+        assert(outcome.restore.keptAddedAfterStop == std::vector<std::string>{"Notes/new.txt"});
+        assert(outcome.restore.keptChangedAfterStop == std::vector<std::string>{"holiday-photos.txt"});
+
+        // Counted now, with the backup there as well, and copied again: gone.
+        preview = CloneStick::preview(f.options);
+        assert(preview.restore && preview.restore->extras == 3 && preview.extras.paths.size() == 3);
+        f.options.confirmedExtras = preview.extras;
+        outcome = CloneStick::execute(f.options);
+        assert(outcome.restore.keptAddedAfterStop.empty() && outcome.restore.keptChangedAfterStop.empty());
+        assert(snapshot(f.target) == snapshot(f.source));
+        std::cout << "case 2b (exact removes only what was counted at the confirmation) OK\n";
+    }
+
+    // ---- The count asks the source as it is, not its older backup (#631) ----
+    {
+        Fixture f("counted");
+        assert(CloneStick::execute(f.options).status == CloneStickOutcome::Status::Cloned);
+        // Deleted on the source since the backup: an exact copy removes it.
+        fs::remove(f.source / "Contents" / "a.mp3");
+        const CloneStickPreview preview = CloneStick::preview(f.options);
+        assert(preview.extras.paths == std::set<std::string>{"Contents/a.mp3"});
+        f.options.exact = true;
+        f.options.confirmedExtras = preview.extras;
+        const CloneStickOutcome outcome = CloneStick::execute(f.options);
+        assert(outcome.restore.extrasRemoved == 1);
+        assert(outcome.restore.keptAddedAfterStop.empty());
+        assert(snapshot(f.target) == snapshot(f.source));
+        std::cout << "case 2c (the count asks the source itself) OK\n";
+    }
+
+    // ---- An exact restore with files it did not count asks again (#631) ----
+    {
+        Fixture f("restore_confirmed");
+        assert(CloneStick::execute(f.options).status == CloneStickOutcome::Status::Cloned);
+        const fs::path other = f.root / "other";
+        writeFile(other / "old.txt", "counted", 1'700'000'100);
+        RestoreOptions restore;
+        restore.archivePath = f.archive;
+        restore.targetRoot = other;
+        restore.targetLabel = "SOURCE";
+        restore.exact = true;
+        restore.confirmedExtras = RestoreStickBackup::preview(restore).extrasSeen;
+        assert(restore.confirmedExtras->paths == std::set<std::string>{"old.txt"});
+
+        writeFile(other / "new.txt", "copied meanwhile", 1'700'000'200);
+        std::map<std::string, std::string> before = snapshot(other);
+        RestoreSummary summary = RestoreStickBackup::execute(restore);
+        assert(summary.extrasNotConfirmed == 1);
+        assert(summary.stickUntouched && summary.filesWritten == 0 && summary.extrasRemoved == 0);
+        assert(snapshot(other) == before);
+
+        // A counted file with another time is another file.
+        fs::remove(other / "new.txt");
+        writeFile(other / "old.txt", "counted", 1'700'000'300);
+        before = snapshot(other);
+        summary = RestoreStickBackup::execute(restore);
+        assert(summary.extrasNotConfirmed == 1 && snapshot(other) == before);
+
+        // One that went since is no reason to ask, nor is a new empty folder.
+        const RestorePreview again = RestoreStickBackup::preview(restore);
+        restore.confirmedExtras = again.extrasSeen;
+        restore.confirmedExtras->paths.insert("gone.txt");
+        restore.confirmedExtras->stamps["gone.txt"] = {1, 1};
+        fs::create_directories(other / "Empty");
+
+        // Changed while the restore runs: kept, and said.
+        bool changed = false;
+        restore.onProgress = [&](const RestoreProgress &progress) {
+            if (progress.phase == RestoreProgress::Phase::Writing && !changed) {
+                changed = true;
+                writeFile(other / "old.txt", "written while it ran", 1'700'000'400);
+            }
+        };
+        summary = RestoreStickBackup::execute(restore);
+        assert(changed);
+        assert(summary.extrasNotConfirmed == 0 && summary.status == RestoreSummary::Status::Restored);
+        assert(readFile(other / "old.txt") == "written while it ran");
+        assert(std::any_of(summary.warnings.begin(), summary.warnings.end(), [](const std::string &warning) {
+            return warning.starts_with("old.txt was kept: it changed while the restore ran");
+        }));
+
+        // Counted as it is now: it goes.
+        restore.onProgress = {};
+        restore.confirmedExtras = RestoreStickBackup::preview(restore).extrasSeen;
+        summary = RestoreStickBackup::execute(restore);
+        assert(summary.extrasNotConfirmed == 0 && summary.extrasRemoved == 1);
+        assert(snapshot(other) == snapshot(f.source));
+        std::cout << "case 2d (an exact restore asks again before it removes more than was confirmed) OK\n";
     }
 
     // ---- Cancel during the backup step: partial backup kept, target untouched ----
