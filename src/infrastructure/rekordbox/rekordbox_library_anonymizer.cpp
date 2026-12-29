@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <functional>
+#include <iterator>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -17,6 +19,7 @@
 #include "infrastructure/anonymization_placeholder.hpp"
 #include "application/path_key.hpp"
 #include "infrastructure/anonymization_export_layout.hpp"
+#include "infrastructure/anonymization_text_columns.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/onelibrary/onelibrary_anonymizer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -653,6 +656,22 @@ RekordboxAnonymizationResult anonymizeRekordboxLibrary(const std::string &source
         result.playlistsRenamed =
             std::max(result.playlistsRenamed, renameAll(PdbRowWriter::NameTable::Playlists, "Playlist", "playlist"));
 
+        // A colour renamed in rekordbox and a word typed as a key are the
+        // person's own; the usual ones stay, and so do their rows.
+        int otherEdits = writer.overwriteTrackLibraryNumbers();
+        const auto renameOthers = [&](PdbRowWriter::NameTable table, bool (*usual)(const std::string &),
+                                      const char *word, const char *rowKind) {
+            int leftAlone = 0;
+            otherEdits += writer.overwriteOtherNames(
+                table, usual, [word](size_t i) { return placeholder(word, i); }, &leftAlone);
+            if (leftAlone > 0) {
+                result.rowsNotAnonymized.push_back(std::to_string(leftAlone) + " " + rowKind
+                                                   + " row(s) kept their real names");
+            }
+        };
+        renameOthers(PdbRowWriter::NameTable::Keys, isUsualKeyName, "Key", "key");
+        renameOthers(PdbRowWriter::NameTable::Colours, isUsualColourName, "Colour", "colour");
+
         // Last edit of all, after every overwrite above: clear what the
         // format itself considers free. Everything scrubbed so far was
         // scrubbed in the live rows; this is where the copies rekordbox
@@ -669,7 +688,7 @@ RekordboxAnonymizationResult anonymizeRekordboxLibrary(const std::string &source
                                  !enumerated.playlistIds.empty() || result.albumsRenamed > 0 ||
                                  result.genresRenamed > 0 || result.labelsRenamed > 0 ||
                                  result.artistsRenamed > 0 || result.playlistsRenamed > 0 ||
-                                 result.freeBytesZeroed > 0;
+                                 result.freeBytesZeroed > 0 || otherEdits > 0;
         // Read before commit(), because commit() is the end of this
         // writer's life and the count is about what it wrote. Added to,
         // never assigned, for the same reason freeBytesZeroed is: the
@@ -875,6 +894,39 @@ RekordboxAnonymizationResult anonymizeRekordboxLibrary(const std::string &source
             + ". This export must not be shared.";
     }
     return result;
+}
+
+std::vector<std::string> exportPdbFieldsWithOtherTexts(const std::string &exportPdbPath)
+{
+    const fs::path file = pathFromUtf8(exportPdbPath);
+    std::ifstream in(file, std::ios::binary);
+    const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    // Part of a file must not pass for all of it.
+    if (!in.is_open() || in.bad() || bytes.size() != fs::file_size(file)) {
+        throw std::runtime_error("export.pdb could not be read whole");
+    }
+    bool key = false;
+    bool colour = false;
+    for (const KeyOrColourName &row : keyAndColourNames(bytes)) {
+        if (row.isKey) {
+            key = key || !row.name || !(isUsualKeyName(*row.name) || isReplacedKeyName(*row.name));
+        } else {
+            colour = colour || !row.name || !(isUsualColourName(*row.name) || isReplacedColourName(*row.name));
+        }
+    }
+    const std::vector<TrackLibraryNumber> numbers = trackLibraryNumbers(bytes);
+    std::vector<std::string> found;
+    if (key) {
+        found.push_back("key.name");
+    }
+    if (colour) {
+        found.push_back("color.name");
+    }
+    if (std::any_of(numbers.begin(), numbers.end(),
+                    [](const TrackLibraryNumber &track) { return track.number != 0 && track.number != track.trackId; })) {
+        found.push_back("track.masterContentId");
+    }
+    return found;
 }
 
 }  // namespace seabass::infrastructure::rekordbox

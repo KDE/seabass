@@ -202,8 +202,9 @@ public:
     // title, artist and path. Found by the byte sweep in
     // anonymization_byte_sweep.hpp.
     //
-    // keys and colors are deliberately not here: "Am" and "Red" say
-    // nothing about whose library this is.
+    // Keys and colours only with a `keep` (#598): "Am" and "Red" say
+    // nothing about whose library this is, a colour renamed in rekordbox
+    // or a word typed as a key does.
     enum class NameTable
     {
         Genres,
@@ -211,6 +212,8 @@ public:
         Labels,
         Artists,
         Playlists,
+        Keys,
+        Colours,
     };
 
     // Every My Tag and tag category name in an exportExt.pdb, replaced
@@ -258,6 +261,17 @@ public:
     // only the verifier's byte sweep, if it knew the name, could object.
     int overwriteAllNames(NameTable table, const std::function<std::string(size_t index)> &placeholder,
                           int *rowsLeftAlone);
+
+    // The same for the Keys or the Colours only, except that a row whose
+    // name `keep` takes stays as it is. It is not among `rowsLeftAlone`.
+    int overwriteOtherNames(NameTable table, const std::function<bool(const std::string &name)> &keep,
+                            const std::function<std::string(size_t index)> &placeholder, int *rowsLeftAlone);
+
+    // Puts each present track's own id in place of the number it has in
+    // rekordbox's own database (masterContentId), which is the same in
+    // every export of one library. A 0 stays: Seabass added that track.
+    // Returns how many were changed.
+    int overwriteTrackLibraryNumbers();
 
     // For every playlist_entry row currently pointing at oldTrackId:
     // if that same playlist already has an entry for newTrackId,

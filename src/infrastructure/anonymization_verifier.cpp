@@ -27,6 +27,7 @@
 #include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/rekordbox/generated/rekordbox_anlz.h"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/rekordbox/rekordbox_library_anonymizer.hpp"
 
 namespace seabass::infrastructure
 {
@@ -628,7 +629,7 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
         }
     }
 
-    // --- The texts of both databases, column by column (#598). ---
+    // --- The texts of the databases, column by column (#598). ---
     //
     // The readers above ask for the columns they know, and the bytes below
     // show no single word and nothing of the encrypted file. Named by
@@ -662,6 +663,8 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
     };
     const fs::path oneLibraryFile = rekordboxRoot / "rekordbox" / "exportLibrary.db";
     checkColumns(oneLibraryFile, [&] { return onelibrary::oneLibraryColumnsWithOtherTexts(pathToUtf8(oneLibraryFile)); });
+    const fs::path exportPdb = rekordboxRoot / "rekordbox" / "export.pdb";
+    checkColumns(exportPdb, [&] { return rekordbox::exportPdbFieldsWithOtherTexts(pathToUtf8(exportPdb)); });
     checkColumns(engineRoot / "Database2" / "m.db",
                  [&] { return engine::engineColumnsWithOtherTexts(pathToUtf8(engineRoot)); });
 

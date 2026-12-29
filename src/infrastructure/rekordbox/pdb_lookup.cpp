@@ -5,11 +5,13 @@
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/little_endian.hpp"
 #include "infrastructure/work_counters.hpp"
 
 #include <filesystem>
 #include <fstream>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 
 namespace seabass::infrastructure::rekordbox
@@ -193,6 +195,90 @@ std::vector<std::string> deletedTrackFilePaths(const std::string &pioneerRoot)
         }
     }
     return result;
+}
+
+namespace
+{
+
+// Every present row of the tables `wanted` takes: visit(table, row, where the
+// row begins in the file, how many bytes its page has from there on).
+template<typename Wanted, typename Visit>
+void forEachPresentRow(const std::string &exportPdbBytes, Wanted wanted, Visit visit)
+{
+    std::istringstream bytes(exportPdbBytes);
+    kaitai::kstream ks(&bytes);
+    Pdb pdb(false, &ks);
+    const std::size_t lenPage = pdb.len_page();
+    for (const auto &table : *pdb.tables()) {
+        if (!wanted(table->type())) {
+            continue;
+        }
+        forEachDataPage(*table, [&](Pdb::page_t *page) {
+            const std::size_t pageStart = lenPage * static_cast<std::size_t>(page->page_index());
+            for (const auto &group : *page->row_groups()) {
+                for (const auto &row : *group->rows()) {
+                    const auto inPage = static_cast<std::size_t>(row->row_base());
+                    if (row->present()) {
+                        visit(table->type(), *row, pageStart + inPage, inPage < lenPage ? lenPage - inPage : 0);
+                    }
+                }
+            }
+        });
+    }
+}
+
+// Not sqlText() alone: it says "" for a kind of text it does not know.
+std::optional<std::string> textIfReadable(Pdb::device_sql_string_t *text)
+{
+    auto *body = text ? text->body() : nullptr;
+    if (dynamic_cast<Pdb::device_sql_short_ascii_t *>(body) || dynamic_cast<Pdb::device_sql_long_ascii_t *>(body)
+        || dynamic_cast<Pdb::device_sql_long_utf16le_t *>(body)) {
+        return sqlText(text);
+    }
+    return std::nullopt;
+}
+
+}  // namespace
+
+std::vector<KeyOrColourName> keyAndColourNames(const std::string &exportPdbBytes)
+{
+    std::vector<KeyOrColourName> names;
+    forEachPresentRow(
+        exportPdbBytes,
+        [](Pdb::page_type_t type) { return type == Pdb::PAGE_TYPE_KEYS || type == Pdb::PAGE_TYPE_COLORS; },
+        [&names](Pdb::page_type_t type, Pdb::row_ref_t &row, std::size_t rowAt, std::size_t) {
+            KeyOrColourName found;
+            found.isKey = type == Pdb::PAGE_TYPE_KEYS;
+            found.rowAt = rowAt;
+            try {
+                if (auto *key = dynamic_cast<Pdb::key_row_t *>(row.body())) {
+                    found.name = textIfReadable(key->name());
+                } else if (auto *colour = dynamic_cast<Pdb::color_row_t *>(row.body())) {
+                    found.name = textIfReadable(colour->name());
+                }
+            } catch (const std::exception &) {
+                found.name.reset();
+            }
+            names.push_back(found);
+        });
+    return names;
+}
+
+std::vector<TrackLibraryNumber> trackLibraryNumbers(const std::string &exportPdbBytes)
+{
+    constexpr std::size_t NumberAt = 0x14;
+    constexpr std::size_t TrackIdAt = 0x48;
+    std::vector<TrackLibraryNumber> numbers;
+    forEachPresentRow(
+        exportPdbBytes, [](Pdb::page_type_t type) { return type == Pdb::PAGE_TYPE_TRACKS; },
+        [&](Pdb::page_type_t, Pdb::row_ref_t &, std::size_t rowAt, std::size_t bytesOnPage) {
+            if (bytesOnPage < TrackIdAt + 4 || rowAt + TrackIdAt + 4 > exportPdbBytes.size()) {
+                throw std::runtime_error("a track's row runs past the end of its page");
+            }
+            numbers.push_back({rowAt + NumberAt, readU32LE(exportPdbBytes, rowAt + NumberAt),
+                               readU32LE(exportPdbBytes, rowAt + TrackIdAt)});
+        });
+    return numbers;
 }
 
 }  // namespace seabass::infrastructure::rekordbox

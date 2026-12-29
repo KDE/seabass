@@ -165,6 +165,8 @@ constexpr int TrackStringCount = 21;
 // genre_row and label_row are the simple case: id(u4) and then the name
 // immediately after it, no indirection at all.
 constexpr size_t SimpleNameRowNameOffset = 4;
+// key_row: id u4, id2 u4. color_row: five bytes, id u2, one byte.
+constexpr size_t KeyOrColourRowNameOffset = 8;
 
 // playlist_tree_row: parent_id(u4) + unnamed(u4) + sort_order(u4) +
 // id(u4) + raw_is_folder(u4) = name starts right at byte 20, no
@@ -957,9 +959,16 @@ std::vector<std::pair<size_t, size_t>> rowKeepRanges(const std::string &buffer, 
             keep.emplace_back(rowBase, header);
             break;
         }
+        case Pdb::PAGE_TYPE_KEYS:
+        case Pdb::PAGE_TYPE_COLORS: {
+            const size_t header = rowBase + KeyOrColourRowNameOffset;
+            if (header > bound || !addString(header, header)) {
+                return wholeExtent;
+            }
+            keep.emplace_back(rowBase, header);
+            break;
+        }
         default:
-            // Including keys: key_row is id + id2 + name, a shape this
-            // has already been burned by getting wrong.
             return wholeExtent;
         }
     } catch (const std::exception &) {
@@ -1336,6 +1345,29 @@ int PdbRowWriter::overwriteAllTagNames(const std::function<std::string(size_t)> 
 int PdbRowWriter::overwriteAllNames(NameTable table, const std::function<std::string(size_t)> &placeholder,
                                     int *rowsLeftAlone)
 {
+    return overwriteOtherNames(table, nullptr, placeholder, rowsLeftAlone);
+}
+
+int PdbRowWriter::overwriteTrackLibraryNumbers()
+{
+    if (m_format != Format::Export) {
+        return 0;
+    }
+    int changed = 0;
+    for (const TrackLibraryNumber &track : trackLibraryNumbers(m_buffer)) {
+        if (track.number == 0 || track.number == track.trackId) {
+            continue;
+        }
+        writeU32LE(m_buffer, track.at, track.trackId);
+        m_editedPageIndices.insert(static_cast<uint32_t>(track.at / readU32LE(m_buffer, HeaderLenPageOffset)));
+        ++changed;
+    }
+    return changed;
+}
+
+int PdbRowWriter::overwriteOtherNames(NameTable table, const std::function<bool(const std::string &)> &keep,
+                                      const std::function<std::string(size_t)> &placeholder, int *rowsLeftAlone)
+{
     *rowsLeftAlone = 0;
     // None of these tables exist in an exportExt.pdb, and the check that
     // would rule them out cannot be trusted there: `type` and `type_ext`
@@ -1364,6 +1396,12 @@ int PdbRowWriter::overwriteAllNames(NameTable table, const std::function<std::st
         break;
     case NameTable::Playlists:
         pageType = Pdb::PAGE_TYPE_PLAYLIST_TREE;
+        break;
+    case NameTable::Keys:
+        pageType = Pdb::PAGE_TYPE_KEYS;
+        break;
+    case NameTable::Colours:
+        pageType = Pdb::PAGE_TYPE_COLORS;
         break;
     }
 
@@ -1397,6 +1435,18 @@ int PdbRowWriter::overwriteAllNames(NameTable table, const std::function<std::st
         }
     }
 
+    if (keep) {
+        std::set<size_t> kept;
+        for (const KeyOrColourName &row : keyAndColourNames(m_buffer)) {
+            if (row.isKey == (table == NameTable::Keys) && row.name && keep(*row.name)) {
+                kept.insert(row.rowAt);
+            }
+        }
+        rows.erase(std::remove_if(rows.begin(), rows.end(),
+                                  [&kept](const FoundRow &row) { return kept.count(row.rowBodyOffset) > 0; }),
+                   rows.end());
+    }
+
     int replaced = 0;
     for (size_t i = 0; i < rows.size(); ++i) {
         size_t nameAt = rows[i].rowBodyOffset + SimpleNameRowNameOffset;
@@ -1406,6 +1456,8 @@ int PdbRowWriter::overwriteAllNames(NameTable table, const std::function<std::st
             nameAt = artistNameAbsOffset(m_buffer, rows[i].rowBodyOffset);
         } else if (table == NameTable::Playlists) {
             nameAt = rows[i].rowBodyOffset + PlaylistTreeNameOffset;
+        } else if (table == NameTable::Keys || table == NameTable::Colours) {
+            nameAt = rows[i].rowBodyOffset + KeyOrColourRowNameOffset;
         }
         // Bounded to the row's own page, before anything is written:
         // every one of those offsets is read out of the file. See
