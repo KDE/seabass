@@ -247,6 +247,7 @@ set(SEABASS_GUI_SOURCES
     library_fingerprint_reader.hpp
     library_fingerprint_reader.cpp
     stick_backup_paths.hpp
+    target_refusal.hpp
     future_result.hpp
     async_request.hpp
     stick_events.hpp

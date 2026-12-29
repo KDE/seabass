@@ -21,6 +21,7 @@
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/future_result.hpp"
 #include "gui/stick_events.hpp"
+#include "gui/target_refusal.hpp"
 #include "gui/write_guard.hpp"
 #include "infrastructure/engine/engine_restore_check.hpp"
 #include "infrastructure/media/media_factory.hpp"
@@ -101,6 +102,7 @@ struct RestoreStickBackupController::AnalyzeResult
     // the drive it is about to write is still that one.
     QString targetRoot;
     QString targetIdentifier;
+    application::StickIdentity target;
 };
 
 struct RestoreStickBackupController::RestoreResult
@@ -343,6 +345,7 @@ void RestoreStickBackupController::analyze(const QString &targetRoot)
             // in restore(), so the two can only differ if the drive does.
             result->targetIdentifier = QString::fromStdString(
                 infrastructure::system::readStickHardwareInfo(targetRoot.toStdString(), std::string()).stickIdentifier);
+            result->target = EditSessionRegistry::freshStickIdentityAt(targetRoot);
         }
         cancel.throwIfCancelled();
         result->preview = RestoreStickBackup::preview(options);
@@ -396,6 +399,7 @@ void RestoreStickBackupController::onAnalyzeFinished(const std::shared_ptr<Analy
         if (result->targetGiven) {
             m_analyzedTargetRoot = result->targetRoot;
             m_analyzedTargetIdentifier = result->targetIdentifier;
+            m_analyzedTarget = result->target;
         }
         if (!p.error.empty()) {
             setErrorMessage(QString::fromStdString(p.error));
@@ -518,6 +522,19 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
             break;
         }
     }
+    // The writing takes a while, and so does the comparing before it: asked
+    // on the worker, of the system itself. A drive that is gone is the
+    // restore's own to say, which waits for it.
+    options.targetRefusal = [picked = confirmed ? EditSessionRegistry::instance()->stickIdentityAt(targetRoot)
+                                                : m_analyzedTarget,
+                             targetRoot, root = options.targetRoot, label = QString::fromStdString(options.targetLabel)] {
+        std::error_code ec;
+        if (!fs::is_directory(root, ec)) {
+            return std::string();
+        }
+        return targetRefusal(picked, EditSessionRegistry::freshStickIdentityAt(targetRoot), label, TargetPickedIn::DriveList)
+            .toStdString();
+    };
     QPointer<RestoreStickBackupController> self(this);
     auto lastPost = std::make_shared<std::chrono::steady_clock::time_point>();
     options.onProgress = [self, lastPost](const RestoreProgress &progress) {

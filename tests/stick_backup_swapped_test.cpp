@@ -22,6 +22,7 @@
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "gui/clone_stick_controller.hpp"
+#include "gui/restore_stick_backup_controller.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_backup_controller.hpp"
@@ -473,6 +474,72 @@ void anotherTargetThanTheOnePicked()
     }
 }
 
+// The same for a restore (#626): the drive that was previewed is looked at
+// again before the first write and before the extras are removed.
+void anotherTargetThanTheOneRestoredTo()
+{
+    enum class When { Never, BeforeTheFirstWrite, BeforeTheExtrasGo, NoNumber, KnownLater };
+    // Never first: only as an undisturbed restore writes and removes here
+    // does "not touched" say anything.
+    for (const When when : {When::Never, When::BeforeTheFirstWrite, When::BeforeTheExtrasGo, When::NoNumber, When::KnownLater}) {
+        const std::string what = "restore, the target "
+            + std::string(when == When::Never                 ? "left alone"
+                          : when == When::BeforeTheFirstWrite ? "exchanged after Restore was pressed"
+                          : when == When::BeforeTheExtrasGo   ? "exchanged while it is written"
+                          : when == When::NoNumber            ? "without any number"
+                                                              : "with a number that can only be read later");
+        Fixture f;
+        f.backUpA(f.archive);
+        const fs::path target = f.root / "TARGET";
+        const fs::path extra = target / "of-this-stick.txt";
+        const fs::path library = target / "PIONEER" / "rekordbox" / "export.pdb";
+        writeFile(extra, "keep me");
+        std::atomic<bool> pressed = false;
+        seabass::gui::EditSessionRegistry::setStickIdentityProbeForTesting([&pressed, when, target, library](const QString &root) {
+            char id = '-';
+            if (seabass::gui::pathFromQString(root) == target) {
+                const bool other = (when == When::BeforeTheFirstWrite && pressed)
+                    || (when == When::BeforeTheExtrasGo && fs::exists(library));
+                const bool none = when == When::NoNumber || (when == When::KnownLater && !pressed);
+                id = none ? '-' : other ? 'O' : 'T';
+            }
+            StickIdentity stick;
+            stick.filesystemUuid = id == '-' ? std::string() : std::string("uuid-") + id;
+            return stick;
+        });
+        seabass::gui::RestoreStickBackupController page;
+        const auto wait = [&page](const std::function<bool()> &done) {
+            for (int i = 0; i < 3000 && (page.busy() || !done()); ++i) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents);
+                QThread::msleep(10);
+            }
+            assert(!page.busy() && done());
+        };
+        page.setArchivePath(pathToQString(f.archive));
+        page.analyze(pathToQString(target));
+        wait([&page] { return !page.preview().isEmpty(); });
+        pressed = true;
+        page.restore(pathToQString(target), true);
+        wait([&page] { return !page.errorMessage().isEmpty() || !page.statusMessage().isEmpty(); });
+        const QString why = page.errorMessage();
+        const std::string said = " (" + why.toStdString() + " | " + page.statusMessage().toStdString() + ")";
+        if (when == When::Never || when == When::NoNumber) {
+            expect(why.isEmpty() && fs::exists(library) && !fs::exists(extra), what + ": restored, and the extra is gone" + said);
+        } else if (when == When::BeforeTheExtrasGo) {
+            expect(fs::exists(library) && fs::exists(extra), what + ": nothing is removed" + said);
+            expect(why.contains(QStringLiteral("Nothing was removed")) && why.contains(QStringLiteral("start again")),
+                   what + ": said, with a way on" + said);
+        } else {
+            expect(!fs::exists(library) && !fs::exists(target / "Contents") && fs::exists(extra), what + ": not touched" + said);
+            expect(why.contains(QStringLiteral("The target was not touched."))
+                       && why.contains(QStringLiteral("in the list of drives"))
+                       && why.contains(when == When::KnownLater ? QStringLiteral("could not make sure") : QStringLiteral("Another stick is where")),
+                   what + ": said, with a way on" + said);
+        }
+        seabass::gui::EditSessionRegistry::setStickIdentityProbeForTesting({});
+    }
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -495,6 +562,7 @@ int main(int argc, char **argv)
     pulledDuringTheWalk();
     pulledDuringAClone();
     anotherTargetThanTheOnePicked();
+    anotherTargetThanTheOneRestoredTo();
 
     fs::remove_all(sandbox, ec);
     assert(failures == 0);
