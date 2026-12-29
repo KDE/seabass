@@ -424,6 +424,27 @@ void leftWithALogBeforeTheCovers()
     expectNotNotedAsOurs(c, summary, "C", what);
 }
 
+// A backup without an Engine library, restored onto a stick with another name
+// that has one: that library is the stick's own, and stays as it is.
+void aLibraryTheBackupDoesNotHold()
+{
+    const std::string what = "an Engine library the backup does not hold: ";
+    Case c("not_in_the_backup");
+    fs::remove_all(c.stick / "Engine Library");
+    fs::remove_all(c.backup.archivePath.parent_path());
+    require(BackupStick::execute(c.backup).status == BackupOutcomeStatus::Complete, "a backup without an Engine library");
+    createEngineDb(c.main);
+    plantPlayerCoverLinks(c.target, "THEIRS", 3, 2);
+    fs::last_write_time(c.main, stick_backup::fromUnixSeconds(1'700'000'900));
+    const auto before = setOn(c.main);
+    const auto timeBefore = fs::last_write_time(c.main);
+    const RestoreSummary summary = c.restore("C");
+    expect(summary.filesWritten > 0, what + "the backup is restored");
+    expect(setOn(c.main) == before && fs::last_write_time(c.main) == timeBefore, what + "not a byte of it changes");
+    expect(summary.coversCopied == 0 && summary.coverLinksRenamed == 0 && warnings(summary, "covers") == 0,
+           what + "and nothing is said of its covers");
+}
+
 // Another program once the library is known to be the restored one, and
 // between the copied covers and the renamed links: it waits for all of it,
 // or what this step writes goes on top of its change.
@@ -714,6 +735,7 @@ int main(int argc, char **argv)
         writtenIntoAnEarlierRestoresLibrary();
         writtenAfterTheCoversOfAnEarlierRestore();
         leftWithALogBeforeTheCovers();
+        aLibraryTheBackupDoesNotHold();
         nobodyDuringTheStep();
         writtenRightAfterTheCommit();
         writtenAfterTheCovers(false);

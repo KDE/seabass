@@ -3915,7 +3915,9 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     if (notReadBack) {
         noteLibraryNotRead();
         std::erase(summary.librariesKept, domain::product_names::kEngineDjLibrary);
-    } else if (makesCoversLabelProof(options, *opened.manifest) && !engineSetNotPlaced
+    } else if (makesCoversLabelProof(options, *opened.manifest) && engineMain != nullptr && !engineSetNotPlaced
+        // Only the backup's library: one the stick has and the backup does
+        // not is no part of the restore.
         && fs::is_regular_file(longPathSafe(targetDatabase), ec)) {
         // Still writing, as far as the steps a page shows go: a write,
         // and one that only some restores make.
