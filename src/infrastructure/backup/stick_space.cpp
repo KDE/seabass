@@ -62,6 +62,7 @@ std::uint64_t catalogBytes(const fs::path &stickRoot)
         "Engine Library/Database2/m.db",
         "Seabass/rekordbox-baseline.tsv.gz",
         "Seabass/rekordbox-baseline-more.tsv.gz",
+        "Seabass/engine-my-tags.tsv",
     };
     std::uint64_t total = 0;
     std::error_code ec;

@@ -121,7 +121,7 @@ ChangeOutcome CreateEnginePlaylistChange::apply(SaveContext &ctx)
         // was built from, so the ids spelling m_path are listed rather than
         // one resolved by titles. Counting them is safe: none creates, one
         // skips, several refuse, and nothing is written on a count alone.
-        const size_t existing = infrastructure::engine::enginePlaylistIdsAtPath(root, m_path).size();
+        const size_t existing = djsEnginePlaylistsAtPath(session, m_path).size();
         if (existing == 1) {
             ctx.log().record(label + ": Engine has the playlist \"" + m_path + "\" already; nothing to create");
             return ChangeOutcome::skip();
@@ -142,7 +142,7 @@ ChangeOutcome CreateEnginePlaylistChange::apply(SaveContext &ctx)
                                                                     label);
         // The created playlist, by its id, must be the one playlist the path
         // spells now.
-        if (infrastructure::engine::enginePlaylistIdsAtPath(root, m_path) != std::vector<std::int64_t>{id}) {
+        if (djsEnginePlaylistsAtPath(session, m_path) != std::vector<std::int64_t>{id}) {
             return ChangeOutcome::failure(
                 QStringLiteral("Engine does not name exactly one playlist %1 after creating it.").arg(quotedPath(m_path)));
         }
@@ -224,12 +224,12 @@ ChangeOutcome RenameEnginePlaylistChange::apply(SaveContext &ctx)
         // The playlist to rename is found once, by its id, and written by it.
         // Only the spelled path is known for it (the titles are known for
         // the new place only), so every playlist spelling m_from is listed.
-        const auto fromIds = infrastructure::engine::enginePlaylistIdsAtPath(root, m_from);
+        const auto fromIds = djsEnginePlaylistsAtPath(session, m_from);
         if (fromIds.empty()) {
             // "Is anything at the new path?" is a question about the path
             // alone, so a count is right here: exactly one there, and none
             // at m_from, is the rename already done. Nothing is written.
-            const auto there = infrastructure::engine::enginePlaylistIdsAtPath(root, m_to);
+            const auto there = djsEnginePlaylistsAtPath(session, m_to);
             if (there.size() == 1 && (m_engineId == 0 || there.front() == m_engineId)) {
                 ctx.log().record(label + ": Engine has \"" + m_to + "\" and no \"" + m_from + "\"; already renamed");
                 return ChangeOutcome::skip();
@@ -264,6 +264,10 @@ ChangeOutcome RenameEnginePlaylistChange::apply(SaveContext &ctx)
         if (m_toTitles.empty()) {
             return ChangeOutcome::failure(titlesUnknown(m_to));
         }
+        if (m_toTitles.size() > 1) {
+            // Never into the tags' folders (#369); throws.
+            (void)djsEnginePlaylistsByTitles(session, {m_toTitles.begin(), m_toTitles.end() - 1});
+        }
         const std::string why = infrastructure::engine::engineRenameRefusal(root, m_from, m_toTitles);
         if (!why.empty()) {
             return ChangeOutcome::failure(QStringLiteral("The playlist %1 was not renamed to %2: Engine %3.")
@@ -286,7 +290,7 @@ ChangeOutcome RenameEnginePlaylistChange::apply(SaveContext &ctx)
         // After the rename the same playlist, by id, is the one at the new
         // path, and nothing is left at the old one.
         if (!infrastructure::engine::enginePlaylistIdsAtPath(root, m_from).empty()
-            || infrastructure::engine::enginePlaylistIdsAtPath(root, m_to) != std::vector<std::int64_t>{fromId}) {
+            || djsEnginePlaylistsAtPath(session, m_to) != std::vector<std::int64_t>{fromId}) {
             return ChangeOutcome::failure(QStringLiteral("Engine does not read %1 as renamed to %2 after renaming it.")
                                               .arg(quotedPath(m_from), quotedPath(m_to)));
         }
@@ -338,7 +342,7 @@ public:
             // path prefix, which a "/" inside a title would satisfy for
             // another playlist. Several spelling the path are left to the
             // delete below, which refuses them.
-            const auto ids = infrastructure::engine::enginePlaylistIdsAtPath(session.writeRoot(), m_path);
+            const auto ids = djsEnginePlaylistsAtPath(session, m_path);
             if (ids.size() == 1 && m_engineId != 0 && ids.front() != m_engineId) {
                 return ChangeOutcome::failure(
                     QStringLiteral("Seabass did not delete %1: Engine has another playlist there than when the stick was "

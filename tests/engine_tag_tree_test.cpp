@@ -19,7 +19,10 @@
 //  7. Deletes: a tag with a playlist of the DJ's inside stays and is theirs.
 //  8. A tag the DJ renamed on the player is theirs, and is made again.
 //  9. rekordbox gets a playlist "My Tags": the tree gives up the name.
-// 10. A smart playlist filed under a tag keeps the tag's title.
+// 10. A smart playlist filed under a tag keeps the tag's title and place, and
+//     the tag stays the one it was renamed to.
+// 11. Names with a "/", so that two playlists spell one path: renamed, moved.
+// 12. The DJ's edits by a path never find one of the tags' playlists.
 
 #include <algorithm>
 #include <cstdint>
@@ -505,6 +508,71 @@ int main(int argc, char **argv)
         require(!hasTag(stick, {"Genre", "Deep"})
                     && sql(stick.db, "SELECT count(*) FROM Playlist WHERE title = 'House';") == Rows{{"1"}},
                 "10: deleted, it stays as the DJ's");
+    }
+
+    {
+        // Moved in rekordbox, kept in its old category by the smart playlist;
+        // then that category is renamed.
+        const Stick stick = makeStick(fixture, "smart, moved");
+        apply(stick, wholeTree());
+        sql(stick.db, "INSERT INTO Smartlist (listUuid, title, parentPlaylistPath, nextPlaylistPath, nextListUuid, rules) "
+                      "VALUES ('u', 'Smart', 'My Tags;Genre;House;', '', '', '');");
+        const std::int64_t house = idOf(stick, House);
+        EngineTagTreeEdits move;
+        move.renamedTags = {{House, {"Mood", "House"}}};
+        apply(stick, move);
+        sql(stick.db, "DELETE FROM Smartlist;");
+        EngineTagTreeEdits rename;
+        rename.renamedCategories = {{"Genre", "Style"}};
+        apply(stick, rename);
+        require(idOf(stick, {"Mood", "House"}) == house && !hasTag(stick, {"Style", "House"})
+                    && hasTag(stick, {"Style", "Techno"}),
+                "10: it is the other category's tag still");
+
+        sql(stick.db, "INSERT INTO Smartlist (listUuid, title, parentPlaylistPath, nextPlaylistPath, nextListUuid, rules) "
+                      "VALUES ('u', 'Smart', 'My Tags;', '', '', '');");
+        EngineTagTreeEdits edits;
+        edits.categories = {"Style"};
+        edits.rekordboxTopTitles = {"My Tags"};
+        require(apply(stick, edits).topInTheWay == "My Tags", "10: a top that cannot give up its name is said");
+    }
+
+    {
+        // 11. Two that spell one path, by a "/" in their names.
+        const Stick stick = makeStick(fixture, "slashes");
+        engine::createEnginePlaylist(stick.library, {"My Tags/Genre/Deep"}, true);
+        EngineTagTreeEdits edits;
+        edits.categories = {"Genre", "Genre/House"};
+        edits.tags = {{"Genre", "House/Deep"}, {"Genre/House", "Dub"}, {"Genre", "Dub"}};
+        apply(stick, edits);
+        EngineTagTreeEdits renames;
+        renames.renamedTags = {{{"Genre/House", "Dub"}, {"Genre/House", "Deep"}}, {{"Genre", "Dub"}, {"Genre", "Deep"}}};
+        apply(stick, renames);
+        require(titlesOf(stick, {"Genre/House", "Deep"}) == Titles{"My Tags", "Genre/House", "Deep"}
+                    && titlesOf(stick, {"Genre", "Deep"}) == Titles{"My Tags", "Genre", "Deep"},
+                "11: renamed, each in its own category");
+        EngineTagTreeEdits move;
+        move.renamedTags = {{{"Genre", "House/Deep"}, {"Genre/House", "House/Deep"}}};
+        move.renamedCategories = {{"Genre", "Genre/House/House"}};
+        apply(stick, move);
+        require(titlesOf(stick, {"Genre/House", "House/Deep"}) == Titles{"My Tags", "Genre/House", "House/Deep"}
+                    && hasTag(stick, {"Genre/House/House", "Deep"}),
+                "11: moved, and a category renamed to what others spell");
+        requireChains(stick, "11");
+
+        // 12. What an edit of the DJ's finds.
+        const auto mine = engine::createEnginePlaylist(stick.library, {"My Tags", "Mine"}, true);
+        const auto root = engine::enginePlaylistIdsByTitles(stick.library, {"My Tags"});
+        require(engine::withoutTagLists(stick.library, stick.library, {mine, root.front()}, "x") == Ids{mine}
+                    && engine::withoutTagLists(stick.library, stick.library, {}, "x").empty(),
+                "12: theirs alone");
+        bool refused = false;
+        try {
+            engine::withoutTagLists(stick.library, stick.library, root, "My Tags");
+        } catch (const std::runtime_error &e) {
+            refused = std::string(e.what()).find("Sync after rekordbox Export") != std::string::npos;
+        }
+        require(refused, "12: ours is refused, saying what to do");
     }
 
     std::cout << "engine_tag_tree_test: all passed\n";

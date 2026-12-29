@@ -300,6 +300,7 @@ private:
         } else if (m_reserved.contains(m_lists.at(*root).title)) {
             // rekordbox has a playlist of that name now, and it comes to Engine.
             place({{*root, 0, {}, RootTitle}});
+            m_written.topInTheWay = m_reserved.contains(m_lists.at(*root).title) ? m_lists.at(*root).title : std::string();
         }
     }
 
@@ -321,8 +322,21 @@ private:
     // still has waits for that one; two that swap go by a title in between.
     void place(std::vector<Placement> pending)
     {
+        // Which tag each is for, now. A renamed category's tags go along, by
+        // the name and not by the folder they are in: one a smart playlist
+        // kept in its old category is no tag of that one any more.
+        std::map<std::string, std::string> categories;
         for (const Placement &placement : pending) {
-            rename(placement);
+            EngineTagList &list = m_lists.at(placement.id);
+            if (list.role == Role::Category) {
+                categories.emplace(list.tag.category, placement.tag.category);
+            }
+            list.tag = placement.tag;
+        }
+        for (auto &[id, list] : m_lists) {
+            if (const auto to = categories.find(list.tag.category); list.role == Role::Tag && to != categories.end()) {
+                list.tag.category = to->second;
+            }
         }
         std::erase_if(pending, [&](const Placement &placement) {
             const int smart = engineSmartlistsFiledUnder(m_root, placement.id);
@@ -361,25 +375,11 @@ private:
         }
     }
 
-    // Which tag a playlist is for, its own tags with a category.
-    void rename(const Placement &placement)
-    {
-        EngineTagList &list = m_lists.at(placement.id);
-        if (list.role == Role::Category) {
-            for (auto &[id, below] : m_lists) {
-                if (below.role == Role::Tag && below.parentId == list.id) {
-                    below.tag.category = placement.tag.category;
-                }
-            }
-        }
-        list.tag = placement.tag;
-    }
-
     void move(std::int64_t id, std::int64_t parentId, const std::string &title)
     {
         std::vector<std::string> titles = titlesOf(parentId);
         titles.push_back(title);
-        renameEnginePlaylistById(m_root, id, titles, &m_written.notes);
+        renameEnginePlaylistById(m_root, id, titles, &m_written.notes, /*spellingMayRepeat=*/true);
         EngineTagList &list = m_lists.at(id);
         list.title = title;
         list.parentId = parentId;
@@ -427,7 +427,7 @@ std::set<std::int64_t> EngineTagLists::ids() const
     return out;
 }
 
-EngineTagLists engineTagLists(const std::string &engineLibraryPath, const std::string &databaseRoot)
+EngineTagLists engineTagLists(const std::string &engineLibraryPath, const std::string &databaseRoot, std::string *error)
 {
     EngineTagLists out;
     try {
@@ -442,10 +442,30 @@ EngineTagLists engineTagLists(const std::string &engineLibraryPath, const std::s
         const Library library = readLibrary(databaseRoot);
         out.lists = domain::tagListsThatCount(marks, library.uuid, library.rows);
         out.hidden = domain::tagListsToHide(out.lists, library.rows);
-    } catch (const std::exception &) {
+    } catch (const std::exception &e) {
+        if (error) {
+            *error = e.what();
+        }
         return {};
     }
     return out;
+}
+
+std::vector<std::int64_t> withoutTagLists(const std::string &engineLibraryPath, const std::string &databaseRoot,
+                                          std::vector<std::int64_t> ids, const std::string &named)
+{
+    if (ids.empty()) {
+        return ids;
+    }
+    const std::set<std::int64_t> tags = engineTagLists(engineLibraryPath, databaseRoot).ids();
+    std::erase_if(ids, [&](std::int64_t id) { return tags.contains(id); });
+    if (ids.empty()) {
+        throw std::runtime_error("Seabass keeps rekordbox's My Tags in Engine's \"" + named
+                                 + "\", so it was left as it is. Choose another name or folder. If rekordbox has a "
+                                   "playlist folder of that name, run Sync after rekordbox Export first: it gives the "
+                                   "tags' folder another name.");
+    }
+    return ids;
 }
 
 std::vector<EngineTagList> engineTagListsNow(const domain::EngineTagMarks &marks, const std::string &databaseRoot,

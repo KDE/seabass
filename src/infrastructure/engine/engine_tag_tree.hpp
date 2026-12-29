@@ -32,8 +32,17 @@ struct EngineTagLists
 // the stick's marks, the rows read from the library at `databaseRoot`: that
 // same folder, a read copy of it or a save's scratch copy. For reading: marks
 // or rows that do not read are none, and then the playlists are the DJ's like
-// any other. Never throws. Opens nothing on a stick without marks.
-EngineTagLists engineTagLists(const std::string &engineLibraryPath, const std::string &databaseRoot);
+// any other, and `error`, when given, says why. Never throws. Opens nothing on
+// a stick without marks.
+EngineTagLists engineTagLists(const std::string &engineLibraryPath, const std::string &databaseRoot,
+                              std::string *error = nullptr);
+
+// For an edit that found playlists by a path or by titles: `ids` without the
+// tags' ones. Where only those were found it throws, in words for the DJ:
+// `named` leads to a playlist Seabass keeps, and nothing of theirs goes there.
+// None found is none.
+std::vector<std::int64_t> withoutTagLists(const std::string &engineLibraryPath, const std::string &databaseRoot,
+                                          std::vector<std::int64_t> ids, const std::string &named);
 
 // The same for a save, which must not take marks it cannot read for none:
 // from `marks`, read by the caller. Throws when the rows do not read.
@@ -49,6 +58,9 @@ struct EngineTagTreeWritten
     int changed = 0;
     // What was done otherwise than asked, and why, for the save log.
     std::vector<std::string> notes;
+    // The top's title when rekordbox has a playlist of that name and the top
+    // could not give it up: a smart playlist is filed under it.
+    std::string topInTheWay;
 };
 
 // Does `edits` to the tree `lists` (engineTagListsNow()) in the library at

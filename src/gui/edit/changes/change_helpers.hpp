@@ -500,6 +500,14 @@ infrastructure::rekordbox::PdbRowWriter &sharedPdbRows(SaveContext &ctx, const F
 // other shared() resources when a change goes back.
 infrastructure::engine::EngineTrackFileIndex &sharedEngineTrackFiles(SaveContext &ctx, const FormatWriteSession &session);
 
+// Engine's playlists at a path, or with these titles, for an edit of the
+// DJ's in the library `session` writes: without the ones Seabass keeps
+// rekordbox's My Tags in (#369). Throws, in words for the DJ, where only such
+// a one is there (infrastructure::engine::withoutTagLists()).
+std::vector<std::int64_t> djsEnginePlaylistsAtPath(const FormatWriteSession &session, const std::string &path);
+std::vector<std::int64_t> djsEnginePlaylistsByTitles(const FormatWriteSession &session,
+                                                     const std::vector<std::string> &titles);
+
 // What an edit hands those lookups, and the ones in OneLibrary, so a row
 // the stick cannot tell to be its file's is never written (#479): cleared
 // at each call, with the folders one change of the save listed kept for the

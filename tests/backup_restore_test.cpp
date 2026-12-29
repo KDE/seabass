@@ -596,12 +596,15 @@ int main()
         const fs::path record = f.target / "Seabass" / "rekordbox-baseline.tsv.gz";
         writeFile(companion, "the companion of a later save", 1'700'600'000);
         writeFile(record, "a record of a later save", 1'700'600'000);
+        const fs::path tagLists = f.target / "Seabass" / "engine-my-tags.tsv";
+        writeFile(tagLists, "the My Tags' playlists of a later m.db", 1'700'600'000);
         writeFile(f.target / "Contents" / "extra.mp3", pseudoRandom(1000, 9), 1'700'600'001);
         RestoreSummary overlay = RestoreStickBackup::execute(f.restore);
         assert(overlay.status == RestoreSummary::Status::Restored && overlay.warnings.empty());
         assert(!fs::exists(companion) && "the backup has no companion: the restore takes the stick's away");
         assert(fs::exists(f.target / "Contents" / "extra.mp3") && "every other extra stays in an overlay");
         assert(!fs::exists(record) && "the record the backup lacks goes with it (#476)");
+        assert(!fs::exists(tagLists) && "and the list of an Engine library that is replaced (#369)");
 
         // A backup that holds a companion: its copy is what the stick has after.
         writeFile(f.stick / "Seabass" / "rekordbox-baseline-more.tsv.gz", "the backup's companion", 1'700'000'010);

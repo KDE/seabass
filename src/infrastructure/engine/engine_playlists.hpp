@@ -409,8 +409,12 @@ std::int64_t createEnginePlaylist(const std::string &engineLibraryPath, const st
 // spelling, #331, or the one folder spelled like the titles' parent, a
 // library made before #327), a line saying so goes to `notes` for the
 // caller's save log; to std::cerr when notes is null.
+// `spellingMayRepeat`: everything goes by the titles alone, and another
+// playlist may spell the new path, or a child's: for the tags' playlists
+// (engine_tag_tree.hpp), which nobody finds by a path.
 bool renameEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId,
-                              const std::vector<std::string> &toTitles, std::vector<std::string> *notes = nullptr);
+                              const std::vector<std::string> &toTitles, std::vector<std::string> *notes = nullptr,
+                              bool spellingMayRepeat = false);
 
 // How many smart playlists (the Smartlist table, Engine 3) are filed by
 // a path at or below the playlist with this id, found by its parent chain: Engine keeps a smart playlist's place

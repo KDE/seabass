@@ -34,6 +34,7 @@
 #include "gui/edit/save_context.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/engine/engine_tag_tree.hpp"
 #include "infrastructure/local/engine_folder_marks.hpp"
 #include "infrastructure/local/playlist_tracks_children_file.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -344,9 +345,9 @@ std::optional<uint32_t> pdbPlaylistId(const infrastructure::rekordbox::PdbRowWri
 // The Engine id of the one playlist spelled `path`, resolved once so the
 // writes that follow go by id (#324); nullopt when there is none. Throws,
 // saying so, when several are spelled so.
-std::optional<std::int64_t> engineListIdOf(const std::string &library, const std::string &path)
+std::optional<std::int64_t> engineListIdOf(const FormatWriteSession &session, const std::string &path)
 {
-    const auto ids = infrastructure::engine::enginePlaylistIdsAtPath(library, path);
+    const auto ids = djsEnginePlaylistsAtPath(session, path);
     if (ids.size() > 1) {
         throw std::runtime_error("Engine has " + std::to_string(ids.size()) + " playlists named \"" + path
                                  + "\", so it is not clear which one is meant and nothing was written. Rename one of "
@@ -3454,7 +3455,7 @@ QStringList createPlaylistByTitlesIn(SaveContext &ctx, const QString &pioneerRoo
     if (libraries.contains(QStringLiteral("engine"))) {
         FormatWriteSession &session =
             sharedFormatWriteSession(ctx, "engine", enginePath.toStdString(), itemCountHint, label);
-        const auto there = infrastructure::engine::enginePlaylistIdsByTitles(session.writeRoot(), titles);
+        const auto there = djsEnginePlaylistsByTitles(session, titles);
         if (there.size() > 1) {
             throw twice(productName(domain::product_names::kEngineDj).toUtf8().constData());
         }
@@ -3601,6 +3602,16 @@ std::int64_t createEnginePlaylistMarkingFolders(SaveContext &ctx, const std::str
         const std::vector<std::string> prefix(titles.begin(), titles.begin() + static_cast<std::ptrdiff_t>(i + 1));
         existed[i] = !engine::enginePlaylistIdsByTitles(writeRoot, prefix).empty();
     }
+    // Nothing of the DJ's goes into the playlists of rekordbox's My Tags
+    // (#369): the lowest level that is there is where the new one goes.
+    for (std::size_t i = titles.size(); i-- > 0;) {
+        if (existed[i]) {
+            const std::vector<std::string> there(titles.begin(), titles.begin() + static_cast<std::ptrdiff_t>(i + 1));
+            (void)engine::withoutTagLists(enginePath, writeRoot, engine::enginePlaylistIdsByTitles(writeRoot, there),
+                                          joinedTitles(there));
+            break;
+        }
+    }
     const EngineMarksLocation loc = engineMarksLocationOrThrow(enginePath, whatFor);
     // Read strictly and prune what no longer matches its row BEFORE the
     // create, inside the save and under the stick lock: a stale mark whose
@@ -3739,7 +3750,7 @@ QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const
         // Only a path is known for "is anything there already?", so the one
         // playlist spelled so is looked for by its id: none creates, one
         // skips, several throw (twins are refused, nothing is written).
-        const bool there = engineListIdOf(session.writeRoot(), playlist).has_value();
+        const bool there = engineListIdOf(session, playlist).has_value();
         if (!there && onlyLook) {
             created << QStringLiteral("engine");
         } else if (!there && byTitles) {
@@ -3761,7 +3772,7 @@ QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const
                 // by engineListIdOf. Its titles come from that row, so the
                 // new playlist goes into the folder the id names even when
                 // its spelling also reads as another chain of folders.
-                const auto folder = engineListIdOf(session.writeRoot(), parent);
+                const auto folder = engineListIdOf(session, parent);
                 if (!folder) {
                     throw std::runtime_error("Engine has no folder \"" + parent + "\" to create \"" + name + "\" in");
                 }
@@ -4269,7 +4280,7 @@ ChangeOutcome DeletePlaylistChange::apply(SaveContext &ctx)
         if (m_libraries.contains(QStringLiteral("engine"))) {
             FormatWriteSession &session =
                 sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), m_itemCountHint, m_label);
-            engineListId = engineListIdOf(session.writeRoot(), m_playlist);
+            engineListId = engineListIdOf(session, m_playlist);
             if (engineListId && m_path) {
                 const auto nodes = infrastructure::engine::listEnginePlaylistsInPlayerOrder(session.writeRoot());
                 const auto node = std::find_if(nodes.begin(), nodes.end(),
@@ -4565,7 +4576,7 @@ QStringList onlyWhereItIs(SaveContext &ctx, const QString &changeId, const QStri
         if (libraries.contains(QStringLiteral("engine"))) {
             FormatWriteSession &session =
                 sharedFormatWriteSession(ctx, "engine", enginePath.toStdString(), 1, label);
-            const auto id = engineListIdOf(session.writeRoot(), playlist);
+            const auto id = engineListIdOf(session, playlist);
             if (id && !only.path) {
                 for (const auto &node : infrastructure::engine::listEnginePlaylists(session.writeRoot())) {
                     if (node.path == playlist) {
@@ -4573,7 +4584,7 @@ QStringList onlyWhereItIs(SaveContext &ctx, const QString &changeId, const QStri
                     }
                 }
             } else if (id) {
-                const auto ours = infrastructure::engine::enginePlaylistIdsByTitles(session.writeRoot(), titles);
+                const auto ours = djsEnginePlaylistsByTitles(session, titles);
                 if (std::find(ours.begin(), ours.end(), *id) == ours.end()) {
                     others << QStringLiteral("engine");
                 }
@@ -4674,7 +4685,7 @@ int followShownOrder(SaveContext &ctx, const QString &changeId, const QString &s
     std::vector<std::int64_t> engineTracks;
     if (libraries.contains(QStringLiteral("engine"))) {
         engineSession = &sharedFormatWriteSession(ctx, "engine", enginePath.toStdString(), 1, label);
-        engineList = engineListIdOf(engineSession->writeRoot(), playlist);
+        engineList = engineListIdOf(*engineSession, playlist);
         if (engineList) {
             try {
                 engineTracks = infrastructure::engine::engineTrackIdsInPlaylistById(engineSession->writeRoot(), *engineList);
@@ -4911,9 +4922,9 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
             std::optional<std::int64_t> listId;
             const std::vector<std::string> &engineTitles = titlesIn(QStringLiteral("engine"));
             if (engineTitles.empty()) {
-                listId = engineListIdOf(session.writeRoot(), m_playlist);
+                listId = engineListIdOf(session, m_playlist);
             } else {
-                const auto lists = infrastructure::engine::enginePlaylistIdsByTitles(session.writeRoot(), engineTitles);
+                const auto lists = djsEnginePlaylistsByTitles(session, engineTitles);
                 if (lists.size() > 1) {
                     throw std::runtime_error("Engine has more than one playlist titled \"" + joinedTitles(engineTitles)
                                              + "\" in one folder");
@@ -5489,7 +5500,7 @@ ChangeOutcome RemoveFromPlaylistChange::apply(SaveContext &ctx)
         }
         FormatWriteSession &engine =
             sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 1, RemoveLabel);
-        const auto engineId = engineListIdOf(engine.writeRoot(), m_playlist);
+        const auto engineId = engineListIdOf(engine, m_playlist);
         if (!engineId) {
             return std::nullopt;
         }
@@ -5575,7 +5586,7 @@ ChangeOutcome RemoveFromPlaylistChange::apply(SaveContext &ctx)
         if (libraries.contains(QStringLiteral("engine"))) {
             const std::string engine = m_enginePath.toStdString();
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", engine, 1, RemoveLabel);
-            const auto listId = engineListIdOf(session.writeRoot(), m_playlist);
+            const auto listId = engineListIdOf(session, m_playlist);
             // Relative to the stick's library folder, not the write root:
             // a save may write Engine through a scratch copy elsewhere.
             for (const std::int64_t id : engineIdsOf(ctx, sharedEngineTrackFiles(ctx, session), m_filePath)) {
@@ -5746,7 +5757,7 @@ ChangeOutcome MoveInPlaylistChange::apply(SaveContext &ctx)
         if (libraries.contains(QStringLiteral("engine"))) {
             const std::string engine = m_enginePath.toStdString();
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", engine, 1, MoveLabel);
-            const auto listId = engineListIdOf(session.writeRoot(), m_playlist);
+            const auto listId = engineListIdOf(session, m_playlist);
             if (!listId) {
                 leftAlone.push_back("Engine has no such playlist");
             } else {
@@ -5956,7 +5967,7 @@ ChangeOutcome PlaceInPlaylistChange::apply(SaveContext &ctx)
         if (libraries.contains(QStringLiteral("engine"))) {
             const std::string engine = m_enginePath.toStdString();
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", engine, 1, MoveLabel);
-            const auto listId = engineListIdOf(session.writeRoot(), m_playlist);
+            const auto listId = engineListIdOf(session, m_playlist);
             if (!listId) {
                 leftAlone.push_back("Engine has no such playlist");
             } else {
@@ -6211,9 +6222,9 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
             // from cutting the spelled path at a "/" (#324).
             // Or the one the titles name, where they are known.
             auto engineIds = m_titles.empty() ? std::vector<std::int64_t>()
-                                              : infrastructure::engine::enginePlaylistIdsByTitles(root, m_titles);
+                                              : djsEnginePlaylistsByTitles(session, m_titles);
             if (engineIds.empty()) {
-                engineIds = infrastructure::engine::enginePlaylistIdsAtPath(root, m_playlist);
+                engineIds = djsEnginePlaylistsAtPath(session, m_playlist);
             }
             const int atOld = static_cast<int>(engineIds.size());
             std::vector<std::string> engineTitles;
@@ -6930,11 +6941,11 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
                 sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 1, TreeMoveLabel);
             const std::string root = session.writeRoot();
             MovePlan &plan = enginePlan;
-            const auto ids = engine::enginePlaylistIdsByTitles(root, m_playlist);
+            const auto ids = djsEnginePlaylistsByTitles(session, m_playlist);
             const auto inTarget = [&](const std::string &leaf) {
                 auto titles = m_parent;
                 titles.push_back(leaf);
-                return engine::enginePlaylistIdsByTitles(root, titles);
+                return djsEnginePlaylistsByTitles(session, titles);
             };
             const std::string where = m_parent.empty() ? target : "\"" + target + "\"";
             ++looked;
@@ -6948,7 +6959,7 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
                 plan.id = ids.front();
                 plan.write = true;
                 if (!m_parent.empty()) {
-                    const auto parents = engine::enginePlaylistIdsByTitles(root, m_parent);
+                    const auto parents = djsEnginePlaylistsByTitles(session, m_parent);
                     const bool inside = m_parent.size() >= m_playlist.size()
                                         && std::equal(m_playlist.begin(), m_playlist.end(), m_parent.begin());
                     if (parents.empty()) {
@@ -8512,7 +8523,7 @@ ChangeOutcome CreateFolderChange::apply(SaveContext &ctx)
                 // too is a mix Seabass leaves as it is. An empty row is
                 // what rekordbox or OneLibrary call it, else undecided.
                 parentFits = false;
-                const auto parents = engine::enginePlaylistIdsByTitles(root, m_parent);
+                const auto parents = djsEnginePlaylistsByTitles(session, m_parent);
                 if (parents.empty()) {
                     refused.push_back("Engine DJ has no folder \"" + target + "\" to create it in; create that "
                                       + "folder there first");
@@ -8539,7 +8550,7 @@ ChangeOutcome CreateFolderChange::apply(SaveContext &ctx)
                 }
             }
             if (parentFits) {
-                const auto ids = engine::enginePlaylistIdsByTitles(root, engineTitles);
+                const auto ids = djsEnginePlaylistsByTitles(session, engineTitles);
                 engineWrite = ids.empty();
                 if (engineWrite && !engine::enginePlaylistIdsAtPath(root, spoken).empty()) {
                     refused.push_back(readsTheSame("Engine DJ", spoken));
@@ -8785,7 +8796,7 @@ ChangeOutcome DeleteFolderChange::apply(SaveContext &ctx)
             FormatWriteSession &session =
                 sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 1, FolderDeleteLabel);
             const std::string root = session.writeRoot();
-            const auto ids = engine::enginePlaylistIdsByTitles(root, m_titles);
+            const auto ids = djsEnginePlaylistsByTitles(session, m_titles);
             if (ids.empty()) {
                 leftAlone.push_back("Engine DJ has no such folder");
             } else if (ids.size() > 1) {

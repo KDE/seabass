@@ -85,7 +85,8 @@ struct EngineTagTreeEdits
     // Tags" among them keeps that name in Engine, and the tree takes another.
     std::vector<std::string> rekordboxTopTitles;
     // Every category and tag to be there, in rekordbox's order; one missing is
-    // made, last among its siblings.
+    // made, last among its siblings, as is one that moves. The order of those
+    // there already is not changed.
     std::vector<std::string> categories;
     std::vector<MyTagName> tags;
     // From the name it has in the tree now to its new one. A tag's may name
@@ -93,7 +94,9 @@ struct EngineTagTreeEdits
     // along and need not be named.
     std::vector<std::pair<std::string, std::string>> renamedCategories;
     std::vector<std::pair<MyTagName, MyTagName>> renamedTags;
-    // By the name in the tree now. One with something of the DJ's own in it
+    // By the name in the tree now. A tag's playlist goes with every track in
+    // it, those put in on the player too: whoever fills this in asks the DJ
+    // first where there are any. One with something of the DJ's own in it
     // (a playlist, a smart playlist) stays, and is the DJ's from then on.
     std::vector<std::string> deletedCategories;
     std::vector<MyTagName> deletedTags;

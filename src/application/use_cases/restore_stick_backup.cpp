@@ -2466,6 +2466,11 @@ namespace {
 // written or the record goes, at the same moment, unless it already is the
 // backup's. A backup that holds its own writes it afterwards, as any file;
 // if that write fails, the stick has no companion rather than a stale one.
+//
+// And so with the list of the Engine playlists that hold rekordbox's My Tags
+// (Seabass/engine-my-tags.tsv, #369), when Engine's m.db is written: it tells
+// them by their ids, which the older library may have given a playlist of the
+// DJ's.
 void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &plan,
                                 const std::set<std::string> &setsHeldOnTarget, RestoreSummary &summary)
 {
@@ -2477,13 +2482,19 @@ void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &p
     for (const char *database : {"PIONEER/rekordbox/export.pdb", "PIONEER/rekordbox/exportLibrary.db"}) {
         databases.insert(normalizedPathKey(database));
     }
-    databases.insert(normalizedPathKey(pathToGenericUtf8(engine::engineMainDatabasePath(targetRoot).lexically_relative(targetRoot))));
+    const std::string engineKey =
+        normalizedPathKey(pathToGenericUtf8(engine::engineMainDatabasePath(targetRoot).lexically_relative(targetRoot)));
+    databases.insert(engineKey);
+    const fs::path tagLists = infrastructure::paths::stickEngineMyTags(targetRoot);
+    const std::string tagListsKey = normalizedPathKey(pathToGenericUtf8(tagLists.lexically_relative(targetRoot)));
     // rekordbox's cues live in its analysis files: a backup may hold those
     // without a database.
     const std::string analysis = normalizedPathKey("PIONEER/USBANLZ") + "/";
     bool writesLibrary = false;
     const PlannedEntry *backupRecord = nullptr;
     const PlannedEntry *backupCompanion = nullptr;
+    bool writesEngine = false;
+    bool tagListsUnchanged = false;
     for (const PlannedEntry &file : plan.files) {
         const std::string key = normalizedPathKey(pathToGenericUtf8(file.relative));
         if (key == recordKey) {
@@ -2494,9 +2505,14 @@ void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &p
             backupCompanion = &file;
             continue;
         }
+        if (key == tagListsKey) {
+            tagListsUnchanged = file.unchanged;
+            continue;
+        }
         const bool written = !file.unchanged && !isHeldBack(plan, file) && !(file.databaseMember && setsHeldOnTarget.count(file.setMainPath) != 0);
         const std::string library = file.databaseMember ? normalizedPathKey(file.setMainPath) : key;
         writesLibrary = writesLibrary || (written && (databases.count(library) != 0 || library.rfind(analysis, 0) == 0));
+        writesEngine = writesEngine || (written && library == engineKey);
     }
     // The backup's own record is restored with its libraries. When it is
     // not the stick's, the stick's goes first all the same: a write of the
@@ -2505,7 +2521,8 @@ void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &p
     const bool removes = backupRecord != nullptr ? !backupRecord->unchanged : writesLibrary;
     const bool removesCompanion =
         (writesLibrary || removes) && !(backupCompanion != nullptr && backupCompanion->unchanged);
-    if (!removes && !removesCompanion) {
+    const bool removesTagLists = writesEngine && !tagListsUnchanged;
+    if (!removes && !removesCompanion && !removesTagLists) {
         return;
     }
     const std::string libraries = ", does not describe the libraries this backup brings back and could not be ";
@@ -2536,6 +2553,10 @@ void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &p
     if (removesCompanion) {
         removeFromStick(companion, ", the companion of the record of the last Sync after rekordbox Export",
                         ". Sync may take restored tracks for deleted ones; remove the file before you sync.");
+    }
+    if (removesTagLists) {
+        removeFromStick(tagLists, ", the list of the Engine playlists that hold rekordbox's My Tags",
+                        ". Sync may take a playlist of your own for one of them; remove the file before you sync.");
     }
     if (removed) {
         // On the drive before the libraries are.

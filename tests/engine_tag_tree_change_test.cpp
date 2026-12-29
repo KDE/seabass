@@ -9,6 +9,7 @@
 //    tags are being changed are on the stick. Neither Sync's planner nor the
 //    reader every page lists playlists by sees any of it.
 // 2. The same again: a skip.
+// 2b. An edit by a path that leads into the tree is refused.
 // 3. Undo: m.db as it was, no marks, no note.
 // 4. Marks that do not read stop the save before anything is written.
 
@@ -24,6 +25,7 @@
 
 #include "domain/recorded_my_tags.hpp"
 #include "engine_change_fixture.hpp"
+#include "gui/edit/changes/engine_playlist_changes.hpp"
 #include "gui/edit/changes/engine_tag_tree_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
@@ -105,6 +107,23 @@ int main(int argc, char **argv)
 
     const auto again = testing::saveChanges({make()}, stick.pioneerPath(), stick.enginePath());
     require(again.error.isEmpty() && again.skippedIds.contains(EngineTagTreeChange::idFor()), "2: there already");
+
+    // Browse and Sync find Engine's playlists by a path: never one of these.
+    const auto withTree = testing::dumpDatabase(stick.db);
+    const auto refusedAt = [&](std::shared_ptr<PendingChange> change, const std::string &what) {
+        const auto result = testing::saveChanges({std::move(change)}, stick.pioneerPath(), stick.enginePath());
+        require(result.error.contains(QStringLiteral("keeps rekordbox's My Tags")), "2b: " + what + ": " + result.error.toStdString());
+        require(testing::differences(withTree, testing::dumpDatabase(stick.db)).empty(), "2b: nothing written: " + what);
+    };
+    const QStringList engineOnly{QStringLiteral("engine")};
+    refusedAt(std::make_shared<CreatePlaylistChange>(stick.pioneerPath(), stick.enginePath(), "My Tags/Party", engineOnly),
+              "a playlist made in Browse");
+    refusedAt(std::make_shared<CreateEnginePlaylistChange>(stick.enginePath(), "My Tags/Party", 1,
+                                                           std::vector<std::string>{"My Tags", "Party"}),
+              "one made by Sync");
+    refusedAt(std::make_shared<CreateEnginePlaylistChange>(stick.enginePath(), "My Tags/Genre/House", 1,
+                                                           std::vector<std::string>{"My Tags", "Genre", "House"}),
+              "one that is there");
 
     const auto undone = testing::undoSave(saved, stick.pioneerPath(), stick.enginePath());
     require(undone.error.isEmpty(), "3: " + undone.error.toStdString());

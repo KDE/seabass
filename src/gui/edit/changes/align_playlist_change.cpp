@@ -11,6 +11,7 @@
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/engine/engine_tag_tree.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -655,6 +656,7 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                                          + "\" is not the one the scan planned from, so nothing was changed. "
                                            "Open Library Health again, then choose the library to follow once more.");
             }
+            (void)infrastructure::engine::withoutTagLists(enginePath, root, {id}, m_playlist);  // throws (#369)
             return id;
         };
         for (const auto &a : m_alignments) {

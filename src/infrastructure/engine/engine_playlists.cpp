@@ -1356,7 +1356,9 @@ struct RenameTarget
     bool parentBySpelling = false;
 };
 
-RenameTarget renameTarget(const PlaylistTree &tree, std::int64_t subject, const std::vector<std::string> &toTitles)
+// `byTitlesOnly`: no spelling decides, and none makes a parent ambiguous.
+RenameTarget renameTarget(const PlaylistTree &tree, std::int64_t subject, const std::vector<std::string> &toTitles,
+                          bool byTitlesOnly = false)
 {
     RenameTarget target;
     target.oldParent = tree.rows.at(subject).parent;
@@ -1373,14 +1375,14 @@ RenameTarget renameTarget(const PlaylistTree &tree, std::int64_t subject, const 
                                       : oldParentSpelled == tree.spelled.end() ? std::string("\n")
                                                                                : oldParentSpelled->second;
     const bool sameTitles = titlesOf(tree, target.oldParent) == parentTitles;
-    target.inPlace = sameTitles || oldParentPath == target.parentPath;
+    target.inPlace = sameTitles || (!byTitlesOnly && oldParentPath == target.parentPath);
     if (target.inPlace) {
         target.inPlaceBySpelling = !sameTitles;
         target.parents = {target.oldParent};
         return target;
     }
     target.parents = playlistsByTitles(tree, parentTitles);
-    if (!parentTitles.empty()) {
+    if (!parentTitles.empty() && !byTitlesOnly) {
         const std::vector<std::int64_t> spelled = tree.at(target.parentPath);
         if (target.parents.size() == 1 && spelled.size() > 1) {
             target.parents = spelled;
@@ -1745,7 +1747,8 @@ std::int64_t createEnginePlaylist(const std::string &engineLibraryPath, const st
 }
 
 bool renameEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId,
-                              const std::vector<std::string> &toTitles, std::vector<std::string> *notes)
+                              const std::vector<std::string> &toTitles, std::vector<std::string> *notes,
+                              bool spellingMayRepeat)
 {
     if (toTitles.empty()) {
         throw std::runtime_error("engine: no titles to rename playlist id=" + std::to_string(playlistId) + " to");
@@ -1772,7 +1775,7 @@ bool renameEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t
     // their spelled path, and would then refuse to edit either as
     // ambiguous. Until #324 has moved them to ids, do not make that state.
     for (const std::int64_t other : tree.at(toPath)) {
-        if (other != subject) {
+        if (other != subject && !spellingMayRepeat) {
             throw std::runtime_error("engine: cannot rename \"" + fromPath + "\" to \"" + toPath
                                      + "\": another playlist already spells that path, and Seabass would then find two "
                                        "of them by it. Choose another name, or rename or move the other one first");
@@ -1785,7 +1788,7 @@ bool renameEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t
     // P, Q (#331); renaming in place keeps the parent, so it has no need to.
     // A move: the new parent is the one playlist its titles name, found
     // level by level, and its spelling must name it alone (#324).
-    const RenameTarget target = renameTarget(tree, subject, toTitles);
+    const RenameTarget target = renameTarget(tree, subject, toTitles, spellingMayRepeat);
     const std::int64_t oldParent = target.oldParent;
     if (target.parents.empty()) {
         throw std::runtime_error("engine: no playlist \"" + target.parentPath + "\" to move \"" + fromPath
@@ -1826,7 +1829,7 @@ bool renameEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t
     // Its children are respelled under the new path; none of those
     // spellings may already belong to a playlist outside it.
     for (const auto &[id, spelled] : tree.spelled) {
-        if (id == subject || !tree.within(id, subject)) {
+        if (spellingMayRepeat || id == subject || !tree.within(id, subject)) {
             continue;
         }
         const std::string respelled = toPath + spelled.substr(fromPath.size());

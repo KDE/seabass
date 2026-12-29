@@ -14,6 +14,7 @@
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/engine/engine_tag_tree.hpp"
 
 namespace seabass::gui
 {
@@ -156,7 +157,7 @@ ChangeOutcome EngineMembershipChange::apply(SaveContext &ctx)
                         .arg(quotedPath(m_playlist), QString::fromStdString(error.what())));
             }
         } else {
-            found = infrastructure::engine::enginePlaylistIdsAtPath(root, m_playlist);
+            found = djsEnginePlaylistsAtPath(session, m_playlist);
         }
         if (found.empty()) {
             return ChangeOutcome::failure(
@@ -167,7 +168,8 @@ ChangeOutcome EngineMembershipChange::apply(SaveContext &ctx)
                                               .arg(found.size())
                                               .arg(quotedPath(m_playlist)));
         }
-        const std::int64_t listId = found.front();
+        const std::int64_t listId =
+            infrastructure::engine::withoutTagLists(session.realRoot(), root, found, m_playlist).front();
         // The one row of a file, nothing when it has none, a failure
         // message when it has more. Asked (#488): a row in another spelling
         // only where the stick says it is the file's, with what every

@@ -31,6 +31,8 @@
 #include "gui/qt_path.hpp"
 #include "infrastructure/engine/engine_blob_check.hpp"
 #include "infrastructure/engine/engine_cue_timeline.hpp"
+#include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/engine/engine_tag_tree.hpp"
 #include "infrastructure/local/cached_sample_rates.hpp"
 #include "infrastructure/local/deleted_tracks_record.hpp"
 #include "infrastructure/paths/presence.hpp"
@@ -1275,6 +1277,25 @@ infrastructure::engine::EngineTrackFileIndex &sharedEngineTrackFiles(SaveContext
         [&]() {
             return std::make_unique<infrastructure::engine::EngineTrackFileIndex>(session.writeRoot(), session.realRoot());
         });
+}
+
+std::vector<std::int64_t> djsEnginePlaylistsAtPath(const FormatWriteSession &session, const std::string &path)
+{
+    namespace engine = infrastructure::engine;
+    return engine::withoutTagLists(session.realRoot(), session.writeRoot(),
+                                   engine::enginePlaylistIdsAtPath(session.writeRoot(), path), path);
+}
+
+std::vector<std::int64_t> djsEnginePlaylistsByTitles(const FormatWriteSession &session,
+                                                     const std::vector<std::string> &titles)
+{
+    namespace engine = infrastructure::engine;
+    std::string named;
+    for (const std::string &title : titles) {
+        named += (named.empty() ? "" : "/") + title;
+    }
+    return engine::withoutTagLists(session.realRoot(), session.writeRoot(),
+                                   engine::enginePlaylistIdsByTitles(session.writeRoot(), titles), named);
 }
 
 infrastructure::paths::AskWhoseRow &askWhoseRow(SaveContext &ctx)

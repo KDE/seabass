@@ -137,6 +137,14 @@ ChangeOutcome EngineTagTreeChange::apply(SaveContext &ctx)
             ctx.log().record(label + ": My Tags: " + line);
         }
 
+        if (!written.topInTheWay.empty()) {
+            ctx.addSummaryNote(
+                QStringLiteral("The My Tags stay in Engine's folder \"%1\", though rekordbox has a playlist of that name "
+                               "too: a smart playlist is in the folder, and would lose its place. Move that one out of it "
+                               "in Engine DJ, then sync again.")
+                    .arg(QString::fromStdString(written.topInTheWay)));
+        }
+
         // Engine's row of a file, asked as for a playlist (#488); one that
         // cannot be told is left out and stays to be done.
         const std::string pioneer = ctx.rekordboxPath().toStdString();
