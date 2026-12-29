@@ -230,6 +230,23 @@ std::string AnonymizationVerification::describe() const
 namespace
 {
 
+// A path as the report says it, relative to the export: see pathInReport().
+// Never the absolute one, which has the user's own name in it.
+std::string shownUnder(const fs::path &root, const fs::path &path)
+{
+    std::error_code ec;
+    fs::path relative = fs::relative(path, root, ec);
+    if (ec || relative.empty()) {
+        relative = path.filename();
+    }
+    if (relative == ".") {
+        // Which reads as nothing at all in a sentence.
+        return "the export root";
+    }
+    std::error_code kindEc;
+    return pathInReport(pathToGenericUtf8(relative), fs::is_directory(path, kindEc));
+}
+
 // Every directory this file reads goes through these two, and they exist
 // for one reason: a std::filesystem iterator handed an error_code returns
 // end() when it cannot open the directory, and stops where it stands when
@@ -255,19 +272,7 @@ template <typename Iterator>
 std::optional<std::string> walkWith(const fs::path &dir, const fs::path &root,
                                     const std::function<void(const fs::directory_entry &)> &visit)
 {
-    auto shown = [&root](const fs::path &path) -> std::string {
-        std::error_code relEc;
-        const fs::path relative = fs::relative(path, root, relEc);
-        if (relEc || relative.empty()) {
-            // Never the absolute path: this text is shown to a
-            // contributor and pasted into bug threads, and a native one
-            // carries the user's own name.
-            return pathToGenericUtf8(path.filename());
-        }
-        // fs::relative(root, root) is ".", which reads as nothing at all
-        // in a sentence about what could not be read.
-        return relative == "." ? std::string("the export root") : pathToGenericUtf8(relative);
-    };
+    const auto shown = [&root](const fs::path &path) { return shownUnder(root, path); };
 
     std::error_code ec;
     Iterator it(dir, ec);
@@ -330,7 +335,7 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
     std::error_code ec;
     const fs::path root = pathFromUtf8(exportRoot);
     if (!fs::is_directory(root, ec)) {
-        fail(exportRoot + " is not a directory");
+        fail("the folder of the export is not there, or is not a folder");
         return result;
     }
 
@@ -343,17 +348,10 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
     // +x) would skip them in silence, which is the same shape as the
     // walks this file just stopped doing.
     // Every path this function puts in front of a person goes through
-    // here: relative to the export root, and the file name when even
-    // that fails. The report is pasted into bug threads, and a native
+    // here: relative to the export root, and without a name somebody gave.
+    // The report is pasted into bug threads, and a native
     // absolute path carries the user's own name in it.
-    auto shownPath = [&root](const fs::path &path) -> std::string {
-        std::error_code relEc;
-        const fs::path relative = fs::relative(path, root, relEc);
-        if (relEc || relative.empty()) {
-            return pathToGenericUtf8(path.filename());
-        }
-        return relative == "." ? std::string("the export root") : pathToGenericUtf8(relative);
-    };
+    const auto shownPath = [&root](const fs::path &path) { return shownUnder(root, path); };
     // Without what was thrown: it can name the folder this is in. Once a file,
     // whichever check met it first.
     const auto failUnread = [&](const fs::path &file) {
@@ -389,7 +387,7 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
                 || isHarnessFile(name)) {
                 return;
             }
-            fail("unexpected file at the top level of the export: " + name);
+            fail("unexpected file at the top level of the export: " + shownPath(entry.path()));
         })) {
         fail(*stopped);
     }
@@ -403,7 +401,7 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
                     || name == "DEVSETTING.DAT" || name == "DJMMYSETTING.DAT") {
                     return;
                 }
-                fail("unexpected entry in the rekordbox tree: " + name);
+                fail("unexpected entry in the rekordbox tree: " + shownPath(entry.path()));
             })) {
             fail(*stopped);
         }
@@ -431,7 +429,7 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
                 // -- which reads every file in the export, this one
                 // included -- is what says whether the scrub landed.
                 // Nothing here trusts the name alone.
-                fail("file that has no anonymizer is present: rekordbox/rekordbox/" + name);
+                fail("file that has no anonymizer is present: " + shownPath(entry.path()));
             })) {
                 fail(*stopped);
             }
@@ -480,7 +478,7 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
                 if (name == "Database2") {
                     return;
                 }
-                fail("unexpected entry in the Engine tree: " + name);
+                fail("unexpected entry in the Engine tree: " + shownPath(entry.path()));
             })) {
             fail(*stopped);
         }
@@ -500,14 +498,14 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
                     // removed between the listing and the stat, and not
                     // something to throw an export away for.
                     if (kindEc && kindEc != std::errc::no_such_file_or_directory) {
-                        fail("could not tell what engine/Database2/" + pathToUtf8(entry.path().filename())
+                        fail("could not tell what " + shownPath(entry.path())
                              + " is: " + kindEc.message());
                     }  // filename only: never the local absolute path, see below
                     return;
                 }
                 const std::string name = pathToUtf8(entry.path().filename());
                 if (!isKeptEngineDatabaseFile(name)) {
-                    fail("file that has no anonymizer is present: engine/Database2/" + name);
+                    fail("file that has no anonymizer is present: " + shownPath(entry.path()));
                 }
             })) {
             fail(*stopped);
@@ -544,14 +542,14 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
                     const std::string directory = slash == std::string::npos ? std::string() : path.substr(0, slash);
                     if (directory != "/Contents" && !directory.empty()) {
                         fail("analysis file still names a real directory: "
-                             + pathToGenericUtf8(fs::relative(entry.path(), root, ec)));
+                             + shownPath(entry.path()));
                     } else if (!looksLikeFilenamePlaceholder(basename)) {
                         fail("analysis file still holds a real filename: "
-                             + pathToGenericUtf8(fs::relative(entry.path(), root, ec)));
+                             + shownPath(entry.path()));
                     }
                 }
-            } catch (const std::exception &e) {
-                fail("could not read " + pathToGenericUtf8(fs::relative(entry.path(), root, ec)) + ": " + e.what());
+            } catch (const std::exception &) {
+                fail("could not read " + shownPath(entry.path()) + ", so the path in it was never checked");
             }
             })) {
             fail(*stopped);
@@ -653,9 +651,9 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
             auto tracks = application::ScanLibrary(reader).execute();
             checkTracks(tracks, "rekordbox", result.rekordboxTracksSampled);
             rekordboxWasRead = true;
-        } catch (const std::exception &e) {
-            warn(std::string("could not read the rekordbox catalog back, so its fields were not sampled: ")
-                 + e.what());
+        } catch (const std::exception &) {
+            // Without what was thrown, which can name a folder or a file.
+            warn("could not read the rekordbox catalog back, so its fields were not sampled");
         }
     }
     bool oneLibraryWasRead = false;
@@ -665,9 +663,9 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
             auto tracks = reader.readAll();
             checkTracks(tracks, "OneLibrary", result.oneLibraryTracksSampled);
             oneLibraryWasRead = true;
-        } catch (const std::exception &e) {
-            warn(std::string("could not read the OneLibrary mirror back, so its fields were not sampled: ")
-                 + e.what());
+        } catch (const std::exception &) {
+            // Without what was thrown, which can name a folder or a file.
+            warn("could not read the OneLibrary mirror back, so its fields were not sampled");
         }
     }
     if (present(engineRoot)) {
@@ -676,9 +674,9 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
             auto tracks = application::ScanLibrary(reader).execute();
             checkTracks(tracks, "Engine", result.engineTracksSampled);
             engineWasRead = true;
-        } catch (const std::exception &e) {
-            warn(std::string("could not read the Engine catalog back, so its fields were not sampled: ")
-                 + e.what());
+        } catch (const std::exception &) {
+            // Without what was thrown, which can name a folder or a file.
+            warn("could not read the Engine catalog back, so its fields were not sampled");
         }
     }
 
@@ -728,14 +726,6 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
             }
             return;
         }
-        // generic_string(), not string(): this path becomes part of a
-        // problem message compared against a hardcoded, forward-slash
-        // known-baseline list (tests/anonymization_verifier_test.cpp's
-        // knownDirtyFixtureFiles) and shown to a contributor -- a native
-        // backslash path on Windows matched neither, and the test's own
-        // "clean copy, beyond the known baseline" case saw the two
-        // already-documented leaks as new ones on every Windows run.
-        const std::string relative = pathToGenericUtf8(fs::relative(entry.path(), root, ec));
         const std::string name = pathToUtf8(entry.path().filename());
         // MANIFEST.txt is prose on purpose -- it is the page explaining to
         // the contributor what was kept and what was replaced, including
@@ -760,29 +750,20 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
             // anything -- and because failing would destroy it.
             std::error_code goneEc;
             if (!fs::exists(entry.path(), goneEc) && !goneEc) {
-                warn(relative + " was there when the folder was listed and gone when it was read, so its bytes "
+                warn(shownPath(entry.path()) + " was there when the folder was listed and gone when it was read, so its bytes "
                                 "were never swept");
                 return;
             }
-            fail(relative + " could not be read, so its bytes were never swept");
+            fail(shownPath(entry.path()) + " could not be read, so its bytes were never swept");
             return;
         }
         ++result.filesSwept;
         if (!unaccounted->empty()) {
-            // A leak is never one string, and a failure listing 1,584 of
-            // them helps nobody; enough to recognise it, and the count.
-            constexpr size_t MaxReported = 5;
-            std::ostringstream message;
-            message << relative
-                    << " still has readable text in its raw bytes, which the catalog readers cannot see. "
-                    << unaccounted->size() << " distinct: ";
-            for (size_t i = 0; i < unaccounted->size() && i < MaxReported; ++i) {
-                message << (i > 0 ? ", " : "") << '"' << (*unaccounted)[i] << '"';
-            }
-            if (unaccounted->size() > MaxReported) {
-                message << ", ...";
-            }
-            fail(message.str());
+            // How many and where, never what: it may be a name.
+            fail(shownPath(entry.path())
+                 + " still has readable text in its raw bytes, which the catalog readers cannot see. Places: "
+                 + std::to_string(unaccounted->size()) + ", the first at byte " + std::to_string(unaccounted->front())
+                 + ". What it says is left out here, because it may be a name.");
         }
         })) {
         fail(*stopped);

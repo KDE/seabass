@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -12,8 +13,9 @@
 namespace seabass::infrastructure
 {
 
-// Every run of readable text in `file` that cannot be accounted for, as
-// distinct fragments in sorted order. An empty list means the file was
+// Where in `file`, in bytes from its start, each run of readable text begins
+// that cannot be accounted for, in order. Not what it says: that may be a
+// name, and the report of it goes into tickets. An empty list means the file was
 // read and nothing was found; nullopt means it could not be read at all,
 // which is a different fact and must not be reported as a clean sweep --
 // the caller is deciding whether a library goes to a stranger.
@@ -35,6 +37,6 @@ namespace seabass::infrastructure
 // Lives apart from anonymization_verifier.cpp because it needs
 // <sqlite3.h>, and that cannot be included alongside sqlcipher_dyn.hpp,
 // which declares its own SQLITE_* constants.
-std::optional<std::vector<std::string>> readableTextInRawBytes(const std::filesystem::path &file);
+std::optional<std::vector<std::size_t>> readableTextInRawBytes(const std::filesystem::path &file);
 
 }  // namespace seabass::infrastructure

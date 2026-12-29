@@ -566,7 +566,7 @@ EngineAnonymizationResult anonymizeEngineLibrary(const std::string &sourceRoot, 
                 std::error_code kindEc;
                 const bool isFile = entry->is_regular_file(kindEc);
                 if (kindEc) {
-                    result.errorMessage = "could not tell what " + pathToUtf8(entry->path().filename())
+                    result.errorMessage = "could not tell what " + pathInReport(pathToUtf8(entry->path().filename()))
                         + " in Database2 is: " + kindEc.message();
                     return result;
                 }
@@ -590,7 +590,9 @@ EngineAnonymizationResult anonymizeEngineLibrary(const std::string &sourceRoot, 
                 if (infrastructure::removeEntry(path, failure)) {
                     result.removedUnanonymizableFiles.push_back(pathToUtf8(path.filename()));
                 } else {
-                    result.unremovedUnanonymizableFiles.push_back(pathToUtf8(path.filename()) + ": " + failure);
+                    std::error_code kindEc;
+                    result.unremovedUnanonymizableFiles.push_back(
+                        pathInReport(pathToUtf8(path.filename()), fs::is_directory(path, kindEc)) + ": " + failure);
                 }
             }
         }

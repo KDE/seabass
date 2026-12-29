@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <fstream>
 #include <iterator>
 #include <ios>
@@ -257,12 +258,25 @@ bool isSqliteFile(const std::string &bytes)
     return bytes.size() >= magic.size() && bytes.compare(0, magic.size(), magic) == 0;
 }
 
+struct Run
+{
+    std::string text;
+    size_t at = 0;      // where its first letter is in the file
+    size_t stride = 1;  // and how far on the next one
+};
+
+struct Fragment
+{
+    std::string text;
+    size_t at = 0;  // in the run
+};
+
 // Printable runs, in the three encodings these files actually use: UTF-8
 // for SQLite, UTF-16LE for DeviceSQL's text, UTF-16BE for the paths the
 // analysis files embed.
-std::vector<std::string> printableRuns(const std::string &bytes)
+std::vector<Run> printableRuns(const std::string &bytes)
 {
-    std::vector<std::string> runs;
+    std::vector<Run> runs;
     constexpr size_t MinimumRun = 6;
     auto isPrintable = [](char c) { return c >= 0x20 && c <= 0x7e; };
 
@@ -272,21 +286,25 @@ std::vector<std::string> printableRuns(const std::string &bytes)
     // string that starts at an odd offset as well as an even one.
     auto collect = [&](size_t textAt, size_t companionAt, size_t stride) {
         std::string current;
+        size_t start = 0;
         for (size_t base = 0; base + stride <= bytes.size(); base += stride) {
             const char c = bytes[base + textAt];
             const bool printable = isPrintable(c)
                 && (companionAt == stride || bytes[base + companionAt] == '\0');
             if (printable) {
+                if (current.empty()) {
+                    start = base + textAt;
+                }
                 current.push_back(c);
                 continue;
             }
             if (current.size() >= MinimumRun) {
-                runs.push_back(current);
+                runs.push_back({current, start, stride});
             }
             current.clear();
         }
         if (current.size() >= MinimumRun) {
-            runs.push_back(current);
+            runs.push_back({current, start, stride});
         }
     };
     collect(0, 1, 1);  // UTF-8 / ASCII
@@ -297,9 +315,9 @@ std::vector<std::string> printableRuns(const std::string &bytes)
 
 // Runs of two or more words of three-plus letters, joined by a single
 // space, apostrophe or hyphen -- the shape of a title or an artist name.
-std::vector<std::string> proseFragments(const std::string &run)
+std::vector<Fragment> proseFragments(const std::string &run)
 {
-    std::vector<std::string> fragments;
+    std::vector<Fragment> fragments;
     auto isAlpha = [](char c) { return std::isalpha(static_cast<unsigned char>(c)) != 0; };
     auto isJoiner = [](char c) { return c == ' ' || c == '\'' || c == '-'; };
     size_t i = 0;
@@ -328,7 +346,7 @@ std::vector<std::string> proseFragments(const std::string &run)
             break;
         }
         if (words >= 2) {
-            fragments.push_back(run.substr(begin, end - begin));
+            fragments.push_back({run.substr(begin, end - begin), begin});
         }
     }
     return fragments;
@@ -337,7 +355,7 @@ std::vector<std::string> proseFragments(const std::string &run)
 
 }  // namespace
 
-std::optional<std::vector<std::string>> readableTextInRawBytes(const fs::path &file)
+std::optional<std::vector<std::size_t>> readableTextInRawBytes(const fs::path &file)
 {
     std::error_code sizeEc;
     const auto expectedSize = fs::file_size(file, sizeEc);
@@ -371,7 +389,7 @@ std::optional<std::vector<std::string>> readableTextInRawBytes(const fs::path &f
             return std::nullopt;
         }
         if (bytes.empty()) {
-            return std::vector<std::string>{};
+            return std::vector<std::size_t>{};
         }
 
         std::set<std::string> vocabulary = staticVocabulary();
@@ -381,10 +399,10 @@ std::optional<std::vector<std::string>> readableTextInRawBytes(const fs::path &f
             }
         }
 
-        std::set<std::string> unaccounted;
+        std::set<std::size_t> unaccounted;
         for (const auto &run : printableRuns(bytes)) {
-            for (const auto &fragment : proseFragments(run)) {
-                const auto words = splitWords(fragment);
+            for (const auto &fragment : proseFragments(run.text)) {
+                const auto words = splitWords(fragment.text);
                 if (!looksLikeProse(words)) {
                     continue;
                 }
@@ -392,10 +410,10 @@ std::optional<std::vector<std::string>> readableTextInRawBytes(const fs::path &f
                                 [&vocabulary](const std::string &w) { return isAccountableWord(w, vocabulary); })) {
                     continue;
                 }
-                unaccounted.insert(fragment);
+                unaccounted.insert(run.at + fragment.at * run.stride);
             }
         }
-        return std::vector<std::string>{unaccounted.begin(), unaccounted.end()};
+        return std::vector<std::size_t>{unaccounted.begin(), unaccounted.end()};
     } catch (const std::exception &) {
         return std::nullopt;
     }

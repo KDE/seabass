@@ -6,6 +6,7 @@
 
 #include "application/stick_path_match.hpp"
 #include <algorithm>
+#include "infrastructure/anonymization_export_layout.hpp"
 #include "infrastructure/anonymization_placeholder.hpp"
 #include "infrastructure/cleanup/audio_file_walk.hpp"
 
@@ -126,6 +127,11 @@ void writeFileListing(const fs::path &listingPath, const fs::path &stickRoot, in
     filesListed = static_cast<int>(rows.size());
 }
 
+// Why it failed can name a folder or a file of the submitter.
+constexpr const char *FailedInManifest =
+    "FAILED: this library could not be anonymized, so nothing of it is in this\n"
+    "export. Seabass showed the reason to the submitter.\n";
+
 void writeManifest(const fs::path &manifestPath, const AnonymizationSummary &summary,
                     const AnonymizationOptions &options)
 {
@@ -145,7 +151,7 @@ void writeManifest(const fs::path &manifestPath, const AnonymizationSummary &sum
             m << "Distinct artists renamed: " << summary.rekordboxArtistsRenamed << "\n";
             m << "Playlists/folders renamed: " << summary.rekordboxPlaylistsRenamed << "\n";
         } else {
-            m << "FAILED: " << summary.rekordboxError << "\n";
+            m << FailedInManifest;
         }
         m << "\n";
     }
@@ -161,7 +167,7 @@ void writeManifest(const fs::path &manifestPath, const AnonymizationSummary &sum
                      "    DO NOT SHARE THIS EXPORT.\n";
             }
         } else {
-            m << "FAILED: " << summary.engineError << "\n";
+            m << FailedInManifest;
         }
         m << "\n";
     }
@@ -171,8 +177,17 @@ void writeManifest(const fs::path &manifestPath, const AnonymizationSummary &sum
     // file as a bug in the export or in their own copy.
     if (!summary.unanonymizableFilesDropped.empty()) {
         m << "Dropped, because nothing in Seabass can anonymize them:\n";
+        std::size_t unnamed = 0;
         for (const std::string &name : summary.unanonymizableFilesDropped) {
-            m << "  " << name << "\n";
+            if (infrastructure::mayNameDroppedFile(name)) {
+                m << "  " << name << "\n";
+            } else {
+                ++unnamed;
+            }
+        }
+        if (unnamed > 0) {
+            m << "  " << unnamed << " more, not named here: a name somebody gave can say whose\n"
+                 "  library this is.\n";
         }
         m << "They are missing from this export on purpose. Engine's play history\n"
              "(hm.db) is one of them: real titles, artists and paths, plus which\n"
