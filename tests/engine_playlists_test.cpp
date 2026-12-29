@@ -1017,7 +1017,7 @@ int main(int argc, char **argv)
         assert(deleteEnginePlaylistById(lib, slashed) == 1);
         assert(scalar(idb, "SELECT count(*) FROM Playlist WHERE title = 'Id/Moved';") == 0);
         assert(scalar(idb, "SELECT count(*) FROM PlaylistEntity WHERE listId = " + std::to_string(slashed) + ";") == 0);
-        assert(throws([&] { deleteEnginePlaylistById(lib, slashed); }, "by id: deleted twice"));
+        assert(deleteEnginePlaylistById(lib, slashed) == 0 && "by id: already gone, nothing left to delete");
         assert(throws([&] { addToEnginePlaylistById(lib, slashed, t1); }, "by id: write to a gone playlist"));
 
         // Delete by id takes the folder's children and leaves a namesake.

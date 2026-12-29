@@ -4334,14 +4334,12 @@ ChangeOutcome DeletePlaylistChange::apply(SaveContext &ctx)
                 leftAlone.push_back("Engine's \"" + m_playlist + "\" holds other playlists");
                 holding << QStringLiteral("engine");
             } else if (there > 0) {
-                // Engine spells it, so the delete must take it: a delete
-                // that removed nothing is not "nothing to do" but a save
-                // that would say done over a playlist still there (#327).
-                if (infrastructure::engine::deleteEnginePlaylistById(session.writeRoot(), *engineListId) <= 0) {
-                    throw std::runtime_error("Engine did not delete the playlist \"" + m_playlist + "\"");
+                // One still there afterwards throws (#327); one that went
+                // since it was looked up is nothing left to do.
+                if (infrastructure::engine::deleteEnginePlaylistById(session.writeRoot(), *engineListId) > 0) {
+                    session.noteItemApplied();
+                    ++deleted;
                 }
-                session.noteItemApplied();
-                ++deleted;
             }
         }
     } catch (const std::exception &e) {
@@ -8855,14 +8853,10 @@ ChangeOutcome DeleteFolderChange::apply(SaveContext &ctx)
         if (engineId) {
             FormatWriteSession &session =
                 sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 1, FolderDeleteLabel);
-            if (infrastructure::engine::deleteEnginePlaylistById(session.writeRoot(), *engineId) <= 0) {
-                throw std::runtime_error("Engine DJ did not delete the folder \"" + spoken + "\": it was there and empty a "
-                                         "moment before, so its file did not take the change. Seabass puts the "
-                                         "stick back as it was before this save. Open Browse Library again, "
-                                         "then delete the folder once more.");
+            if (infrastructure::engine::deleteEnginePlaylistById(session.writeRoot(), *engineId) > 0) {
+                session.noteItemApplied();
+                ++done;
             }
-            session.noteItemApplied();
-            ++done;
         }
         if (children) {
             const auto pairsBefore = children->pairs.size();

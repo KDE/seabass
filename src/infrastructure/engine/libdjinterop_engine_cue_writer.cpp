@@ -3010,6 +3010,11 @@ application::EngineGridAndCues LibdjinteropEngineCueWriter::gridAndCuesOf(const 
     // A row that records no rate has its cue points placed at its file's and
     // its beats at the beat data's: where the two differ they do not compare.
     auto track = database().track_by_id(std::stoll(trackSourceId));
+    if (!track) {
+        // Gone since playsGrid() (#643). Not an answer without a grid: that
+        // one lets a new grid in.
+        throw std::runtime_error("no Engine track with id=" + trackSourceId);
+    }
     const EngineBlobs damaged =
         refuseDamagedBlobs(*track, engine_blobs_for::quickCues | engine_blobs_for::loops, "cues not read");
     const BeatGridFromColumns grid = beatGridOfColumns(readRowNow(track->id(), false).columns);

@@ -317,8 +317,9 @@ int removeEngineTracks(const std::string &engineLibraryPath, const std::vector<s
 // Deletes the playlist with this id with every playlist below it, from the library at `engineLibraryPath` (a write root). Each
 // playlist's entries are cleared first: m.db only cascades them with
 // foreign keys on, which nothing guarantees. Tracks stay. Returns how many
-// playlists went (0 when there is no such playlist); throws when the
-// database cannot be written or an entry survives.
+// playlists went, 0 when there is no such playlist any more: nothing is left
+// to delete then. Throws, with nothing deleted, when the database cannot be
+// written or the playlist or an entry survives.
 int deleteEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId);
 
 // Creating, renaming and ordered inserting, for a sync that follows

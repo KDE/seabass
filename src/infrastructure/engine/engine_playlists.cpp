@@ -1002,40 +1002,24 @@ std::vector<domain::EnginePlaylistInfo> listEnginePlaylistsInPlayerOrder(const s
 namespace
 {
 
-void collectPlaylistTracks(const djinterop::playlist &pl, std::set<std::int64_t> &ids)
-{
-    for (const auto &t : pl.tracks()) {
-        ids.insert(t.id());
-    }
-    for (const auto &child : pl.children()) {
-        collectPlaylistTracks(child, ids);
-    }
-}
-
-// `except`: playlists that do not count, by id, which libdjinterop's own
-// playlists do not have.
-std::set<std::int64_t> tracksInPlaylists(djinterop::database &db, const std::string &engineLibraryPath,
-                                         const std::set<std::int64_t> &except)
+// By the rows, not by libdjinterop's walk: that one reads past the end of a
+// list whose chain has none (#643). A track is in a playlist whatever became
+// of the order. `except`: playlists that do not count, by id.
+std::set<std::int64_t> tracksInPlaylists(const std::string &engineLibraryPath, const std::set<std::int64_t> &except)
 {
     std::set<std::int64_t> ids;
-    if (!except.empty()) {
-        ReadOnlyDb rows(pathToUtf8(pathFromUtf8(engineLibraryPath) / "Database2" / "m.db"));
-        const bool read = rows.each(
-            "SELECT e.listId, e.trackId FROM PlaylistEntity e JOIN Playlist p ON p.id = e.listId "
-            "JOIN Track t ON t.id = e.trackId;",
-            [](sqlite3_stmt *) {},
-            [&](sqlite3_stmt *row) {
-                if (!except.contains(sqlite3_column_int64(row, 0))) {
-                    ids.insert(sqlite3_column_int64(row, 1));
-                }
-            });
-        if (!read) {
-            throw std::runtime_error("engine: the playlists' tracks could not be read");
-        }
-        return ids;
-    }
-    for (const auto &root : db.root_playlists()) {
-        collectPlaylistTracks(root, ids);
+    ReadOnlyDb rows(pathToUtf8(pathFromUtf8(engineLibraryPath) / "Database2" / "m.db"));
+    const bool read = rows.each(
+        "SELECT e.listId, e.trackId FROM PlaylistEntity e JOIN Playlist p ON p.id = e.listId "
+        "JOIN Track t ON t.id = e.trackId;",
+        [](sqlite3_stmt *) {},
+        [&](sqlite3_stmt *row) {
+            if (!except.contains(sqlite3_column_int64(row, 0))) {
+                ids.insert(sqlite3_column_int64(row, 1));
+            }
+        });
+    if (!read) {
+        throw std::runtime_error("engine: the playlists' tracks could not be read");
     }
     return ids;
 }
@@ -1046,8 +1030,7 @@ std::vector<std::int64_t> engineTracksInAnyPlaylist(const std::string &engineLib
                                                     const std::set<std::int64_t> &except)
 {
     requireLookableDatabase(engineLibraryPath);
-    auto db = djinterop::engine::load_database(engineLibraryPath);
-    const auto ids = tracksInPlaylists(db, engineLibraryPath, except);
+    const auto ids = tracksInPlaylists(engineLibraryPath, except);
     return {ids.begin(), ids.end()};
 }
 
@@ -1058,7 +1041,7 @@ int removeEngineTracks(const std::string &engineLibraryPath, const std::vector<s
     {
         requireLookableDatabase(engineLibraryPath);
         auto db = djinterop::engine::load_database(engineLibraryPath);
-        const auto listed = tracksInPlaylists(db, engineLibraryPath, except);
+        const auto listed = tracksInPlaylists(engineLibraryPath, except);
         // Every id checked before anything is written: Delete Tracks
         // leaves a listed track alone, and this guard backs that rule even
         // for a caller that did not apply it. removeEngineTrackRows itself
@@ -1544,85 +1527,39 @@ std::int64_t resolveEnginePlaylistId(const std::string &engineLibraryPath, const
 int deleteEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId)
 {
     requireLookableDatabase(engineLibraryPath);
-    auto db = djinterop::engine::load_database(engineLibraryPath);
-    // The playlist by its id: its titles from the top, each level found by
-    // title among the children of the one above (m.db keeps titles unique
-    // within a parent), never by cutting a spelled path at its slashes.
-    std::vector<std::string> titles;
-    {
-        PlaylistWriter reader(engineLibraryPath);
-        const PlaylistTree tree = readPlaylistTree(reader);
-        spelledPathOfId(tree, playlistId);
-        titles = titlesOf(tree, playlistId);
+    // One transaction on the rows, by id: libdjinterop asks each playlist's
+    // name on its way down and does not look whether the row is still there,
+    // nor whether a list has an end (#643).
+    PlaylistWriter db(engineLibraryPath);
+    const PlaylistTree tree = readPlaylistTree(db);
+    if (!tree.rows.contains(playlistId)) {
+        return 0;
     }
-    // m.db keeps (title, parentListId) unique (UNIQUE(title, parentListId)),
-    // so each level's title names one playlist and the walk lands on the row.
-    std::optional<djinterop::playlist> top;
-    {
-        std::vector<djinterop::playlist> level = db.root_playlists();
-        for (size_t depth = 0; depth < titles.size(); ++depth) {
-            std::optional<djinterop::playlist> match;
-            for (const auto &pl : level) {
-                if (pl.name() == titles[depth]) {
-                    match = pl;
-                    break;
-                }
+    std::vector<std::int64_t> order{playlistId};
+    for (std::size_t at = 0; at < order.size(); ++at) {
+        for (const auto &[id, row] : tree.rows) {
+            if (row.parent == order[at]) {
+                order.push_back(id);
             }
-            if (!match) {
-                throw std::runtime_error("engine: playlist id=" + std::to_string(playlistId)
-                                         + " is not where its titles say; open this page again and retry");
-            }
-            top = match;
-            level = match->children();
         }
     }
-    if (!top) {
-        throw std::runtime_error("engine: no playlist id=" + std::to_string(playlistId) + " to delete");
+    // Children before parents, so each playlist is removed after everything
+    // below it. m.db's own triggers close the gap in each level's chain.
+    for (auto id = order.rbegin(); id != order.rend(); ++id) {
+        db.run("DELETE FROM PlaylistEntity WHERE listId = ?;", {*id});
+        db.run("DELETE FROM Playlist WHERE id = ?;", {*id});
     }
-    // Children before parents, so each playlist is removed after
-    // everything below it.
-    std::vector<djinterop::playlist> order;
-    std::vector<djinterop::playlist> pending{*top};
-    while (!pending.empty()) {
-        djinterop::playlist pl = pending.back();
-        pending.pop_back();
-        order.push_back(pl);
-        for (const auto &child : pl.children()) {
-            pending.push_back(child);
-        }
-    }
-    for (auto it = order.rbegin(); it != order.rend(); ++it) {
-        it->clear_tracks();
-        db.remove_playlist(*it);
-    }
-    {
-        PlaylistWriter reader(engineLibraryPath);
-        if (readPlaylistTree(reader).rows.count(playlistId)) {
-            throw std::runtime_error("engine: playlist id=" + std::to_string(playlistId)
-                                     + " is still there after deleting it");
-        }
+    if (readPlaylistTree(db).rows.contains(playlistId)) {
+        throw std::runtime_error("engine: playlist id=" + std::to_string(playlistId) + " is still there after deleting it");
     }
     // No entry may be left naming a playlist that is gone.
-    const std::string file = pathToUtf8(pathFromUtf8(engineLibraryPath) / "Database2" / "m.db");
-    sqlite3 *handle = nullptr;
-    if (sqlite3_open_v2(file.c_str(), &handle, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK) {
-        sqlite3_busy_timeout(handle, 5000);
-        sqlite3_stmt *stmt = nullptr;
-        int orphans = 0;
-        if (sqlite3_prepare_v2(handle, "SELECT count(*) FROM PlaylistEntity WHERE listId NOT IN (SELECT id FROM Playlist);", -1,
-                               &stmt, nullptr)
-                == SQLITE_OK
-            && sqlite3_step(stmt) == SQLITE_ROW) {
-            orphans = sqlite3_column_int(stmt, 0);
-        }
-        sqlite3_finalize(stmt);
-        sqlite3_close(handle);
-        if (orphans > 0) {
-            throw std::runtime_error("engine: " + std::to_string(orphans) + " playlist entries left without a playlist");
-        }
-    } else {
-        sqlite3_close(handle);
+    std::int64_t orphans = 0;
+    db.run("SELECT count(*) FROM PlaylistEntity WHERE listId NOT IN (SELECT id FROM Playlist);", {},
+           [&](sqlite3_stmt *row) { orphans = sqlite3_column_int64(row, 0); });
+    if (orphans > 0) {
+        throw std::runtime_error("engine: " + std::to_string(orphans) + " playlist entries left without a playlist");
     }
+    db.commit();
     return static_cast<int>(order.size());
 }
 

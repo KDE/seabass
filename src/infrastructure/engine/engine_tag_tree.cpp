@@ -445,8 +445,9 @@ private:
         if (below || engineSmartlistsFiledUnder(m_root, id) > 0) {
             m_written.notes.push_back("\"" + list.title + "\" stays in Engine as the DJ's own: a playlist of theirs is in it");
         } else {
-            deleteEnginePlaylistById(m_root, id);
-            ++m_written.changed;
+            if (deleteEnginePlaylistById(m_root, id) > 0) {
+                ++m_written.changed;
+            }
         }
         m_lists.erase(id);
     }
