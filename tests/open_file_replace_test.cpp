@@ -1487,6 +1487,49 @@ int main()
                   std::string(undoes ? "undo" : "rollback") + " of " + name + ": the other program came in between in " + std::to_string(hit));
         }
     }
+    // Another program keeps a file that is no library open for all of the
+    // wait: the undo puts nothing there, says so, and is offered again (#585).
+    for (const char *name : {"ANLZ0000.DAT", "Song.mp3"}) {
+        for (const bool removes : {true, false}) {
+            const Stick stick("held_all_along");
+            const fs::path file = (std::string_view(name).ends_with(".mp3") ? stick.root / "Contents"
+                                                                             : stick.root / "PIONEER" / "USBANLZ" / "P001" / "00000001") / name;
+            fs::create_directories(file.parent_path());
+            if (!removes) {
+                write(file, "before");
+            }
+            const std::string what = std::string("undo ") + (removes ? "removes " : "puts back ") + name + ", open all along: ";
+            const SaveLoopResult saved = stick.save({std::make_shared<ScriptedChange>("writes", "engine", pathToUtf8(file), [&](SaveContext &) {
+                write(file, "after!");
+                return ChangeOutcome::success();
+            })});
+            check(saved.error.isEmpty() && !saved.backups.empty(), what + "saved: " + saved.error.toStdString());
+            int asked = 0;
+            bool undoing = false;
+            const auto hasIt = [&](const std::string &path) {
+                const bool its = undoing && pathFromUtf8(path) == file;
+                asked += its ? 1 : 0;
+                return its;
+            };
+            infrastructure::openWithoutSharingForTesting() = [&](const std::string &path) -> std::optional<bool> {
+                return pathFromUtf8(path) == file ? std::optional(hasIt(path)) : std::nullopt;
+            };
+            infrastructure::fileIsOpenForTesting() = hasIt;
+            undoing = true;
+            const SaveLoopResult undone = stick.save({std::make_shared<RestoreBackupsChange>(saved.backups)});
+            undoing = false;
+            infrastructure::openWithoutSharingForTesting() = nullptr;
+            infrastructure::fileIsOpenForTesting() = nullptr;
+            const QString named = QString::fromUtf8(std::string_view(name).ends_with(".mp3") ? "Song.mp3" : "rekordbox library");
+            check(asked > 0 && fs::exists(file) && read(file) == "after!", what + "it stays as it is: " + undone.error.toStdString());
+            check(undone.error.contains(named) && undone.error.contains(QStringLiteral("another program has it open")),
+                  what + "said, with the file: " + undone.error.toStdString());
+            check(undone.error.contains(QStringLiteral("Undo Last Save again")), what + "and to try again: " + undone.error.toStdString());
+            const SaveLoopResult again = stick.save({std::make_shared<RestoreBackupsChange>(saved.backups)});
+            check(again.error.isEmpty() && (removes ? !fs::exists(file) : read(file) == "before"),
+                  what + "once it is let go of, the undo goes through: " + again.error.toStdString());
+        }
+    }
     for (const char *name : {"new.db", "new.db-wal", "Song.mp3"}) {
         // One the stick refuses to remove is not told as one to put back.
         const Stick stick("removal_refused");

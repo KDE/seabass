@@ -924,7 +924,7 @@ int main()
                 return wrote && intoTheLog("UPDATE Track SET title = 'landed' WHERE id = 1;") ? ChangeOutcome::success()
                                                                                               : ChangeOutcome::failure("m.db not written");
             }),
-            std::make_shared<ScriptedChangeOfBoth>("skipped", pathToUtf8(stick.db), pathToUtf8(stick.pdb), pdbFirst, [&](SaveContext &) {
+            std::make_shared<ScriptedChangeOfBoth>("skipped", pathToUtf8(stick.db), pathToUtf8(stick.pdb), pdbFirst, [&](SaveContext &) -> ChangeOutcome {
                 check(intoTheLog("UPDATE Track SET title = 'skipped' WHERE id = 1;")
                           && infrastructure::writeFileDurablyAtomic(pathToUtf8(stick.pdb), "pdb after"),
                       what + ": the change that is skipped wrote both");
