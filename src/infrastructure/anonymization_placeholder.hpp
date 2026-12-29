@@ -4,11 +4,14 @@
 
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <sstream>
 #include <string>
+#include <string_view>
 
 namespace seabass::infrastructure
 {
@@ -57,6 +60,24 @@ inline std::string anonymizationPlaceholder(const std::string &kind, const std::
     return oss.str();
 }
 
+// The endings of an audio file's name an export may have. What is behind the
+// last dot of any other name can be part of a title or of a person's name, as
+// in "Mr.Somebody" (#613).
+inline constexpr std::array<std::string_view, 17> ExportedAudioEndings = {
+    ".mp3", ".m4a", ".mp4", ".m4b", ".aac",  ".alac", ".wav", ".wave", ".aif",
+    ".aiff", ".aifc", ".flac", ".ogg", ".oga", ".opus", ".wma", ".ape"};
+
+// Whether `ending` (with its dot, in any case) is one of them, or with
+// `cutAllowed` the beginning of one: rekordbox's fields have a fixed room.
+inline bool isExportedAudioEnding(std::string_view ending, bool cutAllowed = false)
+{
+    const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
+    return std::any_of(ExportedAudioEndings.begin(), ExportedAudioEndings.end(), [&](std::string_view known) {
+        return !ending.empty() && (cutAllowed ? ending.size() <= known.size() : ending.size() == known.size())
+            && std::equal(ending.begin(), ending.end(), known.begin(), [&](char a, char b) { return lower(a) == b; });
+    });
+}
+
 // Same idea as anonymizationPlaceholder() above, but deliberately as
 // short as possible -- just a hex hash plus the real file's own
 // extension, no "Kind " word prefix -- because *this* specific value is
@@ -79,8 +100,8 @@ inline std::string anonymizationFilenamePlaceholder(const std::string &realFilen
     std::ostringstream oss;
     oss << std::hex << (h & 0xFFFFFF);
     size_t dot = realFilename.rfind('.');
-    std::string ext = dot != std::string::npos ? realFilename.substr(dot) : ".mp3";
-    return oss.str() + ext;
+    const std::string ending = dot != std::string::npos ? realFilename.substr(dot) : std::string();
+    return oss.str() + (isExportedAudioEnding(ending) ? ending : ".mp3");
 }
 
 // What an anonymized export has for the number of the rekordbox database its
