@@ -538,6 +538,7 @@ bool SaveContext::noteSaveInProgress()
         // of the same click made any: nothing to undo from, and no note to
         // say otherwise.
         noteAsBeforeSave();
+        m_noteMissing = false;
         return true;
     }
     const std::string backupDir = infrastructure::backup::backupDirForStickRoot(stickRoot());
@@ -556,11 +557,13 @@ bool SaveContext::noteSaveInProgress()
         // The backup itself is there; only the way back after an
         // interruption is not. noteBeforeWriting() stops the save for it.
         m_noteFailure = infrastructure::lastDurableWriteFailure();
+        m_noteMissing = true;
         log().record("could not note the save in progress in " + backupDir
                      + "; if this save is interrupted, Undo Last Save is not offered for it with Seabass started "
                        "again, its backup stays there");
         return false;
     }
+    m_noteMissing = false;
     return true;
 }
 
@@ -569,12 +572,10 @@ void SaveContext::noteBeforeWriting()
     if (noteSaveInProgress()) {
         return;
     }
-    const std::string what = "the note Undo Last Save needs for a save that is cut off could not be written to the stick, "
-                             "so the save did not go on. Check that the stick can be written to, then save again";
     if (infrastructure::meansNoRoom(m_noteFailure)) {
-        throw infrastructure::stick_backup::ArchiveDiskFullError(what);
+        throw infrastructure::stick_backup::ArchiveDiskFullError(std::string(NoteNotWritten) + NoteNotWrittenFull);
     }
-    throw std::runtime_error(what);
+    throw std::runtime_error(NoteNotWritten);
 }
 
 void SaveContext::noteUndoInProgress(std::vector<std::string> recordIds)
@@ -1336,6 +1337,9 @@ void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool ti
             toldInLabel = 0;
             auto existing = m_recordByLabel.find(label);
             application::BackupRecord record;
+            if (existing != m_recordByLabel.end() && m_noteMissing) {
+                noteBeforeWriting();
+            }
             const auto started = std::chrono::steady_clock::now();
             if (existing == m_recordByLabel.end()) {
                 // A label with only absent files still gets its record:
@@ -1850,6 +1854,9 @@ void SaveContext::collectUndoCopy()
         // change (runSaveLoop()).
         discardBackupsTakenThisSave();
         noteAsBeforeSave();
+        if (m_undoCopyFoundStickFull) {
+            throwUndoCopyFailed();
+        }
         throw;
     }
     log().record("save: undo copy of " + std::to_string(m_undoCopyFiles)
@@ -1999,6 +2006,9 @@ bool SaveContext::backupOnce(const std::string &file, const std::string &label)
                              QString::fromStdString(record.id), QString::fromStdString(stickRoot()), QString::fromStdString(record.identity)});
         noteBeforeWriting();
     } else {
+        if (m_noteMissing) {
+            noteBeforeWriting();
+        }
         record = archiveStore().addToArchive(existing->second, {file});
         noteRecordFiles({file});
         noteChangeTimeNotEdit(secondsSince(started));
@@ -2056,6 +2066,9 @@ bool SaveContext::backupOnceRemovable(const std::string &file, const std::string
                                  QString::fromStdString(record.id), QString::fromStdString(stickRoot()), QString::fromStdString(record.identity)});
             noteBeforeWriting();
         } else {
+            if (m_noteMissing) {
+                noteBeforeWriting();
+            }
             id = existing->second;
         }
         archiveStore().recordAbsent(id, {file});
@@ -2108,6 +2121,9 @@ void SaveContext::noteMoved(const std::string &from, const std::string &to, cons
                              QString::fromStdString(id), QString::fromStdString(stickRoot()), QString::fromStdString(record.identity)});
         noteBeforeWriting();
     } else {
+        if (m_noteMissing) {
+            noteBeforeWriting();
+        }
         id = existing->second;
     }
     archiveStore().recordMoved(id, from, to, size);

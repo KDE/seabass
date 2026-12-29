@@ -138,6 +138,21 @@ QString keepImportLevel(SaveContext &ctx, bool wanted, bool roomCounted)
     return {};
 }
 
+// `error` with what to do, where it was the save's own note that the stick
+// did not take (#589). For a save that stopped and has nothing on the stick.
+QString withWhatToDoForTheNote(const QString &error)
+{
+    const QString note = QString::fromUtf8(NoteNotWritten);
+    if (!error.contains(note)) {
+        return error;
+    }
+    return error + (error.endsWith(QLatin1Char('.')) ? QStringLiteral(" ") : QStringLiteral(". "))
+        + QStringLiteral("The save did not go on, and the libraries are as they were before it. ")
+        + (error.contains(note + QString::fromUtf8(NoteNotWrittenFull))
+               ? QStringLiteral("Make room on the stick, then save again.")
+               : QStringLiteral("Check that the stick can be written to, then save again."));
+}
+
 // What to do after a flush the stick did not take (#542). Without the full
 // stop; empty where the session says it (Carry On's put-back).
 QString afterLostFlush(const SaveContext &ctx, const std::vector<std::shared_ptr<PendingChange>> &changes, bool failed,
@@ -648,7 +663,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             // Free Up Space goes on (#471): it is how a full stick gets room.
             if (!result.noRoom || !allSaveWithoutUndoCopy(changes)) {
                 const auto room = result.noRoom ? ctx.shortOfRoomForUndoCopy(mayWrite) : std::nullopt;
-                result.error = !result.noRoom ? QString::fromUtf8(why)
+                result.error = !result.noRoom ? withWhatToDoForTheNote(QString::fromUtf8(why))
                     : QString::fromStdString(room ? stickFullMessage(room->needed, room->free) : stickFullMessage(true));
                 ctx.progress().finish();
                 return result;
@@ -1509,6 +1524,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             // the space the save had just been refused for.
             ctx.discardBackupsTakenThisSave();
             ctx.noteAsBeforeSave();
+            result.error = withWhatToDoForTheNote(result.error);
         }
         bool plural = false;
         if (QString theirs = ctx.leftInPlace(&plural); !theirs.isEmpty()) {

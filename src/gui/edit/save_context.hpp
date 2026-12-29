@@ -64,6 +64,12 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+// SaveContext::noteBeforeWriting()'s words, a full stick's with
+// NoteNotWrittenFull behind them.
+inline constexpr const char *NoteNotWritten =
+    "the note Undo Last Save needs for a save that is cut off could not be written to the stick";
+inline constexpr const char *NoteNotWrittenFull = ": the stick is full";
+
 // The stick did not take a file this save flushed (#542): its name and its
 // content are in this computer's memory, and may never be on the stick. The
 // save stops and goes back, rather than write a library over it.
@@ -156,10 +162,12 @@ public:
     // infrastructure/backup/interrupted_save.hpp. False, and logged, when
     // there are records to name and the note could not be written.
     bool noteSaveInProgress();
-    // The same before anything the records are of is written: throws when
-    // the note could not be, a full stick in its type (isStickFull()). A
-    // save cut off without it would leave a stick half written, and Undo
-    // Last Save not offered for it once Seabass starts again.
+    // The same before anything the records are of is written: throws
+    // NoteNotWritten when the note could not be, a full stick in its type
+    // (isStickFull()). A save cut off without it would leave a stick half
+    // written, and Undo Last Save not offered for it once Seabass starts
+    // again. What to do is the save loop's to say: after the commit the
+    // save has landed all the same.
     void noteBeforeWriting();
     // Undo Last Save, before it writes: the records it restores go into
     // that note, so an undo that never finishes is offered again.
@@ -1513,6 +1521,7 @@ private:
     std::optional<std::vector<std::string>> m_noteBefore;
     bool m_noteStands = false;
     std::error_code m_noteFailure;  // why the last note was not written
+    bool m_noteMissing = false;  // the stick does not name every record of this save
     bool m_undoRecordsReleased = false;
     bool m_withoutUndoCopy = false;
     bool m_removedWithoutUndoCopy = false;
