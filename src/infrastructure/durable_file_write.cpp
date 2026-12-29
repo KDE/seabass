@@ -1032,6 +1032,24 @@ private:
     bool m_othersHaveIt = false;
 };
 
+// The database `file` is of, and its logs, where `file` is one of them or a
+// `-shm`. mayReplace() and mayRemove() look at all of them, whichever it is
+// about, so a wait has to ask about all of them as well. Empty for any other.
+std::vector<fs::path> databaseAndLogsOf(const std::string &file)
+{
+    std::string database = file;
+    for (const std::string_view suffix : {std::string_view("-wal"), std::string_view("-journal"), std::string_view("-shm")}) {
+        if (database.ends_with(suffix)) {
+            database.resize(database.size() - suffix.size());
+            break;
+        }
+    }
+    if (database.size() == file.size() && !file.ends_with(".db")) {
+        return {};
+    }
+    return {pathFromUtf8(database), pathFromUtf8(database + "-wal"), pathFromUtf8(database + "-journal")};
+}
+
 // Renames `from` over `target`. `from` may be the open one too: a virus
 // scanner looks at a file that has just been written.
 bool replaceFile(const fs::path &from, const fs::path &target, WhenOpen whenOpen,
@@ -1044,22 +1062,7 @@ bool replaceFile(const fs::path &from, const fs::path &target, WhenOpen whenOpen
     if (!mayReplace) {
         stillFine = [&] { return since.stillFine(); };
     }
-    // `mayReplace` looks at a database and both its logs, whichever of them
-    // is replaced here.
-    std::vector<fs::path> logs;
-    if (mayReplace) {
-        std::string database = pathToUtf8(target);
-        for (const std::string_view suffix : {std::string_view("-wal"), std::string_view("-journal")}) {
-            if (database.ends_with(suffix)) {
-                database.resize(database.size() - suffix.size());
-                logs.push_back(pathFromUtf8(database));
-                break;
-            }
-        }
-        for (const char *suffix : {"-wal", "-journal"}) {
-            logs.push_back(pathFromUtf8(database + suffix));
-        }
-    }
+    const std::vector<fs::path> logs = mayReplace ? databaseAndLogsOf(pathToUtf8(target)) : std::vector<fs::path>{};
     const bool replaced = tryWhileOpen(
         {target, from},
         [&] {
@@ -1189,10 +1192,7 @@ bool removeWhileOpen(const std::string &path, std::string &failure, const std::f
     askOwnPlayer();
     const fs::path file = pathFromUtf8(path);
     NotWrittenSince since(file);
-    std::vector<fs::path> logs;
-    if (mayRemove && path.ends_with(".db")) {
-        logs = {pathFromUtf8(path + "-wal"), pathFromUtf8(path + "-journal")};
-    }
+    const std::vector<fs::path> logs = mayRemove ? databaseAndLogsOf(path) : std::vector<fs::path>{};
     const bool removed = tryWhileOpen(
         {file},
         [&] {
