@@ -726,6 +726,8 @@ RekordboxAnonymizationResult anonymizeRekordboxLibrary(const std::string &source
                     int leftAlone = 0;
                     const int renamed =
                         extWriter.overwriteAllTagNames([](size_t i) { return placeholder("Tag", i); }, &leftAlone);
+                    const bool numberGone =
+                        extWriter.overwriteTagDatabaseNumber(infrastructure::NeutralDatabaseNumber);
                     // The same pass export.pdb gets, and for the same
                     // reason: overwriteAllTagNames() rewrites the LIVE
                     // rows, and rekordbox leaves the old bytes behind in
@@ -760,7 +762,7 @@ RekordboxAnonymizationResult anonymizeRekordboxLibrary(const std::string &source
                     // the first place, and the export would fail with a
                     // leak report rather than this saying which rows it
                     // could not do.
-                    scrubbed = renamed > 0 && leftAlone == 0 && extWriter.commit();
+                    scrubbed = renamed > 0 && leftAlone == 0 && numberGone && extWriter.commit();
                     if (renamed > 0 && leftAlone > 0) {
                         result.rowsNotAnonymized.push_back(std::to_string(leftAlone)
                                                            + " My Tag row(s) kept their real names");

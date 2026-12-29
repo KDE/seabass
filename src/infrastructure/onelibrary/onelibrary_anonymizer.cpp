@@ -251,6 +251,13 @@ OneLibraryAnonymizationResult anonymizeOneLibraryDatabase(const std::string &dbP
             result.myTagsRenamed = renameDistinctValues(db, "myTag", "myTag_id", "name", "Tag");
         }
 
+        // Which rekordbox database those tags are of: alike in every
+        // export of one library, as in exportExt.pdb (#563).
+        if (columnsOf(db, "property").count("myTagMasterDBID")) {
+            db.exec("UPDATE property SET myTagMasterDBID = " + std::to_string(NeutralDatabaseNumber)
+                    + " WHERE myTagMasterDBID <> 0");
+        }
+
         // --- identifiers and the remaining free-text columns ---
         //
         // isrc names the exact commercial recording, so it undoes the
@@ -304,6 +311,20 @@ std::vector<std::string> oneLibraryColumnsWithOtherTexts(const std::string &dbPa
         }
     }
     return found;
+}
+
+std::int64_t oneLibraryTagDatabaseNumber(const std::string &dbPath)
+{
+    SqlCipherLibrary lib;
+    SqlCipherDb db(lib, dbPath, /*readOnly=*/true);
+    db.exec("PRAGMA key = '" + deriveOneLibraryKey() + "';");
+    // tableExists() throws where the key does not fit; columnsOf() would say
+    // there is no such column.
+    if (!tableExists(db, "property") || columnsOf(db, "property").count("myTagMasterDBID") == 0) {
+        return 0;
+    }
+    SqlCipherStatement stmt(db, "SELECT coalesce(max(myTagMasterDBID), 0) FROM property");
+    return stmt.step() ? stmt.columnInt64(0) : 0;
 }
 
 }  // namespace seabass::infrastructure::onelibrary

@@ -119,4 +119,12 @@ std::vector<TrackLibraryNumber> trackLibraryNumbers(const std::string &exportPdb
 // analyze_path recorded.
 std::optional<std::string> findAnlzPathForTrackId(const std::string &pioneerRoot, uint32_t trackId);
 
+// Where in an exportExt.pdb with these bytes the number of the rekordbox
+// database its tags are of stands, four bytes little-endian each: at 0x18 of
+// the one row of table 7, in all of the five exports looked at. It is
+// property.myTagMasterDBID of exportLibrary.db. `unknownRows` receives how
+// many present rows of that table are of another kind, where nothing says
+// what they hold. Throws on bytes that do not parse.
+std::vector<std::size_t> tagDatabaseNumberPlaces(const std::string &exportExtBytes, int *unknownRows);
+
 }  // namespace seabass::infrastructure::rekordbox

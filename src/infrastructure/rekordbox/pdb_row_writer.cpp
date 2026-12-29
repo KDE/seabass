@@ -1497,6 +1497,19 @@ int PdbRowWriter::overwriteOtherNames(NameTable table, const std::function<bool(
     return replaced;
 }
 
+bool PdbRowWriter::overwriteTagDatabaseNumber(std::uint32_t number)
+{
+    if (m_format != Format::ExportExt) {
+        return false;
+    }
+    int unknownRows = 0;
+    for (const std::size_t at : tagDatabaseNumberPlaces(m_buffer, &unknownRows)) {
+        writeU32LE(m_buffer, at, number);
+        m_editedPageIndices.insert(static_cast<uint32_t>(at / readU32LE(m_buffer, HeaderLenPageOffset)));
+    }
+    return unknownRows == 0;
+}
+
 int PdbRowWriter::zeroUnusedSpace()
 {
     struct PageWork

@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -49,5 +50,10 @@ OneLibraryAnonymizationResult anonymizeOneLibraryDatabase(const std::string &dbP
 // encrypted, so nothing that reads bytes sees any of it. Throws when the
 // database cannot be read.
 std::vector<std::string> oneLibraryColumnsWithOtherTexts(const std::string &dbPath);
+
+// The number of the rekordbox database its My Tags are of
+// (property.myTagMasterDBID, #563), as it is in exportExt.pdb; 0 for none.
+// Throws when the database does not open or read.
+std::int64_t oneLibraryTagDatabaseNumber(const std::string &dbPath);
 
 }  // namespace seabass::infrastructure::onelibrary
