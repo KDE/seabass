@@ -263,10 +263,18 @@ Pane {
         && panel.commentLimit.editable === true
 
     // The track's My Tags (#369), as ScanController.trackMyTags() has them;
-    // read again when a scan finds other tags. Of the page's library only:
-    // the id is another track's in the other.
+    // asked for again after each read: whether they could be read may change
+    // with no other tag found. Of the page's library only: the id is another
+    // track's in the other.
+    property int libraryReads: 0
+    Connections {
+        // A plain JS stand-in (tests) has no signals and is not a QObject.
+        target: panel.scanController !== null && ("objectName" in panel.scanController) ? panel.scanController : null
+        ignoreUnknownSignals: true
+        function onPlaylistNamesChanged() { ++panel.libraryReads; }
+    }
     readonly property var trackMyTags: panel.scanController !== null
-        && typeof panel.scanController.trackMyTags === "function" && panel.scanController.viewsRevision >= 0
+        && typeof panel.scanController.trackMyTags === "function" && panel.libraryReads >= 0
         && panel.trackSourceId.length > 0 && panel.trackFormat === panel.format
         ? panel.scanController.trackMyTags(panel.trackSourceId) : ({state: "", categories: []})
     // A tag was clicked: its tracks are wanted, by its key among the views.

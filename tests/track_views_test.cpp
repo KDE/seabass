@@ -427,6 +427,9 @@ void myTags()
     const auto fewer = vocabulary({{2, "Mood"}, {1, "Genre"}}, {{9, 2, "Mood", "Peak"}, {7, 1, "Genre", "Zulu"}, {5, 1, "Genre", "Peak"}});
     const TrackViews later = makeTrackViews({tagged(track("1", "Zed", "B"), fewer, {0, 1})});
     check(later.current(three) == later.with(zulu, genrePeak), "one tag deleted: the others stay");
+    check(later.myTagsGone(three) == QStringList{QStringLiteral("Alpha")} && later.myTagsGone(zulu).isEmpty()
+              && later.myTagsGone(artist).isEmpty(),
+          "and which is gone is known");
     check(later.current(both) == zulu && later.current(alpha).isEmpty(), "one is left, or none");
     check(makeTrackViews({track("1", "Zed", "B")}).current(both).isEmpty(), "none in Engine");
 

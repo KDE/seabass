@@ -614,6 +614,17 @@ const QString MyTagsId = QStringLiteral("mytags");
 
 }  // namespace
 
+QStringList TrackViews::myTagsGone(const QString &key) const
+{
+    QStringList names;
+    for (const QString &part : partsOf(key)) {
+        if (part.startsWith(myTagsKey() + Below) && find(part) == nullptr) {
+            names << part.mid(part.lastIndexOf(IdEnd) + 1);
+        }
+    }
+    return names;
+}
+
 QString myTagsKey()
 {
     return QString(TrackViews::Mark) + MyTagsId;

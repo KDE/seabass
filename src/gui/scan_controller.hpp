@@ -417,10 +417,11 @@ class ScanController : public QObject
     // playlist with no covers, whose row draws its neutral tile.
     Q_PROPERTY(QVariantMap playlistThumbnails READ playlistThumbnails NOTIFY playlistNamesChanged)
     // The lists made of the tracks' tags (#554, TrackViews): "Artists",
-    // "Albums" and, where the library has them, "My Tags" (#369), folders of views that the sidebar lists by key (viewsListed(),
-    // viewRow()) and that list their tracks read only (showView()). Moves on
-    // when a scan finds other names or tracks in them, not when it finds the
-    // same: a save of a rating or a genre changes none of them.
+    // "Albums" and, where the library has them, "My Tags" (#369), folders of
+    // views that the sidebar lists by key (viewsListed(), viewRow()) and that
+    // list their tracks read only (showView()). Moves on when a scan finds
+    // other names or tracks in them, not when it finds the same: a save of a
+    // rating or a genre changes none of them.
     Q_PROPERTY(int viewsRevision READ viewsRevision NOTIFY viewsChanged)
     // Whether "My Tags" is among them.
     Q_PROPERTY(bool hasMyTags READ hasMyTags NOTIFY viewsChanged)
@@ -589,6 +590,8 @@ public:
     }
     // The key the view has now (TrackViews::current()), "" for none.
     Q_INVOKABLE QString currentView(const QString &key) const { return m_views.current(key); }
+    // The names of the My Tags of `key` this library has no more.
+    Q_INVOKABLE QStringList myTagsGone(const QString &key) const { return m_views.myTagsGone(key); }
     // One of them: {name, depth, folder, count, thumbnail, readOnlyText,
     // orderName, myTags}; count is of the tracks, or of the names in a folder.
     // {} for a key there is no more. `myTags`: [{key, name, category}], the tags that make up the key

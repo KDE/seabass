@@ -72,6 +72,7 @@ TestCase {
 
     function cleanup() {
         realAppSettings.showPlayCount = false;
+        realAppSettings.showMyTags = false;
         browseFixture.releaseCues();
         browseFixture.restore();
     }
@@ -297,10 +298,11 @@ TestCase {
     }
 
     // Every header stands over its own cell, the Playlist column among them,
-    // with the Plays column off and on.
+    // with the Plays and My Tags columns off and on.
     readonly property var columns: [
         ["headerCell_artwork", "rowCell_artwork"],
         ["sortHeader_title", "rowCell_title"],
+        ["headerCell_myTags", "rowCell_myTags"],
         ["headerCell_folderPlaylist", "rowCell_folderPlaylist"],
         ["sortHeader_key", "rowCell_key"],
         ["sortHeader_bpm", "rowCell_bpm"],
@@ -310,12 +312,18 @@ TestCase {
         ["headerCell_actions", "trackRowMenuButton"],
         ["headerCell_details", "trackRowDetailsButton"]]
     function test_pageHeadersStandOverTheirCells_data() {
-        return [{tag: "without Plays", plays: false, count: 9}, {tag: "with Plays", plays: true, count: 10}];
+        return [{tag: "without Plays", plays: false, myTags: false, count: 9},
+                {tag: "with Plays", plays: true, myTags: false, count: 10},
+                {tag: "with My Tags", plays: false, myTags: true, count: 10}];
     }
     function test_pageHeadersStandOverTheirCells(data) {
         realAppSettings.showPlayCount = data.plays;
+        realAppSettings.showMyTags = data.myTags;
+        if (data.myTags) {
+            browseFixture.holdMyTags("read");
+        }
         const page = makePage();
-        page.width = 1500;
+        page.width = data.myTags ? 1700 : 1500;
         pickFolder(page, "Sets");
         pressShowAll(page);
         const list = findChild(page, "trackListView");
@@ -332,6 +340,11 @@ TestCase {
             verify(cell !== null, column[1]);
             if (head === null) {
                 compare(column[0], "sortHeader_plays", "only Plays can be without a header");
+                compare(cell.visible, false, column[1]);
+                continue;
+            }
+            if (column[0] === "headerCell_myTags" && !data.myTags) {
+                compare(head.visible, false, column[0]);
                 compare(cell.visible, false, column[1]);
                 continue;
             }

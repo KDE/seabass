@@ -42,7 +42,8 @@ TestCase {
     }
 
     // `how` as holdMyTags() takes it, "" for a library without My Tags.
-    function makePage(how, trackCount) {
+    // `cuesHeld`: the cues are still being read.
+    function makePage(how, trackCount, cuesHeld) {
         const count = trackCount ?? 6;
         if (how.length > 0) {
             browseFixture.holdMyTags(how);
@@ -58,8 +59,10 @@ TestCase {
                    chips: findChild(page, "shownMyTags"), panel: findChild(page, "trackDetailPanel"),
                    notice: findChild(page, "myTagsUnreadNotice")};
         tryCompare(t.list, "count", count, 60000);
-        browseFixture.releaseCues();
-        tryCompare(controller, "cuesPending", false, 60000);
+        if (cuesHeld !== true) {
+            browseFixture.releaseCues();
+            tryCompare(controller, "cuesPending", false, 60000);
+        }
         waitForRendering(page);
         return t;
     }
@@ -215,6 +218,39 @@ TestCase {
         compare(titles(t), "1000", "with the cues in");
     }
 
+    // Read again from a stick that now has `how`.
+    function readAgain(t, how) {
+        browseFixture.holdMyTags(how);
+        browseFixture.holdCues(6, false, true, "", "Some@0-1");
+        t.page.rescan();
+        tryCompare(t.controller, "busy", false, 30000);
+        browseFixture.releaseCues();
+        tryCompare(t.controller, "cuesPending", false, 30000);
+    }
+
+    function test_aDeletedTagLeavesTheOthers() {
+        const t = makePage("read");
+        openGenre(t);
+        clickSidebar(t, "Zulu");
+        clickSidebar(t, "Alpha", Qt.ControlModifier);
+        tryCompare(t.list, "count", 1);
+        readAgain(t, "fewer");
+        compare(chipNames(t), "Genre:Zulu");
+        tryCompare(t.list, "count", 3);
+        compare(findChild(t.page, "savedToast").text, "The tag \"Alpha\" was not found in this library.");
+    }
+
+    function test_theOnlyTagDeletedIsSaid() {
+        const t = makePage("read");
+        openGenre(t);
+        clickSidebar(t, "Alpha");
+        tryCompare(t.list, "count", 2);
+        readAgain(t, "fewer");
+        compare(t.page.viewShown, false);
+        tryCompare(t.list, "count", 6);
+        compare(findChild(t.page, "savedToast").text, "The tag \"Alpha\" was not found in this library.");
+    }
+
     // ---- Search ----
 
     function test_theSearchFindsTagNames() {
@@ -235,18 +271,18 @@ TestCase {
         t.controller.search("");
     }
 
-    // 30,000 tracks, for each letter typed. Beside the same search for a
-    // genre: a slow machine alone is no failure.
+    // 30,000 tracks with five tags each, for each letter typed. Beside a
+    // search that finds nothing: a slow machine alone is no failure.
     function test_aLargeLibraryIsSearchedAtOnce() {
-        const t = makePage("read", 30000);
+        const t = makePage("five", 30000);
         let start = Date.now();
         t.controller.search("zzz");
         const none = Math.max(1, Date.now() - start);
         compare(t.tracks.trackCount(), 0);
         start = Date.now();
-        t.controller.search("peak");
+        t.controller.search("tag 39");
         const found = Date.now() - start;
-        compare(t.tracks.trackCount(), 1);
+        compare(t.tracks.trackCount(), 3750);
         t.controller.search("");
         console.log("30000 tracks searched for nothing in", none, "ms, for a tag in", found, "ms");
         verify(found < 1000 || found < 3 * none, "searched in " + found + " ms");
@@ -304,6 +340,50 @@ TestCase {
         compare(findChild(t.panel, "trackMyTagsUnread").visible, false, "another track's are all there");
     }
 
+    // A track whose tags did not read may have the tag looked for.
+    function test_anEmptyListSaysSomeWereNotRead() {
+        const t = makePage("partly");
+        const empty = findChild(t.page, "trackListEmptyState");
+        const field = findChild(t.page, "searchField");
+        openGenre(t);
+        clickSidebar(t, "Never");
+        tryCompare(empty, "visible", true);
+        compare(empty.text, "No track found with this tag. Some tags could not be read.");
+        clickSidebar(t, "Zulu", Qt.ControlModifier);
+        tryCompare(t.list, "count", 0);
+        compare(empty.text, "No track found with all of these tags. Some tags could not be read.");
+        t.page.selectPlaylist(0, "");
+        tryCompare(t.list, "count", 6);
+        field.text = "never";
+        tryCompare(t.list, "count", 0);
+        compare(empty.text, "No tracks match. Some tags could not be read.");
+        field.text = "";
+        tryCompare(t.list, "count", 6);
+    }
+
+    function test_unreadIsSaidWithTheSidebarClosed() {
+        const t = makePage("partly");
+        const over = findChild(t.page, "myTagsUnreadListNotice");
+        compare(t.notice.visible, true);
+        compare(over.visible, false, "said once");
+        t.page.playlistSidebarOpen = false;
+        compare(t.notice.visible, false);
+        compare(over.visible, true);
+        compare(over.text, t.controller.myTagsUnreadNote);
+    }
+
+    function test_openDetailsNoticeAnUnreadReread() {
+        const t = makePage("read");
+        const section = details(t, 5);
+        compare(section.visible, false, "a track without tags");
+        const revision = t.controller.viewsRevision;
+        readAgain(t, "partly");
+        compare(t.controller.viewsRevision, revision, "the lists are the same");
+        compare(t.page.trackPanelOpen, true);
+        compare(section.visible, true);
+        compare(findChild(section, "trackMyTagsUnread").text, "Could not be read.");
+    }
+
     function test_engineHasNoneAndSaysNothing() {
         const t = makePage("read");
         openGenre(t);
@@ -322,6 +402,26 @@ TestCase {
     }
 
     // ---- The column ----
+
+    function underItsHeader(t, when) {
+        const head = findChild(t.page, "headerCell_myTags");
+        const cell = findChild(t.list.itemAtIndex(0), "rowCell_myTags");
+        verify(waitForPolish(t.page.Window.window), "laid out");
+        waitForRendering(t.page);
+        verify(head.visible && cell.visible, when);
+        compare(Math.round(cell.mapToItem(t.page, 0, 0).x), Math.round(head.mapToItem(t.page, 0, 0).x), when);
+    }
+    function test_theColumnIsUnderItsHeaderWhileCuesAreRead() {
+        realAppSettings.showMyTags = true;
+        const t = makePage("read", 6, true);
+        t.page.playlistSidebarOpen = false;
+        tryCompare(t.page, "browseTier", 2);
+        tryCompare(findChild(t.page, "cuesPendingNote"), "visible", true);
+        underItsHeader(t, "while the cues are read");
+        browseFixture.releaseCues();
+        tryCompare(t.controller, "cuesPending", false, 30000);
+        underItsHeader(t, "with the cues in");
+    }
 
     function test_theColumnIsAChoice() {
         const t = makePage("read");

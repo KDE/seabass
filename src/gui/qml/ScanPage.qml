@@ -303,6 +303,20 @@ Page {
             root.selectPlaylist(0, "");
         }
     }
+    // Said where a tag is looked for: a track whose tags did not read may
+    // have it.
+    readonly property string myTagsUnreadHint: scanController.myTagsUnreadNote.length === 0 ? ""
+        : " " + (scanController.hasMyTags ? qsTr("Some tags could not be read.") : qsTr("The My Tags could not be read."))
+    // Of the tags the list was narrowed to before a read, those the library
+    // has no more. Nothing where it has none at all, as Engine's.
+    function sayMyTagsGone(before) {
+        const gone = scanController.hasMyTags ? scanController.myTagsGone(before) : [];
+        if (gone.length === 1) {
+            savedToast.show(qsTr("The tag \"%1\" was not found in this library.").arg(gone[0]));
+        } else if (gone.length > 1) {
+            savedToast.show(qsTr("These tags were not found in this library: %1.").arg(gone.join(", ")));
+        }
+    }
     // The view shown when the stick was asked to be read again, shown again
     // if the new list still has it; dropped as summaryPageToKeep is.
     property string viewToKeep: ""
@@ -356,8 +370,10 @@ Page {
             return root.viewShown;
         }
         // Picked while the stick is read, or before that.
-        const key = scanController.currentView(root.viewShown ? root.shownView : root.viewToKeep);
+        const before = root.viewShown ? root.shownView : root.viewToKeep;
+        const key = scanController.currentView(before);
         root.viewToKeep = "";
+        root.sayMyTagsGone(before);
         // A playlist the save just made is shown instead, as from any list.
         if (key.length === 0
                 || (root.playlistToReveal.length > 0
@@ -7858,6 +7874,21 @@ Page {
                 Item { Layout.fillWidth: true }
             }
 
+            // What the sidebar says of My Tags that did not read, here while
+            // it is closed.
+            IconLabel {
+                objectName: "myTagsUnreadListNotice"
+                visible: !root.playlistSidebarOpen && !root.summaryPageShown && !root.showingRecordings
+                    && scanController.myTagsUnreadNote.length > 0
+                Layout.fillWidth: true
+                Layout.leftMargin: root.trackRowInset
+                Layout.rightMargin: root.trackRowInset
+                Layout.topMargin: Theme.tightSpacing
+                color: Theme.textMuted
+                wrapMode: Text.WordWrap
+                text: scanController.myTagsUnreadNote
+            }
+
             // The My Tags the list is narrowed to: each a click from being
             // taken out, and all of them with the button after them.
             RowLayout {
@@ -9166,15 +9197,21 @@ Page {
                     objectName: "trackListEmptyState"
                     visible: trackListView.count === 0 && !scanController.busy
                     iconName: "edit-find"
-                    text: searchField.text.length === 0 ? (root.showingRecordings ? qsTr("No recordings found.")
+                    readonly property bool tagLookedFor: !root.showingRecordings
+                        && (searchField.text.length > 0 || root.shownMyTags.length > 0)
+                    readonly property bool tagsUnread: root.myTagsUnreadHint.length > 0
+                    text: (searchField.text.length === 0 ? (root.showingRecordings ? qsTr("No recordings found.")
                         : root.folderShown ? qsTr("No tracks under this folder.")
                         // One may be from a streaming service, and hidden.
                         : root.appSettingsController.hideStreamingTracks ? qsTr("No tracks found.")
-                        : root.shownMyTags.length > 1 ? qsTr("No track has all of these tags.")
-                        : root.shownMyTags.length > 0 ? qsTr("No track has this tag.") : qsTr("No tracks found."))
+                        : root.shownMyTags.length > 1 ? (tagsUnread ? qsTr("No track found with all of these tags.")
+                                                                   : qsTr("No track has all of these tags."))
+                        : root.shownMyTags.length > 0 ? (tagsUnread ? qsTr("No track found with this tag.")
+                                                                    : qsTr("No track has this tag."))
+                        : qsTr("No tracks found."))
                         : root.showingRecordings ? qsTr("No recordings match.")
                         : root.shownPlaylist.length > 0 ? qsTr("No tracks in this playlist match.")
-                        : qsTr("No tracks match.")
+                        : qsTr("No tracks match.")) + (tagLookedFor ? root.myTagsUnreadHint : "")
                 }
 
                 // Dropping a track of the playlist shown between two rows

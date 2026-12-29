@@ -75,6 +75,8 @@ public:
     // library and not to another. Of several views, those that are left. Empty
     // for none.
     QString current(const QString &key) const;
+    // The names of the My Tags of `key` that are gone.
+    QStringList myTagsGone(const QString &key) const;
     // The keys that make up `key` where it is of several views, else itself.
     static QStringList partsOf(const QString &key);
     // What `key` lists: a view, or for several the tracks in all of them, in

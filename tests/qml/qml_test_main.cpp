@@ -4251,6 +4251,9 @@ public:
     // of the sixth's none did; "unread": nothing of them did.
     QString m_myTags;
     Q_INVOKABLE void holdMyTags(const QString &how = QStringLiteral("read")) { m_myTags = how; }
+    // And "fewer": Alpha is no tag any more. "five": other tags, Tag 0 to
+    // Tag 39 in Genre, five on every track: its number's rest by eight, and
+    // every eighth after that.
     static seabass::domain::MyTags myTagsOf(int i, const QString &how)
     {
         using seabass::domain::MyTag;
@@ -4261,19 +4264,41 @@ public:
                           MyTag{10, 1, "Genre", "Never"}, MyTag{40, 4, "Mood", "Peak"}};
             return std::shared_ptr<const seabass::domain::MyTagVocabulary>(std::move(made));
         }();
+        static const auto fewer = [] {
+            auto made = std::make_shared<seabass::domain::MyTagVocabulary>(*vocabulary);
+            made->tags.erase(made->tags.begin() + 1);
+            return made;
+        }();
+        static const auto forty = [] {
+            auto made = std::make_shared<seabass::domain::MyTagVocabulary>();
+            made->categories = {{1, "Genre"}};
+            for (std::uint32_t n = 0; n < 40; ++n) {
+                made->tags.push_back(MyTag{n + 1, 1, "Genre", "Tag " + std::to_string(n)});
+            }
+            return made;
+        }();
         seabass::domain::MyTags tags;
+        if (how == QLatin1String("five")) {
+            tags.state = seabass::domain::MyTags::State::Read;
+            tags.vocabulary = forty;
+            for (std::size_t n = 0; n < 5; ++n) {
+                tags.tags.push_back(forty->tags[n * 8 + static_cast<std::size_t>(i % 8)]);
+            }
+            return tags;
+        }
+        const bool noAlpha = how == QLatin1String("fewer");
         if (how == QLatin1String("unread")) {
             tags.state = seabass::domain::MyTags::State::Unread;
             return tags;
         }
         const bool partly = how == QLatin1String("partly") && (i == 2 || i == 5);
         tags.state = partly ? seabass::domain::MyTags::State::Unread : seabass::domain::MyTags::State::Read;
-        tags.vocabulary = vocabulary;
+        tags.vocabulary = noAlpha ? fewer : vocabulary;
         const auto &all = vocabulary->tags;
         if (i % 2 == 0) {
             tags.tags.push_back(all[0]);
         }
-        if (i % 3 == 0) {
+        if (i % 3 == 0 && !noAlpha) {
             tags.tags.push_back(all[1]);
         }
         if (i == 1) {
