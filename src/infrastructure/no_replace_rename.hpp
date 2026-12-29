@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <concepts>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -65,6 +66,13 @@ struct NoReplaceRename
 //
 // Both paths are passed through longPathSafe() here. Never throws.
 NoReplaceRename renameNoReplace(const std::filesystem::path &from, const std::filesystem::path &to);
+
+// Only paths, in both places. Text of any kind would become one by itself,
+// and Windows reads it in the ANSI code page then: a name with an accent is
+// not found (#608). pathFromUtf8() makes the path.
+template <typename From, typename To>
+    requires(!std::same_as<From, std::filesystem::path> || !std::same_as<To, std::filesystem::path>)
+NoReplaceRename renameNoReplace(const From &from, const To &to) = delete;
 
 // For tests only: which ways renameNoReplace() may use, to reach the
 // fallbacks on a filesystem that has the atomic call.

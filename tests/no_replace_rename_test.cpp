@@ -12,7 +12,8 @@
 //     the answer says which way was taken;
 //   - a file at the new name: TargetExists, both files as they were;
 //   - a folder at the new name: TargetExists, the folder as it was;
-//   - a name outside ASCII.
+//   - a name outside ASCII;
+//   - text in place of a path does not compile (#608).
 //
 // And, on Linux and macOS:
 //
@@ -38,6 +39,7 @@
 #include <iostream>
 #include <iterator>
 #include <string>
+#include <string_view>
 
 #if defined(__linux__)
 #include <sys/vfs.h>
@@ -58,6 +60,22 @@ using seabass::infrastructure::setNoReplaceRenameWaysForTests;
 
 namespace
 {
+
+template <typename From, typename To>
+concept CanRename = requires(const From &from, const To &to) { renameNoReplace(from, to); };
+
+static_assert(CanRename<fs::path, fs::path>);
+static_assert(!CanRename<std::string, std::string>);
+static_assert(!CanRename<std::string, fs::path>);
+static_assert(!CanRename<fs::path, std::string>);
+static_assert(!CanRename<const char *, const char *>);
+static_assert(!CanRename<const char *, fs::path>);
+static_assert(!CanRename<fs::path, const char *>);
+static_assert(!CanRename<char[5], fs::path>);
+static_assert(!CanRename<fs::path, char[5]>);
+static_assert(!CanRename<std::string, const char *>);
+static_assert(!CanRename<std::string_view, fs::path>);
+static_assert(!CanRename<fs::path, std::string_view>);
 
 int failures = 0;
 

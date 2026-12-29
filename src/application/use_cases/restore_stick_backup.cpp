@@ -1842,7 +1842,7 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
                     + ", so Seabass left it and " + mainName + " as they are and kept the backup's log apart, as "
                     + pathToUtf8(temp.filename()) + advice);
             }
-            const NoReplaceRename placed = renameNoReplace(pathToUtf8(temp), pathToUtf8(destination));
+            const NoReplaceRename placed = renameNoReplace(temp, destination);
             if (placed.status == NoReplaceRename::Status::TargetExists) {
                 return keptApartBecause(pathToUtf8(destination.filename())
                                         + " is there, made by another program perhaps, so Seabass left it and "
