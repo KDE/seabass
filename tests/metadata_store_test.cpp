@@ -1225,6 +1225,37 @@ int main()
         std::cout << "case 19b (a no-length track beside a library that did not read) OK\n";
     }
 
+    // ---- case 19c: read again with the library's date unchanged --------
+    // Engine's rating filled a blank while rekordbox, with another one, did not
+    // read (#647). At the next look the date says nothing about which of the
+    // two is newer: rekordbox's is offered as a question, neither taken by
+    // itself nor passed over.
+    {
+        MetadataStore metadata(root / "local-19c" / "metadata.db");
+        Track track = sampleTrack(stick, "Contents/Kalte Nacht/Neunzehn-c.mp3", "Neunzehn C");
+        track.rating.reset();
+        const auto source = sourceFor(stick, "FIRST", CatalogMid);
+        store(metadata, {track}, source);
+        Track engines = track;
+        engines.rating = 4;
+        seabass::domain::leaveWhatTheBackupHas(engines, metadata.readAll().at(0), true);
+        store(metadata, {engines}, source);
+        assert(metadata.readAll().at(0).rating == 4 && "a blank is filled");
+
+        Track whole = track;
+        whole.rating = 2;
+        const auto look = [&](std::int64_t libraryDate) {
+            return seabass::domain::planMetadataBackup({whole}, metadata.readAll(), libraryDate).proposals;
+        };
+        const auto same = look(CatalogMid);
+        assert(same.size() == 1 && same[0].ratingOffered && same[0].replaced.rating == 4);
+        assert(same[0].replaced.orderUnknown && same[0].replaced.conflict && "a question, which Select All leaves");
+        const auto later = look(CatalogNew);
+        assert(later.size() == 1 && later[0].ratingOffered && !later[0].replaced.orderUnknown);
+        assert(metadata.readAll().at(0).rating == 4 && "and nothing is taken by looking");
+        std::cout << "case 19c (a library that reads again with the same date is asked about) OK\n";
+    }
+
     // ---- case 20: a cover the stick no longer holds -------------------
     {
         const fs::path present = root / "present-cover.jpg";
