@@ -48,6 +48,17 @@ std::string keptRekordboxRecordFileOf(const std::string &stickRoot, const std::s
 bool keptFollowsItsTrack(infrastructure::local::KeptRekordboxAnalysis &kept, const std::vector<std::string> &rowDats,
                          const std::string &stickPath, const std::string &stickRoot);
 
+// The audio file an original was kept of, as the stick has it: `file`, the
+// name the rows have for it, or, where nothing is there by that name, the
+// one file whose name differs from it in the form of an accented letter
+// (paths::otherAccentForms(), #501, #617).
+struct KeptAudioFile
+{
+    std::string file;  // empty: neither is there, or it can't be told
+    bool sameSize = false;  // as `bytes`, the size it was kept with
+};
+KeptAudioFile keptAudioFile(const std::string &file, std::uintmax_t bytes, const std::string &stickRoot);
+
 // The save's store on the stick: every file it creates, replaces or
 // removes is backed up first (or noted absent) and protected for the
 // change, so a change or a save that fails puts it back as it was. After

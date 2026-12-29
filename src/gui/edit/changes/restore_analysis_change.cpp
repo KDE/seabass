@@ -735,22 +735,18 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
             // Where the rows named them when the restore was staged; each
             // row is held against it below.
             keptFollowsItsTrack(*kept, m_keptDatPaths, m_stickPath, stickRoot);
-            std::error_code ec;
-            std::uintmax_t size = fs::file_size(pathFromUtf8(m_audioFile), ec);
-            if (ec) {
-                // Its one file whose name has an accent written another way
-                // (#501, #617): the rows are the track's all the same, and
-                // the size below tells whether it is the file.
-                infrastructure::paths::FolderNames folders;
-                const auto stored = infrastructure::paths::otherAccentForms(m_audioFile, stickRoot, folders);
-                if (stored.files.size() == 1 && !stored.cannotTell) {
-                    size = fs::file_size(pathFromUtf8(stored.files.front()), ec);
-                }
+            const KeptAudioFile audio = keptAudioFile(m_audioFile, kept->audioFileSize, stickRoot);
+            if (audio.file.empty() || !audio.sameSize) {
+                return refuse(audio.file.empty()
+                                  ? std::string("its audio file is not on the stick")
+                                  : "its audio file changed since its analysis was kept (another size), so the kept "
+                                    "analysis is of another file");
             }
-            if (ec || size != kept->audioFileSize) {
-                return refuse(ec ? std::string("its audio file is not on the stick")
-                                 : "its audio file changed since its analysis was kept (another size), so the kept "
-                                   "analysis is of another file");
+            if (audio.file != m_audioFile && !m_enginePath.isEmpty()) {
+                // Its lead-in and rate are asked by the name the rows have:
+                // without them Engine's cue points would be read and written
+                // 25 to 51 ms from where they are (#50).
+                useAudioFileAs(ctx, m_enginePath.toStdString(), m_audioFile, audio.file);
             }
             std::set<std::string> keptDats;
             for (const auto &set : kept->files) {

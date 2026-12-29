@@ -1061,6 +1061,20 @@ struct SaveLeadIns
         application::NullTrackMetadataProbe probe;
 #endif
         infrastructure::local::CachedSampleRates cache;
+        // See useAudioFileAs(): by keyOf() of the name the rows have.
+        std::map<std::string, std::string> storedAs;
+        static std::string keyOf(const std::string &file)
+        {
+            return application::normalizedPathKey(pathToUtf8(pathFromUtf8(file).lexically_normal()));
+        }
+        std::string fileFor(const std::string &file) const
+        {
+            if (storedAs.empty()) {
+                return file;
+            }
+            const auto stored = storedAs.find(keyOf(file));
+            return stored != storedAs.end() && infrastructure::lookAt(pathFromUtf8(file)).notThere() ? stored->second : file;
+        }
     };
     std::shared_ptr<Rates> rates;
     // What every writer of this stick left out of the save for the
@@ -1108,9 +1122,16 @@ SaveLeadIns &saveLeadInsOf(SaveContext &ctx, const std::string &realEngineLibrar
 void useSaveRates(SaveContext &ctx, infrastructure::engine::LibdjinteropEngineReader &reader,
                   const std::string &realEngineLibraryPath)
 {
-    reader.setSampleRateSource([rates = saveLeadInsOf(ctx, realEngineLibraryPath).rates](const std::string &file) {
-        return rates->cache.rateOrStartOf(file);
-    });
+    const auto rates = saveLeadInsOf(ctx, realEngineLibraryPath).rates;
+    reader.setSampleRateSource([rates](const std::string &file) { return rates->cache.rateOrStartOf(rates->fileFor(file)); });
+    reader.setLeadInSource([rates](const std::string &file) { return rates->cache.leadInOf(rates->fileFor(file)); });
+}
+
+void useAudioFileAs(SaveContext &ctx, const std::string &realEngineLibraryPath, const std::string &file,
+                    const std::string &stored)
+{
+    auto &rates = *saveLeadInsOf(ctx, realEngineLibraryPath).rates;
+    rates.storedAs[rates.keyOf(file)] = stored;
 }
 
 void requirePlacedCues(SaveContext &ctx, const std::string &catalogPath, const domain::Track &track,
@@ -1122,7 +1143,7 @@ void requirePlacedCues(SaveContext &ctx, const std::string &catalogPath, const d
     const auto rates = saveLeadInsOf(ctx, catalogPath).rates;
     infrastructure::engine::refuseCuesReadAtAGuess(
         cues, track.title.empty() ? track.filename : track.title,
-        [&](const std::string &file) { return rates->cache.rateOrStartOf(file); });
+        [&](const std::string &file) { return rates->cache.rateOrStartOf(rates->fileFor(file)); });
 }
 
 void useSaveLeadIns(SaveContext &ctx, infrastructure::engine::LibdjinteropEngineCueWriter &writer,
@@ -1130,10 +1151,10 @@ void useSaveLeadIns(SaveContext &ctx, infrastructure::engine::LibdjinteropEngine
 {
     SaveLeadIns &leadIns = saveLeadInsOf(ctx, realEngineLibraryPath);
     writer.countLeadInShiftDropsInto(leadIns.drops);
-    writer.setLeadInSource([rates = leadIns.rates](const std::string &file) { return rates->cache.leadInOf(file); });
+    writer.setLeadInSource([rates = leadIns.rates](const std::string &file) { return rates->cache.leadInOf(rates->fileFor(file)); });
     // And the rate of a row that holds none, as the catalog's Cues stage
     // asked it: read and written at one rate (#433).
-    writer.setSampleRateSource([rates = leadIns.rates](const std::string &file) { return rates->cache.rateOf(file); });
+    writer.setSampleRateSource([rates = leadIns.rates](const std::string &file) { return rates->cache.rateOf(rates->fileFor(file)); });
 }
 
 std::optional<std::int64_t> engineId(const std::string &sourceId)

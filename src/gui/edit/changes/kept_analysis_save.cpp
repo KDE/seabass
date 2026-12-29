@@ -14,6 +14,7 @@
 #include <optional>
 #include <set>
 #include <string_view>
+#include <system_error>
 
 #include "application/path_key.hpp"
 #include "infrastructure/paths/file_times.hpp"
@@ -23,6 +24,7 @@
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
 #include "infrastructure/local/kept_rekordbox_analysis_file.hpp"
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -104,6 +106,25 @@ bool keptFollowsItsTrack(infrastructure::local::KeptRekordboxAnalysis &kept, con
     }
     unnamed->datPath = dat;
     return true;
+}
+
+KeptAudioFile keptAudioFile(const std::string &file, std::uintmax_t bytes, const std::string &stickRoot)
+{
+    std::string stored = file;
+    if (infrastructure::lookAt(pathFromUtf8(file)).notThere()) {
+        infrastructure::paths::FolderNames folders;
+        const auto others = infrastructure::paths::otherAccentForms(file, stickRoot, folders);
+        if (others.files.size() != 1 || others.cannotTell) {
+            return {};
+        }
+        stored = others.files.front();
+    }
+    std::error_code ec;
+    const std::uintmax_t size = std::filesystem::file_size(infrastructure::longPathSafe(pathFromUtf8(stored)), ec);
+    if (ec) {
+        return {};
+    }
+    return {stored, size == bytes};
 }
 
 infrastructure::local::StickKeptRekordboxAnalysisStore &saveKeptRekordboxStore(SaveContext &ctx,

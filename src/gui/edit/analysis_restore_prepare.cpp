@@ -21,6 +21,8 @@
 #include "gui/edit/changes/kept_analysis_save.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_catalogs.hpp"
+#include "infrastructure/audio/mp3_lead_in_reader.hpp"
+#include "infrastructure/audio/playback_timeline.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/local/analysis_backup.hpp"
@@ -384,6 +386,15 @@ public:
         if (engineKept && !file.engineIds.empty()) {
             try {
                 auto &writer = engineWriter();
+                // Its lead-in and rate, also where the file has an accent of
+                // its name in another form than the rows (#617).
+                const KeptAudioFile found = keptAudioFile(file.filePath, kept.audioFileSize, pathToUtf8(m_stick.root));
+                const std::string stored = found.sameSize ? found.file : file.filePath;
+                writer.setLeadInSource([stored](const std::string &) { return infrastructure::audio::readMp3LeadIn(stored); });
+                writer.setSampleRateSource([stored](const std::string &) {
+                    const auto rate = infrastructure::audio::sampleRateOfTrack(stored);
+                    return rate ? std::optional<double>(*rate) : std::nullopt;
+                });
                 application::EngineAnalysisRestoreOptions preview;
                 preview.previewOnly = true;
                 using Outcome = application::EngineAnalysisRestoreResult::Outcome;

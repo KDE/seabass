@@ -412,10 +412,18 @@ infrastructure::onelibrary::OneLibraryCueWriter *existingOneLibraryWriter(SaveCo
 // The cache is written back when the save finishes.
 void useSaveLeadIns(SaveContext &ctx, infrastructure::engine::LibdjinteropEngineCueWriter &writer,
                     const std::string &realEngineLibraryPath);
-// The same cache as `reader`'s sample rate source, for a change that reads
-// a row's cues itself and writes them back (#433).
+// The same cache as `reader`'s sample rate and lead-in source, for a change
+// that reads a row's cues itself and writes them back (#433): both sides
+// ask one source.
 void useSaveRates(SaveContext &ctx, infrastructure::engine::LibdjinteropEngineReader &reader,
                   const std::string &realEngineLibraryPath);
+
+// For the rest of the save both sources answer for `file`, which the
+// library's rows name and nothing on the stick opens by, from `stored`: the
+// same file with an accent of its name in another form, as the caller found
+// out (keptAudioFile(), #617).
+void useAudioFileAs(SaveContext &ctx, const std::string &realEngineLibraryPath, const std::string &file,
+                    const std::string &stored);
 
 // Why a change cannot add or remove rows in the Engine library at
 // `enginePath` (the Engine Library folder), or an empty string when it

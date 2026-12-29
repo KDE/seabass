@@ -98,8 +98,7 @@ KeptOriginalView rekordboxOriginal(const fs::path &root, const std::string &pion
     }
     // Of another file than the one there now: not this track's original
     // (as the restore refuses it).
-    std::error_code ec;
-    if (fs::file_size(pathFromUtf8(filePath), ec) != found.entry.audioFileSize || ec) {
+    if (!keptAudioFile(filePath, found.entry.audioFileSize, pathToUtf8(root)).sameSize) {
         view.why = "kept of the audio file as it was before it changed";
         return view;
     }
