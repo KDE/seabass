@@ -16,6 +16,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "gui/edit/changes/track_field_edit_change.hpp"
 
@@ -184,7 +185,9 @@ public:
     // and the playlist's name in the scan, "\u0000all" for All tracks,
     // "track:" and the file for a single track, #564); staging
     // one again replaces it. Discard all, a Save and another stick's
-    // session forget every batch.
+    // session forget every batch. "track:" alone: each of the tracks its
+    // own batch, so that several selected ones can be taken back one by
+    // one or together (unstageTrackGenres).
     //
     // What staging `genre` for `filePaths` would do, before anything is
     // staged: {known, tracks, change, already, unreadable, refused,
@@ -201,15 +204,19 @@ public:
                                            bool wholeLibrary = false) const;
     // Stages `genre`, written exactly as given, for each of `tracks`
     // ({filePath, title}) the plan says changes, as batch `batch`. The
-    // number staged; nothing, with errorMessage saying why, when the
-    // genre is empty or too long or the stick is not read yet. Fewer than
-    // the plan said: errorMessage says how many and why.
+    // number staged: all of them, or none with errorMessage saying why
+    // (the genre is empty or too long, the stick is not read yet, or it
+    // takes no changes now).
     Q_INVOKABLE int setGenreForTracks(const QString &rekordboxPath, const QString &enginePath,
                                       const QVariantList &tracks, const QString &genre, const QString &batch);
     // How many genre changes taking batch `batch` back takes back: those
     // still staged as it staged them that no other batch names too.
     // Changes with pendingRevision.
     Q_INVOKABLE int genreBatchCount(const QString &batch) const;
+    // Of `filePaths`, those with a batch of their own ("track:") to take
+    // back, and taking those back in one step, as unstageGenreBatch().
+    Q_INVOKABLE QStringList tracksWithOwnGenre(const QStringList &filePaths) const;
+    Q_INVOKABLE bool unstageTrackGenres(const QStringList &filePaths);
     // Takes back what batch `batch` staged and is still staged so: one
     // Undo for the whole batch. The genre staged under it, typed by hand
     // or by another batch, is staged again, and that batch owns the file
@@ -244,9 +251,28 @@ private:
     bool attachSession(const QString &rekordboxPath, const QString &enginePath, bool reportMissing);
     bool stage(const QString &rekordboxPath, const QString &enginePath, const QString &filePath, const QString &title,
                TrackFieldValue value, const TrackRows &rows);
+    // Many at once, all or none; the caller says pendingChanged().
+    struct FieldStaging
+    {
+        QString rekordboxPath;
+        QString enginePath;
+        QString file;
+        QString title;
+        TrackFieldValue value;
+        TrackRows rows;
+    };
+    bool stageMany(const std::vector<FieldStaging> &stagings);
     // Takes back what is staged for the file under any spelling of it, but
     // for the change `but`.
     void unstage(TrackField field, const QString &filePath, const QString &but = {});
+    // The same in this object's lists only: the ids the session is to
+    // unstage.
+    QStringList forget(TrackField field, const QString &filePath, const QString &but);
+    // The session holds the change now. The ids of the edits it replaces.
+    QStringList recordStaged(const QString &id, const QString &name, const QString &filePath, TrackFieldValue value);
+    // Takes back the batch `batchOf` names for each file with one, all or
+    // none ("" names none).
+    bool takeBackGenres(const std::function<QString(const QString &file)> &batchOf);
     void setErrorMessage(const QString &message);
     void forgetAll();
     // Starts reading the stick's index, unless one is being read or a

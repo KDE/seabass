@@ -190,6 +190,9 @@ private:
     std::string m_filePath;
     std::string m_title;
     TrackFieldValue m_value;
+    // Made once: a session asks each change for it again and again, and
+    // the key of a path is slow to make.
+    QString m_id;
     TrackRows m_rows;
     // The last apply() wrote the rating into export.pdb or OneLibrary.
     bool m_wroteRekordboxSide = false;

@@ -49,6 +49,7 @@
 #include "gui/library_catalog_cache.hpp"
 #include "gui/playlist_edit_controller.hpp"
 #include "gui/qt_path.hpp"
+#include "gui/track_edit_controller.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
@@ -2753,6 +2754,39 @@ int main(int argc, char **argv)
         check(rowsInEngine(stick, "SELECT count(*) FROM Track") == "1900\n", "20: 100 are gone, no other");
     }
     std::cout << "case 20 (500 tracks) OK" << std::endl;
+
+    // 21. One genre for 500 selected tracks: asked, staged and taken back
+    //     without holding the window up.
+    {
+        const Stick stick = makeLargeStick(2000);
+        LibraryEditSession *session = largeSessionOf(stick);
+        TrackEditController edits;
+        edits.readIndex({}, stick.engine);
+        const QVariantList tracks = largeTracks(stick, 500);
+        QStringList files;
+        for (const QVariant &track : tracks) {
+            files << track.toMap().value(QStringLiteral("filePath")).toString();
+        }
+        const QString genre = QStringLiteral("Tone");
+        check(QTest::qWaitFor([&]() { return edits.genreBatchPlan(files, genre).value(QStringLiteral("known")).toBool(); }, 60000),
+              "21: the stick is read");
+        QElapsedTimer clock;
+        clock.start();
+        const QVariantMap plan = edits.genreBatchPlan(files, genre);
+        const qint64 asking = clock.restart();
+        check(plan.value(QStringLiteral("change")).toInt() == 500, "21: all of them change: "
+              + plan.value(QStringLiteral("summary")).toString().toStdString());
+        const int count = edits.setGenreForTracks({}, stick.engine, tracks, genre, QStringLiteral("track:"));
+        const qint64 staging = clock.restart();
+        check(count == 500 && session->pendingCount() == 500, "21: all of them are staged");
+        check(edits.unstageTrackGenres(files), "21: taken back");
+        const qint64 back = clock.elapsed();
+        check(session->pendingCount() == 0, "21: none is left");
+        std::cout << "case 21: 500 genres asked in " << asking << " ms, staged in " << staging << " ms, taken back in " << back
+                  << " ms" << std::endl;
+        check(asking < 1000 && staging < 2000 && back < 2000, "21: it takes too long");
+    }
+    std::cout << "case 21 (the genre of 500 tracks) OK" << std::endl;
 
     std::cout << "playlist_edit_batch_test OK, " << seedsRun << std::endl;
     return 0;

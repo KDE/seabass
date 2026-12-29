@@ -7330,6 +7330,8 @@ endif()
         src/gui/playlist_edit_controller.cpp
         src/gui/edit/track_delete_plan.cpp
         src/gui/stick_catalogs.cpp
+        src/gui/track_edit_controller.hpp
+        src/gui/track_edit_controller.cpp
         tests/playlist_edit_batch_test.cpp
     )
     target_include_directories(playlist_edit_batch_test PRIVATE src tests)

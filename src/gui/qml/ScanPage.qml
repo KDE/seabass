@@ -5211,6 +5211,12 @@ Page {
             playlistEditMessage.show(root.trackEditController.errorMessage, true, qsTr("Not taken back"));
         }
     }
+    // The same for several tracks' own.
+    function takeBackTrackGenres(filePaths) {
+        if (!root.trackEditController.unstageTrackGenres(filePaths)) {
+            playlistEditMessage.show(root.trackEditController.errorMessage, true, qsTr("Not taken back"));
+        }
+    }
     // `refusal`: why the genre of these tracks is not set here, shown in
     // the dialog in place of the count, OK off.
     function openSetGenre(rows, batch, scopeText, wholeLibrary, refusal) {
@@ -5237,6 +5243,13 @@ Page {
         setGenreDialog.trackName = (row.title ?? "").length > 0 ? row.title
             : row.filePath.slice(row.filePath.lastIndexOf("/") + 1); // path-ok: a file path, shown for a track without a title
         setGenreDialog.open();
+    }
+    // Several selected tracks (#564), those of the `selected` that can have
+    // a genre: each its own batch, so that each can be taken back by itself.
+    function openSetTracksGenre(rows, selected) {
+        root.openSetGenre(rows, root.trackGenreBatch(""),
+                          rows.length === selected ? qsTr("you selected")
+                                                   : qsTr("that can have one, of the %1 you selected").arg(selected), false);
     }
     SetGenreDialog {
         id: setGenreDialog

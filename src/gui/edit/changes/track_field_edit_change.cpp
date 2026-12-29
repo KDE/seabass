@@ -378,13 +378,14 @@ TrackFieldEditChange::TrackFieldEditChange(QString pioneerRoot, QString enginePa
       m_filePath(std::move(filePath)),
       m_title(std::move(title)),
       m_value(std::move(value)),
+      m_id(trackFieldChangeId(m_value.field, m_filePath)),
       m_rows(std::move(rows))
 {
 }
 
 QString TrackFieldEditChange::id() const
 {
-    return trackFieldChangeId(m_value.field, m_filePath);
+    return m_id;
 }
 
 QString TrackFieldEditChange::owner() const

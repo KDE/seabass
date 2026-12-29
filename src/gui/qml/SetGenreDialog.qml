@@ -29,7 +29,7 @@ SeabassDialog {
     property var tracks: []
     // The batch's name for the controller (ScanPage: "playlist:" and the
     // playlist's name in the scan, "\u0000all" for All tracks, "track:" and
-    // the file for a single track).
+    // the file for a single track, "track:" for several selected ones).
     property string batch: ""
     // Why the genre of these tracks is not set here: said in place of the
     // count, OK off.

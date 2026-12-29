@@ -14,7 +14,8 @@ import SeabassGui
 // are left out and why; OK stages them exactly as typed; the menu's one
 // item takes the whole batch back; All tracks' also says which genres are
 // then on no track; past 255 characters OK stays off. A single track has it
-// in its own menu (#564), by the same dialog.
+// in its own menu (#564), by the same dialog, and several selected ones
+// in theirs.
 //
 // With SEABASS_SCREENSHOT_DIR set it also saves the dialog's count and
 // the menu's Undo.
@@ -472,6 +473,64 @@ TestCase {
         wait(100);
         compare(findChild(env.page, "setGenreDialog").visible, false, "and stays closed");
         compare(env.session.pendingCount, 0);
+    }
+
+    // Several selected tracks: counted and staged as one, each taken back
+    // by itself or together, with what was set by hand under them.
+    function test_11_severalTracksGetAGenreFromTheirMenu() {
+        const env = setUp();
+        const chosen = [env.rows[0], env.rows[1], env.rows[2]].map(row => pageRow(env, row.filePath));
+        const waiting = Object.assign({}, chosen[1], {filePath: chosen[1].filePath + ".new", pendingImport: true});
+        const menu = findChild(env.page, "tracksMenu");
+        const openFor = tracks => {
+            menu.tracks = tracks;
+            menu.open();
+            tryCompare(menu, "opened", true);
+        };
+        setTrackGenre(env, chosen[1], "zz Mine");
+
+        openFor(chosen.concat([waiting]));
+        const item = findChild(menu, "tracksGenreItem");
+        const back = findChild(menu, "tracksTakeBackGenreItem");
+        compare(item.visible, true);
+        compare(item.enabled, true);
+        compare(item.text, "Set Genre of 3 of 4 Tracks...");
+        compare(back.text, "Don't Set the Genre of 1 of 4 Tracks");
+        item.triggered();
+        closeMenu(menu);
+        const dialog = findChild(env.page, "setGenreDialog");
+        tryCompare(dialog, "opened", true);
+        tryVerify(() => dialog.plan.known === true, 30000, "the stick is read");
+        compare(dialog.headline, "Set the genre of the 3 tracks that can have one, of the 4 you selected.");
+        paste(findChild(dialog, "setGenreField"), "zz Several");
+        tryCompare(dialog.plan, "change", 2);
+        compare(findChild(dialog, "setGenreSummary").text,
+                "2 tracks get the genre \u201Czz Several\u201D. 1 is left out: Seabass can't read its genre. "
+                + "Set it in rekordbox and export the stick again.");
+        dialog.standardButton(Dialog.Ok).clicked();
+        tryCompare(dialog, "visible", false);
+        compare(env.session.pendingCount, 2);
+        compare(env.controller.stagedGenre(chosen[1].filePath), "zz Several", "in place of its own");
+        compare(env.controller.stagedGenre(chosen[2].filePath), "zz Several");
+
+        // One of them by its own menu, the other one stays.
+        const one = openMenuOf(env, chosen[1]);
+        findChild(env.page, "takeBackTrackGenreItem").triggered();
+        closeMenu(one);
+        compare(env.controller.hasStagedGenre(chosen[1].filePath), false);
+        compare(env.controller.stagedGenre(chosen[2].filePath), "zz Several");
+
+        openFor(chosen);
+        compare(back.visible, true);
+        compare(back.text, "Don't Set the Genre of 1 of 3 Tracks");
+        back.triggered();
+        closeMenu(menu);
+        compare(env.session.pendingCount, 0);
+        openFor([waiting, waiting]);
+        compare(item.text, "Set Genre... (after saving)");
+        compare(item.enabled, false);
+        compare(back.visible, false);
+        closeMenu(menu);
     }
 
     function test_10_aTrackWithoutAGenreToSetSaysWhy() {

@@ -961,6 +961,80 @@ int main(int argc, char **argv)
         std::cout << "case 8f (batches: only their own changes, shared, unread, empty, once each) OK\n";
     }
 
+    // 8g. Several selected tracks (#564), on 8c's stick: "track:" gives each
+    //     its own batch, to be taken back by itself or together, with what
+    //     lay under it back; staged in one step, and all or none.
+    {
+        registry->discardAll();
+        const fs::path unread = scratch / "stick-genre-unread";
+        const QString rb = pathToQString(unread / "PIONEER");
+        const QString en = pathToQString(unread / "Engine Library");
+        QStringList files;
+        QVariantList rows;
+        for (std::size_t i = 1; i < 4; ++i) {
+            files << QString::fromStdString(std::string(tracks[i].filePath)
+                                                .replace(0, pathToUtf8(stick).size(), pathToUtf8(unread)));
+            rows << QVariantMap{{QStringLiteral("filePath"), files.last()}, {QStringLiteral("title"), QStringLiteral("T")}};
+        }
+        const QString each = QStringLiteral("track:");
+        const QString several = QStringLiteral("Zz Several");
+        TrackEditController b;
+        b.lookUpTrack(rb, en, files[0]);
+        assert(waitFor(&b, &TrackEditController::commentLimitChanged,
+                       [&] { return b.commentLimit().value(QStringLiteral("known")).toBool(); }));
+        LibraryEditSession *session = registry->sessionFor(registry->libraryIdForPath(rb));
+        assert(session);
+        // Under them: one typed by hand, one of a playlist's batch.
+        assert(b.setGenre(rb, en, files[0], QStringLiteral("T"), QStringLiteral("no such"), QStringLiteral("Mine")));
+        assert(b.setGenreForTracks(rb, en, {rows[1]}, QStringLiteral("House"), QStringLiteral("P")) == 1);
+
+        QSignalSpy staged(session, &LibraryEditSession::pendingChanged);
+        assert(b.setGenreForTracks(rb, en, rows, several, each) == 3);
+        assert(staged.count() == 1 && "in one step");
+        assert(session->pendingCount() == 3);
+        assert(b.tracksWithOwnGenre(files) == files);
+        assert(b.genreBatchCount(each + files[2]) == 1 && "each is a batch of its own");
+        assert(b.unstageGenreBatch(each + files[2]));
+        assert(!b.hasStagedGenre(files[2]) && b.stagedGenre(files[0]) == several && b.stagedGenre(files[1]) == several);
+        assert(b.tracksWithOwnGenre(files) == files.mid(0, 2));
+
+        // Set again, it replaces their own, and one step takes all back.
+        assert(b.setGenreForTracks(rb, en, rows, QStringLiteral("Zz Again"), each) == 3);
+        staged.clear();
+        assert(b.unstageTrackGenres(files));
+        assert(staged.count() <= 2 && "not one signal for each");
+        assert(b.stagedGenre(files[0]) == QStringLiteral("Mine") && b.stagedGenre(files[1]) == QStringLiteral("House")
+               && !b.hasStagedGenre(files[2]) && "each has what it had before");
+        assert(b.genreBatchCount(QStringLiteral("P")) == 1 && b.tracksWithOwnGenre(files).isEmpty());
+        session->discard();
+
+        // While a save writes: none is staged, and it says so. The save
+        // fails: a file where the backups folder goes.
+        assert(b.setGenre(rb, en, files[0], QStringLiteral("T"), QStringLiteral("no such"), QStringLiteral("Mine")));
+        const fs::path backups = pathFromUtf8(infrastructure::backup::backupDirForStickRoot(pathToUtf8(unread)));
+        const fs::path aside = backups.parent_path() / "backups-aside";
+        const bool had = fs::exists(backups);
+        if (had) {
+            fs::rename(backups, aside);
+        }
+        fs::create_directories(backups.parent_path());
+        std::ofstream(backups) << "in the way";
+        QSignalSpy failed(session, &LibraryEditSession::saveFinished);
+        session->save();
+        assert(session->writing() && "the save runs");
+        assert(b.setGenreForTracks(rb, en, rows, several, each) == 0);
+        assert(b.errorMessage().startsWith(QStringLiteral("No track got the genre \u201CZz Several\u201D: ")));
+        assert(b.stagedGenre(files[0]) == QStringLiteral("Mine") && !b.hasStagedGenre(files[1]) && !b.hasStagedGenre(files[2]));
+        assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !failed.isEmpty(); }));
+        fs::remove(backups);
+        if (had) {
+            fs::rename(aside, backups);
+        }
+        registry->discardAll();
+        QThreadPool::globalInstance()->waitForDone();
+        std::cout << "case 8g (several tracks: each its own batch, one step, all or none) OK\n";
+    }
+
     // 9. A save or an unplugged stick (invalidate()) while the read of the
     //    stick is still RUNNING, with a click waiting: asking for the read
     //    again changes nothing and says nothing, so the page's handler for

@@ -152,10 +152,28 @@ Menu {
         visible: root.page.trackImportEnabled
         text: root.onlyOne.arg(qsTr("Track Analysis"))
     }
-    NotForSeveral {
+    // One genre for all of them, by the dialog a playlist's menu opens. A
+    // track Seabass does not edit is told of there, with why.
+    MenuItem {
         objectName: "tracksGenreItem"
-        visible: root.page.hasTrackEditing
-        text: root.onlyOne.arg(qsTr("Set Genre..."))
+        visible: root.page.hasTrackEditing && ("tracksWithOwnGenre" in root.page.trackEditController)
+        enabled: root.addable.length > 0 && !root.page.copyingToStick
+        height: visible ? implicitHeight : 0
+        text: root.addable.length > 0 ? qsTr("Set Genre of %1...").arg(root.countText(root.addable))
+                                      : qsTr("Set Genre... (%1)").arg(root.whyNoneAddable)
+        onTriggered: root.page.openSetTracksGenre(root.addable, root.tracks.length)
+    }
+    MenuItem {
+        objectName: "tracksTakeBackGenreItem"
+        readonly property var own: root.addable.length > 0 && root.page.hasTrackEditing
+            && ("tracksWithOwnGenre" in root.page.trackEditController)
+            && root.page.trackEditController.pendingRevision >= 0
+            ? root.page.trackEditController.tracksWithOwnGenre(root.addable.map(track => track.filePath)) : []
+        visible: own.length > 0
+        enabled: visible && !root.page.copyingToStick
+        height: visible ? implicitHeight : 0
+        text: qsTr("Don't Set the Genre of %1").arg(root.countText(own))
+        onTriggered: root.page.takeBackTrackGenres(own)
     }
     MenuSeparator {}
     MenuItem {
