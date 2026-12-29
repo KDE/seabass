@@ -420,6 +420,16 @@ int main(int argc, char **argv)
         assert(controller.errorMessage()
                == QStringLiteral("THIRD.zip is no longer the backup of OTHER, so it was not replaced."));
 
+        // Whose it is is asked with its lock held, not before: something
+        // that writes it right now would make the answer an old one.
+        {
+            seabass::infrastructure::backup::StickWriteLock writer(
+                seabass::infrastructure::stick_backup::journal::lockPathFor(third));
+            controller.replaceCollidingBackup();
+            assert(sha(third) == secondSha);
+            assert(controller.errorMessage().contains(QStringLiteral("Something is writing to THIRD.zip right now")));
+        }
+
         // Nor one that cannot be read, which may still be the one named.
         writeFile(third, "not a zip");
         const QByteArray damagedSha = sha(third);

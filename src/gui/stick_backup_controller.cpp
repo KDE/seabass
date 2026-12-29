@@ -1393,21 +1393,22 @@ void StickBackupController::replaceCollidingBackup()
     // one or a link. One that is gone by now is as good as deleted.
     //
     // Only the backup the dialog named: another may have the file by now.
-    // One that is refused anyway is left to remove() to explain.
-    std::error_code ec;
-    if (application::refusalFor(archive, application::ArchiveAction::Delete).empty() && (fs::exists(archive, ec) || ec)) {
+    // Asked with that lock held, so that none can come in between.
+    QString another;
+    const application::DeleteStickBackupResult result = application::ManageStickBackups::remove(archive, [&] {
         const application::StickBackupDescription now = application::RestoreStickBackup::describe(archive);
         if (!now.error.empty()) {
-            refuse(QStringLiteral("%1 could not be read, so it was not replaced.").arg(QFileInfo(colliding).fileName()));
-            return;
+            another = QStringLiteral("%1 could not be read, so it was not replaced.").arg(QFileInfo(colliding).fileName());
+        } else if (now.stickIdentifier != m_collidedStickIdentifier) {
+            another = QStringLiteral("%1 is no longer the backup of %2, so it was not replaced.")
+                          .arg(QFileInfo(colliding).fileName(), m_nameCollidedWith);
         }
-        if (now.stickIdentifier != m_collidedStickIdentifier) {
-            refuse(QStringLiteral("%1 is no longer the backup of %2, so it was not replaced.")
-                       .arg(QFileInfo(colliding).fileName(), m_nameCollidedWith));
-            return;
-        }
+        return another.isEmpty();
+    });
+    if (result.status == application::DeleteStickBackupResult::Status::Changed) {
+        refuse(another);
+        return;
     }
-    const application::DeleteStickBackupResult result = application::ManageStickBackups::remove(archive);
     if (result.status != application::DeleteStickBackupResult::Status::Deleted
         && result.status != application::DeleteStickBackupResult::Status::Gone) {
         // Named: "this backup" is the other stick's here.
