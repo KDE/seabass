@@ -1161,6 +1161,65 @@ int main()
         std::cout << "case 36 (every rule is reported as the one that decided) OK\n";
     }
 
+    // #438: a copy whose file is missing is never kept. The best of the others
+    // is, and every missing copy goes, said by its own rule; no file of it is
+    // ever lined up, so cues only it has hold the group.
+    {
+        const auto withPath = [](Track t, std::string path) {
+            t.filePath = std::move(path);
+            return t;
+        };
+        // Not lined up: what a copy without its file always is.
+        const auto unmeasured = [](DuplicateGroup group, size_t i) {
+            group = linedUp(std::move(group));
+            group.cueShifts[i].reset();
+            return group;
+        };
+        DuplicateGroup two{{withPath(makeTrack("gone", 200.0, 320, 8'000'000), "/stick/Contents/gone.mp3"),
+                            withPath(makeTrack("plays", 200.0, 128, 3'000'000), "/stick/Contents/plays.mp3")}};
+        assert(DuplicateCleanupPlanner::plan(linedUp(two)).survivor.sourceId == "gone");
+        auto plan = DuplicateCleanupPlanner::plan(unmeasured(two, 0), {0});
+        assert(plan.survivor.sourceId == "plays");
+        assert(plan.toRemove.size() == 1 && plan.toRemove[0].sourceId == "gone");
+        assert(plan.missingFiles == std::vector<std::string>{"/stick/Contents/gone.mp3"});
+        assert(plan.survivorChosenBy == SurvivorRule::FileMissing);
+        assert(!plan.cuesOnMissingCopy);
+
+        // Three copies, the best one missing: the better of the two left.
+        DuplicateGroup three = two;
+        three.tracks.push_back(withPath(makeTrack("also", 200.0, 256, 6'000'000), "/stick/Contents/also.mp3"));
+        auto ofThree = DuplicateCleanupPlanner::plan(unmeasured(three, 0), {0});
+        assert(ofThree.survivor.sourceId == "also");
+        assert(ofThree.toRemove.size() == 2 && ofThree.missingFiles.size() == 1);
+        assert(ofThree.survivorChosenBy == SurvivorRule::Mixed);
+
+        // Two missing of three: both go.
+        auto twoGone = DuplicateCleanupPlanner::plan(unmeasured(unmeasured(three, 0), 2), {0, 2});
+        assert(twoGone.survivor.sourceId == "plays" && twoGone.missingFiles.size() == 2);
+        assert(twoGone.survivorChosenBy == SurvivorRule::FileMissing);
+
+        // A stray file is never kept over a listed copy, missing or not.
+        DuplicateGroup stray{{withPath(makeTrack("listed", 200.0, 320, 8'000'000), "/stick/Contents/listed.mp3"),
+                              makeStray("stray", 200.0, 320, 8'000'000)}};
+        auto noStray = DuplicateCleanupPlanner::plan(unmeasured(stray, 0), {0});
+        assert(noStray.toRemove.empty() && noStray.missingFiles.empty());
+
+        // Every file missing: nothing to keep.
+        assert(DuplicateCleanupPlanner::plan(unmeasured(unmeasured(two, 0), 1), {0, 1}).toRemove.empty());
+
+        // Cues only the missing copy has hold it; a stray 0:00 memory cue, or a
+        // pad the copy kept fills already, does not.
+        DuplicateGroup cued = two;
+        cued.tracks[0].cues = {CuePoint{CuePoint::Kind::Hot, 1, 30000.0, "", "drop"}};
+        assert(DuplicateCleanupPlanner::plan(unmeasured(cued, 0), {0}).cuesOnMissingCopy);
+        cued.tracks[1].cues = {CuePoint{CuePoint::Kind::Hot, 1, 30000.0, "", "drop"}};
+        assert(!DuplicateCleanupPlanner::plan(unmeasured(cued, 0), {0}).cuesOnMissingCopy);
+        DuplicateGroup junk = two;
+        junk.tracks[0].cues = {CuePoint{CuePoint::Kind::Memory, 0, 0.0, "", ""}};
+        assert(!DuplicateCleanupPlanner::plan(unmeasured(junk, 0), {0}).cuesOnMissingCopy);
+        std::cout << "case 37 (a copy whose file is missing is never kept, #438) OK\n";
+    }
+
     std::cout << "all cases passed\n";
     return 0;
 }

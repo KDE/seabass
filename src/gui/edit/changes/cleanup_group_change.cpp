@@ -405,7 +405,10 @@ KeptCopyFile keptCopyOnStick(const domain::DuplicateCleanupPlan &plan)
     };
     const infrastructure::Looked kept = look(plan.survivor.filePath);
     if (kept.isFile()) {
-        return KeptCopyFile::Fine;
+        // Planned around missing files (#438): each must still be gone.
+        const bool cameBack = std::any_of(plan.missingFiles.begin(), plan.missingFiles.end(),
+                                          [&](const std::string &file) { return !look(file).notThere(); });
+        return cameBack ? KeptCopyFile::MissingCameBack : KeptCopyFile::Fine;
     }
     if (kept.cannotTell()) {
         return KeptCopyFile::CannotTell;
@@ -414,6 +417,176 @@ KeptCopyFile keptCopyOnStick(const domain::DuplicateCleanupPlan &plan)
         return !look(t.filePath).notThere();
     });
     return anotherMayPlay ? KeptCopyFile::Missing : KeptCopyFile::Fine;
+}
+
+namespace
+{
+// A spread of the library this large is enough to tell "most of it is gone"
+// from a few deleted songs, without looking at every file of a big one.
+constexpr size_t LibrarySpread = 400;
+// A folder whose every listed file is gone says something of the stick only
+// when it held more than the one song.
+constexpr size_t FolderOfMany = 2;
+
+std::string folderKeyOf(const std::string &file)
+{
+    return application::normalizedPathKey(pathToUtf8(pathFromUtf8(file).parent_path()));
+}
+
+bool looksGone(const std::string &file)
+{
+    try {
+        return !infrastructure::lookAt(pathFromUtf8(file)).isFile();
+    } catch (const std::exception &) {
+        return true;  // cannot tell: in doubt, gone
+    }
+}
+}  // namespace
+
+MissingFilesWide::MissingFilesWide(const std::vector<domain::Track> &library)
+{
+    std::unordered_map<std::string, bool> seen;
+    for (const auto &track : library) {
+        if (track.isUnreferenced || track.filePath.empty() || !track.streamingSource.empty()) {
+            continue;
+        }
+        if (!seen.emplace(application::normalizedPathKey(track.filePath), true).second) {
+            continue;
+        }
+        m_files.push_back(track.filePath);
+        m_byFolder[folderKeyOf(track.filePath)].push_back(track.filePath);
+    }
+}
+
+bool MissingFilesWide::looksWide(const std::string &missingFile)
+{
+    const std::string key = folderKeyOf(missingFile);
+    auto known = m_folderLooksWide.find(key);
+    if (known == m_folderLooksWide.end()) {
+        bool wide = false;
+        try {
+            wide = !infrastructure::lookAt(pathFromUtf8(missingFile).parent_path()).isFolder();
+        } catch (const std::exception &) {
+            wide = true;
+        }
+        if (!wide) {
+            const auto listed = m_byFolder.find(key);
+            if (listed != m_byFolder.end() && listed->second.size() >= FolderOfMany) {
+                wide = std::all_of(listed->second.begin(), listed->second.end(), looksGone);
+            }
+        }
+        known = m_folderLooksWide.emplace(key, wide).first;
+    }
+    if (known->second) {
+        return true;
+    }
+    if (!m_mostGone) {
+        const size_t step = std::max<size_t>(1, m_files.size() / LibrarySpread);
+        size_t looked = 0;
+        size_t gone = 0;
+        for (size_t i = 0; i < m_files.size(); i += step) {
+            ++looked;
+            gone += looksGone(m_files[i]) ? 1 : 0;
+        }
+        m_mostGone = looked > 0 && 2 * gone >= looked;
+    }
+    return *m_mostGone;
+}
+
+PlannedAroundMissing planAroundMissingFiles(const domain::DuplicateGroup &group, MissingFilesWide &wide,
+                                            bool everyLibraryRead)
+{
+    PlannedAroundMissing result;
+    std::vector<size_t> missing;
+    bool anyThere = false;
+    for (size_t i = 0; i < group.tracks.size(); ++i) {
+        infrastructure::Looked looked;
+        try {
+            looked = infrastructure::lookAt(pathFromUtf8(group.tracks[i].filePath));
+        } catch (const std::exception &) {
+        }
+        if (looked.notThere()) {
+            missing.push_back(i);
+            if (result.missingFile.empty()) {
+                result.missingFile = group.tracks[i].filePath;
+            }
+        } else if (looked.isFile()) {
+            anyThere = true;
+        } else {
+            result.answer = AroundMissing::CannotTell;
+            return result;
+        }
+    }
+    if (missing.empty() || !anyThere) {
+        return result;
+    }
+    result.plan = domain::DuplicateCleanupPlanner::plan(group, missing);
+    if (result.plan.toRemove.empty() || result.plan.missingFiles.empty()) {
+        return result;
+    }
+    // A name the libraries spell one way and the folder holds another, in
+    // letter case or in how an accent is stored: it may be that very file,
+    // which would then be removed as a stray or left with no entry.
+    for (const std::string &file : result.plan.missingFiles) {
+        const std::string key = application::normalizedPathKey(file);
+        std::error_code error;
+        const fs::path folder = pathFromUtf8(file).parent_path();
+        if (!infrastructure::lookAt(folder).isFolder()) {
+            continue;  // MissingFilesWide's to answer
+        }
+        for (fs::directory_iterator entry(infrastructure::longPathSafe(folder), error), end; !error && entry != end;
+             entry.increment(error)) {
+            if (application::normalizedPathKey(pathToUtf8(folder / entry->path().filename())) == key) {
+                result.answer = AroundMissing::OtherSpelling;
+                result.missingFile = file;
+                return result;
+            }
+        }
+        if (error) {
+            result.answer = AroundMissing::CannotTell;
+            return result;
+        }
+    }
+    // In this order: what the stick says, then what the libraries do.
+    if (wide.looksWide(result.missingFile)) {
+        result.answer = AroundMissing::LooksWide;
+    } else if (!everyLibraryRead) {
+        result.answer = AroundMissing::LibraryUnread;
+    } else if (result.plan.cuesOnMissingCopy) {
+        result.answer = AroundMissing::CuesOnMissingCopy;
+    } else {
+        result.answer = AroundMissing::Planned;
+    }
+    return result;
+}
+
+QString aroundMissingHeldText(AroundMissing answer, const QString &missingFile)
+{
+    const QString gone = QStringLiteral(": the file of the copy that would be kept, %1, is not on the stick").arg(missingFile);
+    switch (answer) {
+    case AroundMissing::Planned:
+        return {};
+    case AroundMissing::NoCopyToKeep:
+        return gone + QStringLiteral(". Deal with the missing file in Library Health, then scan again.");
+    case AroundMissing::CannotTell:
+        return gone + QStringLiteral(", and the file of another copy could not be looked at. Check the stick, then "
+                                     "scan again.");
+    case AroundMissing::OtherSpelling:
+        return gone + QStringLiteral(", but a file whose name differs from it only in letter case or in how an accent "
+                                     "is stored is, and it may be that file. Check the file names, then scan again.");
+    case AroundMissing::CuesOnMissingCopy:
+        return gone + QStringLiteral(", and its entry has cues the copy that plays lacks. Without the file they cannot "
+                                     "be lined up with it. Put the file back, or remove those cues from that entry, "
+                                     "then scan again.");
+    case AroundMissing::LooksWide:
+        return gone + QStringLiteral(", and neither are the other files of its folder, or most of the library. That "
+                                     "looks more like a stick that is not all there, or a folder name read in another "
+                                     "spelling, than deleted songs. Check the stick, then scan again.");
+    case AroundMissing::LibraryUnread:
+        return gone + QStringLiteral(", and a library on the stick could not be read, so that copy's entry there "
+                                     "could not be taken out. Check the stick, then scan again.");
+    }
+    return {};
 }
 
 infrastructure::onelibrary::KeptRowInPlus
@@ -631,6 +804,15 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
             ctx.addSummaryNote(QStringLiteral("\"%1\" was left as it was, so none of its copies was removed. %2.")
                                    .arg(title, QString::fromStdString(m_nameInDoubt)));
             ctx.log().record("cleanup: left the group alone, " + m_nameInDoubt);
+            return ChangeOutcome::leaveAlone();
+        }
+        if (kept == KeptCopyFile::MissingCameBack) {
+            ctx.addSummaryNote(QStringLiteral("\"%1\" was left as it was: the file of a copy that was missing when it "
+                                              "was chosen is on the stick again, or could not be looked at, so none "
+                                              "of its copies was removed. Scan again.")
+                                   .arg(title));
+            ctx.log().record("cleanup: left the group alone, a file planned as missing is there now or cannot be "
+                             "looked at, kept copy " + plan.survivor.filePath);
             return ChangeOutcome::leaveAlone();
         }
         ctx.addSummaryNote(
@@ -1235,6 +1417,13 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
         // Nothing is destroyed by that (the same check is what stops the
         // deletion), but the page would go on offering a track the DJ is
         // using.
+        // A copy whose file is missing (#438): nothing to delete, and a line
+        // for it would wait on Free Up Space for a file that never comes.
+        if (std::find(plan.missingFiles.begin(), plan.missingFiles.end(), doomed.filePath) != plan.missingFiles.end()) {
+            log.record("cleanup: the file of \"" + doomed.title + "\" is missing, so nothing is scheduled for "
+                       "deletion");
+            return;
+        }
         if (application::normalizedPathKey(doomed.filePath) == application::normalizedPathKey(plan.survivor.filePath)) {
             log.record("cleanup: \"" + doomed.title + "\" is another row for the file being kept, so nothing is "
                        "scheduled for deletion");

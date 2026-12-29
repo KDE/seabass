@@ -64,6 +64,8 @@
 // Last: its macros clash with sqlcipher_dyn.hpp's constants, as in qml_test_main.cpp.
 #include <sqlite3.h>
 
+using seabass::gui::CleanupPlanListModel;
+using seabass::gui::MissingFilesWide;
 using seabass::gui::CleanupController;
 using seabass::gui::EditSessionRegistry;
 using seabass::gui::LibraryEditSession;
@@ -593,8 +595,10 @@ void thirdSpellingOffered(const fs::path &scratch)
         if (!fs::exists(folder / "KEPT.mp3")) {
             fail(what + ": the planted file is not there");
         }
+        // Kept another way round (#438), the file the libraries mean could
+        // be listed for deletion as a stray.
         expectHeld(stick, what + ", where no library's spelling opens it",
-                   ": the file of the copy that would be kept is not on the stick.");
+                   "is not on the stick, but a file whose name differs from it only in letter case");
         if (!fs::exists(folder / "KEPT.mp3") || !fs::exists(folder / "other copy.mp3")) {
             fail(what + ": a file went from the stick");
         }
@@ -1303,6 +1307,234 @@ void keptFileGoneBeforeSave(const fs::path &scratch, bool byHand)
     std::cout << what << " is left alone and the save says so OK\n";
 }
 
+// #438: every file the libraries on the stick name is planted, so that a
+// missing file is one of a few, not most of the library.
+void plantEveryListedFile(const fs::path &stick)
+{
+    seabass::infrastructure::rekordbox::KaitaiRekordboxReader rekordbox(pathToUtf8(stick / "PIONEER"));
+    seabass::infrastructure::engine::LibdjinteropEngineReader engine(pathToUtf8(stick / "Engine Library"));
+    for (seabass::application::LibraryReader *reader :
+         std::initializer_list<seabass::application::LibraryReader *>{&rekordbox, &engine}) {
+        for (const auto &track : seabass::application::ScanLibrary(*reader).execute()) {
+            const fs::path file = pathFromUtf8(track.filePath);
+            if (!track.filePath.empty() && !fs::exists(file)) {
+                fs::create_directories(file.parent_path());
+                plant(file, 4000000);
+            }
+        }
+    }
+}
+
+// The export.pdb row id of the planted copy named `fileName`.
+uint32_t spelledRowOf(const fs::path &stick, const std::string &fileName)
+{
+    seabass::infrastructure::rekordbox::KaitaiRekordboxReader rekordbox(pathToUtf8(stick / "PIONEER"));
+    for (const auto &track : seabass::application::ScanLibrary(rekordbox).execute()) {
+        if (track.title == "Spelled track" && pathFromUtf8(track.filePath).filename() == fileName) {
+            return static_cast<uint32_t>(std::stoul(track.sourceId));
+        }
+    }
+    fail("no row for " + fileName);
+}
+
+// The playlists the planted copy named `fileName` is in.
+std::vector<std::string> playlistsOf(const fs::path &stick, const std::string &fileName)
+{
+    seabass::infrastructure::rekordbox::KaitaiRekordboxReader rekordbox(pathToUtf8(stick / "PIONEER"));
+    std::vector<std::string> names;
+    for (const auto &track : seabass::application::ScanLibrary(rekordbox).execute()) {
+        if (track.title == "Spelled track" && pathFromUtf8(track.filePath).filename() == fileName) {
+            for (const auto &membership : track.playlists) {
+                names.push_back(membership.name);
+            }
+        }
+    }
+    return names;
+}
+
+// #438: the copy the libraries rate best, kept.mp3, has no file; the other copy
+// plays. It is kept instead, in a playlist of its own place.
+fs::path stickWithMissingKeptFile(const fs::path &scratch, const std::string &name)
+{
+    const fs::path stick = fs::canonical(scratch) / name;
+    const seabass::domain::Track original = stickWithOneTrack(stick);
+    plantKeptAndCopy(stick, original, {"kept.mp3", "", ""});
+    plantEveryListedFile(stick);
+    fs::remove(stick / "Contents" / "spellings" / "kept.mp3");
+    seabass::infrastructure::rekordbox::PdbRowWriter pdb(pathToUtf8(stick / "PIONEER" / "rekordbox" / "export.pdb"));
+    const uint32_t list = pdb.createPlaylist(0, "Missing kept", false);
+    if (list == 0 || pdb.appendPlaylistEntries(list, {spelledRowOf(stick, "kept.mp3")}) != 1 || !pdb.commit()) {
+        fail(name + ": the playlist was not written");
+    }
+    return stick;
+}
+
+void missingKeptFileKeepsTheOther(const fs::path &scratch, bool byHand)
+{
+    const std::string what = byHand ? "a hand-picked pair whose better copy has no file"
+                                    : "a group whose better copy has no file";
+    const fs::path stick = stickWithMissingKeptFile(scratch, byHand ? "STICK-around-hand" : "STICK-around");
+    const fs::path pioneer = stick / "PIONEER";
+    auto *registry = EditSessionRegistry::instance();
+    auto *session = registry->openSession(registry->libraryIdForPath(pathToQString(pioneer)), QStringLiteral("STICK"),
+                                          pathToQString(pioneer), pathToQString(stick / "Engine Library"));
+    QSignalSpy saved(session, &LibraryEditSession::saveFinished);
+    CleanupController controller;
+    if (byHand) {
+        planByHand(controller, stick, what);
+    } else {
+        controller.scan(QStringLiteral("rekordbox"), pathToQString(pioneer));
+        waitIdle(controller);
+    }
+    const auto &plans = controller.plansModel()->plans();
+    if (plans.size() != 1 || controller.groupsLeftOut() != 0) {
+        fail(what + ": " + std::to_string(plans.size()) + " groups offered, " + controller.errorMessage().toStdString()
+             + " " + controller.audioComparisonNote().toStdString());
+    }
+    const QModelIndex row = controller.plansModel()->index(0);
+    const QString reason = controller.plansModel()->data(row, CleanupPlanListModel::SurvivorReasonRole).toString();
+    if (pathFromUtf8(plans[0].survivor.filePath).filename() != "other copy.mp3" || plans[0].missingFiles.size() != 1
+        || !reason.startsWith(QStringLiteral("Keeps the copy that plays"))) {
+        fail(what + ": keeps " + plans[0].survivor.filePath + ", says \"" + reason.toStdString() + "\"");
+    }
+    if (!byHand && controller.plansModel()->data(row, CleanupPlanListModel::IncludedRole).toBool()) {
+        fail(what + ": ticked by itself");
+    }
+    controller.setAllIncluded(true);
+    controller.apply();
+    session->save();
+    const QVariantMap summary = waitForSave(saved);
+    waitIdle(controller);
+    const QStringList rows = spelledRows(stick);
+    if (!summary.value(QStringLiteral("error")).toString().isEmpty() || rows.size() != 1
+        || rows[0].toUInt() != spelledRowOf(stick, "other copy.mp3")) {
+        fail(what + ": the save left " + std::to_string(rows.size()) + " rows, "
+             + summary.value(QStringLiteral("error")).toString().toStdString());
+    }
+    const auto lists = playlistsOf(stick, "other copy.mp3");
+    if (std::find(lists.begin(), lists.end(), "Missing kept") == lists.end()) {
+        fail(what + ": the copy kept is not in the missing copy's playlist");
+    }
+    const std::set<std::string> deleting = listed(controller, stick);
+    if (!deleting.empty()) {
+        fail(what + ": listed for deletion: " + text(deleting));
+    }
+    if (!fs::exists(stick / "Contents" / "spellings" / "other copy.mp3")) {
+        fail(what + ": the copy kept is gone");
+    }
+    std::cout << what << " keeps the copy that plays, in its playlist, listing nothing for deletion OK\n";
+}
+
+// #438: the missing file is back before the save: the group was chosen for
+// another stick, and the save leaves it alone.
+void missingFileBackBeforeSave(const fs::path &scratch)
+{
+    const std::string what = "a group whose missing file is back before the save";
+    const fs::path stick = stickWithMissingKeptFile(scratch, "STICK-around-back");
+    const fs::path pioneer = stick / "PIONEER";
+    auto *registry = EditSessionRegistry::instance();
+    auto *session = registry->openSession(registry->libraryIdForPath(pathToQString(pioneer)), QStringLiteral("STICK"),
+                                          pathToQString(pioneer), pathToQString(stick / "Engine Library"));
+    QSignalSpy saved(session, &LibraryEditSession::saveFinished);
+    CleanupController controller;
+    controller.scan(QStringLiteral("rekordbox"), pathToQString(pioneer));
+    waitIdle(controller);
+    if (controller.plansModel()->plans().size() != 1) {
+        fail(what + ": expected the group offered first, " + controller.audioComparisonNote().toStdString());
+    }
+    controller.setAllIncluded(true);
+    controller.apply();
+    plant(stick / "Contents" / "spellings" / "kept.mp3", 4000000);
+    session->save();
+    const QVariantMap summary = waitForSave(saved);
+    waitIdle(controller);
+    const std::string notes = summary.value(QStringLiteral("notes")).toString().toStdString();
+    if (spelledRows(stick).size() != 2 || notes.find("is on the stick again") == std::string::npos
+        || summary.value(QStringLiteral("leftAloneNoted")) != summary.value(QStringLiteral("leftAlone"))) {
+        fail(what + ": " + std::to_string(spelledRows(stick).size()) + " rows, the save says " + notes);
+    }
+    std::cout << what << " is left alone and the save says so OK\n";
+}
+
+// #438: held instead, where the missing file looks like one of many, or a
+// library is unread so the missing copy's entry there could stay behind.
+void missingKeptFileHeld(const fs::path &scratch, const std::string &how)
+{
+    const std::string what = "a missing kept file with " + how;
+    const fs::path stick = stickWithMissingKeptFile(scratch, "STICK-around-" + how.substr(0, how.find(' ')));
+    std::string said;
+    if (how == "most of the library gone") {
+        seabass::infrastructure::rekordbox::KaitaiRekordboxReader rekordbox(pathToUtf8(stick / "PIONEER"));
+        seabass::infrastructure::engine::LibdjinteropEngineReader engine(pathToUtf8(stick / "Engine Library"));
+        for (seabass::application::LibraryReader *reader :
+             std::initializer_list<seabass::application::LibraryReader *>{&rekordbox, &engine}) {
+            for (const auto &track : seabass::application::ScanLibrary(*reader).execute()) {
+                if (pathFromUtf8(track.filePath).filename() != "other copy.mp3") {
+                    fs::remove(pathFromUtf8(track.filePath));
+                }
+            }
+        }
+        said = "or most of the library";
+    } else {
+        const fs::path database = stick / "Engine Library" / "Database2" / "m.db";
+        for (const char *side : {"-wal", "-shm", "-journal"}) {
+            fs::remove(fs::path(pathToUtf8(database) + side));
+        }
+        std::ofstream junk(database, std::ios::binary | std::ios::trunc);
+        junk << std::string(8192, 'x');
+        said = "a library on the stick could not be read, so that copy's entry";
+    }
+    expectHeld(stick, what, said);
+}
+
+// #438: which missing files look like more than a deleted song, looked at on
+// the disk.
+void missingFilesWideAsked(const fs::path &scratch)
+{
+    const fs::path root = fs::canonical(scratch) / "wide";
+    fs::create_directories(root / "ok");
+    fs::create_directories(root / "two");
+    fs::create_directories(root / "one");
+    const auto listed = [](const fs::path &file) {
+        seabass::domain::Track t;
+        t.filePath = pathToUtf8(file);
+        return t;
+    };
+    std::vector<seabass::domain::Track> library;
+    for (int i = 0; i < 6; ++i) {
+        const fs::path file = root / "ok" / ("f" + std::to_string(i) + ".mp3");
+        plant(file, 1000);
+        library.push_back(listed(file));
+    }
+    library.push_back(listed(root / "ok" / "gone.mp3"));
+    library.push_back(listed(root / "two" / "t1.mp3"));
+    library.push_back(listed(root / "two" / "t2.mp3"));
+    library.push_back(listed(root / "one" / "o1.mp3"));
+    library.push_back(listed(root / "nofolder" / "x.mp3"));
+    seabass::domain::Track stray = listed(root / "two" / "stray.mp3");
+    stray.isUnreferenced = true;
+    plant(root / "two" / "stray.mp3", 1000);
+    library.push_back(stray);
+    MissingFilesWide wide(library);
+    const auto expect = [&](MissingFilesWide &asked, const fs::path &file, bool expected, const std::string &why) {
+        if (asked.looksWide(pathToUtf8(file)) != expected) {
+            fail("MissingFilesWide: " + why);
+        }
+    };
+    expect(wide, root / "ok" / "gone.mp3", false, "one gone beside files that are there");
+    expect(wide, root / "one" / "o1.mp3", false, "the one song of a folder that is there");
+    expect(wide, root / "two" / "t1.mp3", true, "every listed file of a folder gone, a stray beside them");
+    expect(wide, root / "nofolder" / "x.mp3", true, "a folder that is not there");
+    // Most of the library gone: 10 of its 11 listed files.
+    for (int i = 0; i < 6; ++i) {
+        fs::remove(root / "ok" / ("f" + std::to_string(i) + ".mp3"));
+    }
+    plant(root / "ok" / "f0.mp3", 1000);
+    MissingFilesWide most(library);
+    expect(most, root / "ok" / "gone.mp3", true, "most of the library gone");
+    std::cout << "which missing files look like many OK\n";
+}
+
 // #425: a group changes on the stick after it was staged, and the save leaves
 // it alone. Read again it is listed with what the stick holds now, marked and
 // not ticked, and Select All leaves it out until it is ticked on its own.
@@ -1648,7 +1880,12 @@ int main(int argc, char **argv)
     deadRowNotOffered(scratch, true);
     deadRowNotOffered(scratch, false);
     thirdSpellingOffered(scratch);
-    keptFileNotOffered(scratch, false);
+    missingFilesWideAsked(scratch);
+    missingKeptFileKeepsTheOther(scratch, false);
+    missingKeptFileKeepsTheOther(scratch, true);
+    missingFileBackBeforeSave(scratch);
+    missingKeptFileHeld(scratch, "most of the library gone");
+    missingKeptFileHeld(scratch, "Engine unread");
     keptFileNotOffered(scratch, true);
     for (const bool twins : {false, true}) {
         for (const bool keptOne : {false, true}) {

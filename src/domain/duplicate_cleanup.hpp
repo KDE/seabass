@@ -37,6 +37,7 @@ enum class SurvivorRule {
     ShorterPath,      // identical audio, as many playlists; shorter path
     PathOrder,        // ... and as long a path; the path that sorts first
     Unbroken,         // nothing tells them apart; the first one listed
+    FileMissing,      // its file is not on the stick, the copy kept's is (#438)
 
     // Only ever for the group as a whole (survivorChosenBy), never for
     // one copy: the removed copies lost by different rules, and each
@@ -245,6 +246,16 @@ struct DuplicateCleanupPlan
     // groups, all covered -- which is what makes holding affordable
     // insurance rather than a limitation anyone will meet.
     bool wouldStrandAFormat = false;
+
+    // The removed copies whose file was not on the stick when the scan
+    // looked, by path (#438): the copy kept is the best one whose file is
+    // there. Their library entries go; no file is deleted for them, and
+    // the save looks again that each is still gone.
+    std::vector<std::string> missingFiles;
+    // A copy among missingFiles carries cues the copy kept would gain (stray
+    // 0:00 cues aside). Without its file it cannot be lined up by sound, so
+    // those cues would be merged at a guess or lost: callers hold the group.
+    bool cuesOnMissingCopy = false;
 };
 
 // Decides survivor/removal/cue-merge for one DuplicateGroup. Only
@@ -255,6 +266,12 @@ class DuplicateCleanupPlanner
 {
 public:
     static DuplicateCleanupPlan plan(const DuplicateGroup &group);
+    // The same, with the copies at `fileMissing` (indices into
+    // group.tracks) never kept (#438): each goes, and missingFiles names it.
+    // A copy no catalog lists is still never kept over a listed one; when
+    // that or a missing file leaves no copy to keep, the plan removes
+    // nothing.
+    static DuplicateCleanupPlan plan(const DuplicateGroup &group, const std::vector<size_t> &fileMissing);
 };
 
 // Every catalog whose rows this plan's removals actually live in, in

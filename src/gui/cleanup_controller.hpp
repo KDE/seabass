@@ -26,6 +26,7 @@
 #include "gui/async_request.hpp"
 #include "application/use_cases/real_file_sizes.hpp"
 #include "domain/duplicate_cleanup.hpp"
+#include "gui/edit/changes/cleanup_group_change.hpp"
 #include "gui/edit/changed_since_chosen.hpp"
 #include "gui/qt_progress_reporter.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
@@ -330,7 +331,16 @@ struct CleanupTaskResult
     std::vector<domain::Track> spellingHeld;
     // Of each group held back for the copy it would keep, that copy: its file
     // is not there, or could not be read (keptCopyFile(), #434).
-    std::vector<domain::Track> missingHeld;
+    // With #438, a missing file of the kept copy is planned around where it
+    // can be: what is here is held, with why (planAroundMissingFiles()) and
+    // the first missing file.
+    struct MissingHeld
+    {
+        domain::Track survivor;
+        AroundMissing why = AroundMissing::NoCopyToKeep;
+        std::string missingFile;
+    };
+    std::vector<MissingHeld> missingHeld;
     std::vector<domain::Track> unreadableKeptHeld;
     // Of each group with a file a Mac cannot tell by name or cannot open, the
     // copy it would keep, and the first such file with why (#477).

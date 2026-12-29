@@ -246,6 +246,12 @@ QString survivorReason(const domain::DuplicateCleanupPlan &plan)
         return same + QStringLiteral(", in as many playlists; keeps the copy whose path sorts first.");
     case domain::SurvivorRule::Unbroken:
         return same + QStringLiteral("; nothing tells them apart, so keeps the first one listed.");
+    case domain::SurvivorRule::FileMissing:
+        return plan.toRemove.size() == 1
+            ? QStringLiteral("Keeps the copy that plays: the file of the other copy is not on the stick. Its entry "
+                             "goes; nothing is deleted from the stick for it.")
+            : QStringLiteral("Keeps the copy that plays: the files of the other copies are not on the stick. Their "
+                             "entries go; nothing is deleted from the stick for them.");
     case domain::SurvivorRule::Mixed:
         return QStringLiteral("The copies differ in more than one way; each removed copy says why.");
     case domain::SurvivorRule::NotDirectly:
@@ -281,6 +287,8 @@ QString removedReason(const domain::DuplicateCleanupPlan &plan, size_t i)
         return QStringLiteral("nothing tells it apart");
     case domain::SurvivorRule::NotDirectly:
         return QStringLiteral("not worse than the kept copy by any single rule");
+    case domain::SurvivorRule::FileMissing:
+        return QStringLiteral("its file is not on the stick: its entry goes, nothing is deleted for it");
     case domain::SurvivorRule::OnlyCopy:
     case domain::SurvivorRule::Mixed:
         break;
@@ -494,6 +502,8 @@ void CleanupPlanListModel::setPlans(std::vector<domain::DuplicateCleanupPlan> pl
         m_included[i] = !m_plans[i].differs && !m_plans[i].hasUnpreservableDataAtRisk
             && !m_plans[i].hasCuesOnUnalignedCopy && m_plans[i].cuesLeftOut == 0 && !m_plans[i].mixedFormats
             && !m_plans[i].keyUnreadOnSurvivor
+            // Planned around a missing file (#438): the DJ ticks it.
+            && m_plans[i].missingFiles.empty()
             // Read again after a save that left it alone: what the stick
             // holds now, which nobody has chosen yet (#425).
             && !changedSinceChosen(i);
@@ -904,6 +914,17 @@ StaleBackupsListResult runListStaleBackupsTask(std::string backupDir, std::set<s
     return result;
 }
 
+// A file as the page names it: below the stick's root, without the leading
+// slash, or whole where it is not on the stick.
+QString shownOnStick(const QString &catalogPath, const std::string &file)
+{
+    const std::string onStick =
+        infrastructure::paths::spellingBelowStickRoot(
+            infrastructure::paths::normalStickRootForCatalogPath(catalogPath.toStdString()), file)
+            .value_or(file);
+    return QString::fromStdString(onStick).mid(onStick.starts_with('/') ? 1 : 0);
+}
+
 CleanupTaskResult runRescanTask(QString format, QString path, QString playlistName, QString searchQuery,
                                  std::shared_ptr<QtProgressReporter> reporter,
                                 application::CancellationToken cancel)
@@ -964,6 +985,10 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
             // may hold copies the list then lacks.
             result.catalogsUnread = stickCatalogs.failed;
         }
+        // Of the whole library, before a playlist or a search narrows it
+        // (#438).
+        MissingFilesWide missingFilesWide(tracks);
+        const bool everyLibraryRead = result.collapsedAcrossCatalogs && result.catalogsUnread.empty();
 
         auto strays = infrastructure::cleanup::scanStrayFiles(
             pathToUtf8(pathFromQString(path).parent_path()), stickCatalogs.catalogs, stickCatalogs.failed, cancel);
@@ -1113,7 +1138,21 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
             // copy removed may be the only one that plays (#434). Which
             // copy is kept is chosen by what the libraries say of each.
             std::string inDoubt;
-            const KeptCopyFile kept = keptCopyFile(plan, &inDoubt, &namesListed);
+            KeptCopyFile kept = keptCopyFile(plan, &inDoubt, &namesListed);
+            // The copy that plays is kept instead, where nothing is in
+            // doubt (#438).
+            if (kept == KeptCopyFile::Missing) {
+                PlannedAroundMissing around = planAroundMissingFiles(group, missingFilesWide, everyLibraryRead);
+                if (around.answer != AroundMissing::Planned) {
+                    qInfo().noquote() << "Clean Up: not offering" << QString::fromStdString(plan.survivor.title)
+                                      << ": the copy it would keep has no file, and the group is not planned around it"
+                                      << static_cast<int>(around.answer);
+                    result.missingHeld.push_back({plan.survivor, around.answer, around.missingFile});
+                    continue;
+                }
+                plan = std::move(around.plan);
+                kept = keptCopyFile(plan, &inDoubt, &namesListed);
+            }
             if (kept == KeptCopyFile::NameInDoubt) {
                 if (result.nameHeld.empty()) {
                     result.firstNameInDoubt = inDoubt;
@@ -1123,9 +1162,12 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
                                   << QString::fromStdString(inDoubt);
                 continue;
             }
+            if (kept == KeptCopyFile::Missing) {
+                result.missingHeld.push_back({plan.survivor, AroundMissing::NoCopyToKeep, plan.survivor.filePath});
+                continue;
+            }
             if (kept != KeptCopyFile::Fine) {
-                (kept == KeptCopyFile::Missing ? result.missingHeld : result.unreadableKeptHeld)
-                    .push_back(plan.survivor);
+                result.unreadableKeptHeld.push_back(plan.survivor);
                 qInfo().noquote() << "Clean Up: not offering" << QString::fromStdString(plan.survivor.title) << "("
                                   << QString::fromStdString(plan.survivor.artist) << "): the copy it would keep,"
                                   << QString::fromStdString(plan.survivor.filePath)
@@ -1232,8 +1274,9 @@ CleanupTaskResult runManualMergeTask(QString format, QString path, QString sourc
         // pair alone (#424). With a catalog unreadable this stays the
         // page's own rows, and that is the save's answer then too.
         const auto stickCatalogs = readAllStickCatalogs(path.toStdString(), progress, cancel);
-        tracks = application::collapseForCleanupScan(stickCatalogs.catalogs, stickCatalogs.failed, std::move(tracks))
-                     .rows;
+        auto folded = application::collapseForCleanupScan(stickCatalogs.catalogs, stickCatalogs.failed, std::move(tracks));
+        tracks = std::move(folded.rows);
+        const bool everyLibraryRead = folded.collapsedAcrossCatalogs && stickCatalogs.failed.empty();
 
         const std::string formatName = format.toStdString();
         const auto rowOf = [&](const domain::Track &t, const std::string &id) {
@@ -1305,7 +1348,20 @@ CleanupTaskResult runManualMergeTask(QString format, QString path, QString sourc
         alignment->save();
         auto plan = domain::DuplicateCleanupPlanner::plan(groups[0]);
         std::string inDoubt;
-        if (const KeptCopyFile kept = keptCopyFile(plan, &inDoubt); kept != KeptCopyFile::Fine) {
+        KeptCopyFile kept = keptCopyFile(plan, &inDoubt);
+        // As the scan does (#438): the track that plays is kept instead.
+        if (kept == KeptCopyFile::Missing) {
+            MissingFilesWide missingFilesWide(tracks);
+            PlannedAroundMissing around = planAroundMissingFiles(groups[0], missingFilesWide, everyLibraryRead);
+            if (around.answer != AroundMissing::Planned) {
+                result.errorMessage = QStringLiteral("Both were left as they are")
+                    + aroundMissingHeldText(around.answer, shownOnStick(path, around.missingFile));
+                return result;
+            }
+            plan = std::move(around.plan);
+            kept = keptCopyFile(plan, &inDoubt);
+        }
+        if (kept != KeptCopyFile::Fine) {
             if (kept == KeptCopyFile::NameInDoubt) {
                 result.errorMessage = QStringLiteral("Both were left as they are. %1.").arg(QString::fromStdString(inDoubt));
                 return result;
@@ -1450,12 +1506,30 @@ QString groupsNotOfferedText(const std::vector<domain::Track> &held)
         : QStringLiteral("%1 groups of copies are not offered, the first of them %2").arg(held.size()).arg(name);
 }
 
-// What the page says about the groups held back for a missing file (#434).
-QString missingHeldText(const std::vector<domain::Track> &held)
+// What the page says about the groups held back for a missing file (#434,
+// #438), one sentence for each reason, in planAroundMissingFiles()'s order.
+// `held` is not empty.
+QString missingHeldText(const std::vector<CleanupTaskResult::MissingHeld> &held, const QString &catalogPath)
 {
-    return groupsNotOfferedText(held)
-        + QStringLiteral(": the file of the copy that would be kept is not on the stick. Deal with the missing file "
-                         "in Library Health, then scan again.");
+    QStringList said;
+    for (const AroundMissing why : {AroundMissing::NoCopyToKeep, AroundMissing::CannotTell, AroundMissing::OtherSpelling,
+                                    AroundMissing::LooksWide,
+                                    AroundMissing::LibraryUnread, AroundMissing::CuesOnMissingCopy}) {
+        std::vector<domain::Track> these;
+        std::string firstFile;
+        for (const auto &one : held) {
+            if (one.why == why) {
+                if (these.empty()) {
+                    firstFile = one.missingFile;
+                }
+                these.push_back(one.survivor);
+            }
+        }
+        if (!these.empty()) {
+            said << groupsNotOfferedText(these) + aroundMissingHeldText(why, shownOnStick(catalogPath, firstFile));
+        }
+    }
+    return said.join(QLatin1Char(' '));
 }
 
 // And for a file that could not be read. `held` is not empty.
@@ -1774,7 +1848,7 @@ void CleanupController::onRescanFinished(CleanupTaskResult &&result)
         if (!m_audioComparisonNote.isEmpty()) {
             m_audioComparisonNote += QLatin1Char(' ');
         }
-        m_audioComparisonNote += missingHeldText(result.missingHeld);
+        m_audioComparisonNote += missingHeldText(result.missingHeld, m_path);
     }
     if (!result.unreadableKeptHeld.empty()) {
         if (!m_audioComparisonNote.isEmpty()) {

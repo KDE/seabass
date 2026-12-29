@@ -8,7 +8,10 @@
 #include <QStringList>
 
 #include <functional>
+#include <optional>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 #include "domain/duplicate_cleanup.hpp"
 #include "gui/edit/changes/staged_track_check.hpp"
@@ -33,13 +36,71 @@ namespace seabass::gui
 // every file gone there is nothing to lose, and the plan is Fine.
 // NameInDoubt: a Mac cannot tell a copy's file from another by its name, or
 // cannot open it (#477); `inDoubt` then says which and why.
-enum class KeptCopyFile { Fine, Missing, CannotTell, NameInDoubt };
+// MissingCameBack: a removed copy whose file was missing when the group was
+// planned around it (DuplicateCleanupPlan::missingFiles, #438) is there now,
+// or cannot be looked at: the plan was made for a stick that is not this one.
+enum class KeptCopyFile { Fine, Missing, CannotTell, NameInDoubt, MissingCameBack };
 KeptCopyFile keptCopyFile(const domain::DuplicateCleanupPlan &plan, std::string *inDoubt = nullptr,
                           infrastructure::NameListings *listings = nullptr);
 // Its two halves, for a save: the first copy whose name is in doubt with why,
 // or nothing, asked before the save's first write; and the files as they are.
 std::string nameInDoubtOf(const domain::DuplicateCleanupPlan &plan, infrastructure::NameListings &listings);
 KeptCopyFile keptCopyOnStick(const domain::DuplicateCleanupPlan &plan);
+
+// Whether a missing file looks like one of many, which is more likely a stick
+// that is not all there, or a folder name read in another spelling, than
+// songs that were deleted (#438). Looked at on the stick when asked, each
+// folder once, the library once.
+class MissingFilesWide
+{
+public:
+    // Every file the libraries name, of the whole library, not of a playlist
+    // or a search: a stray file no library lists and a streaming track are
+    // left out.
+    explicit MissingFilesWide(const std::vector<domain::Track> &library);
+    // True when the folder `missingFile` is in is not there, or when it holds
+    // at least two files the libraries name and none of them is there, or
+    // when half or more of a spread of the library's files is not there.
+    bool looksWide(const std::string &missingFile);
+
+private:
+    std::vector<std::string> m_files;
+    std::unordered_map<std::string, std::vector<std::string>> m_byFolder;
+    std::unordered_map<std::string, bool> m_folderLooksWide;
+    std::optional<bool> m_mostGone;
+};
+
+// A group whose kept copy's file is missing, planned again around it
+// (#438). Planned: `plan` keeps the best copy whose file is there and
+// removes every copy whose file is not. Each other answer leaves the group
+// alone: NoCopyToKeep (no file there, or only stray files beside a listed
+// copy; the hold of #434), CannotTell (a copy's file cannot be looked at),
+// OtherSpelling (its folder holds a file whose name is the missing one's
+// but for letter case or how an accent is stored, which may be that file),
+// CuesOnMissingCopy (DuplicateCleanupPlan::cuesOnMissingCopy), LooksWide
+// (MissingFilesWide), LibraryUnread (a library could not be read, so the
+// missing copy's entry there could not be taken out). `missingFile` is the
+// first missing file, for what the page says.
+enum class AroundMissing {
+    Planned,
+    NoCopyToKeep,
+    CannotTell,
+    OtherSpelling,
+    CuesOnMissingCopy,
+    LooksWide,
+    LibraryUnread,
+};
+struct PlannedAroundMissing
+{
+    AroundMissing answer = AroundMissing::NoCopyToKeep;
+    domain::DuplicateCleanupPlan plan;
+    std::string missingFile;
+};
+PlannedAroundMissing planAroundMissingFiles(const domain::DuplicateGroup &group, MissingFilesWide &wide,
+                                            bool everyLibraryRead);
+// What the page says of a group left alone for one of those answers, after
+// the group is named: ": the file of ... ". Empty for Planned.
+QString aroundMissingHeldText(AroundMissing answer, const QString &missingFile);
 
 // A plan the scan could not fold into files (a library unreadable then) on a
 // rekordbox or OneLibrary page of a stick with OneLibrary: nothing tells what

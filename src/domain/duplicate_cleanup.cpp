@@ -158,6 +158,11 @@ bool losesDataFromRemoval(const Track &survivor, const std::vector<Track> &toRem
 
 DuplicateCleanupPlan DuplicateCleanupPlanner::plan(const DuplicateGroup &group)
 {
+    return plan(group, {});
+}
+
+DuplicateCleanupPlan DuplicateCleanupPlanner::plan(const DuplicateGroup &group, const std::vector<size_t> &fileMissing)
+{
     DuplicateCleanupPlan result;
     result.group = group;
 
@@ -195,7 +200,21 @@ DuplicateCleanupPlan DuplicateCleanupPlanner::plan(const DuplicateGroup &group)
             catalogued.push_back(i);
         }
     }
-    const std::vector<size_t> &eligible = catalogued.empty() ? everyCopy : catalogued;
+    const auto missing = [&](size_t i) {
+        return std::find(fileMissing.begin(), fileMissing.end(), i) != fileMissing.end();
+    };
+    std::vector<size_t> eligible;
+    for (size_t i : catalogued.empty() ? everyCopy : catalogued) {
+        if (!missing(i)) {
+            eligible.push_back(i);
+        }
+    }
+    // Nothing that may be kept: every candidate's file is missing, or only
+    // stray files are left beside a listed copy.
+    if (eligible.empty()) {
+        result.survivor = group.tracks[0];
+        return result;
+    }
 
     size_t byDuration = longestOf(group.tracks);
     size_t survivorIndex = bestOf(group.tracks, eligible, anyBitrateKnown);
@@ -219,7 +238,17 @@ DuplicateCleanupPlan DuplicateCleanupPlanner::plan(const DuplicateGroup &group)
     // Why each copy goes, asked of the same rules that chose the
     // survivor, against that copy itself -- not against a runner-up,
     // which with three copies can be true of one and false of another.
+    for (size_t i = 0; i < group.tracks.size(); ++i) {
+        if (i != survivorIndex && missing(i)) {
+            result.missingFiles.push_back(group.tracks[i].filePath);
+        }
+    }
     for (const auto &doomed : result.toRemove) {
+        if (std::find(result.missingFiles.begin(), result.missingFiles.end(), doomed.filePath)
+            != result.missingFiles.end()) {
+            result.removedBy.push_back(SurvivorRule::FileMissing);
+            continue;
+        }
         if (doomed.isUnreferenced && !result.survivor.isUnreferenced) {
             result.removedBy.push_back(SurvivorRule::OnlyCatalogued);
             continue;
@@ -249,6 +278,12 @@ DuplicateCleanupPlan DuplicateCleanupPlanner::plan(const DuplicateGroup &group)
         const std::optional<double> shift = cueShiftBetween(group, i, survivorIndex);
         result.removedShiftMs.push_back(shift);
         const Track &doomed = group.tracks[i];
+        // A copy whose file is missing cannot have been lined up; whether
+        // it would add cues is asked as below and said on its own.
+        if (missing(i) && LocalRestorePlanner::mergeCues(result.survivor.cues, withoutJunkCues(doomed.cues)).size()
+                              > result.survivor.cues.size()) {
+            result.cuesOnMissingCopy = true;
+        }
         if (!shift) {
             // Unsure means not merged. Whether that loses anything is
             // asked of the survivor's own cues, as they stand, and only
