@@ -1936,13 +1936,26 @@ AnalysisImportResult LibdjinteropEngineCueWriter::importAnalysis(const std::stri
         };
         result.tempoWritten = tempoWrite.has_value();
         KeepFacts keep{true, overviewWrite.has_value() || fileWrite.has_value(), options.ownGridFingerprint};
-        // Also with waveforms alone, when the grid part says nothing.
-        keep.gridIsRekordboxs = result.grid.outcome == Outcome::AlreadySame;
-        if (!options.grids && hasGrid && existing->is_beatgrid_set == 1) {
-            keep.gridIsRekordboxs =
-                sameGrid(existing->adjusted_beat_grid, convertedGrid(beats, existing->sample_rate, existing->samples).first)
-                || writtenWithOlderLeadIn(existing->adjusted_beat_grid, beats, existing->sample_rate, existing->samples);
-        }
+        // Also with waveforms alone, when the grid part says nothing and
+        // `beats` are still on rekordbox's timeline.
+        std::optional<bool> sameAsRekordboxs;
+        keep.gridIsRekordboxs = [&]() {
+            if (options.grids || !hasGrid || existing->is_beatgrid_set != 1) {
+                return result.grid.outcome == Outcome::AlreadySame;
+            }
+            if (!sameAsRekordboxs) {
+                std::vector<domain::Beat> onEngine = beats;
+                const double shiftMs = shiftMsOf(*track);
+                for (domain::Beat &beat : onEngine) {
+                    beat.timeMs -= shiftMs;
+                }
+                const double rate = existing->sample_rate;
+                sameAsRekordboxs =
+                    sameGrid(existing->adjusted_beat_grid, convertedGrid(onEngine, rate, existing->samples).first)
+                    || writtenWithOlderLeadIn(existing->adjusted_beat_grid, onEngine, rate, existing->samples);
+            }
+            return *sameAsRekordboxs;
+        };
         // What the write would refuse (a kept entry that cannot be read),
         // a preview refuses too, so it never offers a track the save
         // cannot write.
@@ -2448,8 +2461,8 @@ enum class RowGrid {
     // The same, and the original has no beat data of its rate and length.
     DoesNotFit,
 };
-RowGrid rowGridBeside(const application::KeptEngineAnalysis &kept, const EngineAnalysisColumns &now,
-                      const BeatDataBlob &existing, const std::optional<std::string> &ledgerGrid, bool gridIsRekordboxs)
+RowGrid rowGridBeside(const application::KeptEngineAnalysis &kept, const BeatDataBlob &existing,
+                      const std::optional<std::string> &ledgerGrid, const std::function<bool()> &gridIsRekordboxs)
 {
     const std::optional<BeatDataBlob> original = decoded<BeatDataBlob>(kept.original.beatData);
     const bool fits = original && original->sample_rate == existing.sample_rate && original->samples == existing.samples;
@@ -2459,13 +2472,11 @@ RowGrid rowGridBeside(const application::KeptEngineAnalysis &kept, const EngineA
         return RowGrid::InOriginal;
     }
     const std::string grid = gridFingerprint(existing);
-    if (gridIsRekordboxs || ledgerGrid == grid || contains(kept.seabassGrids, grid)) {
-        return RowGrid::Seabass;
-    }
-    // Every grid Seabass writes is in seabassGrids, so the row's state is not
-    // asked: a write of only the waveform once recorded a row with the DJ's
-    // grid in it (#633). Without one, an entry of format 1 or 2 may be meant.
-    if (kept.seabassGrids.empty() && rowIsSeabassOrKept(kept, now)) {
+    // Every grid Seabass writes is in seabassGrids; without one it only ever
+    // wrote the row's waveform. That the row's state is known says nothing: a
+    // write of only the waveform once recorded a row with the DJ's grid in it
+    // (#633).
+    if (ledgerGrid == grid || contains(kept.seabassGrids, grid) || (gridIsRekordboxs && gridIsRekordboxs())) {
         return RowGrid::Seabass;
     }
     return fits ? RowGrid::Players : RowGrid::DoesNotFit;
@@ -2557,7 +2568,7 @@ LibdjinteropEngineCueWriter::Keep LibdjinteropEngineCueWriter::keepBeforeWrite(
                 // Also when this write leaves the grid alone: the row is
                 // recorded below as Seabass's, and a later write or a
                 // restore would replace the DJ's grid as Seabass's own.
-                switch (rowGridBeside(next, now.columns, *existing, facts.ledgerGrid, facts.gridIsRekordboxs)) {
+                switch (rowGridBeside(next, *existing, facts.ledgerGrid, facts.gridIsRekordboxs)) {
                 case RowGrid::InOriginal:
                 case RowGrid::Seabass:
                     break;
@@ -3096,7 +3107,7 @@ LetPlayerAnalyseResult LibdjinteropEngineCueWriter::letPlayerAnalyseAgain(const 
                 try {
                     const RowNow whole = withItsOverviewFile(now, id);
                     left = (found.entry.seabassAnalysis.empty() || analysisIsKnown(found.entry, whole.columns))
-                        && rowGridBeside(found.entry, whole.columns, *existing, options.ownGridFingerprint, false)
+                        && rowGridBeside(found.entry, *existing, options.ownGridFingerprint, {})
                             == RowGrid::Seabass;
                 } catch (const std::exception &) {
                     left = false;
@@ -3122,7 +3133,7 @@ LetPlayerAnalyseResult LibdjinteropEngineCueWriter::letPlayerAnalyseAgain(const 
     };
     if (m_keptStore && keepKey.empty() && !flags.analysedNothingStored) {
         return cannotKeep({Obstacle::FileElsewhere,
-                           (options.rekordboxFile.empty() ? "its file is not on this stick but at " + audioFileOf(*track)
+                           (options.rekordboxFile.empty() ? std::string("rekordbox names no file of it on this stick")
                                                           : "rekordbox's file of it is not on this stick but at "
                                                                 + options.rekordboxFile)
                                + ", and an analysis is only kept for files on the stick"});

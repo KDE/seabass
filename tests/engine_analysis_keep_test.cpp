@@ -85,6 +85,7 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <djinterop/engine/v3/beat_data_blob.hpp>
@@ -1836,10 +1837,18 @@ int main(int argc, char **argv)
                       && snapshot(stick, 13) == before,
                   "17e. the store refuses: left alone, saying so: " + refused.reason);
             store.setBeforeChange({});
-            const auto noKey = writer.letPlayerAnalyseAgain("13", "");
-            check(noKey.outcome == Mark::CannotKeep && noKey.reason.find("T73-N1-click-48k-120bpm.flac") != std::string::npos
-                      && noKey.obstacle == LetPlayerAnalyseResult::Obstacle::FileElsewhere && snapshot(stick, 13) == before,
-                  "17e. no key: left alone, saying so: " + noKey.reason);
+            for (const std::string file : {"", "/music/N1.flac"}) {
+                LetPlayerAnalyseOptions elsewhere;
+                elsewhere.rekordboxFile = file;
+                const auto noKey = writer.letPlayerAnalyseAgain("13", "", elsewhere);
+                check(noKey.outcome == Mark::CannotKeep
+                          && noKey.reason.starts_with(file.empty() ? "rekordbox names no file of it on this stick,"
+                                                                   : "rekordbox's file of it is not on this stick but at "
+                                                                     "/music/N1.flac,")
+                          && noKey.obstacle == LetPlayerAnalyseResult::Obstacle::FileElsewhere
+                          && snapshot(stick, 13) == before,
+                      "17e. no key: left alone, saying so: " + noKey.reason);
+            }
         }
 
         // f. The DJ moved the grid Seabass copied: the kept original, the
@@ -1962,12 +1971,18 @@ int main(int argc, char **argv)
         //    writes the waveform: the kept original has the DJ's grid by then.
         //    `recordedAsOurs`: the entry as Seabass wrote it before the fix,
         //    the row with the DJ's grid in it recorded as Seabass's own.
+        //    `gridsOff`: the first copy wrote the waveform alone, so that the
+        //    entry names no grid of Seabass's at all.
         AnalysisImportOptions copyAgain = keyed("k13");
         const auto movedThenWaveform = [&](const Stick &stick, StickKeptEngineAnalysisStore &store,
                                            LibdjinteropEngineCueWriter &writer, bool recordedAsOurs,
-                                           const std::string &tag) {
+                                           const std::string &tag, bool gridsOff = false) {
             const EngineAnalysisColumns player = snapshot(stick, 13);
-            copyAgain.ownGridFingerprint = writer.importAnalysis("13", first, keyed("k13")).grid.gridFingerprint;
+            AnalysisImportOptions firstCopy = keyed("k13");
+            firstCopy.grids = !gridsOff;
+            const std::string written = writer.importAnalysis("13", first, firstCopy).grid.gridFingerprint;
+            copyAgain.ownGridFingerprint = gridsOff ? std::nullopt : std::optional<std::string>(written);
+            check(store.find("k13").entry.seabassGrids.empty() == gridsOff, tag + "the grids Seabass wrote");
             moveGrid(stick);
             const EngineAnalysisColumns moved = snapshot(stick, 13);
             const auto r = writer.importAnalysis("13", second, copyAgain);
@@ -2005,12 +2020,15 @@ int main(int argc, char **argv)
                       && back.overviewWaveFormData == player.overviewWaveFormData && back.overviewFile == player.overviewFile,
                   tag + "the player's analysis, with the grid the DJ moved");
         }
-        for (const bool recordedAsOurs : {false, true}) {
-            const std::string tag = recordedAsOurs ? "17k (recorded before the fix). " : "17k. ";
-            const Stick stick = freshStick(recordedAsOurs ? "waveform-only-old-record" : "waveform-only-analyse");
+        for (const auto &[recordedAsOurs, gridsOff] :
+             {std::pair{false, false}, std::pair{true, false}, std::pair{false, true}, std::pair{true, true}}) {
+            const std::string tag = std::string("17k") + (recordedAsOurs ? " (recorded before the fix)" : "")
+                + (gridsOff ? " (waveforms alone)" : "") + ". ";
+            const Stick stick = freshStick(std::string("waveform-only") + (recordedAsOurs ? "-old-record" : "-analyse")
+                                           + (gridsOff ? "-grids-off" : ""));
             StickKeptEngineAnalysisStore store(stick.root);
             auto writer = writerFor(stick, store);
-            const auto dj = movedThenWaveform(stick, store, writer, recordedAsOurs, tag);
+            const auto dj = movedThenWaveform(stick, store, writer, recordedAsOurs, tag, gridsOff);
             LetPlayerAnalyseOptions options = lookIncluded;
             options.ownGridFingerprint = copyAgain.ownGridFingerprint;
             const auto said = writer.letPlayerAnalyseAgain("13", "k13", options);
@@ -2051,12 +2069,29 @@ int main(int argc, char **argv)
 
         // m. The row's grid is rekordbox's, and neither the ledger nor the
         //    entry knows it, on a row changed since: the kept original, with
-        //    a grid the DJ moved in it, does not give way to it.
-        for (const bool grids : {true, false}) {
-            const std::string tag = grids ? "17m. " : "17m (waveforms alone). ";
-            const Stick stick = freshStick(grids ? "waveform-only-same-grid" : "waveform-only-same-grid-not-asked");
+        //    a grid the DJ moved in it, does not give way to it. Also of an
+        //    MP3, whose grid lies elsewhere on Engine's timeline.
+        for (const auto &[grids, mp3] :
+             {std::pair{true, false}, std::pair{false, false}, std::pair{true, true}, std::pair{false, true}}) {
+            const std::string tag =
+                std::string("17m") + (grids ? "" : " (waveforms alone)") + (mp3 ? " (MP3)" : "") + ". ";
+            const Stick stick = freshStick(std::string("waveform-only-same-grid") + (grids ? "" : "-not-asked")
+                                           + (mp3 ? "-mp3" : ""));
             StickKeptEngineAnalysisStore store(stick.root);
             auto writer = writerFor(stick, store);
+            if (mp3) {
+                exec(stick.mdb, "UPDATE Track SET path = '../Contents/N1.mp3' WHERE id = 13");
+                domain::Mp3LeadIn leadIn;
+                leadIn.infoFrame = true;
+                leadIn.tag = domain::Mp3LeadIn::Tag::Lame;
+                leadIn.lameCrcValid = true;
+                leadIn.encoderDelay = 611;
+                leadIn.infoFrameModeMatchesAudio = true;
+                leadIn.sampleRate = 44100;
+                leadIn.samplesPerFrame = 1152;
+                writer.setLeadInSource([leadIn](const std::string &) { return std::optional<domain::Mp3LeadIn>(leadIn); });
+                check(std::abs(writer.cueTimelineShiftMs("13")) > 10.0, tag + "the file has a shift");
+            }
             moveGrid(stick);
             const EngineAnalysisColumns player = snapshot(stick, 13);
             AnalysisImportOptions options = keyed("k13");

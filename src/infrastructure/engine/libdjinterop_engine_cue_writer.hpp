@@ -547,8 +547,10 @@ private:
         // kept whatever the ledger says of the grid.
         bool playersWaveform = false;
         // The grid the row plays by is the one rekordbox has: no grid of the
-        // DJ's for the kept original to take.
-        bool gridIsRekordboxs = false;
+        // DJ's for the kept original to take. Asked only of a grid that is
+        // not known otherwise, as it can mean reading the audio file's
+        // start. Unset: no.
+        std::function<bool()> gridIsRekordboxs;
     };
     enum class Keep {
         // Nothing new kept (nothing to keep, or kept already).
