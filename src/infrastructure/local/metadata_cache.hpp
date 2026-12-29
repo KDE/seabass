@@ -39,7 +39,7 @@ namespace seabass::infrastructure::local
 // lookupByPathOnly() miss it, so nothing takes it for the file's tags or
 // length. An older Seabass skips the line (it refuses a zero duration).
 //
-// An entry with a duration of 0 and "nolength" says that the file was
+// An MP3's entry with a duration of 0 and "nolength" says that the file was
 // searched and has no playing length (a damaged or cut-off song), so that
 // it is not searched to its end at every read of the library. The field
 // holds what searched it ("TagLib 1.13") and a hash of its start, middle
@@ -109,7 +109,7 @@ public:
     // entry holds. `before` is statOf() from before the search. Refused
     // when the file is another one by now, or was written so short a time
     // ago that one more write could leave its size and time as they are, or
-    // cannot be read, or `readBy` is empty.
+    // cannot be read, or is no MP3, or `readBy` is empty.
     void storeNoLength(const std::string &absoluteFilePath, const std::string &readBy, const FileStat &before);
 
     // True when anything was added or changed since load.

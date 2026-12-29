@@ -34,7 +34,7 @@ namespace seabass::infrastructure::local
 // back; a caller calls it at the end of its pass, also when the pass
 // ends early, since what was probed stays true.
 //
-// A file the probe finds no length in (a damaged or cut-off song) is
+// An MP3 the probe finds no length in (a damaged or cut-off song) is
 // searched to its end for one, so that is remembered too, and the probe is
 // not asked about it again until the file changes.
 //
@@ -78,8 +78,8 @@ public:
 
     // The playing length in seconds, from what the questions above and
     // below had cached for the unchanged file, or from the probe. A length
-    // is not stored here: the caller has DurationCache for it. That there
-    // is none is, and is no answer here either.
+    // is not stored here: the caller has DurationCache for it. That an MP3
+    // has none is, and is no answer here either.
     std::optional<double> lengthOf(const std::string &absoluteFilePath)
     {
         loadCache();

@@ -750,6 +750,36 @@ int main(int argc, char **argv)
         std::cout << "case 19 (a cached \"no lead-in\" is read again) OK\n";
     }
 
+    // Case 20: only an MP3 is remembered as having no length. An M4A with
+    // its index at the end, damaged where the index begins: the start, the
+    // middle and the end are those of the whole song.
+    {
+        using namespace std::chrono_literals;
+        const fs::path root20 = root / "case20";
+        const std::string stick = seabass::pathToUtf8(root20);
+        std::string whole(100000, 'a');
+        whole.replace(80000, 20000, std::string(20000, 'i'));
+        std::string damaged = whole;
+        damaged.replace(80000, 1000, std::string(1000, '\0'));
+        const std::string file = writeFile(root20 / "Contents" / "song.m4a", damaged);
+        setBack(file, 1h);
+        const auto time = fs::last_write_time(seabass::pathFromUtf8(file));
+        CountingProbe probe;
+        probe.saysNoLength = true;
+        {
+            CachedSampleRates rates(stick, probe);
+            assert(!rates.lengthOf(file) && probe.calls == 1);
+            assert(!rates.lengthOf(file) && probe.calls == 2 && "asked again each time");
+            assert(rates.save());
+        }
+        writeFile(seabass::pathFromUtf8(file), whole);
+        fs::last_write_time(seabass::pathFromUtf8(file), time);
+        probe.answer = sample();
+        CachedSampleRates rates(stick, probe);
+        assert(rates.lengthOf(file) == 266.376 && probe.calls == 3 && "the whole song has its length");
+        std::cout << "case 20 (no length is remembered of an MP3 only) OK\n";
+    }
+
     fs::remove_all(root);
     std::cout << "all metadata_cache_test cases passed\n";
     return 0;

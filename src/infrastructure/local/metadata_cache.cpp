@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "domain/mp3_lead_in.hpp"
 #include "infrastructure/audio/mp3_lead_in_reader.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/stick_job_gate.hpp"
@@ -130,8 +131,11 @@ MetadataCache::FileStat statFile(const std::string &utf8Path)
 
 // The value of "nolength" for the file as it is now: what searched it and a
 // SHA-256 of its first, middle and last 4 KB, or of all of a file below
-// 12 KB. TagLib found no frame anywhere in a damaged MP3, and a whole one
-// has some in each of the three. Empty when a piece did not come whole.
+// 12 KB. For an MP3: TagLib found no frame anywhere in the damaged one, and
+// the whole one has some in the middle. Other formats say their length in
+// one place, an M4A in an index that may be at its end and larger than
+// 4 KB, so there the damage can lie between the three. Empty when a piece
+// did not come whole.
 std::string noLengthText(const std::string &utf8Path, long long sizeBytes, const std::string &readBy)
 {
     constexpr long long Piece = 4096;
@@ -442,7 +446,8 @@ bool MetadataCache::knownNoLength(const std::string &absoluteFilePath, const std
 void MetadataCache::storeNoLength(const std::string &absoluteFilePath, const std::string &readBy, const FileStat &before)
 {
     const std::string key = relativeKey(absoluteFilePath);
-    if (key.empty() || readBy.empty() || !before.ok) {
+    // An MP3 only: see noLengthText().
+    if (key.empty() || readBy.empty() || !before.ok || !domain::hasMp3Extension(absoluteFilePath)) {
         return;
     }
     // Read before the file is looked at again, which vouches for it too.
