@@ -682,20 +682,24 @@ void LibraryEditSession::save()
                 return result;
             }
             auto status = [bridge](const QString &text) { bridge->warn(text.toStdString()); };
-            SaveContext ctx(cancel, *bridge, status, rekordboxPath, enginePath);
-            // What a change reads on the way is shown by no page.
-            const StickReadMarks::NotForAPage forThisSave;
-            loopBegan = true;
-            result = runSaveLoop(changes, ctx);
-            result.loopBegan = true;
-            markReadAs(result, changed, readFrom, stickRoot);
-            // While the stick is still held, so that nobody else's write is
-            // taken for this save's.
-            try {
-                result.leftAs = marksOf(undone.empty() ? result.backups : undone);
-            } catch (const std::exception &e) {
-                ctx.log().record(std::string("undo: how the files were left could not be read: ") + e.what());
+            {
+                SaveContext ctx(cancel, *bridge, status, rekordboxPath, enginePath);
+                // What a change reads on the way is shown by no page.
+                const StickReadMarks::NotForAPage forThisSave;
+                loopBegan = true;
+                result = runSaveLoop(changes, ctx);
+                result.loopBegan = true;
+                // While the stick is still held, so that nobody else's write is
+                // taken for this save's.
+                try {
+                    result.leftAs = marksOf(undone.empty() ? result.backups : undone);
+                } catch (const std::exception &e) {
+                    ctx.log().record(std::string("undo: how the files were left could not be read: ") + e.what());
+                }
             }
+            // Its connections are closed: the last one to close folds a log
+            // in, which would look like somebody else's change later.
+            markReadAs(result, changed, readFrom, stickRoot);
         } catch (const std::exception &e) {
             result.error = QString::fromStdString(e.what());
             result.loopBegan = loopBegan;

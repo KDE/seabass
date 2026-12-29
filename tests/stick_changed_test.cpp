@@ -208,6 +208,26 @@ void leaveLog(const testing::EngineChangeStick &stick, const fs::path &scratch, 
     fs::copy_file(sideLog, pathFromUtf8(stick.db + "-wal"), fs::copy_options::overwrite_existing);
 }
 
+// Another connection to m.db, open for as long as this is there: whoever
+// closes the database meanwhile is not the last, and leaves the log.
+class OpenElsewhere
+{
+public:
+    explicit OpenElsewhere(const testing::EngineChangeStick &stick)
+    {
+        check(sqlite3_open(stick.db.c_str(), &m_handle) == SQLITE_OK
+                  && sqlite3_db_config(m_handle, SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, 1, nullptr) == SQLITE_OK
+                  && sqlite3_exec(m_handle, "SELECT count(*) FROM Track;", nullptr, nullptr, nullptr) == SQLITE_OK,
+              "another connection is open");
+    }
+    ~OpenElsewhere() { sqlite3_close(m_handle); }
+    OpenElsewhere(const OpenElsewhere &) = delete;
+    OpenElsewhere &operator=(const OpenElsewhere &) = delete;
+
+private:
+    sqlite3 *m_handle = nullptr;
+};
+
 // A read of m.db that stays open, at a moment the test picks: until it is
 // stopped, or, one that does not listen, until the test lets it go.
 class HeldRead
@@ -425,57 +445,106 @@ int main(int argc, char **argv)
         media.closeFolder(root);
     }
 
-    // A player's log beside m.db, and the stick list's look folds it in. A
+    // A player's log beside m.db, and a look of Seabass's own folds it in. A
     // page that read with the log there has read all that is in m.db now. One
     // that read before it, or before the player wrote more into it, has not,
-    // and the save says so.
-    for (const std::string page : {"read", "unread", "half_read"}) {
-        const bool readWithIt = page != "unread";
-        const bool more = page == "half_read";
-        std::cout << "== a player's log folded in by the stick list, " << page << " by the page\n";
-        const auto stick = testing::makeEngineChangeStick(pathFromUtf8(argv[1]),
-                                                          "stick_changed_log_" + page);
-        const fs::path log = pathFromUtf8(stick.db + "-wal");
+    // and the save says so, also when m.db's time gives nothing away.
+    const auto listed = [&](const std::string &name) {
+        const auto stick = testing::makeEngineChangeStick(pathFromUtf8(argv[1]), name);
         const QString root = gui::pathToQString(stick.root);
         check(media.openFolder(root).isEmpty(), "the folder is listed");
         check(gui::RunningReads::instance().waitForAll(std::chrono::minutes(5)), "nothing reads the stick");
+        LibraryCatalogCache::instance().invalidateEveryCatalogOn(testing::stickRootOf(stick));
+        return stick;
+    };
+    // As the stick list and the backup advice read: no page's read.
+    const auto look = [&](const testing::EngineChangeStick &stick) {
+        auto &cache = LibraryCatalogCache::instance();
+        cache.invalidateEveryCatalogOn(testing::stickRootOf(stick));
+        cache.prefetch("engine", stick.engineUtf8());
+        cache.waitUntilPrefetchIdle();
+        check(gui::RunningReads::instance().waitForAll(std::chrono::minutes(5)), "nothing reads the stick");
+    };
+    for (const std::string page : {"read", "unread", "half_read", "read_again", "second_log"}) {
+        std::cout << "== a player's log folded in, " << page << "\n";
+        const auto stick = listed("stick_changed_log_" + page);
+        const fs::path db = pathFromUtf8(stick.db);
+        const fs::path log = pathFromUtf8(stick.db + "-wal");
+        const QString root = gui::pathToQString(stick.root);
         const QString id = media.libraryIdForMountPoint(root);
         LibraryEditSession *session =
             registry->openSession(id, QStringLiteral("GIG"), stick.pioneerPath(), stick.enginePath());
-        LibraryCatalogCache::instance().invalidateEveryCatalogOn(testing::stickRootOf(stick));
-        if (readWithIt) {
+        const bool logFirst = page != "unread" && page != "read_again";
+        if (logFirst) {
             leaveLog(stick, scratch);
-            // Another connection stays open meanwhile, so the page's read is
-            // not the one that folds the log in.
-            sqlite3 *other = nullptr;
-            check(sqlite3_open(stick.db.c_str(), &other) == SQLITE_OK
-                      && sqlite3_db_config(other, SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, 1, nullptr) == SQLITE_OK
-                      && sqlite3_exec(other, "SELECT count(*) FROM Track;", nullptr, nullptr, nullptr) == SQLITE_OK,
-                  "another connection is open");
+            const OpenElsewhere other(stick);  // so the page's read is not the one that folds it in
             readAll(stick);
-            sqlite3_close(other);
-            if (more) {
-                leaveLog(stick, scratch, true);
-            }
         } else {
             readAll(stick);
-            leaveLog(stick, scratch);
+        }
+        check(session->stage(testing::syncOntoEngine(stick)), "a change is staged");
+        if (page == "second_log") {
+            look(stick);
+            check(!fs::exists(log), "precondition: the first log is folded in");
+        }
+        if (page != "read") {
+            leaveLog(stick, scratch, page == "half_read");
         }
         std::error_code sizeEc;
         check(fs::file_size(log, sizeEc) > 0 && !sizeEc, "precondition: the log is there");
-        check(session->stage(testing::syncOntoEngine(stick)), "a change is staged");
-        const std::string was = testing::fileBytes(pathFromUtf8(stick.db));
-        LibraryCatalogCache::instance().invalidateEveryCatalogOn(testing::stickRootOf(stick));
-        media.refreshSyncNeeded();
-        check(gui::RunningReads::instance().waitForAll(std::chrono::minutes(5)), "the stick list has looked");
-        check(!fs::exists(log) && testing::fileBytes(pathFromUtf8(stick.db)) != was, "precondition: it folded the log in");
+        const std::string was = testing::fileBytes(db);
+        const auto written = fs::last_write_time(db);
+        if (page == "read_again") {
+            LibraryCatalogCache::instance().invalidateEveryCatalogOn(testing::stickRootOf(stick));
+            readAll(stick);  // and what is staged is still from before
+        } else {
+            look(stick);
+        }
+        check(!fs::exists(log) && testing::fileBytes(db) != was, "precondition: it is folded in");
+        if (page != "read") {
+            fs::last_write_time(db, written);
+        }
         const QString error = errorOf(session, [&] { session->save(); });
-        if (readWithIt && !more) {
+        if (page == "read") {
             check(error.isEmpty() && !session->dirty(), "saved " + error.toStdString());
         } else {
             check(error.contains(QStringLiteral("the Engine DJ library has") + since), "not saved: " + error.toStdString());
             registry->dropChangedStick();
+            readAll(stick);
+            check(session->stage(testing::syncOntoEngine(stick)), "staged from what is there now");
+            const QString again = errorOf(session, [&] { session->save(); });
+            check(again.isEmpty(), "saved " + again.toStdString());
         }
+        registry->closeSession(id);
+        media.closeFolder(root);
+    }
+
+    // The log a save of Seabass's own leaves, as another connection was
+    // open, and then a look folds in: the next save goes through.
+    {
+        std::cout << "== the log of Seabass's own save folded in\n";
+        const auto stick = listed("stick_changed_log_own");
+        const fs::path log = pathFromUtf8(stick.db + "-wal");
+        const QString root = gui::pathToQString(stick.root);
+        const QString id = media.libraryIdForMountPoint(root);
+        LibraryEditSession *session =
+            registry->openSession(id, QStringLiteral("GIG"), stick.pioneerPath(), stick.enginePath());
+        leaveLog(stick, scratch);
+        {
+            const OpenElsewhere other(stick);
+            readAll(stick);
+            check(session->stage(testing::syncOntoEngine(stick)), "a change is staged");
+            const QString error = errorOf(session, [&] { session->save(); });
+            check(error.isEmpty(), "saved " + error.toStdString());
+            check(gui::RunningReads::instance().waitForAll(std::chrono::minutes(5)), "nothing reads the stick");
+        }
+        std::error_code sizeEc;
+        check(fs::file_size(log, sizeEc) > 0 && !sizeEc, "precondition: the save left a log");
+        look(stick);
+        check(!fs::exists(log), "precondition: it is folded in");
+        check(session->stage(testing::syncOntoEngine(stick)), "another change is staged");
+        const QString error = errorOf(session, [&] { session->save(); });
+        check(error.isEmpty(), "saved again " + error.toStdString());
         registry->closeSession(id);
         media.closeFolder(root);
     }

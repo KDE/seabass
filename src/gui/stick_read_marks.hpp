@@ -5,6 +5,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -38,24 +39,30 @@ struct ReadMark
     // Whose read made it ("rekordbox", "onelibrary", "engine"), empty when
     // no page's rows came from the file.
     std::string by;
+    // When the look was made, counted: later looks have higher numbers.
+    std::uint64_t at = 0;
 };
 // By path under the stick's root, so the stick may come back elsewhere.
 using ReadMarks = std::map<std::string, ReadMark>;
 
 inline ReadMark readMarkOf(const std::filesystem::path &file, bool database)
 {
+    static std::atomic<std::uint64_t> looks{0};
     std::error_code ec;
     ReadMark mark;
+    mark.at = ++looks;
+    ReadMark none;
+    none.at = mark.at;
     mark.size = std::filesystem::file_size(file, ec);
     if (ec) {
-        return {};
+        return none;
     }
     mark.written = std::filesystem::last_write_time(file, ec);
     const std::string name = pathToUtf8(file.filename());
     // An empty log beside a database holds nothing: opening one to read it
     // may leave it there or take it away.
     if (mark.size == 0 && (name.ends_with("-wal") || name.ends_with("-journal"))) {
-        return {};
+        return none;
     }
     mark.there = true;
     if (database) {
@@ -185,7 +192,10 @@ inline ReadMarks marksNow(const ReadMarks &of, const std::filesystem::path &stic
 // ours closes the database last, the stick list's for one. A page that read
 // the library with that log beside it has read what is in m.db afterwards:
 // its marks count as the read left the files. A page that read before the
-// log was there has not, so its marks stay, and the save is refused.
+// log was there, or before there was this much in it, has not: the library
+// changed since, and m.db alone may not show it. Folding a log in leaves
+// the size and the first bytes as they were, and the time may be within
+// the two seconds sameMark() allows.
 class LogsFoldedIn
 {
 public:
@@ -214,7 +224,9 @@ public:
         }
     }
 
-    ReadMarks applyTo(ReadMarks marks, const std::string &stickRoot)
+    // `marks` with every log they were read with folded in. Into `changed`
+    // goes each library that got a log after they were made.
+    ReadMarks applyTo(ReadMarks marks, const std::string &stickRoot, std::set<std::string> &changed)
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         const auto folds = m_folds.find(application::normalizedPathKey(stickRoot));
@@ -222,17 +234,31 @@ public:
             return marks;
         }
         for (const Fold &fold : folds->second) {
-            const bool readWithIt = std::all_of(fold.before.begin(), fold.before.end(), [&](const auto &was) {
-                const auto mark = marks.find(was.first);
-                return mark != marks.end() && sameMark(mark->second, was.second);
-            });
-            if (readWithIt) {
+            bool sameDatabase = true;
+            bool sameLog = true;
+            bool madeBefore = true;
+            for (const auto &[file, was] : fold.before) {
+                const auto mark = marks.find(file);
+                if (mark == marks.end()) {
+                    sameDatabase = false;
+                    break;
+                }
+                (file.ends_with(".db") ? sameDatabase : sameLog) &= sameMark(mark->second, was);
+                madeBefore = madeBefore && mark->second.at < was.at;
+            }
+            if (!sameDatabase) {
+                continue;  // another library's, or m.db itself says that it changed
+            }
+            if (sameLog) {
                 for (const auto &[file, now] : fold.after) {
                     ReadMark &mark = marks.at(file);
                     const std::string by = mark.by;
                     mark = now;
                     mark.by = by;
                 }
+            } else if (madeBefore) {
+                // Marks made later are of a read that came after the fold.
+                changed.insert(libraryOf(fold.before.begin()->first));
             }
         }
         return marks;
@@ -262,12 +288,15 @@ struct StickChange
 // wants to write to it says so.
 inline StickChange changeSince(const ReadMarks &read, const std::filesystem::path &stickRoot)
 {
-    const ReadMarks before = LogsFoldedIn::instance().applyTo(read, pathToUtf8(stickRoot));
+    std::set<std::string> gotLog;
+    const ReadMarks before = LogsFoldedIn::instance().applyTo(read, pathToUtf8(stickRoot), gotLog);
     const ReadMarks now = marksNow(before, stickRoot);
     if (!anyDatabaseThere(now)) {
         return {};
     }
     StickChange change;
+    change.engine = gotLog.contains("engine");
+    change.oneLibrary = gotLog.contains("onelibrary");
     std::set<std::string> tracks;
     for (const auto &[file, mark] : before) {
         if (sameMark(mark, now.at(file))) {
