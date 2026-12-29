@@ -604,6 +604,10 @@ inline std::function<void(const std::filesystem::path &)> restorePutBackHookForT
 // test throws ArchiveIoError from it to stand for the backup's drive gone.
 inline std::function<void()> restoreArchiveReadForTesting;
 
+// Test hook: called once an exact restore has compared the extras with what
+// was confirmed, before it writes anything. A test changes one there.
+inline std::function<void()> restoreAfterExtrasCheckHookForTesting;
+
 // Test hook: called with each file or folder an exact restore is about to
 // remove. A test takes the target away there, as a pulled stick does.
 inline std::function<void(const std::filesystem::path &)> restoreBeforeRemovingExtraHookForTesting;

@@ -357,6 +357,28 @@ int main()
         std::cout << "case (names that differ only in case are two counted files) OK\n";
     }
 
+    // ---- Changed right after the list was compared (#631): it is not the file that was confirmed ----
+    {
+        Fixture f("changed_after_check");
+        assert(CloneStick::execute(f.options).status == CloneStickOutcome::Status::Cloned);
+        RestoreOptions restore;
+        restore.archivePath = f.archive;
+        restore.targetRoot = f.target;
+        restore.targetLabel = "SOURCE";
+        restore.exact = true;
+        writeFile(f.target / "old.txt", "counted", 1'700'000'100);
+        restore.confirmedExtras = RestoreStickBackup::preview(restore).extrasSeen;
+        restoreAfterExtrasCheckHookForTesting = [&] {
+            writeFile(f.target / "old.txt", "written since", 1'700'000'400);
+        };
+        const RestoreSummary summary = RestoreStickBackup::execute(restore);
+        restoreAfterExtrasCheckHookForTesting = nullptr;
+        assert(summary.status == RestoreSummary::Status::Restored && summary.extrasRemoved == 0);
+        assert(readFile(f.target / "old.txt") == "written since");
+        assert(summary.extraStamps.at("old.txt").mtimeUnix == 1'700'000'100 && "a run that carries on keeps it too");
+        std::cout << "case (changed right after the check: kept) OK\n";
+    }
+
     // ---- Cancel during the backup step: partial backup kept, target untouched ----
     {
         Fixture f("cancel");

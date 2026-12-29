@@ -3093,6 +3093,9 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             return untouched("files that are not in the backup were added to the drive, or changed on it, after they "
                              "were counted. Look at the new number and restore again");
         }
+        if (restoreAfterExtrasCheckHookForTesting) {
+            restoreAfterExtrasCheckHookForTesting();
+        }
     }
     // Nothing is written before this, the record's removal included: a
     // restore cancelled by now leaves the stick as it was.
@@ -3137,8 +3140,15 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     const auto stampOf = [&](const std::string &extra) { return extraStampOf(options.targetRoot, extra); };
     if (options.exact) {
         summary.extrasFound = extras;
+        // As they were confirmed, where they were: one that changed since the
+        // check above is not taken for the one on the list, by the look before
+        // the removal or by a run that carries on.
+        const SeenStamps confirmed(options.confirmedExtras ? options.confirmedExtras->stamps
+                                                           : std::map<std::string, RestoreExtraStamp>{});
         for (const std::string &extra : extras) {
-            if (const auto stamp = stampOf(extra)) {
+            if (const RestoreExtraStamp *asConfirmed = confirmed.of(extra)) {
+                summary.extraStamps[extra] = *asConfirmed;
+            } else if (const auto stamp = stampOf(extra)) {
                 summary.extraStamps[extra] = *stamp;
             }
         }
