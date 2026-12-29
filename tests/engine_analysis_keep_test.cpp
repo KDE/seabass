@@ -112,7 +112,7 @@ concept RestoresWithCuesToMeasure = requires(W &w) {
 
 fs::path g_fixtures;
 int failures = 0;
-const std::string kUuid = "f5d66faf-8dac-4d2d-bd45-b9bf7ff7f926";
+const std::string kUuid = "00000000-0000-4000-8000-000000000040";
 
 void check(bool ok, const std::string &what)
 {

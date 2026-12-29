@@ -4677,7 +4677,7 @@ if(TARGET seabass_taglib)
                "\\ncopy-beatgrids summary\\n  written: +11\\n  total: +11\\n  waveforms written: +11\\n  waveforms total: +11\\n  rows completed: +6\\n  Engine's own analysis kept: +5\\n"
         FORBID "failed" "would be written: +0"
         EXISTS "${_cli_an_run}/Seabass/beat-grids.tsv" "${_cli_an_run}/Seabass/backups/*-copy-beatgrids/backup.zip"
-               "${_cli_an_run}/Engine Library/Database2/OverviewData/f5d66faf-8dac-4d2d-bd45-b9bf7ff7f926/1.rgb")
+               "${_cli_an_run}/Engine Library/Database2/OverviewData/00000000-0000-4000-8000-000000000040/1.rgb")
     add_test(NAME cli_copy_analysis_rows COMMAND engine_analysis_rows "${_cli_an_run}/Engine Library")
     set_tests_properties(cli_copy_analysis_rows PROPERTIES FIXTURES_REQUIRED cli_copy_analysis_copy
         PASS_REGULAR_EXPRESSION "^rows: 11\nanalysed: 11\nrecords of 68 bytes: 11\nrecords with zero loudness: 0\noverviews of 1024 points: 11\nbeat grids set: 11\noverview files: 11\noverview files matching their row: 11\n$")
@@ -4686,7 +4686,7 @@ if(TARGET seabass_taglib)
     add_test(NAME cli_copy_analysis_backup_manifest
         COMMAND ${CMAKE_COMMAND} -DDIR=${_cli_an_run}/Seabass/backups -P ${CMAKE_SOURCE_DIR}/tests/print_backup_manifests.cmake)
     # (CMake's regular expressions have no {11}.)
-    string(REPEAT "ABSENT\t[^\n]*/OverviewData/f5d66faf-8dac-4d2d-bd45-b9bf7ff7f926/[0-9]+\\.rgb\n" 11 _cli_an_absent)
+    string(REPEAT "ABSENT\t[^\n]*/OverviewData/00000000-0000-4000-8000-000000000040/[0-9]+\\.rgb\n" 11 _cli_an_absent)
     # And the 5 rows the Prime 4 had analysed got their analysis kept, each
     # entry new, so noted absent too.
     string(REPEAT "ABSENT\tSeabass/engine-analysis/[0-9a-f]+\\.tsv\n" 5 _cli_an_kept)

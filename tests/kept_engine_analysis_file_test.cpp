@@ -70,7 +70,7 @@ KeptEngineAnalysis sample(const std::string &key)
     e.pathKey = key;
     e.trackFile = "../Contents/Artist\tName/01 Track.flac";
     e.trackId = 42;
-    e.libraryUuid = "f5d66faf-8dac-4d2d-bd45-b9bf7ff7f926";
+    e.libraryUuid = "00000000-0000-4000-8000-000000000040";
     e.seabassState = std::string(64, 'a');
     e.seabassAnalysis.clear();
     e.seabassColumnStates = {std::string(64, 'b'), std::string(64, 'c')};
@@ -87,7 +87,7 @@ KeptEngineAnalysis sample(const std::string &key)
     e.original.overviewWaveFormData = EngineSqlValue::ofBlob(std::string("x"));
     e.original.beatData = EngineSqlValue::ofBlob(std::string());
     e.original.overviewFile = every256() + "end";
-    e.original.overviewFileRelativePath = "Database2/OverviewData/f5d66faf-8dac-4d2d-bd45-b9bf7ff7f926/42.rgb";
+    e.original.overviewFileRelativePath = "Database2/OverviewData/00000000-0000-4000-8000-000000000040/42.rgb";
     return e;
 }
 

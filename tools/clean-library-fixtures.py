@@ -29,6 +29,10 @@ real library. Those get names made from their ids, alike in export.pdb,
 exportLibrary.db and m.db and as long as they were; what had one name still
 has one. The click tracks and the playlists, which are made up, stay.
 
+The My Tags of three more libraries are called "Tag 000" and on as well, in
+exportExt.pdb and exportLibrary.db alike; a name too short for that gets a T and
+its number. And each Engine library there gets a neutral id of its own.
+
 In every library fixture, the number of the rekordbox database it came from
 becomes 1 where there is one and stays 0 where there is none (#596): each
 track's master_db_id in export.pdb, masterDbId and myTagMasterDBID in
@@ -61,6 +65,23 @@ NEUTRAL = 1
 # is another test. Three transactions, as rekordbox left them.
 LOGGED = FIXTURES / "onelibrary_playlist_tree/0-base/PIONEER/rekordbox/exportLibrary.db"
 LOG_BYTES = 32 + 3 * (24 + 4096)
+# Where exportExt.pdb and exportLibrary.db have the same tags.
+TAGGED = [CUE_OFFSETS / "PIONEER/rekordbox", FIXTURES / "testshark_t73/stick/PIONEER/rekordbox"]
+# Which number an Engine library's neutral id ends in. What was another
+# library stays another one.
+LIBRARY_IDS = {
+    CUE_OFFSETS / "Engine Library/Database2/m.db": 10,
+    CUE_OFFSETS / "Engine Library/Database2/hm.db": 11,
+    CUE_OFFSETS / "Engine Library/Database2/sm.db": 12,
+    CUE_OFFSETS / "Engine Library/Database2/stm.db": 13,
+    FIXTURES / "one_stick_two_catalogs/engine/Database2/m.db": 20,
+    FIXTURES / "duplicate_engine_library/Database2/m.db": 30,
+    # One library, four times.
+    FIXTURES / "testshark_t73/engine/m-before-R3.db": 40,
+    FIXTURES / "testshark_t73/engine/m-after-R3c-save1.db": 40,
+    FIXTURES / "testshark_t73/engine/m-after-R3d.db": 40,
+    FIXTURES / "testshark_t73/engine/m-after-R1b.db": 40,
+}
 
 
 def tool(name):
@@ -87,6 +108,11 @@ TRACK_STRINGS = 0x5E
 TRACK_STRING_COUNT = 21
 TRACK_HEADER = TRACK_STRINGS + 2 * TRACK_STRING_COUNT
 # Slots of a track row that hold a text someone typed or a tag gave.
+# A tag in exportExt.pdb.
+TAGS = 3
+TAG_ROW = 0x0680
+TAG_ID = 0x14
+TAG_NAME = 0x1D
 EMPTIED = {0, 1, 4, 12}  # ISRC, texter, message, mix name
 COMMENT, TITLE, FILE_NAME, FILE_PATH = 16, 17, 19, 20
 # What the other slots hold: numbers, dates, ON, an analysis file's path.
@@ -490,7 +516,76 @@ def clean_engine(path, scratch, check):
     return True
 
 
-def clean_one_library(path, scratch, texts, check):
+def clean_library_id(path, number, scratch, check):
+    """An Engine database of another test library: its id and nothing else."""
+    copy = scratch / "id.db"
+    shutil.copyfile(path, copy)
+    db = sqlite3.connect(copy)
+    db.text_factory = decoded
+    before = contents(db)
+    own = db.execute("SELECT uuid FROM Information").fetchone()[0]
+    changing = {"Information": {"uuid"}, "Track": {"originDatabaseUuid"}, "PlaylistEntity": {"databaseUuid"}}
+    for table, columns in changing.items():
+        column, = columns
+        if table not in before:
+            continue
+        if db.execute("SELECT count(*) FROM %s WHERE %s NOT IN ('', ?)" % (table, column), (own,)).fetchone()[0]:
+            raise SystemExit("%s has rows of another library, which nobody thought of; it was left as it was" % path)
+        db.execute("UPDATE %s SET %s = ? WHERE %s = ?" % (table, column, column), (neutral_id(number), own))
+    if own == neutral_id(number):
+        db.close()
+        return False
+    pragmas = ("user_version", "application_id", "page_size", "journal_mode")
+    was = [db.execute("PRAGMA " + p).fetchone() for p in pragmas]
+    db.commit()
+    db.execute("VACUUM")
+    same = without(before, changing) == without(contents(db), changing) \
+        and was == [db.execute("PRAGMA " + p).fetchone() for p in pragmas]
+    db.close()
+    new = copy.read_bytes()
+    if not same or own.encode() in new:
+        raise SystemExit("%s would read back differently, so it was left as it was" % path)
+    print("%s: a neutral id for the library" % path.relative_to(FIXTURES))
+    if not check:
+        replace(path, new)
+    return True
+
+
+def clean_tags(path, check):
+    """The names of the My Tags in an exportExt.pdb, deleted rows too. Returns
+    whether something was to do, and what each tag is called by its id."""
+    before = path.read_bytes()
+    data = bytearray(before)
+    rows = []
+    for kind, base in data_pages(data):
+        for row, present in slots(data, base):
+            if kind != TAGS:
+                continue
+            if u16(data, row) != TAG_ROW:
+                raise SystemExit("%s has a tag of a kind nobody thought of; it was left as it was" % path)
+            rows.append((u32(data, row + TAG_ID), Text(data, row + data[row + TAG_NAME], base + PAGE), present))
+    order = sorted({identity for identity, _, _ in rows})
+    old, new = set(), {}
+    for identity, text, present in rows:
+        number = order.index(identity)
+        name = "Tag %03d" % number if text.room >= 7 else "T" + str(number).zfill(text.room - 1)
+        if text.room < 3 or new.setdefault(identity, name) != name:
+            raise SystemExit("%s has a name with no room for another; it was left as it was" % path)
+        if text.read(data).strip() != name:
+            old.add(bytes(data[text.start:text.end]))
+        text.write(data, name)
+    if any(name in data for name in old):
+        raise SystemExit("%s has the name of a tag outside its rows; it was left as it was" % path)
+    if data == before:
+        return False, new
+    print("%s: %d names of tags" % (path.relative_to(FIXTURES), len(new)))
+    if not check:
+        replace(path, bytes(data))
+    return True, new
+
+
+def clean_one_library(path, scratch, texts, check, called=None):
+    """`called`: what to call its My Tags by id; {} for "Tag 000" and on."""
     decrypt = tool("check-fixture-deidentified").decrypt_sqlcipher
     database = tool("make-mytag-fixture").Database
     work = scratch / "onelibrary"
@@ -524,7 +619,12 @@ def clean_one_library(path, scratch, texts, check):
     tags = old.execute("SELECT count(*) FROM property WHERE " + number % (("myTagMasterDBID",) * 2)).fetchone()[0]
     typed = "isrc <> '' OR (djComment <> '' AND djComment NOT GLOB '* Comment')"
     fields = old.execute("SELECT count(*) FROM content WHERE " + typed).fetchone()[0] if texts else 0
-    words = old.execute("SELECT count(*) FROM myTag WHERE name NOT GLOB 'Tag [0-9][0-9][0-9]'").fetchone()[0] if texts else 0
+    tagged = texts or called is not None
+    ids = [row[0] for row in old.execute("SELECT myTag_id FROM myTag ORDER BY myTag_id")] if tagged else []
+    names = {identity: (called or {}).get(identity, "Tag %03d" % i) for i, identity in enumerate(ids)}
+    words = sum(names[identity] != name for identity, name in old.execute("SELECT myTag_id, name FROM myTag")) if tagged else 0
+    if called and set(called) != set(ids):
+        raise SystemExit("%s has other tags than exportExt.pdb; it was left as it was" % path)
     numbers = old.execute("SELECT count(*) FROM content WHERE masterContentId NOT IN (0, content_id)").fetchone()[0] if texts else 0
     if tracks + tags + fields + words + numbers == 0 and not log_lost:
         return False
@@ -540,9 +640,8 @@ def clean_one_library(path, scratch, texts, check):
                "WHERE djComment <> '' AND djComment NOT GLOB '* Comment'")
         db.run("UPDATE content SET isrc = NULL WHERE isrc IS NOT NULL")
         db.run("UPDATE content SET masterContentId = content_id WHERE masterContentId <> 0")
-        names = [row[0] for row in db.run("SELECT rowid FROM myTag ORDER BY rowid")]
-        for i, row_id in enumerate(names):
-            db.run("UPDATE myTag SET name = 'Tag %03d' WHERE rowid = %s" % (i, row_id))
+    for identity, name in names.items():
+        db.run("UPDATE myTag SET name = '%s' WHERE myTag_id = %d" % (name, identity))
     db.run("VACUUM")
     db.run("PRAGMA wal_checkpoint(TRUNCATE)")
     db.close()
@@ -570,11 +669,13 @@ def clean_one_library(path, scratch, texts, check):
     after = contents(new)
     new.close()
     changing = {"content": {"masterDbId"} | ({"isrc", "djComment", "masterContentId"} if texts else set()),
-                "property": {"myTagMasterDBID"}, "myTag": {"name"} if texts else set()}
+                "property": {"myTagMasterDBID"}, "myTag": {"name"} if tagged else set()}
     if without(before, changing) != without(after, changing):
         raise SystemExit("%s would read back differently, so it was left as it was" % path)
-    print("%s: %d tracks and %d tag lists with a database number%s%s" % (
-        path.relative_to(FIXTURES), tracks, tags, ", its -wal made again" if has_log else "", ", %d tracks with an ISRC or a comment, %d with their number, %d tags" % (fields, numbers, words) if texts else ""))
+    print("%s: %d tracks and %d tag lists with a database number%s%s%s" % (
+        path.relative_to(FIXTURES), tracks, tags, ", its -wal made again" if has_log else "",
+        ", %d tracks with an ISRC or a comment, %d with their number" % (fields, numbers) if texts else "",
+        ", %d tags" % words if tagged else ""))
     if not check:
         # Read before the log goes back: opening this copy again would
         # take the log into the database.
@@ -777,12 +878,18 @@ def main():
     with tempfile.TemporaryDirectory() as scratch:
         scratch = pathlib.Path(scratch)
         changed |= clean_cue_offsets(scratch, check)
+        called = {LOGGED: {}}
+        for folder in TAGGED:
+            touched, called[folder / "exportLibrary.db"] = clean_tags(folder / "exportExt.pdb", check)
+            changed |= touched
+        for path, number in LIBRARY_IDS.items():
+            changed |= clean_library_id(path, number, scratch, check)
         for path in sorted(FIXTURES.rglob("*")):
             texts = ANONYMIZED in path.parents
             if path.suffix == ".pdb" and not path.name.startswith("exportExt"):
                 changed |= clean_pdb(path, texts, check)
             elif path.name == "exportLibrary.db":
-                changed |= clean_one_library(path, scratch, texts, check)
+                changed |= clean_one_library(path, scratch, texts, check, called.get(path))
             elif texts and path.name == "m.db":
                 changed |= clean_engine(path, scratch, check)
     if not changed:

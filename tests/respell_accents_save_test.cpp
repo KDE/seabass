@@ -180,7 +180,7 @@ int main(int argc, char **argv)
     application::KeptEngineAnalysis kept;
     kept.pathKey = key;
     kept.trackId = std::stoll(original.engine[0].sourceId);
-    kept.libraryUuid = "f5d66faf-8dac-4d2d-bd45-b9bf7ff7f926";
+    kept.libraryUuid = "00000000-0000-4000-8000-000000000040";
     const auto enginePathOf = [&](std::int64_t id) {
         for (const auto &[row, path] : infrastructure::engine::engineTrackPaths(stick.engineUtf8())) {
             if (row == id) {

@@ -9,9 +9,12 @@ SPDX-License-Identifier: CC0-1.0
 What rekordbox and the Denon players wrote onto the test stick TESTSHARK
 during the #73 hardware round of 2026-11-13 (Sync after Rekordbox Export
 after a second rekordbox export), so the checks done by hand that evening
-run as `testshark_t73_test`. Nothing here was edited: every database,
-analysis file and baseline is the stick's own bytes, copied off it after
-each step. The audio is cut down, see below.
+run as `testshark_t73_test`. Every database, analysis file and baseline was
+copied off the stick after each step. Since then
+`tools/clean-library-fixtures.py` has given neutral values to what tells one
+library from another (#563, #596, #598): the number of the rekordbox database,
+the id of the Engine library, the names of the My Tags. Everything else reads
+as it did. The audio is cut down, see below.
 
 - Stick: TESTSHARK (FAT32), formatted by Seabass/1.0 at 98ff3458.
 - rekordbox 7.2.18 on macOS (neo) wrote PIONEER/, exports 40 and 128.
@@ -40,7 +43,7 @@ repository (evidence/session-b-73-2026-11-13/README.md).
 |------|------------|
 | `stick/PIONEER/` | the stick's PIONEER folder as copied after R1b: rekordbox's export 128, which no save changed (the proposal had nothing for rekordbox) |
 | `stick/Contents/` | the eleven audio files on the stick at export 128, as heads (below) |
-| `engine/m-before-R3.db` | Engine's m.db after S4, before save 1: the input of the proposal (byte-identical to m.db in Seabass's own backup taken by save 1) |
+| `engine/m-before-R3.db` | Engine's m.db after S4, before save 1: the input of the proposal (before that, byte-identical to m.db in Seabass's own backup taken by save 1) |
 | `engine/m-after-R3c-save1.db` | m.db after save 1, as Seabass/1.0 wrote it on the stick |
 | `engine/m-after-R3d.db` | m.db after save 2 and the Prime 4's analysis of N1, N2, B11 |
 | `engine/m-after-R1b.db` | m.db after the Prime Go+ |
