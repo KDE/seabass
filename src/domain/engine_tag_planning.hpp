@@ -75,6 +75,10 @@ struct TagPlanInput
     // The marked playlists that count, and the tracks in each (Track.id).
     std::vector<EngineTagList> lists;
     std::map<std::int64_t, std::set<std::int64_t>> members;
+    // Read back after a save: the tag each of `lists` had when it was planned,
+    // by the playlist's id. By its name alone, of two tags that swapped names
+    // each would be taken for the other (tagsToRecordAfter()).
+    std::optional<std::map<std::int64_t, MyTagName>> plannedAs;
     // Rows of Engine's nothing is said about: their file cannot be told, or
     // rekordbox's tags of it did not read. Never taken for the player's own.
     std::set<std::int64_t> notTold;

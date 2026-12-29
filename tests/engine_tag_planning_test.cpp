@@ -80,6 +80,8 @@ struct Stick
     RecordedMyTags recorded;
     std::map<std::string, std::string> declined;
     bool sameInOneLibrary = true;
+    // By a playlist's name after a save, the one it had before; none written.
+    std::optional<std::map<MyTagName, MyTagName>> calledBefore;
 
     static std::int64_t idOf(const std::string &path) { return 100 + path.back(); }
 
@@ -166,7 +168,20 @@ struct Stick
         for (const auto &[key, state] : declined) {
             leftAsIs.insert(key);
         }
-        const TagsToRecord now = tagsToRecordAfter(input(), leftAsIs);
+        TagPlanInput after = input();
+        after.plannedAs.emplace();
+        for (const EngineTagList &list : after.lists) {
+            if (list.role != EngineTagList::Role::Tag) {
+                continue;
+            }
+            if (!calledBefore) {
+                after.plannedAs->emplace(list.id, list.tag);
+            } else if (const auto was = calledBefore->find(list.tag); was != calledBefore->end()) {
+                after.plannedAs->emplace(list.id, was->second);
+            }
+        }
+        calledBefore.reset();
+        const TagsToRecord now = tagsToRecordAfter(after, leftAsIs);
         recorded.recorded = true;
         recorded.interrupted = now.open;
         recorded.tagsOf = now.agreed;
@@ -179,6 +194,7 @@ struct Stick
     void write(const TagTreeWork &work)
     {
         std::map<MyTagName, std::set<std::string>> next;
+        calledBefore.emplace();
         const auto listed = [](const auto &list, const auto &value) { return std::find(list.begin(), list.end(), value) != list.end(); };
         for (const auto &[tag, paths] : engine) {
             if (listed(work.tree.deletedTags, tag)) {
@@ -196,6 +212,7 @@ struct Stick
                 }
             }
             require(next.emplace(name, paths).second, "no two playlists of one name");
+            calledBefore->emplace(name, tag);
         }
         for (const auto &tag : work.tree.tags) {
             next[tag];
@@ -346,6 +363,41 @@ void renamed()
     require(stick.engine[Techno] == std::set<std::string>{"a", "b"} && stick.engine[House] == std::set<std::string>{"b"}
                 && nothing(stick.plan()),
             "4: swapped");
+    require(stick.recorded.tagsOf == std::map<std::string, Names>{{"a", {Techno}}, {"b", {House, Techno}}, {"c", {}}},
+            "4: and recorded by the new names");
+
+    // Not taken: the same two rows again, and nothing called the player's.
+    stick = synced();
+    std::swap(stick.tags[10].second, stick.tags[11].second);
+    stick.record();
+    require(stick.plan().tags.size() == 2 && stick.plan().tags[0].renamedFrom && stick.plan().tags[1].renamedFrom
+                && stick.plan().engineOwnKept.empty(),
+            "4: a swap left out, offered again");
+
+    // One takes the name another gives up.
+    const MyTagName trance{"Genre", "Trance"};
+    stick = synced();
+    stick.tags[10].second = "Techno";
+    stick.tags[11].second = "Trance";
+    stick.sync();
+    require(stick.engine == std::map<MyTagName, std::set<std::string>>{{Techno, {"a", "b"}}, {trance, {"b"}}}
+                && nothing(stick.plan()),
+            "4: one name after the other");
+
+    // A tag and its category renamed, and only the category's row ticked.
+    stick = synced();
+    stick.categories[1] = "Style";
+    stick.tags[10].second = "Deep House";
+    proposal = stick.plan();
+    require(proposal.tags.size() == 2 && proposal.tags[0].category, "4: the category and the tag");
+    const auto folder = tagTreeWork(stick.input(), {&proposal.tags[0]}, {}, false);
+    require(folder.has_value(), "4: the category alone");
+    stick.write(*folder);
+    stick.record();
+    proposal = stick.plan();
+    require(proposal.tags.size() == 1 && proposal.conflicts.empty() && proposal.engineOwnKept.empty()
+                && proposal.tags[0].renamedFrom == MyTagName{"Style", "House"},
+            "4: the tag's rename is offered again");
 
     stick = synced();
     stick.categories[1] = "Style";

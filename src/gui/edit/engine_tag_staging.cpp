@@ -93,6 +93,12 @@ infrastructure::local::TagsAfterCommit engineTagsAfterCommit(const domain::TagPl
         throw std::runtime_error(error);
     }
     after.members = engine::engineTagMembers(after.lists, read.rootUtf8());
+    after.plannedAs.emplace();
+    for (const domain::EngineTagList &list : planned.lists) {
+        if (list.role == domain::EngineTagList::Role::Tag) {
+            after.plannedAs->emplace(list.id, list.tag);
+        }
+    }
 
     // Engine's row of each track, one the save brought too. By the exact file
     // where the stick tells two of one key apart (#474).

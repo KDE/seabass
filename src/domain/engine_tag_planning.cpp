@@ -211,6 +211,17 @@ std::string tagEditSummary(const TagEdit &edit)
 namespace
 {
 
+// The tag a playlist had when the record's names were those of both sides.
+MyTagName plannedTag(const TagPlanInput &input, const EngineTagList &list)
+{
+    if (input.plannedAs) {
+        if (const auto was = input.plannedAs->find(list.id); was != input.plannedAs->end()) {
+            return was->second;
+        }
+    }
+    return list.tag;
+}
+
 // The marked playlists by the names of now. Two for one name: the one it was
 // renamed to is it, and the other is a tag rekordbox deleted.
 struct ListsNow
@@ -221,12 +232,16 @@ struct ListsNow
 
     ListsNow(const TagPlanInput &input, const TagNames &names)
     {
+        // One the save made has its name of now.
+        const auto nowOf = [&](const EngineTagList &list) {
+            return input.plannedAs && !input.plannedAs->contains(list.id) ? list.tag : names.now(plannedTag(input, list));
+        };
         std::vector<const EngineTagList *> later;
         for (const EngineTagList &list : input.lists) {
             if (list.role == Role::Category) {
                 categories.emplace(list.tag.category, &list);
-            } else if (list.role == Role::Tag && names.now(list.tag) != list.tag) {
-                if (!tags.emplace(names.now(list.tag), &list).second) {
+            } else if (list.role == Role::Tag && nowOf(list) != list.tag) {
+                if (!tags.emplace(nowOf(list), &list).second) {
                     later.push_back(&list);
                 }
             } else if (list.role == Role::Tag) {
@@ -863,7 +878,7 @@ TagsToRecord tagsToRecordAfter(const TagPlanInput &after, const std::set<std::st
         }
         // A deleted tag whose playlist was left: still what both had.
         for (const EngineTagList *list : lists.gone) {
-            if (recorded && was->second.contains(list->tag) && holds(*list)) {
+            if (recorded && was->second.contains(plannedTag(after, *list)) && holds(*list)) {
                 line.insert(list->tag);
             }
         }
