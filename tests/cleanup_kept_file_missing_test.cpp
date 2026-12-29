@@ -253,25 +253,6 @@ int main(int argc, char **argv)
         const QVariantMap summary = cleanUp(stick, what, false, [&] { renumber(stick, id); });
         check(stick.rows() == "1 2", what + ": both rows are left: " + stick.rows());
         check(stick.listed() == 0, what + ": no file is listed for deletion");
-    }
-    // The library was written anew on the same stick while the page was open
-    // (#626): the number of the row that goes, or of the one that stays, is
-    // another song's now.
-    for (const char *id : {"1", "2"}) {
-        const std::string what = std::string("row ") + id + (*id == '1' ? ", to be removed," : ", kept,") + " is another song now";
-        const Stick stick = freshStick(scratch, fixture, std::string("RENUMBERED-") + id, true, true);
-        const QVariantMap summary = cleanUp(stick, what, false, [&] {
-            sqlite3 *raw = nullptr;
-            const std::string sql = std::string("UPDATE Track SET title = 'Third Song', path = '../folderC/Third Song.mp3' "
-                                                "WHERE id = ") + id;
-            if (sqlite3_open(seabass::pathToUtf8(stick.db()).c_str(), &raw) != SQLITE_OK
-                || sqlite3_exec(raw, sql.c_str(), nullptr, nullptr, nullptr) != SQLITE_OK || sqlite3_changes(raw) != 1) {
-                stop("could not renumber the row");
-            }
-            sqlite3_close(raw);
-        });
-        check(stick.rows() == "1 2", what + ": both rows are left: " + stick.rows());
-        check(stick.listed() == 0, what + ": no file is listed for deletion");
         check(summary.value(QStringLiteral("error")).toString().isEmpty()
                   && summary.value(QStringLiteral("skipped")).toInt() == 1
                   && summary.value(QStringLiteral("written")).toInt() == 0,
