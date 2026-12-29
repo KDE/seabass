@@ -180,6 +180,7 @@ struct Fixture
         StickBackupController::setBackupProgressHookForTesting({});
         RestoreStickBackupController::setRestoreProgressHookForTesting({});
         StickBackupController::setStickReaderForTesting({});
+        seabass::gui::CloneStickController::setStickReaderForTesting({});
         std::error_code ec;
         fs::remove_all(root, ec);
     }
@@ -986,14 +987,22 @@ void closeSessions(std::initializer_list<const fs::path *> sticks)
 
 // A backup of a fixture stick on the computer, whose archive carries the
 // stick's library id as the registry knows it (the stick list's id, in
-// the app).
-fs::path backUpToTheComputer(Fixture &f, const fs::path &stick, const char *label)
+// the app). That is the label and the size here, as a folder has no volume
+// id, and a copy cannot tell by it, nor by these stand-ins for a library,
+// whose backup it is: `volumeId` gives the stick one, as a real stick has,
+// for the backup and for a copy that updates it.
+fs::path backUpToTheComputer(Fixture &f, const fs::path &stick, const char *label, bool volumeId = false)
 {
-    StickBackupController::setStickReaderForTesting([](const QString &stickRoot) {
+    const auto reader = [volumeId](const QString &stickRoot) {
         seabass::infrastructure::system::StickHardwareInfo info;
-        info.stickIdentifier = EditSessionRegistry::libraryIdReadFromMount(stickRoot).toStdString();
+        info.stickIdentifier = volumeId ? (stickRoot.endsWith(QStringLiteral("STICKA")) ? "uuid-A" : "uuid-B")
+                                        : EditSessionRegistry::libraryIdReadFromMount(stickRoot).toStdString();
         return info;
-    });
+    };
+    StickBackupController::setStickReaderForTesting(reader);
+    if (volumeId) {
+        seabass::gui::CloneStickController::setStickReaderForTesting(reader);
+    }
     StickJobs *jobs = StickJobs::instance();
     letGo = true;
     StickBackupController *backup = f.open(stick, label);
@@ -3532,7 +3541,7 @@ void aStickThatDidNotTakeEverythingIsUnpluggedFirst(bool copy, bool exact)
     Fixture f;
     listTheSticks({f.stickA, f.stickB});
     const QString target = pathToQString(f.stickB);
-    const fs::path archive = backUpStickAToTheComputer(f);
+    const fs::path archive = backUpToTheComputer(f, f.stickA, "STICKA", true);
     const fs::path extra = f.stickB / "Contents" / "only on stick B.mp3";
     writeFile(extra, std::string(5000, 'x'));
     // Something for the first run to write.
@@ -3595,7 +3604,7 @@ void aPulledCopyStartedAgainIsWhole()
     const std::string what = "copy, target pulled, copied again: ";
     Fixture f;
     listTheSticks({f.stickA, f.stickB});
-    backUpStickAToTheComputer(f);
+    backUpToTheComputer(f, f.stickA, "STICKA", true);
     const fs::path song = f.stickB / "Contents" / "a.mp3";
     const fs::path away = f.root / "STICKB-away";
     writeFile(song, std::string(200'000, 'b'));  // something to write
@@ -3645,7 +3654,7 @@ void aRunNeverHeardOfAgainIsDoubted(bool copy)
     const std::string what = std::string(copy ? "copy" : "restore") + ", the computer went off: ";
     Fixture f;
     listTheSticks({f.stickA, f.stickB});
-    const fs::path archive = backUpStickAToTheComputer(f);
+    const fs::path archive = backUpToTheComputer(f, f.stickA, "STICKA", true);
     writeFile(f.stickB / "Contents" / "a.mp3", std::string(200'000, 'b'));  // something to write
     const fs::path notes = seabass::infrastructure::local::appDataDirectory() / "failed-flushes.json";
     std::string left;
