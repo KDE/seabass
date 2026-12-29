@@ -714,6 +714,7 @@ add_library(seabass_core STATIC
     src/infrastructure/local/backup_stick_note_file.cpp
     src/infrastructure/local/rekordbox_baseline_more_file.cpp
     src/infrastructure/local/deleted_tracks_record.cpp
+    src/infrastructure/local/recorded_my_tags.cpp
     src/infrastructure/local/analysis_digests.cpp
     src/infrastructure/local/beat_grid_ledger_file.cpp
     src/infrastructure/local/playlist_tracks_children_file.cpp
@@ -982,6 +983,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/local/backup_stick_note_file.cpp
     src/infrastructure/local/rekordbox_baseline_more_file.cpp
     src/infrastructure/local/deleted_tracks_record.cpp
+    src/infrastructure/local/recorded_my_tags.cpp
     src/infrastructure/local/analysis_digests.cpp
     src/infrastructure/local/beat_grid_ledger_file.cpp
     src/infrastructure/local/playlist_tracks_children_file.cpp
@@ -3860,6 +3862,10 @@ add_test(NAME rekordbox_baseline_more_file_test COMMAND rekordbox_baseline_more_
 add_executable(deleted_tracks_record_test tests/deleted_tracks_record_test.cpp)
 target_link_libraries(deleted_tracks_record_test PRIVATE seabass_core_testing ZLIB::ZLIB)
 add_test(NAME deleted_tracks_record_test COMMAND deleted_tracks_record_test)
+
+add_executable(recorded_my_tags_test tests/recorded_my_tags_test.cpp)
+target_link_libraries(recorded_my_tags_test PRIVATE seabass_core_testing ZLIB::ZLIB)
+add_test(NAME recorded_my_tags_test COMMAND recorded_my_tags_test)
 
 add_executable(track_scope_test
     src/domain/track_scope.cpp

@@ -600,7 +600,8 @@ QString recordSave(SaveContext &ctx, const BaselineAtSaveStart &start, const Sav
     std::string genresError;
     const bool genresRecorded = infrastructure::local::rewriteRecordedGenres(
         pathFromUtf8(stickRoot), countedGenres, after.genres,
-        [&](const std::string &path) { ctx.backupOnceRemovable(path, label); }, &genresError, &genresNote);
+        [&](const std::string &path) { ctx.backupOnceRemovable(path, label); }, &genresError, &genresNote,
+        after.tags ? &*after.tags : nullptr);
     if (!genresRecorded) {
         ctx.log().record("rekordbox baseline: genres not recorded: " + genresError);
     } else if (!genresNote.empty()) {

@@ -41,13 +41,16 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <stdexcept>
 #include <tuple>
+#include <utility>
 
 #include "gui/edit/changes/owned_change.hpp"
 #include "gui/edit/changes/record_rekordbox_baseline_change.hpp"
 #include "gui/edit/rekordbox_baseline_ledger.hpp"
 #include "gui/edit/changes/restore_backups_change.hpp"
 #include "infrastructure/local/deleted_tracks_record.hpp"
+#include "infrastructure/local/recorded_my_tags.hpp"
 #include "infrastructure/local/rekordbox_baseline_more_file.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "onelibrary_rows_fixture.hpp"
@@ -171,6 +174,45 @@ public:
 private:
     std::string m_stickRoot;
     std::map<infrastructure::local::GenreTrack, std::string> m_genres;
+};
+
+// What Sync's change of the tags in Engine does around its writes (#369).
+class ChangesTags : public PendingChange
+{
+public:
+    ChangesTags(std::string stickRoot, std::string path, std::set<domain::MyTagName> tags, bool readable)
+        : m_stickRoot(std::move(stickRoot)), m_path(std::move(path)), m_tags(std::move(tags)), m_readable(readable)
+    {
+    }
+    QString id() const override { return QStringLiteral("test:tags"); }
+    QString description() const override { return QStringLiteral("changes tags"); }
+    QString unit() const override { return QStringLiteral("tags"); }
+    QStringList formatsTouched() const override { return {}; }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        std::string error;
+        if (!infrastructure::local::noteTagsBeingWritten(
+                pathFromUtf8(m_stickRoot),
+                [&](const std::string &file) { ctx.backupOnceRemovable(file, rekordboxExportSyncOwner().toStdString()); },
+                &error)) {
+            throw std::runtime_error(error);
+        }
+        ctx.readTagsAfterCommit([path = m_path, tags = m_tags, readable = m_readable] {
+            if (!readable) {
+                throw std::runtime_error("the playlists could not be read");
+            }
+            infrastructure::local::TagsAfterCommit after;
+            after.agreed = {{path, tags}};
+            return after;
+        });
+        return ChangeOutcome::success();
+    }
+
+private:
+    std::string m_stickRoot;
+    std::string m_path;
+    std::set<domain::MyTagName> m_tags;
+    bool m_readable;
 };
 
 std::optional<std::string> genreOn(const testing::EngineChangeStick &stick,
@@ -987,6 +1029,55 @@ int main(int argc, char **argv)
         }
         std::cout << "case 15 (a member an answer left alone keeps the previous record) OK\n";
     }
+
+    // 16. My Tags (#369): a Sync notes that it changes them, and records what
+    //     it read back with the genres. One that cannot read them back leaves
+    //     the note, the tags of before and a warning. Undo puts all of it back.
+    for (const bool readable : {true, false}) {
+        const auto stick = testing::makeEngineChangeStick(fixture, readable ? "record_tags" : "record_tags_unread");
+        testing::levelImportCounter(stick);
+        const auto tracks = testing::rekordboxTracks(stick, 1);
+        const fs::path root = pathFromUtf8(testing::stickRootOf(stick));
+        const std::string path = genreTrackOf(stick, tracks[0]).second;
+        domain::RekordboxBaseline previous;
+        previous.pdbSequence = 100;
+        previous.tracks = {testing::baselineRow(stick, tracks[0], 1, ValueOrigin::Rekordbox, 4000.0)};
+        testing::plantBaseline(stick, previous);
+        std::string error;
+        const std::set<domain::MyTagName> before{{"Genre", "House"}};
+        const std::set<domain::MyTagName> after{{"Genre", "House"}, {"Mood", "Peak"}};
+        infrastructure::local::TagsAfterCommit planted;
+        planted.agreed = {{path, before}};
+        if (!infrastructure::local::rewriteRecordedGenres(root, {}, {}, [](const std::string &) {}, &error, nullptr,
+                                                          &planted)) {
+            std::cerr << "FAIL: planting the tags: " << error << "\n";
+            return 1;
+        }
+        const std::string plantedCompanion = testing::fileBytes(companionFileOf(stick));
+
+        domain::RekordboxBaseline next;
+        next.tracks = {testing::baselineRow(stick, tracks[0], 5, ValueOrigin::Unknown, 4000.0)};
+        const SaveLoopResult saved = testing::saveChanges(
+            {owned(testing::syncOntoEngine(stick)), std::make_shared<ChangesTags>(testing::stickRootOf(stick), path, after, readable),
+             record(stick, next, {})},
+            stick.pioneerPath(), stick.enginePath());
+        reportError(saved, "save");
+        const auto recorded = infrastructure::local::recordedMyTags(root);
+        const auto of = recorded.tagsOf.find(path);
+        if (!saved.error.isEmpty() || saved.warning.isEmpty() != readable || recorded.interrupted == readable
+            || of == recorded.tagsOf.end() || of->second != (readable ? after : before)) {
+            std::cerr << "FAIL: the tags of a Sync that " << (readable ? "read them back" : "could not read them back")
+                      << "\n";
+            return 1;
+        }
+        const SaveLoopResult undone = testing::undoSave(saved, stick.pioneerPath(), stick.enginePath());
+        reportError(undone, "undo");
+        if (!undone.error.isEmpty() || testing::fileBytes(companionFileOf(stick)) != plantedCompanion) {
+            std::cerr << "FAIL: Undo puts the recorded tags back\n";
+            return 1;
+        }
+    }
+    std::cout << "case 16 (My Tags recorded with the genres, or the note that they are not; Undo) OK\n";
 
     std::cout << "record_rekordbox_baseline_change_test: all passed\n";
     return 0;

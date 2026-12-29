@@ -1,0 +1,92 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#pragma once
+
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "domain/recorded_my_tags.hpp"
+#include "infrastructure/local/rekordbox_baseline_more_file.hpp"
+
+// The My Tags lines of the record's companion (#369,
+// rekordbox_baseline_more_file.hpp):
+//
+//   m f pathKey stickRelativePath count category name category name...
+//        -- the tags of the file at that exact path, as rekordbox and Engine
+//           both had them after the last Sync that finished; count 0: none.
+//           A file without a line is not recorded, never "no tags".
+//   v f (no pathKey) c categoryId category
+//   v f (no pathKey) t categoryId category name exportExtId oneLibraryId
+//        -- rekordbox's categories and tags then, in its order, those no
+//           track has among them. An id is empty where that file had none.
+//   w f (no pathKey)
+//        -- a save is changing the tags in Engine. Written before the first
+//           change and taken away with the new m lines, so it is still there
+//           after a save that was cut off or could not record them.
+//
+// FREE, where the genre's line is bound: a bound line stops counting as soon
+// as anyone else writes the record, and the next writer drops it. Seabass 1.0
+// writes the record with every save of a rekordbox library and knows no tags,
+// so a stick used with it once would lose them without a word, and a tag taken
+// off in rekordbox would stay in Engine for good. Nothing but a Sync of this
+// Seabass changes tags, so what both sides agreed on stays true whatever the
+// record beside it says. What the binding is for, telling a save that was cut
+// off, is w's here. An older Seabass keeps lines of kinds it does not know.
+//
+// The record's t lines still say which tracks there are: a file deleted and
+// imported again may have a line here from before. So a reader takes only
+// those of tracks the record lists.
+namespace seabass::infrastructure::local
+{
+
+inline constexpr std::string_view MyTagsKind = "m";
+inline constexpr std::string_view MyTagVocabularyKind = "v";
+inline constexpr std::string_view MyTagsBeingWrittenKind = "w";
+
+// What the lines say. Not believed, and so not recorded: an m line without a
+// path, whose count is not a number or not that of its tags, and two lines of
+// one path. A v line that says too little is left out.
+domain::RecordedMyTags recordedMyTags(const BaselineMoreReading &reading);
+domain::RecordedMyTags recordedMyTags(const std::filesystem::path &stickRoot);
+
+// The tags as a save left them on the stick, never as it meant to write them.
+struct TagsAfterCommit
+{
+    // Every file whose tags rekordbox and Engine agree on, by its exact path
+    // as the record spells it, whether or not the save touched it.
+    std::map<std::string, std::set<domain::MyTagName>> agreed;
+    // Files nothing is carried for: what was recorded may no longer hold.
+    std::set<std::string> forgotten;
+    // rekordbox's now; nullopt where it could not all be read, and the one
+    // recorded before is kept.
+    std::optional<std::vector<domain::RecordedMyTag>> vocabulary;
+};
+
+// The m lines beside a record of `recordTracks` (pathKey, exact path): what
+// is agreed, else what was recorded unless it is forgotten. A track the record
+// does not list gets none.
+std::map<GenreTrack, std::set<domain::MyTagName>> tagsToRecord(const std::vector<GenreTrack> &recordTracks,
+                                                               const domain::RecordedMyTags &before,
+                                                               const TagsAfterCommit &after);
+
+// The m, v and w kinds as rewriteRecordedGenres() writes them, in one write
+// with the genres: the new m lines, the vocabulary, and w gone.
+std::vector<BaselineMoreKind> tagKinds(const std::vector<GenreTrack> &recordTracks, const BaselineMoreReading &before,
+                                       const TagsAfterCommit &after);
+
+// Notes that a save is about to change the tags in Engine (w). Called before
+// the first change; false, with `error`, when it could not be noted, and then
+// nothing may be changed. Nothing is written where the note is there already.
+// `beforeWrite` as in writeRekordboxBaselineMoreKinds().
+bool noteTagsBeingWritten(const std::filesystem::path &stickRoot,
+                          const std::function<void(const std::string &)> &beforeWrite, std::string *error);
+
+}  // namespace seabass::infrastructure::local

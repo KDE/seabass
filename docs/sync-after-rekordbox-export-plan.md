@@ -144,7 +144,9 @@ stays version 1, which Seabass 1.0 reads. Its header carries the record's
 `#sha256` value; its bound lines count only beside that very record, so a
 record 1.0 rewrote or put back leaves them "not recorded". Everything that
 treats the record specially treats the companion the same: it is backed
-up and undone with it. Grammar and rules in
+up and undone with it. rekordbox's My Tags (#369) are free lines in it,
+which an older Seabass's record does not outdate
+(`recorded_my_tags.hpp`). Grammar and rules in
 `src/infrastructure/local/rekordbox_baseline_more_file.hpp`.
 
 Format: TSV, deflated with the existing zlib compressor, escaping and

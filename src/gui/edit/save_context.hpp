@@ -29,6 +29,7 @@
 #include <set>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "application/ports/backup_store.hpp"
@@ -41,6 +42,7 @@
 #include "application/ports/progress_reporter.hpp"
 #include "domain/stick_write_speed.hpp"
 #include "gui/edit/pending_change.hpp"
+#include "infrastructure/local/recorded_my_tags.hpp"
 #include "infrastructure/local/rekordbox_baseline_more_file.hpp"
 #include "gui/undo_tracking.hpp"
 
@@ -935,7 +937,21 @@ public:
         // they are. When the read throws: nothing agreed, every written
         // file unknown, and a warning. Empty when the save went back.
         infrastructure::local::GenresAfterCommit genres;
+        // The My Tags both sides have after the commit (#369), from
+        // readTagsAfterCommit(); nullopt for a save that has nothing to say
+        // of them. Written with the genres, after a new record: only a Sync,
+        // which writes one, gives them.
+        std::optional<infrastructure::local::TagsAfterCommit> tags;
     };
+    // How a Sync reads back the My Tags its save left on both sides. Run once
+    // after the commit, before the after-commit hooks, on the save's thread;
+    // not after a save that went back, nor where another program wrote a
+    // library meanwhile. Where it is not run or throws, the tags recorded
+    // before stay, and so does the note that they were being changed
+    // (noteTagsBeingWritten()): the next Sync then asks.
+    using TagsReader = std::function<infrastructure::local::TagsAfterCommit()>;
+    void readTagsAfterCommit(TagsReader reader) { m_tagsReader = std::move(reader); }
+    const TagsReader &tagsReader() const { return m_tagsReader; }
     // A hook run once at the very end of runSaveLoop(), after the finish
     // hooks have committed and the player's import record is settled, on
     // the save's own thread: for a record of what the save did, which has
@@ -1323,6 +1339,7 @@ private:
     bool m_hooksRan = false;
     std::vector<std::function<void(const AfterCommit &)>> m_afterCommitHooks;
     bool m_afterCommitRan = false;
+    TagsReader m_tagsReader;
     bool m_baselineRecordedBySave = false;
     bool m_recordInStep = false;
     bool m_undoneWithTheSaveBefore = false;

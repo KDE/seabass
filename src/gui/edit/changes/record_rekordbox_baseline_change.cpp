@@ -240,7 +240,8 @@ void RecordRekordboxBaselineChange::beforeSave(SaveContext &ctx)
         std::string genresNote;
         const bool genresRecorded = infrastructure::local::rewriteRecordedGenres(
             pathFromUtf8(m_stickRoot), countedGenres, after.genres,
-            [&](const std::string &path) { ctx.backupOnceRemovable(path, label); }, &genresError, &genresNote);
+            [&](const std::string &path) { ctx.backupOnceRemovable(path, label); }, &genresError, &genresNote,
+            after.tags ? &*after.tags : nullptr);
         if (!genresNote.empty()) {
             ctx.log().record("rekordbox baseline: genres: " + genresNote);
         }
@@ -270,11 +271,11 @@ void RecordRekordboxBaselineChange::beforeSave(SaveContext &ctx)
         }
         if (!genresRecorded) {
             ctx.log().record("rekordbox baseline: genres not recorded: " + genresError);
-            throw std::runtime_error("Your changes are saved and recorded, but the genres both libraries agree on "
-                                     "could not be recorded with them ("
-                                     + genresError + "), so Sync after "
-                                     + std::string(domain::product_names::kRekordbox)
-                                     + " Export asks about genres rather than restores them.");
+            const std::string what = after.tags ? "genres and My Tags" : "genres";
+            throw std::runtime_error("Your changes are saved and recorded, but the " + what
+                                     + " both libraries agree on could not be recorded with them (" + genresError
+                                     + "), so Sync after " + std::string(domain::product_names::kRekordbox)
+                                     + " Export asks about " + what + " rather than restores them.");
         }
     });
 }

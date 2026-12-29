@@ -14,6 +14,7 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/local/gzip_text.hpp"
+#include "infrastructure/local/recorded_my_tags.hpp"
 #include "infrastructure/local/rekordbox_baseline_file.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -238,7 +239,7 @@ bool BaselineMoreReading::kindRecorded(std::string_view kind) const
     if (kind == GenreKind) {
         return boundLinesCount();
     }
-    if (kind == DeletedKind) {
+    if (kind == DeletedKind || kind == MyTagsKind || kind == MyTagVocabularyKind) {
         return companion == File::Read;
     }
     return false;
@@ -338,6 +339,14 @@ bool writeRekordboxBaselineMoreKind(const std::filesystem::path &stickRoot, std:
                                     const std::function<void(const std::string &)> &beforeWrite, std::string *error,
                                     BaselineMoreWriteNote *note)
 {
+    return writeRekordboxBaselineMoreKinds(stickRoot, {BaselineMoreKind{std::string(kind), lines}}, beforeWrite, error,
+                                           note);
+}
+
+bool writeRekordboxBaselineMoreKinds(const std::filesystem::path &stickRoot, const std::vector<BaselineMoreKind> &kinds,
+                                     const std::function<void(const std::string &)> &beforeWrite, std::string *error,
+                                     BaselineMoreWriteNote *note)
+{
     if (error == nullptr) {
         throw std::invalid_argument("the record companion writer: the error out-parameter is required");
     }
@@ -356,23 +365,32 @@ bool writeRekordboxBaselineMoreKind(const std::filesystem::path &stickRoot, std:
     };
 
     // The lines as given.
-    if (!isKindName(kind)) {
-        return refuse("the kind \"" + escapeManifestField(std::string(kind)) + "\" is not lowercase letters");
-    }
     bool anyBound = false;
+    std::set<std::string> replaced;
     std::set<GenreTrack> genreTracks;
-    for (const BaselineMoreLine &line : lines) {
-        if (line.kind != kind) {
-            return refuse("a line of kind \"" + escapeManifestField(line.kind) + "\" among the lines of \""
-                          + std::string(kind) + "\"");
+    for (const auto &[kind, lines] : kinds) {
+        if (!isKindName(kind)) {
+            return refuse("the kind \"" + escapeManifestField(kind) + "\" is not lowercase letters");
         }
-        anyBound = anyBound || line.bound;
-        if (kind == GenreKind) {
-            if (line.pathKey.empty() || !line.bound || line.fields.size() != 2 || line.fields[1].empty()) {
-                return refuse("a genre line needs a pathKey, the binding b, a genre and a path");
+        if (!replaced.insert(kind).second) {
+            return refuse("the kind \"" + kind + "\" is given twice");
+        }
+        for (const BaselineMoreLine &line : lines) {
+            if (line.kind != kind) {
+                return refuse("a line of kind \"" + escapeManifestField(line.kind) + "\" among the lines of \"" + kind
+                              + "\"");
             }
-            if (!genreTracks.insert({line.pathKey, line.fields[1]}).second) {
-                return refuse("two genre lines for " + line.fields[1]);
+            anyBound = anyBound || line.bound;
+            if (line.bound && (kind == MyTagsKind || kind == MyTagVocabularyKind || kind == MyTagsBeingWrittenKind)) {
+                return refuse("a My Tags line is free, never bound");
+            }
+            if (kind == GenreKind) {
+                if (line.pathKey.empty() || !line.bound || line.fields.size() != 2 || line.fields[1].empty()) {
+                    return refuse("a genre line needs a pathKey, the binding b, a genre and a path");
+                }
+                if (!genreTracks.insert({line.pathKey, line.fields[1]}).second) {
+                    return refuse("two genre lines for " + line.fields[1]);
+                }
             }
         }
     }
@@ -416,7 +434,7 @@ bool writeRekordboxBaselineMoreKind(const std::filesystem::path &stickRoot, std:
     out += '\n';
     if (existing) {
         for (const BaselineMoreLine &line : existing->lines) {
-            if (line.kind == kind) {
+            if (replaced.count(line.kind) != 0) {
                 continue;
             }
             if (stale && line.bound) {
@@ -427,15 +445,17 @@ bool writeRekordboxBaselineMoreKind(const std::filesystem::path &stickRoot, std:
             out += '\n';
         }
     }
-    if (said.replacedDamaged && kind != DeletionsLostKind) {
+    if (said.replacedDamaged && replaced.count(std::string(DeletionsLostKind)) == 0) {
         BaselineMoreLine lost;
         lost.kind = std::string(DeletionsLostKind);
         out += serializeLine(lost);
         out += '\n';
     }
-    for (const BaselineMoreLine &line : lines) {
-        out += serializeLine(line);
-        out += '\n';
+    for (const BaselineMoreKind &kind : kinds) {
+        for (const BaselineMoreLine &line : kind.lines) {
+            out += serializeLine(line);
+            out += '\n';
+        }
     }
     if (out.size() > MaxInflatedBytes) {
         // The reader refuses more; written, the file would record nothing.
@@ -474,17 +494,27 @@ bool writeRekordboxBaselineMoreKind(const std::filesystem::path &stickRoot, std:
     return true;
 }
 
-bool writeRekordboxBaselineGenres(const std::filesystem::path &stickRoot,
-                                  const std::map<GenreTrack, std::string> &genreByTrack,
-                                  const std::function<void(const std::string &)> &beforeWrite, std::string *error,
-                                  BaselineMoreWriteNote *note)
+namespace
+{
+
+std::vector<BaselineMoreLine> genreLines(const std::map<GenreTrack, std::string> &genreByTrack)
 {
     std::vector<BaselineMoreLine> lines;
     lines.reserve(genreByTrack.size());
     for (const auto &[track, genre] : genreByTrack) {
         lines.push_back({std::string(GenreKind), true, track.first, {genre, track.second}, {}});
     }
-    return writeRekordboxBaselineMoreKind(stickRoot, GenreKind, lines, beforeWrite, error, note);
+    return lines;
+}
+
+}  // namespace
+
+bool writeRekordboxBaselineGenres(const std::filesystem::path &stickRoot,
+                                  const std::map<GenreTrack, std::string> &genreByTrack,
+                                  const std::function<void(const std::string &)> &beforeWrite, std::string *error,
+                                  BaselineMoreWriteNote *note)
+{
+    return writeRekordboxBaselineMoreKind(stickRoot, GenreKind, genreLines(genreByTrack), beforeWrite, error, note);
 }
 
 CountedGenres countedGenres(const std::filesystem::path &stickRoot)
@@ -577,7 +607,7 @@ std::map<GenreTrack, std::string> genresToRecord(const std::vector<GenreTrack> &
 
 bool rewriteRecordedGenres(const std::filesystem::path &stickRoot, const CountedGenres &counted,
                            const GenresAfterCommit &after, const std::function<void(const std::string &)> &beforeWrite,
-                           std::string *error, std::string *note)
+                           std::string *error, std::string *note, const TagsAfterCommit *tags)
 {
     if (error == nullptr) {
         throw std::invalid_argument("rewriteRecordedGenres: the error out-parameter is required");
@@ -602,7 +632,7 @@ bool rewriteRecordedGenres(const std::filesystem::path &stickRoot, const Counted
         const std::optional<domain::RekordboxBaseline> record =
             readRekordboxBaselineAndHash(stickRoot, &hash, &problem);
         if (!record) {
-            if (problem.empty() && counted.byTrack.empty() && after.agreed.empty()) {
+            if (problem.empty() && counted.byTrack.empty() && after.agreed.empty() && tags == nullptr) {
                 return true;  // no record, nothing to record
             }
             *error = problem.empty() ? std::string("there is no record to bind the genres to") : problem;
@@ -614,7 +644,7 @@ bool rewriteRecordedGenres(const std::filesystem::path &stickRoot, const Counted
             tracks.emplace_back(track.pathKey, track.stickRelativePath);
         }
         const std::map<GenreTrack, std::string> genres = genresToRecord(tracks, counted.byTrack, after);
-        if (genres.empty()) {
+        if (genres.empty() && tags == nullptr) {
             // The error_code overload sets `ec` for a file that is not there
             // too: the type says it.
             std::error_code ec;
@@ -623,7 +653,17 @@ bool rewriteRecordedGenres(const std::filesystem::path &stickRoot, const Counted
                 return true;  // nothing to record and no companion to rebind
             }
         }
-        return writeRekordboxBaselineGenres(stickRoot, genres, beforeWrite, error);
+        std::vector<BaselineMoreKind> kinds;
+        kinds.push_back({std::string(GenreKind), genreLines(genres)});
+        if (tags != nullptr) {
+            // Free lines, so the new record did not touch them. One that
+            // cannot be read here is refused by the writer.
+            for (BaselineMoreKind &kind :
+                 tagKinds(tracks, readRekordboxBaselineMore(stickRoot, hash, std::string()), *tags)) {
+                kinds.push_back(std::move(kind));
+            }
+        }
+        return writeRekordboxBaselineMoreKinds(stickRoot, kinds, beforeWrite, error);
     } catch (const std::exception &e) {
         // The backup hook (a stick full or pulled) or anything below: the
         // save has landed, and this says the genres were not recorded.

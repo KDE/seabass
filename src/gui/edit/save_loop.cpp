@@ -1285,6 +1285,17 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                 readBackFailed("an unknown error");
             }
         }
+        if (ctx.tagsReader() && !ctx.saveFailed() && !nothingRun && !othersWroteALibrary) {
+            try {
+                after.tags = ctx.tagsReader()();
+            } catch (const std::exception &e) {
+                ctx.log().record(std::string("save: My Tags not read back: ") + e.what());
+                afterCommitWarnings << QStringLiteral("The My Tags of this save could not be read back (%1). The next "
+                                                      "Sync after %2 Export asks about them.")
+                                           .arg(QString::fromStdString(e.what()),
+                                                productName(domain::product_names::kRekordbox));
+            }
+        }
         qCInfo(lcSave) << "loop: after-commit hooks";
         save_activity::stage(QStringLiteral("loop: after-commit hooks"));
         for (const QString &warning : ctx.runAfterCommitHooks(after)) {

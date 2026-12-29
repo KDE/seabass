@@ -71,6 +71,10 @@
 //                          (settleLostDeletions): until then Sync takes no
 //                          new track for one the DJ surely did not delete.
 //
+//   m f, v f, w f       -- rekordbox's My Tags as both sides had them, its
+//                          vocabulary, and a save that is changing them
+//                          (#369, recorded_my_tags.hpp).
+//
 // THE INVARIANT a writer of g keeps (and the planner relies on): a bound g
 // line says the genre of the LAST STATE IN WHICH BOTH LIBRARIES AGREED on
 // it, as the record says the rest of that state; it is never the genre one
@@ -261,6 +265,18 @@ bool writeRekordboxBaselineMoreKind(const std::filesystem::path &stickRoot, std:
                                     const std::function<void(const std::string &)> &beforeWrite, std::string *error,
                                     BaselineMoreWriteNote *note = nullptr);
 
+// The same for several kinds in one write, so that they change together or
+// not at all. Refused too: a kind given twice, and a My Tags line that is
+// bound (recorded_my_tags.hpp).
+struct BaselineMoreKind
+{
+    std::string kind;
+    std::vector<BaselineMoreLine> lines;
+};
+bool writeRekordboxBaselineMoreKinds(const std::filesystem::path &stickRoot, const std::vector<BaselineMoreKind> &kinds,
+                                     const std::function<void(const std::string &)> &beforeWrite, std::string *error,
+                                     BaselineMoreWriteNote *note = nullptr);
+
 // writeRekordboxBaselineMoreKind for g: one bound line per track (pathKey,
 // stickRelativePath), "" for a track recorded with no genre.
 bool writeRekordboxBaselineGenres(const std::filesystem::path &stickRoot,
@@ -352,6 +368,8 @@ std::map<GenreTrack, std::string> genresToRecord(const std::vector<GenreTrack> &
                                                  const std::map<GenreTrack, std::string> &counted,
                                                  const GenresAfterCommit &after);
 
+struct TagsAfterCommit;  // recorded_my_tags.hpp
+
 // THE function every record writer calls right after writing the record
 // (#368 S3): reads the record now on the stick, works out genresToRecord
 // and writes them bound to it (writeRekordboxBaselineGenres). Never throws:
@@ -365,8 +383,12 @@ std::map<GenreTrack, std::string> genresToRecord(const std::vector<GenreTrack> &
 // the user can do changes it short of using that Seabass). False:
 // `counted` is Unreadable (nothing is written over a file that may hold
 // genres), the record cannot be read, the write is refused or fails.
+//
+// `tags`: a Sync's My Tags (#369), written with the genres in one write, or
+// not at all like them. Null for every other save, which leaves the tags
+// recorded as they are.
 bool rewriteRecordedGenres(const std::filesystem::path &stickRoot, const CountedGenres &counted,
                            const GenresAfterCommit &after, const std::function<void(const std::string &)> &beforeWrite,
-                           std::string *error, std::string *note = nullptr);
+                           std::string *error, std::string *note = nullptr, const TagsAfterCommit *tags = nullptr);
 
 }  // namespace seabass::infrastructure::local
