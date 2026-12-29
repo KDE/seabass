@@ -279,7 +279,7 @@ int main(int argc, char **argv)
         const auto result = seabass::gui::runSaveLoop(changes, ctx);
         check(later.rows() == "1 2", what + ", asked by the change: both rows are left: " + later.rows());
         check(later.listed() == 0, what + ", asked by the change: no file is listed for deletion");
-        check(result.error.isEmpty() && result.skippedIds.size() == 1 && result.appliedIds.isEmpty(),
+        check(result.error.isEmpty() && result.skippedIds.size() == 1 && result.appliedIds == result.skippedIds,
               what + ": left alone, not failed: " + result.error.toStdString());
         check(result.warning.contains(QStringLiteral("\"Duplicate Song\" was not cleaned up"))
                   && result.warning.contains(QStringLiteral("choose anew")),
