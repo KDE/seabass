@@ -357,6 +357,9 @@ Page {
         return root.writableSections.indexOf(section) >= 0;
     }
 
+    // What the rows of controls have to fit in (#616).
+    readonly property real columnWidth: root.width - 2 * Theme.pageMargin
+
     readonly property bool idle: !root.controller.busy && !root.controller.writing
 
     // A hand-built controller (the QML tests') may not have the counts.
@@ -573,7 +576,7 @@ Page {
                                 Layout.fillWidth: true
                                 Layout.leftMargin: Theme.tightSpacing
                                 Layout.alignment: Qt.AlignVCenter
-                                elide: Text.ElideRight
+                                wrapMode: Text.WordWrap
                                 color: Theme.textMuted
                                 font.pointSize: Theme.fontSmall
                                 text: legendLine.modelData.text
@@ -584,32 +587,43 @@ Page {
                 }
             }
 
-            RowLayout {
+            // The counts, the link and the buttons beside each other, or each
+            // on lines of its own where they don't fit (#616).
+            GridLayout {
+                id: summaryRow
                 objectName: "summaryRow"
+                readonly property bool fits: root.columnWidth >= figures.oneLineWidth + actions.oneLineWidth
+                    + (root.controller.cuesDiffer ? Theme.scaled(220) + 2 * columnSpacing : columnSpacing)
                 Layout.fillWidth: true
-                spacing: Theme.rowSpacing
+                columns: fits ? 3 : 1
+                columnSpacing: 2 * Theme.rowSpacing
+                rowSpacing: Theme.tightSpacing
                 visible: root.controller.analyzed
 
-                Figure {
-                    objectName: "checkedFigure"
-                    value: root.controller.checkedCount
-                    label: "selected"
-                }
-                Figure {
-                    objectName: "conflictFigure"
-                    Layout.leftMargin: Theme.rowSpacing
-                    value: root.controller.conflictCount
-                    label: "conflicts"
-                    valueColor: root.controller.conflictCount > 0 ? Theme.conflictText : Theme.text
+                WrappingRow {
+                    id: figures
+                    Layout.fillWidth: !summaryRow.fits
+                    Layout.preferredWidth: oneLineWidth
+                    spacing: 2 * Theme.rowSpacing
+                    Figure {
+                        objectName: "checkedFigure"
+                        value: root.controller.checkedCount
+                        label: "selected"
+                    }
+                    Figure {
+                        objectName: "conflictFigure"
+                        value: root.controller.conflictCount
+                        label: "conflicts"
+                        valueColor: root.controller.conflictCount > 0 ? Theme.conflictText : Theme.text
+                    }
                 }
                 Label {
                     id: cuesLink
                     objectName: "syncCuePointsLink"
-                    Layout.leftMargin: Theme.rowSpacing
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     visible: root.controller.cuesDiffer
-                    elide: Text.ElideRight
+                    wrapMode: Text.WordWrap
                     color: Theme.textMuted
                     textFormat: Text.StyledText
                     linkColor: Theme.accent
@@ -622,58 +636,67 @@ Page {
                     }
                 }
                 Item {
-                    visible: !cuesLink.visible
+                    visible: summaryRow.fits && !root.controller.cuesDiffer
                     Layout.fillWidth: true
                 }
-                Button {
-                    objectName: "undoLastSaveButton"
-                    text: "Undo Last Save"
-                    visible: root.controller.canUndo
-                    enabled: root.idle
-                    ToolTip.visible: hovered
-                    ToolTip.text: "Revert the last save: restores every file it touched to what it was before"
-                    onClicked: root.controller.undoLastOperation()
-                }
-                // Neither while the libraries match: there is nothing to
-                // select then (#97). They keep their places and widths
-                // whatever is selected.
-                Button {
-                    objectName: "selectNoneButton"
-                    text: "Select None"
-                    visible: !root.controller.proposalEmpty
-                    enabled: root.idle && (root.controller.canStage === true || root.ownBatchStaged)
-                    ToolTip.visible: hovered
-                    ToolTip.text: "Take back every selected row, every answer and every Leave Out chosen here"
-                    onClicked: root.controller.selectNone()
-                }
-                // A disabled control gets no hover events of its own, so the
-                // handler sits on the slot around it (as BackBreadcrumb's).
-                Item {
-                    id: safeSlot
-                    objectName: "safeSlot"
-                    visible: !root.controller.proposalEmpty
-                    implicitWidth: safeButton.implicitWidth
-                    implicitHeight: safeButton.implicitHeight
-                    readonly property bool tipShown: safeHover.hovered
+                WrappingRow {
+                    id: actions
+                    visible: root.controller.canUndo || !root.controller.proposalEmpty
+                    Layout.fillWidth: !summaryRow.fits
+                    Layout.preferredWidth: oneLineWidth
                     Button {
-                        id: safeButton
-                        objectName: "safeButton"
-                        anchors.fill: parent
-                        highlighted: true
-                        readonly property int offered: root.safeCounts.safe ?? 0
-                        readonly property int unticked: root.safeCounts.left ?? 0
-                        text: "All the safe ones (" + safeButton.offered + ")"
-                        enabled: root.idle && safeButton.unticked > 0
-                        readonly property string tip: safeButton.unticked > 0
-                            ? "Select everything that takes nothing out of " + FormatLabels.label("engine")
-                              + " and needs no answer from you"
-                            : safeButton.offered > 0 ? "All of them are selected"
-                            : "There is none. Look at each row and select what you want, or answer a conflict"
-                        ToolTip.visible: safeHover.hovered
-                        ToolTip.text: safeButton.tip
-                        onClicked: root.controller.includeSafe()
+                        objectName: "undoLastSaveButton"
+                        height: actions.lineHeight
+                        text: "Undo Last Save"
+                        visible: root.controller.canUndo
+                        enabled: root.idle
+                        ToolTip.visible: hovered
+                        ToolTip.text: "Revert the last save: restores every file it touched to what it was before"
+                        onClicked: root.controller.undoLastOperation()
                     }
-                    HoverHandler { id: safeHover }
+                    // Neither while the libraries match: there is nothing to
+                    // select then (#97). They keep their places and widths
+                    // whatever is selected.
+                    Button {
+                        objectName: "selectNoneButton"
+                        height: actions.lineHeight
+                        text: "Select None"
+                        visible: !root.controller.proposalEmpty
+                        enabled: root.idle && (root.controller.canStage === true || root.ownBatchStaged)
+                        ToolTip.visible: hovered
+                        ToolTip.text: "Take back every selected row, every answer and every Leave Out chosen here"
+                        onClicked: root.controller.selectNone()
+                    }
+                    // A disabled control gets no hover events of its own, so the
+                    // handler sits on the slot around it (as BackBreadcrumb's).
+                    Item {
+                        id: safeSlot
+                        objectName: "safeSlot"
+                        visible: !root.controller.proposalEmpty
+                        implicitWidth: safeButton.implicitWidth
+                        implicitHeight: safeButton.implicitHeight
+                        height: actions.lineHeight
+                        readonly property bool tipShown: safeHover.hovered
+                        Button {
+                            id: safeButton
+                            objectName: "safeButton"
+                            anchors.fill: parent
+                            highlighted: true
+                            readonly property int offered: root.safeCounts.safe ?? 0
+                            readonly property int unticked: root.safeCounts.left ?? 0
+                            text: "All the safe ones (" + safeButton.offered + ")"
+                            enabled: root.idle && safeButton.unticked > 0
+                            readonly property string tip: safeButton.unticked > 0
+                                ? "Select everything that takes nothing out of " + FormatLabels.label("engine")
+                                  + " and needs no answer from you"
+                                : safeButton.offered > 0 ? "All of them are selected"
+                                : "There is none. Look at each row and select what you want, or answer a conflict"
+                            ToolTip.visible: safeHover.hovered
+                            ToolTip.text: safeButton.tip
+                            onClicked: root.controller.includeSafe()
+                        }
+                        HoverHandler { id: safeHover }
+                    }
                 }
             }
 
@@ -681,10 +704,12 @@ Page {
             // is what the next sync compares against, so it gets a button of
             // its own that saves it at once, not a Save of nothing
             // (#97). An older one moves on with any save on the stick (#451).
-            RowLayout {
+            GridLayout {
                 objectName: "rememberRow"
                 Layout.fillWidth: true
-                spacing: Theme.rowSpacing
+                columns: root.columnWidth >= Theme.scaled(180) + columnSpacing + rememberButton.implicitWidth ? 2 : 1
+                columnSpacing: Theme.rowSpacing
+                rowSpacing: Theme.tightSpacing
                 visible: root.controller.analyzed && root.controller.canRememberExport
                 Label {
                     textFormat: Text.PlainText
@@ -696,6 +721,7 @@ Page {
                           + "changed."
                 }
                 Button {
+                    id: rememberButton
                     objectName: "rememberExportButton"
                     highlighted: true
                     text: "Remember this export"
@@ -790,6 +816,7 @@ Page {
                                 spacing: 7
                                 readonly property int count: modelData.count
                                 Rectangle {
+                                    id: swatch
                                     width: 10
                                     height: 10
                                     radius: 2
@@ -804,6 +831,8 @@ Page {
                                     // The category said in counts of tracks and
                                 // playlists (the controller's legendTexts).
                                 text: root.controller.legendTexts[swatchRow.modelData.key] || ""
+                                    width: Math.max(0, Math.min(implicitWidth, overviewLegendFlow.width - swatch.width - swatchRow.spacing))
+                                    wrapMode: Text.WordWrap
                                     font.pointSize: Theme.fontSmall
                                     color: Theme.textMuted
                                 }

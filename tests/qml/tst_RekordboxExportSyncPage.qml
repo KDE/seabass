@@ -6,6 +6,7 @@ import QtQuick
 import QtQuick.Controls
 import QtTest
 import SeabassGui
+import "NarrowWindow.js" as NarrowWindow
 import "WheelStep.js" as WheelStep
 
 // RekordboxExportSyncPage.qml over a copy of the committed anonymized
@@ -845,7 +846,7 @@ TestCase {
             property var rows: null
             readonly property var sectionCounts: ({})
             readonly property var sectionCheckedCounts: ({})
-            readonly property var categoryCounts: ({})
+            property var categoryCounts: ({})
             property bool analyzed: true
             property bool busy: false
             property bool writing: false
@@ -871,7 +872,7 @@ TestCase {
             property string statusMessage: ""
             property string introText: ""
             property string tracksLeftOutNote: ""
-            readonly property var legendTexts: ({})
+            property var legendTexts: ({})
             property int chooseCalls: 0
             property int rememberCalls: 0
             signal scanCancelled()
@@ -885,11 +886,49 @@ TestCase {
             function resolveAllConflicts() {}
             function keepEngineForTheRest() {}
             function clearAllConflictResolutions() {}
-            readonly property var safeCounts: ({safe: 0, left: 0, removals: 0, orders: 0})
+            property var safeCounts: ({safe: 0, left: 0, removals: 0, orders: 0})
             function includeSafe() { chooseCalls++; }
             function selectNone() { chooseCalls++; }
             function undoLastOperation() {}
             function rememberExport() { rememberCalls++; }
+        }
+    }
+
+    // #616: in a narrow window the counts, the link and the buttons go below
+    // each other and onto more lines, all of them inside the page.
+    function cleanup() {
+        SystemFontMetrics.generalPointSizeOverride = 0;
+    }
+    function test_controlsFitANarrowWindow_data() {
+        return NarrowWindow.windows();
+    }
+    function test_controlsFitANarrowWindow(data) {
+        const fake = createTemporaryObject(matchingControllerComponent, testCase,
+                                           {rows: stickFixture.emptyExportSyncRows(), proposalEmpty: false, canUndo: true,
+                                            canStage: true, cuesDiffer: true, canRememberExport: true, checkedCount: 1160,
+                                            conflictCount: 1246, safeCounts: {safe: 1160, left: 12, removals: 0, orders: 0},
+                                            categoryCounts: {newTracks: 797},
+                                            legendTexts: {newTracks: "779 tracks moved between playlists, 1 rating, comment or "
+                                                                     + "genre changed, 17 tracks' cues changed"}});
+        const page = createTemporaryObject(pageComponent, testCase, {controller: fake});
+        verify(page !== null);
+        NarrowWindow.show(testCase, page, SystemFontMetrics, data);
+        compare(NarrowWindow.settledProblems(testCase, page,
+                    ["explanationLabel", "legendText", "checkedFigure", "conflictFigure", "syncCuePointsLink",
+                     "undoLastSaveButton", "selectNoneButton", "safeButton", "rememberExportText", "rememberExportButton",
+                     "overviewLegendText"], Theme.pageMargin), "");
+        const row = findChild(page.header, "summaryRow");
+        if (data.width < 620) {
+            compare(row.fits, false, "the buttons are below the counts");
+        }
+        if (!row.fits) {
+            for (const name of ["checkedFigure", "syncCuePointsLink", "undoLastSaveButton", "rememberExportText"]) {
+                compare(findChild(page.header, name).mapToItem(page, 0, 0).x, Theme.pageMargin, name + " is on the left line");
+            }
+        }
+        if (data.width < 620 && screenshotDir && screenshotDir.length > 0) {
+            grabImage(page).save(screenshotDir + "/rekordbox-export-sync-page-narrow-" + data.width
+                                 + (data.points > 0 ? "-large" : "") + ".png");
         }
     }
 
