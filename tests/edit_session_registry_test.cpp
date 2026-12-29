@@ -791,6 +791,7 @@ int main(int argc, char **argv)
         assert(session->stage(change()));
         there->filesystemUuid = "B";
         QString error = summaryOf(session, [&] { session->save(); }).value("error").toString();
+        assert(error.contains(QStringLiteral("the same card reader or adapter")));
         assert(error.contains(QStringLiteral("not USB stick MAIN")) && error.contains(QStringLiteral("Nothing was written")));
         assert(contentOf(pdb) == "before" && session->dirty() && !session->writing());
         there->filesystemUuid = "A";

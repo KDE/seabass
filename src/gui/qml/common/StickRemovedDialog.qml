@@ -73,7 +73,8 @@ SeabassDialog {
         color: dialog.present ? Theme.good : Theme.textMuted
         font.pointSize: Theme.fontSmall
         text: {
-            if (!dialog.present) return "Waiting for the stick to be plugged back in...";
+            if (!dialog.present) return "Waiting for the stick to be plugged back in... A memory card or a disk has "
+                + "to go back in the same card reader or adapter.";
             switch (dialog.strength) {
             case "hardware": return "The same stick is back (verified by its serial number).";
             case "filesystem": return "The same stick is back (matched by its filesystem id).";

@@ -359,6 +359,8 @@ TestCase {
         verify(findByObjectName(dialog, "messageLabel").text.indexOf("USB Stick A3 has been removed while editing.") === 0);
         var understood = findByObjectName(dialog, "understoodButton");
         compare(understood.enabled, false);
+        // A card is told again only in the reader it was in (#626).
+        verify(findByObjectName(dialog, "presenceLabel").text.indexOf("same card reader or adapter") > 0);
         shot(testCase, "stick-removed-dialog");
 
         session.stickPresent = true;

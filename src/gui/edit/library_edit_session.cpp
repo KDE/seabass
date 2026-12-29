@@ -491,7 +491,8 @@ void LibraryEditSession::save()
                          {"undo", undoing},
                          {"cancelled", false},
                          {"error", QStringLiteral("Not saved: the stick that is there now is not %1. Nothing was written. "
-                                                  "Plug that stick back in and save again, or discard these changes and "
+                                                  "Plug that stick back in, in the same card reader or adapter, and "
+                                                  "save again, or discard these changes and "
                                                   "open the stick that is there from the stick list.")
                                        .arg(stick)}};
         if (undoing) {
