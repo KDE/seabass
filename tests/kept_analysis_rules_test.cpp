@@ -31,7 +31,8 @@
 //     ledger's entry and the beat grid ledger's line to the new name;
 //     Free Up Space sees the track on the stick; Undo takes it all back;
 //     relinked again, Analyse again keeps the original and Restore puts
-//     it back at the new name.
+//     it back at the new name, though the relink moved its analysis files
+//     to another folder (#551).
 //  6. A Seabass grid known only by another track's ledger entry, or only
 //     by another kept entry's head, is not kept as an original.
 //  7. The audio file's size: changed with a grid Seabass knows, the kept
@@ -98,6 +99,12 @@
 //     kept earlier stays byte for byte and can be restored, and a set whose
 //     .2EX alone is damaged is kept without it.
 //
+// 28. Library Health moves the track's analysis files to the folder
+//     players look in (#551): the kept original is not written, and goes
+//     back at the new place, also with the old files still there, as a
+//     save cut off leaves them. Undo of the move: it goes back at the old
+//     one. A file there that names another track: refused.
+//
 // KEPT_RULES_CASE=<n>[,<n>...] runs those cases alone, after the import of
 // their playlists only. ctest runs the cases in several entries
 // (CMakeLists.txt).
@@ -127,6 +134,8 @@
 #include "gui/edit/changes/add_cue_change.hpp"
 #include "gui/edit/changes/analysis_ledger_record.hpp"
 #include "gui/edit/changes/copy_analysis_change.hpp"
+#include "gui/edit/changes/fix_analysis_folder_change.hpp"
+#include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/kept_analysis_save.hpp"
 #include "gui/edit/changes/moved_file_changes.hpp"
 #include "gui/edit/changes/reanalyse_track_change.hpp"
@@ -551,7 +560,7 @@ int main(int argc, char **argv)
         {"RelinkSave", {"k three.wav"}}, {"TwoFiles", {"t one.wav"}}, {"RelinkHalf", {"k four.wav"}},
         {"CueMoved", {"u seven.wav", "u eight.wav", "u nine.wav"}}, {"CueSplit", {"v one.wav"}},
         {"CueMixed", {"x one.wav", "x two.wav"}}, {"HarmNone", {"h one.wav"}}, {"HarmKept", {"h two.wav"}},
-        {"HarmTwoEx", {"h three.wav"}}};
+        {"HarmTwoEx", {"h three.wav"}}, {"Folder", {"f one.wav"}}};
     // The playlists each case works on: only those of the cases run are
     // imported (the import is most of a case's time).
     const std::map<std::string, std::vector<int>> casesOf{
@@ -561,7 +570,7 @@ int main(int argc, char **argv)
         {"CueEdit", {13}}, {"CueNudge", {13}}, {"CueMem", {13}}, {"CueHit", {13}}, {"EngineAlone", {14}},
         {"Relink", {15}}, {"Lost", {16}}, {"Broken", {17}}, {"NoRecord", {18}}, {"EngineCopied", {19}},
         {"Menu", {20}}, {"RelinkRb", {21}}, {"RelinkSave", {22}}, {"TwoFiles", {23}}, {"RelinkHalf", {24}}, {"CueMoved", {25}}, {"CueSplit", {25}},
-        {"CueMixed", {25}}, {"HarmNone", {26}}, {"HarmKept", {26}}, {"HarmTwoEx", {26}}};
+        {"CueMixed", {25}}, {"HarmNone", {26}}, {"HarmKept", {26}}, {"HarmTwoEx", {26}}, {"Folder", {28}}};
     const auto wanted = [&](const std::string &playlist) {
         const auto of = casesOf.find(playlist);
         require(of != casesOf.end(), playlist + " belongs to a case");
@@ -988,6 +997,7 @@ int main(int argc, char **argv)
         require(relinkRefusalFor(pioneer, finding, file.filePath).empty(),
                 "5: the relink can be offered: " + relinkRefusalFor(pioneer, finding, file.filePath));
         const std::string keptBytes = bytesOf(keptFile(oldKey));
+        const fs::path oldDat = anlzOf("m one.wav", "DAT");
         const auto relink = [&](const std::string &what) {
             require(session->stage(std::make_unique<RelinkMovedFileChange>(pioneer, engine, finding, file)),
                     "5: the relink is staged");
@@ -1017,14 +1027,22 @@ int main(int argc, char **argv)
                 "5: Undo of the relink puts the kept original and the ledgers back under the old name");
         relink("5: the relink again");
         // Analyse again at the new name: Seabass's grid, the original stays.
+        require(anlzOf("m won.wav", "DAT") != oldDat && !fs::exists(oldDat), "5: the relink moved the analysis files");
         const std::string carriedBytes = bytesOf(keptFile(newKey));
         analyseAgainStaged(QStringLiteral("Move"), "Analyse again of " + std::string("Move"));
-        savedClean("5: Analyse again at the new name");
+        const QString again = savedClean("5: Analyse again at the new name").value("notes").toString();
+        require(!again.contains(QStringLiteral("not analysed again")),
+                "5: Analyse again takes the track at the new name: " + again.toStdString());
         require(bytesOf(keptFile(newKey)) == carriedBytes, "5: Analyse again at the new name keeps the original as it is");
         require(restore(QStringLiteral("Move")).value("staged").toInt() == 1, "5: the restore is staged");
         savedClean("5: the restore at the new name");
         invalidate();
         require(gridOf("m won.wav") == original, "5: the original grid is back at the new name");
+        for (const char *extension : {"DAT", "EXT"}) {
+            require(anlzNamesPlace(bytesOf(anlzOf("m won.wav", extension)),
+                                   "/Contents/UnknownArtist/kept_analysis_rules_computer/m won.wav"),
+                    std::string("5: and the .") + extension + " put back names the file by its new name");
+        }
         std::cout << "case 5 (a relink carries the kept original and both ledgers; Undo takes them back) OK\n";
     }
 
@@ -2489,6 +2507,97 @@ int main(int argc, char **argv)
                 "12: nothing staged, nothing removed");
         registry->lockStore().forceRemove(libraryId.toStdString());
         std::cout << "case 12 (Free Up Space: every group unticked; a held lock refuses the tick and is reported) OK\n";
+    }
+
+    // 28. Library Health's move to the folder players look in.
+    if (runs(28)) {
+        const std::string name = "f one.wav";
+        const std::string key = keyOf(name);
+        const std::string place = "/Contents/UnknownArtist/kept_analysis_rules_computer/" + name;
+        const fs::path right = anlzOf(name, "DAT").parent_path();
+        const auto [wrongDat, wrong] = copyAnalysisOf(name, "00000028");
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(pdbFile);
+            std::string refusal;
+            require(rows.setTrackAnalyzePath(pdbId(name), wrongDat, &refusal) && rows.commit(),
+                    "28: export.pdb names the wrong folder: " + refusal);
+        }
+        pointOneLibraryOf(name, wrongDat);
+        fs::remove_all(right);
+        const std::string original = exportOver(name, 45);
+        analyseAgainStaged(QStringLiteral("Folder"), "28: Analyse again");
+        savedClean("28: Analyse again");
+        invalidate();
+        require(gridOf(name) != original && keptOf(key).entry.files.at(0).datPath == wrongDat,
+                "28: the original is kept from the wrong folder");
+        const std::string keptBytes = bytesOf(keptFile(key));
+        std::map<std::string, std::string> oldFiles;
+        for (const char *extension : {"DAT", "EXT", "2EX"}) {
+            if (const fs::path file = anlzOf(name, extension); fs::exists(file)) {
+                oldFiles[pathToUtf8(file)] = bytesOf(file);
+            }
+        }
+        const auto move = [&](const std::string &what) {
+            AnalysisFolderFix fix;
+            fix.trackPath = place;
+            fix.oldDat = wrongDat;
+            fix.rekordbox = true;
+            fix.oneLibrary = true;
+            fix.name = QStringLiteral("f one");
+            require(session->stage(std::make_unique<FixAnalysisFolderChange>(pioneer, std::vector{fix})), what + " is staged");
+            savedClean(what);
+            invalidate();
+            require(anlzOf(name, "DAT").parent_path() == right && !fs::exists(wrong), what + ": the files are moved");
+            require(bytesOf(keptFile(key)) == keptBytes, what + ": the kept original is as it was");
+        };
+        const auto restored = [&](const std::string &what) {
+            const QVariantMap staged = restore(QStringLiteral("Folder"));
+            const QVariantList left = staged.value("leftAlone").toList();
+            require(staged.value("staged").toInt() == 1,
+                    what + ": the restore is staged: "
+                        + (left.isEmpty() ? std::string() : left[0].toMap().value("why").toString().toStdString()));
+            savedClean(what);
+            invalidate();
+            require(gridOf(name) == original && !fs::exists(keptFile(key)), what + ": the original is back");
+            for (const char *extension : {"DAT", "EXT"}) {
+                require(anlzNamesPlace(bytesOf(anlzOf(name, extension)), place), what + ": the files name the track");
+            }
+        };
+        move("28: the move");
+        undoNow();
+        invalidate();
+        require(anlzOf(name, "DAT") == wrong && bytesOf(keptFile(key)) == keptBytes,
+                "28: Undo of the move: the rows name the old files again, as the kept original does");
+        restored("28: the restore after Undo");
+        undoNow();
+        invalidate();
+        require(bytesOf(keptFile(key)) == keptBytes, "28: Undo of the restore keeps the original again");
+        move("28: the move again");
+        // Cut off before the old files went: they are there beside the new.
+        for (const auto &[file, bytes] : oldFiles) {
+            writeBytes(pathFromUtf8(file), bytes);
+        }
+        const fs::path newDat = anlzOf(name, "DAT");
+        const std::string moved = bytesOf(newDat);
+        const auto others = withAnlzPlace(moved, "/Contents/UnknownArtist/kept_analysis_rules_computer/f two.wav");
+        require(others.has_value(), "28: a file that names another track is made");
+        writeBytes(newDat, *others);
+        invalidate();
+        const QVariantList left = restore(QStringLiteral("Folder")).value("leftAlone").toList();
+        require(left.size() == 1
+                    && left[0].toMap().value("why").toString().contains(QStringLiteral("its rows name other analysis files (")),
+                "28: a file there that names another track is not the one kept");
+        writeBytes(newDat, moved);
+        invalidate();
+        analyseAgainStaged(QStringLiteral("Folder"), "28: Analyse again after the move");
+        const QString again = savedClean("28: Analyse again after the move").value("notes").toString();
+        require(!again.contains(QStringLiteral("not analysed again")) && bytesOf(keptFile(key)) == keptBytes,
+                "28: Analyse again takes the track and leaves its original: " + again.toStdString());
+        restored("28: the restore after the move");
+        for (const auto &[file, bytes] : oldFiles) {
+            require(bytesOf(pathFromUtf8(file)) == bytes, "28: the old files are not written");
+        }
+        std::cout << "case 28 (the kept original goes back after Library Health moved the analysis files) OK\n";
     }
 
     // 13. #423: a kept file read whole and found bad is offered for removal,

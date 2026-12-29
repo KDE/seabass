@@ -21,6 +21,7 @@
 #include "gui/edit/changes/copy_analysis_change.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/changes/edited_file.hpp"
+#include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/kept_analysis_save.hpp"
 #include "gui/edit/changes/reanalyse_track_change.hpp"
 #include "gui/edit/format_write_session.hpp"
@@ -731,6 +732,9 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
             }
             record = recorded.record;
             kept = found.entry;
+            // Where the rows named them when the restore was staged; each
+            // row is held against it below.
+            keptFollowsItsTrack(*kept, m_keptDatPaths, m_stickPath, stickRoot);
             std::error_code ec;
             const std::uintmax_t size = fs::file_size(pathFromUtf8(m_audioFile), ec);
             if (ec || size != kept->audioFileSize) {
@@ -850,7 +854,22 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
                 }
                 const AnlzFile original = AnlzFile::fromBytes(*set.dat, "the kept " + set.datPath);
                 if (sectionOf(*dat.current, Ppth) != sectionOf(original, Ppth)) {
-                    return refuse(set.datPath + " names another audio file now than when it was kept");
+                    // Moved with the track, it names the track's place now,
+                    // and what goes back has to name it too (#551).
+                    const std::optional<std::string> place = anlzPlaceOf(dat.current->toBytes());
+                    if (!place || application::normalizedPathKey(*place) != application::normalizedPathKey(m_stickPath)) {
+                        return refuse(set.datPath + " names another audio file now than when it was kept");
+                    }
+                    for (std::size_t i = filesBack.size() - 3; i < filesBack.size(); ++i) {
+                        if (!filesBack[i].bytes) {
+                            continue;
+                        }
+                        filesBack[i].bytes = withAnlzPlace(*filesBack[i].bytes, *place);
+                        if (!filesBack[i].bytes) {
+                            return refuse("the track's path " + *place + " cannot be written into the kept "
+                                          + pathToUtf8(pathFromUtf8(filesBack[i].path).filename()));
+                        }
+                    }
                 }
                 // Each file against its own kept original.
                 const std::string gridNow = infrastructure::rekordbox::pqtzGridFingerprint(*dat.current);

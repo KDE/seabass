@@ -1984,7 +1984,20 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
         std::optional<infrastructure::local::KeptRekordboxRecord> keptRecord;
         if (!toWrite.empty() && !key.empty()) {
             auto &keptStore = saveKeptRekordboxStore(ctx, stickRoot);
-            const auto found = keptStore.find(key);
+            auto found = keptStore.find(key);
+            if (found.status == infrastructure::local::KeptRekordboxAnalysisLookup::Status::Found) {
+                std::vector<std::string> rowDats;
+                bool allKnown = true;
+                for (const auto *rows : {&deviceLibraryRows, &oneLibraryRows}) {
+                    for (const RowCues &row : *rows) {
+                        rowDats.push_back(row.analysisFile);
+                        allKnown = allKnown && !(row.unreadable && row.analysisFile.empty());
+                    }
+                }
+                if (allKnown) {
+                    keptFollowsItsTrack(found.entry, rowDats, m_stickPath, stickRoot);
+                }
+            }
             if (found.status == infrastructure::local::KeptRekordboxAnalysisLookup::Status::Damaged) {
                 leftAlone("left as it is, nothing written: what Seabass kept of rekordbox's analysis of it cannot "
                           "be read (" + found.error + "), and the analysis there now is not replaced while it "

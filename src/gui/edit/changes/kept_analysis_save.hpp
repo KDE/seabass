@@ -35,6 +35,18 @@ class SaveContext;
 std::string keptRekordboxAnalysisFileOf(const std::string &stickRoot, const std::string &ledgerKey);
 std::string keptRekordboxRecordFileOf(const std::string &stickRoot, const std::string &ledgerKey);
 
+// Seabass moves a track's analysis files to the folder players look in
+// (Library Health, a relink, #551), and the kept original goes on naming
+// the place they had: it is not written then, so an undo or a save cut
+// off leaves nothing of it to mend. Here `kept` is given the place the
+// track's rows name (`rowDats`, those of all its rows), in memory, where
+// that is certain: one kept file no row names, one file named that was not
+// kept, in the folder of the track's path `stickPath` ("/Contents/...") and
+// naming that track itself. Otherwise false, and `kept` as it was. The
+// kept bytes stay as they are.
+bool keptFollowsItsTrack(infrastructure::local::KeptRekordboxAnalysis &kept, const std::vector<std::string> &rowDats,
+                         const std::string &stickPath, const std::string &stickRoot);
+
 // The save's store on the stick: every file it creates, replaces or
 // removes is backed up first (or noted absent) and protected for the
 // change, so a change or a save that fails puts it back as it was. After

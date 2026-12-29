@@ -446,7 +446,7 @@ PreparedAnalysisRestore prepareAnalysisRestore(const AnalysisRestoreRequest &req
             continue;
         }
         using Status = infrastructure::local::KeptRekordboxAnalysisLookup::Status;
-        const auto found = stick.pioneerRoot.isEmpty() ? infrastructure::local::KeptRekordboxAnalysisLookup{}
+        auto found = stick.pioneerRoot.isEmpty() ? infrastructure::local::KeptRekordboxAnalysisLookup{}
                                                        : rekordboxKept.find(key);
         // Only a track Analyse again kept rekordbox's analysis of: the
         // player's analysis that Beat Grids & Waveforms kept alone has its
@@ -475,6 +475,7 @@ PreparedAnalysisRestore prepareAnalysisRestore(const AnalysisRestoreRequest &req
                                           + recorded.error + ")"});
             continue;
         }
+        keptFollowsItsTrack(found.entry, file.analysisFiles, stickPath, pathToUtf8(stick.root));
         // A grid changed outside Seabass since the original was kept is
         // never written over: such a track is left as it is, not staged.
         if (const std::string changed = changedOutsideIn(found.entry, recorded.record, stick.root, seabassGrids);

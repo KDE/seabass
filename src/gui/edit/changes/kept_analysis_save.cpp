@@ -17,12 +17,16 @@
 
 #include "application/path_key.hpp"
 #include "infrastructure/paths/file_times.hpp"
+#include "gui/edit/changes/analysis_folder_move.hpp"
+#include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
 #include "infrastructure/local/kept_rekordbox_analysis_file.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/whole_file.hpp"
 #include "storageprobe/disk_space.hpp"
 
 namespace seabass::gui
@@ -61,6 +65,40 @@ std::string keptRekordboxRecordFileOf(const std::string &stickRoot, const std::s
     return ledgerKey.empty() || stickRoot.empty()
                ? std::string()
                : pathToUtf8(infrastructure::local::keptRekordboxRecordFile(pathFromUtf8(stickRoot), ledgerKey));
+}
+
+bool keptFollowsItsTrack(infrastructure::local::KeptRekordboxAnalysis &kept, const std::vector<std::string> &rowDats,
+                         const std::string &stickPath, const std::string &stickRoot)
+{
+    const auto key = [](const std::string &path) { return application::normalizedPathKey(path); };
+    std::map<std::string, std::string> notKept;  // by key, as a row spells it
+    for (const std::string &dat : rowDats) {
+        if (dat.size() > 1 && dat.front() == '/') {
+            notKept.emplace(key(dat), dat);
+        }
+    }
+    infrastructure::local::KeptAnlzFileSet *unnamed = nullptr;
+    for (auto &set : kept.files) {
+        if (notKept.erase(key(set.datPath)) > 0) {
+            continue;
+        }
+        if (unnamed != nullptr) {
+            return false;
+        }
+        unnamed = &set;
+    }
+    if (unnamed == nullptr || !unnamed->dat || notKept.size() != 1) {
+        return false;
+    }
+    const std::string &dat = notKept.begin()->second;
+    const auto bytes = infrastructure::readWholeFile(
+        infrastructure::longPathSafe(pathFromUtf8(stickRoot) / pathFromUtf8(dat.substr(1))));
+    const std::optional<std::string> place = bytes ? anlzPlaceOf(*bytes) : std::nullopt;
+    if (!place || key(*place) != key(stickPath) || !analysisInItsFolder(dat, *place)) {
+        return false;
+    }
+    unnamed->datPath = dat;
+    return true;
 }
 
 infrastructure::local::StickKeptRekordboxAnalysisStore &saveKeptRekordboxStore(SaveContext &ctx,
