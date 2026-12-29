@@ -841,8 +841,20 @@ int main()
             check(result.warning.contains(logStays(QStringLiteral("the Engine library"))),
                   what + ": and that is said: " + result.warning.toStdString());
         }
+        // Nothing the save keeps vouches for m.db as its own.
         const std::string key = application::normalizedPathKey(pathToUtf8(stick.db));
-        const SaveLoopResult undone = stick.save({std::make_shared<RestoreBackupsChange>(result.backups, keptForUndo(result))});
+        const UndoFingerprints kept = keptForUndo(result);
+        const auto fingerprint = kept.find(key);
+        check(fingerprint == kept.end()
+                  || infrastructure::compareUndoFingerprintWithFile(fingerprint->second, stick.db)
+                         != infrastructure::UndoFingerprintVerdict::Same,
+              what + ": no fingerprint for Undo vouches for m.db as the save's");
+        const auto whole = infrastructure::undoWholeHashOfFile(stick.db);
+        const auto written = result.cutOffWrites.wholes.find(key);
+        check(whole && (written == result.cutOffWrites.wholes.end()
+                        || std::find(written->second.begin(), written->second.end(), *whole) == written->second.end()),
+              what + ": nor does the record of what the save wrote");
+        const SaveLoopResult undone = stick.save({std::make_shared<RestoreBackupsChange>(result.backups, kept)});
         check(!undone.error.isEmpty() && undone.undoAsk.contains(key), what + ": Undo Last Save asks first: " + undone.error.toStdString());
         check(read(stick.db) == expected, what + ": and leaves m.db until then");
     }
