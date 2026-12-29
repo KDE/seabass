@@ -3052,6 +3052,12 @@ void LibraryEditSession::onSaveFinished()
                        result.cancelled || m_cancelRequested, false);
             return;
         }
+        if (!restored && result.undoOtherLibrary && !why.isEmpty()) {
+            // It says what to do itself: the stick is there (#640).
+            endCarryOn(QStringLiteral("Seabass could not first put back what the save that did not finish had written: %1").arg(why),
+                       result.cancelled || m_cancelRequested, false);
+            return;
+        }
         endCarryOn(why.isEmpty()
                        ? QString()
                        : QStringLiteral("Seabass could not first put back what the save that did not finish had "

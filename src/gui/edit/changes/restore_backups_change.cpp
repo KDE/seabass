@@ -1069,6 +1069,14 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverOtherLibraries(Sav
         }
         ctx.log().record("undo: refused, " + pathToUtf8(library.database) + " was not part of that save and cannot be read: " + why);
         ctx.setUndoRefusal(SaveContext::UndoRefusal::OtherLibrary);
+        if (m_keepWrittenTimes) {
+            return ChangeOutcome::failure(
+                QStringLiteral("it would first remove the %1 that save copied, and could not read %2 on %3 to see whether it uses "
+                               "%4. Nothing was changed. Close any other program that has it open, then press Carry On again. If "
+                               "that does not help, discard your changes: the stick then stays as it is now")
+                    .arg(songs.size() == 1 ? QStringLiteral("song") : QStringLiteral("%1 songs").arg(songs.size()), library.name,
+                         on, songs.size() == 1 ? QStringLiteral("it") : QStringLiteral("them")));
+        }
         return ChangeOutcome::failure(
             QStringLiteral("Undo Last Save did not restore anything: it would remove the %1 that save copied, and Seabass could "
                            "not read %2 on %3 to see whether it uses %4. Close any other program that has it open, then press Undo "
@@ -1086,6 +1094,15 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverOtherLibraries(Sav
         }
         const infrastructure::Looked there = infrastructure::lookAt(library.database);
         if (there.notThere()) {
+            // Engine 1.x keeps its database elsewhere, and Seabass reads none
+            // of those: said in the log, once, and nothing more. The person
+            // can't do anything about it.
+            const fs::path root = pathFromUtf8(library.folder).parent_path();
+            if (library.format == Format::Engine && infrastructure::engine::hasOnlyEngine1x(root)
+                && read.emplace(library.folder, infrastructure::StickDatabaseStamp{}).second) {
+                ctx.log().record("undo: the Engine 1.x library in " + library.folder
+                                 + " was not looked into for the song(s) this removes, Seabass does not read that version");
+            }
             continue;
         }
         if (!there.isFile()) {
@@ -1143,6 +1160,16 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverOtherLibraries(Sav
             ctx.setUndoRefusal(SaveContext::UndoRefusal::OtherLibrary);
             const bool one = listed.size() == 1;
             const QString first = QString::fromStdString(pathToUtf8(pathFromUtf8(*listed.begin()).filename()));
+            if (m_keepWrittenTimes) {
+                return ChangeOutcome::failure(
+                    QStringLiteral("it would first remove %1 from %2, and %3 there uses %4 too. That library was not part of "
+                                   "that save, so it could be left without %5. Nothing was changed. To keep the stick as it "
+                                   "is now, discard your changes")
+                        .arg(one ? QStringLiteral("\u201c%1\u201d").arg(first)
+                                 : QStringLiteral("%1 songs, \u201c%2\u201d for one,").arg(listed.size()).arg(first),
+                             on, library.name, one ? QStringLiteral("it") : QStringLiteral("them"),
+                             one ? QStringLiteral("its file") : QStringLiteral("their files")));
+            }
             return ChangeOutcome::failure(
                 QStringLiteral("Undo Last Save did not restore anything: it would remove %1 from %2, and %3 there uses %4 "
                                "too. That library was not part of that save, so it would be left without %5. To take %4 off "
@@ -1503,10 +1530,10 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
     // (#413): compared here, under this save's lock, and restored right
     // after without letting go of it.
     auto newerWork = refusalOverNewerWork(ctx);
-    // Before a question is asked: a yes to it would not help. Not for Carry
-    // On's put-back, whose save copies the songs again right after.
+    // Before a question is asked: a yes to it would not help. Carry On's
+    // put-back too: its save copies the songs again, but can stop before that.
     LibrariesRead otherLibraries;
-    if (!m_keepWrittenTimes && (!newerWork || ctx.undoRefusal() == SaveContext::UndoRefusal::AskFirst)) {
+    if (!newerWork || ctx.undoRefusal() == SaveContext::UndoRefusal::AskFirst) {
         if (auto refusal = refusalOverOtherLibraries(ctx, otherLibraries)) {
             return std::move(*refusal);
         }
@@ -1666,10 +1693,8 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
             return refuse(std::move(*refusal));
         }
     }
-    if (!m_keepWrittenTimes) {
-        if (auto refusal = refusalOverOtherLibraries(ctx, otherLibraries)) {
-            return refuse(std::move(*refusal));
-        }
+    if (auto refusal = refusalOverOtherLibraries(ctx, otherLibraries)) {
+        return refuse(std::move(*refusal));
     }
     // Closed or pulled halfway, this undo is offered again (#271). With a
     // damaged file, only once the backups are checked, below.
@@ -1770,6 +1795,11 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
                 return !ctx.cancel().cancelled();
             }, &refusedAt);
             if (checksOut) {
+                // That took a while too, and it is the last moment with
+                // nothing written.
+                if (auto refusal = refusalOverOtherLibraries(ctx, otherLibraries)) {
+                    return refuse(std::move(*refusal));
+                }
                 if (!ctx.noteUndoInProgress(ids, m_lookAtNote || m_keepWrittenTimes)) {
                     return refuse(refusalWithoutNote(ctx));
                 }
