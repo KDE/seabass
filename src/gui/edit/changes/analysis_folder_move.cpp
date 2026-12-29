@@ -849,18 +849,30 @@ void removeLanded(SaveContext &ctx, const std::vector<OldAnalysisSets::Set> &set
     // only after this. Its own rows may name the old files. Asked again
     // before each file: a removal can wait for one another program has
     // open, and a library written in that wait counts the same (S15).
-    const auto othersWrote = [&ctx](const std::string &stickRoot) {
+    // A database it had open may have been changed with nothing to prove it
+    // (#543): the files stay as well, and what is said claims no more.
+    bool proven = false;
+    const auto othersWrote = [&ctx, &proven](const std::string &stickRoot) {
         const fs::path pioneer = seabass::pathFromUtf8(stickRoot) / "PIONEER";
-        return ctx.changedByOthers(seabass::pathToUtf8(pioneer / "rekordbox" / "export.pdb"))
-            || ctx.changedByOthers(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(seabass::pathToUtf8(pioneer)));
+        bool wrote = false;
+        for (const std::string &library : {seabass::pathToUtf8(pioneer / "rekordbox" / "export.pdb"),
+                                           infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(seabass::pathToUtf8(pioneer))}) {
+            const bool its = ctx.changedByOthers(library);
+            wrote = wrote || its;
+            proven = proven || (its && !ctx.onlyMayHaveChanged({library}));
+        }
+        return wrote;
     };
     const auto keepTheRest = [&](std::size_t from) {
         for (std::size_t i = from; i < landed.size(); ++i) {
-            ctx.log().record(landed[i]->label + ": " + landed[i]->dat + " stays: another program changed a library of the stick during the save");
+            ctx.log().record(landed[i]->label + ": " + landed[i]->dat + " stays: another program "
+                             + (proven ? "changed a library of the stick during the save"
+                                       : "had a library of the stick open during the save and may have changed it"));
         }
-        ctx.addSummaryNote(QStringLiteral("Another program changed the stick's library during this save, so the old "
-                                          "analysis files of the songs moved stay where they were: its entries may "
-                                          "still name them."));
+        ctx.addSummaryNote((proven ? QStringLiteral("Another program changed the stick's library during this save")
+                                   : QStringLiteral("Another program had the stick's library open during this save and may have changed it"))
+                           + QStringLiteral(", so the old analysis files of the songs moved stay where they were: its "
+                                            "entries may still name them."));
     };
     for (const auto *set : landed) {
         if (othersWrote(set->stickRoot)) {
