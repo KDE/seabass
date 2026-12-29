@@ -924,8 +924,10 @@ bool TrackImportController::attachSession(const QString &rekordboxPath, const QS
                     pumpSoon();  // taken back elsewhere: the next offer's turn
                 }
                 // A new analysis taken back elsewhere is no longer waiting.
+                const QStringList ids = m_session->pendingIds();
+                const std::set<QString> pending(ids.begin(), ids.end());
                 const std::size_t reanalysed = m_reanalysed.size();
-                std::erase_if(m_reanalysed, [this](const auto &entry) { return !m_session->hasChange(entry.first); });
+                std::erase_if(m_reanalysed, [&](const auto &entry) { return pending.count(entry.first) == 0; });
                 if (m_reanalysed.size() != reanalysed) {
                     ++m_pendingRevision;
                     emit pendingChanged();
@@ -937,7 +939,7 @@ bool TrackImportController::attachSession(const QString &rekordboxPath, const QS
                 int tracks = 0;
                 std::set<QString> still;
                 for (const QString &id : m_staged) {
-                    if (m_session->hasChange(id)) {
+                    if (pending.count(id) > 0) {
                         still.insert(id);
                         tracks += m_stagedImports.count(id) > 0 ? 1 : 0;
                     }
@@ -3128,53 +3130,81 @@ int TrackImportController::trackCountChange(const QString &playlist) const
 
 bool TrackImportController::dropStagedTrack(const QString &changeId)
 {
+    return dropStagedTracks({changeId});
+}
+
+bool TrackImportController::dropStagedTracks(const QStringList &changeIds)
+{
     setErrorSource(QStringLiteral("import"));
     setErrorMessage({});
-    if (!m_session || m_session->writing() || m_staged.count(changeId) == 0) {
+    if (!m_session || m_session->writing()) {
         return false;
     }
+    const std::set<QString> asked(changeIds.begin(), changeIds.end());
     std::vector<std::shared_ptr<PendingChange>> batch;
-    std::shared_ptr<PendingChange> picked;
-    for (const auto &change : m_session->pendingChanges()) {
-        if (m_staged.count(change->id()) > 0) {
-            batch.push_back(change);
-            if (change->id() == changeId) {
-                picked = change;
-            }
-        }
-    }
+    std::vector<std::shared_ptr<PendingChange>> picked;
     // What goes: a new track's import with what shares its unit (its
     // playlist entry), or the entry of a track the stick has.
-    QStringList ids;
-    QString unitKey;
-    std::string file;
-    if (const auto import = std::dynamic_pointer_cast<ImportTrackChange>(picked)) {
-        unitKey = import->unitKeys().last();
-        file = import->destinationFile();
-        for (const auto &change : batch) {
-            if (change == picked
-                || (std::dynamic_pointer_cast<AddToPlaylistChange>(change) && change->unitKeys().contains(unitKey))) {
-                ids << change->id();
-            }
-        }
-    } else if (const auto entry = std::dynamic_pointer_cast<AddToPlaylistChange>(picked)) {
-        file = entry->filePath();
-        ids << entry->id();
-    } else {
-        return false;
-    }
-    // What stays: is there still a track in the batch?
-    std::shared_ptr<ImportTrackChange> nextImport;
-    bool anyLeft = false;
-    for (const auto &change : batch) {
-        if (ids.contains(change->id())) {
+    std::set<QString> going;
+    std::set<QString> unitKeys;
+    std::set<std::string> files;
+    for (const auto &change : m_session->pendingChanges()) {
+        const QString id = change->id();
+        if (m_staged.count(id) == 0) {
             continue;
         }
-        const auto import = std::dynamic_pointer_cast<ImportTrackChange>(change);
-        if (import && !nextImport) {
-            nextImport = import;
+        batch.push_back(change);
+        if (asked.count(id) == 0) {
+            continue;
         }
-        anyLeft = anyLeft || import || std::dynamic_pointer_cast<AddToPlaylistChange>(change);
+        if (const auto import = std::dynamic_pointer_cast<ImportTrackChange>(change)) {
+            unitKeys.insert(import->unitKeys().last());
+            files.insert(import->destinationFile());
+        } else if (const auto entry = std::dynamic_pointer_cast<AddToPlaylistChange>(change)) {
+            files.insert(entry->filePath());
+        } else {
+            continue;
+        }
+        going.insert(id);
+        picked.push_back(change);
+    }
+    if (picked.empty()) {
+        return false;
+    }
+    const auto goesWithItsImport = [&unitKeys](const PendingChange &change) {
+        const QStringList keys = change.unitKeys();
+        return std::any_of(keys.begin(), keys.end(), [&](const QString &key) { return unitKeys.count(key) > 0; });
+    };
+    for (const auto &change : batch) {
+        if (std::dynamic_pointer_cast<AddToPlaylistChange>(change) && goesWithItsImport(*change)) {
+            going.insert(change->id());
+        }
+    }
+    // What stays: is there still a track in the batch? And every entry, by
+    // the units it is in.
+    QString nextImport;
+    std::set<QString> importsLeft;
+    std::map<QString, std::vector<std::shared_ptr<PendingChange>>> entriesOf;
+    bool anyLeft = false;
+    for (const auto &change : batch) {
+        const auto import = std::dynamic_pointer_cast<ImportTrackChange>(change);
+        const bool entry = std::dynamic_pointer_cast<AddToPlaylistChange>(change) != nullptr;
+        if (entry) {
+            for (const QString &key : change->unitKeys()) {
+                entriesOf[key].push_back(change);
+            }
+        }
+        if (going.count(change->id()) > 0) {
+            continue;
+        }
+        if (import) {
+            const QString key = import->unitKeys().last();
+            importsLeft.insert(key);
+            if (nextImport.isEmpty()) {
+                nextImport = key;
+            }
+        }
+        anyLeft = anyLeft || import || entry;
     }
     // The playlists made for the folder's playlist files (#461), each one
     // unit with its entries: one left with no entry goes too, and the page
@@ -3187,46 +3217,37 @@ bool TrackImportController::dropStagedTrack(const QString &changeId)
     std::set<QString> foundMade;
     for (const auto &change : batch) {
         const auto made = std::dynamic_pointer_cast<CreatePlaylistChange>(change);
-        if (!made) {
-            continue;
-        }
-        std::vector<std::shared_ptr<PendingChange>> entries;
-        bool itsOwn = false;
-        for (const auto &other : batch) {
-            if (std::dynamic_pointer_cast<AddToPlaylistChange>(other) && other->unitKeys().contains(made->id())) {
-                itsOwn = true;
-                if (!ids.contains(other->id())) {
-                    entries.push_back(other);
-                }
-            }
-        }
-        if (!itsOwn) {
+        const auto its = made ? entriesOf.find(made->id()) : entriesOf.end();
+        if (its == entriesOf.end()) {
             continue;  // the batch's own playlist, below
         }
         foundMade.insert(made->id());
+        std::vector<std::shared_ptr<PendingChange>> entries = its->second;
+        std::erase_if(entries, [&going](const auto &entry) { return going.count(entry->id()) > 0; });
         if (entries.empty()) {
-            ids << made->id();
+            going.insert(made->id());
             (made->madeOnlyIfNew() ? playlistsGone : playlistsKept) << made->subject();
             continue;
         }
-        if (unitKey.isEmpty() || !made->unitKeys().contains(unitKey)) {
+        if (!goesWithItsImport(*made)) {
             continue;
         }
         QString next;
         for (const auto &entry : entries) {
-            for (const auto &change2 : batch) {
-                const auto import = std::dynamic_pointer_cast<ImportTrackChange>(change2);
-                if (next.isEmpty() && import && !ids.contains(import->id())
-                    && entry->unitKeys().contains(import->unitKeys().last())) {
-                    next = import->unitKeys().last();
+            for (const QString &key : entry->unitKeys()) {
+                if (next.isEmpty() && importsLeft.count(key) > 0) {
+                    next = key;
                 }
             }
         }
         made->tieTo(next);
     }
-    const auto source = m_sourceOf.find(changeId);
-    if (source != m_sourceOf.end()) {
-        const auto entry = std::dynamic_pointer_cast<AddToPlaylistChange>(picked);
+    for (const auto &change : picked) {
+        const auto source = m_sourceOf.find(change->id());
+        if (source == m_sourceOf.end()) {
+            continue;
+        }
+        const auto entry = std::dynamic_pointer_cast<AddToPlaylistChange>(change);
         const auto list = entry ? std::find_if(m_request.foundPlaylists.begin(), m_request.foundPlaylists.end(),
                                                [&](const ImportPlaylist &one) { return one.path == entry->playlist(); })
                                 : m_request.foundPlaylists.end();
@@ -3234,18 +3255,18 @@ bool TrackImportController::dropStagedTrack(const QString &changeId)
             // A track of the stick's taken out of one of the folder's
             // playlists: out of that one only (#461).
             list->takenOut.insert(source->second);
-        } else {
-            // A track taken out of the import, with every copy of it
-            // offered, so that another copy does not come in its place.
-            std::vector<std::string> gone{source->second};
-            if (const auto copies = m_copiesOf.find(source->second); copies != m_copiesOf.end()) {
-                gone.insert(gone.end(), copies->second.begin(), copies->second.end());
-            }
-            for (const std::string &one : gone) {
-                m_request.leftOutByPerson.insert(one);
-                for (ImportPlaylist &found : m_request.foundPlaylists) {
-                    found.takenOut.insert(one);
-                }
+            continue;
+        }
+        // A track taken out of the import, with every copy of it
+        // offered, so that another copy does not come in its place.
+        std::vector<std::string> gone{source->second};
+        if (const auto copies = m_copiesOf.find(source->second); copies != m_copiesOf.end()) {
+            gone.insert(gone.end(), copies->second.begin(), copies->second.end());
+        }
+        for (const std::string &one : gone) {
+            m_request.leftOutByPerson.insert(one);
+            for (ImportPlaylist &found : m_request.foundPlaylists) {
+                found.takenOut.insert(one);
             }
         }
     }
@@ -3276,18 +3297,19 @@ bool TrackImportController::dropStagedTrack(const QString &changeId)
     }
     for (const auto &change : batch) {
         if (const auto place = std::dynamic_pointer_cast<PlaceInPlaylistChange>(change)) {
-            // The run is moved without it.
-            if (!place->leaveOut(file)) {
-                ids << place->id();
+            // The run is moved without them.
+            if (!std::all_of(files.begin(), files.end(),
+                             [&place](const std::string &file) { return place->leaveOut(file); })) {
+                going.insert(place->id());
             }
         } else if (const auto made = std::dynamic_pointer_cast<CreatePlaylistChange>(change);
-                   made && foundMade.count(made->id()) == 0 && !unitKey.isEmpty() && made->unitKeys().contains(unitKey)) {
+                   made && foundMade.count(made->id()) == 0 && goesWithItsImport(*made)) {
             // The playlist made for the batch goes with its first track
             // still to come, or stands alone for the stick's tracks.
-            made->tieTo(nextImport ? nextImport->unitKeys().last() : QString());
+            made->tieTo(nextImport);
         }
     }
-    m_session->unstageAll(ids);
+    m_session->unstageAll(QStringList(going.begin(), going.end()));
     return true;
 }
 

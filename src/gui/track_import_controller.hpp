@@ -495,6 +495,9 @@ public:
     // changed, for an id the batch does not have, and while a save is
     // writing.
     Q_INVOKABLE bool dropStagedTrack(const QString &changeId);
+    // The same for several rows, in one step: what the batch has of them
+    // goes, false when that is none.
+    Q_INVOKABLE bool dropStagedTracks(const QStringList &changeIds);
     // The page has read the stick again since the last save (or could
     // not): the rows that save wrote are the stick's own now, or gone,
     // and stagedImport's `landed` is emptied, their covers deleted.
