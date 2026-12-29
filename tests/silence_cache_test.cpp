@@ -380,6 +380,25 @@ int main()
         std::cout << "case 13 (no save to a stick a backup has; written once it is over) OK\n";
     }
 
+    // Case 14 (#612): a file with an accent in its name is looked at under
+    // that name. In a program whose ANSI code page is not UTF-8 it was
+    // never found, so it was decoded again on every scan.
+    {
+        const fs::path root14 = root / "case14";
+        const std::string accented =
+            writeFile(root14 / seabass::pathFromUtf8("Contents/Bj\xc3\xb6" "rk.mp3"), "accented");
+        CachedAudioContentProbe probe(seabass::pathToUtf8(root14), std::make_unique<CountingProbe>());
+        assert(probe.measure(accented).has_value());
+        assert(probe.dirty() && "there is something to write down");
+        assert(probe.save());
+        auto inner = std::make_unique<CountingProbe>();
+        CountingProbe *counter = inner.get();
+        CachedAudioContentProbe reloaded(seabass::pathToUtf8(root14), std::move(inner));
+        assert(reloaded.measure(accented).has_value());
+        assert(counter->calls == 0 && "answered from the stick, nothing decoded");
+        std::cout << "case 14 (a file with an accent in its name is found again) OK\n";
+    }
+
     fs::remove_all(root);
     std::cout << "All silence_cache tests passed.\n";
     return 0;
