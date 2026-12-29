@@ -4410,6 +4410,45 @@ int main(int argc, char **argv)
             fs::remove(source);
             std::cout << "case 35u (a library that does not read stops Carry On's put-back) done\n";
         }
+        // 35v. The same library, and a save that finished (#640): Undo asks.
+        //      Leave as it is writes nothing and keeps the offer. Put back
+        //      leaves the song and takes back everything else, and the
+        //      summary says so.
+        {
+            Stick stick(scratch / "thirty-five-v", Pullable::Yes);
+            const fs::path source = scratch / "thirty-five-v-source.mp3";
+            const fs::path song = stick.root / "Contents" / "House" / "new.mp3";
+            write(source, std::string(4096, 's'));
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-35v"), stick);
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            pulled = false;
+            session->stage(std::make_unique<BulkChange>(std::vector<std::pair<fs::path, fs::path>>{{source, song}},
+                                                        std::vector<fs::path>{}, std::string(), stick.files()));
+            session->save();
+            const QString saved = finishOne(finished).value("error").toString();
+            check(saved.isEmpty() && fs::exists(song), "case 35v: saved: " + saved.toStdString());
+            write(stick.engine / "Database2" / "m.db", std::string(8192, 'x'));
+            for (const char *press : {"first", "second"}) {
+                const QVariantMap asked = undo(session);
+                const QString question = asked.value("undoQuestion").toString();
+                check(question.startsWith(QStringLiteral("Seabass can't read the Engine library")) && !question.contains(QLatin1String("--")),
+                      std::string("case 35v: asked, ") + press + ": " + question.toStdString() + " / "
+                          + asked.value("error").toString().toStdString());
+                if (std::string(press) == "first") {
+                    session->declineUndoQuestion();
+                }
+                check(fs::exists(song) && stick.lines() == std::vector<int>{1, 1, 1} && session->canUndo(),
+                      std::string("case 35v: nothing written, still offered, ") + press);
+            }
+            session->undoLastSaveOverAsked();
+            const QVariantMap undone = finishOne(finished);
+            check(undone.value("error").toString().isEmpty() && fs::exists(song) && stick.asBefore() && !session->canUndo(),
+                  "case 35v: yes: the song stays, the rest went back: " + undone.value("error").toString().toStdString());
+            check(undone.value("notes").toString().contains(QStringLiteral("One song that save copied stays on the stick")),
+                  "case 35v: the summary says so: " + undone.value("notes").toString().toStdString());
+            fs::remove(source);
+            std::cout << "case 35v (a library that does not read: asked, and the song stays) done\n";
+        }
         // 35f. A guard, green without #428 too.
         //      A song the save only moved does not read: refused as ever,
         //      the undo would neither replace nor remove it.

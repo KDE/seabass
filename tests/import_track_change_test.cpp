@@ -51,7 +51,8 @@
 //    runs, before Seabass's own or over it, is still there after the save
 //    went back, for a song copied by the save and (13d) copied ahead.
 // 26. (#640) Undo leaves everything as it is while a library that was not
-//    part of the save lists the song it would remove, or cannot be read.
+//    part of the save lists the song it would remove, and asks where one
+//    cannot be read: the song then stays.
 
 #include <algorithm>
 #include <cassert>
@@ -80,6 +81,7 @@
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "application/use_cases/find_unreferenced_files.hpp"
+#include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/cleanup/audio_file_walk.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
@@ -2683,7 +2685,19 @@ int main(int argc, char **argv)
         const QString engineIs = QStringLiteral("the Engine library");
         const QString oneIs = QStringLiteral("OneLibrary on");
         const QString song = QString::fromUtf8("04 Imported S\xc3\xb6ng.flac");
-        const QString unread = QStringLiteral("could not read");
+        // One that does not read: Undo asks, and the song stays with a yes.
+        const auto asks = [&](const char *when) {
+            const SaveLoopResult undone = testing::undoSave(saved, stick.pioneerPath(), QString());
+            const bool asItWas = fs::exists(destination) && testing::fileBytes(destination) == sourceBytes
+                && testing::fileBytes(pdb) == pdbSaved;
+            if (asItWas && undone.undoAsk.size() == 1 && undone.error.contains(QStringLiteral("can't read the Engine library"))
+                && undone.error.contains(QStringLiteral("the song stays on the stick"))) {
+                return true;
+            }
+            std::cerr << "FAILED, 26, " << when << ": " << (asItWas ? "" : "the stick changed, ")
+                      << "the undo said: " << undone.error.toStdString() << "\n";
+            return false;
+        };
 
         fs::copy(aside / "engine-with", stick.engine, fs::copy_options::recursive);
         const bool engineAsked = refused("an Engine library made since lists the song", engineIs, song);
@@ -2691,11 +2705,11 @@ int main(int argc, char **argv)
         // Something in the way of its database: nobody can tell.
         fs::remove(stick.engine / "Database2" / "m.db");
         fs::create_directories(stick.engine / "Database2" / "m.db");
-        const bool folderAsked = refused("a folder where Engine's database belongs", engineIs, unread);
+        const bool folderAsked = asks("a folder where Engine's database belongs");
         assert(folderAsked);
         fs::remove(stick.engine / "Database2" / "m.db");
         std::ofstream(stick.engine / "Database2" / "m.db", std::ios::binary) << std::string(8192, 'x');
-        const bool damagedAsked = refused("an Engine database that is none", engineIs, unread);
+        const bool damagedAsked = asks("an Engine database that is none");
         assert(damagedAsked);
         onlyRekordbox();
         fs::copy_file(aside / "one-with.db", oneLibrary);
@@ -2855,6 +2869,112 @@ int main(int argc, char **argv)
             std::cerr << "the log speaks of Engine 1.x " << saidOfEngine1x() << " times\n";
         }
         assert(saidOfEngine1x() == 1);
+
+        // A library that does not read, and the yes: the song stays, all
+        // else goes back. Beside the song an analysis file and a cover, as
+        // an import of a prepared track makes them.
+        const fs::path analysis = stick.pioneer / "USBANLZ" / "P7AA" / "0000AAAA" / "ANLZ0000.DAT";
+        const fs::path cover = stick.pioneer / "Artwork" / "00099" / "a990.jpg";
+        const std::string junk(8192, 'x');
+        for (const bool engineIsDamaged : {true, false}) {
+            const std::string which = engineIsDamaged ? "Engine" : "OneLibrary";
+            fs::remove(destination);
+            onlyRekordbox();
+            fs::remove(analysis);
+            fs::remove(cover);
+            SaveLoopResult prepared = import({QStringLiteral("rekordbox")}, QString());
+            const std::string pdbPrepared = testing::fileBytes(pdb);
+            {
+                infrastructure::backup::FilesystemBackupStore store(prepared.backups.front().backupDir.toStdString(),
+                                                                    pathToUtf8(stick.root));
+                UndoableBackup more = prepared.backups.front();
+                more.id = QString::fromStdString(store.backup({}, "created", {pathToUtf8(analysis), pathToUtf8(cover)}).id);
+                more.identity.clear();
+                prepared.backups.push_back(more);
+                for (const fs::path &file : {analysis, cover}) {
+                    fs::create_directories(file.parent_path());
+                    std::ofstream(file, std::ios::binary) << "made by that save";
+                }
+            }
+            const auto damage = [&](const fs::path &database) {
+                fs::remove_all(database);
+                fs::create_directories(database.parent_path());
+                std::ofstream(database, std::ios::binary) << junk;
+            };
+            const fs::path engineDb = stick.engine / "Database2" / "m.db";
+            const fs::path damaged = engineIsDamaged ? engineDb : oneLibrary;
+            damage(damaged);
+            const auto press = [&](const UndoAsked &yes, const std::function<void(const QString &)> &atStatus = {}) {
+                const auto undo = std::make_shared<RestoreBackupsChange>(prepared.backups);
+                undo->allowOver(yes);
+                return undoAs(undo, atStatus);
+            };
+            const auto nothingChanged = [&] {
+                return fs::exists(destination) && fs::exists(analysis) && fs::exists(cover) && testing::fileBytes(pdb) == pdbPrepared;
+            };
+            const auto told = [&](const char *when, const SaveLoopResult &undone, bool ok) {
+                if (!ok) {
+                    std::cerr << "FAILED, 26, " << which << ", " << when << ": " << undone.error.toStdString() << " / "
+                              << undone.notes.join(QStringLiteral(" / ")).toStdString() << "\n";
+                }
+                return ok;
+            };
+            const SaveLoopResult first = press({});
+            const bool asked = told("asked", first, first.undoAsk.size() == 1 && nothingChanged());
+            assert(asked);
+            // Another one that does not read since: asked anew, about both.
+            const fs::path other = engineIsDamaged ? oneLibrary : engineDb;
+            damage(other);
+            const SaveLoopResult both = press(first.undoAsk);
+            const bool askedAnew = told("asked anew", both, both.undoAsk.size() == 2 && nothingChanged()
+                && both.error.contains(QStringLiteral("OneLibrary and the Engine library")));
+            assert(askedAnew);
+            if (engineIsDamaged) {
+                onlyRekordbox();
+            } else {
+                fs::remove_all(stick.engine);
+            }
+            if (engineIsDamaged) {
+                // It reads again and lists the song, by the look before the
+                // first write: refused, whatever was said.
+                damage(damaged);
+                bool looking = false;
+                bool readsAgain = false;
+                const testing::ReadStops atCopies([&](const fs::path &read) -> std::optional<std::size_t> {
+                    if (looking && !readsAgain && read == pdb) {
+                        readsAgain = true;
+                        fs::remove_all(stick.engine);
+                        fs::copy(aside / "engine-with", stick.engine, fs::copy_options::recursive);
+                    }
+                    return std::nullopt;
+                });
+                const SaveLoopResult lists = press(first.undoAsk, [&](const QString &text) {
+                    looking = looking || text == QStringLiteral("Checking which songs the Engine library uses");
+                });
+                const bool refusedNow = told("reads again and lists it", lists, readsAgain && lists.undoOtherLibrary && nothingChanged());
+                assert(refusedNow);
+                onlyRekordbox();
+            }
+            damage(damaged);
+            const SaveLoopResult yes = press(first.undoAsk);
+            // What the damaged library may name stays beside the song: only
+            // OneLibrary shares rekordbox's folder.
+            const QString note = yes.notes.join(QLatin1Char(' '));
+            const bool stays = told("after the yes", yes, yes.error.isEmpty() && fs::exists(destination)
+                && testing::fileBytes(destination) == sourceBytes && testing::fileBytes(pdb) == pdbBefore
+                && testing::fileBytes(damaged) == junk && fs::exists(analysis) != engineIsDamaged && fs::exists(cover) != engineIsDamaged
+                && note.contains(QStringLiteral("One song that save copied stays on the stick"))
+                && note.contains(QStringLiteral("Clean Up Duplicates")));
+            assert(stays);
+            // No later undo takes it without the same look.
+            if (engineIsDamaged) {
+                fs::remove_all(stick.engine);
+                fs::copy(aside / "engine-with", stick.engine, fs::copy_options::recursive);
+                const SaveLoopResult later = press({});
+                const bool stillThere = told("a later undo", later, !later.error.isEmpty() && fs::exists(destination));
+                assert(stillThere);
+            }
+        }
         std::cout << "case 26 (Undo keeps a song that a library made since lists, or that it can't tell of) OK\n";
     }
 
