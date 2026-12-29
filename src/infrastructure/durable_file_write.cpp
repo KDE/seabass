@@ -13,6 +13,7 @@
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/stick_file_writer.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
 #include "infrastructure/whole_file.hpp"
 #include "infrastructure/work_counters.hpp"
@@ -788,7 +789,8 @@ int failureOfFlush(int answer, FolderFlushStep step, const std::string &folder)
 thread_local const WaitForOpenFiles *waitForOpenFiles = nullptr;
 thread_local OpenFileWaitWatcher *waitWatcher = nullptr;
 
-enum class Refused { No, FileOpen, FileChanged, FileMayBeChanged };
+// NotOurs: what was written is no longer at its temporary name (#535).
+enum class Refused { No, FileOpen, FileChanged, FileMayBeChanged, NotOurs };
 
 thread_local bool mayWait = true;
 thread_local bool puttingBack = false;
@@ -797,6 +799,7 @@ thread_local Refused refused = Refused::No;
 // Who has it open, where refused is FileOpen: a program by name only where
 // Windows gave it (#520).
 thread_local std::string refusedBy = "another program";
+constexpr const char *NotOursReason = "another program changed what Seabass wrote before it was put in place";
 // The last try was not made because the target could not be looked at.
 thread_local bool couldNotLook = false;
 // Whether tryWhileOpen() gave up right after its attempt failed, rather
@@ -946,6 +949,10 @@ bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()
             waits += uncounted ? 1 : 0;
             return true;
         }
+        if (refused == Refused::NotOurs) {
+            // Something else is at the temporary name: no later try changes that.
+            return false;
+        }
         watched.begin(files);
         const auto held = [](const fs::path &file) { return fileIsHeldOpen(pathToUtf8(file)); };
         // The one the wait is named after.
@@ -1050,9 +1057,10 @@ std::vector<fs::path> databaseAndLogsOf(const std::string &file)
     return {pathFromUtf8(database), pathFromUtf8(database + "-wal"), pathFromUtf8(database + "-journal")};
 }
 
-// Renames `from` over `target`. `from` may be the open one too: a virus
-// scanner looks at a file that has just been written.
-bool replaceFile(const fs::path &from, const fs::path &target, WhenOpen whenOpen,
+// Renames `from`, written with `size` bytes, over `target`. `from` may be the
+// open one too: a virus scanner looks at a file that has just been written.
+// Refused as NotOurs where `from` is no longer that file (#535).
+bool replaceFile(const fs::path &from, const fs::path &target, std::uint64_t size, WhenOpen whenOpen,
                  const std::function<MayReplace()> &mayReplace, std::error_code *error = nullptr)
 {
     // `mayReplace` alone says whether the target changed meanwhile: a time
@@ -1067,7 +1075,19 @@ bool replaceFile(const fs::path &from, const fs::path &target, WhenOpen whenOpen
         {target, from},
         [&] {
             std::error_code ec = since.inTheWay();
-            if (!ec) {
+            if (!ec && !isStillAsWritten(longPathSafe(from), size, ec)) {
+                // Before every try, as a wait for an open file can last
+                // seconds: a folder or a link at the temporary name would
+                // take the file's place. One that cannot be looked at is
+                // tried again as a failed rename is.
+                if (!ec) {
+                    refused = Refused::NotOurs;
+                    if (error) {
+                        *error = {};
+                    }
+                    return false;
+                }
+            } else if (!ec) {
                 // The prefix only here, at the system call: the names the wait
                 // watches and the test hooks answer to stay as they were given.
                 fs::rename(longPathSafe(from), longPathSafe(target), ec);
@@ -1437,6 +1457,8 @@ std::string lastReplaceNote()
         return " (another program changed it while Seabass waited for it)";
     case Refused::FileMayBeChanged:
         return " (another program had it open and may have changed it)";
+    case Refused::NotOurs:
+        return " (" + std::string(NotOursReason) + ")";
     case Refused::No:
         break;
     }
@@ -1464,6 +1486,9 @@ std::string whyNotWritten()
 {
     if (couldNotLook) {
         return "Seabass could not check it for changes first";
+    }
+    if (refused == Refused::NotOurs) {
+        return NotOursReason;
     }
     if (refused != Refused::No) {
         return refused == Refused::FileOpen           ? refusedBy + " has it open"
@@ -1605,11 +1630,14 @@ bool writeAtomic(const std::string &path, const std::string &data, DirectorySync
     }
 
     std::error_code replaceEc;
-    if (!replaceFile(tempPath, target, whenOpen, mayReplace, &replaceEc)) {
+    if (!replaceFile(tempPath, target, data.size(), whenOpen, mayReplace, &replaceEc)) {
         // A rename can need a new directory cluster, and meet a full stick.
         noteWriteFailure(replaceEc);
-        std::error_code ec;
-        fs::remove(longPathSafe(tempPath), ec);
+        // What is at the temporary name now is not Seabass's to remove.
+        if (refused != Refused::NotOurs) {
+            std::error_code ec;
+            fs::remove(longPathSafe(tempPath), ec);
+        }
         return false;
     }
     if (directorySync == DirectorySync::Now) {
@@ -1705,7 +1733,7 @@ bool DeferredDurableWrites::write(const std::string &path, const std::string &da
     const bool closeLaterAllowed = mayCloseLater(path, data);
 #endif
     // Noted before the write: a temp that fails halfway is still taken away.
-    m_entries.push_back({path, pathToUtf8(tempPath), writeObserver,
+    m_entries.push_back({path, pathToUtf8(tempPath), data.size(), writeObserver,
                          writeObserver ? writeObserver->digest(path, data) : std::string()});
     m_lateCloses.add(pathToUtf8(tempPath));
     if (!writeFileDurably(tempPath, data, closeLaterAllowed, /*flush=*/false)) {
@@ -1846,13 +1874,16 @@ bool DeferredDurableWrites::commit(std::string &error)
     // rollback takes those away, and the rest of the temps go here.
     for (std::size_t i = 0; i < m_entries.size(); ++i) {
         std::error_code ec;
-        if (!replaceFile(pathFromUtf8(m_entries[i].temp), pathFromUtf8(m_entries[i].path), WhenOpen::Wait, {}, &ec)) {
+        if (!replaceFile(pathFromUtf8(m_entries[i].temp), pathFromUtf8(m_entries[i].path), m_entries[i].size,
+                         WhenOpen::Wait, {}, &ec)) {
             const std::string path = m_entries[i].path;
             const std::string why = ec ? ec.message() : std::string();
             const std::string note = lastReplaceNote();
             const bool open = refused == Refused::FileOpen;
             const bool changed = lastReplaceFoundFileChanged();
-            m_entries.erase(m_entries.begin(), m_entries.begin() + static_cast<std::ptrdiff_t>(i));
+            // What is at its temporary name now is not Seabass's to remove.
+            const bool notOurs = refused == Refused::NotOurs;
+            m_entries.erase(m_entries.begin(), m_entries.begin() + static_cast<std::ptrdiff_t>(i + (notOurs ? 1 : 0)));
             for (const std::string &file : firstFiles) {
                 fsyncDirectoryContaining(file);
             }
@@ -1861,7 +1892,7 @@ bool DeferredDurableWrites::commit(std::string &error)
             if (open) {
                 error += refusedBy == "another program" ? std::string(". Close the program that has it open and save again.")
                                                         : ". Close " + refusedBy + ", then save again.";
-            } else if (changed) {
+            } else if (changed || notOurs) {
                 error += ". Open the stick again to see what is on it now.";
             }
             return false;

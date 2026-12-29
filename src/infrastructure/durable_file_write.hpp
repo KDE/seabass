@@ -476,6 +476,7 @@ private:
     {
         std::string path;
         std::string temp;
+        std::uint64_t size = 0;  // what was written to `temp` (#535)
         // Who is told once it is in place, and what of its bytes.
         DurableWriteObserver *observer = nullptr;
         std::string digest;
