@@ -1267,39 +1267,59 @@ Pane {
             Layout.fillWidth: true
             spacing: 6
 
-            RowLayout {
+            // The title above its controls, and those onto more lines, where
+            // the pane has no room for one (#616).
+            GridLayout {
+                id: addCueRow
+                readonly property bool fits: addCueForm.width >= addCueTitle.implicitWidth + addCueChoices.oneLineWidth
+                    + columnSpacing
                 Layout.fillWidth: true
-                spacing: 8
+                columns: fits ? 2 : 1
+                columnSpacing: 8
+                rowSpacing: Theme.tightSpacing
                 Label {
+                    id: addCueTitle
+                    objectName: "addCueTitle"
                     textFormat: Text.PlainText
                     font.bold: true
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
                     text: panel.pendingLoopEndMs >= 0
                         ? "Add loop " + panel.formatDuration(panel.pendingPositionMs / 1000)
                             + " to " + panel.formatDuration(panel.pendingLoopEndMs / 1000)
                         : "Add cue at " + panel.formatDuration(panel.pendingPositionMs / 1000)
                 }
-                Item { Layout.fillWidth: true }
-                // Loops always occupy a hot slot -- same
-                // constraint the hardware itself has, no
-                // memory-loop equivalent exists to offer here.
-                Label { textFormat: Text.PlainText; text: "Kind:"; visible: panel.pendingLoopEndMs < 0 }
-                ComboBox {
-                    id: cueKindCombo
-                    model: ["Hot", "Memory"]
-                    Layout.preferredWidth: 110
-                    visible: panel.pendingLoopEndMs < 0
-                }
-                Label {
-                    textFormat: Text.PlainText
-                    text: "Slot:"
-                    visible: panel.pendingLoopEndMs >= 0 || cueKindCombo.currentIndex === 0
-                }
-                SpinBox {
-                    id: hotCueNumberSpin
-                    visible: panel.pendingLoopEndMs >= 0 || cueKindCombo.currentIndex === 0
-                    from: 1
-                    to: 8
-                    value: 1
+                WrappingRow {
+                    id: addCueChoices
+                    Layout.fillWidth: !addCueRow.fits
+                    Layout.preferredWidth: oneLineWidth
+                    spacing: 8
+                    // Loops always occupy a hot slot -- same
+                    // constraint the hardware itself has, no
+                    // memory-loop equivalent exists to offer here.
+                    RowLayout {
+                        visible: panel.pendingLoopEndMs < 0
+                        spacing: 8
+                        Label { textFormat: Text.PlainText; text: "Kind:" }
+                        ComboBox {
+                            id: cueKindCombo
+                            objectName: "addCueKind"
+                            model: ["Hot", "Memory"]
+                            Layout.preferredWidth: Theme.scaled(110)
+                        }
+                    }
+                    RowLayout {
+                        visible: panel.pendingLoopEndMs >= 0 || cueKindCombo.currentIndex === 0
+                        spacing: 8
+                        Label { textFormat: Text.PlainText; text: "Slot:" }
+                        SpinBox {
+                            id: hotCueNumberSpin
+                            objectName: "addCueSlot"
+                            from: 1
+                            to: 8
+                            value: 1
+                        }
+                    }
                 }
             }
             TextField {

@@ -5,6 +5,7 @@
 import QtQuick
 import QtTest
 import SeabassGui
+import "NarrowWindow.js" as NarrowWindow
 
 // TrackDetailPanel.qml headless with fake controllers: showFor() fills
 // the header and playlists, the close button asks the page to close,
@@ -685,5 +686,26 @@ TestCase {
         compare(findChild(panel, "unsavedCuesTitle").visible, false, "that is not unsaved");
         tryVerify(() => findChild(panel, "padLeftAlone") !== null);
         compare(findChild(panel, "padLeftAlone").text, "Hot cue 6 was changed on the stick meanwhile and was left alone.");
+    }
+
+    function cleanup() {
+        SystemFontMetrics.generalPointSizeOverride = 0;
+    }
+
+    // #616: adding a cue, its kind and its slot are inside the pane at the least
+    // width a drag gives it, and in a larger font at its usual one.
+    function test_addingACueFitsThePane_data() {
+        return [{tag: "usual", width: 460, points: 0}, {tag: "least", width: 360, points: 0},
+                {tag: "larger font", width: 460, points: 14}, {tag: "least, larger font", width: 360, points: 14}];
+    }
+    function test_addingACueFitsThePane(data) {
+        const panel = makePanel();
+        panel.showFor(makeDelegate());
+        panel.addCueEnabled = true;
+        panel.pendingPositionMs = 192000;
+        NarrowWindow.show(testCase, panel, SystemFontMetrics, data);
+        compare(NarrowWindow.settledProblems(testCase, panel, ["addCueTitle", "addCueKind", "addCueSlot"], 0), "", "a cue");
+        panel.pendingLoopEndMs = 200000;
+        compare(NarrowWindow.settledProblems(testCase, panel, ["addCueTitle", "addCueSlot"], 0), "", "a loop");
     }
 }
