@@ -689,14 +689,14 @@ int main(int argc, char **argv)
                 ++failed;
             }
         }
-        // A millisecond on is another place, and rekordbox's own.
+        // A millisecond on is another place, and nobody knows who set it.
         std::vector<domain::Track> moved = in.rekordbox;
         for (auto &cue : moved[0].cues) {
             (cue.isLoop ? cue.loopEndMs : cue.positionMs) += 1.0;
         }
         const domain::RekordboxBaseline movedOn = next(*record, moved);
         for (const auto &cue : movedOn.findTrack(p.k1)->cues) {
-            if (cue.origin != ValueOrigin::Rekordbox) {
+            if (cue.origin != ValueOrigin::Unknown) {
                 std::cerr << "FAIL #560: pad " << cue.cue.hotCueNumber << ", moved in rekordbox, is taken for Seabass's\n";
                 ++failed;
             }
@@ -710,14 +710,17 @@ int main(int argc, char **argv)
         const domain::EngineUpdateProposal proposal = domain::EngineUpdatePlanner::plan(in);
         std::set<std::string> asked;
         for (const auto &conflict : proposal.conflicts) {
-            if (!conflict.header.checkedByDefault) {
-                asked.insert(conflict.header.key);
+            // One question for the track's cues, with an item for each.
+            for (const auto &item : conflict.header.cueItems) {
+                if (!conflict.header.checkedByDefault) {
+                    asked.insert(item.key);
+                }
             }
         }
         if (!proposal.cuesToEngine.empty() || !asked.contains("cue:hot:1:" + p.k1)
             || !asked.contains("cue:hot:2:" + p.k1)) {
             std::cerr << "FAIL #560: an export with the old places: " << proposal.cuesToEngine.size()
-                      << " writes of cues to Engine, " << asked.size() << " questions\n";
+                      << " writes of cues to Engine, " << asked.size() << " cues asked about\n";
             ++failed;
         }
         if (failed != 0) {
