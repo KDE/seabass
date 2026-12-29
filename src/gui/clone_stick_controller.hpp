@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <optional>
 #include <QElapsedTimer>
 #include <QFutureWatcher>
 #include <QObject>
@@ -114,6 +115,10 @@ public:
     // Recomputes the preview (background).
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void start(bool exact);
+    // The confirmation opens: what it says would be removed is what the next
+    // start() removes at most, whatever is counted by the time it is
+    // answered (#631). The target is the one configured, as ever.
+    Q_INVOKABLE void confirming() { m_extrasInDialog = m_previewExtras; }
     Q_INVOKABLE void cancel();
     Q_INVOKABLE void retryLockedAction() { m_writeHold.retryLockedAction(); }
     // Drops the last run's report and messages (the page's "Start Over").
@@ -164,6 +169,7 @@ private:
     QVariantMap m_preview;
     // What an exact copy would remove, as the page shows its number (#631).
     application::RestoreExtras m_previewExtras;
+    std::optional<application::RestoreExtras> m_extrasInDialog;
     QString m_blockedBy;
     bool m_cloning = false;
     QString m_stage;

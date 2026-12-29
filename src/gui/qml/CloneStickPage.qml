@@ -137,6 +137,12 @@ Page {
                 ? " and " + root.preview.restoreExtras + " file(s) or folder(s) not on " + root.sourceLabel + " removed"
                     + root.ifBackupComplete + "." : ".")
             + " Files on " + root.targetName + " are not backed up first."
+        // What it says would be removed is what is confirmed (#631).
+        onAboutToShow: {
+            if (root.controller.confirming) {
+                root.controller.confirming();
+            }
+        }
         onAccepted: root.controller.start(exactCheckBox.checked)
 
         GridLayout {

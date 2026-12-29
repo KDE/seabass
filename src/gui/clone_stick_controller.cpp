@@ -7,6 +7,7 @@
 #include "gui/sleep_inhibitor.hpp"
 #include "clone_stick_controller.hpp"
 
+#include <utility>
 #include <QPointer>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -196,6 +197,7 @@ void CloneStickController::configure(const QString &sourceLabel, const QString &
     m_target = EditSessionRegistry::instance()->stickIdentityAt(m_targetRoot);
     m_archivePath = archivePathForLabel(backupDirectory, sourceLabel);
     m_previewExtras = {};
+    m_extrasInDialog.reset();
     emit configuredChanged();
     refresh();
 }
@@ -380,8 +382,8 @@ void CloneStickController::start(bool exact)
         return;
     }
     if (auto refusal = m_writeHold.acquire({registry->libraryIdForPath(m_sourceRoot), registry->libraryIdForPath(m_targetRoot)},
-                                          m_sourceLabel, [this, exact, confirmed = m_previewExtras] {
-                                              m_previewExtras = confirmed;
+                                          m_sourceLabel, [this, exact, confirmed = m_extrasInDialog.value_or(m_previewExtras)] {
+                                              m_extrasInDialog = confirmed;
                                               start(exact);
                                           })) {
         if (refusal->showsLockedDialog()) {
@@ -401,7 +403,7 @@ void CloneStickController::start(bool exact)
     CloneStickOptions options = baseOptions();
     options.exact = exact;
     // Only what was counted when the person confirmed is removed (#631).
-    options.confirmedExtras = m_previewExtras;
+    options.confirmedExtras = std::exchange(m_extrasInDialog, std::nullopt).value_or(m_previewExtras);
     options.cancel = m_cancel;
     options.backup.conflictingProcessProbe = [] { return infrastructure::system::isConflictingDjSoftwareRunning(); };
     options.libraryCheck = infrastructure::engine::checkRestoredEngineLibrary;
