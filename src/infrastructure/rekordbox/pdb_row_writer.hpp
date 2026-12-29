@@ -850,8 +850,10 @@ public:
     // commit() writes at the end is byte for byte the file a writer per
     // edit, each committed in turn, would have left: a page that one edit
     // appended to and a later one deleted from ends with the later edit's
-    // transaction, as it did when every edit was committed on its own. A
-    // no-op when nothing was written since the last close.
+    // transaction, as it did when every edit was committed on its own.
+    // Except for a playlist written anew more than once before a commit(),
+    // which uses its rows again (removePlaylistEntries()). A no-op when
+    // nothing was written since the last close.
     void endEdit();
 
     // How many fields this writer had to cut a placeholder short to fit.
