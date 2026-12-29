@@ -86,7 +86,10 @@ std::optional<DbSetFingerprint> fingerprintDbSet(const std::filesystem::path &ma
 // dbSetMembers() order. Reads every byte, so it is the test of last
 // resort behind fingerprintDbSet(), for when "unchanged" has to be known
 // rather than likely. nullopt when the set's members cannot be told or a
-// member cannot be read to its end.
+// member cannot be read to its end. Read once: beside a program that writes,
+// the hash can be of a -wal or -journal that never was, one half old and one
+// new (#515). It equals no hash of a whole set, so compare it with one, and
+// take a difference for a changed set.
 std::optional<hashing::Sha256Digest> hashDbSet(const std::filesystem::path &mainDb);
 
 // hashDbSet() of a set whose members' own SHA-256 are known already, as a
@@ -104,7 +107,8 @@ struct DbSetContents
 };
 
 // The set's contents as they are on disk now, every byte read; nullopt when
-// a member cannot be told or read to its end. `openedHere`, a connection of
+// a member cannot be told or read to its end. Read once, as hashDbSet() is.
+// `openedHere`, a connection of
 // this process to that database, is what the main file is then read
 // through: closing any other handle on it would drop the locks the
 // connection holds (POSIX drops a process's locks on a file with the first

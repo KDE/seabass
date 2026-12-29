@@ -129,7 +129,8 @@ private:
 
     // The file where it was let go of. False when it cannot be had: gone, or
     // on its way out in somebody else's hands ("access denied"), is a writer,
-    // and the file has ended. Anything else is the device.
+    // and the file has ended. So is one that is there and does not open: a
+    // scanner has it for itself. Anything else is the device.
     bool takeAgain()
     {
         if (m_in) {

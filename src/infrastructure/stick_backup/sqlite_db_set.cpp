@@ -84,6 +84,15 @@ private:
     bool m_stopped = false;
 };
 
+// How the member at `index` of dbSetMembers() is read. A -wal or -journal is
+// not kept from whoever deletes it (#515), so what was read may be of two of
+// them: no state the set ever had, which the caller has to take for a changed
+// one. The main file is written in place, and nobody deletes it.
+FileEntrySource::Hold holdOfMember(std::size_t index)
+{
+    return index > 0 ? FileEntrySource::Hold::LetGoBetween : FileEntrySource::Hold::Throughout;
+}
+
 // The file's hash, or nothing when it could not be read to the end.
 //
 // The `while (in)` loop leaves on badbit exactly as readily as on
@@ -100,8 +109,7 @@ private:
 // A1's m.db read 131072 of 274432 bytes and the archive held 0.
 //
 // `hold`: FileEntrySource's.
-std::optional<hashing::Sha256Digest> hashFile(const fs::path &path,
-                                              FileEntrySource::Hold hold = FileEntrySource::Hold::Throughout)
+std::optional<hashing::Sha256Digest> hashFile(const fs::path &path, FileEntrySource::Hold hold)
 {
     SharedReadStream in(path);
     if (!in) {
@@ -323,8 +331,9 @@ std::optional<hashing::Sha256Digest> hashDbSet(const fs::path &mainDb)
     }
     const std::string mainName = pathToGenericUtf8(mainDb.filename());
     std::vector<std::pair<std::string, hashing::Sha256Digest>> hashes;
-    for (const fs::path &member : members) {
-        const std::optional<hashing::Sha256Digest> bytes = hashFile(member);
+    for (std::size_t i = 0; i < members.size(); ++i) {
+        const fs::path &member = members[i];
+        const std::optional<hashing::Sha256Digest> bytes = hashFile(member, holdOfMember(i));
         if (!bytes) {
             return std::nullopt;
         }
@@ -374,7 +383,8 @@ std::optional<hashing::Sha256Digest> hashThrough(sqlite3 *handle)
 
 std::optional<DbSetContents> readDbSetContents(const fs::path &mainDb, sqlite3 *openedHere)
 {
-    const std::optional<hashing::Sha256Digest> main = openedHere != nullptr ? hashThrough(openedHere) : hashFile(mainDb);
+    const std::optional<hashing::Sha256Digest> main = openedHere != nullptr ? hashThrough(openedHere)
+                                                                              : hashFile(mainDb, holdOfMember(0));
     if (!main) {
         return std::nullopt;
     }
@@ -397,7 +407,7 @@ std::optional<DbSetContents> readDbSetContents(const fs::path &mainDb, sqlite3 *
         if (size == 0) {
             continue;
         }
-        *digest = hashFile(log);
+        *digest = hashFile(log, FileEntrySource::Hold::LetGoBetween);
         if (!*digest) {
             return std::nullopt;
         }
@@ -469,12 +479,11 @@ DbSetCapture captureDbSet(const fs::path &stickRoot, const std::string &relative
         }
     }
 
-    // A -wal or -journal is not kept from whoever deletes it (#515); both
-    // passes below see it if that happened. The main file is written in
-    // place. A stick being salvaged takes no writes, and what it gives is not
+    // Both passes below see it if a -wal or -journal was deleted between two
+    // reads. A stick being salvaged takes no writes, and what it gives is not
     // asked for twice.
     const auto holdOf = [salvage](std::size_t member) {
-        return member > 0 && !salvage ? FileEntrySource::Hold::LetGoBetween : FileEntrySource::Hold::Throughout;
+        return salvage ? FileEntrySource::Hold::Throughout : holdOfMember(member);
     };
 
     bool sidecarRefused = false;  // the last attempt's listing, for what an unstable set says
