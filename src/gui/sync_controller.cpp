@@ -74,6 +74,20 @@ using domain::SyncPlan;
 
 namespace
 {
+// The same cues, names and colours with it.
+bool sameNamedCues(const std::vector<domain::CuePoint> &then, const std::vector<domain::CuePoint> &now)
+{
+    return domain::sameCuesAsRead(then, now, 1.0, true)
+        && std::equal(then.begin(), then.end(), now.begin(), now.end(), [](const auto &a, const auto &b) {
+               return a.comment == b.comment && a.color == b.color;
+           });
+}
+
+// Said while a read runs, and only true that long.
+QString beingReadText()
+{
+    return QStringLiteral("The list is being read. Tick tracks when that is done.");
+}
 
 // One catalog file as a scan's reads know it: the stamp the catalog cache
 // keys its rows on (#422), the file's size, time and head and those of its
@@ -934,15 +948,6 @@ QString trackKeyOf(const domain::Track &track)
 {
     return QString::fromStdString(track.format + ":" + track.sourceId);
 }
-
-// What a save would write is the same, names and colours with it.
-bool sameCuesToWrite(const std::vector<domain::CuePoint> &then, const std::vector<domain::CuePoint> &now)
-{
-    return domain::sameCuesAsRead(then, now, 1.0, true)
-        && std::equal(then.begin(), then.end(), now.begin(), now.end(), [](const auto &a, const auto &b) {
-               return a.comment == b.comment && a.color == b.color;
-           });
-}
 }  // namespace
 
 const application::StretchWeights &SyncController::scanWeights()
@@ -957,6 +962,11 @@ const application::StretchWeights &SyncController::scanWeights()
 
 SyncController::SyncController(QObject *parent) : StagedCueEditController(parent)
 {
+    connect(this, &SyncController::scanCancelled, this, [this]() {
+        if (errorMessage() == beingReadText()) {
+            setErrorMessage({});
+        }
+    });
     // Every count the page shows is derived from the rows, and the rows
     // change from many places: a scan, the search, a tick, a staged mark,
     // a row leaving once its change is saved. The model announces all of
@@ -1090,7 +1100,7 @@ void SyncController::setIncluded(int planIndex, bool included)
         return;
     }
     if (busy()) {
-        setErrorMessage(QStringLiteral("The list is being read. Tick tracks when that is done."));
+        setErrorMessage(beingReadText());
         return;
     }
     if (cuesBeingMoved(planIndex)) {
@@ -1213,7 +1223,7 @@ bool SyncController::saysWhatWasTicked(int index, const TickedRow &ticked) const
         && trackKeyOf(now.match.trackB) == trackKeyOf(then.match.trackB)
         && domain::sameCuesAsRead(then.match.trackA.cues, now.match.trackA.cues, 1.0, true)
         && domain::sameCuesAsRead(then.match.trackB.cues, now.match.trackB.cues, 1.0, true)
-        && sameCuesToWrite(then.cuesToApply, now.cuesToApply);
+        && sameNamedCues(then.cuesToApply, now.cuesToApply);
 }
 
 void SyncController::markStagedRows(int alreadyUnticked)
@@ -1619,11 +1629,6 @@ void SyncController::onImportSessionChangesDiscarded()
     }
 }
 
-namespace
-{
-
-}  // namespace
-
 // A change that reached the stick: a repair's own row goes once all of
 // its changes have landed, and whatever else is listed for the tracks it
 // wrote goes with it. A repair's row and a sync's plan of one pair were
@@ -1947,7 +1952,7 @@ int SyncController::keepAnswersGiven()
         const bool same = [&] {
             for (const domain::Track *then : {&match.trackA, &match.trackB}) {
                 const auto found = now.find(trackKeyOf(*then));
-                if (found == now.end() || !domain::sameCuesAsRead(then->cues, found->second->cues, 1.0, true)) {
+                if (found == now.end() || !sameNamedCues(then->cues, found->second->cues)) {
                     return false;
                 }
             }

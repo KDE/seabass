@@ -1069,6 +1069,21 @@ void ticksCase(const fs::path &fixture)
     assert(page.stagedCount() == 1 && session->pendingCount() == 1);
     assert(page.untickedText().contains(QStringLiteral("1 track changed")));
 
+    // The same with a name only: the answer would write the old one.
+    page.resolveConflict(conflictsOf(file).front(), true);
+    analyze();
+    assert(conflictsOf(file).empty() && session->pendingCount() == 2 && page.untickedText().isEmpty());
+    std::vector<CuePoint> renamed = rowsOf(stick, file)[2].cues;
+    const auto pad = std::find_if(renamed.begin(), renamed.end(), [](const CuePoint &cue) { return cue.hotCueNumber == 1; });
+    assert(pad != renamed.end() && pad->comment != "Renamed");
+    pad->comment = "Renamed";
+    infrastructure::engine::LibdjinteropEngineCueWriter(pathToUtf8(stick.engine()))
+        .writeHotCues(rowsOf(stick, file)[2].sourceId, renamed);
+    invalidate(stick);
+    analyze();
+    assert(conflictsOf(file).size() == 1 && plansOf(file).empty() && "a renamed cue is asked about again");
+    assert(session->pendingCount() == 1 && page.untickedText().contains(QStringLiteral("1 track changed")));
+
     // Unticked, the answer writes nothing and is asked again next time. An
     // answer stands with the switches for the analysis turned since the list
     // was read; a tick waits for the list to be read again.
@@ -1212,6 +1227,13 @@ void tickedThenChangedCase(const fs::path &fixture)
     assert(session->pendingCount() == 0 && page.errorMessage().contains(QStringLiteral("being read")));
     waitFor("the read", [&] { return !page.busy(); });
     assert(page.errorMessage().isEmpty());
+    invalidate(stick);
+    page.analyze(stick.pioneerPath(), stick.enginePath());
+    page.setIncluded(rowOf(file), true);
+    assert(page.errorMessage().contains(QStringLiteral("being read")));
+    page.cancelScan();
+    waitFor("the read to stop", [&] { return !page.busy(); });
+    assert(page.errorMessage().isEmpty() && rowOf(file) >= 0 && "stopped: the list stays, and nothing is being read");
 
     // In step meanwhile, by other hands: nothing is left to write.
     page.setIncluded(rowOf(file), true);
