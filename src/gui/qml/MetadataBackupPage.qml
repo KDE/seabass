@@ -652,6 +652,10 @@ Page {
                     ComboBox {
                         objectName: "sourcePicker"
                         Layout.preferredWidth: Theme.snap(Math.max(180, Math.min(300, root.width * 0.3)))
+                        // Less where the row has no room for that (#616).
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: Theme.scaled(110)
+                        Layout.maximumWidth: Layout.preferredWidth
                         enabled: !controller.busy
                         id: sourcePicker
                         model: root.sourceModel
@@ -706,6 +710,9 @@ Page {
                         objectName: "playlistPicker"
                         visible: !controller.browsingStore
                         Layout.preferredWidth: Theme.snap(Math.max(160, Math.min(260, root.width * 0.26)))
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: Theme.scaled(110)
+                        Layout.maximumWidth: Layout.preferredWidth
                         enabled: !controller.busy && controller.hasScanned
                         model: {
                             var list = [{ name: "All tracks", count: controller.proposalCount }];

@@ -7,6 +7,7 @@ import QtQuick.Controls
 import QtTest
 import SeabassGui
 import "Breadcrumb.js" as Breadcrumb
+import "NarrowWindow.js" as NarrowWindow
 
 // Metadata Backup's page, checked for the claims it makes rather than
 // for its layout.
@@ -1286,6 +1287,24 @@ TestCase {
         } else {
             compare(said[0], data.text);
             compare(dialog.opened, false);
+        }
+    }
+
+    function cleanup() {
+        SystemFontMetrics.generalPointSizeOverride = 0;
+    }
+
+    // #616: both pickers and the help fit beside each other.
+    function test_thePickersFitTheLeastWidth_data() {
+        return NarrowWindow.mainWindows();
+    }
+    function test_thePickersFitTheLeastWidth(data) {
+        const page = make();
+        NarrowWindow.show(testCase, page, SystemFontMetrics, data);
+        compare(NarrowWindow.settledProblems(testCase, page, ["sourcePicker", "playlistPicker", "backupInfoButton"],
+                                             Theme.pageMargin), "");
+        for (const name of ["sourcePicker", "playlistPicker"]) {
+            verify(findChild(page, name).width >= Theme.scaled(110) - 1, name + ": " + findChild(page, name).width);
         }
     }
 }
