@@ -41,6 +41,7 @@
 #include "infrastructure/media/media_factory.hpp"
 #include "infrastructure/stick_backup/backup_manifest.hpp"
 #include "infrastructure/stick_job_gate.hpp"
+#include "infrastructure/track_import/stick_import_marks.hpp"
 #include "infrastructure/system/stick_hardware_info.hpp"
 #include "gui/qt_path.hpp"
 
@@ -190,6 +191,11 @@ RestoreStickBackupController::RestoreStickBackupController(QObject *parent) : QO
             &RestoreStickBackupController::onListFinished);
     connect(&m_mountWatcher, &QFutureWatcher<std::shared_ptr<MountResult>>::finished, this,
             &RestoreStickBackupController::onMountFinished);
+    // Queued: a save lets go of one hold and takes the next in between.
+    for (const auto changed : {&EditSessionRegistry::stateChanged, &EditSessionRegistry::holdsChanged}) {
+        connect(EditSessionRegistry::instance(), changed, this, &RestoreStickBackupController::onWritesChanged,
+                Qt::QueuedConnection);
+    }
     refresh();
 
     // A stick plugged in or pulled while this page is open lists again (and a listing that failed is tried
@@ -548,18 +554,59 @@ std::optional<QString> RestoreStickBackupController::labelInList(const QString &
     return std::nullopt;
 }
 
-QString RestoreStickBackupController::targetIsSilentText(const QString &targetRoot) const
+bool RestoreStickBackupController::savingTo(const QString &targetRoot) const
+{
+    const auto *registry = EditSessionRegistry::instance();
+    return registry->writingAt(targetRoot) || !registry->placeJobAt(targetRoot).first.isEmpty()
+        || infrastructure::track_import::StickImportMarks::instance().importingAt(pathFromQString(targetRoot));
+}
+
+QString RestoreStickBackupController::targetIsSilentText(const QString &targetRoot, bool saving) const
 {
     const std::optional<QString> label = labelInList(targetRoot);
-    if (EditSessionRegistry::instance()->writingAt(targetRoot)) {
-        // Busy with Seabass's own save, which unplugging it would cut off.
-        return !label ? QStringLiteral("The folder you picked is busy: Seabass is still saving to it. Try again when the save is done.")
-                      : QStringLiteral("%1 is busy: Seabass is still saving to it. Leave it plugged in and try again when the save "
-                                       "is done.")
-                            .arg(label->isEmpty() ? QStringLiteral("The USB stick you picked") : QStringLiteral("USB stick ") + *label);
+    const bool isStick = label.has_value();
+    const QString silent = QString::fromStdString(application::targetIsSilent(label.value_or(QString()).toStdString(), isStick));
+    if (saving) {
+        // Unplugging it would cut that off.
+        return silent
+            + (isStick ? QStringLiteral("Seabass is still saving. Leave the stick plugged in and try again when that is done.")
+                       : QStringLiteral("Seabass is still saving. Try again when that is done."));
     }
-    return QString::fromStdString(application::targetIsSilent(label.value_or(QString()).toStdString(), label.has_value())
-                                  + "Nothing was written to it. " + application::whatToDoWithASilentTarget(label.has_value()));
+    return silent + QStringLiteral("Nothing was written to it. ")
+        + QString::fromStdString(application::whatToDoWithASilentTarget(isStick));
+}
+
+void RestoreStickBackupController::saySilent(const QString &targetRoot)
+{
+    const QString target = targetRoot;  // may be m_silentTarget, which setErrorMessage() empties
+    const bool saving = savingTo(target);
+    setErrorMessage(targetIsSilentText(target, saving));
+    m_silentTarget = target;
+    m_silentWhileSaving = saving;
+    emit canTryAgainChanged();
+}
+
+void RestoreStickBackupController::tryAgain()
+{
+    if (m_silentTarget.isEmpty() || m_restoring) {
+        return;
+    }
+    const QString target = m_silentTarget;
+    setErrorMessage({});
+    analyze(target);
+}
+
+void RestoreStickBackupController::onWritesChanged()
+{
+    if (m_silentTarget.isEmpty() || m_restoring) {
+        return;
+    }
+    const bool saving = savingTo(m_silentTarget);
+    if (m_silentWhileSaving && !saving) {
+        tryAgain();
+    } else if (saving && !m_silentWhileSaving) {
+        saySilent(m_silentTarget);
+    }
 }
 
 std::optional<QString> RestoreStickBackupController::identifierOrSaySilent(const QString &targetRoot)
@@ -567,9 +614,10 @@ std::optional<QString> RestoreStickBackupController::identifierOrSaySilent(const
     auto look = application::lookWithin(std::min(application::driveAnswersWithin(), std::chrono::milliseconds(3000)),
                                         application::CancellationToken::none(), identifierAt(targetRoot));
     if (!look.answer) {
-        const QString message = targetIsSilentText(targetRoot);
-        setErrorMessage(message);
-        emit actionFeedback(message, true, QString());
+        saySilent(targetRoot);
+        emit actionFeedback(m_errorMessage, true, QString());
+    } else if (canTryAgain()) {
+        setErrorMessage({});
     }
     return std::move(look.answer);
 }
@@ -578,6 +626,9 @@ void RestoreStickBackupController::analyze(const QString &targetRoot)
 {
     if (m_archivePath.isEmpty() || m_restoring) {
         return;
+    }
+    if (!m_silentTarget.isEmpty() && targetRoot != m_silentTarget) {
+        setErrorMessage({});  // about the drive picked before
     }
     // The same archive and drive again is answered by the analysis
     // running; another supersedes it (AsyncRequest).
@@ -692,7 +743,10 @@ void RestoreStickBackupController::onAnalyzeFinished(const std::shared_ptr<Analy
         if (!p.error.empty()) {
             setErrorMessage(userFacingReadError(QString::fromStdString(p.error), ReadSite::Backup));
         } else {
-            setErrorMessage(result->silentTarget.isEmpty() ? QString() : targetIsSilentText(result->silentTarget));
+            setErrorMessage({});
+            if (!result->silentTarget.isEmpty()) {
+                saySilent(result->silentTarget);
+            }
         }
     }
     emit archiveInfoChanged();
@@ -1787,6 +1841,10 @@ void RestoreStickBackupController::setErrorMessage(const QString &message)
         return;
     }
     m_errorMessage = message;
+    if (!m_silentTarget.isEmpty()) {
+        m_silentTarget.clear();
+        emit canTryAgainChanged();
+    }
     emit errorMessageChanged();
 }
 

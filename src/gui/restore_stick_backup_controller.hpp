@@ -81,6 +81,9 @@ class RestoreStickBackupController : public QObject
     Q_PROPERTY(QString currentFile READ currentFile NOTIFY progressChanged)
     Q_PROPERTY(QVariantMap result READ result NOTIFY resultChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
+    // errorMessage says that the target did not answer: tryAgain() compares
+    // it again.
+    Q_PROPERTY(bool canTryAgain READ canTryAgain NOTIFY canTryAgainChanged)
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusMessageChanged)
     // A restore cut off by a pull, its stick back and checked (#232):
     // carryOn() restores again onto it, reading every file.
@@ -189,6 +192,9 @@ public:
     Q_INVOKABLE void retryLockedAction() { m_writeHold.retryLockedAction(); }
     // Drops the last restore's report and messages (the page's "Start Over").
     Q_INVOKABLE void clearResult();
+    // Only compares, never writes.
+    Q_INVOKABLE void tryAgain();
+    bool canTryAgain() const { return !m_silentTarget.isEmpty(); }
     // Full path of the archive a stick with this label would have in the
     // default directory -- the per-stick page's shortcut.
     Q_INVOKABLE QString archivePathForLabel(const QString &label) const;
@@ -257,6 +263,7 @@ signals:
     void progressChanged();
     void resultChanged();
     void errorMessageChanged();
+    void canTryAgainChanged();
     void statusMessageChanged();
     // `title` names a known situation for the popup ("The drive was
     // removed"); empty for the generic one.
@@ -313,12 +320,20 @@ private:
     // The label of the drive there in the page's list; none for a folder.
     std::optional<QString> labelInList(const QString &targetRoot) const;
     // What is said of the target that did not answer, with nothing begun.
-    QString targetIsSilentText(const QString &targetRoot) const;
+    QString targetIsSilentText(const QString &targetRoot, bool saving) const;
+    // Something of ours still goes to that stick: a save, an import, a backup.
+    bool savingTo(const QString &targetRoot) const;
+    void saySilent(const QString &targetRoot);
+    // The words follow what is written there, and when that is done the
+    // target is compared again.
+    void onWritesChanged();
     // The target's identifier, asked on the GUI thread and so not for long.
     // Unset: no answer, which has been said.
     std::optional<QString> identifierOrSaySilent(const QString &targetRoot);
     void startCarryOn();
 
+    QString m_silentTarget;  // the one errorMessage is about, or empty
+    bool m_silentWhileSaving = false;
     QVariantList m_disks;
     QString m_archivePath;
     QString m_defaultBackupDirectory;

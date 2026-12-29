@@ -29,6 +29,8 @@
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/library_edit_session.hpp"
+#include "gui/edit/pending_change.hpp"
 #include "gui/edit/pulled_task_rerun.hpp"
 #include "gui/clone_stick_controller.hpp"
 #include "gui/media_controller.hpp"
@@ -1356,17 +1358,37 @@ void aRestoreGoesByWhatItsDialogOpenedWith()
     }
 }
 
+// A change of a real save that lasts until the test lets it end.
+class HeldChange : public seabass::gui::PendingChange
+{
+public:
+    explicit HeldChange(std::shared_ptr<std::atomic<bool>> mayEnd) : m_mayEnd(std::move(mayEnd)) {}
+    QString id() const override { return QStringLiteral("test:held"); }
+    QString description() const override { return QStringLiteral("held"); }
+    QString unit() const override { return QStringLiteral("tracks"); }
+    QStringList formatsTouched() const override { return {}; }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
+    {
+        seabass::tests::holdUntil("the save", [this] { return m_mayEnd->load(); });
+        return seabass::gui::ChangeOutcome::success();
+    }
+
+private:
+    std::shared_ptr<std::atomic<bool>> m_mayEnd;
+};
+
 // The target does not answer while Seabass may be writing to it (#637): then
 // it is not to be unplugged, which would cut that write off.
 void aSilentTargetThatIsWritten()
 {
-    enum class Written { Nowhere, ThatStick, AnotherStick };
+    enum class Written { Nowhere, ThatStick, ASave, AnotherStick };
     auto *registry = EditSessionRegistry::instance();
     for (const bool named : {true, false}) {
-        for (const Written written : {Written::Nowhere, Written::ThatStick, Written::AnotherStick}) {
+        for (const Written written : {Written::Nowhere, Written::ThatStick, Written::ASave, Written::AnotherStick}) {
             const std::string what = std::string("the target does not answer, ")
                 + (written == Written::Nowhere     ? "nothing is written"
                    : written == Written::ThatStick ? "it is written"
+                   : written == Written::ASave     ? "a save goes to it"
                                                    : "another stick is written")
                 + (named ? "" : ", without a label");
             Fixture f;
@@ -1390,22 +1412,32 @@ void aSilentTargetThatIsWritten()
                 --*hanging;
             });
             const QString id = QStringLiteral("written-meanwhile");
-            if (written != Written::Nowhere) {
+            const auto holdWrite = [&](const fs::path &where) {
                 expect(!registry
                             ->enterDirectWrite(id, QStringLiteral("STICK"), EditSessionRegistry::HoldKind::Plain, true,
-                                               QStringLiteral("restore"),
-                                               pathToQString(written == Written::ThatStick ? target : f.root / "ANOTHER"))
+                                               QStringLiteral("restore"), pathToQString(where))
                             .has_value(),
                        what + ": the write is held");
+            };
+            const auto saveMayEnd = std::make_shared<std::atomic<bool>>(false);
+            seabass::gui::LibraryEditSession *session = nullptr;
+            if (written == Written::ASave) {
+                session = registry->openSession(id, QStringLiteral("TARGET"), pathToQString(target / "PIONEER"));
+                expect(session->stage(std::make_unique<HeldChange>(saveMayEnd)), what + ": staged");
+                session->saveInBackground();
+                expect(session->writing(), what + ": the save runs");
+            } else if (written != Written::Nowhere) {
+                holdWrite(written == Written::ThatStick ? target : f.root / "ANOTHER");
             }
+            const bool saving = written == Written::ThatStick || written == Written::ASave;
             driveAnswersWithinMs = 500;
             {
                 seabass::gui::RestoreStickBackupController page;
                 const auto says = [&](const std::string &when) {
                     const QString said = page.errorMessage();
                     const QString name = named ? QStringLiteral("USB stick TARGET ") : QStringLiteral("The USB stick you picked ");
-                    const QString rest = written == Written::ThatStick
-                        ? QStringLiteral("is busy: Seabass is still saving to it. Leave it plugged in and try again when the save is done.")
+                    const QString rest = saving
+                        ? QStringLiteral("doesn't answer. Seabass is still saving. Leave the stick plugged in and try again when that is done.")
                         : QStringLiteral("doesn't answer. Nothing was written to it. Try again in a moment. If it still doesn't answer "
                                          "and nothing is being copied to it, unplug it, plug it back in and start again.");
                     expect(said == name + rest, what + ", " + when + " (" + said.toStdString() + ")");
@@ -1421,12 +1453,38 @@ void aSilentTargetThatIsWritten()
                 expect(!page.busy(), what + ": nothing begun");
                 says("Restore");
                 expect(!fs::exists(target / "PIONEER"), what + ": not touched");
+                expect(hanging->load() == 2, what + ": both looks still hang");
+                expect(page.canTryAgain() && page.preview().isEmpty(), what + ": it can be tried again");
+                // It answers again.
+                driveAnswersWithinMs = seabass::tests::HangLimitMs;
+                *letGo = true;
+                expect(seabass::tests::waitUntil([&] { return hanging->load() == 0; }), what + ": the looks end");
+                if (written == Written::Nowhere) {
+                    // A write that begins now changes the words: not to be unplugged.
+                    holdWrite(target);
+                    expect(seabass::tests::waitUntil([&] {
+                               return page.errorMessage().contains(QStringLiteral("Seabass is still saving."));
+                           }),
+                           what + ": the words follow a write that begins");
+                    expect(page.canTryAgain() && page.preview().isEmpty(), what + ": nothing is compared while it is written");
+                }
+                if (written == Written::AnotherStick) {
+                    page.tryAgain();
+                } else if (written == Written::ASave) {
+                    *saveMayEnd = true;
+                } else {
+                    registry->leaveDirectWrite(id);
+                }
+                // By itself once the write is over.
+                expect(seabass::tests::waitUntil([&] { return !page.preview().isEmpty(); }), what + ": compared again");
+                expect(page.errorMessage().isEmpty() && !page.canTryAgain(), what + ": and the message is gone");
+                expect(!page.restoring() && !fs::exists(target / "PIONEER"), what + ": nothing is restored by itself");
             }
-            expect(hanging->load() == 2, what + ": both looks still hang");
-            *letGo = true;
-            expect(seabass::tests::waitUntil([&] { return hanging->load() == 0; }), what + ": the looks end");
             driveAnswersWithinMs = 30000;
-            if (written != Written::Nowhere) {
+            if (session) {
+                expect(seabass::tests::waitUntil([&] { return !session->writing(); }), what + ": the save ends");
+                registry->closeSession(id);
+            } else if (written == Written::AnotherStick) {
                 registry->leaveDirectWrite(id);
             }
             seabass::gui::RestoreStickBackupController::setTargetAskedHookForTesting({});

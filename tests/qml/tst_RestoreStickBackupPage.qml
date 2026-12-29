@@ -437,6 +437,22 @@ TestCase {
         compare(fake.analyzeCalls.length, 1, "nothing changed on it, so it is not compared again");
     }
 
+    // Picking the picked drive again does nothing, so the message brings its
+    // own way to try again; it compares, and restores nothing.
+    function test_aDriveThatDidNotAnswerCanBeTriedAgain() {
+        const fake = {canTryAgain: true, tries: 0, preview: {}, errorMessage: "USB stick STICK doesn't answer.",
+                      tryAgain: function() { this.tries += 1; }};
+        const page = makePage([makeDisk({})], fake);
+        const button = findChild(page, "tryAgainButton");
+        compare(button.visible, true);
+        compare(button.text, "Try Again");
+        compare(page.canRestore, false);
+        button.clicked();
+        compare(page.controller.tries, 1);
+        compare(page.controller.lastRestore, null);
+        compare(findChild(makePage([makeDisk({})]), "tryAgainButton").visible, false);
+    }
+
     // The page was opened for this drive: it is looked at once it answers,
     // and no other is picked in its place.
     function test_thePreselectedDriveIsLookedAtOnceItAnswers() {

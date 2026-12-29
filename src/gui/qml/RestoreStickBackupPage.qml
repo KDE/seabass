@@ -760,6 +760,14 @@ Page {
                 color: Theme.danger
                 text: root.controller.errorMessage
             }
+            // The drive did not answer, and picking it again changes nothing.
+            Button {
+                objectName: "tryAgainButton"
+                visible: root.controller.canTryAgain === true
+                enabled: root.controller.busy !== true
+                text: "Try Again"
+                onClicked: root.controller.tryAgain()
+            }
             Label {
                 textFormat: Text.PlainText
                 objectName: "carryOnWaitingLabel"

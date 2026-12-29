@@ -29,6 +29,7 @@
 #include <string>
 #include <vector>
 
+#include "application/bounded_look.hpp"
 #include "application/ports/removable_media_locator.hpp"
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
@@ -47,6 +48,7 @@
 #include "infrastructure/stick_backup/archive_file.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "hang_limit.hpp"
 #include "nothing_else_running.hpp"
 #include "pulled_stick.hpp"
 #include "scratch_path.hpp"
@@ -1026,6 +1028,25 @@ void theRecordFollowsTheRestore(bool withIdentity, bool leaveItAfterwards)
 
     expect(page.canCarryOn(), what + "back, Carry On is offered");
     if (page.canCarryOn()) {
+        // The stick does not answer (#637): said, and the offer stays.
+        const auto letGo = std::make_shared<std::atomic<bool>>(false);
+        const auto hanging = std::make_shared<std::atomic<int>>(0);
+        RestoreStickBackupController::setTargetAskedHookForTesting([letGo, hanging] {
+            ++*hanging;
+            seabass::tests::holdUntil("the stick that does not answer", [&] { return letGo->load(); });
+            --*hanging;
+        });
+        driveAnswersWithinMs = 500;
+        page.carryOn();
+        spinUntil([&] { return page.canTryAgain(); });
+        expect(page.errorMessage().contains(QStringLiteral("doesn't answer. Nothing was written to it.")) && page.canCarryOn()
+                   && runs == 1 && !page.busy() && hanging->load() == 1,
+               what + "a stick that does not answer is said, and Carry On stays", page.errorMessage().toStdString());
+        *letGo = true;
+        spinUntil([&] { return hanging->load() == 0; });
+        RestoreStickBackupController::setTargetAskedHookForTesting({});
+        driveAnswersWithinMs = 30000;
+
         page.carryOn();
         spinUntil([&] { return runs == 2 && !page.busy(); });
         expect(store.find(id).lookup == seabass::gui::UnfinishedRestoreStore::Lookup::None,
