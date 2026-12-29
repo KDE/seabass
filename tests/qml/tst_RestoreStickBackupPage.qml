@@ -464,6 +464,20 @@ TestCase {
         page.controller = Object.assign({}, page.controller, {disks: [other, makeDisk({})]});
         compare(page.selectedDisk.label, "STICK");
         compare(calls[calls.length - 1], "/media/STICK");
+
+        // As the app does it: the same controller with another list. The
+        // backup of a restore that did not finish on it is chosen as well.
+        const live = createTemporaryObject(liveDisksControllerComponent, testCase,
+                                           {disks: [other, makeDisk({silent: true, usable: false})]});
+        live.unfinished = {"/media/STICK": {found: true, backupName: "OLDER", archivePath: "/b/OLDER.zip", archiveFound: true}};
+        const opened = createTemporaryObject(pageComponent, testCase,
+                                             {controller: live, appSettingsController: fakeAppSettings(),
+                                              preselectedMountPoint: "/media/STICK"});
+        verify(live.analyzeCalls.indexOf("/media/STICK") < 0 && live.archivePath !== "/b/OLDER.zip");
+        live.disks = [other, makeDisk({})];
+        compare(opened.selectedDisk.label, "STICK");
+        compare(live.analyzeCalls[live.analyzeCalls.length - 1], "/media/STICK");
+        compare(live.archivePath, "/b/OLDER.zip");
     }
 
     function test_preselectedMountPointWinsAndArchiveIsTakenOver() {

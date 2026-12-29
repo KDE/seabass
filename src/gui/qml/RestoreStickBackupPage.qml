@@ -76,8 +76,12 @@ Page {
     // Close asks for a fresh preview of the kept drive even if the
     // refresh finds it unchanged: a restore has just written to it.
     property bool freshPreviewWanted: false
-    readonly property var selectedDisk: (root.selectedIndex >= 0 && root.selectedIndex < root.disks.length)
-        ? root.disks[root.selectedIndex] : null
+    readonly property var selectedDisk: root.driveAt(root.selectedIndex)
+    // For what runs while the list changes: selectedDisk may still be the
+    // drive as the list before had it, where the row's number is the same.
+    function driveAt(index) {
+        return index >= 0 && index < root.disks.length ? root.disks[index] : null;
+    }
     property bool exact: false
     // Why an exact restore from this backup removes nothing (a backup that
     // did not read the whole stick); empty when it removes what the backup
@@ -185,11 +189,12 @@ Page {
     // user any more) as it was.
     function applySelection(index) {
         root.selectedIndex = index;
-        root.chosenDrive = root.selectedDisk === null ? null
-            : {mountPoint: root.selectedDisk.mountPoint, devicePath: root.selectedDisk.devicePath,
+        const disk = root.driveAt(index);
+        root.chosenDrive = disk === null ? null
+            : {mountPoint: disk.mountPoint, devicePath: disk.devicePath,
                // None of a drive that does not answer: compared when it does.
-               snapshot: root.selectedDisk.silent === true ? "" : root.driveSnapshot(root.selectedDisk)};
-        if (root.selectedDisk !== null) {
+               snapshot: disk.silent === true ? "" : root.driveSnapshot(disk)};
+        if (disk !== null) {
             root.chosenDriveGone = false;
             root.driveEverChosen = true;
         }
@@ -198,12 +203,13 @@ Page {
 
     // A restore of the selected stick that did not finish (#232): its record, or an empty map.
     // Re-read when the record changes or another drive is selected.
-    readonly property var unfinishedRestore: {
-        if (root.controller.unfinishedRevision < 0 || !root.controller.unfinishedRestoreFor || root.selectedDisk === null
-                || root.selectedDisk.usable !== true) {
+    readonly property var unfinishedRestore: root.unfinishedRestoreOf(root.selectedDisk)
+    function unfinishedRestoreOf(disk) {
+        if (root.controller.unfinishedRevision < 0 || !root.controller.unfinishedRestoreFor || disk === null
+                || disk.usable !== true) {
             return ({});
         }
-        return root.controller.unfinishedRestoreFor(root.selectedDisk.mountPoint) || ({});
+        return root.controller.unfinishedRestoreFor(disk.mountPoint) || ({});
     }
     // The note is for a restore of an earlier run: Carry On speaks for this one.
     readonly property bool showUnfinishedNote: (root.unfinishedRestore.found === true
@@ -242,13 +248,13 @@ Page {
     // The drive the backup of its unfinished restore was chosen for, once, so a backup the user
     // picks afterwards is not taken back.
     property string unfinishedPreselectedFor: ""
-    function preselectUnfinishedArchive() {
-        const r = root.unfinishedRestore;
+    function preselectUnfinishedArchive(disk) {
+        const r = root.unfinishedRestoreOf(disk);
         if (r.found !== true || r.archiveFound !== true || root.preselectedArchivePath.length > 0
-                || root.unfinishedPreselectedFor === root.selectedDisk.mountPoint) {
+                || root.unfinishedPreselectedFor === disk.mountPoint) {
             return;
         }
-        root.unfinishedPreselectedFor = root.selectedDisk.mountPoint;
+        root.unfinishedPreselectedFor = disk.mountPoint;
         root.controller.archivePath = r.archivePath;
     }
 
@@ -256,11 +262,12 @@ Page {
     // when there is no usable drive to compare it with.
     function analyzeSelectedDrive() {
         if (!root.controller.analyze) return;
-        if (root.selectedDisk !== null && root.selectedDisk.usable === true) {
-            root.preselectUnfinishedArchive();
+        const disk = root.driveAt(root.selectedIndex);
+        const usable = disk !== null && disk.usable === true;
+        if (usable) {
+            root.preselectUnfinishedArchive(disk);
         }
-        root.controller.analyze(root.selectedDisk !== null && root.selectedDisk.usable === true
-            ? root.selectedDisk.mountPoint : "");
+        root.controller.analyze(usable ? disk.mountPoint : "");
     }
 
     // Another backup is not another drive: the drive choice stays exactly
