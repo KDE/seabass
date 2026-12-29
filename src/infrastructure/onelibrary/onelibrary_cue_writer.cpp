@@ -5250,7 +5250,13 @@ std::vector<int64_t> OneLibraryCueWriter::rowsOfTrackNamingAnalysis(const std::s
     }
     const std::string wanted = application::normalizedPathKey(analyzePath);
     std::vector<int64_t> contentIds;
-    for (int64_t contentId : contentIdsOfFile(db, toContentPath(m_stickRoot, filePath))) {
+    std::vector<int64_t> ofFile;
+    try {
+        ofFile = contentIdsOfFile(db, toContentPath(m_stickRoot, filePath));
+    } catch (const OneLibraryRowMissing &) {
+        return {};  // no row lists the file (an earlier change relinked it): none names the set
+    }
+    for (int64_t contentId : ofFile) {
         for (const std::string &named : analysisFilesOf(db, {contentId}, true)) {
             if (application::normalizedPathKey(named) == wanted) {
                 contentIds.push_back(contentId);

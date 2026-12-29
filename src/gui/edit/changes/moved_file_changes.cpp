@@ -569,7 +569,10 @@ std::vector<BackupTarget> RelinkMovedFileChange::filesToBackup(SaveContext &ctx)
         if (const std::string dat = analysisToCarry(path); !dat.empty()) {
             try {
                 const auto more = analysisMoveBackups(
-                    root, dat, placeForAnalysis(root, path, dat, libraryRowsNaming(pioneer)), RelinkLabel);
+                    root, dat,
+                    placeForAnalysis(root, path, dat, libraryRowsNaming(pioneer), libraryFilesListed(pioneer),
+                                     "/" + application::stickRelativePathOf(m_finding.expectedPath, root)),
+                    RelinkLabel);
                 targets.insert(targets.end(), more.begin(), more.end());
             } catch (const std::exception &) {
                 // apply() looks again, and leaves the analysis where it is
@@ -863,15 +866,44 @@ ChangeOutcome RelinkMovedFileChange::apply(SaveContext &ctx)
             pdbSession = &sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, label);
             pdb.emplace(exportPdbOf(pdbSession->writeRoot()));
         }
-        if (const std::string dat = (has("rekordbox") || has("onelibrary")) ? analysisToCarry(path) : std::string();
-            !dat.empty()) {
+        // This song's own export.pdb rows, by the paths the scan read.
+        std::set<uint32_t> ownRows;
+        if (const auto rows = spellings.find("rekordbox"); pdb && rows != spellings.end()) {
+            for (const auto &[spelling, listed] : rows->second) {
+                for (const std::string &onStick : rekordboxLookupSpellings(pioneer, spelling)) {
+                    const auto ids = pdb->trackIdsWithFilePath(onStick);
+                    ownRows.insert(ids.begin(), ids.end());
+                    if (!ids.empty()) {
+                        break;
+                    }
+                }
+            }
+        }
+        // Where the song's rows point now: an earlier change of this save
+        // may have moved its analysis already (#551 review, S10).
+        std::string carry = (has("rekordbox") || has("onelibrary")) ? analysisToCarry(path) : std::string();
+        if (!carry.empty() && !ownRows.empty()) {
+            if (const auto *index = sharedAnlzPathIndex(ctx, m_pioneerRoot)) {
+                for (const uint32_t id : ownRows) {
+                    const auto now = index->pathFor(id);
+                    if (now && !now->empty() && application::normalizedPathKey(*now) != application::normalizedPathKey(carry)) {
+                        carry = analysisInItsFolder(*now, path) ? std::string() : *now;
+                        break;
+                    }
+                }
+            }
+        }
+        if (const std::string dat = carry; !dat.empty()) {
             const std::string folder = dat.substr(0, dat.find_last_of('/'));  // path-ok: a stick path, slashes
-            // The rows that name it now, before anything is written: an
-            // earlier change of this save may have moved it (#551 review, S3).
+            // This song's rows that name it now, before anything is
+            // written (#551 review, S3, S10): another song's row naming
+            // the same set keeps it.
             std::set<uint32_t> namingDat;
             if (pdb) {
                 for (const uint32_t id : pdb->trackIdsNamingAnalysisFile(dat)) {
-                    namingDat.insert(id);
+                    if (ownRows.contains(id)) {
+                        namingDat.insert(id);
+                    }
                 }
             }
             bool oneLibraryNames = false;
@@ -902,7 +934,8 @@ ChangeOutcome RelinkMovedFileChange::apply(SaveContext &ctx)
                     : placeForAnalysis(root, path, dat, libraryRowsNaming(pioneer), libraryFilesListed(pioneer), former);
             std::string stays;
             if (namingDat.empty() && !oneLibraryNames) {
-                ctx.log().record(label + ": no row names " + dat + " any more, so no analysis is carried");
+                ctx.log().record(label + ": no row of the song names " + dat + " any more, so no analysis is carried");
+                stays = "no entry of the song names it any more";
             } else if (!place.targetDat.empty() && !fits(place.targetDat)) {
                 stays = doesNotFit;
             } else if (writeAnalysisAtPlace(ctx, label, root, path, dat, place, AnalysisMoveChoice::LeaveConflict)) {

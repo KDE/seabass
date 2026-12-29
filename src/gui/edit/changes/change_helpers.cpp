@@ -731,6 +731,15 @@ std::string rootKey(const QString &pioneerRoot)
 
 namespace
 {
+// The repoints of the changes of this save that landed (#551 review,
+// S11): the index is closed with a change that is rolled back, and built
+// again from export.pdb on the stick, which a save writing a scratch copy
+// has not changed yet.
+struct LandedRepoints
+{
+    std::vector<std::pair<std::uint32_t, std::string>> pdb;
+};
+
 infrastructure::rekordbox::AnlzPathIndex *sharedAnlzPathIndexToChange(SaveContext &ctx, const QString &pioneerRoot)
 {
     SharedAnlzIndex &shared = ctx.shared<SharedAnlzIndex>(
@@ -738,6 +747,11 @@ infrastructure::rekordbox::AnlzPathIndex *sharedAnlzPathIndexToChange(SaveContex
             auto holder = std::make_unique<SharedAnlzIndex>();
             try {
                 holder->index = std::make_unique<infrastructure::rekordbox::AnlzPathIndex>(pioneerRoot.toStdString());
+                if (const auto *landed = ctx.sharedForWholeSaveIfPresent<LandedRepoints>("anlz-repoints:" + rootKey(pioneerRoot))) {
+                    for (const auto &[id, analyzePath] : landed->pdb) {
+                        holder->index->repoint(id, analyzePath);
+                    }
+                }
             } catch (const std::exception &e) {
                 // Not fatal: every caller falls back to looking one id up
                 // at a time, which is what it did before this existed.
@@ -810,13 +824,42 @@ void analysisPathsRepointed(SaveContext &ctx, const QString &pioneerRoot, const 
                 index->repoint(id, analyzePath);
             }
         }
+        // Kept for an index built again later in the save, once this
+        // change has landed; rolled back, it closes the index with it.
+        const std::string key = "anlz-repoints:" + rootKey(pioneerRoot);
+        ctx.onThisChangeEnd([&ctx, key, pdbIds, analyzePath](bool done) {
+            if (!done) {
+                return;
+            }
+            auto &landed = ctx.sharedForWholeSave<LandedRepoints>(key, [] { return std::make_unique<LandedRepoints>(); });
+            for (const std::uint32_t id : pdbIds) {
+                landed.pdb.emplace_back(id, analyzePath);
+            }
+        });
     }
     if (!oneLibraryIds.empty()) {
         auto *shared = ctx.sharedForWholeSaveIfPresent<SharedOneLibraryAnalysis>("onelibrary-analysis:" + rootKey(pioneerRoot));
         if (shared && shared->paths) {
+            // For the whole save: what a change that does not land
+            // repointed goes back with it.
+            std::vector<std::pair<std::int64_t, std::optional<std::string>>> was;
             for (const std::int64_t id : oneLibraryIds) {
+                const auto found = shared->paths->find(id);
+                was.emplace_back(id, found == shared->paths->end() ? std::nullopt : std::optional<std::string>(found->second));
                 (*shared->paths)[id] = analyzePath;
             }
+            ctx.onThisChangeEnd([shared, was](bool done) {
+                if (done || !shared->paths) {
+                    return;
+                }
+                for (const auto &[id, path] : was) {
+                    if (path) {
+                        (*shared->paths)[id] = *path;
+                    } else {
+                        shared->paths->erase(id);
+                    }
+                }
+            });
         }
     }
 }

@@ -162,7 +162,15 @@ ChangeOutcome FixAnalysisFolderChange::apply(SaveContext &ctx)
                                                                     fix.oldDat);
             }
             if (move.pdbIds.empty() && move.oneLibraryIds.empty()) {
-                leave(fix, "no entry of the song names those files any more. Scan the stick again");
+                // The look named them: an earlier change of this save moved
+                // the analysis (a relink) or changed the entry (#551 review,
+                // M5). Nothing of the song stays behind for this one.
+                ++m_left;
+                ctx.log().record(std::string(Label) + ": \"" + fix.name.toStdString() + "\": no entry names " + fix.oldDat
+                                 + " any more: nothing left to move");
+                ctx.addSummaryNote(QStringLiteral("\"%1\": nothing was left to move: an earlier change of this save moved its "
+                                                  "analysis or changed its entry.")
+                                       .arg(fix.name));
                 continue;
             }
 

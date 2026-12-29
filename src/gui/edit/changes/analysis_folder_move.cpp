@@ -93,10 +93,31 @@ std::optional<std::vector<domain::CuePoint>> cuesOfSet(const std::string &stickR
     }
 }
 
-// The same cues: each of one list has one of the other at its place, of
-// its kind, pad and loop. Neither colour nor name decides (a colour never
-// decides cue equality anywhere).
-bool sameCues(const std::vector<domain::CuePoint> &a, const std::vector<domain::CuePoint> &b)
+// Two sets of rekordbox files keep whole milliseconds: a trip through
+// Engine costs one at most. More is a cue someone moved (#551 review, M4).
+constexpr double SameCueWithinMs = 1.0;
+
+bool samePlace(double a, double b)
+{
+    return std::fabs(a - b) <= SameCueWithinMs;
+}
+
+// What one cue point is apart from where it is: kind, pad and loop.
+bool sameSlot(const domain::CuePoint &a, const domain::CuePoint &b)
+{
+    return a.kind == b.kind && a.hotCueNumber == b.hotCueNumber;
+}
+
+// The same cue point: kind, pad, place, loop and its end, and name. Colour
+// never decides cue equality anywhere.
+bool sameCuePoint(const domain::CuePoint &a, const domain::CuePoint &b)
+{
+    return sameSlot(a, b) && samePlace(a.positionMs, b.positionMs) && a.isLoop == b.isLoop
+        && (!a.isLoop || samePlace(a.loopEndMs, b.loopEndMs)) && a.comment == b.comment;
+}
+
+// The same cue points, each with its own name (#551 review, M3, M4, m7).
+bool sameCuesAndNames(const std::vector<domain::CuePoint> &a, const std::vector<domain::CuePoint> &b)
 {
     if (a.size() != b.size()) {
         return false;
@@ -105,37 +126,16 @@ bool sameCues(const std::vector<domain::CuePoint> &a, const std::vector<domain::
     for (const domain::CuePoint &cue : a) {
         bool found = false;
         for (std::size_t i = 0; i < b.size() && !found; ++i) {
-            const domain::CuePoint &other = b[i];
-            if (taken[i] || other.kind != cue.kind || other.hotCueNumber != cue.hotCueNumber || other.isLoop != cue.isLoop
-                || std::fabs(other.positionMs - cue.positionMs) >= domain::CueFallbackToleranceMs
-                || (cue.isLoop && std::fabs(other.loopEndMs - cue.loopEndMs) >= domain::CueFallbackToleranceMs)) {
-                continue;
+            if (!taken[i] && sameCuePoint(cue, b[i])) {
+                taken[i] = true;
+                found = true;
             }
-            taken[i] = true;
-            found = true;
         }
         if (!found) {
             return false;
         }
     }
     return true;
-}
-
-// The same cue points, and named the same (#551 review, M3).
-bool sameCuesAndNames(const std::vector<domain::CuePoint> &a, const std::vector<domain::CuePoint> &b)
-{
-    if (!sameCues(a, b)) {
-        return false;
-    }
-    std::multiset<std::string> namesA;
-    std::multiset<std::string> namesB;
-    for (const auto &cue : a) {
-        namesA.insert(std::to_string(static_cast<int>(cue.kind)) + "/" + std::to_string(cue.hotCueNumber) + "/" + cue.comment);
-    }
-    for (const auto &cue : b) {
-        namesB.insert(std::to_string(static_cast<int>(cue.kind)) + "/" + std::to_string(cue.hotCueNumber) + "/" + cue.comment);
-    }
-    return namesA == namesB;
 }
 
 std::string clock(double ms)
@@ -154,43 +154,63 @@ std::string cueName(const domain::CuePoint &cue)
     return std::string(cue.isLoop ? "memory loop at " : "memory cue at ") + clock(cue.positionMs);
 }
 
+// How two cue points of one pad, or of one place, differ, in words.
+std::string howTheyDiffer(const domain::CuePoint &ours, const domain::CuePoint &theirs)
+{
+    std::vector<std::string> parts;
+    if (!samePlace(ours.positionMs, theirs.positionMs)) {
+        parts.push_back("is at " + clock(ours.positionMs) + " in the one the library names, at " + clock(theirs.positionMs)
+                        + " in the other");
+    }
+    if (ours.isLoop != theirs.isLoop) {
+        parts.push_back(std::string("is a loop only in ") + (ours.isLoop ? "the one the library names" : "the other"));
+    } else if (ours.isLoop && !samePlace(ours.loopEndMs, theirs.loopEndMs)) {
+        parts.push_back("ends at " + clock(ours.loopEndMs) + " in the one the library names, at " + clock(theirs.loopEndMs)
+                        + " in the other");
+    }
+    if (ours.comment != theirs.comment) {
+        parts.push_back("has another name");
+    }
+    std::string text;
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        text += (i == 0 ? "" : i + 1 == parts.size() ? " and " : ", ") + parts[i];
+    }
+    return text;
+}
+
 // What differs between the moving set's cue points and the copy's, for a
-// DJ to choose by (#551 review, S6): which pads, at which places.
+// DJ to choose by (#551 review, S6, M4): which pads or places, and how.
+// By the measure sameCuesAndNames() decides by.
 std::string cueDifference(const std::vector<domain::CuePoint> &ours, const std::vector<domain::CuePoint> &theirs)
 {
     std::vector<std::string> said;
     std::vector<bool> matched(theirs.size(), false);
-    const auto near = [](double a, double b) { return std::fabs(a - b) < domain::CueFallbackToleranceMs; };
-    for (const auto &cue : ours) {
-        if (cue.kind == domain::CuePoint::Kind::Hot) {
-            bool found = false;
-            for (std::size_t i = 0; i < theirs.size() && !found; ++i) {
-                const auto &other = theirs[i];
-                if (matched[i] || other.kind != cue.kind || other.hotCueNumber != cue.hotCueNumber) {
-                    continue;
-                }
+    std::vector<bool> settled(ours.size(), false);
+    // The same cue point on both sides first: it says nothing.
+    for (std::size_t o = 0; o < ours.size(); ++o) {
+        for (std::size_t i = 0; i < theirs.size() && !settled[o]; ++i) {
+            if (!matched[i] && sameCuePoint(ours[o], theirs[i])) {
                 matched[i] = true;
-                found = true;
-                if (!near(other.positionMs, cue.positionMs) || other.isLoop != cue.isLoop
-                    || (cue.isLoop && !near(other.loopEndMs, cue.loopEndMs))) {
-                    said.push_back(cueName(cue) + " is at " + clock(cue.positionMs) + " in the one the library names, at "
-                                   + clock(other.positionMs) + " in the other");
-                }
+                settled[o] = true;
             }
-            if (!found) {
-                said.push_back(cueName(cue) + " only in the one the library names");
-            }
+        }
+    }
+    // Then a hot cue's own pad, a memory cue's own place.
+    for (std::size_t o = 0; o < ours.size(); ++o) {
+        if (settled[o]) {
             continue;
         }
-        bool found = false;
-        for (std::size_t i = 0; i < theirs.size() && !found; ++i) {
-            if (!matched[i] && theirs[i].kind == cue.kind && near(theirs[i].positionMs, cue.positionMs)) {
+        const auto &cue = ours[o];
+        const bool hot = cue.kind == domain::CuePoint::Kind::Hot;
+        for (std::size_t i = 0; i < theirs.size() && !settled[o]; ++i) {
+            if (!matched[i] && sameSlot(cue, theirs[i]) && (hot || samePlace(cue.positionMs, theirs[i].positionMs))) {
                 matched[i] = true;
-                found = true;
+                settled[o] = true;
+                said.push_back(cueName(cue) + " " + howTheyDiffer(cue, theirs[i]));
             }
         }
-        if (!found) {
-            said.push_back(cueName(cue) + " only in the one the library names");
+        if (!settled[o]) {
+            said.push_back(cueName(cue) + (hot ? " at " + clock(cue.positionMs) : "") + " only in the one the library names");
         }
     }
     for (std::size_t i = 0; i < theirs.size(); ++i) {
@@ -468,6 +488,14 @@ AnalysisFolderPlace placeForAnalysis(const std::string &stickRoot, const std::st
         }
         ours[extension] = *named;
     }
+    // A library that does not read whole names every file and lists every
+    // place (#551 review, S9, M5): which files of the folder are a row's,
+    // and whose song the set is, cannot be told then.
+    if (rowNames(ReadsWholeProbe) || (listedAt && listedAt(ReadsWholeProbe))) {
+        place.kind = AnalysisFolderPlace::Kind::CannotTell;
+        place.why = "a library on the stick does not read whole, so which analysis files its entries name cannot be told";
+        return place;
+    }
     // Another song's analysis (#551 review, S2): its path names a file the
     // library lists, other than this song's own (or the place a relinked
     // song had). Moved under this song, a player would show its grid and
@@ -575,7 +603,7 @@ AnalysisFolderPlace placeForAnalysis(const std::string &stickRoot, const std::st
             differ.push_back("whose cue points are the DJ's cannot be told");
         } else if (!sameCuesAndNames(*place.ourCues, *place.theirCues)) {
             const std::string cues = cueDifference(*place.ourCues, *place.theirCues);
-            differ.push_back("the cue points (" + (cues.empty() ? std::string("their names") : cues) + ")");
+            differ.push_back(cues.empty() ? std::string("the cue points") : "the cue points (" + cues + ")");
         }
         if (differ.empty()) {
             place.kind = AnalysisFolderPlace::Kind::SameCopy;
@@ -777,6 +805,25 @@ void removeLanded(SaveContext &ctx, const std::vector<OldAnalysisSets::Set> &set
     if (landed.empty()) {
         return;
     }
+    // A write of this save that never reached the stick (#542, #551 review
+    // S5): what the rows name cannot be known, so the old files stay.
+    // The commit's writes flushed first: the old files go only once the
+    // stick has the rows that name the new ones, and this runs before the
+    // save's own last flush.
+    bool lost = ctx.aFlushWasLost();
+    if (!lost) {
+        std::error_code flushError;
+        lost = infrastructure::flushFilesystemOfChecked(landed.front()->stickRoot, flushError) == infrastructure::FilesystemFlush::Failed
+            || ctx.aFlushWasLost();
+    }
+    if (lost) {
+        for (const auto *set : landed) {
+            ctx.log().record(set->label + ": " + set->dat + " stays: a write of this save did not reach the stick");
+        }
+        ctx.addSummaryNote(QStringLiteral("A write of this save did not reach the stick, so the old analysis files "
+                                          "of the songs moved stay where they were."));
+        return;
+    }
     // What the libraries name now, as the commit left them: a file one
     // still names stays. Either that cannot be read: every file stays.
     std::map<std::string, std::unique_ptr<infrastructure::rekordbox::AnlzPathIndex>> pdb;
@@ -847,9 +894,35 @@ void removeLanded(SaveContext &ctx, const std::vector<OldAnalysisSets::Set> &set
             if (oldAnalysisRemovalForTesting()) {
                 oldAnalysisRemovalForTesting()(seabass::pathToUtf8(onStick(set->stickRoot, file)));
             }
+            // Asked before every try (#577): a file written while Seabass
+            // waited for another program, or for a stick that went, stays.
+            const auto was = set->copied.find(extension);
+            const std::string path = seabass::pathToUtf8(onStick(set->stickRoot, file));
+            bool anothers = false;
+            const auto mayRemove = [&]() {
+                if (was == set->copied.end()) {
+                    return infrastructure::MayReplace::CannotTell;
+                }
+                const auto bytes = infrastructure::readWholeFile(seabass::pathFromUtf8(path));
+                if (!bytes) {
+                    return infrastructure::MayReplace::CannotTell;
+                }
+                if (infrastructure::hashing::Sha512::of(*bytes) != was->second) {
+                    anothers = true;
+                    return infrastructure::MayReplace::Changed;
+                }
+                return infrastructure::MayReplace::Yes;
+            };
             std::string failure;
-            if (!infrastructure::removeEntry(onStick(set->stickRoot, file), failure)) {
-                ctx.log().record(set->label + ": " + file + " could not be removed and stays (" + failure + ")");
+            if (!infrastructure::removeWhileOpen(path, failure, mayRemove)) {
+                if (failure.empty()) {
+                    failure = infrastructure::lastReplaceNote();
+                }
+                if (failure.empty()) {
+                    failure = infrastructure::whyNotWritten();
+                }
+                ctx.log().record(set->label + ": " + file + " could not be removed and stays ("
+                                 + (anothers ? std::string("it changed while Seabass waited") : failure) + ")");
             }
         }
         ctx.log().record(set->label + ": removed the old analysis files " + sibling(set->dat, "*"));

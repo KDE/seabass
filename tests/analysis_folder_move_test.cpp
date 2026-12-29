@@ -585,6 +585,8 @@ int main(int argc, char **argv)
             tracks.pop_back();
         }
         assert(tracks.size() > 1 && "two of them are on different pages");
+        // Where it would go, asked while the library still reads whole.
+        const std::string at = freePlaceOf(stick, tracks.front());
         bytes[pageOf(tracks.back().dat) * page + 8] = '\x63';
         std::ofstream(pdbFile, std::ios::binary | std::ios::trunc) << bytes;
         std::string expected;
@@ -594,7 +596,15 @@ int main(int argc, char **argv)
             expected = pdb.notWrittenText("the analysis folders");
         }
         const auto old = setBytes(stick, tracks.front().dat);
-        const std::string at = freePlaceOf(stick, tracks.front());
+        // A library that does not read whole: nobody can tell which files
+        // of the folder are a row's (#551 review, S9).
+        const auto look = gui::placeForAnalysis(pathToUtf8(stick.root), tracks.front().path, tracks.front().dat,
+                                                gui::libraryRowsNaming(pathToUtf8(stick.pioneer)),
+                                                gui::libraryFilesListed(pathToUtf8(stick.pioneer)));
+        if (look.kind != gui::AnalysisFolderPlace::Kind::CannotTell || look.why.find("does not read whole") == std::string::npos) {
+            std::cerr << "FAILED: case 7: with a damaged export.pdb the look does not say it cannot tell (" << look.why << ")\n";
+            return 1;
+        }
         const Saved saved = moveThroughSave(stick, {fixOf(tracks.front())});
         std::cout << "  said: " << saved.result.error.toStdString() << "\n";
         assert(saved.result.error.toStdString() == expected);
@@ -1121,6 +1131,46 @@ int main(int argc, char **argv)
     //     pulled stick leaves it, or bytes with no path in them. The look
     //     says it cannot tell; in a save of two songs the other one moves,
     //     the damaged one stays where it is, named in the summary.
+    // 15. A write of the save the stick did not take (#542, #551 review
+    //     S5): the rows may name either set, so the old files stay.
+    if (runs(15)) {
+        const auto stick = testing::makeEngineChangeStick(fixture, "analysis_folder_15");
+        const std::vector<Track> tracks = misplaced(stick, 1);
+        const std::string prefix = pathToUtf8(stick.root);
+        bool pdbWritten = false;
+        infrastructure::setDurableStepFailureForTests([&](const std::string &path, infrastructure::DurableStep) {
+            if (underPrefix(path, prefix) && path.find("export.pdb") != std::string::npos) {
+                pdbWritten = true;
+            }
+            return 0;
+        });
+        std::size_t lost = 0;
+        infrastructure::setFilesystemFlushForTests([&](const std::string &, std::error_code &error) {
+            if (!pdbWritten) {
+                return infrastructure::FilesystemFlush::Done;
+            }
+            ++lost;
+            error = std::make_error_code(std::errc::io_error);
+            return infrastructure::FilesystemFlush::Failed;
+        });
+        const Saved saved = moveThroughSave(stick, {fixOf(tracks[0])});
+        infrastructure::setFilesystemFlushForTests({});
+        infrastructure::setDurableStepFailureForTests({});
+        std::cout << "  " << lost << " flush(es) lost; save " << (saved.result.error.isEmpty() ? "went through" : "failed")
+                  << ", moved " << saved.change->unitsWritten() << "\n";
+        if (lost == 0) {
+            std::cerr << "FAILED: case 15: no flush was lost, so this proves nothing\n";
+            return 1;
+        }
+        if (!fs::exists(onStick(stick.root, tracks[0].dat))) {
+            std::cerr << "FAILED: case 15: the old analysis was removed after a lost flush (notes: "
+                      << saved.result.notes.join(" | ").toStdString() << "; warning: " << saved.result.warning.toStdString()
+                      << ")\n";
+            return 1;
+        }
+        std::cout << "case 15 (a lost flush: the old analysis stays) OK\n";
+    }
+
     if (runs(13)) {
         for (const bool empty : {true, false}) {
             const std::string label = empty ? "an empty .EXT" : "an .EXT without a path";
@@ -1167,13 +1217,34 @@ int main(int argc, char **argv)
     //     grid, or a file the moving set lacks, is a conflict, which the
     //     row says, and a save without the DJ's choice leaves both.
     if (runs(14)) {
-        for (const char variant : {'g', 'x'}) {
-            const std::string label = variant == 'g' ? "another beat grid" : "a .2EX only the copy has";
+        for (const char variant : {'g', 'x', 'c'}) {
+            const std::string label = variant == 'g' ? "another beat grid"
+                : variant == 'x'                     ? "a .2EX only the copy has"
+                                                     : "a hot cue 30 ms away (#551 review, M4)";
             const auto stick = testing::makeEngineChangeStick(fixture, std::string("analysis_folder_14") + variant);
             const Track track = misplaced(stick, 1).front();
             const std::string at = freePlaceOf(stick, track);
+            const domain::CuePoint pad = freeHotCue(track);
+            if (variant == 'c') {
+                // The same hot cue on both, then nudged in the copy.
+                std::vector<domain::CuePoint> cues = cuesAt(stick, track.dat);
+                cues.push_back(pad);
+                infrastructure::rekordbox::RekordboxCueWriter writer(pathToUtf8(stick.pioneer));
+                writer.setWritesCueNames(true);
+                assert(writer.writeCuesToAnalysisFile(track.dat, cues));
+            }
             plantCopy(stick, track, at, nullptr);
-            if (variant == 'g') {
+            if (variant == 'c') {
+                std::vector<domain::CuePoint> cues = cuesAt(stick, at);
+                for (auto &cue : cues) {
+                    if (cue.kind == pad.kind && cue.hotCueNumber == pad.hotCueNumber) {
+                        cue.positionMs += 30.0;
+                    }
+                }
+                infrastructure::rekordbox::RekordboxCueWriter writer(pathToUtf8(stick.pioneer));
+                writer.setWritesCueNames(true);
+                assert(writer.writeCuesToAnalysisFile(at, cues));
+            } else if (variant == 'g') {
                 const fs::path dat = onStick(stick.root, at);
                 std::string bytes = testing::fileBytes(dat);
                 const auto grid = bytes.find("PQTZ");
@@ -1199,7 +1270,9 @@ int main(int argc, char **argv)
                 std::cerr << "FAILED: case 14, " << label << ": taken for the same analysis (" << look.why << ")\n";
                 return 1;
             }
-            const std::string says = variant == 'g' ? "beat grid" : ".2EX";
+            const std::string says = variant == 'g' ? "beat grid"
+                : variant == 'x'                    ? ".2EX"
+                                                    : std::string("hot cue ") + static_cast<char>('A' + pad.hotCueNumber - 1) + " is at";
             if (look.why.find(says) == std::string::npos) {
                 std::cerr << "FAILED: case 14, " << label << ": the row does not say what differs: " << look.why << "\n";
                 return 1;

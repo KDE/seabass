@@ -104,6 +104,11 @@ std::vector<BackupTarget> analysisMoveBackups(const std::string &stickRoot, cons
 // count). False for a path that cannot be held in analysis files.
 bool analysisInItsFolder(const std::string &analyzePath, const std::string &trackPath);
 
+// No row names it and no file is at it: libraryRowsNaming() and
+// libraryFilesListed() answer yes to it only where a library does not read
+// whole.
+inline constexpr const char *ReadsWholeProbe = "//seabass: no such place//";
+
 // Whether a row of export.pdb or exportLibrary.db on the stick whose
 // PIONEER folder is `pioneerRoot` names an analysis path, as they are now
 // on the stick, by application::normalizedPathKey(). A library that is

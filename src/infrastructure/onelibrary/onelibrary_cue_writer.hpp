@@ -694,6 +694,11 @@ public:
     // failure; read back before it is trusted, like the annotation above.
     // Returns how many rows were pointed.
     int setTrackPath(const std::string &filePath, const std::string &newFilePath);
+    // The content rows of `filePath` (absolute, on the stick) that name
+    // `analyzePath`, as setAnalysisPathOfTrack() would point them: for a
+    // look before anything is written. None for a database without the
+    // column, or where no row lists the file.
+    std::vector<int64_t> rowsOfTrackNamingAnalysis(const std::string &filePath, const std::string &analyzePath);
     // Points the content rows of `filePath` (absolute, on the stick) that
     // name `analyzePath` at `newAnalyzePath` instead (#551): the track's
     // analysis moved to the folder its path gives. Compared by
@@ -702,11 +707,6 @@ public:
     // before it is trusted. Returns how many rows were pointed: none for a
     // database without the column, or where no such row is there. Their
     // content ids go into `pointedIds`, given one.
-    // The content rows of `filePath` (absolute, on the stick) that name
-    // `analyzePath`, as setAnalysisPathOfTrack() would point them: for a
-    // look before anything is written. None for a database without the
-    // column.
-    std::vector<int64_t> rowsOfTrackNamingAnalysis(const std::string &filePath, const std::string &analyzePath);
     int setAnalysisPathOfTrack(const std::string &filePath, const std::string &analyzePath,
                                const std::string &newAnalyzePath, std::vector<int64_t> *pointedIds = nullptr);
 

@@ -47,6 +47,7 @@
 #include "gui/edit/changes/moved_file_changes.hpp"
 #include "gui/edit/changes/remove_junk_cue_change.hpp"
 #include "gui/edit/changes/add_cue_change.hpp"
+#include "gui/edit/changes/fix_analysis_folder_change.hpp"
 #include "gui/edit/changes/restore_backups_change.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/pending_change.hpp"
@@ -1734,6 +1735,75 @@ int main(int argc, char **argv)
             std::cout << "  a cue " << (added ? "added" : "removed") << ", " << label << ": OK\n";
         }
         std::cout << "case 20 (the relink's analysis: damaged, and with a cue edit) OK\n";
+    }
+
+    // 21. A relink and the analysis folder repair of the same song in one
+    //     save (#551 review, M5, S10): relinked first, the repair has
+    //     nothing left to move and says so, not that the analysis stays;
+    //     repaired first, the relink carries the analysis on from where the
+    //     repair put it. Either way it ends in the new path's folder.
+    if (runs(21)) {
+        for (const bool relinkFirst : {true, false}) {
+            const std::string label = relinkFirst ? "relinked first" : "repaired first";
+            fs::path file;
+            auto f = std::make_unique<FixtureStick>(fixture, std::string("seabass_moved_file_21") + (relinkFirst ? "r" : "m"));
+            domain::MovedFileFinding finding = f->relinkableRekordboxFinding(file);
+            write(file, "audio bytes");
+            finding.candidates.push_back({fileAt(file), domain::MovedFileCandidate::Confidence::High, "the same"});
+            const std::string root = pathToUtf8(f->stick);
+            gui::AnalysisFolderFix fix;
+            fix.trackPath = "/" + application::stickRelativePathOf(finding.expectedPath, root);
+            for (const auto &r : finding.rows) {
+                if (r.format == "rekordbox") {
+                    fix.oldDat = r.analysisFile;
+                }
+            }
+            fix.rekordbox = true;
+            fix.oneLibrary = true;
+            fix.name = QStringLiteral("the song");
+            if (fix.oldDat.empty() || gui::analysisInItsFolder(fix.oldDat, fix.trackPath)) {
+                std::cerr << "FAILED: case 21: the fixture's song has its analysis in its own folder, so this proves nothing\n";
+                return 1;
+            }
+            std::vector<std::shared_ptr<PendingChange>> changes{
+                std::make_shared<RelinkMovedFileChange>(pathToQString(f->pioneer), pathToQString(f->engine), finding,
+                                                        finding.candidates[0].file),
+                std::make_shared<gui::FixAnalysisFolderChange>(pathToQString(f->pioneer), std::vector{fix})};
+            if (!relinkFirst) {
+                std::swap(changes[0], changes[1]);
+            }
+            const auto result = save(changes, pathToQString(f->pioneer), pathToQString(f->engine));
+            const QString notes = result.notes.join(" | ");
+            if (!result.error.isEmpty()) {
+                std::cerr << "FAILED: case 21, " << label << ": " << result.error.toStdString() << "\n";
+                return 1;
+            }
+            const std::string newPath = "/" + application::stickRelativePathOf(pathToUtf8(file), root);
+            for (const char *format : {"rekordbox", "onelibrary"}) {
+                std::string named;
+                for (const auto &r : f->readAll()) {
+                    if (r.format == format && key(r.filePath) == key(pathToUtf8(file))) {
+                        named = r.analysisFile;
+                    }
+                }
+                if (named.empty() || !gui::analysisInItsFolder(named, newPath) || !fs::exists(f->stick / pathFromUtf8(named.substr(1)))) {
+                    std::cerr << "FAILED: case 21, " << label << ": " << format
+                              << "'s row does not name an analysis in the new path's folder (notes: " << notes.toStdString() << ")\n";
+                    return 1;
+                }
+            }
+            if (notes.contains(QStringLiteral("stays"))) {
+                std::cerr << "FAILED: case 21, " << label << ": the summary says the analysis stays: " << notes.toStdString() << "\n";
+                return 1;
+            }
+            if (relinkFirst && !notes.contains(QStringLiteral("nothing was left to move"))) {
+                std::cerr << "FAILED: case 21, " << label << ": the summary does not say nothing was left to move: "
+                          << notes.toStdString() << "\n";
+                return 1;
+            }
+            std::cout << "  " << label << ": OK\n";
+        }
+        std::cout << "case 21 (a relink and the folder repair of one song in one save) OK\n";
     }
 
     std::cout << "moved_file_change_test: all cases OK\n";
