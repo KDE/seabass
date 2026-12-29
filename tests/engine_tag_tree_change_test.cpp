@@ -116,8 +116,10 @@ int main(int argc, char **argv)
         require(testing::differences(withTree, testing::dumpDatabase(stick.db)).empty(), "2b: nothing written: " + what);
     };
     const QStringList engineOnly{QStringLiteral("engine")};
-    refusedAt(std::make_shared<CreatePlaylistChange>(stick.pioneerPath(), stick.enginePath(), "My Tags/Party", engineOnly),
-              "a playlist made in Browse");
+    // With its titles, as an import of folders stages it.
+    const auto party = std::make_shared<CreatePlaylistChange>(stick.pioneerPath(), stick.enginePath(), "My Tags/Party", engineOnly);
+    party->makeFoldersFrom({"My Tags", "Party"});
+    refusedAt(party, "a playlist made in the My Tags folder");
     // Sync leaves it alone and says so: the rest of its save stands.
     for (const auto &titles : {std::vector<std::string>{"My Tags"}, std::vector<std::string>{"My Tags", "Party"}}) {
         const std::string path = titles.size() == 1 ? "My Tags" : "My Tags/Party";
