@@ -470,10 +470,12 @@ void checkListWithASilentDrive(const char *page)
 {
     using namespace seabass::infrastructure::media;
     static std::atomic<bool> silent{false};
-    setStandInSticksForTesting([] {
+    // Its own drives in each run: a late answer counts for a while.
+    setStandInSticksForTesting([page] {
         std::vector<DetectedStick> disks;
         for (const std::string name : {"quick", "slow"}) {
             DetectedStick disk;
+            disk.identity.hardwareSerial = std::string(page) + name;
             disk.devicePath = "/dev/" + name + "1";
             disk.wholeDiskPath = "/dev/" + name;
             disk.label = name;
