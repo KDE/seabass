@@ -3051,9 +3051,22 @@ private:
                     conflict.engineSide = "Keep " + quoted(*guess) + " and create " + quoted(r.path);
                     conflict.rekordboxChoice.emplace_back(std::move(rename));
                     conflict.engineChoice.emplace_back(std::move(create));
+                    // A new playlist gets its tracks with it. The record a
+                    // save makes has them all, so left to the next sync they
+                    // would read as taken out in Engine (#597).
+                    for (auto &edit : addsInto(r, r.path, {}, parentDeps)) {
+                        conflict.engineChoice.push_back(std::move(edit));
+                    }
                     out.conflicts.push_back(std::move(conflict));
-                    // Its members follow once the choice is saved and the
-                    // baseline knows the playlist.
+                    // The same for a track Engine's playlist lacks, or one no
+                    // row can place: the record keeps it out, and the sync
+                    // after the rename offers it. In both by then, it is
+                    // taken into the record (adoptAgreed).
+                    for (const auto &member : r.members) {
+                        if (!eKeys.count(member) || !rByKey.count(member) || duplicateKeys.count(member)) {
+                            heldBack.insert(memberItemKey(r.id, member));
+                        }
+                    }
                     st.deps = {key};
                     status[r.id] = st;
                     continue;
