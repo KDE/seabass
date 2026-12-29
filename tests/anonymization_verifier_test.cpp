@@ -34,6 +34,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -43,6 +44,8 @@
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/rekordbox/little_endian.hpp"
+#include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 
 // Last: it defines SQLITE_OK and its like, which sqlcipher_dyn.hpp declares.
@@ -72,6 +75,7 @@ const std::vector<std::string> knownKeptTexts = {
     "engine/Database2/m.db still holds what",
     "engine/Database2/OverviewData still holds what",
     "rekordbox/rekordbox/exportLibrary.db still holds what",
+    "rekordbox/rekordbox/exportLibrary.db still holds the number of the rekordbox database it came from",
     "rekordbox/rekordbox/export.pdb still holds what",
 };
 
@@ -268,8 +272,29 @@ int main(int argc, char **argv)
         fs::copy_file(scrubbed, kept, fs::copy_options::overwrite_existing);
         auto v = infrastructure::verifyAnonymizedExport(pathToUtf8(copy));
         assert(!mentions(v.problems, "exportExt.pdb"));
-        fs::remove(kept);
         std::cout << "case 3c (a scrubbed exportExt.pdb is kept) OK\n";
+
+        // With the number of the rekordbox database it came from left in
+        // (#563): the same in every export of that library.
+        std::string bytes;
+        {
+            std::ifstream in(kept, std::ios::binary);
+            bytes.assign((std::istreambuf_iterator<char>(in)), {});
+        }
+        int unknown = 0;
+        const auto places = infrastructure::rekordbox::tagDatabaseNumberPlaces(bytes, &unknown);
+        assert(places.size() == 1 && unknown == 0);
+        infrastructure::rekordbox::writeU32LE(bytes, places.front(), 0x71963C5A);
+        {
+            std::ofstream out(kept, std::ios::binary | std::ios::trunc);
+            out << bytes;
+        }
+        v = infrastructure::verifyAnonymizedExport(pathToUtf8(copy));
+        assert(std::count(v.problems.begin(), v.problems.end(),
+                          "rekordbox/rekordbox/exportExt.pdb still holds the number of the rekordbox database it came from")
+               == 1);
+        fs::remove(kept);
+        std::cout << "case 3d (one with its rekordbox database's number is refused) OK\n";
     }
 
     // The same rule one level deeper, and the one that matters most of
