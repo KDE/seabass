@@ -243,10 +243,15 @@ int keptNamesCase(const std::string &format)
         if (after) {
             const auto named = table.find(8);
             const domain::CuePoint *cue = findHotCue(file, 8);
-            // A pad rekordbox did not have gets no name in its files.
-            if (!cue || !cue->comment.empty() || named == table.end() || named->second != "New") {
+            // The first write of a pad the files did not have gives it no
+            // name. Onto rekordbox its OneLibrary half is written after it,
+            // finds the pad there without a name, and brings it.
+            const std::string wantFile = format == "rekordbox" ? "New" : "";
+            if (!cue || cue->comment != wantFile || named == table.end() || named->second != "New") {
                 ++failed;
-                std::cerr << format << " target: the new pad 8 is not as a sync writes one\n";
+                std::cerr << format << " target, the new pad 8: the file has \"" << (cue ? cue->comment : "<gone>")
+                          << "\", wanted \"" << wantFile << "\"; the table \"" << (named == table.end() ? "<gone>" : named->second)
+                          << "\", wanted \"New\"\n";
             }
         }
         return failed;
