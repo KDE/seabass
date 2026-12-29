@@ -8,6 +8,7 @@
 #include <iostream>
 
 #include "domain/duplicate_cleanup.hpp"
+#include "domain/local_restore.hpp"
 
 using namespace seabass::domain;
 
@@ -1218,6 +1219,56 @@ int main()
         junk.tracks[0].cues = {CuePoint{CuePoint::Kind::Memory, 0, 0.0, "", ""}};
         assert(!DuplicateCleanupPlanner::plan(unmeasured(junk, 0), {0}).cuesOnMissingCopy);
         std::cout << "case 37 (a copy whose file is missing is never kept, #438) OK\n";
+    }
+
+    // #438 M1: cues are written per library, so they are compared per library.
+    // The missing copy has hot cue 1 in rekordbox and in Engine; the copy kept
+    // has it in rekordbox only. The folded cues are alike, Engine's are not.
+    {
+        const CuePoint hot1{CuePoint::Kind::Hot, 1, 30000.0, "", "drop"};
+        const CuePoint hot2{CuePoint::Kind::Hot, 2, 60000.0, "", "break"};
+        const auto rowOf = [](std::string format, std::string id, std::vector<CuePoint> cues) {
+            CatalogRowRef row;
+            row.format = std::move(format);
+            row.sourceId = std::move(id);
+            row.cues = std::move(cues);
+            return row;
+        };
+        const auto copyOf = [](std::string id, std::string path, int bitrate, std::vector<CatalogRowRef> rows) {
+            Track t = makeTrack(id, 200.0, bitrate, 8'000'000);
+            t.filePath = std::move(path);
+            t.catalogRows = std::move(rows);
+            for (const auto &row : t.catalogRows) {
+                t.cues = LocalRestorePlanner::mergeCues(t.cues, row.cues);
+            }
+            return t;
+        };
+        const auto unmeasured = [](DuplicateGroup group) {
+            group = linedUp(std::move(group));
+            group.cueShifts[0].reset();
+            return group;
+        };
+        DuplicateGroup engineGap{{copyOf("gone", "/stick/Contents/gone.mp3", 320,
+                                         {rowOf("rekordbox", "1", {hot1}), rowOf("engine", "11", {hot1})}),
+                                  copyOf("plays", "/stick/Contents/plays.mp3", 128,
+                                         {rowOf("rekordbox", "2", {hot1}), rowOf("engine", "12", {})})}};
+        auto gap = DuplicateCleanupPlanner::plan(unmeasured(engineGap), {0});
+        assert(gap.survivor.sourceId == "plays" && !gap.wouldStrandAFormat);
+        assert(gap.cuesOnMissingCopy);
+        DuplicateGroup noGap = engineGap;
+        noGap.tracks[1].catalogRows[1].cues = {hot1};
+        assert(!DuplicateCleanupPlanner::plan(unmeasured(noGap), {0}).cuesOnMissingCopy);
+
+        // No OneLibrary row on the missing copy: OneLibrary takes its export.pdb
+        // cues, which the kept copy's OneLibrary row lacks.
+        DuplicateGroup plusGap{{copyOf("gone", "/stick/Contents/gone.mp3", 320, {rowOf("rekordbox", "1", {hot2})}),
+                                copyOf("plays", "/stick/Contents/plays.mp3", 128,
+                                       {rowOf("rekordbox", "2", {hot2}), rowOf("onelibrary", "22", {})})}};
+        assert(DuplicateCleanupPlanner::plan(unmeasured(plusGap), {0}).cuesOnMissingCopy);
+        DuplicateGroup plusNoGap = plusGap;
+        plusNoGap.tracks[1].catalogRows[1].cues = {hot2};
+        assert(!DuplicateCleanupPlanner::plan(unmeasured(plusNoGap), {0}).cuesOnMissingCopy);
+        std::cout << "case 38 (a missing copy's cues are compared per library, #438 M1) OK\n";
     }
 
     std::cout << "all cases passed\n";

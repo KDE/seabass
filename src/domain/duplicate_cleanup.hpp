@@ -373,6 +373,14 @@ std::vector<CuePoint> mergedCuesFor(const DuplicateCleanupPlan &plan, const std:
 // toRemove[removed]: whether that copy gives any cue, or its place.
 bool removedCopyGivesCues(const DuplicateCleanupPlan &plan, std::size_t removed, const std::string &format);
 
+// Whether toRemove[removed], not lined up with the kept copy, carries cues a
+// library's write would take from it if it were (stray 0:00 cues aside), so
+// that they go with it: asked per library, each removed row's cues against
+// the kept copy's row of that library, OneLibrary given a copy's export.pdb
+// cues where it has no row there (givesOneLibrary()); the folded cues where
+// nothing was folded. False for a copy that was lined up.
+bool unalignedCopyLosesCues(const DuplicateCleanupPlan &plan, std::size_t removed);
+
 // Whether the kept copy's export.pdb and OneLibrary rows are one cue source
 // (Track::pioneerRowsShareAnalysisFile), so that mergedCuesFor() gives
 // both libraries one list (#466); and whether it has both rows and the scan

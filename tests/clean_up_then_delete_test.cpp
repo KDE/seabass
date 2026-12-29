@@ -66,6 +66,10 @@
 
 using seabass::gui::CleanupPlanListModel;
 using seabass::gui::MissingFilesWide;
+using seabass::gui::AroundMissing;
+using seabass::gui::PlannedAroundMissing;
+using seabass::gui::aroundMissingHeldText;
+using seabass::gui::planAroundMissingFiles;
 using seabass::gui::CleanupController;
 using seabass::gui::EditSessionRegistry;
 using seabass::gui::LibraryEditSession;
@@ -1474,7 +1478,7 @@ void missingKeptFileHeld(const fs::path &scratch, const std::string &how)
                 }
             }
         }
-        said = "or most of the library";
+        said = "or at least half of the library";
     } else {
         const fs::path database = stick / "Engine Library" / "Database2" / "m.db";
         for (const char *side : {"-wal", "-shm", "-journal"}) {
@@ -1533,6 +1537,138 @@ void missingFilesWideAsked(const fs::path &scratch)
     MissingFilesWide most(library);
     expect(most, root / "ok" / "gone.mp3", true, "most of the library gone");
     std::cout << "which missing files look like many OK\n";
+}
+
+// #438 M2: of three copies, two have no file; the first of them was deleted
+// beside files that are there, the second one's folder is not there at all.
+// Each missing file is asked, so the group is held, naming the second.
+void everyMissingFileAskedWide(const fs::path &scratch)
+{
+    const fs::path root = fs::canonical(scratch) / "wide-every";
+    fs::create_directories(root / "ok");
+    const auto copy = [](const fs::path &file, const std::string &id, int bitrate) {
+        seabass::domain::Track t;
+        t.sourceId = id;
+        t.format = "rekordbox";
+        t.filePath = pathToUtf8(file);
+        t.filename = pathToUtf8(file.filename());
+        t.durationSeconds = 200.0;
+        t.bitrate = bitrate;
+        t.fileSizeBytes = 8'000'000;
+        return t;
+    };
+    std::vector<seabass::domain::Track> library;
+    for (int i = 0; i < 6; ++i) {
+        const fs::path file = root / "ok" / ("f" + std::to_string(i) + ".mp3");
+        plant(file, 1000);
+        library.push_back(copy(file, "f" + std::to_string(i), 128));
+    }
+    plant(root / "ok" / "plays.mp3", 1000);
+    seabass::domain::DuplicateGroup group;
+    group.tracks = {copy(root / "ok" / "deleted.mp3", "deleted", 320),
+                    copy(root / "folder not there" / "gone.mp3", "gone", 256),
+                    copy(root / "ok" / "plays.mp3", "plays", 128)};
+    for (const auto &track : group.tracks) {
+        library.push_back(track);
+    }
+    MissingFilesWide wide(library);
+    const PlannedAroundMissing around = planAroundMissingFiles(group, wide, true);
+    if (around.answer != AroundMissing::LooksWide || around.namedFile != group.tracks[1].filePath
+        || around.plan.missingFiles.size() != 2) {
+        fail("of two missing files, the second one's folder gone: answer "
+             + std::to_string(static_cast<int>(around.answer)) + ", named " + around.namedFile);
+    }
+    const QString said = aroundMissingHeldText(around.answer, QStringLiteral("deleted.mp3"), QStringLiteral("gone.mp3"));
+    if (!said.contains(QStringLiteral("kept, deleted.mp3, is not on the stick. Nor is gone.mp3"))) {
+        fail("the held sentence names the two files: " + said.toStdString());
+    }
+    std::cout << "every missing file is asked whether it looks like many OK\n";
+}
+
+// #438 S3, from the rekordbox and the Engine page: a song and a second copy
+// of it, each with rows in all three libraries. Scanned with both files
+// there, the copy Clean Up would keep is seen; its file is then taken away.
+// Scanned again, the group keeps the other copy, and the save takes the
+// missing copy's rows out of every library, deleting nothing.
+void missingKeptFileOnPage(const fs::path &scratch, const std::string &format)
+{
+    const std::string what = "on the " + format + " page, a group whose better copy has no file";
+    const fs::path stick = fs::canonical(scratch) / ("STICK-around-page-" + format);
+    fs::create_directories(stick);
+    const fs::path fixture = fs::path(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "one_stick_two_catalogs";
+    std::error_code ec;
+    seabass::testing::copyPioneerFixture(fixture / "rekordbox", stick / "PIONEER", ec);
+    if (ec) {
+        fail("could not copy the fixture: " + ec.message());
+    }
+    fs::copy(fixture / "engine", stick / "Engine Library", fs::copy_options::recursive);
+    const std::vector<Pair> pairs = addDuplicates(stick);
+    plantEveryListedFile(stick);
+    const fs::path pioneer = stick / "PIONEER";
+    const QString page = format == "engine" ? pathToQString(stick / "Engine Library") : pathToQString(pioneer);
+    const QString pageFormat = QString::fromStdString(format);
+    const auto groupOf = [&](CleanupController &controller) -> int {
+        const auto &plans = controller.plansModel()->plans();
+        for (size_t i = 0; i < plans.size(); ++i) {
+            if (plans[i].survivor.title == pairs[0].title) {
+                return static_cast<int>(i);
+            }
+        }
+        return -1;
+    };
+    CleanupController before;
+    before.scan(pageFormat, page);
+    waitIdle(before);
+    const int chosen = groupOf(before);
+    if (chosen < 0 || before.plansModel()->plans()[chosen].toRemove.size() != 1) {
+        fail(what + ": the group is not offered with both files there: " + before.audioComparisonNote().toStdString());
+    }
+    const fs::path keptFile = pathFromUtf8(before.plansModel()->plans()[chosen].survivor.filePath);
+    const fs::path otherFile = pathFromUtf8(before.plansModel()->plans()[chosen].toRemove[0].filePath);
+    if (catalogsNaming(stick, keptFile) != "roe" || catalogsNaming(stick, otherFile) != "roe") {
+        fail(what + ": the copies are not in all three libraries: " + catalogsNaming(stick, keptFile) + ", "
+             + catalogsNaming(stick, otherFile));
+    }
+    fs::remove(keptFile);
+
+    auto *registry = EditSessionRegistry::instance();
+    auto *session = registry->openSession(registry->libraryIdForPath(pathToQString(pioneer)), QStringLiteral("STICK"),
+                                          pathToQString(pioneer), pathToQString(stick / "Engine Library"));
+    QSignalSpy saved(session, &LibraryEditSession::saveFinished);
+    CleanupController after;
+    after.scan(pageFormat, page);
+    waitIdle(after);
+    const int planned = groupOf(after);
+    if (planned < 0) {
+        fail(what + ": not offered: " + after.audioComparisonNote().toStdString());
+    }
+    const auto &plan = after.plansModel()->plans()[planned];
+    if (pathFromUtf8(plan.survivor.filePath) != otherFile || plan.missingFiles.size() != 1
+        || pathFromUtf8(plan.missingFiles[0]) != keptFile) {
+        fail(what + ": not planned around it, keeps " + plan.survivor.filePath);
+    }
+    // This group alone: the other pairs are ticked by themselves.
+    after.setAllIncluded(false);
+    after.setIncluded(planned, true);
+    after.apply();
+    session->save();
+    const QVariantMap summary = waitForSave(saved);
+    waitIdle(after);
+    if (!summary.value(QStringLiteral("error")).toString().isEmpty()) {
+        fail(what + ": the save failed: " + summary.value(QStringLiteral("error")).toString().toStdString());
+    }
+    if (catalogsNaming(stick, keptFile) != "" || catalogsNaming(stick, otherFile) != "roe") {
+        fail(what + ": after the save the missing copy is in \"" + catalogsNaming(stick, keptFile)
+             + "\", the copy that plays in \"" + catalogsNaming(stick, otherFile) + "\"");
+    }
+    if (!fs::exists(otherFile)) {
+        fail(what + ": the copy that plays is gone");
+    }
+    const std::set<std::string> deleting = listed(after, stick);
+    if (!deleting.empty()) {
+        fail(what + ": listed for deletion: " + text(deleting));
+    }
+    std::cout << what << " keeps the copy that plays, its rows out of all three libraries OK\n";
 }
 
 // #425: a group changes on the stick after it was staged, and the save leaves
@@ -1884,6 +2020,9 @@ int main(int argc, char **argv)
     missingKeptFileKeepsTheOther(scratch, false);
     missingKeptFileKeepsTheOther(scratch, true);
     missingFileBackBeforeSave(scratch);
+    everyMissingFileAskedWide(scratch);
+    missingKeptFileOnPage(scratch, "rekordbox");
+    missingKeptFileOnPage(scratch, "engine");
     missingKeptFileHeld(scratch, "most of the library gone");
     missingKeptFileHeld(scratch, "Engine unread");
     keptFileNotOffered(scratch, true);

@@ -507,13 +507,11 @@ PlannedAroundMissing planAroundMissingFiles(const domain::DuplicateGroup &group,
         }
         if (looked.notThere()) {
             missing.push_back(i);
-            if (result.missingFile.empty()) {
-                result.missingFile = group.tracks[i].filePath;
-            }
         } else if (looked.isFile()) {
             anyThere = true;
         } else {
             result.answer = AroundMissing::CannotTell;
+            result.namedFile = group.tracks[i].filePath;
             return result;
         }
     }
@@ -524,33 +522,38 @@ PlannedAroundMissing planAroundMissingFiles(const domain::DuplicateGroup &group,
     if (result.plan.toRemove.empty() || result.plan.missingFiles.empty()) {
         return result;
     }
-    // A name the libraries spell one way and the folder holds another, in
-    // letter case or in how an accent is stored: it may be that very file,
-    // which would then be removed as a stray or left with no entry.
+    // Each missing file, not only the first: any of them may be one of a
+    // folder gone, or spelled another way in its folder.
     for (const std::string &file : result.plan.missingFiles) {
-        const std::string key = application::normalizedPathKey(file);
-        std::error_code error;
+        // A name the libraries spell one way and the folder holds another,
+        // in letter case or in how an accent is stored: it may be that very
+        // file, which would then be removed as a stray or left with no
+        // entry.
         const fs::path folder = pathFromUtf8(file).parent_path();
-        if (!infrastructure::lookAt(folder).isFolder()) {
-            continue;  // MissingFilesWide's to answer
-        }
-        for (fs::directory_iterator entry(infrastructure::longPathSafe(folder), error), end; !error && entry != end;
-             entry.increment(error)) {
-            if (application::normalizedPathKey(pathToUtf8(folder / entry->path().filename())) == key) {
-                result.answer = AroundMissing::OtherSpelling;
-                result.missingFile = file;
+        if (infrastructure::lookAt(folder).isFolder()) {
+            const std::string key = application::normalizedPathKey(file);
+            std::error_code error;
+            for (fs::directory_iterator entry(infrastructure::longPathSafe(folder), error), end;
+                 !error && entry != end; entry.increment(error)) {
+                if (application::normalizedPathKey(pathToUtf8(folder / entry->path().filename())) == key) {
+                    result.answer = AroundMissing::OtherSpelling;
+                    result.namedFile = file;
+                    return result;
+                }
+            }
+            if (error) {
+                result.answer = AroundMissing::CannotTell;
+                result.namedFile = pathToUtf8(folder);
                 return result;
             }
         }
-        if (error) {
-            result.answer = AroundMissing::CannotTell;
+        if (wide.looksWide(file)) {
+            result.answer = AroundMissing::LooksWide;
+            result.namedFile = file;
             return result;
         }
     }
-    // In this order: what the stick says, then what the libraries do.
-    if (wide.looksWide(result.missingFile)) {
-        result.answer = AroundMissing::LooksWide;
-    } else if (!everyLibraryRead) {
+    if (!everyLibraryRead) {
         result.answer = AroundMissing::LibraryUnread;
     } else if (result.plan.cuesOnMissingCopy) {
         result.answer = AroundMissing::CuesOnMissingCopy;
@@ -560,28 +563,40 @@ PlannedAroundMissing planAroundMissingFiles(const domain::DuplicateGroup &group,
     return result;
 }
 
-QString aroundMissingHeldText(AroundMissing answer, const QString &missingFile)
+QString aroundMissingHeldText(AroundMissing answer, const QString &preferredFile, const QString &namedFile)
 {
-    const QString gone = QStringLiteral(": the file of the copy that would be kept, %1, is not on the stick").arg(missingFile);
+    const QString gone =
+        QStringLiteral(": the file of the copy that would be kept, %1, is not on the stick").arg(preferredFile);
+    // The other file meant, or "it" where that is the kept copy's own.
+    const bool same = namedFile.isEmpty() || namedFile == preferredFile;
     switch (answer) {
     case AroundMissing::Planned:
         return {};
     case AroundMissing::NoCopyToKeep:
         return gone + QStringLiteral(". Deal with the missing file in Library Health, then scan again.");
     case AroundMissing::CannotTell:
-        return gone + QStringLiteral(", and the file of another copy could not be looked at. Check the stick, then "
-                                     "scan again.");
+        return gone + QStringLiteral(", and %1 could not be looked at. Check the stick, then scan again.")
+                          .arg(namedFile.isEmpty() ? QStringLiteral("another copy's file") : namedFile);
     case AroundMissing::OtherSpelling:
-        return gone + QStringLiteral(", but a file whose name differs from it only in letter case or in how an accent "
-                                     "is stored is, and it may be that file. Check the file names, then scan again.");
+        return gone
+            + (same ? QStringLiteral(", but a file whose name differs from it only in letter case or in how an "
+                                     "accent is stored is, and it may be that file.")
+                    : QStringLiteral(". Nor is %1, but a file whose name differs from it only in letter case or in "
+                                     "how an accent is stored is, and it may be that file.")
+                          .arg(namedFile))
+            + QStringLiteral(" Check the file names, then scan again.");
     case AroundMissing::CuesOnMissingCopy:
         return gone + QStringLiteral(", and its entry has cues the copy that plays lacks. Without the file they cannot "
                                      "be lined up with it. Put the file back, or remove those cues from that entry, "
                                      "then scan again.");
     case AroundMissing::LooksWide:
-        return gone + QStringLiteral(", and neither are the other files of its folder, or most of the library. That "
-                                     "looks more like a stick that is not all there, or a folder name read in another "
-                                     "spelling, than deleted songs. Check the stick, then scan again.");
+        return gone
+            + (same ? QStringLiteral(", and neither are the other files of its folder, or at least half of the library.")
+                    : QStringLiteral(". Nor is %1, and neither are the other files of its folder, or at least half of "
+                                     "the library.")
+                          .arg(namedFile))
+            + QStringLiteral(" That looks more like a stick that is not all there, or a folder name read in another "
+                             "spelling, than deleted songs. Check the stick, then scan again.");
     case AroundMissing::LibraryUnread:
         return gone + QStringLiteral(", and a library on the stick could not be read, so that copy's entry there "
                                      "could not be taken out. Check the stick, then scan again.");

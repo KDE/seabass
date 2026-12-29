@@ -333,12 +333,12 @@ struct CleanupTaskResult
     // is not there, or could not be read (keptCopyFile(), #434).
     // With #438, a missing file of the kept copy is planned around where it
     // can be: what is here is held, with why (planAroundMissingFiles()) and
-    // the first missing file.
+    // the other file that answer is about (PlannedAroundMissing::namedFile).
     struct MissingHeld
     {
         domain::Track survivor;
         AroundMissing why = AroundMissing::NoCopyToKeep;
-        std::string missingFile;
+        std::string namedFile;
     };
     std::vector<MissingHeld> missingHeld;
     std::vector<domain::Track> unreadableKeptHeld;

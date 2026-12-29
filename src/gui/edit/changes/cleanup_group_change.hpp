@@ -79,8 +79,10 @@ private:
 // but for letter case or how an accent is stored, which may be that file),
 // CuesOnMissingCopy (DuplicateCleanupPlan::cuesOnMissingCopy), LooksWide
 // (MissingFilesWide), LibraryUnread (a library could not be read, so the
-// missing copy's entry there could not be taken out). `missingFile` is the
-// first missing file, for what the page says.
+// missing copy's entry there could not be taken out). `namedFile` is the
+// other file the answer is about, for what the page says: the copy that
+// cannot be looked at (or the folder that cannot be listed), the missing
+// file spelled another way, or the one that looks wide.
 enum class AroundMissing {
     Planned,
     NoCopyToKeep,
@@ -94,13 +96,15 @@ struct PlannedAroundMissing
 {
     AroundMissing answer = AroundMissing::NoCopyToKeep;
     domain::DuplicateCleanupPlan plan;
-    std::string missingFile;
+    std::string namedFile;
 };
 PlannedAroundMissing planAroundMissingFiles(const domain::DuplicateGroup &group, MissingFilesWide &wide,
                                             bool everyLibraryRead);
 // What the page says of a group left alone for one of those answers, after
-// the group is named: ": the file of ... ". Empty for Planned.
-QString aroundMissingHeldText(AroundMissing answer, const QString &missingFile);
+// the group is named: ": the file of the copy that would be kept,
+// `preferredFile`, ...", and `namedFile` where it is another. Empty for
+// Planned.
+QString aroundMissingHeldText(AroundMissing answer, const QString &preferredFile, const QString &namedFile);
 
 // A plan the scan could not fold into files (a library unreadable then) on a
 // rekordbox or OneLibrary page of a stick with OneLibrary: nothing tells what

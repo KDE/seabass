@@ -1147,7 +1147,7 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
                     qInfo().noquote() << "Clean Up: not offering" << QString::fromStdString(plan.survivor.title)
                                       << ": the copy it would keep has no file, and the group is not planned around it"
                                       << static_cast<int>(around.answer);
-                    result.missingHeld.push_back({plan.survivor, around.answer, around.missingFile});
+                    result.missingHeld.push_back({plan.survivor, around.answer, around.namedFile});
                     continue;
                 }
                 plan = std::move(around.plan);
@@ -1163,7 +1163,7 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
                 continue;
             }
             if (kept == KeptCopyFile::Missing) {
-                result.missingHeld.push_back({plan.survivor, AroundMissing::NoCopyToKeep, plan.survivor.filePath});
+                result.missingHeld.push_back({plan.survivor, AroundMissing::NoCopyToKeep, {}});
                 continue;
             }
             if (kept != KeptCopyFile::Fine) {
@@ -1355,7 +1355,8 @@ CleanupTaskResult runManualMergeTask(QString format, QString path, QString sourc
             PlannedAroundMissing around = planAroundMissingFiles(groups[0], missingFilesWide, everyLibraryRead);
             if (around.answer != AroundMissing::Planned) {
                 result.errorMessage = QStringLiteral("Both were left as they are")
-                    + aroundMissingHeldText(around.answer, shownOnStick(path, around.missingFile));
+                    + aroundMissingHeldText(around.answer, shownOnStick(path, plan.survivor.filePath),
+                                            around.namedFile.empty() ? QString() : shownOnStick(path, around.namedFile));
                 return result;
             }
             plan = std::move(around.plan);
@@ -1515,18 +1516,23 @@ QString missingHeldText(const std::vector<CleanupTaskResult::MissingHeld> &held,
     for (const AroundMissing why : {AroundMissing::NoCopyToKeep, AroundMissing::CannotTell, AroundMissing::OtherSpelling,
                                     AroundMissing::LooksWide,
                                     AroundMissing::LibraryUnread, AroundMissing::CuesOnMissingCopy}) {
+        // Named by the first of them: its kept copy's file, and the other
+        // file its answer is about.
         std::vector<domain::Track> these;
-        std::string firstFile;
+        const CleanupTaskResult::MissingHeld *first = nullptr;
         for (const auto &one : held) {
             if (one.why == why) {
                 if (these.empty()) {
-                    firstFile = one.missingFile;
+                    first = &one;
                 }
                 these.push_back(one.survivor);
             }
         }
-        if (!these.empty()) {
-            said << groupsNotOfferedText(these) + aroundMissingHeldText(why, shownOnStick(catalogPath, firstFile));
+        if (first != nullptr) {
+            said << groupsNotOfferedText(these)
+                    + aroundMissingHeldText(why, shownOnStick(catalogPath, first->survivor.filePath),
+                                            first->namedFile.empty() ? QString()
+                                                                     : shownOnStick(catalogPath, first->namedFile));
         }
     }
     return said.join(QLatin1Char(' '));

@@ -279,7 +279,8 @@ DuplicateCleanupPlan DuplicateCleanupPlanner::plan(const DuplicateGroup &group, 
         result.removedShiftMs.push_back(shift);
         const Track &doomed = group.tracks[i];
         // A copy whose file is missing cannot have been lined up; whether
-        // it would add cues is asked as below and said on its own.
+        // it would add cues is asked as below and, per library, once the
+        // plan is whole (unalignedCopyLosesCues()), and said on its own.
         if (missing(i) && LocalRestorePlanner::mergeCues(result.survivor.cues, withoutJunkCues(doomed.cues)).size()
                               > result.survivor.cues.size()) {
             result.cuesOnMissingCopy = true;
@@ -482,7 +483,43 @@ DuplicateCleanupPlan DuplicateCleanupPlanner::plan(const DuplicateGroup &group, 
         }
     }
 
+    // The union above cannot see a cue one library's row of a missing copy
+    // has and the kept copy's row of that library lacks (#438 M1): asked
+    // per library, as the save writes them.
+    for (size_t k = 0; k < result.toRemove.size(); ++k) {
+        const bool fileMissing = std::find(result.missingFiles.begin(), result.missingFiles.end(),
+                                           result.toRemove[k].filePath) != result.missingFiles.end();
+        if (fileMissing && unalignedCopyLosesCues(result, k)) {
+            result.cuesOnMissingCopy = true;
+        }
+    }
+
     return result;
+}
+
+bool unalignedCopyLosesCues(const DuplicateCleanupPlan &plan, std::size_t removed)
+{
+    if (removed >= plan.toRemove.size() || removed >= plan.removedShiftMs.size() || plan.removedShiftMs[removed]) {
+        return false;
+    }
+    // Lined up at no shift, which is only a guess: what each library's write
+    // would then take from this copy is what it loses by not being lined up.
+    DuplicateCleanupPlan linedUp = plan;
+    linedUp.removedShiftMs[removed] = 0.0;
+    Track &copy = linedUp.toRemove[removed];
+    copy.cues = withoutJunkCues(copy.cues);
+    for (auto &row : copy.catalogRows) {
+        row.cues = withoutJunkCues(row.cues);
+    }
+    if (plan.survivor.catalogRows.empty()) {
+        return LocalRestorePlanner::mergeCues(plan.survivor.cues, copy.cues).size() > plan.survivor.cues.size();
+    }
+    for (const std::string &format : catalogsWrittenBy(linedUp)) {
+        if (mergedCuesFor(linedUp, format).size() > mergedCuesFor(plan, format).size()) {
+            return true;
+        }
+    }
+    return false;
 }
 
 std::string rowIdIn(const Track &track, const std::string &format)
