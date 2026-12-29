@@ -231,8 +231,8 @@ TestCase {
         keyClick(Qt.Key_Delete);
         tryCompare(t.keyDialog, "opened", true);
         const said = "2 of the 5 selected tracks stay as they are: 2 leaving the playlist already.";
-        compare(t.keyDialog.headline, "Take 3 of the 5 selected tracks out of \"Held Playlist\", or delete the "
-                + "selected tracks from the stick?");
+        compare(t.keyDialog.headline, "Take 3 of the 5 selected tracks out of \"Held Playlist\", or delete all 5 "
+                + "from the stick?");
         verify(t.keyDialog.detailText.indexOf(said) === 0, t.keyDialog.detailText);
         // It acts on the playlist it asked about.
         t.page.shownPlaylist = "Another";
@@ -249,6 +249,31 @@ TestCase {
         keyClick(Qt.Key_Delete);
         compare(calls(t), "remove 3 from Held Playlist");
         compare(t.toast.text, said);
+    }
+
+    // How many would be deleted is said too: not those that are already.
+    function test_someAreDeletedAlready() {
+        const t = makePage(true);
+        const files = [0, 1, 2].map(i => t.list.itemAtIndex(i).filePath);
+        t.edits.chosen = files.slice(0, 1);
+        ++t.edits.pendingRevision;
+        clickRow(t, 0);
+        clickRow(t, 2, Qt.ShiftModifier);
+        keyClick(Qt.Key_Delete);
+        tryCompare(t.keyDialog, "opened", true);
+        compare(t.keyDialog.headline, "Take these 3 tracks out of \"Held Playlist\", or delete 2 of them from the stick?");
+        compare(findChild(t.keyDialog, "deleteKeyFromStickButton").enabled, true);
+        answer(t.keyDialog, "deleteKeyCancelButton");
+
+        t.edits.chosen = files;
+        t.edits.leaving = files.slice(0, 1);
+        ++t.edits.pendingRevision;
+        pressAgain(t);
+        tryCompare(t.keyDialog, "opened", true);
+        compare(t.keyDialog.headline, "Take 2 of the 3 selected tracks out of \"Held Playlist\"?");
+        compare(findChild(t.keyDialog, "deleteKeyFromStickButton").enabled, false, "none is left to delete");
+        answer(t.keyDialog, "deleteKeyCancelButton");
+        compare(calls(t), "");
     }
 
     // Refused after the look at the stick: what is left out is not said, now

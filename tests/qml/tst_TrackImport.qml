@@ -3301,7 +3301,8 @@ TestCase {
         realAppSettings.deleteKeyAction = actionBefore;
         const question = findChild(page, "deleteKeyDialog");
         tryCompare(question, "opened", true);
-        compare(question.headline, "Take 4 of the 6 selected tracks out of \"Held Playlist\"?");
+        compare(question.headline, "Take 4 of the 6 selected tracks out of \"Held Playlist\", or delete 4 of the 6 "
+                + "from the stick?");
         verify(question.detailText.indexOf(said) === 0, question.detailText);
         question.reject();
         tryCompare(question, "visible", false);

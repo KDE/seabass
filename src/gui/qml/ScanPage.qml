@@ -3402,12 +3402,17 @@ Page {
         property var tracks: []
         property var removable: []
         property string leftOut: ""
+        // How many of them a delete from the stick is for, as far as is
+        // known before the stick is looked at.
+        property int deletable: 0
         readonly property bool one: tracks.length === 1
         function ask(playlist, tracks, removable) {
             deleteKeyDialog.playlist = playlist;
             deleteKeyDialog.leftOut = root.leftOutText(tracks, root.without(tracks, removable));
             deleteKeyDialog.tracks = tracks;
             deleteKeyDialog.removable = removable;
+            deleteKeyDialog.deletable = tracks.filter(track => root.whyNotDeleted(track).length === 0
+                && !root.playlistEditController.isTrackDeleteStaged(track.filePath)).length;
             deleteKeyDialog.dontAskChecked = false;
             deleteKeyDialog.open();
         }
@@ -3420,8 +3425,16 @@ Page {
         title: qsTr("Remove or delete?")
         headline: one ? qsTr("Take this track out of \"%1\", or delete it from the stick?").arg(playlist)
             : removable.length === tracks.length
-            ? qsTr("Take these %1 tracks out of \"%2\", or delete them from the stick?").arg(tracks.length).arg(playlist)
-            : qsTr("Take %1 of the %2 selected tracks out of \"%3\", or delete the selected tracks from the stick?")
+            ? (deletable === 0 ? qsTr("Take these %1 tracks out of \"%2\"?").arg(tracks.length).arg(playlist)
+                : deletable === tracks.length
+                ? qsTr("Take these %1 tracks out of \"%2\", or delete them from the stick?").arg(tracks.length).arg(playlist)
+                : qsTr("Take these %1 tracks out of \"%3\", or delete %2 of them from the stick?")
+                    .arg(tracks.length).arg(deletable).arg(playlist))
+            : deletable > 0 && deletable < tracks.length
+            ? qsTr("Take %1 of the %2 selected tracks out of \"%4\", or delete %3 of the %2 from the stick?")
+                .arg(removable.length).arg(tracks.length).arg(deletable).arg(playlist)
+            : (deletable === 0 ? qsTr("Take %1 of the %2 selected tracks out of \"%3\"?")
+                : qsTr("Take %1 of the %2 selected tracks out of \"%3\", or delete all %2 from the stick?"))
                 .arg(removable.length).arg(tracks.length).arg(playlist)
         detailText: (leftOut.length > 0 ? leftOut + " " : "")
             + (one ? qsTr("Out of the playlist, it stays on the stick.")
@@ -3430,7 +3443,7 @@ Page {
         acceptText: qsTr("Remove from playlist")
         alternateText: qsTr("Delete from stick...")
         // For one, why it cannot go is said.
-        alternateEnabled: one || tracks.some(track => root.whyNotDeleted(track).length === 0)
+        alternateEnabled: one || deletable > 0
         acceptObjectName: "deleteKeyRemoveButton"
         alternateObjectName: "deleteKeyFromStickButton"
         rejectObjectName: "deleteKeyCancelButton"
