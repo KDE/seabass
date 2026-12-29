@@ -481,6 +481,8 @@ int main()
         assert(sqlite3_open(pathToUtf8(db).c_str(), &handle) == SQLITE_OK);
         const std::int64_t own = plant(handle, "image://fileart//media/MY_STICK/PIONEER/Artwork/00001/gone.jpg", true);
         const std::int64_t others = plant(handle, "image://fileart//media/MY STICK/PIONEER/Artwork/00001/gone.jpg", true);
+        // The fixture's own links name a third stick, and would be counted.
+        exec(handle, "UPDATE Track SET albumArtId = NULL;");
         exec(handle, "UPDATE Track SET albumArtId = " + std::to_string(own) + " WHERE id = 1;");
         exec(handle, "UPDATE Track SET albumArtId = " + std::to_string(others) + " WHERE id = 2;");
         sqlite3_close(handle);
