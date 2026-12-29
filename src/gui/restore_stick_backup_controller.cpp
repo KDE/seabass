@@ -74,18 +74,22 @@ std::function<void()> &playerCheckHookForTesting()
 
 constexpr int PlayerCheckLimitMs = 60000;
 
-QString identifierAt(const QString &root)
+std::function<void()> &targetAskedHookForTesting()
 {
-    return QString::fromStdString(
-        infrastructure::system::readStickHardwareInfo(root.toStdString(), std::string()).stickIdentifier);
+    static std::function<void()> hook;
+    return hook;
 }
 
-// Of the drive that was picked, with nothing begun (#637). It may be a folder:
-// what is not in the list of drives has no label here.
-QString driveIsSilent(const QString &label)
+// To be run through lookWithin(): it blocks while the drive does not answer.
+std::function<QString()> identifierAt(const QString &root)
 {
-    return QString::fromStdString(application::targetIsSilent(label.toStdString(), !label.isEmpty()) + "Nothing was written to it. "
-                                  + application::whatToDoWithASilentTarget(!label.isEmpty()));
+    return [root, hook = targetAskedHookForTesting()] {
+        if (hook) {
+            hook();
+        }
+        return QString::fromStdString(
+            infrastructure::system::readStickHardwareInfo(root.toStdString(), std::string()).stickIdentifier);
+    };
 }
 
 QVariantMap diskToVariant(const DetectedStick &disk)
@@ -160,8 +164,8 @@ struct RestoreStickBackupController::AnalyzeResult
     QString targetRoot;
     QString targetIdentifier;
     application::StickIdentity target;
-    // Set: the drive did not answer, and the preview is without it.
-    QString silent;
+    // The drive did not answer, and the preview is without it.
+    QString silentTarget;
 };
 
 struct RestoreStickBackupController::RestoreResult
@@ -271,6 +275,11 @@ RestoreStickBackupController::RestoreStickBackupController(QObject *parent) : QO
 void RestoreStickBackupController::setRestoreProgressHookForTesting(RestoreProgressHook hook)
 {
     restoreProgressHookForTesting() = std::move(hook);
+}
+
+void RestoreStickBackupController::setTargetAskedHookForTesting(std::function<void()> hook)
+{
+    targetAskedHookForTesting() = std::move(hook);
 }
 
 void RestoreStickBackupController::setPlayerCheckHookForTesting(std::function<void()> hook)
@@ -527,7 +536,7 @@ void RestoreStickBackupController::onMountFinished()
     refresh();
 }
 
-QString RestoreStickBackupController::labelInList(const QString &targetRoot) const
+std::optional<QString> RestoreStickBackupController::labelInList(const QString &targetRoot) const
 {
     for (const QVariant &disk : m_disks) {
         const QVariantMap map = disk.toMap();
@@ -535,7 +544,33 @@ QString RestoreStickBackupController::labelInList(const QString &targetRoot) con
             return map["label"].toString();
         }
     }
-    return {};
+    return std::nullopt;
+}
+
+QString RestoreStickBackupController::targetIsSilentText(const QString &targetRoot) const
+{
+    const std::optional<QString> label = labelInList(targetRoot);
+    if (EditSessionRegistry::instance()->writingAt(targetRoot)) {
+        // Busy with Seabass's own save, which unplugging it would cut off.
+        return !label ? QStringLiteral("The folder you picked is busy: Seabass is still saving to it. Try again when the save is done.")
+                      : QStringLiteral("%1 is busy: Seabass is still saving to it. Leave it plugged in and try again when the save "
+                                       "is done.")
+                            .arg(label->isEmpty() ? QStringLiteral("The USB stick you picked") : QStringLiteral("USB stick ") + *label);
+    }
+    return QString::fromStdString(application::targetIsSilent(label.value_or(QString()).toStdString(), label.has_value())
+                                  + "Nothing was written to it. " + application::whatToDoWithASilentTarget(label.has_value()));
+}
+
+std::optional<QString> RestoreStickBackupController::identifierOrSaySilent(const QString &targetRoot)
+{
+    auto look = application::lookWithin(std::min(application::driveAnswersWithin(), std::chrono::milliseconds(3000)),
+                                        application::CancellationToken::none(), identifierAt(targetRoot));
+    if (!look.answer) {
+        const QString message = targetIsSilentText(targetRoot);
+        setErrorMessage(message);
+        emit actionFeedback(message, true, QString());
+    }
+    return std::move(look.answer);
 }
 
 void RestoreStickBackupController::analyze(const QString &targetRoot)
@@ -550,7 +585,7 @@ void RestoreStickBackupController::analyze(const QString &targetRoot)
     options.targetRoot = pathFromQString(targetRoot);
     bool targetGiven = !targetRoot.isEmpty();
     m_analyze.start(m_archivePath + QLatin1Char('\n') + targetRoot, targetRoot,
-                    [options, targetGiven, targetRoot, label = labelInList(targetRoot)](
+                    [options, targetGiven, targetRoot, identifier = identifierAt(targetRoot)](
                         application::CancellationToken cancel) mutable {
         // Nothing to read for an analysis nobody waits for any more; the
         // preview inside stops on the same token.
@@ -561,8 +596,8 @@ void RestoreStickBackupController::analyze(const QString &targetRoot)
             // The same identity a stick backup records for the stick it
             // was taken from. An empty label on both this read and the one
             // in restore(), so the two can only differ if the drive does.
-            const auto look = application::lookWithin(application::driveAnswersWithin(), cancel, [targetRoot] {
-                return std::pair(identifierAt(targetRoot), EditSessionRegistry::freshStickIdentityAt(targetRoot));
+            const auto look = application::lookWithin(application::driveAnswersWithin(), cancel, [targetRoot, identifier] {
+                return std::pair(identifier(), EditSessionRegistry::freshStickIdentityAt(targetRoot));
             });
             cancel.throwIfCancelled();
             if (look.answer) {
@@ -570,7 +605,7 @@ void RestoreStickBackupController::analyze(const QString &targetRoot)
                 result->targetIdentifier = look.answer->first;
                 result->target = look.answer->second;
             } else {
-                result->silent = driveIsSilent(label);
+                result->silentTarget = targetRoot;
                 targetGiven = false;
                 options.targetRoot.clear();
             }
@@ -647,7 +682,7 @@ void RestoreStickBackupController::onAnalyzeFinished(const std::shared_ptr<Analy
         if (!p.error.empty()) {
             setErrorMessage(userFacingReadError(QString::fromStdString(p.error), ReadSite::Backup));
         } else {
-            setErrorMessage(result->silent);
+            setErrorMessage(result->silentTarget.isEmpty() ? QString() : targetIsSilentText(result->silentTarget));
         }
     }
     emit archiveInfoChanged();
@@ -813,18 +848,12 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     // every restore to such a drive would teach the user to click through
     // the warning.
     {
-        // On the GUI thread, so not for long.
-        const auto identifierNow =
-            application::lookWithin(std::min(application::driveAnswersWithin(), std::chrono::milliseconds(3000)),
-                                    application::CancellationToken::none(), [targetRoot] { return identifierAt(targetRoot); });
-        if (!identifierNow.answer) {
+        const std::optional<QString> identifierNow = identifierOrSaySilent(targetRoot);
+        if (!identifierNow) {
             keepCarryOnOffer();
-            const QString message = driveIsSilent(labelInList(targetRoot));
-            setErrorMessage(message);
-            emit actionFeedback(message, true, QString());
             return;
         }
-        const bool sameDrive = targetRoot == m_analyzedTargetRoot && *identifierNow.answer == confirmed.identifier;
+        const bool sameDrive = targetRoot == m_analyzedTargetRoot && *identifierNow == confirmed.identifier;
         if (!sameDrive) {
             keepCarryOnOffer();
             emit targetChangedSinceAnalysis(targetRoot);
@@ -1177,14 +1206,17 @@ void RestoreStickBackupController::startCarryOn()
     if (refuseCarryOnForArchive()) {
         return;
     }
+    const std::optional<QString> identifier = identifierOrSaySilent(target);
+    if (!identifier) {
+        return;  // the offer stays
+    }
     if (!m_rerun.takeCarryOn()) {
         return;
     }
     // The same stick as the restore that stopped, checked above: the
     // preview's drive check would only ask again.
     m_analyzedTargetRoot = target;
-    m_analyzedTargetIdentifier = QString::fromStdString(
-        infrastructure::system::readStickHardwareInfo(target.toStdString(), std::string()).stickIdentifier);
+    m_analyzedTargetIdentifier = *identifier;
     m_analyzedTarget = EditSessionRegistry::instance()->stickIdentityAt(target);
     // Every file is read and compared: one the pull cut short has the
     // backup's size but not all its bytes.

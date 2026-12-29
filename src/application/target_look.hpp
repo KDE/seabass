@@ -68,7 +68,8 @@ inline TargetLook lookAtTarget(const TargetToLookAt &target, std::string &refusa
     return refusal.empty() ? TargetLook::TheOnePicked : TargetLook::Another;
 }
 
-// The start of what is said of a target that is Silent, and its end.
+// The start of what is said of a target that is Silent, and its end. Never to
+// unplug first: another program may be writing to it, and then it is busy.
 inline std::string targetIsSilent(const std::string &label, bool isStick)
 {
     if (!isStick) {
@@ -78,7 +79,9 @@ inline std::string targetIsSilent(const std::string &label, bool isStick)
 }
 inline std::string whatToDoWithASilentTarget(bool isStick)
 {
-    return isStick ? "Unplug it, plug it back in and start again." : "Check the drive it is on and start again.";
+    return isStick ? "Try again in a moment. If it still doesn't answer and nothing is being copied to it, unplug it, plug it "
+                     "back in and start again."
+                   : "Try again in a moment. If it still doesn't answer, check the drive it is on.";
 }
 
 }  // namespace seabass::application

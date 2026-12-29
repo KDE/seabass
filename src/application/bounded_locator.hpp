@@ -29,8 +29,9 @@ class BoundedLocator : public RemovableMediaLocator
         auto seen = lookWithin(driveAnswersWithin(), m_cancel, std::move(look));
         if (!seen.answer) {
             throw std::runtime_error(seen.cancelled ? "Stopped. Nothing was changed."
-                                                    : "The drive you picked doesn't answer. Nothing was changed on it. Unplug it, "
-                                                      "plug it back in, pick it in the list again and start again.");
+                                                    : "The drive you picked doesn't answer. Nothing was changed on it. Try "
+                                                      "again in a moment. If it still doesn't answer and nothing is being "
+                                                      "copied to it, unplug it, plug it back in and pick it in the list again.");
         }
         return std::move(*seen.answer);
     }

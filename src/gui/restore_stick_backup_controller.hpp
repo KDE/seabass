@@ -123,6 +123,9 @@ public:
     // Tests: run on the worker before Carry On looks for a player's
     // changes, as a slow stick would hold it; and the time that look gets.
     static void setPlayerCheckHookForTesting(std::function<void()> hook);
+    // Tests: called where the target's numbers are read, on that thread; a
+    // drive that does not answer blocks there. Set and used on the GUI thread.
+    static void setTargetAskedHookForTesting(std::function<void()> hook);
     void setPlayerCheckLimitForTesting(int milliseconds) { m_playerCheckLimit.setInterval(milliseconds); }
 
     QVariantList disks() const { return m_disks; }
@@ -307,8 +310,13 @@ private:
     void setErrorMessage(const QString &message);
     void setStatusMessage(const QString &message);
     QString archiveStamp() const;
-    // The label of the drive there in the page's list; empty for a folder.
-    QString labelInList(const QString &targetRoot) const;
+    // The label of the drive there in the page's list; none for a folder.
+    std::optional<QString> labelInList(const QString &targetRoot) const;
+    // What is said of the target that did not answer, with nothing begun.
+    QString targetIsSilentText(const QString &targetRoot) const;
+    // The target's identifier, asked on the GUI thread and so not for long.
+    // Unset: no answer, which has been said.
+    std::optional<QString> identifierOrSaySilent(const QString &targetRoot);
     void startCarryOn();
 
     QVariantList m_disks;

@@ -447,7 +447,7 @@ void checkFormatOfASilentDrive()
         } else {
             assert(waitUntil([&] { return !controller->busy(); }));
             const QString said = controller->errorMessage();
-            if (!said.contains(QStringLiteral("doesn't answer. Nothing was changed on it. Unplug it"))) {
+            if (!said.contains(QStringLiteral("doesn't answer. Nothing was changed on it. Try again in a moment."))) {
                 std::cerr << "format of a silent drive said: " << said.toStdString() << "\n";
                 assert(false);
             }

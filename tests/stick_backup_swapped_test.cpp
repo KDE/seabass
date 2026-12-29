@@ -1353,6 +1353,86 @@ void aRestoreGoesByWhatItsDialogOpenedWith()
     }
 }
 
+// The target does not answer while Seabass may be writing to it (#637): then
+// it is not to be unplugged, which would cut that write off.
+void aSilentTargetThatIsWritten()
+{
+    enum class Written { Nowhere, ThatStick, AnotherStick };
+    auto *registry = EditSessionRegistry::instance();
+    for (const bool named : {true, false}) {
+        for (const Written written : {Written::Nowhere, Written::ThatStick, Written::AnotherStick}) {
+            const std::string what = std::string("the target does not answer, ")
+                + (written == Written::Nowhere     ? "nothing is written"
+                   : written == Written::ThatStick ? "it is written"
+                                                   : "another stick is written")
+                + (named ? "" : ", without a label");
+            Fixture f;
+            f.backUpA(f.archive);
+            const fs::path target = f.root / "TARGET";
+            writeFile(target / "of-this-stick.txt", "keep me");
+            using namespace seabass::infrastructure::media;
+            setStandInSticksForTesting([target, named] {
+                DetectedStick stick;
+                stick.mounted = true;
+                stick.mountPoint = seabass::pathToUtf8(target);
+                stick.label = named ? "TARGET" : "";
+                return std::vector<DetectedStick>{stick};
+            });
+            EditSessionRegistry::setStickIdentityProbeForTesting([](const QString &) { return EditSessionRegistry::ProbedIdentity{}; });
+            const auto letGo = std::make_shared<std::atomic<bool>>(false);
+            const auto hanging = std::make_shared<std::atomic<int>>(0);
+            seabass::gui::RestoreStickBackupController::setTargetAskedHookForTesting([letGo, hanging] {
+                ++*hanging;
+                seabass::tests::holdUntil("the target that does not answer", [&] { return letGo->load(); });
+                --*hanging;
+            });
+            const QString id = QStringLiteral("written-meanwhile");
+            if (written != Written::Nowhere) {
+                expect(!registry
+                            ->enterDirectWrite(id, QStringLiteral("STICK"), EditSessionRegistry::HoldKind::Plain, true,
+                                               QStringLiteral("restore"),
+                                               pathToQString(written == Written::ThatStick ? target : f.root / "ANOTHER"))
+                            .has_value(),
+                       what + ": the write is held");
+            }
+            driveAnswersWithinMs = 500;
+            {
+                seabass::gui::RestoreStickBackupController page;
+                const auto says = [&](const std::string &when) {
+                    const QString said = page.errorMessage();
+                    const QString name = named ? QStringLiteral("USB stick TARGET ") : QStringLiteral("The USB stick you picked ");
+                    const QString rest = written == Written::ThatStick
+                        ? QStringLiteral("is busy: Seabass is still saving to it. Leave it plugged in and try again when the save is done.")
+                        : QStringLiteral("doesn't answer. Nothing was written to it. Try again in a moment. If it still doesn't answer "
+                                         "and nothing is being copied to it, unplug it, plug it back in and start again.");
+                    expect(said == name + rest, what + ", " + when + " (" + said.toStdString() + ")");
+                };
+                expect(seabass::tests::waitUntil([&] { return !page.disks().isEmpty(); }), what + ": listed");
+                page.setArchivePath(pathToQString(f.archive));
+                page.analyze(pathToQString(target));
+                expect(seabass::tests::waitUntil([&] { return !page.errorMessage().isEmpty(); }), what + ": the preview ends");
+                says("preview");
+                page.clearResult();
+                expect(page.errorMessage().isEmpty(), what + ": the page is clear again");
+                page.restore(pathToQString(target), false);
+                expect(!page.busy(), what + ": nothing begun");
+                says("Restore");
+                expect(!fs::exists(target / "PIONEER"), what + ": not touched");
+            }
+            expect(hanging->load() == 2, what + ": both looks still hang");
+            *letGo = true;
+            expect(seabass::tests::waitUntil([&] { return hanging->load() == 0; }), what + ": the looks end");
+            driveAnswersWithinMs = 30000;
+            if (written != Written::Nowhere) {
+                registry->leaveDirectWrite(id);
+            }
+            seabass::gui::RestoreStickBackupController::setTargetAskedHookForTesting({});
+            EditSessionRegistry::setStickIdentityProbeForTesting({});
+            setStandInSticksForTesting({});
+        }
+    }
+}
+
 // The same for a restore (#626): the drive that was previewed is looked at
 // again before the first write and before the extras are removed.
 void anotherTargetThanTheOneRestoredTo()
@@ -1552,7 +1632,7 @@ void aDriveThatDoesNotAnswer()
                 expect(!fs::exists(library) && fs::exists(extra), what + ": not touched");
             }
             if (when == When::TargetIsSilent) {
-                expect(said.startsWith(QStringLiteral("USB stick TARGET doesn't answer. Nothing was written to it. Unplug it")),
+                expect(said.startsWith(QStringLiteral("USB stick TARGET doesn't answer. Nothing was written to it. Try again in a moment.")),
                        what + ": said, with a way on (" + said.toStdString() + ")");
             }
             // The page looks at its drives again after a run: all let go first.
@@ -1597,6 +1677,7 @@ int main(int argc, char **argv)
     aCopyGoesByWhatItsDialogOpenedWith();
     aRestoreGoesByWhatItsDialogOpenedWith();
     aDriveThatDoesNotAnswer();
+    aSilentTargetThatIsWritten();
     pulledCloneRunsAgainWhenTheStickIsBack();
     pullHeardLateCountsOnlyWhenTheBackupBrokeOff();
     pulledBackupRunsAgainWhenTheStickIsBack();

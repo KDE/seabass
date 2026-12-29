@@ -572,7 +572,7 @@ int main()
                 assert(outcome.status == (silentAt == 3 ? CloneStickOutcome::Status::RestoreFailed : CloneStickOutcome::Status::Refused));
                 assert(outcome.restoreStarted == (silentAt == 3));
                 assert(outcome.message.find("USB stick TARGET doesn't answer.") == 0);
-                assert(outcome.message.find("Unplug it, plug it back in and start again.") != std::string::npos);
+                assert(outcome.message.find("Try again in a moment. If it still doesn't answer and nothing is being copied to it, unplug it") != std::string::npos);
                 assert(outcome.message.find(silentAt == 3 ? "Nothing was removed" : "Nothing was written") != std::string::npos);
             }
             looks->letGo = true;
