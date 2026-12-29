@@ -1049,7 +1049,7 @@ Page {
                             text: qsTr("Keep %1's for the rest (%2)").arg(FormatLabels.label("engine")).arg(root.controller.openAnswerCount)
                             enabled: root.idle && root.controller.openAnswerCount > 0
                             ToolTip.visible: hovered
-                            readonly property string toolTipText: qsTr("Answer every conflict that is still open with %1's side. The answers you gave stay. ").arg(FormatLabels.label("engine"))
+                            readonly property string toolTipText: qsTr("Answer every conflict that is still open with %1's side. The answers you gave stay, and so does every question whose answer would make or change a playlist in %1. ").arg(FormatLabels.label("engine"))
                                 + root.conflictExplanation
                             ToolTip.text: toolTipText
                             onClicked: root.controller.keepEngineForTheRest()

@@ -193,8 +193,11 @@ void RecordRekordboxBaselineChange::beforeSave(SaveContext &ctx)
             keys.insert(reusedKey);
         }
         domain::keepPreviousItems(next, previous ? &*previous : nullptr, keys);
+        // A retry goes on from the record the stopped save wrote, unless that
+        // save was undone since: the stick has an older one then, or none.
+        const bool goesOn = m_recordedAt && previous && previous->recordedAtUnix >= *m_recordedAt;
         for (const auto &key : notLanded) {
-            if ((!m_recorded && m_asked.contains(key)) || (previous && domain::isLeftOpen(*previous, key))) {
+            if ((!goesOn && m_asked.contains(key)) || (previous && domain::isLeftOpen(*previous, key))) {
                 domain::markLeftOpen(next, key);
             }
         }
@@ -231,7 +234,7 @@ void RecordRekordboxBaselineChange::beforeSave(SaveContext &ctx)
                 &error)) {
             throw notRecorded(error);
         }
-        m_recorded = true;
+        m_recordedAt = next.recordedAtUnix;
         // Right after the record, always: the one function that writes g.
         std::string genresError;
         std::string genresNote;

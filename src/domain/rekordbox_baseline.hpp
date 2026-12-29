@@ -134,7 +134,7 @@ struct RekordboxBaseline
     // Engine's Information.uuid, so a baseline is not read against a
     // different Engine library on the same stick. Filled by the writer.
     std::string engineUuid;
-    std::int64_t recordedAtUnix = 0;  // for the reader of the file; never decides anything
+    std::int64_t recordedAtUnix = 0;  // for the reader of the file; decides nothing of a plan
     std::string writer;               // the Seabass version that wrote it, same
     // Seabass saved to the stick without recording what it changed, or may
     // have: a Seabass from before #457 wrote the record or saved after it.

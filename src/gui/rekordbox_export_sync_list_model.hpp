@@ -240,8 +240,10 @@ public:
     // Every conflict row, answered ones included, answered the one way (a
     // refusal, which nothing answers, and one marked as changed since it
     // was chosen stay as they are), or every answer taken back; onlyOpen
-    // leaves the answered ones as they are. One model reset, not a row
-    // change per answer.
+    // leaves the answered ones as they are, and open those whose answer
+    // makes, renames or deletes a playlist or changes what is in one: "keep
+    // Engine's for the rest" leaves Engine's playlists alone (#570). One
+    // model reset, not a row change per answer.
     void resolveAllConflicts(bool rekordboxSide, bool onlyOpen = false);
     void clearAllResolutions();
 
@@ -295,8 +297,7 @@ public:
     int checkedCount() const;
     // Conflicts not answered yet.
     int unresolvedConflictCount() const;
-    // Those an answer for all the open ones takes: not a refusal, nor one
-    // marked as changed since it was chosen.
+    // Those resolveAllConflicts(false, true) answers.
     int openAnswerCount() const;
     // Rows whose write puts Engine's cue over a 0:00 cue on rekordbox
     // (CueEdit::startCueOverEngine, "Ignore cues at 0:00" on): one per
@@ -335,6 +336,8 @@ private:
     // `gone`: rekordbox no longer has the playlist.
     void appendImportedRowGroup(const domain::EngineUpdateProposal &proposal, const std::vector<std::string> &groups,
                                 const std::string &playlist, bool gone);
+    // The conflict rows resolveAllConflicts() answers, by uid.
+    std::vector<int> answeredByAll(bool rekordboxSide, bool onlyOpen) const;
     // The rows one answer adds for `conflict`, numbered and inserted at
     // the end of their sections; their uids go to `added`.
     void insertAnswerRows(const domain::EngineUpdateConflict &conflict, int conflictUid, bool rekordboxSide,

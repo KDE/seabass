@@ -2316,11 +2316,15 @@ private:
         }
         conflict.rekordboxChoice = std::move(choice);
         // Open, the record takes none of them, or the next plan would pair
-        // one with a playlist Engine does not have (#570).
+        // one with a playlist Engine does not have (#570). Nor what is in
+        // them: a track put into one meanwhile would read as in both, and
+        // later as taken out in Engine.
         for (const BaselinePlaylist *p : rest) {
             if (p != &first) {
                 conflict.heldWhileOpen.push_back(playlistItemKey(p->id));
             }
+            const std::set<std::string> inside = keysInside(p->id);
+            conflict.heldWhileOpen.insert(conflict.heldWhileOpen.end(), inside.begin(), inside.end());
         }
         out.conflicts.push_back(std::move(conflict));
         settle({key});
@@ -3840,9 +3844,12 @@ private:
                         // with it, ticked or not.
                         auto remove = removeEdit(key, orderItemKey(r.id));
                         add.header.key = orderItemKey(r.id);
+                        // Left open before, Engine's may be the DJ's own by
+                        // now: offered, never ticked (#570).
+                        const bool ticked = !orderUnsure && !leftOpen(orderItemKey(r.id));
                         for (auto *edit : {&remove, &add}) {
                             auto deps = std::move(edit->header.dependsOn);
-                            edit->header = makeHeader(edit->header.key, !orderUnsure, false, orderReason, orderText, orderState,
+                            edit->header = makeHeader(edit->header.key, ticked, false, orderReason, orderText, orderState,
                                                       std::move(deps));
                         }
                         removes.push_back(std::move(remove));
@@ -3862,15 +3869,22 @@ private:
         }
     }
 
+    // The members, the record's and rekordbox's, and the order under this id.
+    std::set<std::string> keysInside(std::uint32_t id) const
+    {
+        std::set<std::string> keys{orderItemKey(id)};
+        for (const BaselinePlaylist *list : {base ? base->findPlaylist(id) : nullptr, now.findPlaylist(id)}) {
+            for (const auto &member : list ? list->members : std::vector<std::string>()) {
+                keys.insert(memberItemKey(id, member));
+            }
+        }
+        return keys;
+    }
+
     // The record keeps a playlist's members and order under this id.
     void holdPlaylist(std::uint32_t id)
     {
-        for (const BaselinePlaylist *list : {base ? base->findPlaylist(id) : nullptr, now.findPlaylist(id)}) {
-            for (const auto &member : list ? list->members : std::vector<std::string>()) {
-                heldBack.insert(memberItemKey(id, member));
-            }
-        }
-        heldBack.insert(orderItemKey(id));
+        heldBack.merge(keysInside(id));
     }
 
     // The record's marks of what was left open (#570) that both libraries

@@ -1727,7 +1727,7 @@ bool RekordboxExportSyncListModel::clearResolution(int rowIndex)
     return true;
 }
 
-void RekordboxExportSyncListModel::resolveAllConflicts(bool rekordboxSide, bool onlyOpen)
+std::vector<int> RekordboxExportSyncListModel::answeredByAll(bool rekordboxSide, bool onlyOpen) const
 {
     // Not one changed on the stick since it was answered, nor one whose
     // answer would tick such a row (#425) or bring a track the DJ deleted:
@@ -1744,6 +1744,16 @@ void RekordboxExportSyncListModel::resolveAllConflicts(bool rekordboxSide, bool 
                 || std::any_of(choice.begin(), choice.end(),
                                [&](const EngineUpdateEdit &edit) { return needsMarked(headerOf(edit)); }));
     };
+    const auto writesPlaylists = [&](const domain::EngineUpdateConflict *conflict) {
+        const auto &choice = rekordboxSide ? conflict->rekordboxChoice : conflict->engineChoice;
+        return std::any_of(choice.begin(), choice.end(), [](const EngineUpdateEdit &edit) {
+            return std::holds_alternative<PlaylistCreate>(edit) || std::holds_alternative<PlaylistRename>(edit)
+                || std::holds_alternative<PlaylistDelete>(edit) || std::holds_alternative<MembershipEdit>(edit);
+        });
+    };
+    const auto refusal = [](const domain::EngineUpdateConflict *conflict) {
+        return conflict->rekordboxChoice.empty() && conflict->engineChoice.empty();
+    };
     std::vector<int> uids;
     for (const auto &row : m_rows) {
         if (row.section != Section::Conflicts || row.changedSinceChosen
@@ -1751,10 +1761,19 @@ void RekordboxExportSyncListModel::resolveAllConflicts(bool rekordboxSide, bool 
             continue;
         }
         const auto conflicts = conflictsOf(row);
-        if (leftOut.empty() || std::none_of(conflicts.begin(), conflicts.end(), bringsMarked)) {
-            uids.push_back(row.uid);
+        if (std::all_of(conflicts.begin(), conflicts.end(), refusal)
+            || (onlyOpen && std::any_of(conflicts.begin(), conflicts.end(), writesPlaylists))
+            || (!leftOut.empty() && std::any_of(conflicts.begin(), conflicts.end(), bringsMarked))) {
+            continue;
         }
+        uids.push_back(row.uid);
     }
+    return uids;
+}
+
+void RekordboxExportSyncListModel::resolveAllConflicts(bool rekordboxSide, bool onlyOpen)
+{
+    const std::vector<int> uids = answeredByAll(rekordboxSide, onlyOpen);
     if (uids.empty()) {
         return;
     }
@@ -2362,15 +2381,7 @@ int RekordboxExportSyncListModel::unresolvedConflictCount() const
 
 int RekordboxExportSyncListModel::openAnswerCount() const
 {
-    return static_cast<int>(std::count_if(m_rows.begin(), m_rows.end(), [](const Row &r) {
-        if (r.section != Section::Conflicts || !r.resolvedSide.isEmpty() || r.changedSinceChosen) {
-            return false;
-        }
-        const auto conflicts = conflictsOf(r);
-        return std::any_of(conflicts.begin(), conflicts.end(), [](const auto *conflict) {
-            return !conflict->rekordboxChoice.empty() || !conflict->engineChoice.empty();
-        });
-    }));
+    return static_cast<int>(answeredByAll(false, true).size());
 }
 
 int RekordboxExportSyncListModel::startCueOverEngineCount() const

@@ -127,7 +127,7 @@ private:
     std::function<std::string(const std::string &)> m_pathKeyOf;
     std::set<std::string> m_leftOpen;
     std::set<std::string> m_asked;
-    bool m_recorded = false;  // a save that stopped wrote the record, and the retry goes on from it
+    std::optional<std::int64_t> m_recordedAt;  // of the record a save that stopped wrote
 };
 
 }  // namespace seabass::gui
