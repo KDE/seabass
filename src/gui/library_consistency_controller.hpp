@@ -519,6 +519,12 @@ private:
     Q_PROPERTY(int artworkUnreadableCount READ artworkUnreadableCount NOTIFY artworkChanged)
     Q_PROPERTY(int artworkRepairableCount READ artworkRepairableCount NOTIFY artworkChanged)
     Q_PROPERTY(int artworkImportedCount READ artworkImportedCount NOTIFY artworkChanged)
+    // Links whose number has a picture here that may be another song's, and
+    // no other copy (ImportedPathCoverUnknown, #641): left as they are.
+    Q_PROPERTY(int artworkCoverUnknownCount READ artworkCoverUnknownCount NOTIFY artworkChanged)
+    // Links a player follows to another picture than rekordbox has for the
+    // song (ImportedPathOtherCover).
+    Q_PROPERTY(int artworkOtherCoverCount READ artworkOtherCoverCount NOTIFY artworkChanged)
     Q_PROPERTY(int artworkMissingFileCount READ artworkMissingFileCount NOTIFY artworkChanged)
     Q_PROPERTY(int artworkEmptyFileCount READ artworkEmptyFileCount NOTIFY artworkChanged)
     Q_PROPERTY(int artworkBrokenRowCount READ artworkBrokenRowCount NOTIFY artworkChanged)
@@ -530,6 +536,8 @@ private:
     // ImportedPathOnPlayer). Not a fault; embedPlayerOnlyArtwork() makes
     // them self-contained for anyone who wants that.
     Q_PROPERTY(int artworkPlayerOnlyCount READ artworkPlayerOnlyCount NOTIFY artworkChanged)
+    // Of those, the ones rekordbox's list has nothing to compare with.
+    Q_PROPERTY(int artworkNotComparedCount READ artworkNotComparedCount NOTIFY artworkChanged)
     // The label those covers depend on: the stick's own, as the audit
     // read it. A player shows them only while the stick keeps it.
     Q_PROPERTY(QString artworkPlayerOnlyLabel READ artworkPlayerOnlyLabel NOTIFY artworkChanged)
@@ -781,6 +789,7 @@ public:
     int artworkUnreadableCount() const { return static_cast<int>(m_artwork.unreadable.size()); }
     int artworkRepairableCount() const { return m_artwork.repairable(); }
     int artworkPlayerOnlyCount() const { return static_cast<int>(m_artwork.playerOnly.size()); }
+    int artworkNotComparedCount() const { return m_artwork.playerOnlyNotCompared; }
     QString artworkPlayerOnlyLabel() const { return QString::fromStdString(m_artwork.stickLabel); }
     // The two faults are different things to say to a person, and the
     // notice said the first one about both: an imported path points at the
@@ -788,6 +797,8 @@ public:
     // it, while a missing cached file is a row that is already right with
     // its image deleted, which nothing here can put back.
     int artworkImportedCount() const;
+    int artworkCoverUnknownCount() const;
+    int artworkOtherCoverCount() const;
     int artworkMissingFileCount() const;
     // Art whose file is there and holds nothing a player can draw: what
     // a stick pulled mid-write leaves behind.

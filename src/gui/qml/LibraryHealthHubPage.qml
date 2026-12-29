@@ -259,6 +259,10 @@ Page {
     readonly property int artworkUnreadableCount: healthController.artworkUnreadableCount
     readonly property int artworkRepairableCount: healthController.artworkRepairableCount
     readonly property int artworkUncheckedCount: healthController.artworkUncheckedCount
+    // Covers a player shows that rekordbox's list has nothing to compare
+    // with, and links nobody can tell the cover of (#641).
+    readonly property int artworkNotComparedCount: healthController.artworkNotComparedCount ?? 0
+    readonly property int artworkCoverUnknownCount: healthController.artworkCoverUnknownCount ?? 0
 
     // Track files the scan could not look at, and rows whose path it could
     // not read: neither there nor missing.
@@ -433,14 +437,26 @@ Page {
                 return playerOnly + " of " + healthController.artworkTracksWithArt + " Engine tracks keep their cover "
                     + "as the path a Denon player wrote when it imported the rekordbox library. Every Denon player "
                     + "shows them; Engine DJ on a computer does not. Seabass can copy them into the library so they "
-                    + "show everywhere." + unchecked;
+                    + "show everywhere."
+                    + (root.artworkNotComparedCount > 0
+                        ? " " + root.artworkNotComparedCount + " of them could not be compared with rekordbox's own list, so "
+                          + "Seabass cannot tell whether each is the right cover."
+                        : "")
+                    + unchecked;
             }
             return root.artworkUncheckedCount === 0
                 ? "Every Engine track's cover art is stored where a player can find it."
                 : unchecked.trim();
         }
         let text = root.artworkUnreadableCount + " of " + healthController.artworkTracksWithArt
-            + " Engine tracks have cover art no player can show." + unchecked;
+            + ((healthController.artworkOtherCoverCount ?? 0) > 0
+                ? " Engine tracks have a cover no player can show, or another song's."
+                : " Engine tracks have cover art no player can show.")
+            + (root.artworkCoverUnknownCount > 0
+                ? " For " + root.artworkCoverUnknownCount + " of them Seabass cannot tell which cover belongs to the song, "
+                  + "so it leaves them as they are."
+                : "")
+            + unchecked;
         if (root.artworkRepairableCount > 0) {
             text += " " + (root.artworkRepairableCount === root.artworkUnreadableCount ? "All of them"
                                                                                        : root.artworkRepairableCount + " of them")
@@ -1073,9 +1089,10 @@ Page {
                 summary: root.artworkSummary
                 running: root.scanning
                 ok: root.artworkUnreadableCount === 0 && root.artworkUncheckedCount === 0
+                    && root.artworkNotComparedCount === 0
                     && healthController.artworkError.length === 0
                 failed: healthController.artworkError.length > 0
-                // Player-resolved covers are fine (ok stays true), and the
+                // Player-resolved covers rekordbox agrees with are fine, and the
                 // page still offers to make them self-contained.
                 actionLabel: root.artworkUnreadableCount > 0 || root.artworkUncheckedCount > 0
                         || healthController.artworkPlayerOnlyCount > 0

@@ -325,17 +325,25 @@ public:
     // save stopped (#144).
     Q_INVOKABLE QString saveActivity() const { return seabass::gui::save_activity::snapshot(); }
 
-    // A copy whose imported art paths have their images beside it, under
-    // the stick's own PIONEER/Artwork -- the one shape where the page has
-    // something to offer, and so the only one that can show that pressing
-    // its button stages rather than writes.
+    // A copy whose imported art paths have a picture with their number
+    // beside it, under the stick's own PIONEER/Artwork, and nothing else:
+    // the picture may be another song's (#641).
+    Q_INVOKABLE QString libraryWithNumberedPicturesOnly(const QString &fromLibrary)
+    {
+        const QString library = copy(fromLibrary, false);
+        return !library.isEmpty() && writeLinkedImages(library) > 0 ? library : QString();
+    }
+
+    // The same, with each song's cover in its own tags too: the page has
+    // something to offer, so pressing its button can be shown to stage
+    // rather than write.
     Q_INVOKABLE QString libraryWithRepairableArt(const QString &fromLibrary)
     {
         const QString library = copy(fromLibrary, false);
         if (library.isEmpty()) {
             return {};
         }
-        return writeLinkedImages(library) > 0 ? library : QString();
+        return writeLinkedImages(library) > 0 && writeCoversIntoSongs(library) > 0 ? library : QString();
     }
 
     // A copy on a stick named STICK, the label the fixture's links
@@ -588,6 +596,35 @@ public:
 private:
     // Every image the library's imported paths name, written under the
     // stick's own PIONEER/Artwork. How many were written.
+    int writeCoversIntoSongs(const QString &library)
+    {
+        namespace fs = std::filesystem;
+        const fs::path root = seabass::gui::pathFromQString(library);
+        sqlite3 *db = nullptr;
+        sqlite3_stmt *stmt = nullptr;
+        int written = 0;
+        if (sqlite3_open(seabass::pathToUtf8(root / "Database2" / "m.db").c_str(), &db) == SQLITE_OK
+            && sqlite3_prepare_v2(db,
+                                  "SELECT t.path FROM Track t JOIN AlbumArt a ON a.id = t.albumArtId "
+                                  "WHERE CAST(a.hash AS TEXT) LIKE 'image://%' AND t.path LIKE '%.mp3';",
+                                  -1, &stmt, nullptr)
+                == SQLITE_OK) {
+            while (sqlite3_step(stmt) == SQLITE_ROW) {
+                const std::string path = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0));
+                const fs::path song = root / seabass::pathFromUtf8(path);
+                std::error_code ec;
+                fs::create_directories(song.parent_path(), ec);
+                // The path in the picture, so each song's hashes to its own.
+                std::ofstream(song, std::ios::binary | std::ios::trunc)
+                    << seabass::test_fixture::audio::id3Tag({seabass::test_fixture::audio::apicFrame(3, "\xFF\xD8\xFF" + path)});
+                written++;
+            }
+        }
+        sqlite3_finalize(stmt);
+        sqlite3_close(db);
+        return written;
+    }
+
     int writeLinkedImages(const QString &library)
     {
         namespace fs = std::filesystem;

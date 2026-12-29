@@ -150,6 +150,14 @@ Page {
                                 ? "Every Engine track's cover art is stored where a player can find it."
                                 : root.plural(consistencyController?.artworkUncheckedCount, "stored cover",
                                               "stored covers") + " could not be read to check them")
+                            : (consistencyController?.artworkOtherCoverCount ?? 0) > 0
+                            ? consistencyController?.artworkUnreadableCount + " of "
+                              + consistencyController?.artworkTracksWithArt + " Engine "
+                              + (consistencyController?.artworkUnreadableCount === 1
+                                  ? "track shows another song's cover on a player"
+                                  : consistencyController?.artworkUnreadableCount === consistencyController?.artworkOtherCoverCount
+                                  ? "tracks show another song's cover on a player"
+                                  : "tracks have a cover no player can show, or another song's")
                             : consistencyController?.artworkUnreadableCount + " of "
                               + consistencyController?.artworkTracksWithArt + " Engine "
                               + (consistencyController?.artworkUnreadableCount === 1
@@ -182,6 +190,7 @@ Page {
                 var fixable = consistencyController?.artworkRepairableCount;
                 var parts = [];
                 const playerOnly = consistencyController?.artworkPlayerOnlyCount;
+                const notCompared = consistencyController?.artworkNotComparedCount ?? 0;
                 if (playerOnly > 0) {
                     const label = consistencyController?.artworkPlayerOnlyLabel;
                     if (label.length > 0) {
@@ -191,16 +200,35 @@ Page {
                     parts.push(playerOnly + " keep their cover as the path a Denon player wrote when it imported "
                         + "the rekordbox library (/media/<stick name>/PIONEER/Artwork/...). Every Denon player "
                         + "mounts the stick there and shows them, for as long as the stick keeps its name. Engine "
-                        + "DJ on a computer does not. Nothing is broken; Seabass can copy them into Engine "
-                        + "Library/Artwork so they show everywhere.");
+                        + "DJ on a computer does not. " + (notCompared > 0 ? "" : "Nothing is broken; ") + "Seabass can "
+                        + "copy them into Engine Library/Artwork so they show everywhere.");
+                    if (notCompared > 0) {
+                        parts.push(notCompared + " of these could not be compared with rekordbox's own list on this "
+                            + "stick, so Seabass cannot tell whether each is the right cover. If one is wrong, import "
+                            + "the rekordbox library again on the player.");
+                    }
+                }
+                const otherCover = consistencyController?.artworkOtherCoverCount ?? 0;
+                if (otherCover > 0) {
+                    parts.push(root.plural(otherCover, "shows", "show") + " another song's cover on a player: rekordbox "
+                        + "has numbered this stick's pictures anew since the player imported them. Seabass puts back "
+                        + "the cover rekordbox has for the same song.");
+                }
+                const unknown = consistencyController?.artworkCoverUnknownCount ?? 0;
+                if (unknown > 0) {
+                    parts.push(root.plural(unknown, "points", "point") + " at a picture on another stick or computer, and "
+                        + "Seabass cannot tell which cover belongs to the song. This stick has a picture with the same "
+                        + "number, but rekordbox gives out new numbers with every export, so it may be another song's. "
+                        + "Nothing is changed for these. To get the right cover, export the song to this stick again in "
+                        + "rekordbox, or put a cover into the song's own tags, and check again here.");
                 }
                 if (imported > 0) {
                     parts.push(imported + " point at a folder on the computer that ran Engine's "
                         + "\"import rekordbox library\", which a player does not have."
                         + (fixable > 0
-                            ? " Seabass can copy " + fixable + " of them in from the rekordbox art on this stick, "
-                              + "the way Engine stores its own."
-                            : " None of their images are on this stick, so Seabass cannot copy them in; "
+                            ? " Seabass takes the cover rekordbox has for the same song on this stick, or the one "
+                              + "in the song itself, and stores it the way Engine stores its own."
+                            : " No other copy of their covers was found, so Seabass cannot put them back; "
                               + "re-importing in Engine DJ would rebuild them."));
                 }
                 if (missing > 0) {

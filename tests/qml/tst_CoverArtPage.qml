@@ -272,7 +272,7 @@ TestCase {
         var page = createTemporaryObject(repairablePageComponent, testCase);
         var controller = page.consistencyController;
         tryVerify(function() { return controller.busy === false; }, 300000, "the scan must finish");
-        verify(controller.artworkRepairableCount > 0, "this library has art Seabass can copy in");
+        verify(controller.artworkRepairableCount > 1000, "each song has its cover: " + controller.artworkRepairableCount);
         var before = controller.artworkReadableCount;
 
         var button = findChild(page, "fixCoverArtButton");
@@ -322,8 +322,53 @@ TestCase {
         const text = findChild(page, "coverArtExplanation").text;
         verify(text.indexOf(playerOnly + " covers are shown by a player only while this stick is called STICK.")
                === 0, "the sentence leads: " + text);
+        // No rekordbox library to compare them with here: that is said, and
+        // nothing calls them right (#641).
+        compare(controller.artworkNotComparedCount, playerOnly);
+        verify(text.indexOf("cannot tell whether each is the right cover") >= 0, text);
+        verify(text.indexOf("Nothing is broken") < 0, text);
         const button = findChild(page, "embedCoverArtButton");
         verify(button !== null && button.visible, "the copy that makes them label-proof is offered");
+    }
+
+    // #641: the stick has a picture with each link's number, and nothing
+    // says it is the same song's. Counted, explained, and not offered.
+    property string numberedLibrary: ""
+    Component {
+        id: numberedPageComponent
+        CoverArtPage {
+            width: 980
+            height: 660
+            stickLabel: "NUMBERED"
+            rekordboxPath: ""
+            enginePath: testCase.numberedLibrary
+        }
+    }
+
+    function test_aPictureWithTheSameNumberIsNotOffered() {
+        testCase.numberedLibrary = artworkFixture.libraryWithNumberedPicturesOnly(testCase.fixtureEngineRoot);
+        verify(testCase.numberedLibrary.length > 0, "the fixture library must be built");
+        const page = createTemporaryObject(numberedPageComponent, testCase);
+        const controller = page.consistencyController;
+        tryVerify(() => controller.busy === false, 300000, "the scan must finish");
+        const unknown = controller.artworkCoverUnknownCount;
+        verify(unknown > 1000, "the fixture's links are to another stick: " + unknown);
+        compare(controller.artworkRepairableCount, 0);
+        const text = findChild(page, "coverArtExplanation").text;
+        verify(text.indexOf(unknown + " point at a picture on another stick or computer") >= 0, text);
+        verify(text.indexOf("cannot tell which cover belongs to the song") >= 0, text);
+        verify(text.indexOf("export the song to this stick again in rekordbox") >= 0, "and what to do: " + text);
+        verify(!findChild(page, "fixCoverArtButton").visible, "nothing is offered");
+    }
+
+    function test_anotherSongsCoverIsSaid() {
+        const controller = createTemporaryObject(scannedControllerComponent, testCase, {
+            artworkMissingFileCount: 0, artworkOtherCoverCount: 3, artworkRepairableCount: 3});
+        const page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
+        compare(findChild(page, "coverArtHeadline").text, "3 of 3 Engine tracks show another song's cover on a player");
+        const text = findChild(page, "coverArtExplanation").text;
+        verify(text.indexOf("3 show another song's cover on a player") === 0, text);
+        verify(findChild(page, "fixCoverArtButton").visible, "the fix is offered");
     }
 
     // "Press Save to write it to the stick" is only true while something is
@@ -365,6 +410,9 @@ TestCase {
             property int artworkUnreadableCount: 3
             property int artworkRepairableCount: 0
             property int artworkImportedCount: 0
+            property int artworkCoverUnknownCount: 0
+            property int artworkOtherCoverCount: 0
+            property int artworkNotComparedCount: 0
             property int artworkMissingFileCount: 3
             property int artworkEmptyFileCount: 0
             property int artworkBrokenRowCount: 0

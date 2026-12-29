@@ -1735,6 +1735,24 @@ int LibraryConsistencyController::artworkImportedCount() const
                                           }));
 }
 
+int LibraryConsistencyController::artworkCoverUnknownCount() const
+{
+    return static_cast<int>(std::count_if(m_artwork.unreadable.begin(), m_artwork.unreadable.end(),
+                                          [](const infrastructure::engine::ArtworkEntry &entry) {
+                                              return entry.storage
+                                                  == infrastructure::engine::ArtworkStorage::ImportedPathCoverUnknown;
+                                          }));
+}
+
+int LibraryConsistencyController::artworkOtherCoverCount() const
+{
+    return static_cast<int>(std::count_if(m_artwork.unreadable.begin(), m_artwork.unreadable.end(),
+                                          [](const infrastructure::engine::ArtworkEntry &entry) {
+                                              return entry.storage
+                                                  == infrastructure::engine::ArtworkStorage::ImportedPathOtherCover;
+                                          }));
+}
+
 int LibraryConsistencyController::artworkMissingFileCount() const
 {
     return static_cast<int>(std::count_if(m_artwork.unreadable.begin(), m_artwork.unreadable.end(),
