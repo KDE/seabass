@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -140,6 +141,21 @@ void putIn(std::vector<Track> &tracks, const std::vector<std::string> &members, 
     }
 }
 
+// The cues each side has now, by a track's key: none but in the test of both
+// notes.
+using Cues = std::map<std::string, std::vector<CuePoint>>;
+Cues rekordboxCues;
+Cues engineCues;
+
+void giveCues(std::vector<Track> &tracks, const Cues &cues)
+{
+    for (Track &track : tracks) {
+        if (const auto has = cues.find(track.filename); has != cues.end()) {
+            track.cues = has->second;
+        }
+    }
+}
+
 struct Export
 {
     std::vector<Track> tracks;
@@ -149,6 +165,7 @@ struct Export
 Export exportOf(const Lists &lists)
 {
     Export out{tracks("rekordbox"), {}};
+    giveCues(out.tracks, rekordboxCues);
     for (const List &list : lists) {
         PlaylistInfo info;
         info.titles = titlesOf(lists, list);
@@ -177,6 +194,7 @@ EngineUpdateProposal planOf(const Lists &rekordbox, const Engine &engine, const 
     in.rekordbox = from.tracks;
     in.rekordboxPlaylists = from.playlists;
     in.engine = tracks("engine");
+    giveCues(in.engine, engineCues);
     std::int64_t id = 100;
     for (const auto &[path, node] : engine) {
         EnginePlaylistInfo info;
@@ -237,6 +255,9 @@ Written applyTicked(const EngineUpdateProposal &p, Engine &engine, const std::se
     const auto look = [&](const auto &rows) {
         for (const auto &row : rows) {
             out.offered.insert(row.header.key);
+            for (const auto &item : row.header.cueItems) {
+                out.offered.insert(item.key);
+            }
             if (row.header.conflict || !row.header.checkedByDefault) {
                 open.insert(row.header.key);
             }
@@ -336,6 +357,9 @@ EngineUpdateProposal sync(RekordboxBaseline &record, const Lists &rekordbox, Eng
                 declined[conflict.header.key] = conflict.header.rekordboxState;
             } else {
                 written.applied.insert(conflict.header.key);
+                for (const auto &item : conflict.header.cueItems) {
+                    written.applied.insert(item.key);
+                }
             }
         }
     }
@@ -532,6 +556,97 @@ void testTheOrderAndRekordboxsChanges()
     expect(notedOrder(record).empty(), "one order in both");
 }
 
+// #560 and #571 on one playlist: Seabass wrote a hot cue on a track of it and
+// turned it round, and the export brings both back as they were. Two questions
+// that do not answer each other, and neither's mark is lost to the other's.
+void testACueOfSeabassToo()
+{
+    const auto pad = [](double ms) {
+        CuePoint cue;
+        cue.kind = CuePoint::Kind::Hot;
+        cue.hotCueNumber = 2;
+        cue.positionMs = ms;
+        return std::vector<CuePoint>{cue};
+    };
+    const std::string track = "b.mp3";
+    const std::string cueKey = cueItemKey(track, pad(0.0).front());
+    const auto cueQuestion = [&](const EngineUpdateProposal &p) {
+        for (const auto &conflict : p.conflicts) {
+            const auto &items = conflict.header.cueItems;
+            if (conflict.header.key == cueKey
+                || std::any_of(items.begin(), items.end(), [&](const auto &item) { return item.key == cueKey; })) {
+                return conflict.header.key;
+            }
+        }
+        return std::string();
+    };
+    const auto asksOrder = [](const EngineUpdateProposal &p) {
+        return std::any_of(p.conflicts.begin(), p.conflicts.end(),
+                           [](const EngineUpdateConflict &conflict) { return conflict.header.key == OrderKey; });
+    };
+    const auto seabassHasTheCue = [&](const RekordboxBaseline &record) {
+        const BaselineTrack *row = record.findTrack(track);
+        return row && row->cues.size() == 1 && row->cues[0].origin == ValueOrigin::Seabass
+            && row->cues[0].cue.positionMs == 20000.0;
+    };
+    for (const bool cueFirst : {true, false}) {
+        const std::string what = cueFirst ? "cue, then order: " : "order, then cue: ";
+        rekordboxCues = {{track, pad(10000.0)}};
+        RekordboxBaseline before = read(ordered(Earlier), 10);
+        const auto writeCue = [&] {
+            rekordboxCues = engineCues = {{track, pad(20000.0)}};
+            expect(recordSeabassWrites(before, {{track, pad(20000.0), std::nullopt}}).empty(), what + "the cue is recorded");
+        };
+        if (cueFirst) {
+            writeCue();
+        }
+        save(before, ordered(Earlier), ordered(Turned), 10);
+        if (!cueFirst) {
+            writeCue();
+        }
+        expect(seabassHasTheCue(before) && notedOrder(before) == Earlier, what + "both are recorded");
+
+        // The export. Left open, both are asked at every Sync.
+        rekordboxCues = {{track, pad(10000.0)}};
+        RekordboxBaseline record = before;
+        Engine engine = engineOf(ordered(Turned));
+        for (const std::uint64_t sequence : {20, 21}) {
+            const auto p = sync(record, ordered(Earlier), engine, sequence);
+            expect(p.conflicts.size() == 2 && asksOrder(p) && !cueQuestion(p).empty(), what + "both are asked");
+            expect(p.membership.empty() && p.cuesToEngine.empty() && p.cuesToRekordbox.empty(), what + "nothing is ticked");
+            expect(seabassHasTheCue(record) && notedOrder(record) == Earlier && record.findPlaylist(12)->members == Turned,
+                   what + "left open, the record keeps both");
+        }
+        const std::string cueRow = cueQuestion(planOf(ordered(Earlier), engine, record, 22));
+
+        // One answered, the other is still asked.
+        RekordboxBaseline one = record;
+        Engine its = engine;
+        sync(one, ordered(Earlier), its, 22, {OrderKey});
+        auto next = planOf(ordered(Earlier), its, one, 23);
+        expect(!asksOrder(next) && !cueQuestion(next).empty() && seabassHasTheCue(one), what + "Engine's order kept");
+        one = record;
+        its = engine;
+        sync(one, ordered(Earlier), its, 22, {}, {OrderKey});
+        next = planOf(ordered(Earlier), its, one, 23);
+        expect(its["Set"].members == Earlier && notedOrder(one).empty() && !asksOrder(next) && !cueQuestion(next).empty()
+                   && seabassHasTheCue(one),
+               what + "rekordbox's order taken");
+        one = record;
+        its = engine;
+        sync(one, ordered(Earlier), its, 22, {cueRow});
+        next = planOf(ordered(Earlier), its, one, 23);
+        expect(asksOrder(next) && cueQuestion(next).empty() && notedOrder(one) == Earlier, what + "Engine's cue kept");
+
+        // Both kept: nothing is left to ask.
+        sync(record, ordered(Earlier), engine, 22, {OrderKey, cueRow});
+        expect(planOf(ordered(Earlier), engine, record, 23).empty(), what + "both kept, asked once");
+        expect(engine["Set"].members == Turned && notedOrder(record) == Earlier, what + "both kept, the order's note stays");
+    }
+    rekordboxCues.clear();
+    engineCues.clear();
+}
+
 void testPlaces()
 {
     using Places = std::vector<std::pair<std::string, std::string>>;
@@ -547,6 +662,7 @@ int main()
     testTheOrderNote();
     testTheOrderQuestion();
     testTheOrderAndRekordboxsChanges();
+    testACueOfSeabassToo();
     testPlaces();
     assert(failed == 0);
     std::cout << "playlists_reordered_here OK\n";
