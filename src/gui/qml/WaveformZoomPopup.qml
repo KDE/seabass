@@ -1092,12 +1092,13 @@ SeabassDialog {
             // a window that would otherwise cut the pads off (#102).
             readonly property real wantedHeight: root.showingBoth ? Theme.scaled(320) : Theme.scaled(200)
             // Each rounded up, as the layout does.
-            readonly property real roomHeight: root.bodyRoom - Math.ceil(titleRow.implicitHeight)
-                - Math.ceil(minimap.implicitHeight) - Math.ceil(cuePadBar.implicitHeight) - Math.ceil(footRow.keptHeight)
-                - 4 * popupBody.spacing
+            readonly property real roomAboveFoot: root.bodyRoom - Math.ceil(titleRow.implicitHeight)
+                - Math.ceil(minimap.implicitHeight) - Math.ceil(cuePadBar.implicitHeight) - 4 * popupBody.spacing
+            readonly property real roomHeight: area.roomAboveFoot - Math.ceil(footRow.keptHeight)
+            readonly property real leastHeight: Theme.scaled(64)
             // The least is well under what the smallest window leaves: a font
             // a pixel taller would push the last row over the edge.
-            Layout.preferredHeight: Math.floor(Math.max(Theme.scaled(64), Math.min(area.wantedHeight, area.roomHeight)))
+            Layout.preferredHeight: Math.floor(Math.max(area.leastHeight, Math.min(area.wantedHeight, area.roomHeight)))
             clip: true
 
             // One lane, or two stacked (both sides): each strip at the
@@ -1414,8 +1415,13 @@ SeabassDialog {
             objectName: "zoomFoot"
             Layout.fillWidth: true
             spacing: Theme.tightSpacing
-            // The room of a usual text, kept while there is none.
-            readonly property real keptHeight: Math.max(statusRoom.implicitHeight, zoomTime.implicitHeight)
+            // The room of a usual text, kept while there is none; of one
+            // line where the waveform would have less than its least (#588).
+            readonly property real besideText: Math.max(zoomTime.implicitHeight, readAgain.visible ? readAgain.implicitHeight : 0)
+            readonly property bool oneLine: area.roomAboveFoot
+                - Math.ceil(Math.max(statusRoom.implicitHeight, footRow.besideText)) < area.leastHeight
+            readonly property real keptHeight: Math.max(footRow.besideText, footRow.oneLine
+                ? statusRoom.implicitHeight / Math.max(1, statusRoom.lineCount) : statusRoom.implicitHeight)
 
             Label {
                 id: statusLabel
@@ -1424,12 +1430,17 @@ SeabassDialog {
                 Layout.minimumHeight: footRow.keptHeight
                 Layout.alignment: Qt.AlignTop
                 verticalAlignment: Text.AlignTop
-                wrapMode: Text.Wrap
+                wrapMode: footRow.oneLine ? Text.NoWrap : Text.Wrap
+                elide: footRow.oneLine ? Text.ElideRight : Text.ElideNone
                 textFormat: Text.PlainText
                 text: cuePadBar.statusText
                 color: cuePadBar.statusIsCalm ? Theme.textMuted : Theme.text
                 Accessible.role: Accessible.StaticText
                 Accessible.name: statusLabel.text
+                HoverHandler { id: statusHover }
+                ToolTip.visible: statusHover.hovered && statusLabel.truncated
+                ToolTip.delay: 600
+                ToolTip.text: statusLabel.text
 
                 Label {
                     textFormat: Text.PlainText
@@ -1442,6 +1453,7 @@ SeabassDialog {
                 }
             }
             Button {
+                id: readAgain
                 objectName: "cuePadReadAgain"
                 Layout.alignment: Qt.AlignTop
                 visible: !!root.cuePads && root.cuePads.canReadAgain === true
