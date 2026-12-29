@@ -21,6 +21,9 @@
 // - case 9: the constructor waits a moment for the first walk and no longer; the list says it is being looked for.
 // - case 12: quitting unmounts what Seabass mounted, asks no other drive, and does not wait for ever (#637).
 // - case 11: a drive that does not answer is not taken for one that was pulled (#637).
+// - case 13: one that is pulled while it does not answer is gone, and another at its place is another.
+// - case 14: a late answer from before a write is not taken for what is on the stick now.
+// - case 15: opening a folder waits for no drive for long, and does not ask a silent one.
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -516,6 +519,198 @@ int main(int argc, char **argv)
         media::setStandInDriveAskedForTesting({});
         media::setStandInSticksForTesting({});
         std::cout << "case 12 (quitting asks only the sticks Seabass mounted, and not for ever) OK\n";
+    }
+
+    // ---- 13. pulled while it does not answer, another stick at its place ----
+    {
+        namespace media = seabass::infrastructure::media;
+        using Model = seabass::gui::DetectedStickListModel;
+        static std::atomic<bool> silent{false};
+        static std::atomic<int> plugged{1};  // 0 none, 1 HERE, 2 OTHER
+        media::setStandInSticksForTesting([mount] {
+            std::vector<DetectedStick> sticks;
+            if (plugged != 0) {
+                DetectedStick stick = aStick(mount);
+                stick.label = stick.identity.label = plugged == 1 ? "HERE" : "OTHER";
+                stick.identity.filesystemUuid = plugged == 1 ? "HERE-0013" : "OTHER-0013";
+                if (plugged == 1) {
+                    stick.rekordboxPath = mount + "/PIONEER";
+                }
+                sticks.push_back(stick);
+            }
+            return sticks;
+        });
+        media::setStandInDriveAskedForTesting([](const std::string &) {
+            seabass::tests::holdUntil("the drive that does not answer", [] { return !silent.load(); });
+        });
+        for (const bool anotherAtOnce : {false, true}) {
+            plugged = 1;
+            silent = false;
+            media::driveListedWithinMs = seabass::tests::HangLimitMs;
+            MediaController window;
+            assert(waitUntil([&] { return window.sticksModel()->sticks().size() == 1; }));
+            QCoreApplication::processEvents();
+            int gone = 0;
+            int removed = 0;
+            int returned = 0;
+            int came = 0;
+            QObject::connect(&window, &MediaController::stickGone, [&] { ++gone; });
+            QObject::connect(&window, &MediaController::stickRemoved, [&] { ++removed; });
+            QObject::connect(&window, &MediaController::stickReturned, [&] { ++returned; });
+            QObject::connect(&window, &MediaController::stickAppeared, [&] { ++came; });
+            const auto shown = [&](int role) { return window.sticksModel()->data(window.sticksModel()->index(0), role); };
+
+            media::driveListedWithinMs = 300;
+            silent = true;
+            window.detectNow();
+            assert(window.sticksModel()->sticks().front().silent && "it is silent");
+            assert(gone == 0 && removed == 0);
+
+            if (!anotherAtOnce) {
+                plugged = 0;
+                window.detectNow();
+                assert(window.sticksModel()->sticks().empty() && "pulled, it leaves the list");
+                assert(gone == 1 && removed == 1 && "and is told of, though it never answered again");
+            }
+            plugged = 2;
+            window.detectNow();
+            assert(window.sticksModel()->sticks().size() == 1);
+            assert(shown(Model::UnansweredRole).toBool() && "nothing is known of the other stick");
+            assert(!shown(Model::HasRekordboxRole).toBool() && "least of all what was on the first");
+            assert(removed == 1 && "the first one is gone");
+            assert(came == 0 && returned == 0 && "the other is told of when it answers");
+
+            media::driveListedWithinMs = seabass::tests::HangLimitMs;
+            silent = false;
+            assert(waitUntil([&] { return !shown(Model::UnansweredRole).toBool(); }) && "it is listed as it answers");
+            ticksIn(100);
+            assert(shown(Model::LabelRole).toString() == QStringLiteral("OTHER"));
+            assert(!shown(Model::HasRekordboxRole).toBool());
+            assert(removed == 1 && came == 1 && returned == 0 && "and is not the first one come back");
+        }
+        media::driveListedWithinMs = 3000;
+        media::setStandInDriveAskedForTesting({});
+        media::setStandInSticksForTesting({});
+        std::cout << "case 13 (pulled while it does not answer is gone, another at its place is another) OK\n";
+    }
+
+    // ---- 14. a late answer from before a write ------------------------------
+    {
+        namespace media = seabass::infrastructure::media;
+        using Model = seabass::gui::DetectedStickListModel;
+        static std::atomic<bool> silent{false};
+        static std::atomic<bool> hasLibrary{false};
+        static std::atomic<int> hanging{0};
+        media::setStandInSticksForTesting([mount] {
+            DetectedStick stick = aStick(mount);
+            stick.identity.label = "HUNG";
+            stick.identity.filesystemUuid = "HUNG-0014";
+            if (hasLibrary) {
+                stick.rekordboxPath = mount + "/PIONEER";
+            }
+            return std::vector<DetectedStick>{stick};
+        });
+        media::setStandInDriveAskedForTesting([](const std::string &) {
+            ++hanging;
+            seabass::tests::holdUntil("the drive that does not answer", [] { return !silent.load(); });
+            --hanging;
+        });
+        // The write ends before the late answer comes, or just after it.
+        for (const bool answersFirst : {false, true}) {
+            silent = false;
+            hasLibrary = false;
+            media::driveListedWithinMs = seabass::tests::HangLimitMs;
+            MediaController window;
+            assert(waitUntil([&] { return window.sticksModel()->sticks().size() == 1; }));
+            const auto listsALibrary = [&] {
+                return window.sticksModel()->data(window.sticksModel()->index(0), Model::HasRekordboxRole).toBool();
+            };
+            assert(!listsALibrary());
+
+            media::driveListedWithinMs = 300;
+            silent = true;
+            window.detectNow();
+            assert(window.sticksModel()->sticks().front().silent);
+            media::driveListedWithinMs = seabass::tests::HangLimitMs;
+            if (answersFirst) {
+                silent = false;
+                // Without the event loop: the list it sets off is not made yet.
+                seabass::tests::holdUntil("the late answer", [] { return seabass::application::looksRunning == 0; });
+                assert(seabass::application::looksRunning == 0);
+            }
+            hasLibrary = true;
+            seabass::gui::StickEvents::instance().announceStickContentsChanged(seabass::gui::pathToQString(scratch / "STICK"));
+            ticksIn(50);
+            silent = false;
+            assert(waitUntil(listsALibrary) && "what was written is listed, not what the stick held before");
+            ticksIn(700);  // and stays, after the list the late answer sets off
+            assert(listsALibrary() && hanging == 0);
+        }
+        media::driveListedWithinMs = 3000;
+        media::setStandInDriveAskedForTesting({});
+        media::setStandInSticksForTesting({});
+        std::cout << "case 14 (a late answer from before a write does not hide what was written) OK\n";
+    }
+
+    // ---- 15. opening a folder while a stick does not answer ------------------
+    {
+        namespace media = seabass::infrastructure::media;
+        const fs::path folder = scratch / "FOLDER15";
+        fs::create_directories(folder / "PIONEER" / "rekordbox");
+        {
+            std::ofstream out(folder / "PIONEER" / "rekordbox" / "export.pdb");
+            out << "x";
+        }
+        static std::atomic<bool> silent{false};
+        static std::atomic<bool> rootHangs{false};
+        static std::atomic<int> rootsAsked{0};
+        static std::atomic<int> hanging{0};
+        media::setStandInSticksForTesting([mount] {
+            DetectedStick stick = aStick(mount);
+            stick.identity.filesystemUuid = "HUNG-0015";
+            return std::vector<DetectedStick>{stick};
+        });
+        media::setStandInDriveAskedForTesting([](const std::string &) {
+            ++hanging;
+            seabass::tests::holdUntil("the stick that is silent", [] { return !silent.load(); });
+            --hanging;
+        });
+        MediaController::stickRootAskedForTesting() = [] {
+            ++hanging;
+            ++rootsAsked;
+            seabass::tests::holdUntil("the stick's own root", [] { return !rootHangs.load(); });
+            --hanging;
+        };
+        for (const bool listedAsSilent : {true, false}) {
+            silent = false;
+            rootHangs = false;
+            media::driveListedWithinMs = seabass::tests::HangLimitMs;
+            MediaController window;
+            assert(waitUntil([&] { return window.sticksModel()->sticks().size() == 1; }));
+            media::driveListedWithinMs = 300;
+            if (listedAsSilent) {
+                silent = true;
+                window.detectNow();
+                assert(window.sticksModel()->sticks().front().silent);
+            }
+            rootsAsked = 0;
+            rootHangs = true;
+            // It returns while the stick still hangs.
+            const QString problem = window.openFolder(seabass::gui::pathToQString(folder));
+            assert(problem.isEmpty() && hanging > 0 && "the folder is opened, the stick left to itself");
+            assert(rootsAsked == (listedAsSilent ? 0 : 1) && "one that is silent already is not asked");
+            window.closeFolder(seabass::gui::pathToQString(folder));
+            silent = false;
+            rootHangs = false;
+            media::driveListedWithinMs = seabass::tests::HangLimitMs;
+            assert(waitUntil([&] { return hanging == 0; }));
+            ticksIn(300);  // the lists still out
+        }
+        media::driveListedWithinMs = 3000;
+        MediaController::stickRootAskedForTesting() = {};
+        media::setStandInDriveAskedForTesting({});
+        media::setStandInSticksForTesting({});
+        std::cout << "case 15 (opening a folder does not wait for a stick that does not answer) OK\n";
     }
 
     std::cout << "media_controller_hung_stick_test: all passed\n";

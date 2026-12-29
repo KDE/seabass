@@ -185,7 +185,9 @@ Page {
             BackBreadcrumb {
                 title: root.isUpdate ? "Update " + root.targetName + " from " + root.sourceLabel
                                      : "Create Backup USB Stick from " + root.sourceLabel
-                backEnabled: !root.controller.busy
+                // Not while busy: the preview reads both sticks, and is let go of
+                // when one of them never answers (#637).
+                backEnabled: root.controller.cloning !== true
                 backDisabledTooltip: "Wait for the copy to finish (or cancel it) before leaving this page"
                 onHomeRequested: root.StackView.view.pop(null)
                 onBackRequested: root.StackView.view.pop()

@@ -248,6 +248,15 @@ TestCase {
         compare(findChild(guard, "openConfirmButton").enabled, false);
     }
 
+    // A preview of a stick that does not answer never ends (#637): the page
+    // can be left then, and only a copy keeps one here.
+    function test_leavingWaitsForACopyAndNotForThePreview() {
+        for (const name of ["backButton", "homeCrumb"]) {
+            compare(findChild(makePage({busy: true, previewing: true}), name).enabled, true, name);
+            compare(findChild(makePage({busy: true, cloning: true, stage: "backup", phase: "reading"}), name).enabled, false, name);
+        }
+    }
+
     function test_planTextsFollowThePreview() {
         var first = makePage();
         verify(findChild(first, "backupStepLabel").text.indexOf("First backup of MAIN") === 0);

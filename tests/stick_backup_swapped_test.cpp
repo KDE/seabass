@@ -1738,6 +1738,75 @@ void anotherBackupPickedAtTheNewCount()
     expect(!r.page->preview().isEmpty() && r.asked == 0 && r.untouched(), r.what + ": compared, not asked" + r.said());
 }
 
+// Unsaved changes stay while their stick does not answer (#637), and are only
+// spoken of as those of a pulled stick when it really is pulled.
+void aSilentStickKeepsItsChanges()
+{
+    namespace media = seabass::infrastructure::media;
+    struct Drive
+    {
+        std::atomic<bool> silent{false};
+        std::atomic<bool> plugged{true};
+        std::atomic<int> hanging{0};
+    };
+    const std::string what = "unsaved changes on a silent stick";
+    Fixture f;
+    const fs::path root = f.root / "EDITED";
+    fs::create_directories(root / "PIONEER" / "rekordbox");
+    const auto drive = std::make_shared<Drive>();
+    DetectedStick stick;
+    stick.devicePath = "/dev/edited1";
+    stick.mountPoint = seabass::pathToUtf8(root);
+    stick.mounted = true;
+    stick.label = stick.identity.label = "EDITED";
+    stick.identity.filesystemUuid = "EDITED-0637";
+    media::setStandInSticksForTesting([drive, stick] {
+        return drive->plugged ? std::vector<DetectedStick>{stick} : std::vector<DetectedStick>{};
+    });
+    media::setStandInDriveAskedForTesting([drive](const std::string &) {
+        ++drive->hanging;
+        seabass::tests::holdUntil("the edited stick", [&] { return !drive->silent.load(); });
+        --drive->hanging;
+    });
+    auto *registry = EditSessionRegistry::instance();
+    {
+        seabass::gui::MediaController window;
+        expect(seabass::tests::waitUntil([&] { return window.sticksModel()->sticks().size() == 1; }), what + ": listed");
+        registry->setMediaController(&window);
+        const QString id = QString::fromStdString(stick.identity.libraryId());
+        auto *session = registry->openSession(id, QStringLiteral("EDITED"), pathToQString(root / "PIONEER"));
+        const auto mayEnd = std::make_shared<std::atomic<bool>>(true);
+        expect(session->stage(std::make_unique<HeldChange>(mayEnd)) && session->dirty(), what + ": staged");
+
+        media::driveListedWithinMs = 300;
+        drive->silent = true;
+        window.detectNow();
+        QCoreApplication::processEvents();
+        expect(window.sticksModel()->sticks().front().silent, what + ": it does not answer");
+        expect(session->dirty() && session->stickPresent() && !registry->stickRemovedSession(), what + ": they stay, no notice");
+
+        drive->plugged = false;
+        window.detectNow();
+        QCoreApplication::processEvents();
+        expect(session->dirty() && !session->stickPresent() && registry->stickRemovedSession() == session,
+               what + ": pulled, the notice comes");
+
+        drive->silent = false;
+        expect(seabass::tests::waitUntil([&] { return drive->hanging == 0; }), what + ": the look ends");
+        media::driveListedWithinMs = 3000;
+        drive->plugged = true;
+        window.detectNow();
+        QCoreApplication::processEvents();
+        expect(session->dirty() && session->stickPresent(), what + ": back, and nothing is lost");
+        registry->acknowledgeStickReturned();
+        session->discard();
+        registry->closeSession(id);
+        registry->setMediaController(nullptr);
+    }
+    media::setStandInDriveAskedForTesting({});
+    media::setStandInSticksForTesting({});
+}
+
 // The same for a restore (#626): the drive that was previewed is looked at
 // again before the first write and before the extras are removed.
 void anotherTargetThanTheOneRestoredTo()
@@ -2041,6 +2110,7 @@ int main(int argc, char **argv)
     anotherBackupPickedAtTheNewCount();
     aDriveThatDoesNotAnswer();
     aSilentTargetThatIsWritten();
+    aSilentStickKeepsItsChanges();
     pulledCloneRunsAgainWhenTheStickIsBack();
     pullHeardLateCountsOnlyWhenTheBackupBrokeOff();
     pulledBackupRunsAgainWhenTheStickIsBack();

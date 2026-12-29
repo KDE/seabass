@@ -200,9 +200,11 @@ order, and `endProcess()` (src/gui/process_end.hpp) does steps 3 to 5:
    never finishes, on a device that stopped answering mid-write, the
    process stays and says why. The person can then see it and decide,
    which is better than Seabass leaving a stick half written.
-   MediaController's mounts and unmounts also stay on this pool. The
-   unmounts at quit are waited for before the event loop even ends, and
-   an unmount flushes a stick.
+   MediaController's mounts and unmounts are not on this pool (#637).
+   The unmounts at quit are waited for before the event loop even ends,
+   for ten seconds at most. After that the system finishes them without
+   Seabass, and only the log says so: a stick pulled right then may be
+   marked as not cleanly removed. What Seabass wrote is flushed before.
 4. What finished writes left for the GUI thread runs by hand
    (`settleDetachedWrites()`), since there is no event loop any more: a
    write handed on by its page gives its lock back and tells the cache.

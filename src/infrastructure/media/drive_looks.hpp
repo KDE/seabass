@@ -32,6 +32,10 @@ namespace seabass::infrastructure::media
 // change it.
 inline std::atomic<int> driveListedWithinMs{3000};
 
+// Counts what Seabass changed on a stick: a look begun before the last change
+// may have seen the stick as it was, and does not count as a late answer.
+inline std::atomic<unsigned> stickContentsChanges{0};
+
 // Who is told when a drive that was listed as silent has answered after all.
 class LateDrives
 {
@@ -114,7 +118,8 @@ public:
             if (questions[i].knownSilent || (drive->running && drive->running->saidSilent)) {
                 waiting[i].settled = true;
                 replies[i].silent = true;
-            } else if (drive->late && Clock::now() - drive->late->ended < LateAnswerHolds) {
+            } else if (drive->late && drive->late->changesBefore == stickContentsChanges
+                       && Clock::now() - drive->late->ended < LateAnswerHolds) {
                 // The answer everybody was just told of. Asked again, a drive
                 // that is always this slow would never be listed.
                 waiting[i].look = drive->late;
@@ -182,6 +187,7 @@ private:
     struct Look
     {
         bool saidSilent = false;
+        unsigned changesBefore = stickContentsChanges;
         Clock::time_point ended;
         std::optional<Answer> answer;
         std::exception_ptr thrown;

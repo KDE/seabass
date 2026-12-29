@@ -348,6 +348,9 @@ public:
     // Test seam: runs in place of the real mount or unmount (on the task's
     // thread) while set, so a test can hold a task or count which ran.
     static void setMediaTaskForTesting(std::function<MediaTaskResult(bool mount, const QString &devicePath)> task);
+    // Test seam: runs before a stick is asked for its own root, on the thread
+    // of that look.
+    static std::function<void()> &stickRootAskedForTesting();
     // How long quitting waits for the sticks Seabass mounted to be unmounted
     // (#637). One that takes longer is left mounted, or its unmount goes on
     // without Seabass. Tests change it.

@@ -714,7 +714,7 @@ MediaController::MediaController(QObject *parent) : QObject(parent)
     m_debounceTimer.setInterval(500);
     connect(&m_debounceTimer, &QTimer::timeout, this, &MediaController::detectInBackground);
     // A write finished after its page had gone (see StickEvents).
-    connect(&StickEvents::instance(), &StickEvents::stickContentsChanged, this, &MediaController::detectInBackground,
+    connect(&StickEvents::instance(), &StickEvents::stickContentsChanged, this, &MediaController::detect,
             Qt::QueuedConnection);
 
     m_stampTimer.setInterval(CatalogStampIntervalMs);
@@ -1186,6 +1186,59 @@ MediaController::Detected MediaController::gather(const std::optional<applicatio
     return found;
 }
 
+std::function<void()> &MediaController::stickRootAskedForTesting()
+{
+    static std::function<void()> hook;
+    return hook;
+}
+
+namespace
+{
+
+// The drive in `sticks` whose own root is `root` (canonical), or the end. Each
+// is asked for no longer than the list of drives waits for one, and one that is
+// silent not at all (#637): that one is compared by the path it is mounted at.
+std::vector<application::DetectedStick>::const_iterator
+stickWithRoot(const std::vector<application::DetectedStick> &sticks, const std::filesystem::path &root)
+{
+    if (root.empty()) {
+        return sticks.end();
+    }
+    using Looks = infrastructure::media::DriveLooks<std::filesystem::path>;
+    static Looks *looks = new Looks();  // never destroyed: a look may outlive main()
+    std::vector<Looks::Question> questions;
+    std::vector<std::vector<application::DetectedStick>::const_iterator> asked;
+    for (auto stick = sticks.begin(); stick != sticks.end(); ++stick) {
+        if (stick->isFolder || !stick->mounted || stick->mountPoint.empty()) {
+            continue;
+        }
+        asked.push_back(stick);
+        questions.push_back({stick->mountPoint + '\n' + stick->devicePath,
+                             [mountPoint = pathFromUtf8(stick->mountPoint), hook = MediaController::stickRootAskedForTesting()] {
+                                 if (hook) {
+                                     hook();
+                                 }
+                                 // Empty when it could not be told, which is no
+                                 // stick's root.
+                                 std::error_code ec;
+                                 const std::filesystem::path canonical = std::filesystem::weakly_canonical(mountPoint, ec);
+                                 return ec ? std::filesystem::path() : canonical;
+                             },
+                             stick->silent});
+    }
+    const std::vector<Looks::Reply> replies = looks->ask(std::move(questions));
+    for (std::size_t i = 0; i < replies.size(); ++i) {
+        const std::filesystem::path itsRoot =
+            replies[i].answer ? *replies[i].answer : pathFromUtf8(asked[i]->mountPoint).lexically_normal();
+        if (itsRoot == root) {
+            return asked[i];
+        }
+    }
+    return sticks.end();
+}
+
+}  // namespace
+
 struct MediaController::OpenedFolderLook
 {
     application::DetectedStick folder;
@@ -1242,19 +1295,7 @@ void MediaController::addOpenedFolder(Detected &found, const std::optional<appli
         // Only paths that actually canonicalised are compared: on failure
         // weakly_canonical returns an empty path, and two failures would
         // compare equal.
-        bool isAMountedStick = false;
-        for (const application::DetectedStick &stick : sticks) {
-            if (folderRoot.empty() || !stick.mounted || stick.mountPoint.empty()) {
-                continue;
-            }
-            if (stick.silent) {
-                isAMountedStick = isAMountedStick || pathFromUtf8(stick.mountPoint).lexically_normal() == folderRoot;
-                continue;
-            }
-            std::error_code stickEc;
-            const auto stickRoot = std::filesystem::weakly_canonical(pathFromUtf8(stick.mountPoint), stickEc);
-            isAMountedStick = isAMountedStick || (!stickEc && stickRoot == folderRoot);
-        }
+        const bool isAMountedStick = stickWithRoot(sticks, folderRoot) != sticks.end();
         folderListed = (folder.rekordboxPath.has_value() || folder.enginePath.has_value()) && !isAMountedStick;
         if (folderListed) {
             sticks.push_back(std::move(folder));
@@ -1265,6 +1306,7 @@ void MediaController::addOpenedFolder(Detected &found, const std::optional<appli
 
 void MediaController::detect()
 {
+    ++infrastructure::media::stickContentsChanges;
     detectInBackground();
 }
 
@@ -1501,13 +1543,9 @@ QString MediaController::openFolder(const QString &path, const QString &label)
     // stick actually has. Listing it a second time as a folder would put
     // two rows on one library and let the folder's synthetic id shadow
     // the real one in the pulled-stick lookup.
-    for (const application::DetectedStick &stick : m_model.sticks()) {
-        std::error_code cmpEc;
-        if (!stick.isFolder && stick.mounted
-            && std::filesystem::weakly_canonical(pathFromUtf8(stick.mountPoint), cmpEc) == dir) {
-            return tr("That is the USB stick \"%1\", which is already in the list.")
-                .arg(QString::fromStdString(stick.label));
-        }
+    const std::vector<application::DetectedStick> &listed = m_model.sticks();
+    if (const auto stick = stickWithRoot(listed, dir); stick != listed.end()) {
+        return tr("That is the USB stick \"%1\", which is already in the list.").arg(QString::fromStdString(stick->label));
     }
 
     application::DetectedStick folder;
