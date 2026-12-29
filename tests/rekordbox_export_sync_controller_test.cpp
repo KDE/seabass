@@ -1801,6 +1801,9 @@ void testReusedPlaylistId(const fs::path &fixture, ReusedSave how)
         }
         assert(adds == wantAdds);
         if (how == ReusedSave::CancelAfterDeleteMemberUnticked) {
+            // Where all sticks here have one id, as on macOS (the disk's), the
+            // next case gets this session, and with it what is still staged.
+            session->unstageAll(session->pendingIds());
             std::cout << "case 12j (#99: a cancel after the delete, a member unticked: the create offered again, "
                          "that member's decline kept for this playlist) OK\n";
             return;
@@ -2684,6 +2687,8 @@ void testUnsureReuse(const fs::path &fixture, UnsureSave how)
                   : how == UnsureSave::EngineAddedCancel ? ", Engine's copy holding X, cancelled after the first change"
                                                          : "")
               << ": the record holds exactly rekordbox's list, a later add offered alone) OK\n";
+    // As after case 12j: a cancelled save leaves a change staged.
+    session->unstageAll(session->pendingIds());
 }
 
 // With a record on the stick, a conflict answered with the side that
