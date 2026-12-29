@@ -974,6 +974,35 @@ void testSeabassWritesOverwritten()
                    "that write leaves pad 2 alone");
         }
     }
+    // The question left open while the same save puts a dropped pad 3 back
+    // onto rekordbox: the record then has all of the track's cues as Seabass
+    // wrote them, the open pad too (recordSeabassWrites). Nothing may be
+    // ticked over Engine's pad 2 for that, neither now nor next time.
+    {
+        const std::vector<CuePoint> three{hot(1, 5000), hot(2, 20000), hot(3, 40000)};
+        const World before = cuePair(three, three);
+        RekordboxBaseline written = baselineOf(before);
+        assert(recordSeabassWrites(written, {{A, three, std::nullopt}}).empty());
+        World v = before;
+        v.rekordbox[0].cues = {hot(1, 5000), hot(2, 10000)};
+        const auto p = plan(v, written);
+        expect(conflictAbout(p, pad2) && p.cuesToEngine.empty(), "beside a restore: pad 2 is asked, got" + offeredBy(p));
+        expect(p.cuesToRekordbox.size() == 1 && p.cuesToRekordbox[0].header.checkedByDefault
+                   && itemKeys(p.cuesToRekordbox[0].header) == std::vector<std::string>{"cue:hot:3:" + A},
+               "beside a restore: pad 3 goes back, got" + offeredBy(p));
+        World after = v;
+        apply(after, p);
+        expect(sameCueList(after.rekordbox[0].cues, {hot(1, 5000), hot(2, 10000), hot(3, 40000)}),
+               "beside a restore: rekordbox keeps its own pad 2");
+        expect(sameCueList(after.engine[0].cues, three), "beside a restore: Engine keeps its cues");
+        RekordboxBaseline next = recordAfterSave(written, v, p);
+        assert(recordSeabassWrites(next, {{A, after.rekordbox[0].cues, std::nullopt}}).empty());
+        const auto later = plan(after, next);
+        expect(later.cuesToEngine.empty() && later.cuesToRekordbox.empty(),
+               "beside a restore: nothing ticked for pad 2 next time, got" + offeredBy(later));
+        apply(after, later);
+        expect(sameCueList(after.engine[0].cues, three), "beside a restore: Engine's pad 2 stays after the next save");
+    }
     // A loop Seabass wrote, and rekordbox's loop where it was before.
     {
         const World loops = cuePair({hotLoop(2, 20000, 24000)}, {hotLoop(2, 20000, 24000)});
