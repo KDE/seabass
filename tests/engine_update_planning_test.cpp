@@ -6376,8 +6376,9 @@ int main()
 
     // Seabass's moves over the player's own order (#468): two saves move a
     // track each in both libraries, and the record takes only the moves.
-    // Sync then keeps Engine's order as its own, and a later rekordbox
-    // reorder is BothChanged, as it is without the saves.
+    // Sync then keeps Engine's order as its own. A later rekordbox reorder
+    // was made without those moves, so taking it would undo them: asked and
+    // never ticked (#571), unlike the reorder without the saves above.
     {
         World w;
         w.rekordbox = {rb("1", "Music/A.mp3", {{"P", 0}}), rb("2", "Music/B.mp3", {{"P", 1}}),
@@ -6436,15 +6437,29 @@ int main()
                                          stickRelative, lowerKey);
         assert(engineOrder(w, "P") == keys({"c", "b", "a", "d"}));
 
-        // rekordbox reorders: both changed it, rekordbox's order, checked.
+        // rekordbox reorders its own list, where D and A never moved.
         rekordboxAs({0, 1, 3, 2});  // A B D C
         const auto p = plan(w, synced);
-        assert(p.conflicts.empty() && p.engineOwnKept.empty() && !p.membership.empty());
-        for (const auto &m : p.membership) {
-            assert(m.header.key == "order:1" && m.header.checkedByDefault && !m.header.conflict);
-            assert(m.header.reason == EngineUpdateReason::BothChanged);
-        }
-        std::cout << "two saves over the player's order, a sync, then a rekordbox reorder: both changed OK\n";
+        assert(p.membership.empty() && p.engineOwnKept.empty() && p.conflicts.size() == 1);
+        const EngineUpdateConflict &question = p.conflicts[0];
+        assert(question.header.key == "order:1" && question.header.conflict && !question.header.checkedByDefault);
+        assert(question.header.reason == EngineUpdateReason::BothChanged);
+        assert(question.header.reasonText == "The order of \"P\" was changed in Seabass and in rekordbox");
+
+        // Engine's order kept: the moves stay, and it is asked once.
+        const auto kept = nextBaseline(&synced, w.rekordbox, w.rekordboxPlaylists, 15132, {"order:1"}, {},
+                                       {{"order:1", question.header.rekordboxState}}, stickRelative, lowerKey);
+        const auto again = plan(w, kept);
+        assert(again.conflicts.empty() && again.membership.empty());
+
+        // rekordbox's order taken: Engine has it, and both are level.
+        World after = w;
+        apply(after, p, true);
+        assert(engineOrder(after, "P") == keys({"a", "b", "d", "c"}));
+        assert(plan(after, nextBaseline(&synced, after.rekordbox, after.rekordboxPlaylists, 15132, {"order:1"},
+                                        {"order:1"}, {}, stickRelative, lowerKey))
+                   .empty());
+        std::cout << "two saves over the player's order, a sync, then a rekordbox reorder: asked OK\n";
     }
 
     // A new track's membership depends on the track's add, a new
