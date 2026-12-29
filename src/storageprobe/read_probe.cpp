@@ -258,7 +258,7 @@ void measureRandomReads(const std::vector<std::string> &files, int reads, const 
     std::vector<Candidate> candidates;
     for (const auto &path : files) {
         std::error_code ec;
-        auto size = fs::file_size(path, ec);
+        auto size = fs::file_size(pathFromUtf8(path), ec);
         if (!ec && size >= 4 * kAlignment) {
             candidates.push_back({path, size});
         }
@@ -351,7 +351,7 @@ ReadMeasurement ReadProbe::run(const std::vector<std::string> &largeFiles, const
                                                  + smallFiles.size());
     for (const auto &path : catalogFiles) {
         std::error_code ec;
-        auto size = fs::file_size(path, ec);
+        auto size = fs::file_size(pathFromUtf8(path), ec);
         if (!ec) {
             m.catalogBytes += size;
         }
