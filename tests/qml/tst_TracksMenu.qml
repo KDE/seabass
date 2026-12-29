@@ -73,6 +73,8 @@ TestCase {
                 return true;
             }
             function keepTracks(tracks) { calls.push("keep " + tracks.length + ": " + files(tracks)); }
+            function isPlaylistStaged(playlist) { return false; }
+            function isNewPlaylistStaged(name) { return newPlaylists.indexOf(name) >= 0; }
             function isTrackChosenForDelete(filePath) { return chosen.indexOf(filePath) >= 0; }
             function isTrackDeleteStaged(filePath) { return chosen.indexOf(filePath) >= 0 || going.indexOf(filePath) >= 0; }
             function isRemovalStaged(playlist, filePath) { return leaving.indexOf(filePath) >= 0; }
@@ -155,6 +157,22 @@ TestCase {
         t.several.close();
         tryCompare(t.several, "visible", false);
     }
+    // As a person does, once the menu is drawn: before, its list is not laid
+    // out for the entries it has now, and a click below what it shows closes
+    // it. That the entry was hit is checked by itself.
+    function clickEntry(t, item) {
+        settle(t);
+        waitForRendering(item);
+        const view = t.several.contentItem;
+        tryVerify(() => {
+            const at = item.mapToItem(view, item.width / 2, item.height / 2);
+            return item.height > 0 && view.contains(at);
+        }, 5000, item.objectName + " is in sight");
+        const hits = createTemporaryObject(spyComponent, testCase, {target: item, signalName: "triggered"});
+        mouseClick(item);
+        tryCompare(t.several, "visible", false);
+        compare(hits.count, 1, "the click was on " + item.objectName);
+    }
     function paths(t, count) {
         return t.tracks.selectedTracks().slice(0, count).map(track => track.filePath);
     }
@@ -214,9 +232,7 @@ TestCase {
         const files = paths(t, 5);
         compare(item.visible, true);
         compare(item.text, "Delete 5 Tracks from Stick...");
-        verify(waitForPolish(item), "the entry is laid out");
-        mouseClick(item);
-        tryCompare(t.several, "visible", false);
+        clickEntry(t, item);
         compare(t.edits.calls.join("; "), "delete 5: " + files.join(","));
 
         t.edits.calls = [];
@@ -246,9 +262,7 @@ TestCase {
         compare(item.text, "Remove 5 Tracks from \"Held Playlist\"");
         const files = paths(t, 5);
         // A real click: the menu closes by itself, and forgets its tracks.
-        verify(waitForPolish(item), "the entry is laid out");
-        mouseClick(item);
-        tryCompare(t.several, "visible", false);
+        clickEntry(t, item);
         compare(t.several.tracks.length, 0);
         compare(t.edits.calls.join("; "), "remove 5 Held Playlist: " + files.join(","));
     }
