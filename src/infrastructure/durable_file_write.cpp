@@ -830,6 +830,13 @@ int failureOfFlush(int answer, FolderFlushStep step, const std::string &folder)
     return error != 0 ? error : wanted;
 }
 
+// Some filesystems take no flush of a folder and say so with these. That is
+// no lost write: nothing is known of one, as where nobody asks (#532).
+bool meansFoldersAreNotFlushedHere(int error)
+{
+    return error == EINVAL || error == ENOTSUP || error == EOPNOTSUPP;
+}
+
 #endif
 
 thread_local const WaitForOpenFiles *waitForOpenFiles = nullptr;
@@ -1604,7 +1611,8 @@ bool fsyncDirectoryContaining(const std::string &filePath, std::error_code *erro
 #endif
     // Also after a failure: what can still be written is. And after a
     // syncfs() that worked, which leaves the device's write cache alone.
-    if (const int folderWhy = failureOfFlush(::fsync(dirFd), FolderFlushStep::Folder, folder); why == 0) {
+    if (const int folderWhy = failureOfFlush(::fsync(dirFd), FolderFlushStep::Folder, folder);
+        why == 0 && !meansFoldersAreNotFlushedHere(folderWhy)) {
         why = folderWhy;
     }
     ::close(dirFd);

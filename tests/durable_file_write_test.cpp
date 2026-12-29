@@ -297,6 +297,7 @@ int main()
         std::string steps;
         bool fat = true;
         int lost = 0;
+        int folderSays = 0;
         std::string expected = "new";
         const auto watch = [&](FolderFlushStep step, const std::string &asked) {
             assert(asked == folder);
@@ -308,7 +309,7 @@ int main()
             }
             assert(readFile(library) == expected && "flushed after the rename");
             steps += step == FolderFlushStep::Filesystem ? "filesystem " : "folder ";
-            return step == FolderFlushStep::Filesystem ? lost : 0;
+            return step == FolderFlushStep::Filesystem ? lost : folderSays;
         };
         setFolderFlushForTests(watch);
         assert(writeFileDurablyAtomic(libraryPath, "new"));
@@ -355,6 +356,22 @@ int main()
         std::error_code why;
         assert(!seabass::infrastructure::fsyncDirectoryContaining(libraryPath, &why));
         assert(why == std::errc::io_error && steps == "filesystem folder ");
+
+        // A filesystem that takes no flush of a folder lost nothing (#532),
+        // unless its own flush did, or the folder's says so.
+        for (const int none : {EINVAL, ENOTSUP, EOPNOTSUPP}) {
+            folderSays = none;
+            lost = 0;
+            why.clear();
+            assert(seabass::infrastructure::fsyncDirectoryContaining(libraryPath, &why) && !why);
+            lost = EIO;
+            assert(!seabass::infrastructure::fsyncDirectoryContaining(libraryPath, &why) && why == std::errc::io_error);
+        }
+        lost = 0;
+        folderSays = EIO;
+        why.clear();
+        assert(!seabass::infrastructure::fsyncDirectoryContaining(libraryPath, &why) && why == std::errc::io_error);
+        folderSays = 0;
         assert(sameStick.failure() == std::errc::io_error && !otherStick.failure());
         std::error_code later;
         assert(seabass::infrastructure::flushFilesystemOfChecked(seabass::pathToUtf8(root), later, &sameStick)

@@ -528,7 +528,8 @@ bool copyFileDurablyAtomic(const std::string &sourcePath, const std::string &tar
 // a folder just made could then keep its old name on the stick as well.
 //
 // False, with `error` (when given) saying why, if the folder could not be
-// opened or flushed. Most callers flush the folder as a last step and go
+// opened or flushed. A filesystem that takes no flush of a folder at all is
+// no failure (#532). Most callers flush the folder as a last step and go
 // on either way; a DeferredDurableWrites batch, whose renames are durable
 // only through this flush, fails on it.
 bool fsyncDirectoryContaining(const std::string &filePath, std::error_code *error = nullptr);
