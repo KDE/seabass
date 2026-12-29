@@ -817,7 +817,7 @@ RekordboxAnonymizationResult anonymizeRekordboxLibrary(const std::string &source
             const std::string shown = insideExport(anlz, destinationRoot);
             const std::string why = insideExport(failure, destinationRoot);
             std::string removalFailure;
-            if (infrastructure::removeEntry(anlz, removalFailure)) {
+            if (infrastructure::removeEntry(pathFromUtf8(anlz), removalFailure)) {
                 result.removedUnanonymizableFiles.push_back(shown + " (" + what + ", could not be scrubbed: " + why
                                                             + ")");
             } else {
