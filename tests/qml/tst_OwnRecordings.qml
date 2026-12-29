@@ -504,6 +504,27 @@ TestCase {
         compare(realPlayback.currentQueueRow(), -1, "the recording is none of the library's rows");
     }
 
+    // A read that fails leaves the recordings listed, and the row shown: also
+    // while its playlist is not on the stick yet.
+    function test_aFailedReadKeepsTheRow() {
+        const page = makePage(makeStick(testCase.threeRecordings), true);
+        const scan = findChild(page, "scanController");
+        tryCompare(scan, "recordingCount", 3);
+        page.showOwnRecordings();
+        tryCompare(findChild(page, "trackListView"), "count", 3);
+        verify(scan.playlistNames.indexOf("Own Recordings") < 0, "precondition: no such playlist");
+        browseFixture.failReading(false);
+        page.rescan();
+        const dialog = findChild(page, "scanErrorDialog");
+        tryCompare(dialog, "opened", true, 10000);
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+        compare(page.showingRecordings, true);
+        compare(page.shownPlaylist, "Own Recordings");
+        compare(recordingsRow(page).isCurrent, true);
+        compare(titles(page), "Session-0002.wav|REC001.WAV|Session-0001.wav");
+    }
+
     // What does not apply to a recording is not offered: no details pane
     // (cues, tags), no row menu (Analyse again, delete, add to a
     // playlist), no drag, no files dropped on the list; the row says why.

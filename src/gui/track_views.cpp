@@ -13,6 +13,7 @@
 #include <string_view>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 #include "application/path_key.hpp"
@@ -349,7 +350,17 @@ class AlbumsOfOneName
 public:
     using Songs = std::vector<std::size_t>;
 
-    AlbumsOfOneName(const std::vector<domain::Track> &tracks, FoldedTexts &folded) : m_tracks(tracks), m_folded(folded) {}
+    AlbumsOfOneName(const std::vector<domain::Track> &tracks, FoldedTexts &folded) : m_tracks(tracks), m_folded(folded)
+    {
+        std::unordered_map<std::string, const std::string *> albumOf;
+        for (std::size_t i = 0; i < tracks.size(); ++i) {
+            const std::string &folder = folderOf(i).key;
+            const std::string &album = folded(tracks[i].album);
+            if (const auto [it, isNew] = albumOf.try_emplace(folder, &album); !isNew && *it->second != album) {
+                m_mixedFolders.insert(folder);
+            }
+        }
+    }
 
     std::map<std::string, Songs> apart(const Songs &all)
     {
@@ -454,11 +465,12 @@ private:
     static void append(Songs &to, const Songs &songs) { to.insert(to.end(), songs.begin(), songs.end()); }
 
     // What a song has in common with others of its album; empty for nothing.
-    // A player's folder says no more than the artist does.
+    // A player's folder says no more than the artist does, and one with songs
+    // of other albums, such as a folder of downloads, says nothing.
     std::string folderTie(std::size_t track)
     {
         const AlbumFolder &folder = folderOf(track);
-        return folder.key.empty() || folder.byPlayer ? std::string() : "f" + folder.key;
+        return folder.key.empty() || folder.byPlayer || m_mixedFolders.contains(folder.key) ? std::string() : "f" + folder.key;
     }
     std::string artistTie(std::size_t track)
     {
@@ -508,6 +520,8 @@ private:
     const std::vector<domain::Track> &m_tracks;
     FoldedTexts &m_folded;
     std::unordered_map<std::string, AlbumFolder> m_folders;
+    // By key, those that hold songs of more than one album name.
+    std::unordered_set<std::string> m_mixedFolders;
 };
 
 // The tracks by the name `text` gives each; those without one under "".

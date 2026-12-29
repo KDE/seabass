@@ -305,6 +305,9 @@ Page {
         const view = scanController.currentView(root.viewToKeep);
         if (view.length > 0) {
             root.showView(view);
+        } else if (left !== null && root.showingRecordings && root.ownRecordingsListed) {
+            // Its playlist may not be on the stick yet.
+            root.showOwnRecordings();
         } else if (root.summaryPageToKeep !== null && root.keepSummaryPage()) {
             return;
         } else if (left !== null && left.folder.length > 0) {

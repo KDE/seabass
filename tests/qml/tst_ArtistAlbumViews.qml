@@ -458,6 +458,7 @@ TestCase {
         compare(t.dropped.count, 1);
         compare(t.dropped.signalArguments[0][0], "Some");
         compare(t.forNew.count, 0);
+        compare(findChild(t.sidebar, "fileDragEnd").interval, 1, "at once after a drop");
         tryCompare(t.sidebar, "viewsFolded", false);
         compare(names(t), "All tracks|Artists|Albums|Even Side|Odd Side|Held Playlist|Some", "open again");
 
@@ -465,6 +466,7 @@ TestCase {
         browseFixture.holdFiles(sidebarRow(t, "Held Playlist"), files);
         tryCompare(t.sidebar, "viewsFolded", true);
         browseFixture.takeFilesAway();
+        compare(findChild(t.sidebar, "fileDragEnd").interval, 2000, "they may come back");
         tryCompare(t.sidebar, "viewsFolded", false);
         compare(t.dropped.count, 1);
     }

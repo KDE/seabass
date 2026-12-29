@@ -110,11 +110,11 @@ ListView {
         || (newPlaylistFileDropArea.containsDrag && newPlaylistFileDropArea.holdsFiles)
     onFilesOverChanged: {
         if (root.filesOver) {
+            root.filesLetGo = false;
             fileDragEnd.stop();
             // Not inside the drag's own event: folding replaces the rows.
             Qt.callLater(root.noteFilesOver);
         } else {
-            fileDragEnd.interval = 2000;
             fileDragEnd.restart();
         }
     }
@@ -132,11 +132,15 @@ ListView {
         }
     }
     function noteFilesLetGo() {
-        fileDragEnd.interval = 1;
+        root.filesLetGo = true;
         fileDragEnd.restart();
     }
+    // Dropped, not carried off: the rows let go of the files after that.
+    property bool filesLetGo: false
     Timer {
         id: fileDragEnd
+        objectName: "fileDragEnd"
+        interval: root.filesLetGo ? 1 : 2000
         onTriggered: root.filesDragged = false
     }
     readonly property bool foldsViews: root.tracksDragged || root.filesDragged

@@ -227,6 +227,29 @@ void oneAlbumInDoubt()
          "Greatest Hits (Queen): 30 31 32 33 34 35 36 37 38 39",
          "three artists' albums of one name");
 
+    // A folder of downloads, with other albums in it, says nothing: Queen's
+    // songs are not ABBA's for lying beside them.
+    std::vector<Track> downloads;
+    add(downloads, 10, 3, "ABBA", "Greatest Hits", "/Music/Downloads");
+    add(downloads, 13, 3, "Eagles", "Greatest Hits", "/Music/Eagles");
+    for (Track &one : downloads) {
+        one.albumArtist = one.artist;
+    }
+    add(downloads, 20, 10, "Queen", "Greatest Hits", "/Music/Downloads");
+    add(downloads, 40, 1, "Ann", "Else", "/Music/Downloads");
+    same(albumsOf(downloads),
+         "Else: 40; Greatest Hits (ABBA): 10 11 12; Greatest Hits (Eagles): 13 14 15; "
+         "Greatest Hits (Queen): 20 21 22 23 24 25 26 27 28 29",
+         "a folder of several albums ties nothing together");
+    // A folder of one album does, with songs that lack the album's artist.
+    std::vector<Track> compilation;
+    add(compilation, 1, 3, "Ann", "Mix", "/Music/Mix");
+    for (Track &one : compilation) {
+        one.albumArtist = "Various Artists";
+    }
+    add(compilation, 4, 3, "Bob", "Mix", "/Music/Mix");
+    same(albumsOf(compilation), "Mix: 1 2 3 4 5 6", "a compilation in a folder of its own");
+
     // Next to an album whose artist the library names: in doubt part of it,
     // with songs enough an album of its own.
     std::vector<Track> named;

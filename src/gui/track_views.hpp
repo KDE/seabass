@@ -94,7 +94,8 @@ private:
 // An album is one view however many artists are on it, and all songs of one
 // album name are one album unless there is good evidence they are not: the
 // album's artist differs, or neither a folder nor an artist ties them together
-// and each part has enough songs to be an album (SongsToStandApart). In doubt
+// and each part has enough songs to be an album (SongsToStandApart). A
+// folder that holds songs of other albums too ties nothing together. In doubt
 // they stay together: an album in pieces is harder to make sense of than two
 // that share a row. Albums that share a name say whose they are.
 //
