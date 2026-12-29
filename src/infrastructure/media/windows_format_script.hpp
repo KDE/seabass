@@ -75,11 +75,13 @@ inline std::string windowsFormatScript(int diskNumber, const application::DiskTo
     const std::string answer = "Set-Content -LiteralPath '" + escapePowerShellSingleQuoted(resultPath) + "' -Value ";
 
     std::string s;
+    // Said again at each of the disk commands: they live in a module, which
+    // does not see this one unless the script runs in the global scope.
     s += "$ErrorActionPreference = 'Stop'\n";
     s += "$begun = $false\n";
     // Empty when disk N is the chosen one; otherwise why not.
     s += "function Test-ChosenDisk([bool]$beforeTheWipe) {\n";
-    s += "    try { $disk = Get-Disk -Number " + number + " } catch { return 'UNREADABLE' }\n";
+    s += "    try { $disk = Get-Disk -Number " + number + " -ErrorAction Stop } catch { return 'UNREADABLE' }\n";
     s += "    if (@($disk).Count -ne 1 -or -not $disk.Size) { return 'UNREADABLE' }\n";
     s += "    if (\"$($disk.BusType)\" -ne 'USB') { return 'DIFFERENT' }\n";
     s += "    if ([uint64]$disk.Size -ne [uint64]'" + std::to_string(disk.capacityBytes) + "') { return 'DIFFERENT' }\n";
@@ -103,13 +105,23 @@ inline std::string windowsFormatScript(int diskNumber, const application::DiskTo
         // one that has one is not it. A disk without any partition, as a
         // format that failed leaves it, is an error of its own to
         // Get-Partition, and no reason to refuse.
-        s += "    $unread = $false\n";
-        s += "    try {\n";
-        s += "        $volumes = @(Get-Partition -DiskNumber " + number + " | Where-Object { [int]$_.DriveLetter -ne 0 } | "
+        // With no number at all to go by, a partition without a letter may be
+        // a stick plugged in just now, its volume not there yet: asked again
+        // for a moment. Not refused, as some partitions never get a letter.
+        const std::string looks = serial.empty() && volumeSerial.empty() ? "5" : "1";
+        s += "    for ($look = 1; $look -le " + looks + "; $look++) {\n";
+        s += "        $volumes = @(); $unread = $false; $noLetter = $false\n";
+        s += "        try {\n";
+        s += "            $partitions = @(Get-Partition -DiskNumber " + number + " -ErrorAction Stop)\n";
+        s += "            $noLetter = @($partitions | Where-Object { [int]$_.DriveLetter -eq 0 }).Count -gt 0\n";
+        s += "            $volumes = @($partitions | Where-Object { [int]$_.DriveLetter -ne 0 } | "
              "ForEach-Object { (Get-CimInstance -ClassName Win32_LogicalDisk -Filter (\"DeviceID='\" + "
-             "$_.DriveLetter + \":'\")).VolumeSerialNumber } | Where-Object { $_ } | "
+             "$_.DriveLetter + \":'\") -ErrorAction Stop).VolumeSerialNumber } | Where-Object { $_ } | "
              "ForEach-Object { \"$_\".TrimStart('0') })\n";
-        s += "    } catch { $volumes = @(); $unread = \"$($_.CategoryInfo.Category)\" -ne 'ObjectNotFound' }\n";
+        s += "        } catch { $unread = \"$($_.CategoryInfo.Category)\" -ne 'ObjectNotFound' }\n";
+        s += "        if ($volumes.Count -gt 0 -or $unread -or -not $noLetter) { break }\n";
+        s += "        if ($look -lt " + looks + ") { Start-Sleep -Milliseconds 500 }\n";
+        s += "    }\n";
         if (!volumeSerial.empty()) {
             s += "    if ($volumes.Count -gt 0 -and $volumes -notcontains '" + volumeSerial
                 + "'.TrimStart('0')) { return 'DIFFERENT' }\n";
@@ -143,7 +155,7 @@ inline std::string windowsFormatScript(int diskNumber, const application::DiskTo
     s += "    if ($why -eq 'DIFFERENT') { try { " + answer + "$why } catch { }; exit " + std::to_string(WindowsFormatOtherDisk) + " }\n";
     s += "    if ($why -ne '') { try { " + answer + "$why } catch { }; exit " + std::to_string(WindowsFormatUnreadable) + " }\n";
     s += "    $begun = $true\n";
-    s += "    Clear-Disk -Number " + number + " -RemoveData -RemoveOEM -Confirm:$false\n";
+    s += "    Clear-Disk -Number " + number + " -RemoveData -RemoveOEM -Confirm:$false -ErrorAction Stop\n";
     // Set-Disk, not Initialize-Disk: Clear-Disk removes the
     // partitions but leaves the disk INITIALIZED (still GPT if it
     // was GPT before), so Initialize-Disk always fails afterwards
@@ -153,7 +165,7 @@ inline std::string windowsFormatScript(int diskNumber, const application::DiskTo
     // partition style of an already-initialized disk directly and is
     // what actually enforces this feature's "always MBR" promise.
     s += "    Confirm-ChosenDisk\n";
-    s += "    Set-Disk -Number " + number + " -PartitionStyle MBR\n";
+    s += "    Set-Disk -Number " + number + " -PartitionStyle MBR -ErrorAction Stop\n";
     // -AssignDriveLetter matters as much as the format itself here.
     // Without it Windows creates the partition but assigns no drive
     // letter, so a *successful* format hands the user a stick they
@@ -170,12 +182,12 @@ inline std::string windowsFormatScript(int diskNumber, const application::DiskTo
     // which only confirms a letter Windows already assigned) -- so if
     // it isn't requested here, nothing else will do it.
     s += "    Confirm-ChosenDisk\n";
-    s += "    $partition = New-Partition -DiskNumber " + number + " -UseMaximumSize -AssignDriveLetter\n";
+    s += "    $partition = New-Partition -DiskNumber " + number + " -UseMaximumSize -AssignDriveLetter -ErrorAction Stop\n";
     // By the partition just made, not by number or letter: it stays on the
     // disk it was made on.
     s += "    Format-Volume -Partition $partition -FileSystem ";
     s += fs == domain::UsbFilesystem::Fat32 ? "FAT32" : "exFAT";
-    s += " -NewFileSystemLabel '" + escapePowerShellSingleQuoted(volumeLabel) + "' -Confirm:$false | Out-Null\n";
+    s += " -NewFileSystemLabel '" + escapePowerShellSingleQuoted(volumeLabel) + "' -Confirm:$false -ErrorAction Stop | Out-Null\n";
     s += "    " + answer + "'OK'\n";
     s += "} catch {\n";
     s += "    if (-not $begun) { try { " + answer + "'UNREADABLE' } catch { }; exit "
