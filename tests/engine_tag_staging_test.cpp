@@ -15,6 +15,8 @@
 //    name, and later Syncs find nothing to do.
 // 5. A tag renamed and a new one under its old name: the new one alone writes
 //    nothing, and both are two playlists with their own tracks.
+// 6. A save that renamed in Engine and did not get to record it: the next one
+//    finds each playlist under its new name, and asks nothing.
 
 #include <cstddef>
 #include <cstdint>
@@ -119,9 +121,9 @@ Planned planWith(const testing::EngineChangeStick &stick, const std::optional<st
 }
 
 // The tags' part of what the page stages, and the record. `only`: that tag's
-// row alone is ticked.
+// row alone is ticked. `record`: false for a save that does not get to it.
 SaveLoopResult sync(const testing::EngineChangeStick &stick, const Planned &planned,
-                    const std::optional<domain::MyTagName> &only = std::nullopt)
+                    const std::optional<domain::MyTagName> &only = std::nullopt, bool record = true)
 {
     std::vector<std::shared_ptr<PendingChange>> changes;
     std::vector<const domain::TagEdit *> ticked;
@@ -132,6 +134,9 @@ SaveLoopResult sync(const testing::EngineChangeStick &stick, const Planned &plan
     }
     if (auto edits = engineTagEdits(*planned.tags, ticked, {}, false)) {
         changes.push_back(std::make_shared<EngineTagTreeChange>(stick.enginePath(), std::move(*edits), 1));
+    }
+    if (!record) {
+        return testing::saveChanges(changes, stick.pioneerPath(), stick.enginePath());
     }
     const std::string root = testing::stickRootOf(stick);
     auto next = domain::nextBaseline(
@@ -238,6 +243,27 @@ void newUnderAnOldName(const fs::path &fixture, const std::set<std::string> &two
     nothingOfTags(planWith(stick, two, {*two.rbegin()}, now), "5: and then");
 }
 
+// 6.
+void stoppedAfterRenames(const fs::path &fixture, const std::set<std::string> &two)
+{
+    const std::set<std::string> one{*two.begin()};
+    const domain::MyTagName trance{"Genre", "Trance"};
+    const std::vector<std::pair<Tags, std::map<domain::MyTagName, std::size_t>>> cases{
+        {{{10, 1, "Genre", "Techno"}, {11, 1, "Genre", "House"}}, {{Techno, 2}, {House, 1}}},
+        {{{10, 1, "Genre", "Techno"}, {11, 1, "Genre", "Trance"}}, {{Techno, 2}, {trance, 1}}}};
+    for (const auto &[tags, then] : cases) {
+        const std::string what = "6: House to Techno, Techno to " + tags.back().name;
+        const auto stick = syncedOnce(fixture, "stopped_" + tags.back().name, two);
+        saved(sync(stick, planWith(stick, two, one, tags), std::nullopt, false), what);
+        require(infrastructure::local::recordedMyTags(stick.root).interrupted && tracksIn(stick) == then, what + ": in Engine alone");
+        const Planned next = planWith(stick, two, one, tags);
+        nothingOfTags(next, what);
+        saved(sync(stick, next), what);
+        require(!infrastructure::local::recordedMyTags(stick.root).interrupted && tracksIn(stick) == then, what + ": recorded");
+        nothingOfTags(planWith(stick, two, one, tags), what + ", and then");
+    }
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -317,6 +343,7 @@ int main(int argc, char **argv)
 
     swappedNames(pathFromUtf8(argv[1]), two);
     newUnderAnOldName(pathFromUtf8(argv[1]), two);
+    stoppedAfterRenames(pathFromUtf8(argv[1]), two);
 
     std::cout << "engine_tag_staging_test: ok\n";
     return 0;

@@ -114,6 +114,15 @@ std::shared_ptr<const domain::TagPlanInput> engineTagInput(const std::vector<dom
     out->recorded.recorded = tags.recorded.recorded;
     out->recorded.interrupted = tags.recorded.interrupted;
     out->recorded.vocabulary = tags.recorded.vocabulary;
+    if (tags.recorded.interrupted && tags.recorded.playlists) {
+        // Of a library that is no longer there the ids say nothing.
+        out->recordedAs.emplace();
+        for (const domain::EngineTagList &list : tags.lists) {
+            if (const auto was = tags.recorded.playlists->find(list.id); was != tags.recorded.playlists->end()) {
+                out->recordedAs->insert(*was);
+            }
+        }
+    }
     for (const auto &[path, names] : tags.recorded.tagsOf) {
         if (recorded.contains(path)) {
             out->recorded.tagsOf.emplace(path, names);

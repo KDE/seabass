@@ -27,10 +27,13 @@
 //   v f (no pathKey) t categoryId category name exportExtId oneLibraryId
 //        -- rekordbox's categories and tags then, in its order, those no
 //           track has among them. An id is empty where that file had none.
-//   w f (no pathKey)
+//   w f (no pathKey) count id category name id category name...
 //        -- a save is changing the tags in Engine. Written before the first
 //           change and taken away with the new m lines, so it is still there
-//           after a save that was cut off or could not record them.
+//           after a save that was cut off or could not record them. With the
+//           names Engine's playlists of the tags have in the lines above, by
+//           their ids there, a folder's without a name: that save may have
+//           given them others. Without any of it, not said.
 //
 // FREE, where the genre's line is bound: a bound line stops counting as soon
 // as anyone else writes the record, and the next writer drops it. Seabass 1.0
@@ -81,6 +84,8 @@ struct TagsAfterCommit
     // And some of what it left different is not decided yet: w stays, and the
     // next Sync asks again.
     bool stillOpen = false;
+    // For that w: domain::RecordedMyTags::playlists.
+    std::map<std::int64_t, domain::MyTagName> playlists;
     // rekordbox's now; nullopt where it could not all be read, and the one
     // recorded before is kept.
     std::optional<std::vector<domain::RecordedMyTag>> vocabulary;
@@ -109,9 +114,13 @@ std::vector<BaselineMoreKind> tagKinds(const std::vector<GenreTrack> &recordTrac
 
 // Notes that a save is about to change the tags in Engine (w). Called before
 // the first change; false, with `error`, when it could not be noted, and then
-// nothing may be changed. Nothing is written where the note is there already.
+// nothing may be changed. `playlists`: the names of Engine's playlists of the
+// tags now, by their ids. Where the note is there already its own names stay,
+// less those of playlists Engine no longer has: an id may be another's in a
+// new library. Then nothing is written unless one goes.
 // `beforeWrite` and `note` as in writeRekordboxBaselineMoreKinds().
 bool noteTagsBeingWritten(const std::filesystem::path &stickRoot,
+                          const std::map<std::int64_t, domain::MyTagName> &playlists,
                           const std::function<void(const std::string &)> &beforeWrite, std::string *error,
                           BaselineMoreWriteNote *note = nullptr);
 

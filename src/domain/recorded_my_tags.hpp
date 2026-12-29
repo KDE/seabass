@@ -55,6 +55,10 @@ struct RecordedMyTags
     std::map<std::string, std::set<MyTagName>> tagsOf;
     // rekordbox's categories and tags then, in its order.
     std::vector<RecordedMyTag> vocabulary;
+    // Of a save cut off: the name each of Engine's playlists of the tags had
+    // in this record when it began, by its id there; a category's folder has
+    // a name without a tag. nullopt: not said.
+    std::optional<std::map<std::int64_t, MyTagName>> playlists;
 };
 
 }  // namespace seabass::domain

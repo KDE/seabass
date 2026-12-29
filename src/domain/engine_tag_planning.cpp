@@ -116,6 +116,12 @@ std::optional<MyTagName> TagNames::recordedNow(const MyTagName &was) const
     return now(was);
 }
 
+bool TagNames::hasCategory(const std::string &category) const
+{
+    return std::any_of(m_vocabulary.begin(), m_vocabulary.end(),
+                       [&](const RecordedMyTag &entry) { return entry.isCategory && entry.tag.category == category; });
+}
+
 std::string TagNames::categoryNow(const std::string &was) const
 {
     const auto renamed = m_renamedCategories.find(was);
@@ -211,15 +217,33 @@ std::string tagEditSummary(const TagEdit &edit)
 namespace
 {
 
-// The tag a playlist had when the record's names were those of both sides.
-MyTagName plannedTag(const TagPlanInput &input, const EngineTagList &list)
+// The name a playlist has in the record.
+MyTagName recordedAs(const TagPlanInput &input, const EngineTagList &list)
 {
-    if (input.plannedAs) {
-        if (const auto was = input.plannedAs->find(list.id); was != input.plannedAs->end()) {
+    if (input.recordedAs) {
+        if (const auto was = input.recordedAs->find(list.id); was != input.recordedAs->end()) {
             return was->second;
         }
     }
     return list.tag;
+}
+
+bool madeSince(const TagPlanInput &input, const EngineTagList &list)
+{
+    return input.recordedAs && !input.recordedAs->contains(list.id);
+}
+
+// The tag a playlist is for, and the category a folder is for, by the names of
+// now. One the record does not know was made under such a name.
+MyTagName tagNow(const TagPlanInput &input, const TagNames &names, const EngineTagList &list)
+{
+    return madeSince(input, list) && names.has(list.tag) ? list.tag : names.now(recordedAs(input, list));
+}
+std::string categoryNow(const TagPlanInput &input, const TagNames &names, const EngineTagList &list)
+{
+    return madeSince(input, list) && names.hasCategory(list.tag.category)
+        ? list.tag.category
+        : names.categoryNow(recordedAs(input, list).category);
 }
 
 // The marked playlists by the names of now. Two for one name: the one it was
@@ -227,21 +251,17 @@ MyTagName plannedTag(const TagPlanInput &input, const EngineTagList &list)
 struct ListsNow
 {
     std::map<MyTagName, const EngineTagList *> tags;
-    std::map<std::string, const EngineTagList *> categories;
+    std::map<std::string, const EngineTagList *> categories;  // by Engine's names
     std::vector<const EngineTagList *> gone;  // tags rekordbox no longer has
 
     ListsNow(const TagPlanInput &input, const TagNames &names)
     {
-        // One the save made has its name of now.
-        const auto nowOf = [&](const EngineTagList &list) {
-            return input.plannedAs && !input.plannedAs->contains(list.id) ? list.tag : names.now(plannedTag(input, list));
-        };
         std::vector<const EngineTagList *> later;
         for (const EngineTagList &list : input.lists) {
             if (list.role == Role::Category) {
                 categories.emplace(list.tag.category, &list);
-            } else if (list.role == Role::Tag && nowOf(list) != list.tag) {
-                if (!tags.emplace(nowOf(list), &list).second) {
+            } else if (list.role == Role::Tag && tagNow(input, names, list) != list.tag) {
+                if (!tags.emplace(tagNow(input, names, list), &list).second) {
                     later.push_back(&list);
                 }
             } else if (list.role == Role::Tag) {
@@ -258,12 +278,13 @@ struct ListsNow
 
 // Engine's folders that get another category's name as a whole, old name to
 // new. Not one whose new name another folder keeps: its tags move, one by one.
-std::map<std::string, std::string> foldersToRename(const ListsNow &lists, const TagNames &names)
+std::map<std::string, std::string> foldersToRename(const TagPlanInput &input, const TagNames &names, const ListsNow &lists)
 {
     std::map<std::string, std::string> out;
     for (const auto &[was, list] : lists.categories) {
-        const std::string now = names.categoryNow(was);
-        if (now != was && !(lists.categories.contains(now) && names.categoryNow(now) == now)) {
+        const std::string now = categoryNow(input, names, *list);
+        const auto holder = lists.categories.find(now);
+        if (now != was && (holder == lists.categories.end() || categoryNow(input, names, *holder->second) != now)) {
             out.emplace(was, now);
         }
     }
@@ -336,7 +357,7 @@ public:
         // Tracks rekordbox does not have.
         for (const auto &[tag, list] : m_lists.tags) {
             for (const std::int64_t id : membersOf(*list)) {
-                if (!m_tracksMissing && !m_files.contains(id) && !m_input.notTold.contains(id) && !leaves(id, list->tag)) {
+                if (!m_tracksMissing && !m_files.contains(id) && !m_input.notTold.contains(id) && !leaves(id, recordedAs(m_input, *list))) {
                     ++m_rows[tag].playersOwn;
                 }
             }
@@ -450,7 +471,7 @@ private:
     // A category's folder is one row; its tags' rows need it.
     void categoriesRenamed()
     {
-        m_categoryRows = foldersToRename(m_lists, m_names);
+        m_categoryRows = foldersToRename(m_input, m_names, m_lists);
         for (const auto &[was, now] : m_categoryRows) {
             TagEdit edit;
             edit.category = true;
@@ -559,7 +580,7 @@ private:
         if (isGone(list)) {
             return deletedTagItemKey(list.tag);
         }
-        const MyTagName now = m_names.now(list.tag);
+        const MyTagName now = tagNow(m_input, m_names, list);
         const auto category = m_categoryRows.find(list.tag.category);
         return category != m_categoryRows.end() && category->second == now.category && list.tag.name == now.name
             ? tagCategoryItemKey(list.tag.category)
@@ -578,13 +599,13 @@ private:
         std::set<std::int64_t> recorded;
         for (const TagPlanInput::File &file : m_input.files) {
             const auto was = m_input.recorded.tagsOf.find(file.path);
-            if (file.engineId != 0 && was != m_input.recorded.tagsOf.end() && was->second.contains(list.tag)) {
+            if (file.engineId != 0 && was != m_input.recorded.tagsOf.end() && was->second.contains(recordedAs(m_input, list))) {
                 recorded.insert(file.engineId);
             }
         }
         const bool known = !m_input.recorded.interrupted
             && std::all_of(members.begin(), members.end(),
-                           [&](std::int64_t id) { return recorded.contains(id) || leaves(id, list.tag); });
+                           [&](std::int64_t id) { return recorded.contains(id) || leaves(id, recordedAs(m_input, list)); });
         TagEdit edit;
         edit.tag = list.tag;
         edit.deletes = true;
@@ -724,7 +745,7 @@ std::optional<TagTreeWork> tagTreeWork(const TagPlanInput &input, const std::vec
             moved.emplace(*edit->renamedFrom, edit->tag);
         }
     }
-    const std::map<std::string, std::string> folders = foldersToRename(lists, names);
+    const std::map<std::string, std::string> folders = foldersToRename(input, names, lists);
     const auto folderIsAnothers = [&](const MyTagName &tag) {
         return folders.contains(tag.category) && !categories.contains(tag.category);
     };
@@ -859,17 +880,34 @@ TagsToRecord tagsToRecordAfter(const TagPlanInput &after, const std::set<std::st
     // rekordbox without any tag while Engine has some: the ones recorded stay.
     if (names.known() && (!names.tags().empty() || lists.gone.empty())) {
         out.vocabulary = names.vocabulary();
-        std::set<std::string> categories;  // the names Engine's folders have
-        for (const auto &[name, list] : lists.categories) {
-            categories.insert(name);
-        }
+        const auto isFor = [&](const EngineTagList &list, const std::string &category) {
+            return categoryNow(after, names, list) == category;
+        };
+        // One Engine has nothing for, while its name is on another's there
+        // still: it cannot be recorded beside that one.
+        std::erase_if(*out.vocabulary, [&](const RecordedMyTag &entry) {
+            if (entry.isCategory) {
+                const std::string &category = entry.tag.category;
+                return lists.categories.contains(category)
+                    && std::none_of(lists.categories.begin(), lists.categories.end(),
+                                    [&](const auto &folder) { return isFor(*folder.second, category); });
+            }
+            return !lists.tags.contains(entry.tag)
+                && std::any_of(after.lists.begin(), after.lists.end(), [&](const EngineTagList &list) {
+                       return list.role == Role::Tag && list.tag == entry.tag;
+                   });
+        });
         for (RecordedMyTag &entry : *out.vocabulary) {
             if (!entry.isCategory) {
                 entry.tag = recordedName(entry.tag);
                 continue;
             }
-            for (const std::string &was : categories) {
-                if (names.categoryNow(was) == entry.tag.category && !categories.contains(entry.tag.category)) {
+            const std::string category = entry.tag.category;
+            if (const auto own = lists.categories.find(category); own != lists.categories.end() && isFor(*own->second, category)) {
+                continue;
+            }
+            for (const auto &[was, list] : lists.categories) {
+                if (isFor(*list, category)) {
                     entry.tag.category = was;
                     break;
                 }
@@ -921,8 +959,16 @@ TagsToRecord tagsToRecordAfter(const TagPlanInput &after, const std::set<std::st
         }
         // A deleted tag whose playlist was left: still what both had.
         for (const EngineTagList *list : lists.gone) {
-            if (recorded && was->second.contains(plannedTag(after, *list)) && holds(*list)) {
+            if (recorded && was->second.contains(recordedAs(after, *list)) && holds(*list)) {
                 line.insert(list->tag);
+            }
+        }
+    }
+    if (out.open) {
+        for (const EngineTagList &list : after.lists) {
+            // The vocabulary above has Engine's names, the one kept its own.
+            if (list.role != Role::Root && (out.vocabulary || !madeSince(after, list))) {
+                out.playlists.emplace(list.id, out.vocabulary ? list.tag : recordedAs(after, list));
             }
         }
     }

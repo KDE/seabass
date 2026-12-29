@@ -28,6 +28,9 @@
 //     on, or its own record would make the open ones look settled.
 // 11. A file agreed on under another spelling is forgotten, unless the stick
 //     has both spellings as two files.
+// 12. The names Engine's playlists had when a save began: kept with the note,
+//     less those Engine no longer has; a note without them, as an older
+//     Seabass writes it, or with some that do not read says none.
 
 #include "infrastructure/local/recorded_my_tags.hpp"
 
@@ -249,8 +252,8 @@ int main()
         save(root, 1, all, {}, &first);
         int hooks = 0;
         const auto counting = [&](const std::string &) { ++hooks; };
-        require(noteTagsBeingWritten(root, counting, &error) && hooks == 1, "5: noted, backed up first: " + error);
-        require(noteTagsBeingWritten(root, counting, &error) && hooks == 1, "5: noted once");
+        require(noteTagsBeingWritten(root, {}, counting, &error) && hooks == 1, "5: noted, backed up first: " + error);
+        require(noteTagsBeingWritten(root, {}, counting, &error) && hooks == 1, "5: noted once");
         domain::RecordedMyTags recorded = recordedMyTags(root);
         require(recorded.interrupted && recorded.tagsOf == first.agreed, "5: cut off here, it says so");
         // Its record landed, and an ordinary save came after.
@@ -318,7 +321,7 @@ int main()
         plant(root, 2, "m\tf\tk\tContents/One.mp3\t0\n");
         const std::string before = bytesOf(companionOf(root));
         require(!recordedMyTags(root).recorded, "8: nothing read of it");
-        require(!noteTagsBeingWritten(root, NoHook, &error) && !error.empty(), "8: no change of the tags begins");
+        require(!noteTagsBeingWritten(root, {}, NoHook, &error) && !error.empty(), "8: no change of the tags begins");
         writeRecord(root, 1, all);
         const TagsAfterCommit after = wholeSync();
         std::string note;
@@ -347,7 +350,7 @@ int main()
         const fs::path root = freshStick("open after a cut");
         const TagsAfterCommit first = wholeSync();
         save(root, 1, all, {}, &first);
-        require(noteTagsBeingWritten(root, NoHook, &error), "10: " + error);
+        require(noteTagsBeingWritten(root, {}, NoHook, &error), "10: " + error);
         TagsAfterCommit second;
         second.agreed = {{One, {House}}};
         second.afterInterrupted = recordedMyTags(root).interrupted;
@@ -377,6 +380,48 @@ int main()
         save(root, 3, all, {}, &third);
         require(!tagsOf(root, Decomposed), "11: not told apart, the other spelling is forgotten");
         require(tagsOf(root, Two) == Tags{}, "11: a file nobody spoke of is carried");
+    }
+
+    {
+        using Names = std::map<std::int64_t, MyTagName>;
+        const fs::path root = freshStick("names");
+        const TagsAfterCommit first = wholeSync();
+        save(root, 1, all, {}, &first);
+        const Names names{{7, {"Genre", ""}}, {8, House}, {12, Odd}};
+        int hooks = 0;
+        const auto counting = [&](const std::string &) { ++hooks; };
+        require(noteTagsBeingWritten(root, names, counting, &error) && recordedMyTags(root).playlists == names, "12: " + error);
+        // The next save, once the names were changed and one was made.
+        require(noteTagsBeingWritten(root, {{7, {"Genre", ""}}, {8, Odd}, {12, House}, {13, {"Genre", "New"}}}, counting, &error)
+                    && hooks == 1 && recordedMyTags(root).playlists == names,
+                "12: the names of the record stay");
+        require(noteTagsBeingWritten(root, {{8, Odd}}, counting, &error) && hooks == 2
+                    && recordedMyTags(root).playlists == Names{{8, House}} && recordedMyTags(root).interrupted,
+                "12: not those of playlists Engine no longer has");
+        TagsAfterCommit second;
+        second.agreed = first.agreed;
+        second.afterInterrupted = true;
+        second.stillOpen = true;
+        second.playlists = {{8, Odd}};
+        save(root, 2, all, {}, &second);
+        require(recordedMyTags(root).playlists == Names{{8, Odd}}, "12: something left open: the names beside the new record");
+        save(root, 3, all, {}, nullptr);
+        require(recordedMyTags(root).playlists == Names{{8, Odd}}, "12: kept by any other save");
+        second.stillOpen = false;
+        save(root, 4, all, {}, &second);
+        require(!recordedMyTags(root).interrupted && !recordedMyTags(root).playlists, "12: gone with the note");
+
+        for (const std::string line : {"w\tf\t\n", "w\tf\t\tx\n", "w\tf\t\t2\t8\tGenre\tHouse\n", "w\tf\t\t1\ty\tGenre\tHouse\n",
+                                       "w\tf\t\t2\t8\tGenre\tHouse\t8\tGenre\tTechno\n",
+                                       "w\tf\t\t0\nw\tf\t\t0\n"}) {
+            plant(root, 1, line);
+            require(recordedMyTags(root).interrupted && !recordedMyTags(root).playlists, "12: no names in " + line);
+            const std::string before = bytesOf(companionOf(root));
+            require(noteTagsBeingWritten(root, names, counting, &error) && bytesOf(companionOf(root)) == before,
+                    "12: nor are they made up later: " + line);
+        }
+        plant(root, 1, "w\tf\t\t1\t8\tGenre\tHouse\ta later field\n");
+        require(recordedMyTags(root).playlists == Names{{8, House}}, "12: a later Seabass's field is passed over");
     }
 
     std::cout << "recorded_my_tags_test: all passed\n";

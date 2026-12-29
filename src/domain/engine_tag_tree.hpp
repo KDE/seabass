@@ -65,6 +65,9 @@ std::vector<EngineTagList> tagListsThatCount(const EngineTagMarks &marks, const 
 // ones with a playlist of the DJ's own somewhere below, which are the way to it.
 std::set<std::int64_t> tagListsToHide(const std::vector<EngineTagList> &lists, const std::vector<EngineListRow> &rows);
 
+// What each is for, by its id: the categories' folders and the tags' playlists.
+std::map<std::int64_t, MyTagName> engineTagNames(const std::vector<EngineTagList> &lists);
+
 // The title Engine can hold for a name rekordbox has: it takes no ";" and no
 // empty one.
 std::string engineTitleForTag(const std::string &name);

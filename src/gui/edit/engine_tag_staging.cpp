@@ -93,11 +93,8 @@ infrastructure::local::TagsAfterCommit engineTagsAfterCommit(const domain::TagPl
         throw std::runtime_error(error);
     }
     after.members = engine::engineTagMembers(after.lists, read.rootUtf8());
-    after.plannedAs.emplace();
-    for (const domain::EngineTagList &list : planned.lists) {
-        if (list.role == domain::EngineTagList::Role::Tag) {
-            after.plannedAs->emplace(list.id, list.tag);
-        }
+    if (!after.recordedAs) {
+        after.recordedAs = domain::engineTagNames(planned.lists);
     }
 
     // Engine's row of each track, one the save brought too. By the exact file
@@ -132,6 +129,7 @@ infrastructure::local::TagsAfterCommit engineTagsAfterCommit(const domain::TagPl
     out.apartPaths = std::move(record.apart);
     out.afterInterrupted = planned.recorded.interrupted;
     out.stillOpen = record.open;
+    out.playlists = std::move(record.playlists);
     out.vocabulary = std::move(record.vocabulary);
     return out;
 }

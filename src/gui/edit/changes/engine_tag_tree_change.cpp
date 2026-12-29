@@ -116,9 +116,11 @@ ChangeOutcome EngineTagTreeChange::apply(SaveContext &ctx)
             sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), m_itemCountHint, label);
         const std::string root = session.writeRoot();
 
+        domain::EngineTagMarks after;
+        std::vector<domain::EngineTagList> lists = engine::engineTagListsNow(marks, root, &after.libraryUuid);
         std::string error;
         local::BaselineMoreWriteNote note;
-        if (!local::noteTagsBeingWritten(stick, backUp, &error, &note)) {
+        if (!local::noteTagsBeingWritten(stick, domain::engineTagNames(lists), backUp, &error, &note)) {
             return ChangeOutcome::failure(
                 QStringLiteral("The My Tags were not brought to Engine: Seabass could not note on the stick that it "
                                "changes them (%1). Check that the stick is not full or read-only, then sync again.")
@@ -128,9 +130,7 @@ ChangeOutcome EngineTagTreeChange::apply(SaveContext &ctx)
             ctx.log().record(label + ": the record's companion was damaged, and is begun again (" + note.damage + ")");
         }
 
-        domain::EngineTagMarks after;
-        engine::EngineTagTreeWritten written =
-            engine::writeEngineTagTree(root, engine::engineTagListsNow(marks, root, &after.libraryUuid), m_edits.tree);
+        engine::EngineTagTreeWritten written = engine::writeEngineTagTree(root, std::move(lists), m_edits.tree);
         after.lists = std::move(written.lists);
         m_changed = written.changed;
         for (const std::string &line : written.notes) {

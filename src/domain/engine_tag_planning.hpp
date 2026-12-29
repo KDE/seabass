@@ -75,10 +75,11 @@ struct TagPlanInput
     // The marked playlists that count, and the tracks in each (Track.id).
     std::vector<EngineTagList> lists;
     std::map<std::int64_t, std::set<std::int64_t>> members;
-    // Read back after a save: the tag each of `lists` had when it was planned,
-    // by the playlist's id. By its name alone, of two tags that swapped names
-    // each would be taken for the other (tagsToRecordAfter()).
-    std::optional<std::map<std::int64_t, MyTagName>> plannedAs;
+    // Where a save may have renamed some of `lists` since the record was made
+    // (one just read back, or one that was cut off): the name each had in the
+    // record, by its id. By its name now, of two tags that swapped names each
+    // would be taken for the other. One not in here was made since.
+    std::optional<std::map<std::int64_t, MyTagName>> recordedAs;
     // Rows of Engine's nothing is said about: their file cannot be told, or
     // rekordbox's tags of it did not read. Never taken for the player's own.
     std::set<std::int64_t> notTold;
@@ -105,6 +106,7 @@ public:
     // rekordbox's tags and categories now, in its order.
     const std::vector<MyTagName> &tags() const { return m_tags; }
     bool has(const MyTagName &tag) const { return m_now.contains(tag); }
+    bool hasCategory(const std::string &category) const;
     // A tag as it was recorded or marked: its name now, or its own where
     // rekordbox no longer has it (has() then says no).
     MyTagName now(const MyTagName &was) const;
@@ -173,6 +175,8 @@ struct TagsToRecord
     // After a cut-off save: something still differs that nobody decided about.
     // The note of that save stays, and the next Sync asks again.
     bool open = false;
+    // Then, for that note: RecordedMyTags::playlists beside this record.
+    std::map<std::int64_t, MyTagName> playlists;
 };
 // A track's line holds what was last agreed tag by tag: where rekordbox and
 // Engine differ, what was recorded before, so a change the DJ left out, or one

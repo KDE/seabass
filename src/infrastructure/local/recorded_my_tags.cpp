@@ -93,6 +93,35 @@ BaselineMoreLine lineOf(const domain::RecordedMyTag &entry)
     return line;
 }
 
+std::optional<std::map<std::int64_t, domain::MyTagName>> playlistsIn(const BaselineMoreLine &line)
+{
+    const auto count = line.fields.empty() ? std::nullopt : numberIn<std::size_t>(line.fields[0]);
+    if (!count || *count > (line.fields.size() - 1) / 3) {
+        return std::nullopt;
+    }
+    std::map<std::int64_t, domain::MyTagName> out;
+    for (std::size_t i = 0; i < *count; ++i) {
+        const auto id = numberIn<std::int64_t>(line.fields[1 + 3 * i]);
+        if (!id || !out.emplace(*id, domain::MyTagName{line.fields[2 + 3 * i], line.fields[3 + 3 * i]}).second) {
+            return std::nullopt;
+        }
+    }
+    return out;
+}
+
+BaselineMoreLine beingWrittenLine(const std::map<std::int64_t, domain::MyTagName> &playlists)
+{
+    BaselineMoreLine line;
+    line.kind = std::string(MyTagsBeingWrittenKind);
+    line.fields = {std::to_string(playlists.size())};
+    for (const auto &[id, tag] : playlists) {
+        line.fields.push_back(std::to_string(id));
+        line.fields.push_back(tag.category);
+        line.fields.push_back(tag.name);
+    }
+    return line;
+}
+
 // The free lines count whatever the record is, so it is not read.
 BaselineMoreReading readFreeLines(const std::filesystem::path &stickRoot)
 {
@@ -113,6 +142,8 @@ domain::RecordedMyTags recordedMyTags(const BaselineMoreReading &reading)
             continue;
         }
         if (line.kind == MyTagsBeingWrittenKind) {
+            // Two notes: neither's names are believed.
+            out.playlists = out.interrupted ? std::nullopt : playlistsIn(line);
             out.interrupted = true;
         } else if (line.kind == MyTagVocabularyKind) {
             if (auto entry = vocabularyEntryIn(line)) {
@@ -214,18 +245,23 @@ std::vector<BaselineMoreKind> tagKinds(const std::vector<GenreTrack> &recordTrac
     }
     BaselineMoreKind beingWritten{std::string(MyTagsBeingWrittenKind), {}};
     if (after.stillOpen) {
-        BaselineMoreLine line;
-        line.kind = beingWritten.kind;
-        beingWritten.lines.push_back(std::move(line));
+        beingWritten.lines.push_back(beingWrittenLine(after.playlists));
     }
     return {std::move(tags), std::move(vocabulary), std::move(beingWritten)};
 }
 
 bool noteTagsBeingWritten(const std::filesystem::path &stickRoot,
+                          const std::map<std::int64_t, domain::MyTagName> &playlists,
                           const std::function<void(const std::string &)> &beforeWrite, std::string *error,
                           BaselineMoreWriteNote *note)
 {
-    if (recordedMyTags(stickRoot).interrupted) {
+    const domain::RecordedMyTags before = recordedMyTags(stickRoot);
+    std::map<std::int64_t, domain::MyTagName> names = playlists;
+    if (before.playlists) {
+        names = *before.playlists;
+        std::erase_if(names, [&](const auto &entry) { return !playlists.contains(entry.first); });
+    }
+    if (before.interrupted && (!before.playlists || names == *before.playlists)) {
         if (error != nullptr) {
             error->clear();
         }
@@ -234,9 +270,8 @@ bool noteTagsBeingWritten(const std::filesystem::path &stickRoot,
         }
         return true;
     }
-    BaselineMoreLine line;
-    line.kind = std::string(MyTagsBeingWrittenKind);
-    return writeRekordboxBaselineMoreKind(stickRoot, MyTagsBeingWrittenKind, {line}, beforeWrite, error, note);
+    return writeRekordboxBaselineMoreKind(stickRoot, MyTagsBeingWrittenKind, {beingWrittenLine(names)}, beforeWrite, error,
+                                          note);
 }
 
 }  // namespace seabass::infrastructure::local

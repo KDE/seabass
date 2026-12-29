@@ -11,8 +11,10 @@
 //  4. renamed, moved, swapped; a category renamed; one of a swap alone
 //  4b. a new tag or category under the old name of a renamed one: only with
 //     that rename
+//  4c. two categories that swap names, left out
 //  5. deleted: ticked only while each of its tracks is a recorded one
 //  6. a save cut off: asked, never ticked, and again while it is left open
+//  6b. a save cut off after it renamed: each playlist is known all the same
 //  7. a tag the player no longer has: asked; the whole folder: one question
 //  8. tags that did not read, a vocabulary the two files do not agree on
 //  9. declined, and changed since
@@ -24,6 +26,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -82,8 +85,10 @@ struct Stick
     RecordedMyTags recorded;
     std::map<std::string, std::string> declined;
     bool sameInOneLibrary = true;
-    // By a playlist's name after a save, the one it had before; none written.
-    std::optional<std::map<MyTagName, MyTagName>> calledBefore;
+    // By a playlist's or a folder's name in Engine, the one it has in the
+    // record; none: nothing was written since.
+    using RecordNames = std::map<MyTagName, MyTagName>;
+    std::optional<RecordNames> recordedAs;
 
     static std::int64_t idOf(const std::string &path) { return 100 + path.back(); }
 
@@ -153,6 +158,14 @@ struct Stick
             }
         }
         in.recorded = recorded;
+        if (recordedAs) {
+            in.recordedAs.emplace();
+            for (const auto &[id, name] : engineTagNames(in.lists)) {
+                if (const auto was = recordedAs->find(name); was != recordedAs->end()) {
+                    in.recordedAs->emplace(id, was->second);
+                }
+            }
+        }
         return in;
     }
 
@@ -171,21 +184,20 @@ struct Stick
             leftAsIs.insert(key);
         }
         TagPlanInput after = input();
-        after.plannedAs.emplace();
-        for (const EngineTagList &list : after.lists) {
-            if (list.role != EngineTagList::Role::Tag) {
-                continue;
-            }
-            if (!calledBefore) {
-                after.plannedAs->emplace(list.id, list.tag);
-            } else if (const auto was = calledBefore->find(list.tag); was != calledBefore->end()) {
-                after.plannedAs->emplace(list.id, was->second);
-            }
+        const std::map<std::int64_t, MyTagName> names = engineTagNames(after.lists);
+        if (!after.recordedAs) {
+            after.recordedAs = names;
         }
-        calledBefore.reset();
         const TagsToRecord now = tagsToRecordAfter(after, leftAsIs);
         recorded.recorded = true;
         recorded.interrupted = now.open;
+        recordedAs.reset();
+        if (now.open) {
+            recordedAs.emplace();
+            for (const auto &[id, was] : now.playlists) {
+                recordedAs->emplace(names.at(id), was);
+            }
+        }
         recorded.tagsOf = now.agreed;
         if (now.vocabulary) {
             recorded.vocabulary = *now.vocabulary;
@@ -196,7 +208,24 @@ struct Stick
     void write(const TagTreeWork &work)
     {
         std::map<MyTagName, std::set<std::string>> next;
-        calledBefore.emplace();
+        const auto was = [&](const MyTagName &name) {
+            const auto found = recordedAs ? recordedAs->find(name) : RecordNames::const_iterator{};
+            return !recordedAs ? std::optional(name) : found == recordedAs->end() ? std::nullopt : std::optional(found->second);
+        };
+        RecordNames after;
+        for (const EngineTagList &list : input().lists) {
+            if (list.role == EngineTagList::Role::Category) {
+                MyTagName folder = list.tag;
+                for (const auto &[from, to] : work.tree.renamedCategories) {
+                    if (list.tag.category == from) {
+                        folder.category = to;
+                    }
+                }
+                if (const auto name = was(list.tag)) {
+                    after.emplace(folder, *name);
+                }
+            }
+        }
         const auto listed = [](const auto &list, const auto &value) { return std::find(list.begin(), list.end(), value) != list.end(); };
         for (const auto &[tag, paths] : engine) {
             if (listed(work.tree.deletedTags, tag)) {
@@ -214,7 +243,9 @@ struct Stick
                 }
             }
             require(next.emplace(name, paths).second, "no two playlists of one name");
-            calledBefore->emplace(name, tag);
+            if (const auto before = was(tag)) {
+                after.emplace(name, *before);
+            }
         }
         for (const auto &tag : work.tree.tags) {
             next[tag];
@@ -227,6 +258,16 @@ struct Stick
             next.at(tag).erase(member.pathKey);
         }
         engine = next;
+        recordedAs = after;
+    }
+
+    // A save that got to change Engine and not to record it.
+    void stoppedAfter()
+    {
+        const auto todo = work(plan(), true);
+        require(todo.has_value(), "something to write");
+        write(*todo);
+        recorded.interrupted = true;
     }
 
     // `only`: of the rows these alone, by their place.
@@ -404,6 +445,42 @@ void renamed()
     require(proposal.tags.size() == 1 && proposal.conflicts.empty() && proposal.engineOwnKept.empty()
                 && proposal.tags[0].renamedFrom == MyTagName{"Style", "House"},
             "4: the tag's rename is offered again");
+
+    stick = synced();
+    stick.categories[1] = "Style";
+    stick.rekordbox["c"] = {10};
+    proposal = stick.plan();
+    require(proposal.tags.size() == 2 && proposal.tags[0].category && tagEditSummary(proposal.tags[0]) == "renamed from \"Genre\""
+                && proposal.tags[1].header.dependsOn == std::vector<std::string>{proposal.tags[0].header.key}
+                && !proposal.tags[1].renamedFrom,
+            "4: a category is one row, and its tags' rows need it");
+    const auto alone = tagTreeWork(stick.input(), {&proposal.tags[1]}, {}, false);
+    require(alone && alone->add.size() == 1 && alone->add[0].first == House, "4: without it, by the name Engine has");
+    stick.sync();
+    require(stick.engine[(MyTagName{"Style", "House"})] == std::set<std::string>{"a", "b", "c"} && nothing(stick.plan()),
+            "4: the category renamed");
+}
+
+// Two categories that swap names, left out: two rows again.
+void categoriesSwapped()
+{
+    Stick stick = synced();
+    stick.rekordbox["c"] = {20};
+    stick.sync();
+    std::swap(stick.categories[1], stick.categories[2]);
+    for (int round = 0; round < 2; ++round) {
+        const auto proposal = stick.plan();
+        require(proposal.tags.size() == 2 && proposal.tags[0].category && proposal.tags[1].category
+                    && proposal.engineOwnKept.empty(),
+                "4c: a row for each category, round " + std::to_string(round));
+        stick.record();
+    }
+    stick.sync();
+    require(stick.engine
+                    == std::map<MyTagName, std::set<std::string>>{
+                        {{"Mood", "House"}, {"a", "b"}}, {{"Mood", "Techno"}, {"b"}}, {{"Genre", "Peak"}, {"c"}}}
+                && nothing(stick.plan()),
+            "4c: swapped");
 }
 
 // A tag renamed, and a new one made under its old name.
@@ -460,20 +537,6 @@ void newUnderAnOldName()
     require(stick.engine[(MyTagName{"Genre", "Peak"})] == std::set<std::string>{"c"}
                 && stick.engine.contains({"Style", "House"}) && nothing(stick.plan()),
             "4b: moved");
-
-    stick = synced();
-    stick.categories[1] = "Style";
-    stick.rekordbox["c"] = {10};
-    proposal = stick.plan();
-    require(proposal.tags.size() == 2 && proposal.tags[0].category && tagEditSummary(proposal.tags[0]) == "renamed from \"Genre\""
-                && proposal.tags[1].header.dependsOn == std::vector<std::string>{proposal.tags[0].header.key}
-                && !proposal.tags[1].renamedFrom,
-            "4: a category is one row, and its tags' rows need it");
-    const auto alone = tagTreeWork(stick.input(), {&proposal.tags[1]}, {}, false);
-    require(alone && alone->add.size() == 1 && alone->add[0].first == House, "4: without it, by the name Engine has");
-    stick.sync();
-    require(stick.engine[(MyTagName{"Style", "House"})] == std::set<std::string>{"a", "b", "c"} && nothing(stick.plan()),
-            "4: the category renamed");
 }
 
 void deleted()
@@ -553,6 +616,52 @@ void cutOff()
     const auto next = stick.plan();
     require(!stick.recorded.interrupted && next.empty() && next.engineOwnKept.size() == 2,
             "6: both answered with Engine's side: the player's from then on");
+}
+
+// Cut off once Engine had the new names and the record had not.
+void cutOffAfterRenames()
+{
+    const auto check = [](const std::string &what, const std::function<void(Stick &)> &change) {
+        Stick stick = synced();
+        stick.rekordbox["c"] = {20};
+        stick.sync();
+        change(stick);
+        Stick notBegun = stick;
+        stick.stoppedAfter();
+        const auto engine = stick.engine;
+        require(nothing(stick.plan()), "6b: " + what + ": nothing to ask, Engine has it all");
+        // Something else changes, and is left open: still nothing of the rest.
+        stick.rekordbox["d"] = {20};
+        for (int round = 0; round < 2; ++round) {
+            const auto proposal = stick.plan();
+            require(proposal.tags.empty() && proposal.conflicts.size() == 1 && proposal.engineOwnKept.empty()
+                        && !std::get<TagEdit>(proposal.conflicts[0].rekordboxChoice[0]).renamedFrom,
+                    "6b: " + what + ": the new one alone, round " + std::to_string(round));
+            stick.record();
+            require(stick.recorded.interrupted, "6b: " + what + ": still open");
+        }
+        stick.rekordbox["d"] = {};
+        stick.sync();
+        require(stick.engine == engine && !stick.recorded.interrupted && nothing(stick.plan()), "6b: " + what + ": over");
+
+        // Cut off before the first change it looks the same but for the names.
+        const auto rows = notBegun.plan().tags.size();
+        notBegun.recordedAs.emplace();
+        for (const auto &[id, name] : engineTagNames(notBegun.input().lists)) {
+            notBegun.recordedAs->emplace(name, name);
+        }
+        notBegun.recorded.interrupted = true;
+        require(notBegun.plan().conflicts.size() == rows && notBegun.plan().tags.empty(),
+                "6b: " + what + ": not begun, all of it is asked");
+        notBegun.sync();
+        require(notBegun.engine == engine && nothing(notBegun.plan()), "6b: " + what + ": and done");
+    };
+    check("a swap", [](Stick &stick) { std::swap(stick.tags[10].second, stick.tags[11].second); });
+    check("a chain", [](Stick &stick) {
+        stick.tags[10].second = "Techno";
+        stick.tags[11].second = "Trance";
+    });
+    check("two categories", [](Stick &stick) { std::swap(stick.categories[1], stick.categories[2]); });
 }
 
 void lostOnThePlayer()
@@ -856,9 +965,11 @@ int main(int argc, char **argv)
     changedInRekordbox();
     changedOnThePlayer();
     renamed();
+    categoriesSwapped();
     newUnderAnOldName();
     deleted();
     cutOff();
+    cutOffAfterRenames();
     lostOnThePlayer();
     notRead();
     declinedBefore();

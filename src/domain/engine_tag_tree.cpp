@@ -71,6 +71,17 @@ std::set<std::int64_t> tagListsToHide(const std::vector<EngineTagList> &lists, c
     return hidden;
 }
 
+std::map<std::int64_t, MyTagName> engineTagNames(const std::vector<EngineTagList> &lists)
+{
+    std::map<std::int64_t, MyTagName> out;
+    for (const EngineTagList &list : lists) {
+        if (list.role != EngineTagList::Role::Root) {
+            out.emplace(list.id, list.tag);
+        }
+    }
+    return out;
+}
+
 std::string engineTitleForTag(const std::string &name)
 {
     if (name.empty()) {
