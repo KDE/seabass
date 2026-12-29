@@ -50,6 +50,8 @@
 // 24. (#583) a file another program puts in a song's place while the save
 //    runs, before Seabass's own or over it, is still there after the save
 //    went back, for a song copied by the save and (13d) copied ahead.
+// 26. (#640) Undo leaves everything as it is while a library that was not
+//    part of the save lists the song it would remove, or cannot be read.
 
 #include <algorithm>
 #include <cassert>
@@ -2617,6 +2619,99 @@ int main(int argc, char **argv)
         std::cout << "case 25 (a rename done that answers with an error: the song goes with the save) OK\n";
     }
 #endif
+
+    // 26. (#640) A stick with rekordbox's library only: a song imported
+    //     and saved, then an Engine library or a OneLibrary made that lists
+    //     it too. Undo Last Save knows nothing of that library, so it does
+    //     not take the song from it. Nor where it can't read that library;
+    //     and one that does not list the song stops nothing.
+    {
+        const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_newer_library");
+        const RemovedAfterwards stickGoes{stick.root};
+        const fs::path destination = stick.root / "Contents" / "Hand Built" / "From Disk" / pathFromUtf8("04 Imported S\xc3\xb6ng.flac");
+        const fs::path pdb = stick.pioneer / "rekordbox" / "export.pdb";
+        const fs::path oneLibrary = stick.pioneer / "rekordbox" / "exportLibrary.db";
+        const fs::path aside = stick.root.parent_path() / "import_track_newer_library_aside";
+        const RemovedAfterwards asideGoes{aside};
+        fs::remove_all(aside);
+        fs::create_directories(aside);
+        // What the two libraries look like without the song and with it.
+        fs::copy(stick.engine, aside / "engine-without", fs::copy_options::recursive);
+        fs::copy_file(oneLibrary, aside / "one-without.db");
+        const auto import = [&](const QStringList &libraries, const QString &enginePath) {
+            const SaveLoopResult saved = testing::saveChanges(
+                {std::make_shared<ImportTrackChange>(pathToUtf8(source), pathToQString(stick.root), stick.pioneerPath(), enginePath,
+                                                     description(stickPath), libraries, 1)},
+                stick.pioneerPath(), enginePath);
+            if (!saved.error.isEmpty()) {
+                std::cerr << "save: " << saved.error.toStdString() << "\n";
+            }
+            assert(saved.error.isEmpty() && fs::exists(destination));
+            return saved;
+        };
+        const SaveLoopResult all = import(AllThree, stick.enginePath());
+        fs::copy(stick.engine, aside / "engine-with", fs::copy_options::recursive);
+        fs::copy_file(oneLibrary, aside / "one-with.db");
+        assert(testing::undoSave(all, stick.pioneerPath(), stick.enginePath()).error.isEmpty() && !fs::exists(destination));
+        const auto onlyRekordbox = [&] {
+            fs::remove_all(stick.engine);
+            for (const char *of : {"", "-wal", "-shm", "-journal"}) {
+                fs::remove(pathFromUtf8(pathToUtf8(oneLibrary) + of));
+            }
+        };
+        onlyRekordbox();
+        const std::string pdbBefore = testing::fileBytes(pdb);
+
+        const SaveLoopResult saved = import({QStringLiteral("rekordbox")}, QString());
+        const std::string pdbSaved = testing::fileBytes(pdb);
+        assert(pdbSaved != pdbBefore);
+        const auto refused = [&](const char *when, const QString &library, const QString &why) {
+            const SaveLoopResult undone = testing::undoSave(saved, stick.pioneerPath(), QString());
+            const bool asItWas = fs::exists(destination) && testing::fileBytes(destination) == sourceBytes
+                && testing::fileBytes(pdb) == pdbSaved;
+            if (undone.error.isEmpty() || !asItWas || !undone.error.contains(library) || !undone.error.contains(why)
+                || undone.undoNewerWork || undone.undoRecordsGone) {
+                std::cerr << "FAILED, 26, " << when << ": " << (asItWas ? "" : "the stick changed, ")
+                          << "the undo said: " << undone.error.toStdString() << "\n";
+                return false;
+            }
+            return true;
+        };
+        const QString engineIs = QStringLiteral("the Engine library");
+        const QString oneIs = QStringLiteral("OneLibrary on");
+        const QString song = QString::fromUtf8("04 Imported S\xc3\xb6ng.flac");
+        const QString unread = QStringLiteral("could not read");
+
+        fs::copy(aside / "engine-with", stick.engine, fs::copy_options::recursive);
+        const bool engineAsked = refused("an Engine library made since lists the song", engineIs, song);
+        assert(engineAsked);
+        // Something in the way of its database: nobody can tell.
+        fs::remove(stick.engine / "Database2" / "m.db");
+        fs::create_directories(stick.engine / "Database2" / "m.db");
+        const bool folderAsked = refused("a folder where Engine's database belongs", engineIs, unread);
+        assert(folderAsked);
+        fs::remove(stick.engine / "Database2" / "m.db");
+        std::ofstream(stick.engine / "Database2" / "m.db", std::ios::binary) << std::string(8192, 'x');
+        const bool damagedAsked = refused("an Engine database that is none", engineIs, unread);
+        assert(damagedAsked);
+        onlyRekordbox();
+        fs::copy_file(aside / "one-with.db", oneLibrary);
+        const bool oneAsked = refused("a OneLibrary made since lists the song", oneIs, song);
+        assert(oneAsked);
+
+        // Both there and without the song: neither is in the way.
+        onlyRekordbox();
+        fs::copy(aside / "engine-without", stick.engine, fs::copy_options::recursive);
+        fs::copy_file(aside / "one-without.db", oneLibrary);
+        const std::string engineBefore = testing::fileBytes(stick.engine / "Database2" / "m.db");
+        const SaveLoopResult undone = testing::undoSave(saved, stick.pioneerPath(), QString());
+        if (!undone.error.isEmpty()) {
+            std::cerr << "undo: " << undone.error.toStdString() << "\n";
+        }
+        assert(undone.error.isEmpty() && !fs::exists(destination) && testing::fileBytes(pdb) == pdbBefore);
+        assert(testing::fileBytes(stick.engine / "Database2" / "m.db") == engineBefore);
+        std::cout << "case 26 (Undo keeps a song that a library made since lists, or that it can't tell of) OK\n";
+    }
 
     std::cout << "import_track_change_test: all cases passed\n";
     return 0;
