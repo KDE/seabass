@@ -336,7 +336,9 @@ void DetectedStickListModel::setSticks(std::vector<application::DetectedStick> s
                 && have.libraryAccessDenied == stick.libraryAccessDenied
                 && have.capacityBytes == stick.capacityBytes
                 && have.hasNoFilesystem == stick.hasNoFilesystem && have.rootEntries == stick.rootEntries
-                && have.identity.libraryId() == stick.identity.libraryId();
+                && have.identity.libraryId() == stick.identity.libraryId()
+                // Exact copies have the same library id (#626).
+                && have.identity.hardwareSerial == stick.identity.hardwareSerial;
             if (!sameRow || wasReadOnly != nowReadOnly) {
                 *existing = stick;
                 m_readOnly[static_cast<size_t>(row)] = nowReadOnly;

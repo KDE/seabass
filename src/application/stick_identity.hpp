@@ -146,17 +146,18 @@ struct StickIdentity
     // Whether the numbers of the two say that they are two sticks. Not the
     // opposite of isSameStick(): a number only one of them has, a label or
     // a size says nothing here, and neither does a folder, whose id is its
-    // path. A stick without any number is a known limit (#626).
+    // path. Exact copies of a stick have the same volume number, so the USB
+    // serials are compared too. Sticks without any number stay a known
+    // limit (#626).
     bool isAnotherThan(const StickIdentity &other) const
     {
         if (!explicitLibraryId.empty() || !other.explicitLibraryId.empty()) {
             return false;
         }
-        if (!filesystemUuid.empty() && !other.filesystemUuid.empty()) {
-            return filesystemUuid != other.filesystemUuid;
+        if (!hardwareSerial.empty() && !other.hardwareSerial.empty() && hardwareSerial != other.hardwareSerial) {
+            return true;
         }
-        return filesystemUuid.empty() && other.filesystemUuid.empty() && !hardwareSerial.empty()
-            && !other.hardwareSerial.empty() && hardwareSerial != other.hardwareSerial;
+        return !filesystemUuid.empty() && !other.filesystemUuid.empty() && filesystemUuid != other.filesystemUuid;
     }
 
     // A library id as a safe file name: letters, digits, '-', '_' and '.'

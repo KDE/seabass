@@ -200,6 +200,11 @@ private:
     EditSessionRegistry();
     LibraryEditSession *findSession(const QString &libraryId) const;
     LibraryEditSession *ensureSession(const QString &libraryId, const QString &stickLabel);
+    // Drops a session nothing needs any more.
+    void dropIfIdle(LibraryEditSession *session);
+    // The same for one no page has open, when an exact copy of its stick is
+    // there now: the copy gets a session of its own (#626).
+    void dropIfOfACopy(const QString &libraryId);
     void onStickRemoved(const QString &libraryId, const QString &label);
     void onStickReturned(const QString &libraryId, const QString &identityStrength);
 
