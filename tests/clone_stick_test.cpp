@@ -244,7 +244,7 @@ int main()
         };
         summary = RestoreStickBackup::execute(restore);
         assert(changed);
-        assert(summary.extrasNotConfirmed == 0 && summary.status == RestoreSummary::Status::Restored);
+        assert(summary.extrasNotConfirmed == 0 && summary.status == RestoreSummary::Status::RestoredWithProblems);
         assert(readFile(other / "old.txt") == "written while it ran");
         assert(std::any_of(summary.warnings.begin(), summary.warnings.end(), [](const std::string &warning) {
             return warning.starts_with("old.txt was kept: it changed while the restore ran");
@@ -344,7 +344,7 @@ int main()
             }
         };
         const RestoreSummary summary = RestoreStickBackup::execute(restore);
-        assert(opened && summary.status == RestoreSummary::Status::Restored);
+        assert(opened && summary.status == RestoreSummary::Status::RestoredWithProblems);
         assert(readFile(old / "old.db") == "counted" && readFile(old / log) == "written while it ran");
         assert(!fs::exists(old / "notes.txt") && summary.extrasRemoved == 1);
         assert(std::count(summary.warnings.begin(), summary.warnings.end(),
