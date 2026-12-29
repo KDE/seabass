@@ -638,13 +638,21 @@ private:
     Q_PROPERTY(int unstagedAccentNameOneClickCount READ unstagedAccentNameOneClickCount NOTIFY accentNamesChanged)
     Q_PROPERTY(int accentNameStagedCount READ accentNameStagedCount NOTIFY accentNamesChanged)
     // Analysis in the wrong folder (#551): rows of {key, title, artist, path,
-    // folder, rekordboxOwn, rekordbox, oneLibrary, ticked, staged}.
+    // folder, rekordboxOwn, rekordbox, oneLibrary, seabassMade, ticked,
+    // staged, place, ourCues, theirCues, why}. `place` is "" until the page
+    // looked at the folders (lookAtAnalysisFolders), then one of free,
+    // player, same, conflict, kept, cannottell, nofolder, nothing.
     Q_PROPERTY(QVariantList analysisFolders READ analysisFolders NOTIFY analysisFoldersChanged)
     Q_PROPERTY(QString analysisFolderError READ analysisFolderError NOTIFY analysisFoldersChanged)
     Q_PROPERTY(bool analysisFoldersChecked READ analysisFoldersChecked NOTIFY analysisFoldersChanged)
     Q_PROPERTY(int analysisFolderCount READ analysisFolderCount NOTIFY analysisFoldersChanged)
     Q_PROPERTY(int analysisFolderTickedCount READ analysisFolderTickedCount NOTIFY analysisFoldersChanged)
     Q_PROPERTY(int analysisFolderStagedCount READ analysisFolderStagedCount NOTIFY analysisFoldersChanged)
+    Q_PROPERTY(bool analysisFoldersLooked READ analysisFoldersLooked NOTIFY analysisFoldersChanged)
+    // Rows Seabass made (export.pdb's, master ids 0) that can move with no
+    // choice: not a conflict, not left as they are. Known once looked.
+    Q_PROPERTY(int analysisFolderSeabassMadeCount READ analysisFolderSeabassMadeCount NOTIFY analysisFoldersChanged)
+    Q_PROPERTY(bool analysisFolderSeabassMadeStaged READ analysisFolderSeabassMadeStaged NOTIFY analysisFoldersChanged)
     // Rows whose path could not be read: neither there nor missing.
     Q_PROPERTY(QStringList unreadEntries READ unreadEntries NOTIFY uncheckedFilesChanged)
     // Tracks whose rows point at a file that is gone, and the files on
@@ -841,6 +849,9 @@ public:
     int analysisFolderCount() const;
     int analysisFolderTickedCount() const;
     int analysisFolderStagedCount() const;
+    bool analysisFoldersLooked() const { return m_analysisFoldersLooked; }
+    int analysisFolderSeabassMadeCount() const;
+    bool analysisFolderSeabassMadeStaged() const;
     QStringList unreadEntries() const;
     int cueTableLeftAloneCount() const { return m_cueTables.noReadableFile + m_cueTables.notUnderstood; }
     int cueTableStagedCount() const;
@@ -978,11 +989,18 @@ public:
     Q_INVOKABLE void unstageAccentNames();
 
     // Analysis in the wrong folder (#551). `key` is a row's key from
-    // analysisFolders. Ticking restages the one change for the ticked rows;
-    // no tick left unstages it. A scan ticks what is safe and stages nothing,
-    // so stageTickedAnalysisFolders stages those ticks as they are.
+    // analysisFolders. A tick is the staging: ticking restages the one
+    // change for the ticked rows, no tick left unstages it, and nothing is
+    // ticked by a scan or by opening the page. A conflict row ticked uses
+    // the analysis the library names (AnalysisMoveChoice::UseNamed).
     Q_INVOKABLE void setAnalysisFolderTicked(const QString &key, bool ticked);
-    Q_INVOKABLE void stageTickedAnalysisFolders();
+    // Ticks, or unticks, every row analysisFolderSeabassMadeCount counts.
+    Q_INVOKABLE void setAllSeabassMadeAnalysisFolders(bool ticked);
+    // The page opened: read the folders the rows would move to (in the
+    // background), so a row says where its files go and which cues each
+    // side holds; again after every scan while the page is open.
+    Q_INVOKABLE void lookAtAnalysisFolders();
+    Q_INVOKABLE void stopLookingAtAnalysisFolders();
     // Stages removing every listed import leftover not staged yet, one
     // change per file (RemoveImportLeftoverChange): backed up, so Undo
     // puts them back.
@@ -1218,6 +1236,19 @@ private:
     bool m_analysisFoldersChecked = false;
     std::set<std::string> m_tickedAnalysisFolders;  // by the row's .DAT
     std::set<std::string> m_stagedAnalysisFolders;  // the same, all in the one staged change
+    struct AnalysisFolderLook
+    {
+        QString place;
+        QString ourCues;
+        QString theirCues;
+        QString why;
+    };
+    std::map<std::string, AnalysisFolderLook> m_analysisFolderLooks;  // by the row's .DAT
+    bool m_analysisFoldersLooked = false;
+    bool m_analysisFolderLookWanted = false;
+    QFutureWatcher<std::map<std::string, AnalysisFolderLook>> m_analysisFolderLookWatcher;
+    void startAnalysisFolderLook();
+    bool analysisFolderSeabassMade(const MisplacedAnalysis &one) const;
     QString analysisFolderChangeId() const;
     std::string analysisFolderTrackFile(const MisplacedAnalysis &one) const;
     bool restageAnalysisFolders(std::set<std::string> wanted);

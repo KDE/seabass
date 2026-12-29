@@ -1538,6 +1538,27 @@ LibraryConsistencyController::LibraryConsistencyController(QObject *parent) : QO
 {
     connect(&m_repairWatcher, &QFutureWatcher<infrastructure::media::FilesystemRepairResult>::finished, this,
             &LibraryConsistencyController::onFilesystemRepairFinished);
+    connect(&m_analysisFolderLookWatcher, &QFutureWatcher<std::map<std::string, AnalysisFolderLook>>::finished, this, [this]() {
+        QString thrown;
+        std::map<std::string, AnalysisFolderLook> looks = takeResult(m_analysisFolderLookWatcher, &thrown);
+        if (!thrown.isEmpty()) {
+            // The look only says more of each row; the rows stand without it.
+            qWarning() << "analysis folders could not be looked at:" << thrown;
+            return;
+        }
+        // A scan that finished while it ran brought another list: look again.
+        const bool everyRow = std::all_of(m_analysisFolders.begin(), m_analysisFolders.end(),
+                                          [&](const MisplacedAnalysis &one) { return looks.contains(one.dat); });
+        if (!everyRow) {
+            if (m_analysisFolderLookWanted) {
+                startAnalysisFolderLook();
+            }
+            return;
+        }
+        m_analysisFolderLooks = std::move(looks);
+        m_analysisFoldersLooked = true;
+        emit analysisFoldersChanged();
+    });
     connect(&m_troubleWatcher, &QFutureWatcher<QString>::finished, this, [this]() {
         QString thrown;
         const QString trouble = gui::takeResult(m_troubleWatcher, &thrown);
@@ -1603,6 +1624,7 @@ LibraryConsistencyController::~LibraryConsistencyController()
     awaitQuietly(m_troubleWatcher);
     awaitQuietly(m_importStateWatcher);
     awaitQuietly(m_deleteLookupWatcher);
+    awaitQuietly(m_analysisFolderLookWatcher);
 }
 
 void LibraryConsistencyController::forgetPlaylistTitlesForTesting(const QString &playlist, const QString &reference)
@@ -1808,6 +1830,8 @@ void LibraryConsistencyController::startScanChain(const QString &rekordboxPath, 
     m_analysisFolders.clear();
     m_analysisFolderError.clear();
     m_analysisFoldersChecked = false;
+    m_analysisFolderLooks.clear();
+    m_analysisFoldersLooked = false;
     if (!m_session || !m_session->writing()) {
         if (m_session && !m_stagedAnalysisFolders.empty()) {
             m_session->unstage(analysisFolderChangeId());
@@ -2107,17 +2131,13 @@ void LibraryConsistencyController::onScanFinished(LibraryConsistencyScanResult &
             m_analysisFolders = std::move(result.misplacedAnalysis);
             m_analysisFoldersChecked = result.analysisFoldersChecked;
             m_analysisFolderError = QString::fromStdString(result.analysisFolderError);
-            // Ticked to start with: what Seabass put there itself. What rekordbox
-            // put there, and OneLibrary's own rows, wait for the DJ.
-            if (m_stagedAnalysisFolders.empty()) {
-                m_tickedAnalysisFolders.clear();
-                for (const MisplacedAnalysis &one : m_analysisFolders) {
-                    if (one.rekordbox && !one.fromRekordbox) {
-                        m_tickedAnalysisFolders.insert(one.dat);
-                    }
-                }
-            }
+            // Nothing is ticked by a scan: a tick is the staging (#551).
+            m_analysisFolderLooks.clear();
+            m_analysisFoldersLooked = false;
             emit analysisFoldersChanged();
+            if (m_analysisFolderLookWanted) {
+                startAnalysisFolderLook();
+            }
         }
         if (!result.unreadEntries.empty()) {
             for (const auto &[key, said] : result.unreadEntries) {
@@ -4184,8 +4204,14 @@ QVariantList LibraryConsistencyController::analysisFolders() const
         m["rekordboxOwn"] = one.fromRekordbox;
         m["rekordbox"] = one.rekordbox;
         m["oneLibrary"] = one.oneLibrary;
+        m["seabassMade"] = one.rekordbox && !one.fromRekordbox;
         m["ticked"] = m_tickedAnalysisFolders.contains(one.dat);
         m["staged"] = changeStaged && m_stagedAnalysisFolders.contains(one.dat);
+        const auto look = m_analysisFolderLooks.find(one.dat);
+        m["place"] = look == m_analysisFolderLooks.end() ? QString() : look->second.place;
+        m["ourCues"] = look == m_analysisFolderLooks.end() ? QString() : look->second.ourCues;
+        m["theirCues"] = look == m_analysisFolderLooks.end() ? QString() : look->second.theirCues;
+        m["why"] = look == m_analysisFolderLooks.end() ? QString() : look->second.why;
         list << m;
     }
     return list;
@@ -4226,7 +4252,13 @@ bool LibraryConsistencyController::restageAnalysisFolders(std::set<std::string> 
                                 .arg(name));
             return false;
         }
-        fixes.push_back({one.trackPath, one.dat, one.rekordbox, one.oneLibrary, AnalysisMoveChoice::LeaveConflict, name});
+        // Ticking a conflict row is choosing the analysis the library
+        // names; the other set is backed up and named in the summary.
+        const auto look = m_analysisFolderLooks.find(one.dat);
+        const AnalysisMoveChoice choice = look != m_analysisFolderLooks.end() && look->second.place == QLatin1String("conflict")
+                                              ? AnalysisMoveChoice::UseNamed
+                                              : AnalysisMoveChoice::LeaveConflict;
+        fixes.push_back({one.trackPath, one.dat, one.rekordbox, one.oneLibrary, choice, name});
         keys.insert(one.dat);
     }
     const int count = static_cast<int>(fixes.size());
@@ -4266,13 +4298,121 @@ void LibraryConsistencyController::setAnalysisFolderTicked(const QString &key, b
     }
 }
 
-void LibraryConsistencyController::stageTickedAnalysisFolders()
+bool LibraryConsistencyController::analysisFolderSeabassMade(const MisplacedAnalysis &one) const
+{
+    if (!one.rekordbox || one.fromRekordbox) {
+        return false;
+    }
+    const auto look = m_analysisFolderLooks.find(one.dat);
+    return look != m_analysisFolderLooks.end()
+        && (look->second.place == QLatin1String("free") || look->second.place == QLatin1String("player")
+            || look->second.place == QLatin1String("same"));
+}
+
+int LibraryConsistencyController::analysisFolderSeabassMadeCount() const
+{
+    return static_cast<int>(std::count_if(m_analysisFolders.begin(), m_analysisFolders.end(),
+                                          [this](const MisplacedAnalysis &one) { return analysisFolderSeabassMade(one); }));
+}
+
+bool LibraryConsistencyController::analysisFolderSeabassMadeStaged() const
+{
+    if (analysisFolderSeabassMadeCount() == 0 || !m_session || !m_session->hasChange(analysisFolderChangeId())) {
+        return false;
+    }
+    return std::all_of(m_analysisFolders.begin(), m_analysisFolders.end(), [this](const MisplacedAnalysis &one) {
+        return !analysisFolderSeabassMade(one) || m_stagedAnalysisFolders.contains(one.dat);
+    });
+}
+
+void LibraryConsistencyController::setAllSeabassMadeAnalysisFolders(bool ticked)
 {
     if (busy()) {
         return;
     }
     setErrorMessage({});
-    restageAnalysisFolders(m_tickedAnalysisFolders);
+    std::set<std::string> wanted = m_tickedAnalysisFolders;
+    for (const MisplacedAnalysis &one : m_analysisFolders) {
+        if (analysisFolderSeabassMade(one)) {
+            if (ticked) {
+                wanted.insert(one.dat);
+            } else {
+                wanted.erase(one.dat);
+            }
+        }
+    }
+    if (!restageAnalysisFolders(std::move(wanted))) {
+        emit analysisFoldersChanged();
+    }
+}
+
+void LibraryConsistencyController::lookAtAnalysisFolders()
+{
+    m_analysisFolderLookWanted = true;
+    if (!m_analysisFoldersLooked && !m_analysisFolderLookWatcher.isRunning()) {
+        startAnalysisFolderLook();
+    }
+}
+
+void LibraryConsistencyController::stopLookingAtAnalysisFolders()
+{
+    m_analysisFolderLookWanted = false;
+}
+
+void LibraryConsistencyController::startAnalysisFolderLook()
+{
+    if (m_analysisFolders.empty() || m_rekordboxPath.isEmpty()) {
+        m_analysisFoldersLooked = !m_analysisFolders.empty() || m_analysisFoldersChecked;
+        emit analysisFoldersChanged();
+        return;
+    }
+    if (m_analysisFolderLookWatcher.isRunning()) {
+        return;  // finished() starts it again for the new list
+    }
+    const std::string pioneer = pathToUtf8(pathFromQString(m_rekordboxPath));
+    const std::string root = infrastructure::paths::stickRootForCatalogPath(pioneer);
+    std::vector<std::pair<std::string, std::string>> rows;  // track path, .DAT
+    for (const MisplacedAnalysis &one : m_analysisFolders) {
+        rows.emplace_back(one.trackPath, one.dat);
+    }
+    m_analysisFolderLookWatcher.setFuture(QtConcurrent::run([pioneer, root, rows = std::move(rows)]() {
+        std::map<std::string, AnalysisFolderLook> looks;
+        std::function<bool(const std::string &)> names;
+        try {
+            names = libraryRowsNaming(pioneer);
+        } catch (const std::exception &) {
+            names = [](const std::string &) { return true; };
+        }
+        for (const auto &[trackPath, dat] : rows) {
+            AnalysisFolderLook look;
+            try {
+                const AnalysisFolderPlace place = placeForAnalysis(root, trackPath, dat, names);
+                using Kind = AnalysisFolderPlace::Kind;
+                switch (place.kind) {
+                case Kind::Free: look.place = QStringLiteral("free"); break;
+                case Kind::PlayerFile: look.place = QStringLiteral("player"); break;
+                case Kind::SameCopy: look.place = QStringLiteral("same"); break;
+                case Kind::Conflict: look.place = QStringLiteral("conflict"); break;
+                case Kind::PlayerFileKept: look.place = QStringLiteral("kept"); break;
+                case Kind::CannotTell: look.place = QStringLiteral("cannottell"); break;
+                case Kind::NoFolder: look.place = QStringLiteral("nofolder"); break;
+                case Kind::NothingToMove: look.place = QStringLiteral("nothing"); break;
+                }
+                const auto said = [](const std::optional<std::vector<domain::CuePoint>> &cues) {
+                    return !cues ? QStringLiteral("cue points that could not be read")
+                                 : cues->empty() ? QStringLiteral("no cue points") : describeCues(*cues);
+                };
+                look.ourCues = said(place.ourCues);
+                look.theirCues = place.theirCues || place.kind == Kind::Conflict ? said(place.theirCues) : QString();
+                look.why = QString::fromStdString(place.why);
+            } catch (const std::exception &e) {
+                look.place = QStringLiteral("cannottell");
+                look.why = QString::fromUtf8(e.what());
+            }
+            looks.emplace(dat, std::move(look));
+        }
+        return looks;
+    }));
 }
 
 namespace

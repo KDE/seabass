@@ -8,7 +8,8 @@ import QtQuick.Layouts
 import SeabassGui
 
 // Library Health's page for analysis files that are not in the folder a
-// track's path gives (#551). The ticked tracks are one staged change.
+// track's path gives (#551). The ticked tracks are one staged change: a
+// tick is the staging, and nothing is ticked when the page opens.
 HealthCheckPage {
     id: root
 
@@ -16,10 +17,43 @@ HealthCheckPage {
 
     readonly property string error: consistencyController?.analysisFolderError ?? ""
     readonly property var tracks: consistencyController?.analysisFolders ?? []
-    readonly property int tickedCount: consistencyController?.analysisFolderTickedCount ?? 0
-    readonly property int stagedCount: consistencyController?.analysisFolderStagedCount ?? 0
+    readonly property bool looked: consistencyController?.analysisFoldersLooked ?? false
+    readonly property int seabassMadeCount: consistencyController?.analysisFolderSeabassMadeCount ?? 0
+    readonly property bool seabassMadeStaged: consistencyController?.analysisFolderSeabassMadeStaged ?? false
     readonly property bool canStage: !consistencyController?.busy && !consistencyController?.writing
         && !consistencyController?.stickReadOnly
+
+    Component.onCompleted: consistencyController?.lookAtAnalysisFolders()
+    Component.onDestruction: consistencyController?.stopLookingAtAnalysisFolders()
+
+    // What a row says of where its files go, once the folders were looked at.
+    function placeText(row) {
+        switch (row.place) {
+        case "":
+            return "Looking at the folder its path gives…";
+        case "player":
+            return "A player's own file for this song is there: its cue points (" + row.theirCues
+                + ") go into the moved analysis.";
+        case "same":
+            return "The same analysis is there already, with no row naming it: it is replaced, and backed up.";
+        case "conflict":
+            return "Another analysis of this song is already there, with " + row.theirCues
+                + ". The library names the one with " + row.ourCues + ". Ticked, the one the library names "
+                + "goes there and the other one goes: it is backed up and named in the save's summary, "
+                + "and Undo Last Save brings it back.";
+        case "kept":
+        case "cannottell":
+        case "nofolder":
+        case "nothing":
+            return "Left as it is: " + row.why;
+        default:
+            return "";
+        }
+    }
+
+    function canMove(row) {
+        return row.place === "free" || row.place === "player" || row.place === "same" || row.place === "conflict";
+    }
 
     function fileName(path) {
         const parts = path.split("/").filter(p => p.length > 0);
@@ -38,13 +72,15 @@ HealthCheckPage {
               + "once nothing names them."
     }
 
-    // The default ticks are only ticks until something stages them.
-    Button {
-        objectName: "stageTickedButton"
-        visible: root.tickedCount > root.stagedCount
-        text: "Stage Ticked"
-        enabled: root.canStage
-        onClicked: consistencyController?.stageTickedAnalysisFolders()
+    // One tick for the common case: every row Seabass made that moves with
+    // no choice to make. Never rekordbox's rows, never a conflict.
+    SeabassCheckBox {
+        objectName: "allSeabassMade"
+        visible: root.tracks.length > 0
+        enabled: root.canStage && root.looked && root.seabassMadeCount > 0
+        checked: root.seabassMadeStaged
+        text: root.looked ? "All that Seabass made (" + root.seabassMadeCount + ")" : "All that Seabass made"
+        onToggled: consistencyController?.setAllSeabassMadeAnalysisFolders(checked)
     }
 
     Flickable {
@@ -71,7 +107,7 @@ HealthCheckPage {
                     spacing: Theme.rowSpacing
                     SeabassCheckBox {
                         objectName: "pick_" + trackRow.modelData.key
-                        enabled: root.canStage
+                        enabled: root.canStage && (trackRow.modelData.ticked || root.canMove(trackRow.modelData))
                         checked: trackRow.modelData.ticked
                         onToggled: consistencyController?.setAnalysisFolderTicked(trackRow.modelData.key, checked)
                     }
@@ -111,6 +147,15 @@ HealthCheckPage {
                             wrapMode: Text.WordWrap
                             color: Theme.textMuted
                             text: "rekordbox put it there"
+                        }
+                        Label {
+                            textFormat: Text.PlainText
+                            objectName: "place_" + trackRow.modelData.key
+                            visible: text.length > 0
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            color: trackRow.modelData.place === "conflict" ? Theme.warnText : Theme.textMuted
+                            text: root.placeText(trackRow.modelData)
                         }
                     }
                 }
