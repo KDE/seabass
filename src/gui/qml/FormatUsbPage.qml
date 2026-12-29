@@ -158,6 +158,7 @@ Page {
             // Dropping the selection is the point: leaving it would point
             // the next Format at whatever took its place.
             root.selectedWholeDiskPath = "";
+            confirmDialog.close();
         }
     }
 
@@ -682,7 +683,16 @@ Page {
                     objectName: "openConfirmButton"
                     text: "Format Drive…"
                     enabled: root.selectedDisk !== null && !controller.busy
-                    onClicked: confirmDialog.open()
+                    // The drive is looked at again first: "This drive is
+                    // empty" is said of what is on it now (#631).
+                    onClicked: {
+                        if (root.controller.refresh) {
+                            root.controller.refresh();
+                        }
+                        if (root.selectedDisk !== null) {
+                            confirmDialog.open();
+                        }
+                    }
                 }
             }
         }
