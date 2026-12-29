@@ -571,6 +571,7 @@ Pane {
             padding: 12
 
     ColumnLayout {
+        id: details
         width: parent.width
         spacing: 10
 
@@ -1269,16 +1270,17 @@ Pane {
         // Position-only for now, no beatgrid snap, see
         // AddCueController's own class comment for why.
         ColumnLayout {
-            id: addCueForm
             visible: panel.addCueEnabled && panel.pendingPositionMs >= 0
             Layout.fillWidth: true
             spacing: 6
 
             // The title above its controls, and those onto more lines, where
-            // the pane has no room for one (#616).
+            // the pane has no room for one (#616). Asked of the pane: the
+            // form's own width comes while it is laid out, and columns that
+            // change then are not laid out again.
             GridLayout {
                 id: addCueRow
-                readonly property bool fits: addCueForm.width >= addCueTitle.implicitWidth + addCueChoices.oneLineWidth
+                readonly property bool fits: details.width >= addCueTitle.implicitWidth + addCueChoices.oneLineWidth
                     + columnSpacing
                 Layout.fillWidth: true
                 columns: fits ? 2 : 1

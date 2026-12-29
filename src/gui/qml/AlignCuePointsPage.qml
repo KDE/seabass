@@ -790,7 +790,10 @@ Page {
                         Layout.fillWidth: true
                         Layout.leftMargin: Theme.scaled(24) + Theme.rowSpacing
                         Layout.bottomMargin: Theme.tightSpacing
-                        columns: width >= 2 * Theme.scaled(360) + Theme.rowSpacing ? 2 : 1
+                        // Of the row, not of its own width: that comes while it
+                        // is laid out, and columns that change then are not
+                        // laid out again (#616).
+                        columns: rowColumn.width - Layout.leftMargin >= 2 * Theme.scaled(360) + Theme.rowSpacing ? 2 : 1
                         columnSpacing: Theme.rowSpacing
                         rowSpacing: Theme.tightSpacing
                         Repeater {

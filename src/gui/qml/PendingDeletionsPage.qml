@@ -493,6 +493,7 @@ Page {
         KeptAnalysisSection {
             id: keptAnalysisSection
             Layout.fillWidth: true
+            columnWidth: root.columnWidth
             rekordboxPath: root.rekordboxPath
             enginePath: root.enginePath
             canTick: root.canTick

@@ -23,6 +23,9 @@ ColumnLayout {
 
     required property string rekordboxPath
     required property string enginePath
+    // The room the page has for it. The section's own width comes while it
+    // is laid out, and columns that change then are not laid out again (#616).
+    required property real columnWidth
     // The page's word: nothing is ticked while a save writes or another
     // page holds the library's staged edits.
     property bool canTick: true
@@ -121,7 +124,7 @@ ColumnLayout {
     GridLayout {
         id: keptRow
         objectName: "keptAnalysisRow"
-        readonly property bool fits: section.width >= keptCount.implicitWidth + keptTotal.implicitWidth
+        readonly property bool fits: section.columnWidth >= keptCount.implicitWidth + keptTotal.implicitWidth
             + keptSelected.implicitWidth + 3 * columnSpacing
         visible: keptController.totalCount > 0
         Layout.fillWidth: true
