@@ -20,6 +20,15 @@ function windows() {
             {tag: "340, larger font", width: 340, points: 14}];
 }
 
+function isInside(item, outer) {
+    for (let at = item.parent; at; at = at.parent) {
+        if (at === outer) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // What is wrong with the controls named, "" when nothing is: outside the
 // page's margins, one over another, or a text cut or running out of its room.
 // mayBeCut: texts that say the whole of it on hover.
@@ -37,7 +46,7 @@ function problems(testCase, page, names, margin, mayBeCut) {
             continue;
         }
         const at = item.mapToItem(page, 0, 0);
-        const box = {name: name, left: at.x, top: at.y, right: at.x + item.width, bottom: at.y + item.height};
+        const box = {name: name, item: item, left: at.x, top: at.y, right: at.x + item.width, bottom: at.y + item.height};
         if (item.width <= 0 || item.height <= 0) {
             wrong.push(name + " has no size");
         }
@@ -53,6 +62,9 @@ function problems(testCase, page, names, margin, mayBeCut) {
             wrong.push(name + "'s text is " + item.contentWidth + " wide in " + item.width);
         }
         for (const other of seen) {
+            if (isInside(item, other.item) || isInside(other.item, item)) {
+                continue;  // a row and what is in it
+            }
             if (box.left < other.right - 0.5 && other.left < box.right - 0.5
                     && box.top < other.bottom - 0.5 && other.top < box.bottom - 0.5) {
                 wrong.push(name + " is over " + other.name);
