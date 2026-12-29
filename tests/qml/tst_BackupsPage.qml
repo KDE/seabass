@@ -254,14 +254,16 @@ TestCase {
         const file = folder + "/backup-0.zip";
         const controller = createTemporaryObject(realControllerComponent, testCase, {backupDirectory: folder});
         tryVerify(() => !controller.listing && controller.backups.length === 1, 10000, "the listing lands");
-        const listed = controller.backups[0];
+        // By value: a row held in a const follows the next listing.
+        const path = controller.backups[0].listedPath;
+        const stamp = controller.backups[0].stamp;
         verify(stickFixture.writeText(file, "a newer backup"));
-        controller.deleteBackup(listed.listedPath, listed.stamp);
+        controller.deleteBackup(path, stamp);
         tryVerify(() => !controller.deleting && !controller.listing, 10000);
         verify(stickFixture.fileExists(file), "the newer backup stays");
         verify(controller.errorMessage.indexOf("backup-0.zip was written again meanwhile, so it was not deleted.") === 0,
                controller.errorMessage);
-        verify(controller.backups[0].stamp !== listed.stamp, "and the list was read again");
+        verify(controller.backups[0].stamp !== stamp, "and the list was read again");
         controller.deleteBackup(controller.backups[0].listedPath, controller.backups[0].stamp);
         tryVerify(() => !controller.deleting, 10000);
         verify(!stickFixture.fileExists(file), "asked about that one, it goes");
