@@ -293,6 +293,9 @@ struct LetPlayerAnalyseOptions
     // The row's grid as a check found it to be rekordbox's already
     // (AlreadySame): no edit either, though the ledger does not know it.
     std::optional<std::string> rekordboxGridFingerprint;
+    // rekordbox's file of the track, for a row left alone because that file
+    // is not on this stick (Obstacle::FileElsewhere). Empty: not known.
+    std::string rekordboxFile;
 };
 
 struct LetPlayerAnalyseResult
@@ -345,7 +348,8 @@ struct LetPlayerAnalyseResult
         Stick,
         // What was kept before is in a newer Seabass's form.
         NewerSeabass,
-        // The audio file is not on this stick (`reason` says where it is).
+        // rekordbox's file of the track is not on this stick (`reason` says
+        // where it is).
         FileElsewhere,
         // The grid moved on the player fits no analysis kept before.
         GridDoesNotFit,

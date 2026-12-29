@@ -755,6 +755,12 @@ Page {
                         color: Theme.textMuted
                         font.pointSize: Theme.fontSmall
                         text: root.controller.engineAnalysisText
+                        ToolTip.visible: engineAnalysisHover.hovered && root.controller.engineAnalysisTip !== ""
+                        ToolTip.delay: 400
+                        ToolTip.text: root.controller.engineAnalysisTip
+                        HoverHandler {
+                            id: engineAnalysisHover
+                        }
                     }
                     WrappingRow {
                         id: engineActions
@@ -800,9 +806,7 @@ Page {
                     ToolTip.delay: 400
                     ToolTip.text: root.staged ? "Unstage to change what the player analyses again"
                         : "Let the Player Analyse Again also takes tracks whose beat grid the DJ locked or moved on the "
-                          + "player, or cannot be read. What was analysed or moved on the player is kept on the stick "
-                          + "first and can be put back until the player has analysed them; a beat grid Seabass wrote is "
-                          + "not kept. Off, they stay as they are"
+                          + "player, or cannot be read. Off, they stay as they are.\n" + root.controller.engineAnalysisTip
                     onToggled: {
                         root.controller.includeEditedGrids = checked;
                         checked = Qt.binding(() => root.controller.includeEditedGrids);

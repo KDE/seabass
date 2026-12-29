@@ -493,6 +493,9 @@ private:
     // The row's analysis as stored; with its overview file when asked.
     struct RowNow;
     RowNow readRowNow(std::int64_t id, bool withOverviewFile);
+    // `row`, read without it, with its overview file: what is compared with
+    // a kept entry is read in this one way.
+    RowNow withItsOverviewFile(RowNow row, std::int64_t id);
     // Whether the row's overview file is on the stick; true when unsure.
     bool overviewFileThere(const RowNow &now, std::int64_t id);
     // The columns of `after` into the row in one transaction, when any
@@ -543,6 +546,9 @@ private:
         // The waveform replaced is the player's (holdsPlayersWaveform()):
         // kept whatever the ledger says of the grid.
         bool playersWaveform = false;
+        // The grid the row plays by is the one rekordbox has: no grid of the
+        // DJ's for the kept original to take.
+        bool gridIsRekordboxs = false;
     };
     enum class Keep {
         // Nothing new kept (nothing to keep, or kept already).

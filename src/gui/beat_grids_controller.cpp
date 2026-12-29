@@ -727,6 +727,7 @@ QString runPreviewBatch(const PreviewInput &in, const std::function<void(Preview
             if (state.result.grid.outcome == Outcome::AlreadySame && !state.result.grid.gridFingerprint.empty()) {
                 state.letPlayerOptions.rekordboxGridFingerprint = state.result.grid.gridFingerprint;
             }
+            state.letPlayerOptions.rekordboxFile = item.filePath;
             application::LetPlayerAnalyseOptions ask = state.letPlayerOptions;
             ask.includeEditedGrids = true;
             ask.previewOnly = true;
@@ -810,6 +811,12 @@ QString cannotKeepTip(const BeatGridTrackState &s)
         return QStringLiteral("What Seabass kept of Engine's own analysis of this track before is in a form this "
                               "Seabass does not read, so it is left alone and the analysis is not replaced. A newer "
                               "Seabass may be able to read it.");
+    }
+    if (s.facts.kept == application::EngineAnalysisFacts::Kept::Kept) {
+        return QStringLiteral("The beat grid moved on the player does not fit the analysis kept of this track before, so "
+                              "it could not be put back later, and nothing of the track is replaced. To copy all the "
+                              "same, start the analysis on the player itself, then copy again: the beat grid moved "
+                              "there is lost then.");
     }
     return QStringLiteral("Its file is not under the stick's root, so Engine's own analysis of it cannot be kept on "
                           "the stick first, and it is not replaced.");
@@ -2559,60 +2566,59 @@ void BeatGridsController::recount()
     if (s.pending == 0 && m_includedEdited != s.edited) {
         m_includedEdited.clear();
     }
-    const auto say = [&s](const QString &sentence) {
-        s.engineAnalysisText += (s.engineAnalysisText.isEmpty() ? QString() : QStringLiteral(" ")) + sentence;
+    // Counts only, one sentence a kind; the ways back are the tip's.
+    const auto addTo = [](QString &text, const QString &sentence, QLatin1Char between) {
+        text += (text.isEmpty() ? QString() : QString(between)) + sentence;
     };
+    const auto say = [&](const QString &sentence) { addTo(s.engineAnalysisText, sentence, QLatin1Char(' ')); };
+    const auto tip = [&](const QString &sentence) { addTo(s.engineAnalysisTip, sentence, QLatin1Char('\n')); };
     if (const int edited = static_cast<int>(s.edited.size()); edited > 0) {
-        const auto have = [&](int n) {
-            return plural(n, QStringLiteral("One ticked track has"), QStringLiteral("ticked tracks have"));
-        };
-        if (const int set = edited - s.editedUnreadable; set > 0) {
-            say(have(set) + QStringLiteral(" a beat grid locked or moved on the player."));
-        }
-        if (s.editedUnreadable > 0) {
-            say(have(s.editedUnreadable)
-                + QStringLiteral(" a beat grid that cannot be read, so it is not known whether it was moved on the "
-                                 "player."));
-        }
-        const bool one = edited == 1;
+        const QString what = s.editedUnreadable == 0 ? QStringLiteral("is locked or moved on the player")
+            : s.editedUnreadable == edited           ? QStringLiteral("cannot be read")
+                                                     : QStringLiteral("is locked, moved on the player or cannot be read");
         if (m_includedEdited == s.edited) {
-            say(QStringLiteral("Let the Player Analyse Again includes ") + (one ? QStringLiteral("it.") : QStringLiteral("them.")));
+            say(QStringLiteral("Let the Player Analyse Again includes ")
+                + plural(edited, QStringLiteral("one ticked track"), QStringLiteral("ticked tracks"))
+                + QStringLiteral(" whose beat grid ") + what + QLatin1Char('.'));
         } else {
             say(QStringLiteral("Let the Player Analyse Again leaves ")
-                + (one ? QStringLiteral("it alone, unless you include it below.")
-                       : QStringLiteral("them alone, unless you include them below.")));
+                + plural(edited, QStringLiteral("one ticked track alone: its"), QStringLiteral("ticked tracks alone: their"))
+                + QStringLiteral(" beat grid ") + what + QLatin1Char('.'));
         }
-        const int notKept = s.seabassGridNotKept + s.unreadableNotKept;
-        if (notKept < edited) {
-            say(one ? QStringLiteral("Its analysis is then kept on the stick first, and can be put back until the player "
-                                     "has analysed the track.")
-                    : (notKept > 0 ? QStringLiteral("But for those named next, their")
-                                   : QStringLiteral("Their"))
-                        + QStringLiteral(" analysis is then kept on the stick first, and can be put back until the player "
-                                         "has analysed them."));
+        if (s.seabassGridNotKept + s.unreadableNotKept < edited) {
+            tip(QStringLiteral("What was analysed or moved on the player is kept on the stick first, and can be put back "
+                               "until the player has analysed the track."));
         }
-        const auto ofThem = [&](int n) {
-            return one ? QStringLiteral("It has") : plural(n, QStringLiteral("One of them has"), QStringLiteral("of them have"));
-        };
+        QStringList notKept;
         if (s.seabassGridNotKept > 0) {
-            say(ofThem(s.seabassGridNotKept)
-                + QStringLiteral(" a beat grid Seabass wrote. That grid is not kept: to have it back, copy it from "
-                                 "rekordbox again, or use Analyse Again where Seabass analysed the track itself."));
+            notKept << plural(s.seabassGridNotKept, QStringLiteral("one beat grid Seabass wrote"),
+                              QStringLiteral("beat grids Seabass wrote"));
+            tip(QStringLiteral("A beat grid Seabass wrote is not kept; an analysis kept before it was written stays. To "
+                               "have the beat grid back, copy it from rekordbox again, or use Analyse Again where Seabass "
+                               "analysed the track itself."));
         }
         if (s.unreadableNotKept > 0) {
-            say(ofThem(s.unreadableNotKept)
-                + QStringLiteral(" an unreadable beat grid and an analysis kept before. The unreadable one is not kept; "
-                                 "the one kept before stays, and can be put back until the player has analysed the "
-                                 "track."));
+            notKept << plural(s.unreadableNotKept, QStringLiteral("one beat grid that cannot be read"),
+                              QStringLiteral("beat grids that cannot be read"));
+            tip(QStringLiteral("A beat grid that cannot be read is not kept where an analysis was kept before: that one "
+                               "stays, and can be put back until the player has analysed the track."));
+        }
+        if (!notKept.isEmpty()) {
+            say(QStringLiteral("Not kept for putting back: ") + notKept.join(QStringLiteral(" and ")) + QLatin1Char('.'));
         }
     }
+    int cannotKeep = 0;
     for (const auto &[obstacle, found] : s.cannotKeepFirst) {
         const auto &[count, reason] = found;
-        say(plural(count, QStringLiteral("One ticked track is"), QStringLiteral("ticked tracks are"))
-            + QStringLiteral(" not left for the player to analyse again, because the analysis could not be put back "
-                             "later: ")
-            + (count == 1 ? QString() : QStringLiteral("for the first, ")) + reason + QStringLiteral(". ")
-            + QString::fromStdString(application::cannotKeepAdvice(obstacle)));
+        cannotKeep += count;
+        tip(plural(count, QStringLiteral("One track cannot be taken: "), QStringLiteral("tracks cannot be taken. The first: "))
+            + reason + QStringLiteral(". ") + QString::fromStdString(application::cannotKeepAdvice(obstacle)));
+    }
+    if (cannotKeep > 0) {
+        say(QStringLiteral("Let the Player Analyse Again cannot take ")
+            + plural(cannotKeep, QStringLiteral("one ticked track, because its"),
+                     QStringLiteral("ticked tracks, because their"))
+            + QStringLiteral(" analysis cannot be kept on the stick first."));
     }
     m_summary = std::move(s);
     emit summaryChanged();

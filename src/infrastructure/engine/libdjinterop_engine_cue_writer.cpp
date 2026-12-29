@@ -1353,12 +1353,15 @@ LibdjinteropEngineCueWriter::RowNow LibdjinteropEngineCueWriter::readRowNow(std:
         throw std::runtime_error(error);
     }
     RowNow now{std::move(row->columns), std::move(row->trackFile), std::move(row->libraryUuid)};
-    if (withOverviewFile) {
-        now.columns.overviewFileRelativePath = overviewFileRelativePath(now.libraryUuid, id);
-        now.columns.overviewFile =
-            readFileBytes(pathFromUtf8(overviewFileRoot()) / pathFromUtf8(now.columns.overviewFileRelativePath));
-    }
-    return now;
+    return withOverviewFile ? withItsOverviewFile(std::move(now), id) : now;
+}
+
+LibdjinteropEngineCueWriter::RowNow LibdjinteropEngineCueWriter::withItsOverviewFile(RowNow row, std::int64_t id)
+{
+    row.columns.overviewFileRelativePath = overviewFileRelativePath(row.libraryUuid, id);
+    row.columns.overviewFile =
+        readFileBytes(pathFromUtf8(overviewFileRoot()) / pathFromUtf8(row.columns.overviewFileRelativePath));
+    return row;
 }
 
 bool LibdjinteropEngineCueWriter::overviewFileThere(const RowNow &now, std::int64_t id)
@@ -1931,7 +1934,14 @@ AnalysisImportResult LibdjinteropEngineCueWriter::importAnalysis(const std::stri
             }
         };
         result.tempoWritten = tempoWrite.has_value();
-        const KeepFacts keep{true, overviewWrite.has_value() || fileWrite.has_value(), options.ownGridFingerprint};
+        KeepFacts keep{true, overviewWrite.has_value() || fileWrite.has_value(), options.ownGridFingerprint};
+        // Also with waveforms alone, when the grid part says nothing.
+        keep.gridIsRekordboxs = result.grid.outcome == Outcome::AlreadySame;
+        if (!options.grids && hasGrid && existing->is_beatgrid_set == 1) {
+            keep.gridIsRekordboxs =
+                sameGrid(existing->adjusted_beat_grid, convertedGrid(beats, existing->sample_rate, existing->samples).first)
+                || writtenWithOlderLeadIn(existing->adjusted_beat_grid, beats, existing->sample_rate, existing->samples);
+        }
         // What the write would refuse (a kept entry that cannot be read),
         // a preview refuses too, so it never offers a track the save
         // cannot write.
@@ -2424,6 +2434,42 @@ void addOnce(std::vector<std::string> &list, const std::string &fingerprint)
     }
 }
 
+// Whose the grid the row plays by is, beside a kept entry whose analysis is
+// the row's (analysisIsKnown()). For keepBeforeWrite(), and for what
+// letPlayerAnalyseAgain() says of it: one answer for both.
+enum class RowGrid {
+    // The kept original holds it, or there is none (#136).
+    InOriginal,
+    // Seabass wrote it, or it is rekordbox's.
+    Seabass,
+    // The DJ moved it on the player: it goes into the kept original.
+    Players,
+    // The same, and the original has no beat data of its rate and length.
+    DoesNotFit,
+};
+RowGrid rowGridBeside(const application::KeptEngineAnalysis &kept, const EngineAnalysisColumns &now,
+                      const BeatDataBlob &existing, const std::optional<std::string> &ledgerGrid, bool gridIsRekordboxs)
+{
+    const std::optional<BeatDataBlob> original = decoded<BeatDataBlob>(kept.original.beatData);
+    const bool fits = original && original->sample_rate == existing.sample_rate && original->samples == existing.samples;
+    if (emptyGrid(existing)
+        || (fits && original->is_beatgrid_set == existing.is_beatgrid_set
+            && sameGrid(original->adjusted_beat_grid, existing.adjusted_beat_grid))) {
+        return RowGrid::InOriginal;
+    }
+    const std::string grid = gridFingerprint(existing);
+    if (gridIsRekordboxs || ledgerGrid == grid || contains(kept.seabassGrids, grid)) {
+        return RowGrid::Seabass;
+    }
+    // Every grid Seabass writes is in seabassGrids, so the row's state is not
+    // asked: a write of only the waveform once recorded a row with the DJ's
+    // grid in it (#633). Without one, an entry of format 1 or 2 may be meant.
+    if (kept.seabassGrids.empty() && rowIsSeabassOrKept(kept, now)) {
+        return RowGrid::Seabass;
+    }
+    return fits ? RowGrid::Players : RowGrid::DoesNotFit;
+}
+
 // A row waiting for the player's analysis (markForDeviceAnalysis's state).
 bool waitingForAnalysis(const EngineAnalysisColumns &c)
 {
@@ -2464,7 +2510,7 @@ LibdjinteropEngineCueWriter::Keep LibdjinteropEngineCueWriter::keepBeforeWrite(
         }
         // Before any other return, so that a library whose uuid cannot name
         // the file fails a preview as it fails the write.
-        const std::string relative = overviewFileRelativePath(row.libraryUuid, id);
+        overviewFileRelativePath(row.libraryUuid, id);
         const std::optional<BeatDataBlob> existing = decoded<BeatDataBlob>(row.columns.beatData);
         const std::optional<std::string> gridNow =
             existing ? std::optional<std::string>(gridFingerprint(*existing)) : std::nullopt;
@@ -2489,9 +2535,7 @@ LibdjinteropEngineCueWriter::Keep LibdjinteropEngineCueWriter::keepBeforeWrite(
         } else if (previewOnly && !facts.playerAnalysed) {
             return Keep::Nothing;
         }
-        RowNow now = row;
-        now.columns.overviewFileRelativePath = relative;
-        now.columns.overviewFile = readFileBytes(pathFromUtf8(overviewFileRoot()) / pathFromUtf8(relative));
+        const RowNow now = withItsOverviewFile(row, id);
         EngineAnalysisColumns after = now.columns;
         apply(after);
         application::KeptEngineAnalysis next;
@@ -2508,26 +2552,28 @@ LibdjinteropEngineCueWriter::Keep LibdjinteropEngineCueWriter::keepBeforeWrite(
             if (facts.playerAnalysed && !next.seabassAnalysis.empty() && !analysisIsKnown(next, now.columns)) {
                 next.original = now.columns;
                 kept = true;
-            } else if (facts.playerAnalysed && existing && after.beatData != now.columns.beatData && !ledgersGrid
-                       && !contains(next.seabassGrids, *gridNow) && !rowIsSeabassOrKept(next, now.columns)) {
-                // The grid about to be replaced is none Seabass wrote, on a
-                // row changed since Seabass left it: the DJ moved it on the
-                // player. It is the newest grid the player made, and the
-                // kept original takes it, its own analysis staying as kept.
-                const std::optional<BeatDataBlob> original = decoded<BeatDataBlob>(next.original.beatData);
-                if (!original || original->sample_rate != existing->sample_rate
-                    || original->samples != existing->samples) {
+            } else if (facts.playerAnalysed && existing) {
+                // Also when this write leaves the grid alone: the row is
+                // recorded below as Seabass's, and a later write or a
+                // restore would replace the DJ's grid as Seabass's own.
+                switch (rowGridBeside(next, now.columns, *existing, facts.ledgerGrid, facts.gridIsRekordboxs)) {
+                case RowGrid::InOriginal:
+                case RowGrid::Seabass:
+                    break;
+                case RowGrid::DoesNotFit:
                     // Nothing holds both the player's analysis and the
-                    // DJ's grid: unsure, so not replaced.
+                    // DJ's grid: unsure, so nothing is written.
                     return Keep::Refused;
-                }
-                if (original->is_beatgrid_set != existing->is_beatgrid_set
-                    || !sameGrid(original->adjusted_beat_grid, existing->adjusted_beat_grid)) {
-                    BeatDataBlob merged = *original;
+                case RowGrid::Players: {
+                    // The newest grid the player made: the kept original
+                    // takes it, its own analysis staying as kept.
+                    BeatDataBlob merged = *decoded<BeatDataBlob>(next.original.beatData);
                     merged.is_beatgrid_set = existing->is_beatgrid_set;
                     merged.adjusted_beat_grid = existing->adjusted_beat_grid;
                     next.original.beatData = EngineSqlValue::ofBlob(textOf(merged.to_blob()));
                     kept = true;
+                    break;
+                }
                 }
             }
         } else {
@@ -3030,18 +3076,21 @@ LetPlayerAnalyseResult LibdjinteropEngineCueWriter::letPlayerAnalyseAgain(const 
         if (flags.unreadable) {
             result.notKept = valid ? NotKept::UnreadableData : NotKept::Nothing;
         } else if (existing) {
-            const std::string grid = gridFingerprint(*existing);
-            const bool ledgersGrid = options.ownGridFingerprint == grid;
             bool left = false;
             if (!valid) {
-                left = ledgersGrid && sameGrid(existing->default_beat_grid, existing->adjusted_beat_grid);
-            } else if (found.entry.seabassAnalysis.empty() || analysisIsKnown(found.entry, now.columns)) {
-                const auto original = decoded<BeatDataBlob>(found.entry.original.beatData);
-                const bool originalHasIt = original && original->is_beatgrid_set == existing->is_beatgrid_set
-                    && sameGrid(original->adjusted_beat_grid, existing->adjusted_beat_grid);
-                left = !originalHasIt
-                    && (ledgersGrid || contains(found.entry.seabassGrids, grid)
-                        || rowIsSeabassOrKept(found.entry, now.columns));
+                left = options.ownGridFingerprint == gridFingerprint(*existing)
+                    && sameGrid(existing->default_beat_grid, existing->adjusted_beat_grid);
+            } else {
+                // Read as keepBeforeWrite() reads it, the file included. One
+                // that cannot be read keeps nothing: said by keepFirst().
+                try {
+                    const RowNow whole = withItsOverviewFile(now, id);
+                    left = (found.entry.seabassAnalysis.empty() || analysisIsKnown(found.entry, whole.columns))
+                        && rowGridBeside(found.entry, whole.columns, *existing, options.ownGridFingerprint, false)
+                            == RowGrid::Seabass;
+                } catch (const std::exception &) {
+                    left = false;
+                }
             }
             result.notKept = left ? NotKept::SeabassGrid : NotKept::Nothing;
         }
@@ -3063,7 +3112,9 @@ LetPlayerAnalyseResult LibdjinteropEngineCueWriter::letPlayerAnalyseAgain(const 
     };
     if (m_keptStore && keepKey.empty() && !flags.analysedNothingStored) {
         return cannotKeep({Obstacle::FileElsewhere,
-                           "its file is not on this stick but at " + audioFileOf(*track)
+                           (options.rekordboxFile.empty() ? "its file is not on this stick but at " + audioFileOf(*track)
+                                                          : "rekordbox's file of it is not on this stick but at "
+                                                                + options.rekordboxFile)
                                + ", and an analysis is only kept for files on the stick"});
     }
     // As markForDeviceAnalysis() leaves the row; the overview file stays.

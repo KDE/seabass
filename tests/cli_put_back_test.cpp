@@ -50,6 +50,7 @@
 #include "scratch_path.hpp"
 // After the rest: sqlcipher_dyn.hpp has constants sqlite3.h would replace.
 #include "engine_rates_fixture.hpp"
+#include "moved_grid_fixture.hpp"
 
 int seabassCliMain(int argc, char **argv);
 
@@ -997,6 +998,37 @@ void letPlayerAnalyseLocked()
     check(kept() == marked + 1, "its analysis kept first");
 }
 
+// #633: analysis copied, the grid of N1 (row 13) moved on the player, then a
+// copy that leaves that grid and writes only N1's waveform. Analysed again
+// and restored, N1 has the grid the DJ moved.
+void letPlayerAnalyseMovedThenWaveform()
+{
+    Stick stick;
+    std::error_code ec;
+    fs::copy(fixtures / "testshark_t73" / "stick", stick.root, fs::copy_options::recursive, ec);
+    check(!ec, "the stick copies: " + ec.message());
+    fs::create_directories(stick.engine / "Database2", ec);
+    fs::copy_file(fixtures / "testshark_t73" / "engine" / "m-after-R1b.db", pathFromUtf8(stick.mdb), ec);
+    check(!ec, "the Engine library copies: " + ec.message());
+    const std::vector<std::string> copy{"copy-beatgrids", "--auto", "--waveforms", "--overwrite-player-waveforms"};
+    check(runCli(stick, copy).exitCode == 0, "the analysis is copied");
+    testing::moveGridOnPlayer(stick.engine, 13, 4000.0);
+    const double moved = testing::gridStartOf(stick.engine, 13);
+    check(testing::removeOverviewFile(stick.engine, 13), "N1 had its overview file from the copy");
+    const Run again = runCli(stick, copy);
+    check(again.exitCode == 0 && again.said.find("waveforms written:              1") != std::string::npos,
+          "only N1's waveform is written");
+    check(testing::gridStartOf(stick.engine, 13) == moved, "its moved grid is left");
+    const Run marked =
+        runCli(stick, {"copy-beatgrids", "--auto", "--let-player-analyse", "--overwrite-engine-edits"});
+    check(marked.exitCode == 0 && marked.said.find("beat grid locked, moved or unreadable, included: 1") != std::string::npos
+              && marked.said.find("not kept:") == std::string::npos,
+          "marked for the player, and nothing of it said not to be kept");
+    check(runCli(stick, {"copy-beatgrids", "--auto", "--restore-engine-analysis"}).exitCode == 0, "put back");
+    const double back = testing::gridStartOf(stick.engine, 13);
+    check(back == moved, "the grid the DJ moved is back: " + std::to_string(back) + ", was " + std::to_string(moved));
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -1030,6 +1062,7 @@ int main(int argc, char **argv)
         {"copy_grids_no_room", copyGridsNoRoom},
         {"let_player_analyse_fails", letPlayerAnalyseFails},
         {"let_player_analyse_locked", letPlayerAnalyseLocked},
+        {"let_player_analyse_moved_then_waveform", letPlayerAnalyseMovedThenWaveform},
     };
     const char *ignored = std::getenv("SEABASS_IGNORE_REMOVABLE_MEDIA");
     if (ignored == nullptr || std::string(ignored) != "1") {

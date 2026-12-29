@@ -2987,9 +2987,10 @@ int runEngineAnalysisWayBack(const seabass::application::BeatGridCopyPlan &plan,
             line("of these, beat grid Seabass wrote, not kept:", m.seabassGridNotKept);
             line("of these, unreadable beat grid, not kept:", m.unreadableNotKept);
             if (m.seabassGridNotKept > 0) {
-                Console::info("  A beat grid Seabass wrote is not kept, locked or not. To have it back, copy it from "
-                              "rekordbox again, or");
-                Console::info("  use Analyse Again where Seabass analysed the track itself.");
+                Console::info("  A beat grid Seabass wrote is not kept, locked or not; an analysis kept before it was "
+                              "written stays. To have");
+                Console::info("  the beat grid back, copy it from rekordbox again, or use Analyse Again where Seabass "
+                              "analysed the track itself.");
             }
             if (m.unreadableNotKept > 0) {
                 Console::info("  Beat data that cannot be read is not kept where an analysis was kept before: that one "
@@ -3054,6 +3055,10 @@ int runEngineAnalysisWayBack(const seabass::application::BeatGridCopyPlan &plan,
                                           + (preview.mark.seabassGridNotKept > 0
                                                  ? " (" + std::to_string(preview.mark.seabassGridNotKept)
                                                        + " with one Seabass wrote, which is not kept)"
+                                                 : std::string())
+                                          + (preview.mark.unreadableNotKept > 0
+                                                 ? " (" + std::to_string(preview.mark.unreadableNotKept)
+                                                       + " that cannot be read, which is not kept)"
                                                  : std::string())
                                     : std::string())
                              + "?")) {
@@ -3467,6 +3472,14 @@ int runCopyBeatGridsCommand(const std::optional<std::string> &rekordboxPathArg,
                 line("rows completed:", all.completedRows, true);
                 line("Engine's own analysis kept:", all.keptEngineAnalyses);
             }
+        }
+        if (r.cannotKeep > 0 || all.waveforms.cannotKeep > 0) {
+            Console::info("  An analysis that cannot be kept on the stick first is not replaced: the file is not on this "
+                          "stick, what was");
+            Console::info("  kept of it before cannot be read, or the beat grid moved on the player does not fit what was "
+                          "kept.");
+            Console::info("  To see which it is, and what to do, run copy-beatgrids --let-player-analyse "
+                          "--overwrite-engine-edits --dry-run.");
         }
         if (r.barBreaks > 0) {
             Console::info("  " + std::to_string(r.barBreaks)

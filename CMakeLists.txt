@@ -9185,7 +9185,7 @@ foreach(_case sync_onelibrary_fails sync_mirror_fails sync_onelibrary_row_fails 
         consolidate_room_to_the_byte consolidate_one_byte_short
         consolidate_engine_fails_after_rekordbox consolidate_engine_refused_after_rekordbox consolidate_two_sticks
         copy_grids_record_fails copy_grids_row_fails copy_grids_no_room let_player_analyse_fails
-        let_player_analyse_locked)
+        let_player_analyse_locked let_player_analyse_moved_then_waveform)
     add_test(NAME cli_put_back_${_case} COMMAND cli_put_back_test ${CMAKE_SOURCE_DIR}/tests/fixtures ${_case})
     # A bare flag with no PATH would look for a real stick.
     set_tests_properties(cli_put_back_${_case} PROPERTIES

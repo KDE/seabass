@@ -341,6 +341,10 @@ class BeatGridsController : public QObject
     Q_PROPERTY(int restorableCount READ restorableCount NOTIFY summaryChanged)
     Q_PROPERTY(int analysedTickedCount READ analysedTickedCount NOTIFY summaryChanged)
     Q_PROPERTY(QString engineAnalysisText READ engineAnalysisText NOTIFY summaryChanged)
+    // What Let the Player Analyse Again keeps and does not keep of the
+    // ticked tracks engineAnalysisText counts, why it cannot take some, and
+    // the ways back; empty when there is nothing to add.
+    Q_PROPERTY(QString engineAnalysisTip READ engineAnalysisTip NOTIFY summaryChanged)
     Q_PROPERTY(bool canRestore READ canRestore NOTIFY summaryChanged)
     Q_PROPERTY(bool canLetPlayerAnalyse READ canLetPlayerAnalyse NOTIFY summaryChanged)
     // Of the ticked tracks, those the player can be asked to analyse again
@@ -434,6 +438,7 @@ public:
     int restorableCount() const { return m_summary.restorable; }
     int analysedTickedCount() const { return m_summary.analysed; }
     QString engineAnalysisText() const { return m_summary.engineAnalysisText; }
+    QString engineAnalysisTip() const { return m_summary.engineAnalysisTip; }
     bool canRestore() const;
     bool canLetPlayerAnalyse() const;
     int editedTickedCount() const { return static_cast<int>(m_summary.edited.size()); }
@@ -710,6 +715,7 @@ private:
         // By what stands in the way, with the first one's reason.
         std::map<application::LetPlayerAnalyseResult::Obstacle, std::pair<int, QString>> cannotKeepFirst;
         QString engineAnalysisText;
+        QString engineAnalysisTip;
         QVariantList groups;
         QString text;
         QString leftAloneText;

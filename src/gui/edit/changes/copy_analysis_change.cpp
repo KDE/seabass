@@ -1448,9 +1448,11 @@ QString analysisSummaryNote(const AnalysisNoteCounts &c)
     if (c.cannotKeep > 0) {
         alone << counted(c.cannotKeep,
                          QStringLiteral("one track whose own Engine analysis could not be kept first (its file "
-                                        "not under the stick's root, or what was kept of it before unreadable)"),
+                                        "not under the stick's root, or what was kept of it before unreadable or not "
+                                        "fitting the beat grid moved on the player)"),
                          QStringLiteral("tracks whose own Engine analysis could not be kept first (their files not "
-                                        "under the stick's root, or what was kept of them before unreadable)"));
+                                        "under the stick's root, or what was kept of them before unreadable or not "
+                                        "fitting the beat grid moved on the player)"));
     }
     for (const auto &[why, n] : c.other) {
         alone << counted(n, QStringLiteral("one track"), QStringLiteral("tracks")) + QStringLiteral(" (") + why
@@ -1461,6 +1463,113 @@ QString analysisSummaryNote(const AnalysisNoteCounts &c)
     }
     return sentences.join(QLatin1Char(' '));
 }
+
+QStringList playerAnalysisNotes(const std::vector<PlayerAnalysisNote> &tracks)
+{
+    using Result = application::LetPlayerAnalyseResult;
+    struct Group
+    {
+        QStringList names;
+        QString firstReason;
+    };
+    Group setOnPlayer;
+    std::map<Result::Obstacle, Group> cannotKeep;
+    Group seabassGrid;
+    Group unreadable;
+    for (const PlayerAnalysisNote &track : tracks) {
+        Group &group = track.result.outcome == Result::Outcome::GridSetOnPlayer ? setOnPlayer
+            : track.result.outcome == Result::Outcome::CannotKeep             ? cannotKeep[track.result.obstacle]
+            : track.result.notKept == Result::NotKept::SeabassGrid            ? seabassGrid
+                                                                              : unreadable;
+        if (group.names.isEmpty()) {
+            group.firstReason = QString::fromStdString(track.result.reason);
+        }
+        group.names << track.track;
+    }
+    const auto counted = [](const Group &group, const QString &one, const QString &many) {
+        return (group.names.size() == 1 ? one : QStringLiteral("%1 %2").arg(group.names.size()).arg(many)).arg(namedTracks(group.names));
+    };
+    QStringList notes;
+    // Found only at the save: the stick may have been in a player since the
+    // page looked.
+    if (!setOnPlayer.names.isEmpty()) {
+        notes << counted(setOnPlayer, QStringLiteral("%1 was left alone: ") + setOnPlayer.firstReason
+                             + QStringLiteral(", which was not so when it was staged. To have the player analyse it all "
+                                              "the same, include it on the Beat Grids & Waveforms page."),
+                         QStringLiteral("tracks were left alone, their beat grids locked, moved on the player or "
+                                        "unreadable, which was not so when they were staged: %1. To have the player "
+                                        "analyse them all the same, include them on the Beat Grids & Waveforms page."));
+    }
+    for (const auto &[obstacle, group] : cannotKeep) {
+        notes << counted(group,
+                         QStringLiteral("%1 was left alone, because the analysis it has could not be put back later: "),
+                         QStringLiteral("tracks were left alone, because the analysis they have could not be put back "
+                                        "later: %1. The first: "))
+                + group.firstReason + QStringLiteral(". ")
+                + QString::fromStdString(application::cannotKeepAdvice(obstacle));
+    }
+    if (!seabassGrid.names.isEmpty()) {
+        notes << counted(seabassGrid,
+                         QStringLiteral("%1 is left for the player to analyse. Its beat grid was one Seabass wrote, so it "
+                                        "is not kept. To have it back, copy it from rekordbox again, or use Analyse Again "
+                                        "where Seabass analysed the track itself."),
+                         QStringLiteral("tracks are left for the player to analyse whose beat grids Seabass wrote, so "
+                                        "those are not kept: %1. To have them back, copy them from rekordbox again, or "
+                                        "use Analyse Again where Seabass analysed the track itself."));
+    }
+    if (!unreadable.names.isEmpty()) {
+        notes << counted(unreadable,
+                         QStringLiteral("%1 is left for the player to analyse. Its beat grid could not be read, so it is "
+                                        "not kept; the analysis kept before stays, and can be put back until the player "
+                                        "has analysed the track."),
+                         QStringLiteral("tracks are left for the player to analyse whose beat grids could not be read, so "
+                                        "those are not kept: %1. The analyses kept before stay, and can be put back until "
+                                        "the player has analysed the tracks."));
+    }
+    return notes;
+}
+
+namespace
+{
+
+struct PlayerAnalysisSaveNotes
+{
+    std::map<QString, PlayerAnalysisNote> byId;
+};
+
+// Notes the track for the summary, which gets the notes once the save is over.
+void notePlayerAnalysis(SaveContext &ctx, const QString &changeId, PlayerAnalysisNote note)
+{
+    static const std::string key = "beat-grids:player-analysis-notes";
+    bool created = false;
+    auto &notes = ctx.sharedForWholeSave<PlayerAnalysisSaveNotes>(key, [&created]() {
+        created = true;
+        return std::make_unique<PlayerAnalysisSaveNotes>();
+    });
+    notes.byId[changeId] = std::move(note);
+    if (!created) {
+        return;
+    }
+    ctx.onAfterCommit([&ctx](const SaveContext::AfterCommit &after) {
+        const auto *saved = ctx.sharedForWholeSaveIfPresent<PlayerAnalysisSaveNotes>(key);
+        if (saved == nullptr) {
+            return;
+        }
+        std::vector<PlayerAnalysisNote> tracks;
+        // Skips included: those left alone.
+        for (const QString &changeId : after.appliedIds) {
+            if (const auto at = saved->byId.find(changeId); at != saved->byId.end()) {
+                tracks.push_back(at->second);
+            }
+        }
+        for (const QString &note : playerAnalysisNotes(tracks)) {
+            ctx.addSummaryNote(note);
+            ctx.log().record("beat grids: " + note.toStdString());
+        }
+    });
+}
+
+}  // namespace
 
 EngineAnalysisChange::EngineAnalysisChange(Kind kind, QString enginePath, std::string stickRoot,
                                            application::BeatGridCopyItem item, std::string overviewFile,
@@ -1579,28 +1688,9 @@ ChangeOutcome EngineAnalysisChange::apply(SaveContext &ctx)
         why = !result.reason.empty()                   ? result.reason
             : result.outcome == Outcome::NotAnalysed ? "the row is not analysed"
                                                       : "the Engine library is too old";
-        // Found only now (#633), the stick may have been in a player since
-        // the page looked: the track by name, not only in the log.
-        if (result.outcome == Outcome::GridSetOnPlayer) {
-            ctx.addSummaryNote(QStringLiteral("%1 was left alone: %2, which was not so when it was staged. To have the "
-                                              "player analyse it all the same, include it on the Beat Grids & Waveforms "
-                                              "page.")
-                                   .arg(subject(), QString::fromStdString(result.reason)));
-        } else if (result.outcome == Outcome::CannotKeep) {
-            ctx.addSummaryNote(QStringLiteral("%1 was left alone, because the analysis it has could not be put back "
-                                              "later: %2. %3")
-                                   .arg(subject(), QString::fromStdString(result.reason),
-                                        QString::fromStdString(application::cannotKeepAdvice(result.obstacle))));
-        } else if (done && result.notKept == application::LetPlayerAnalyseResult::NotKept::SeabassGrid) {
-            ctx.addSummaryNote(QStringLiteral("%1 is left for the player to analyse. Its beat grid was one Seabass wrote, "
-                                              "so it is not kept. To have it back, copy it from rekordbox again, or use "
-                                              "Analyse Again where Seabass analysed the track itself.")
-                                   .arg(subject()));
-        } else if (done && result.notKept == application::LetPlayerAnalyseResult::NotKept::UnreadableData) {
-            ctx.addSummaryNote(QStringLiteral("%1 is left for the player to analyse. Its beat grid could not be read, so "
-                                              "it is not kept; the analysis kept before stays, and can be put back until "
-                                              "the player has analysed the track.")
-                                   .arg(subject()));
+        if (result.outcome == Outcome::GridSetOnPlayer || result.outcome == Outcome::CannotKeep
+            || (done && result.notKept != application::LetPlayerAnalyseResult::NotKept::Nothing)) {
+            notePlayerAnalysis(ctx, id(), {subject(), result});
         }
     }
     const std::string what = m_kind == Kind::Restore ? "restored Engine's analysis of" : "marked for the player's analysis";

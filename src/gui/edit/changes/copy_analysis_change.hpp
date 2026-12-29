@@ -512,6 +512,17 @@ struct SyncAnalysisStaging
     static std::shared_ptr<application::TrackMetadataProbe> metadataProbe();
 };
 
+// What Let the Player Analyse Again did not do for a track of the save, or
+// did not keep of it (#633).
+struct PlayerAnalysisNote
+{
+    // As EngineAnalysisChange::subject() names the track.
+    QString track;
+    application::LetPlayerAnalyseResult result;
+};
+// Those of a whole save in words: one note a kind, however many tracks.
+QStringList playerAnalysisNotes(const std::vector<PlayerAnalysisNote> &tracks);
+
 // Beat Grids & Waveforms, one Engine row, the two ways back from a copy:
 //
 // - Restore: the player's own analysis kept on the stick, put back byte
@@ -531,6 +542,9 @@ struct SyncAnalysisStaging
 // CopyAnalysisChange: every stick file is backed up (or noted absent)
 // before it changes and protected for the change; the first change of the
 // batch declares m.db and the ledger.
+//
+// The summary has one note a kind of track, not one a track
+// (playerAnalysisNotes()).
 class EngineAnalysisChange : public PendingChange
 {
 public:

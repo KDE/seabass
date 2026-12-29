@@ -1594,15 +1594,17 @@ TestCase {
         compare(box.visible, true);
         compare(box.checked, false, "off by default");
         compare(box.text, "Also Analyse Again 3 Tracks with Locked (Hand-Edited) Beat Grids");
-        compare(label.text, "3 ticked tracks have a beat grid locked or moved on the player. Let the Player Analyse "
-                + "Again leaves them alone, unless you include them below. Their analysis is then kept on the stick "
-                + "first, and can be put back until the player has analysed them.");
+        compare(label.text, "Let the Player Analyse Again leaves 3 ticked tracks alone: their beat grid is locked or "
+                + "moved on the player.");
+        compare(o.c.engineAnalysisTip, "What was analysed or moved on the player is kept on the stick first, and can be "
+                + "put back until the player has analysed the track.");
         verify(waitForPolish(o.page.Window.window));
         compare(box.mapToItem(o.page, 0, 0).x, Theme.pageMargin, "on the page's left line");
         clickOn(box);
         compare(o.c.includeEditedGrids, true);
         compare(button.enabled, true);
-        verify(label.text.indexOf("Let the Player Analyse Again includes them.") > 0, label.text);
+        compare(label.text, "Let the Player Analyse Again includes 3 ticked tracks whose beat grid is locked or moved on "
+                + "the player.");
 
         // More locked tracks ticked: the answer was for three.
         clickPlaylistBox(o.page, "T73 Renamed");
@@ -1644,16 +1646,55 @@ TestCase {
         compare(o.c.tickedCount, 3, "the ticks stay");
         compare(o.c.editedTickedCount, 3);
         const label = findChild(o.page, "engineAnalysisLabel");
-        verify(label.text.indexOf("3 of them have a beat grid Seabass wrote. That grid is not kept") > 0, label.text);
-        verify(label.text.indexOf("is then kept on the stick first") < 0, label.text);
+        verify(label.text.endsWith(" Not kept for putting back: 3 beat grids Seabass wrote."), label.text);
+        verify(label.text.split(". ").length <= 4, "four sentences at most: " + label.text);
+        verify(o.c.engineAnalysisTip.indexOf("copy it from rekordbox again") > 0, o.c.engineAnalysisTip);
+        verify(o.c.engineAnalysisTip.indexOf("is kept on the stick first") < 0, o.c.engineAnalysisTip);
         clickOn(findChild(o.page, "includeEditedCheckBox"));
         clickOn(findChild(o.page, "letPlayerAnalyseButton"));
         compare(o.c.stagedCount, 3);
         const saved = finished(session, () => session.save(), "marking");
         compare(saved.error, "", JSON.stringify(saved));
         compare(saved.written, 3);
-        compare(String(saved.notes).split("Its beat grid was one Seabass wrote").length, 4, "each named: " + saved.notes);
+        const notes = String(saved.notes);
+        verify(notes.indexOf("3 tracks are left for the player to analyse whose beat grids Seabass wrote") >= 0, notes);
+        compare(notes.split("Seabass wrote").length, 2, "said once for all three: " + notes);
         compare(stickFixture.keptEngineAnalyses(stick), 3, "the player's own from before the copy stay");
+    }
+
+    // #633: copied, then the grid of N1 moved on the player, then copied
+    // again, which leaves that grid and writes N1's waveform. The page says
+    // its grid is kept, and it is: analysed again and restored, N1 has it.
+    function test_aGridMovedBeforeAWaveformCopyIsKept() {
+        const stick = t73();
+        const o = openOn(stick);
+        const session = copyT73New(o);
+        const save = (button, count, what) => {
+            clickOn(findChild(o.page, button));
+            compare(o.c.stagedCount, count, what);
+            const saved = finished(session, () => session.save(), what);
+            compare(saved.error, "", JSON.stringify(saved));
+            compare(saved.written, count, JSON.stringify(saved));
+            waitSettled(o.c, "worked out again after " + what);
+            tryVerify(() => !findChild(o.page, "writeProgressDialog").visible, 10000, "the save's progress is gone");
+            return saved;
+        };
+        const moved = stickFixture.moveEngineGridAndDropOverviewFile(stick, 13);
+        verify(moved > 0, "N1's grid is moved, and its overview file gone: " + moved);
+        o.c.load(o.page.rekordboxPath, o.page.enginePath);
+        tryVerify(() => o.c.loaded && !o.c.loading, 120000, "the libraries are read again");
+        waitSettled(o.c);
+        compare(o.c.tracksToWrite, 1, "N1's waveform only");
+        save("stageButton", 1, "the second copy");
+        compare(stickFixture.engineGridStart(stick, 13), moved, "the moved grid is left");
+        compare(o.c.editedTickedCount, 1);
+        compare(findChild(o.page, "engineAnalysisLabel").text.indexOf("Not kept"), -1);
+        verify(o.c.engineAnalysisTip.indexOf("is kept on the stick first") > 0, o.c.engineAnalysisTip);
+        clickOn(findChild(o.page, "includeEditedCheckBox"));
+        const marked = save("letPlayerAnalyseButton", 3, "the marking");
+        compare(String(marked.notes).indexOf("not kept"), -1, marked.notes);
+        save("restoreButton", 3, "the restore");
+        compare(stickFixture.engineGridStart(stick, 13), moved, "the grid the DJ moved is back");
     }
 
     // #633: locked in a player between staging and saving. The save reads
@@ -1661,18 +1702,22 @@ TestCase {
     function test_aGridLockedAfterStagingIsLeftAlone() {
         const stick = t73();
         const o = openOn(stick);
-        clickPlaylistBox(o.page, "T73 Folder/T73 New");
+        for (let i = 0; i < o.c.tracks.count; ++i) {
+            o.c.setTicked(o.c.tracks.get(i).rekordboxId, true);
+        }
         waitSettled(o.c);
         compare(o.c.editedTickedCount, 0);
         compare(findChild(o.page, "includeEditedCheckBox").visible, false, "no such grid, no box");
         clickOn(findChild(o.page, "letPlayerAnalyseButton"));
-        compare(o.c.stagedCount, 3);
+        compare(o.c.stagedCount, 5, "every analysed track");
         compare(stickFixture.lockAnalysedEngineBeatGrids(stick), 5);
         const session = EditSessionRegistry.sessionFor(o.libraryId);
         const saved = finished(session, () => session.save(), "marking");
         compare(saved.error, "", JSON.stringify(saved));
-        compare(saved.skipped, 3, JSON.stringify(saved));
-        verify(JSON.stringify(saved).indexOf("its beat grid is locked on the player") > 0, JSON.stringify(saved));
+        compare(saved.skipped, 5, JSON.stringify(saved));
+        const notes = String(saved.notes);
+        compare(notes.split("left alone").length, 2, "one note for all five: " + notes);
+        verify(notes.indexOf("5 tracks were left alone") >= 0 && notes.indexOf(" and 2 more. ") > 0, notes);
         compare(stickFixture.engineAnalysisRows(stick).analysed, 5, "every analysis is still there");
         compare(stickFixture.keptEngineAnalyses(stick), 0);
     }

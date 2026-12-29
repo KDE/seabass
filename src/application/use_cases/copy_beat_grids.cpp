@@ -590,9 +590,10 @@ std::string cannotKeepAdvice(LetPlayerAnalyseResult::Obstacle obstacle)
     case Obstacle::NewerSeabass:
         return "Use that newer Seabass for this stick, or update this one.";
     case Obstacle::FileElsewhere:
-        return "Export the track to this stick, then try again.";
+        return "To have it on this stick, export it there from rekordbox, then use Sync after rekordbox Export.";
     case Obstacle::GridDoesNotFit:
-        return "Have the player analyse it from the player itself.";
+        return "To have it analysed again all the same, start the analysis on the player itself: the beat grid moved "
+               "there is lost then.";
     case Obstacle::Stick:
     case Obstacle::None:
         break;
@@ -619,6 +620,7 @@ LetPlayerAnalyseCounts letPlayerAnalyseAgain(const BeatGridCopyPlan &plan, Analy
         try {
             LetPlayerAnalyseOptions mark = options;
             mark.ownGridFingerprint.reset();
+            mark.rekordboxFile = item.filePath;
             if (const auto own = ledger.find(item.ledgerKey); !item.ledgerKey.empty() && own != ledger.end()) {
                 mark.ownGridFingerprint = own->second;
             }

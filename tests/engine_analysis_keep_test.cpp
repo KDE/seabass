@@ -68,7 +68,11 @@
 //    grid the DJ moved on Seabass's copy goes into the kept original. A grid
 //    Seabass wrote, locked since, is said not to be kept (a copied one, and
 //    a row Seabass completed), and no kept original gives way to it; so is
-//    beat data that cannot be read, which is asked about too.
+//    beat data that cannot be read, which is asked about too. A copy that
+//    writes only the waveform of a row whose grid the DJ moved puts that
+//    grid into the kept original first, so Restore and Let the Player
+//    Analyse Again bring it back; where it does not fit, the waveform is not
+//    written; a grid that is rekordbox's is not taken for the DJ's.
 //
 // usage: engine_analysis_keep_test <tests/fixtures>
 
@@ -1953,6 +1957,122 @@ int main(int argc, char **argv)
             const auto kept = store.find("k13");
             check(kept.status == Status::Found && kept.entry.original == (keptBefore ? player : before),
                   tag + "what is kept");
+        }
+        // k. Copied, moved on the player, then a copy that leaves the grid and
+        //    writes the waveform: the kept original has the DJ's grid by then.
+        //    `recordedAsOurs`: the entry as Seabass wrote it before the fix,
+        //    the row with the DJ's grid in it recorded as Seabass's own.
+        AnalysisImportOptions copyAgain = keyed("k13");
+        const auto movedThenWaveform = [&](const Stick &stick, StickKeptEngineAnalysisStore &store,
+                                           LibdjinteropEngineCueWriter &writer, bool recordedAsOurs,
+                                           const std::string &tag) {
+            const EngineAnalysisColumns player = snapshot(stick, 13);
+            copyAgain.ownGridFingerprint = writer.importAnalysis("13", first, keyed("k13")).grid.gridFingerprint;
+            moveGrid(stick);
+            const EngineAnalysisColumns moved = snapshot(stick, 13);
+            const auto r = writer.importAnalysis("13", second, copyAgain);
+            check(r.grid.outcome == Outcome::RowEditedOnEngine && r.waveform == Waveform::Written && r.keptEngineAnalysis,
+                  tag + "the waveform is written, the grid left and kept");
+            check(snapshot(stick, 13).beatData == moved.beatData, tag + "the row's grid is untouched");
+            auto entry = store.find("k13").entry;
+            check(blobOf(entry.original).adjusted_beat_grid == blobOf(moved).adjusted_beat_grid
+                      && blobOf(entry.original).default_beat_grid == blobOf(player).default_beat_grid
+                      && entry.original.trackData == player.trackData
+                      && entry.original.overviewWaveFormData == player.overviewWaveFormData
+                      && entry.original.overviewFile == player.overviewFile,
+                  tag + "the kept original has the DJ's grid, the rest as it was");
+            const std::string dj = engineGridFingerprint(moved);
+            check(std::find(entry.seabassGrids.begin(), entry.seabassGrids.end(), dj) == entry.seabassGrids.end(),
+                  tag + "never recorded as a grid of Seabass's");
+            if (recordedAsOurs) {
+                entry.original = player;
+                store.keep(entry);
+            }
+            return blobOf(moved).adjusted_beat_grid;
+        };
+        {
+            const std::string tag = "17k (restore). ";
+            const Stick stick = freshStick("waveform-only-restore");
+            StickKeptEngineAnalysisStore store(stick.root);
+            auto writer = writerFor(stick, store);
+            const EngineAnalysisColumns player = snapshot(stick, 13);
+            const auto dj = movedThenWaveform(stick, store, writer, false, tag);
+            check(writer.restoreEngineAnalysis("13", "k13", {}, application::CuesToMeasure::notChecked("test")).outcome
+                      == Restore::Restored,
+                  tag + "it goes back");
+            const EngineAnalysisColumns back = snapshot(stick, 13);
+            check(blobOf(back).adjusted_beat_grid == dj && back.trackData == player.trackData
+                      && back.overviewWaveFormData == player.overviewWaveFormData && back.overviewFile == player.overviewFile,
+                  tag + "the player's analysis, with the grid the DJ moved");
+        }
+        for (const bool recordedAsOurs : {false, true}) {
+            const std::string tag = recordedAsOurs ? "17k (recorded before the fix). " : "17k. ";
+            const Stick stick = freshStick(recordedAsOurs ? "waveform-only-old-record" : "waveform-only-analyse");
+            StickKeptEngineAnalysisStore store(stick.root);
+            auto writer = writerFor(stick, store);
+            const auto dj = movedThenWaveform(stick, store, writer, recordedAsOurs, tag);
+            LetPlayerAnalyseOptions options = lookIncluded;
+            options.ownGridFingerprint = copyAgain.ownGridFingerprint;
+            const auto said = writer.letPlayerAnalyseAgain("13", "k13", options);
+            check(said.outcome == Mark::Marked && said.gridMoved && said.notKept == NotKept::Nothing,
+                  tag + "the preview says all of it is kept");
+            options.previewOnly = false;
+            const auto r = writer.letPlayerAnalyseAgain("13", "k13", options);
+            check(r.outcome == Mark::Marked && r.notKept == NotKept::Nothing, tag + "and so does the write: " + r.reason);
+            const auto kept = store.find("k13");
+            check(kept.status == Status::Found && blobOf(kept.entry.original).adjusted_beat_grid == dj, tag + "and it is");
+        }
+
+        // l. The kept original has no beat data the DJ's grid fits: the
+        //    waveform is not written, in a preview as in the write.
+        {
+            const Stick stick = freshStick("waveform-only-does-not-fit");
+            StickKeptEngineAnalysisStore store(stick.root);
+            auto writer = writerFor(stick, store);
+            AnalysisImportOptions options = keyed("k13");
+            options.ownGridFingerprint = writer.importAnalysis("13", first, keyed("k13")).grid.gridFingerprint;
+            auto entry = store.find("k13").entry;
+            auto beat = blobOf(entry.original);
+            beat.sample_rate *= 2.0;
+            const auto encoded = beat.to_blob();
+            entry.original.beatData = application::EngineSqlValue::ofBlob(
+                std::string(reinterpret_cast<const char *>(encoded.data()), encoded.size()));
+            store.keep(entry);
+            moveGrid(stick);
+            const EngineAnalysisColumns before = snapshot(stick, 13);
+            for (const bool preview : {true, false}) {
+                options.previewOnly = preview;
+                const auto r = writer.importAnalysis("13", second, options);
+                check(r.waveform == Waveform::CannotKeepEngines && r.grid.outcome == Outcome::RowEditedOnEngine,
+                      std::string("17l. ") + (preview ? "the preview" : "the write") + " leaves the waveform");
+            }
+            check(snapshot(stick, 13) == before && store.find("k13").entry == entry, "17l. nothing is written");
+        }
+
+        // m. The row's grid is rekordbox's, and neither the ledger nor the
+        //    entry knows it, on a row changed since: the kept original, with
+        //    a grid the DJ moved in it, does not give way to it.
+        for (const bool grids : {true, false}) {
+            const std::string tag = grids ? "17m. " : "17m (waveforms alone). ";
+            const Stick stick = freshStick(grids ? "waveform-only-same-grid" : "waveform-only-same-grid-not-asked");
+            StickKeptEngineAnalysisStore store(stick.root);
+            auto writer = writerFor(stick, store);
+            moveGrid(stick);
+            const EngineAnalysisColumns player = snapshot(stick, 13);
+            AnalysisImportOptions options = keyed("k13");
+            options.overwriteEngineEdits = true;
+            writer.importAnalysis("13", first, options);
+            auto entry = store.find("k13").entry;
+            check(entry.original == player, tag + "the DJ's grid is kept");
+            entry.seabassGrids = {std::string(64, 'a')};
+            store.keep(entry);
+            exec(stick.mdb, "UPDATE Track SET key = 11 WHERE id = 13");
+            fs::remove(stick.library / pathFromUtf8(overviewPath(13)));
+            options.overwriteEngineEdits = false;
+            options.grids = grids;
+            const auto r = writer.importAnalysis("13", first, options);
+            check(r.waveform == Waveform::Written, tag + "the overview file is put right");
+            check(store.find("k13").entry.original == player, tag + "the kept original stays");
         }
         std::cout << "case 17 (#633: Let the Player Analyse Again keeps first, and leaves the DJ's grids) done\n";
     }

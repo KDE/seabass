@@ -184,6 +184,7 @@
 #include <sqlite3.h>
 #include <iterator>
 #include "../engine_rates_fixture.hpp"
+#include "../moved_grid_fixture.hpp"
 #include "../folder_music_fixture.hpp"
 #include "../twin_files_fixture.hpp"
 #include "infrastructure/long_paths.hpp"
@@ -2553,6 +2554,29 @@ public:
         }
         sqlite3_close(db);
         return changed;
+    }
+
+    // A stick copy's Engine row as after a DJ moved its beat grid on the
+    // player, and its overview file gone, so that the next copy writes that
+    // file and leaves the grid (moved_grid_fixture.hpp). Where the grid
+    // starts then, in samples; -1 on failure.
+    Q_INVOKABLE double moveEngineGridAndDropOverviewFile(const QString &stickRoot, int id)
+    {
+        try {
+            const auto library = seabass::pathFromUtf8(stickRoot.toStdString()) / "Engine Library";
+            seabass::testing::moveGridOnPlayer(library, id, 4000.0);
+            return seabass::testing::removeOverviewFile(library, id) ? seabass::testing::gridStartOf(library, id) : -1.0;
+        } catch (const std::exception &) {
+            return -1.0;
+        }
+    }
+    Q_INVOKABLE double engineGridStart(const QString &stickRoot, int id) const
+    {
+        try {
+            return seabass::testing::gridStartOf(seabass::pathFromUtf8(stickRoot.toStdString()) / "Engine Library", id);
+        } catch (const std::exception &) {
+            return -1.0;
+        }
     }
 
     // One analysed Engine row's beat grid locked, the one with the lowest
