@@ -2564,6 +2564,11 @@ int main()
             }
             // The newest first: ANLZ0000.EXT, then this one.
             backups.push_back(saved.backups.back());
+            if (one.created) {
+                // As an import has it: a library its save did not back up is
+                // looked into (#640), and this one does not read.
+                backups.insert(backups.begin(), saved.backups.front());
+            }
             fs::last_write_time(file, fs::file_time_type::clock::now()
                                           + (one.ahead ? std::chrono::minutes(24 * 60) : -std::chrono::minutes(1)));
             bool wrote = false;

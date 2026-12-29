@@ -569,6 +569,16 @@ struct Stick
         return runSaveLoop(changes, ctx);
     }
     bool before() const { return read(pdb) == "pdb before" && read(db) == dbBefore; }
+
+    // `change`, in a save that backs up both libraries as an import does: an
+    // undo that removes a song looks into every library its save did not
+    // back up (#640), and these two do not read.
+    std::vector<std::shared_ptr<PendingChange>> withLibraries(std::shared_ptr<PendingChange> change) const
+    {
+        const auto nothing = [](SaveContext &) { return ChangeOutcome::success(); };
+        return {std::move(change), std::make_shared<ScriptedChange>("the pdb", "rekordbox", pathToUtf8(pdb), nothing),
+                std::make_shared<ScriptedChange>("the db", "engine", pathToUtf8(db), nothing)};
+    }
 };
 
 // A pull: what is on the stick goes from `from` to `to`. Not the folder
@@ -1549,7 +1559,7 @@ int main()
                     private:
                         fs::path m_created;
                     };
-                    const SaveLoopResult saved = stick.save({std::make_shared<Creates>(file, [&](SaveContext &ctx) {
+                    const auto creates = std::make_shared<Creates>(file, [&](SaveContext &ctx) {
                         write(file, ours);
                         if (song) {
                             ctx.noteWrittenFile(pathToUtf8(file), infrastructure::hashing::toHex(infrastructure::hashing::Sha256::of(ours)), {});
@@ -1559,7 +1569,8 @@ int main()
                             return ChangeOutcome::failure("refused on purpose");
                         }
                         return ChangeOutcome::success();
-                    })});
+                    });
+                    const SaveLoopResult saved = undoes && song ? stick.save(stick.withLibraries(creates)) : stick.save({creates});
                     const std::string what = std::string(undoes ? "undo" : "rollback") + " removes " + name + ", opened before try "
                                              + std::to_string(nth) + ", for " + std::to_string(tries) + " more: ";
                     SaveLoopResult result = saved;
@@ -1635,10 +1646,12 @@ int main()
                 write(file, "before");
             }
             const std::string what = std::string("undo ") + (removes ? "removes " : "puts back ") + name + ", open all along: ";
-            const SaveLoopResult saved = stick.save({std::make_shared<ScriptedChange>("writes", "engine", pathToUtf8(file), [&](SaveContext &) {
+            const auto writes = std::make_shared<ScriptedChange>("writes", "engine", pathToUtf8(file), [&](SaveContext &) {
                 write(file, "after!");
                 return ChangeOutcome::success();
-            })});
+            });
+            const bool newSong = removes && std::string_view(name).ends_with(".mp3");
+            const SaveLoopResult saved = newSong ? stick.save(stick.withLibraries(writes)) : stick.save({writes});
             check(saved.error.isEmpty() && !saved.backups.empty(), what + "saved: " + saved.error.toStdString());
             int asked = 0;
             bool undoing = false;

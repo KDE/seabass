@@ -137,6 +137,12 @@ private:
     // when the undo may go on. `librariesOnly`: asks the databases and the
     // logs beside them alone, for the second look after the copying.
     std::optional<ChangeOutcome> refusalOverNewerWork(SaveContext &ctx, bool librariesOnly = false) const;
+    // Refuses while a library on the stick that is not in the records lists a
+    // song this undo would remove, or cannot be read (#640): one made since,
+    // or changed by another program. The offer stays. `read`: the stamps of
+    // the libraries looked at so far; one still as it was is not read again.
+    using LibrariesRead = std::map<std::string, infrastructure::StickDatabaseStamp>;
+    std::optional<ChangeOutcome> refusalOverOtherLibraries(SaveContext &ctx, LibrariesRead &read) const;
     // The same after a cut-off run (compareAfterCutOff()), and after a finished
     // save when files do not read (#519) or could not be copied aside before
     // the undo writes (#527). A file that is
