@@ -594,6 +594,13 @@ public:
     // not in the place they have on the stick.
     Q_INVOKABLE void setPendingEdits(const QVariantMap &additions, const QVariantMap &moves,
                                      const QVariantMap &addedAgain = QVariantMap());
+    // The moves that put these rows of the playlist shown, in this order,
+    // together before the row at `gap` of the list (its count: at the end),
+    // in the order to stage them: [{filePath, title, toIndex}], toIndex -1
+    // for one that needs none. A move of one of them staged before is
+    // replaced by its new one, so the places are counted without it. Empty
+    // when none of them can be placed.
+    Q_INVOKABLE QVariantList movesToGap(const QStringList &sourceIds, int gap) const;
     // The track import's staged batch, as TrackImportController::
     // stagedImport has it ({revision, playlist, atIndex, rows, landed}),
     // shown until Save: each new track as a row of its own, flagged
@@ -852,13 +859,23 @@ private:
     // inPlace: the same tracks with more in them, see
     // TrackListModel::updateTracks().
     void applyFilters(bool inPlace = false);
+    // A row of the playlist shown (m_orderBeforeMoves).
+    struct PlacedRow
+    {
+        std::string sourceId;
+        std::string filePath;
+        std::string title;
+    };
     // The adds and moves staged for a playlist (scanned path, and the name
     // it is shown under while a rename is staged) applied to its rows, as
     // Browse and the playlist popup show them; the rows staged in or moved
     // are put in the two sets.
     void applyStagedPlaylistEdits(std::vector<domain::Track> &result, const QString &scannedFilter,
                                   const QString &shownName, std::set<std::string> &pendingAdditions,
-                                  std::set<std::string> &pendingMoves) const;
+                                  std::set<std::string> &pendingMoves,
+                                  std::vector<PlacedRow> *beforeMoves = nullptr) const;
+    // The moves staged for a playlist, under either name, in their order.
+    QVariantList stagedMovesIn(const QString &scannedFilter, const QString &shownName) const;
     void onTracksRead(std::shared_ptr<ScanTaskResult> result);
     void onScanFinished();
     // Both publications and the task's failures end here.
@@ -971,6 +988,9 @@ private:
     QVariantMap m_pendingAdditions;
     QVariantMap m_pendingMoves;
     QVariantMap m_pendingAddedAgain;
+    // The playlist shown, whole and in its order, with what is staged into
+    // it, before any staged move (movesToGap()).
+    std::vector<PlacedRow> m_orderBeforeMoves;
     // The track import's rows (setStagedImport()), read once per change:
     // the landed ones first, then the batch's, in the save's order.
     struct ImportRow

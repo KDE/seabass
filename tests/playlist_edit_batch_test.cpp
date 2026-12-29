@@ -2788,6 +2788,102 @@ int main(int argc, char **argv)
     }
     std::cout << "case 21 (the genre of 500 tracks) OK" << std::endl;
 
+    // 22. Several moved within their playlist: one look, one step, in this
+    //     order; the same after a crash; and saved in every library.
+    for (const bool crash : {false, true}) {
+        const std::string what = crash ? "22, after a crash" : "22";
+        const Stick stick = makeStick(pdbFixtures, olFixture);
+        const auto moves = [&](const std::vector<std::pair<std::string, int>> &places) {
+            QVariantList list;
+            for (const auto &[name, place] : places) {
+                list << QVariantMap{{QStringLiteral("filePath"), QString::fromStdString(stick.file(name))},
+                                    {QStringLiteral("title"), QString::fromStdString("Tone " + name)},
+                                    {QStringLiteral("toIndex"), place}};
+            }
+            return list;
+        };
+        const auto id = [&](const std::string &name) { return MoveInPlaylistChange::idFor("Q1", stick.file(name)); };
+        const QString list = QStringLiteral("Q1");
+        auto edits = std::make_unique<PlaylistEditController>();
+        waitStaged(*edits, edits->moveTracksInPlaylist(stick.pioneer, stick.engine, list, moves({{"a01", 4}, {"a02", 4}}), {list}),
+                   what + ": to the end");
+        checkPending(stick, {id("a01"), id("a02")}, what + ": both");
+        // Again: a05 and a01 to the top, a02 is said to need no move. Its
+        // own from before goes, a01's is replaced.
+        QSignalSpy told(edits.get(), &PlaylistEditController::pendingChanged);
+        waitStaged(*edits,
+                   edits->moveTracksInPlaylist(stick.pioneer, stick.engine, list,
+                                               moves({{"a05", 0}, {"a03", 1}, {"a01", 2}, {"a02", -1}}), {list}),
+                   what + ": to the top");
+        const QStringList wanted{id("a05"), id("a03"), id("a01")};
+        checkPending(stick, wanted, what + ": staged again");
+        check(told.count() == 1 && edits->lookupsStarted() == 2, what + ": one look and told once each time");
+        check(edits->pendingMoves().value(list).toList().size() == 3, what + ": shown so");
+        if (crash) {
+            edits.reset();
+            sessionOf(stick)->discard();
+            edits = std::make_unique<PlaylistEditController>();
+            QSignalSpy kept(edits.get(), &PlaylistEditController::leftOverEditsKept);
+            check(edits->keepLeftOverEdits(stick.pioneer, stick.engine), what + ": kept again");
+            check(QTest::qWaitFor([&]() { return kept.count() > 0; }, 120000), what + ": it ends");
+            check(kept.first().at(0).toInt() == 3 && edits->lookupsStarted() == 1, what + ": one look for all");
+            checkPending(stick, wanted, what + ": in the same order");
+        }
+        save(stick, what);
+        const Names order{"a05", "a03", "a01", "a02", "a04"};
+        checkHolds(stick, "Q1", "Q1", order, order, what);
+    }
+    // One of them goes with its file: none is moved, and it says which.
+    {
+        const Stick stick = makeStick(pdbFixtures, olFixture);
+        PlaylistEditController edits;
+        waitStaged(edits, edits.deleteTracks(stick.pioneer, stick.engine, stick.tracks({"a03"})), "22: a delete");
+        const QStringList before = sessionOf(stick)->pendingIds();
+        QVariantList tracks = stick.tracks({"a01", "a03"});
+        for (QVariant &track : tracks) {
+            QVariantMap move = track.toMap();
+            move.insert(QStringLiteral("toIndex"), 4);
+            track = move;
+        }
+        check(!edits.moveTracksInPlaylist(stick.pioneer, stick.engine, QStringLiteral("Q1"), tracks, {QStringLiteral("Q1")}),
+              "22: refused");
+        check(edits.errorMessage().contains(QStringLiteral("Tone a03"))
+                  && edits.errorMessage().endsWith(QStringLiteral("So none of the 2 tracks is moved.")),
+              "22: it says so: " + edits.errorMessage().toStdString());
+        checkPending(stick, before, "22: nothing more is staged");
+        sessionOf(stick)->discard();
+    }
+    // 100 of 1000: staged at once. How long Save takes is printed, for
+    // whoever reads this: each move writes the playlist.
+    {
+        const Stick stick = makeLargeStick(1000);
+        PlaylistEditController edits;
+        QVariantList tracks = largeTracks(stick, 200).mid(100);
+        for (QVariant &track : tracks) {
+            QVariantMap move = track.toMap();
+            move.insert(QStringLiteral("toIndex"), 999);
+            track = move;
+        }
+        QElapsedTimer clock;
+        clock.start();
+        waitStaged(edits, edits.moveTracksInPlaylist({}, stick.engine, QStringLiteral("Q1"), tracks, {QStringLiteral("Q1")}),
+                   "22: 100 of 1000");
+        const qint64 staging = clock.restart();
+        LibraryEditSession *session = largeSessionOf(stick);
+        check(session->pendingCount() == 100, "22: all of them staged");
+        {
+            const application::CancellationToken token;
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, stick.engine);
+            const SaveLoopResult result = runSaveLoop(session->pendingChanges(), ctx);
+            check(result.error.isEmpty() && result.skippedIds.isEmpty(), "22: the save: " + result.error.toStdString());
+        }
+        std::cout << "case 22: 100 of 1000 moved: staged in " << staging << " ms, saved in " << clock.elapsed() << " ms"
+                  << std::endl;
+        session->discard();
+        check(staging < 5000, "22: the staging takes too long");
+    }
+    std::cout << "case 22 (several moved within a playlist) OK" << std::endl;
+
     std::cout << "playlist_edit_batch_test OK, " << seedsRun << std::endl;
     return 0;
 }

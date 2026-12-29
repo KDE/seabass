@@ -1971,9 +1971,78 @@ std::optional<int> playlistPosition(const domain::Track &track, const std::strin
 
 }  // namespace
 
+QVariantList ScanController::stagedMovesIn(const QString &scannedFilter, const QString &shownName) const
+{
+    QVariantList moves = m_pendingMoves.value(scannedFilter).toList();
+    if (scannedFilter != shownName) {
+        moves << m_pendingMoves.value(shownName).toList();
+    }
+    return moves;
+}
+
+QVariantList ScanController::movesToGap(const QStringList &sourceIds, int gap) const
+{
+    std::map<std::string, const PlacedRow *> rows;
+    std::map<std::string, std::string> idOf;  // by file
+    std::vector<std::string> order;
+    for (const PlacedRow &row : m_orderBeforeMoves) {
+        rows.emplace(row.sourceId, &row);
+        idOf.emplace(row.filePath, row.sourceId);
+        order.push_back(row.sourceId);
+    }
+    std::vector<std::string> run;
+    std::set<std::string> inRun;
+    for (const QString &id : sourceIds) {
+        if (rows.count(id.toStdString()) > 0 && inRun.insert(id.toStdString()).second) {
+            run.push_back(id.toStdString());
+        }
+    }
+    if (run.empty() || gap < 0) {
+        return {};
+    }
+    // The other moves, as applyStagedPlaylistEdits() makes them.
+    for (const QVariant &m : stagedMovesIn(scannedPlaylistName(m_currentPlaylistFilter), m_currentPlaylistFilter)) {
+        const QVariantMap move = m.toMap();
+        const auto id = idOf.find(move.value(QStringLiteral("filePath")).toString().toStdString());
+        // A place an add carries is the add's, and stays.
+        if (id == idOf.end() || (inRun.count(id->second) > 0 && !move.value(QStringLiteral("addedAt")).toBool())) {
+            continue;
+        }
+        order.erase(std::find(order.begin(), order.end(), id->second));
+        const size_t to = std::min(static_cast<size_t>(std::max(move.value(QStringLiteral("toIndex")).toInt(), 0)),
+                                   order.size());
+        order.insert(order.begin() + static_cast<std::ptrdiff_t>(to), id->second);
+    }
+    // Before the first row behind the gap that stays where it is.
+    std::string before;
+    for (int row = gap; row < m_model.rowCount() && before.empty(); ++row) {
+        const std::string id = m_model.sourceIdAt(row).toStdString();
+        if (inRun.count(id) == 0 && rows.count(id) > 0) {
+            before = id;
+        }
+    }
+    int toIndex = 0;
+    for (const std::string &id : order) {
+        if (id == before) {
+            break;
+        }
+        toIndex += inRun.count(id) == 0 ? 1 : 0;
+    }
+    const auto places = placesForRunAt(order, run, toIndex);
+    QVariantList moves;
+    for (size_t i = 0; places && i < run.size(); ++i) {
+        const PlacedRow &row = *rows.at(run[i]);
+        moves << QVariantMap{{QStringLiteral("filePath"), QString::fromStdString(row.filePath)},
+                             {QStringLiteral("title"), QString::fromStdString(row.title)},
+                             {QStringLiteral("toIndex"), (*places)[i]}};
+    }
+    return moves;
+}
+
 void ScanController::applyStagedPlaylistEdits(std::vector<domain::Track> &result, const QString &scannedFilter,
                                               const QString &shownName, std::set<std::string> &pendingAdditions,
-                                              std::set<std::string> &pendingMoves) const
+                                              std::set<std::string> &pendingMoves,
+                                              std::vector<PlacedRow> *beforeMoves) const
 {
     // The name the row has, its own also beside another of its path (m_playlistsNamed).
     const std::string playlistFilter = scannedFilter.toStdString();
@@ -2031,17 +2100,22 @@ void ScanController::applyStagedPlaylistEdits(std::vector<domain::Track> &result
     // Then the moves, each in the order the ones before it left (the
     // additions included), as Save writes them: the playlist renumbered
     // from 0 in its new order, which is what the playlist sort shows.
-    QVariantList moves = m_pendingMoves.value(scannedFilter).toList();
-    if (scannedFilter != shownName) {
-        moves << m_pendingMoves.value(shownName).toList();
-    }
-    if (!moves.isEmpty()) {
+    const QVariantList moves = stagedMovesIn(scannedFilter, shownName);
+    if (!moves.isEmpty() || beforeMoves != nullptr) {
         std::vector<size_t> order(result.size());
         std::iota(order.begin(), order.end(), size_t{0});
         std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
             return playlistPosition(result[a], playlistFilter).value_or(std::numeric_limits<int>::max())
                    < playlistPosition(result[b], playlistFilter).value_or(std::numeric_limits<int>::max());
         });
+        if (beforeMoves != nullptr) {
+            for (const size_t row : order) {
+                beforeMoves->push_back({result[row].sourceId, result[row].filePath, result[row].title});
+            }
+        }
+        if (moves.isEmpty()) {
+            return;
+        }
         for (const QVariant &m : moves) {
             const QVariantMap move = m.toMap();
             const std::string path = move.value(QStringLiteral("filePath")).toString().toStdString();
@@ -2129,6 +2203,7 @@ void ScanController::applyFilters(bool inPlace)
 
     std::set<std::string> pendingAdditions;
     std::set<std::string> pendingMoves;
+    m_orderBeforeMoves.clear();
 
     // The track import's rows: the new tracks of the batch and the rows the
     // last save wrote as rows of their own, the stick's tracks the batch
@@ -2304,7 +2379,8 @@ void ScanController::applyFilters(bool inPlace)
                 }
             }
         }
-        applyStagedPlaylistEdits(result, scannedFilter, m_currentPlaylistFilter, pendingAdditions, pendingMoves);
+        applyStagedPlaylistEdits(result, scannedFilter, m_currentPlaylistFilter, pendingAdditions, pendingMoves,
+                                 &m_orderBeforeMoves);
     }
 
     // After the playlist's rows, so a row's place among those is its place

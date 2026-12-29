@@ -55,6 +55,11 @@ TestCase {
                 return true;
             }
             function moveInPlaylist() { calls.push("reorder"); return true; }
+            function moveTracksInPlaylist(rekordboxPath, enginePath, playlist, tracks) {
+                calls.push("reorder " + playlist + ": "
+                           + tracks.map(track => numbers([track]) + ">" + track.toIndex).join(","));
+                return true;
+            }
             function createPlaylist(rekordboxPath, enginePath, name) {
                 calls.push("create " + name);
                 createStaged(name);
@@ -370,22 +375,78 @@ TestCase {
         compare(calls(t), "create Brand New; add to Brand New: 1000,1001,1002");
     }
 
-    // Their order in the playlist is not changed by dragging several yet.
-    function test_withinThePlaylistNothingMoves() {
+    // Row `from` pressed and held over gap `gap`, in the list's coordinates:
+    // the rows move under the pointer. A gap further down is held in its
+    // middle, one further up by the row above it. Gives the point.
+    function dragInList(t, from, gap) {
+        const row = trackRow(t, from);
+        const at = Qt.point(200, Math.max(2, (gap > from ? gap + 0.5 : gap - 0.5) * t.page.rowHeight + 2));
+        mousePress(row, 200, row.height / 2, Qt.LeftButton);
+        for (let i = 1; i <= 4; ++i) {
+            mouseMove(row, 200 - 6 * i, row.height / 2 + 2 * i, 0, Qt.LeftButton);
+        }
+        for (let i = 4; i >= 0; --i) {
+            mouseMove(t.list, at.x + 12 * i, at.y + i, 0, Qt.LeftButton);
+        }
+        return at;
+    }
+    // Within the playlist they land together at the gap, in the list's
+    // order, as one call.
+    function test_withinThePlaylist_data() {
+        return [{tag: "apart, down", rows: [1, 3], gap: 5, call: "1001>4,1003>4"},
+                {tag: "apart, up", rows: [2, 4], gap: 1, call: "1002>1,1004>2"},
+                {tag: "to the end", rows: [0, 1], gap: 6, call: "1000>5,1001>5"},
+                {tag: "the first is there already", rows: [1, 4], gap: 1, call: "1001>-1,1004>2"},
+                {tag: "they stand there", rows: [1, 2], gap: 2, stays: true, call: ""}];
+    }
+    function test_withinThePlaylist(data) {
         const t = makePage("Held Playlist");
+        clickRow(t, data.rows[0]);
+        clickRow(t, data.rows[1], Qt.ControlModifier);
+        compare(t.tracks.selectedCount, 2);
+        const at = dragInList(t, data.rows[0], data.gap);
+        const gap = findChild(t.page, "playlistDropGap");
+        compare(gap.gapIndex, data.stays ? -1 : data.gap);
+        if (!data.stays) {
+            compare(findChild(gap, "dropGapLabel").text, "Move 2 tracks here");
+        }
+        mouseRelease(t.list, at.x, at.y, Qt.LeftButton);
+        compare(t.card.confirming, false, "nothing to ask");
+        tryCompare(t.card, "visible", false);
+        compare(calls(t), data.call.length > 0 ? "reorder Held Playlist: " + data.call : "");
+        compare(t.tracks.selectedCount, 2);
+    }
+
+    // A move staged for one of them goes with its new one, so the places are
+    // counted without it.
+    function test_withinThePlaylistAfterAMove() {
+        const t = makePage("Held Playlist");
+        t.edits.pendingMoves = {"Held Playlist": [{filePath: trackRow(t, 0).filePath, toIndex: 3},
+                                                  {filePath: trackRow(t, 5).filePath, toIndex: 0}]};
+        const shown = () => [0, 1, 2, 3, 4, 5].map(i => t.list.itemAtIndex(i))
+            .map(row => row === null ? "" : t.edits.numbers([row])).join(",");
+        tryVerify(() => shown() === "1005,1001,1002,1003,1000,1004", 5000, shown());
+        // 1000 and 1002, behind 1005.
+        clickRow(t, 2);
+        clickRow(t, 4, Qt.ControlModifier);
+        const at = dragInList(t, 2, 1);
+        compare(findChild(t.page, "playlistDropGap").gapIndex, 1);
+        mouseRelease(t.list, at.x, at.y, Qt.LeftButton);
+        // Without its first move 1000 is second: 1005,1000,1001,1002,...
+        compare(calls(t), "reorder Held Playlist: 1002>2,1000>2");
+    }
+
+    // Sorted another way, a row's place is no place in the playlist.
+    function test_sortedNothingMoves() {
+        const t = makePage("Held Playlist");
+        t.page.sortField = "title";
         clickRow(t, 0);
         clickRow(t, 1, Qt.ShiftModifier);
-        const row = trackRow(t, 0);
-        const target = trackRow(t, 4);
-        drag(row, target);
-        compare(findChild(t.card, "dragHint").text, "Drag one track at a time to change the order");
-        wait(200);
-        compare(findChild(t.page, "playlistDropGap").gapIndex, -1, "no gap opens");
-        drop(row, target);
-        compare(t.card.confirming, false);
+        const at = dragInList(t, 0, 4);
+        compare(findChild(t.page, "playlistDropGap").gapIndex, -1);
+        mouseRelease(t.list, at.x, at.y, Qt.LeftButton);
         tryCompare(t.card, "visible", false);
         compare(calls(t), "");
-        compare(t.tracks.selectedCount, 2);
     }
 
     // Another playlist opened on the way: its list takes them, at its end.

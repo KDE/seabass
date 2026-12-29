@@ -327,6 +327,11 @@ public:
     Q_INVOKABLE bool moveInPlaylist(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
                                     const QString &filePath, const QString &title, int toIndex,
                                     const QStringList &titles = {});
+    // The same for several in one step, all or none: each {filePath, title,
+    // toIndex}, made in this order, as ScanController::movesToGap() has
+    // them. One with toIndex -1 needs no move: one staged before goes.
+    Q_INVOKABLE bool moveTracksInPlaylist(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
+                                          const QVariantList &tracks, const QStringList &titles = {});
     Q_INVOKABLE void keepPositionInPlaylist(const QString &playlist, const QString &filePath);
     Q_INVOKABLE void keepPositionsInPlaylist(const QString &playlist, const QVariantList &tracks);
     Q_INVOKABLE bool isMoveStaged(const QString &playlist, const QString &filePath) const;
@@ -903,6 +908,9 @@ private:
                                 const QStringList &moveFromTitles);
     bool requestRemoval(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
                         const PlaylistTracks &tracks, const QStringList &titles);
+    // `inPlace`: files whose move staged before goes with it.
+    bool requestMoves(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
+                      const PlaylistTracks &tracks, const QStringList &titles, const QStringList &inPlace = {});
     // Why tracks cannot move out of `moveFrom` into `playlist`, "".
     QString moveOutRefusal(const QString &moveFrom, const QString &playlist, std::size_t tracks) const;
     // Why nothing may be made or added where `playlist` is missing now, ""

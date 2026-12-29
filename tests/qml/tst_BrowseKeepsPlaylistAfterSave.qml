@@ -447,6 +447,64 @@ TestCase {
         compare(t.scan.totalTrackCount, before - 2, "no other track is gone");
     }
 
+    // Row `from`, one of several selected, dragged to gap `gap` of the
+    // list (as dragInList() in tst_DragSeveral.qml).
+    function dragToGap(t, from, gap) {
+        const before = t.session.pendingCount;
+        const row = trackRow(t, from);
+        const start = grabPoint(row);
+        const x = row.mapToItem(t.list, start.x, 0).x;
+        const y = Math.max(2, (gap > from ? gap + 0.5 : gap - 0.5) * t.page.rowHeight + 2);
+        mousePress(row, start.x, start.y, Qt.LeftButton);
+        for (let i = 1; i <= 4; ++i) {
+            mouseMove(row, start.x - 6 * i, start.y + 2 * i, 0, Qt.LeftButton);
+        }
+        for (let i = 3; i >= 0; --i) {
+            mouseMove(t.list, x + 12 * i, y + i, 0, Qt.LeftButton);
+        }
+        tryCompare(findChild(t.page, "playlistDropGap"), "gapIndex", gap);
+        mouseRelease(t.list, x, y, Qt.LeftButton);
+        tryCompare(findChild(t.page, "trackDragItem"), "visible", false, 3000);
+        staged(t, before, "the move");
+    }
+    // Several dragged within their playlist: shown so at once, the same
+    // on the stick after Save, and dragged again before Save too.
+    function test_severalTracksReordered_data() {
+        return [{tag: "once", again: false}, {tag: "twice before Save", again: true}];
+    }
+    function test_severalTracksReordered(data) {
+        const name = "Several 564";
+        const t = browse(false, (stick) => {
+            compare(stickFixture.plantPlaylist(stick, name, ["rekordbox", "onelibrary"], 6).length, 6);
+        });
+        t.sidebar.springLoadDelay = 60000;
+        const files = openPlaylist(t, name, 6);
+        const order = numbers => numbers.map(i => files[i]);
+        const shown = () => [0, 1, 2, 3, 4, 5].map(i => t.list.itemAtIndex(i)?.filePath);
+        const showsOrder = (numbers, what) => {
+            tryVerify(() => JSON.stringify(shown()) === JSON.stringify(order(numbers)), 10000, what);
+        };
+        pointerToTheTracks(t);
+        clickTrack(t, 1);
+        clickTrack(t, 3, Qt.ControlModifier);
+        dragToGap(t, 3, 5);
+        showsOrder([0, 2, 4, 1, 3, 5], "together before the last");
+        let wanted = [0, 2, 4, 1, 3, 5];
+        if (data.again) {
+            pointerToTheTracks(t);
+            clickTrack(t, 1);
+            clickTrack(t, 3, Qt.ControlModifier);
+            const before = t.session.pendingCount;
+            verify(before === 2, "two moves wait: " + before);
+            dragToGap(t, 3, 0);
+            wanted = [2, 1, 0, 4, 3, 5];
+            showsOrder(wanted, "again, to the top");
+            compare(t.session.pendingCount, 3, "one of them moved again");
+        }
+        saveAndReread(t);
+        compare(openPlaylist(t, name, 6), order(wanted), "and so it is on the stick");
+    }
+
     // The row selected when Save is pressed is still selected (#564), also
     // where the save gives the playlist another path; in another playlist
     // that lists the track too, it is not.

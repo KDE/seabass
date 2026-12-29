@@ -8955,8 +8955,8 @@ Page {
                             drag.accepted = false;
                         }
                     }
-                    // Several get no place in the list: those the playlist
-                    // shown lacks go to its end, and none is moved in it.
+                    // Several with some that the playlist shown lacks: those
+                    // go to its end, and none is moved in it.
                     readonly property bool takesSeveral: trackDrag.several && root.shownPlaylist.length > 0
                         && trackDrag.missingFrom(root.shownPlaylist).length > 0
                     onDropped: (drop) => {
@@ -9043,9 +9043,13 @@ Page {
                     parent: trackListView
                     anchors.fill: parent
                     rowHeight: root.rowHeight
-                    draggedTrack: trackDropArea.containsDrag && !trackDrag.several ? trackDropArea.drag.source : null
+                    draggedTrack: trackDropArea.containsDrag && !trackDropArea.takesSeveral ? trackDropArea.drag.source
+                                                                                            : null
                     draggedIndex: draggedTrack && draggedTrack.sourceId !== undefined
                         ? scanController.tracks.indexOfSourceId(draggedTrack.sourceId) : -1
+                    draggedRows: draggedTrack && trackDrag.several
+                        ? trackDrag.tracks.map(track => scanController.tracks.indexOfSourceId(track.sourceId))
+                            .filter(row => row >= 0).sort((a, b) => a - b) : []
                     playlist: root.shownPlaylist
                     // The playlist whole, in its own order: sorted, searched
                     // or with rows hidden, a row's place is not its place in
@@ -9071,6 +9075,16 @@ Page {
                         root.playlistEditController.moveInPlaylist(root.rekordboxPath, root.enginePath,
                                                                    root.shownPlaylist, filePath, title, toIndex,
                                                                    root.playlistTitles(root.shownPlaylist));
+                    }
+                    onSeveralMoveRequested: gap => {
+                        root.settle(dropGap.releasedIndex);
+                        const moves = scanController.movesToGap(trackDrag.tracks.map(track => track.sourceId), gap);
+                        if (moves.length === 0
+                            || !root.playlistEditController.moveTracksInPlaylist(root.rekordboxPath, root.enginePath,
+                                                                                 root.shownPlaylist, moves,
+                                                                                 root.playlistTitles(root.shownPlaylist))) {
+                            root.settled();
+                        }
                     }
                 }
             }
@@ -9508,9 +9522,8 @@ Page {
                : trackDrag.missingFrom(playlistSidebarList.hoveredDropTarget).length === 0
                ? qsTr("Already in \"%1\"").arg(playlistSidebarList.hoveredDropTarget)
                : qsTr("Drop to add to \"%1\"").arg(playlistSidebarList.hoveredDropTarget))
-            : trackDrag.several && trackDropArea.containsDrag && root.shownPlaylist.length > 0
-            ? (trackDropArea.takesSeveral ? qsTr("Drop to add at the end of \"%1\"").arg(root.shownPlaylist)
-                                          : qsTr("Drag one track at a time to change the order"))
+            : trackDropArea.containsDrag && trackDropArea.takesSeveral
+            ? qsTr("Drop to add at the end of \"%1\"").arg(root.shownPlaylist)
             : dropGap.gapIndex < 0 && dropGap.hovering && dropGap.applies && dropGap.toIndexFor(dropGap.pending) >= 0
             ? (dropGap.addsTrack ? qsTr("Hold to add it here") : qsTr("Hold to move it here"))
             : dropGap.gapIndex < 0 && root.springOpened.length > 0

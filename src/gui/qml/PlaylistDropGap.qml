@@ -29,6 +29,10 @@ Item {
     property var draggedTrack: null
     // Its row in the list, or -1 when the list does not show it.
     property int draggedIndex: -1
+    // Several tracks of the playlist are dragged together (draggedTrack is
+    // the one in front): their rows, from the top.
+    property var draggedRows: []
+    readonly property bool several: draggedRows.length > 1
     // The playlist shown, and whether the list shows it whole in its own
     // order: a place in a sorted or searched list is no place in the
     // playlist, so nothing opens then.
@@ -71,7 +75,7 @@ Item {
     // The drag is a track of the playlist shown, which the list shows, or
     // one from elsewhere when those are taken.
     readonly property bool applies: orderShown && playlist.length > 0 && draggedTrack !== null
-        && draggedTrack !== undefined && (trackOfPlaylist ? draggedIndex >= 0 : takesOtherTracks)
+        && draggedTrack !== undefined && (trackOfPlaylist ? draggedIndex >= 0 || several : takesOtherTracks)
 
     // The gap on screen, open under the pointer or held for the page's
     // question, and the track it is for.
@@ -85,6 +89,9 @@ Item {
     // takes in the playlist afterwards (the dragged row's own place no
     // longer counts below it).
     signal moveRequested(string filePath, string title, int toIndex)
+    // Several let go at the open gap: that gap, as a place would only be
+    // one track's.
+    signal severalMoveRequested(int gap)
     // A track from elsewhere let go at the open gap: the place it would
     // take in the playlist once added there.
     signal placeRequested(int toIndex)
@@ -101,6 +108,13 @@ Item {
         if (g >= 0 && addsTrack) {
             return g;
         }
+        // Of several, whether they move at all: not where they stand
+        // together already.
+        if (g >= 0 && several) {
+            const first = draggedRows[0];
+            const last = draggedRows[draggedRows.length - 1];
+            return last - first === draggedRows.length - 1 && g >= first && g <= last + 1 ? -1 : g;
+        }
         if (g < 0 || draggedIndex < 0) {
             return -1;
         }
@@ -115,6 +129,7 @@ Item {
         const to = applies && gapIndex >= 0 ? toIndexFor(gapIndex) : -1;
         const track = draggedTrack;
         const adds = addsTrack;
+        const together = several;
         gap.releasedIndex = to >= 0 ? gapIndex : -1;
         collapse();
         if (to < 0) {
@@ -122,6 +137,8 @@ Item {
         }
         if (adds) {
             gap.placeRequested(to);
+        } else if (together) {
+            gap.severalMoveRequested(to);
         } else {
             gap.moveRequested(track.filePath, track.title, to);
         }
@@ -249,7 +266,9 @@ Item {
             textFormat: Text.PlainText
             objectName: "dropGapLabel"
             anchors.centerIn: parent
-            text: gap.shownAddsTrack ? qsTr("Add track here") : qsTr("Move track here")
+            text: gap.shownAddsTrack ? qsTr("Add track here")
+                : gap.shownTrack && gap.shownTrack.several === true
+                ? qsTr("Move %1 tracks here").arg(gap.shownTrack.tracks.length) : qsTr("Move track here")
             font.bold: true
             color: Theme.text
         }

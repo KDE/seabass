@@ -21,7 +21,9 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <optional>
+#include <random>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -115,8 +117,48 @@ int engineRowsNaming(const fs::path &library, std::int64_t trackId)
 
 }  // namespace
 
+// Several moved by single moves (#564): made one after another they give
+// the order orderWithRunAt() has, and one that needs none is told so.
+static void severalBySingleMoves()
+{
+    const std::vector<int> five{0, 1, 2, 3, 4};
+    assert(!placesForRunAt(five, {1, 7}, 0) && "one it does not hold");
+    assert(!placesForRunAt(five, {1, 1}, 0) && "one named twice");
+    assert(!placesForRunAt(five, {}, 0));
+    assert(placesForRunAt(five, {1, 3}, 1) == std::vector<int>({-1, 2}));
+    assert(placesForRunAt(five, {0, 1}, 3) == std::vector<int>({4, 4}));
+    assert(placesForRunAt(five, {3, 1}, 0) == std::vector<int>({0, 1}));
+    std::mt19937 random(564);
+    for (int round = 0; round < 5000; ++round) {
+        std::vector<int> order(1 + random() % 9);
+        std::iota(order.begin(), order.end(), 0);
+        std::shuffle(order.begin(), order.end(), random);
+        std::vector<int> run = order;
+        std::shuffle(run.begin(), run.end(), random);
+        run.resize(1 + random() % order.size());
+        const int toIndex = static_cast<int>(random() % (order.size() + 2));
+        const auto places = placesForRunAt(order, run, toIndex);
+        assert(places && places->size() == run.size());
+        std::vector<int> moved = order;
+        for (size_t i = 0; i < run.size(); ++i) {
+            const int to = (*places)[i];
+            if (to < 0) {
+                continue;
+            }
+            const auto at = std::find(moved.begin(), moved.end(), run[i]);
+            assert(at - moved.begin() != to && "a move that moves nothing");
+            moved.erase(at);
+            assert(to <= static_cast<int>(moved.size()));
+            moved.insert(moved.begin() + to, run[i]);
+        }
+        assert(moved == orderWithRunAt(order, run, toIndex));
+    }
+    std::cout << "several by single moves OK\n";
+}
+
 int main(int argc, char **argv)
 {
+    severalBySingleMoves();
     if (argc < 3) {
         std::cerr << "usage: playlist_edit_changes_test <pdb_playlist_tree dir> <onelibrary_playlist_tree dir>\n";
         return 2;

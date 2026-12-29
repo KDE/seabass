@@ -1342,6 +1342,33 @@ std::optional<std::vector<Id>> orderWithRunAt(const std::vector<Id> &order, cons
     return rest;
 }
 
+// The same order by single moves (MoveInPlaylistChange), made one after
+// another: for each of `run` the place it takes, from 0, or -1 for one that
+// is there by then. Nothing where orderWithRunAt() has none.
+template<typename Id>
+std::optional<std::vector<int>> placesForRunAt(std::vector<Id> order, const std::vector<Id> &run, int toIndex)
+{
+    const auto wanted = orderWithRunAt(order, run, toIndex);
+    if (!wanted || run.empty()) {
+        return std::nullopt;
+    }
+    const auto first = std::find(wanted->begin(), wanted->end(), run.front());
+    const auto behind = first + static_cast<std::ptrdiff_t>(run.size());
+    std::vector<int> places;
+    for (size_t i = 0; i < run.size(); ++i) {
+        const auto from = std::find(order.begin(), order.end(), run[i]) - order.begin();
+        order.erase(order.begin() + from);
+        // Behind the one before it; the first, before what follows the run.
+        // Those still to come may stand in between: their turn takes them out.
+        const auto to = i > 0 ? std::find(order.begin(), order.end(), run[i - 1]) - order.begin() + 1
+            : behind == wanted->end() ? static_cast<std::ptrdiff_t>(order.size())
+                                      : std::find(order.begin(), order.end(), *behind) - order.begin();
+        order.insert(order.begin() + to, run[i]);
+        places.push_back(to == from ? -1 : static_cast<int>(to));
+    }
+    return places;
+}
+
 // Renames a playlist (the last segment of its path; the folders above it
 // stay, and an Engine playlist's children follow it) in every library on
 // the stick named, each through its own writer: export.pdb's level
