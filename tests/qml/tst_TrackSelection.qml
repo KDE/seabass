@@ -86,11 +86,16 @@ TestCase {
         return t.list.itemAtIndex(index);
     }
     // On the title: clear of the cover and of the buttons at the end, with
-    // the details beside the list too.
+    // the details beside the list too. The line that says how many are
+    // selected lies over the last rows, how far up depends on the font: a
+    // row under it is clicked beside it, not on its "Clear Selection".
     function clickRow(t, index, button, modifiers) {
         settle(t);
         const row = trackRow(t, index);
-        mouseClick(row, 200, row.height / 2, button === undefined ? Qt.LeftButton : button,
+        const line = findChild(t.page, "selectionLine");
+        const covered = line.visible && line.contains(row.mapToItem(line, 200, row.height / 2));
+        const x = covered ? line.mapToItem(row, line.width, 0).x + 10 : 200;
+        mouseClick(row, x, row.height / 2, button === undefined ? Qt.LeftButton : button,
                    modifiers === undefined ? Qt.NoModifier : modifiers);
     }
     function closeMenus(t) {
@@ -232,7 +237,12 @@ TestCase {
     }
 
     // They stay on the last single track, with what is typed there.
-    function test_theDetailsStayWhileSeveralAreSelected() {
+    function test_theDetailsStayWhileSeveralAreSelected_data() {
+        return [{tag: "the system's font", pointSize: 0}, {tag: "a larger font", pointSize: 12},
+                {tag: "a font larger still", pointSize: 14}];
+    }
+    function test_theDetailsStayWhileSeveralAreSelected(data) {
+        SystemFontMetrics.generalPointSizeOverride = data.pointSize;
         const t = makePage(8);
         t.page.openDetails(trackRow(t, 0));
         clickRow(t, 2);
