@@ -102,6 +102,53 @@ std::string descriptorString(const std::vector<char> &buffer, DWORD offset, DWOR
     return text;
 }
 
+// The USB-attached disk of this number, if there is one with media in it.
+std::optional<UsbDiskInfo> queryUsbDisk(int number)
+{
+    const std::string path = "\\\\.\\PhysicalDrive" + std::to_string(number);
+    HANDLE handle = ::CreateFileW(pathFromUtf8(path).c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                   OPEN_EXISTING, 0, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+        return std::nullopt;  // numbers need not be contiguous
+    }
+    STORAGE_PROPERTY_QUERY query = {};
+    query.PropertyId = StorageDeviceProperty;
+    query.QueryType = PropertyStandardQuery;
+    std::vector<char> buffer(4096, '\0');
+    DWORD bytesReturned = 0;
+    const BOOL described = ::DeviceIoControl(handle, IOCTL_STORAGE_QUERY_PROPERTY, &query, sizeof(query),
+                                             buffer.data(), static_cast<DWORD>(buffer.size() - 1),
+                                             &bytesReturned, nullptr);
+    const auto *descriptor = reinterpret_cast<const STORAGE_DEVICE_DESCRIPTOR *>(buffer.data());
+    if (!described || bytesReturned < sizeof(STORAGE_DEVICE_DESCRIPTOR) || descriptor->BusType != BusTypeUsb) {
+        ::CloseHandle(handle);
+        return std::nullopt;
+    }
+    DWORD ignored = 0;
+    const BOOL hasMedia =
+        ::DeviceIoControl(handle, IOCTL_STORAGE_CHECK_VERIFY2, nullptr, 0, nullptr, 0, &ignored, nullptr);
+    DISK_GEOMETRY_EX geometry = {};
+    const BOOL sized = hasMedia
+        && ::DeviceIoControl(handle, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, nullptr, 0, &geometry,
+                             sizeof(geometry), &ignored, nullptr);
+    PARTITION_INFORMATION_EX partition = {};
+    const BOOL styled = hasMedia
+        && ::DeviceIoControl(handle, IOCTL_DISK_GET_PARTITION_INFO_EX, nullptr, 0, &partition,
+                             sizeof(partition), &ignored, nullptr);
+    ::CloseHandle(handle);
+    if (!hasMedia || !sized || geometry.DiskSize.QuadPart <= 0) {
+        return std::nullopt;
+    }
+    UsbDiskInfo info;
+    info.sizeBytes = static_cast<std::uint64_t>(geometry.DiskSize.QuadPart);
+    const std::string vendor = descriptorString(buffer, descriptor->VendorIdOffset, bytesReturned);
+    const std::string product = descriptorString(buffer, descriptor->ProductIdOffset, bytesReturned);
+    info.friendlyName = vendor.empty() ? product : product.empty() ? vendor : vendor + " " + product;
+    info.blank = styled && partition.PartitionStyle == PARTITION_STYLE_RAW;
+    info.removableMedia = descriptor->RemovableMedia != FALSE;
+    return info;
+}
+
 // Every USB-attached whole disk that has media in it, keyed by disk
 // number -- includes disks with no partition table (invisible to the
 // drive-letter-based loop below, which is why this exists: see the Format
@@ -124,48 +171,9 @@ std::map<int, UsbDiskInfo> queryUsbDisks()
 {
     std::map<int, UsbDiskInfo> disks;
     for (int number = 0; number < 64; ++number) {
-        const std::string path = "\\\\.\\PhysicalDrive" + std::to_string(number);
-        HANDLE handle = ::CreateFileW(pathFromUtf8(path).c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-                                       OPEN_EXISTING, 0, nullptr);
-        if (handle == INVALID_HANDLE_VALUE) {
-            continue;  // numbers need not be contiguous
+        if (auto info = queryUsbDisk(number)) {
+            disks[number] = std::move(*info);
         }
-        STORAGE_PROPERTY_QUERY query = {};
-        query.PropertyId = StorageDeviceProperty;
-        query.QueryType = PropertyStandardQuery;
-        std::vector<char> buffer(4096, '\0');
-        DWORD bytesReturned = 0;
-        const BOOL described = ::DeviceIoControl(handle, IOCTL_STORAGE_QUERY_PROPERTY, &query, sizeof(query),
-                                                 buffer.data(), static_cast<DWORD>(buffer.size() - 1),
-                                                 &bytesReturned, nullptr);
-        const auto *descriptor = reinterpret_cast<const STORAGE_DEVICE_DESCRIPTOR *>(buffer.data());
-        if (!described || bytesReturned < sizeof(STORAGE_DEVICE_DESCRIPTOR) || descriptor->BusType != BusTypeUsb) {
-            ::CloseHandle(handle);
-            continue;
-        }
-        DWORD ignored = 0;
-        const BOOL hasMedia =
-            ::DeviceIoControl(handle, IOCTL_STORAGE_CHECK_VERIFY2, nullptr, 0, nullptr, 0, &ignored, nullptr);
-        DISK_GEOMETRY_EX geometry = {};
-        const BOOL sized = hasMedia
-            && ::DeviceIoControl(handle, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, nullptr, 0, &geometry,
-                                 sizeof(geometry), &ignored, nullptr);
-        PARTITION_INFORMATION_EX partition = {};
-        const BOOL styled = hasMedia
-            && ::DeviceIoControl(handle, IOCTL_DISK_GET_PARTITION_INFO_EX, nullptr, 0, &partition,
-                                 sizeof(partition), &ignored, nullptr);
-        ::CloseHandle(handle);
-        if (!hasMedia || !sized || geometry.DiskSize.QuadPart <= 0) {
-            continue;
-        }
-        UsbDiskInfo info;
-        info.sizeBytes = static_cast<std::uint64_t>(geometry.DiskSize.QuadPart);
-        const std::string vendor = descriptorString(buffer, descriptor->VendorIdOffset, bytesReturned);
-        const std::string product = descriptorString(buffer, descriptor->ProductIdOffset, bytesReturned);
-        info.friendlyName = vendor.empty() ? product : product.empty() ? vendor : vendor + " " + product;
-        info.blank = styled && partition.PartitionStyle == PARTITION_STYLE_RAW;
-        info.removableMedia = descriptor->RemovableMedia != FALSE;
-        disks[number] = std::move(info);
     }
     return disks;
 }
@@ -271,12 +279,27 @@ std::string volumeSerialString(DWORD serial)
     return text;
 }
 
-}  // namespace
+// The one drive a task has picked, by its letter or by its disk.
+struct OnlyDrive
+{
+    std::optional<char> letter;
+    std::optional<int> disk;
+};
 
-std::vector<DetectedStick> WindowsRemovableMediaLocator::detect()
+// detect(), or with `only` that drive and not what is on it. Of the others
+// Windows is then asked no more than which disk a letter is on, through a
+// handle opened with no access, which does not reach the drive.
+std::vector<DetectedStick> listDrives(const std::optional<OnlyDrive> &only)
 {
     std::vector<DetectedStick> sticks;
-    auto usbDisks = queryUsbDisks();
+    std::map<int, UsbDiskInfo> usbDisks;
+    if (!only) {
+        usbDisks = queryUsbDisks();
+    } else if (const std::optional<int> disk = only->letter ? physicalDiskNumberForDriveLetter(*only->letter) : only->disk) {
+        if (auto info = queryUsbDisk(*disk)) {
+            usbDisks[*disk] = std::move(*info);
+        }
+    }
     std::set<int> claimedDiskNumbers;
 
     // Bit N set means drive letter 'A' + N exists -- the standard way to
@@ -298,6 +321,9 @@ std::vector<DetectedStick> WindowsRemovableMediaLocator::detect()
             continue;
         }
         const char letter = static_cast<char>('A' + i);
+        if (only && only->letter && *only->letter != letter) {
+            continue;
+        }
         const std::string rootPath = driveLetterToPath(letter);
         const std::filesystem::path rootDirectory = pathFromUtf8(rootPath);
         const UINT driveType = ::GetDriveTypeW(rootDirectory.c_str());
@@ -316,6 +342,9 @@ std::vector<DetectedStick> WindowsRemovableMediaLocator::detect()
         // acceptWindowsDrive(); here its facts are gathered.
         const bool fixed = driveType == DRIVE_FIXED;
         const std::optional<int> diskNumber = physicalDiskNumberForDriveLetter(letter);
+        if (only && only->disk && diskNumber != only->disk) {
+            continue;
+        }
         WindowsLetteredDrive facts;
         facts.kind = fixed ? WindowsDriveKind::Fixed : WindowsDriveKind::Removable;
         facts.onSystemDisk = letter == systemLetter || (diskNumber && systemDisk && *diskNumber == *systemDisk);
@@ -390,6 +419,10 @@ std::vector<DetectedStick> WindowsRemovableMediaLocator::detect()
         stick.identity.label = stick.label;
         stick.identity.capacityBytes = stick.capacityBytes;
 
+        if (only) {
+            sticks.push_back(std::move(stick));
+            continue;
+        }
         scanMountedRoot(rootPath, stick);
         // Off the USB bus, the library is the only reason to list it.
         if (acceptance == WindowsDriveAcceptance::OnlyWithLibrary && !stick.rekordboxPath && !stick.enginePath
@@ -427,6 +460,35 @@ std::vector<DetectedStick> WindowsRemovableMediaLocator::detect()
     }
 
     return sticks;
+}
+
+}  // namespace
+
+std::vector<DetectedStick> WindowsRemovableMediaLocator::detect()
+{
+    return listDrives(std::nullopt);
+}
+
+application::StickIdentity WindowsRemovableMediaLocator::identityAt(const std::string &mountPoint)
+{
+    // Only a letter's root is ever listed.
+    const std::string root = pathToUtf8(pathFromUtf8(mountPoint).make_preferred());
+    if (root.size() < 2 || root.size() > 3 || root[1] != ':' || (root.size() == 3 && root[2] != '\\')
+        || !std::isalpha(static_cast<unsigned char>(root[0]))) {
+        return {};
+    }
+    const char letter = static_cast<char>(std::toupper(static_cast<unsigned char>(root[0])));
+    return identityIn(listDrives(OnlyDrive{letter, std::nullopt}), driveLetterToPath(letter));
+}
+
+std::vector<DetectedStick> WindowsRemovableMediaLocator::onDisk(const std::string &wholeDiskPath)
+{
+    for (int number = 0; number < 64; ++number) {
+        if (physicalDrivePath(number) == wholeDiskPath) {
+            return ofDisk(listDrives(OnlyDrive{std::nullopt, number}), wholeDiskPath);
+        }
+    }
+    return {};
 }
 
 }  // namespace seabass::infrastructure::media

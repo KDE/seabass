@@ -61,7 +61,8 @@ struct CloneStickOptions
     std::function<void()> onPulledWhileWriting;
     // Asked once more after the backup step, which can take long, and before
     // anything is written to the target (#626): why it may not be, for one
-    // that is not the stick that was picked any more. Empty: go on.
+    // that is not the stick that was picked any more. Empty: go on. Holds what
+    // it uses, see RestoreOptions.
     std::function<std::string()> targetRefusal;
     // Of the target; see RestoreOptions.
     std::string targetIdentity;

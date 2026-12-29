@@ -581,8 +581,9 @@ public:
     // for one that is not on it.
     application::StickIdentity stickIdentityAt(const QString &stickRoot) const;
     // The same asked of the system now, not of the list, which hears of a
-    // stick going in or out a moment later. Takes a while on some systems:
-    // for a worker thread, and safe there.
+    // stick going in or out a moment later. Only this stick is asked, and
+    // it blocks while that one does not answer: for a thread that may be left
+    // behind (application::lookWithin()), and safe there.
     static application::StickIdentity freshStickIdentityAt(const QString &stickRoot);
     // The sticks the pages open in the window read (#626), the pages under
     // the one in front too: `pages` lists {page, path, label}, one for each

@@ -4368,6 +4368,7 @@ endif()
 
 add_executable(mount_unless_mounted_test tests/mount_unless_mounted_test.cpp)
 target_include_directories(mount_unless_mounted_test PRIVATE src)
+target_link_libraries(mount_unless_mounted_test PRIVATE seabass_core_testing)
 add_test(NAME mount_unless_mounted_test COMMAND mount_unless_mounted_test)
 
 # The environment variable that keeps the test suites off the real sticks

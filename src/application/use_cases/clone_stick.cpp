@@ -4,6 +4,7 @@
 
 #include "application/use_cases/clone_stick.hpp"
 
+#include "application/target_look.hpp"
 #include "application/use_cases/archive_refusal.hpp"
 
 #include <memory>
@@ -205,16 +206,26 @@ CloneStickOutcome CloneStick::execute(const CloneStickOptions &options, Progress
         return outcome;
     }
 
-    if (options.targetRefusal) {
-        if (const std::string refusal = options.targetRefusal(); !refusal.empty()) {
-            outcome.status = CloneStickOutcome::Status::Refused;
-            // Gone, which no other stick can be told from by its number.
-            std::error_code ec;
-            outcome.message = fs::is_directory(options.targetRoot, ec)
-                ? refusal
-                : "The target went before anything was written to it. Reconnect it and start again.";
-            return outcome;
-        }
+    std::string notTheOne;
+    switch (lookAtTarget({options.targetRefusal, options.targetRoot, true, options.cancel}, notTheOne)) {
+    case TargetLook::TheOnePicked:
+        break;
+    case TargetLook::Another:
+        outcome.status = CloneStickOutcome::Status::Refused;
+        outcome.message = notTheOne;
+        return outcome;
+    case TargetLook::Gone:
+        outcome.status = CloneStickOutcome::Status::Refused;
+        outcome.message = "The target went before anything was written to it. Reconnect it and start again.";
+        return outcome;
+    case TargetLook::Silent:
+        outcome.status = CloneStickOutcome::Status::Refused;
+        outcome.message = targetIsSilent(options.targetLabel, true) + "Nothing was written to it. " + whatToDoWithASilentTarget(true);
+        return outcome;
+    case TargetLook::Cancelled:
+        outcome.status = CloneStickOutcome::Status::Cancelled;
+        outcome.message = "Stopped after the backup step. The target was not touched.";
+        return outcome;
     }
 
     outcome.restoreStarted = true;

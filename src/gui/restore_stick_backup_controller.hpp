@@ -307,6 +307,8 @@ private:
     void setErrorMessage(const QString &message);
     void setStatusMessage(const QString &message);
     QString archiveStamp() const;
+    // The label of the drive there in the page's list; empty for a folder.
+    QString labelInList(const QString &targetRoot) const;
     void startCarryOn();
 
     QVariantList m_disks;

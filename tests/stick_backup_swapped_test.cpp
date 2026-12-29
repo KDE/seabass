@@ -23,6 +23,8 @@
 #include <string>
 #include <vector>
 
+#include "application/bounded_look.hpp"
+#include "application/ports/removable_media_locator.hpp"
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "gui/edit/edit_session_registry.hpp"
@@ -32,9 +34,11 @@
 #include "gui/qt_path.hpp"
 #include "gui/stick_backup_controller.hpp"
 #include "gui/stick_events.hpp"
+#include "infrastructure/media/media_factory.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/archive_file.hpp"
+#include "hang_limit.hpp"
 #include "nothing_else_running.hpp"
 #include "pulled_stick.hpp"
 #include "scratch_path.hpp"
@@ -1443,6 +1447,128 @@ void anotherTargetThanTheOneRestoredTo()
     }
 }
 
+// A drive that does not answer (#637): another one holds nothing up, and the
+// target is waited for only so long. Cancel ends the wait, and so does
+// closing the page, while the look at the drive still hangs.
+void aDriveThatDoesNotAnswer()
+{
+    enum class When { AnotherIsSilent, TargetIsSilent, Cancelled, Closed };
+    struct Drives
+    {
+        std::atomic<bool> silent{false};
+        std::atomic<int> hanging{0};
+        std::atomic<int> asked{0};
+    };
+    for (const bool restores : {false, true}) {
+        for (const When when : {When::AnotherIsSilent, When::TargetIsSilent, When::Cancelled, When::Closed}) {
+            const std::string what = std::string(restores ? "restore, " : "clone, ")
+                + (when == When::AnotherIsSilent  ? "another drive does not answer"
+                   : when == When::TargetIsSilent ? "the target does not answer"
+                   : when == When::Cancelled      ? "the target does not answer, Cancel"
+                                                  : "the target does not answer, the page is closed");
+            Fixture f;
+            f.backUpA(f.archive);
+            const fs::path target = f.root / "TARGET";
+            const fs::path library = target / "PIONEER" / "rekordbox" / "export.pdb";
+            const fs::path extra = target / "of-this-stick.txt";
+            writeFile(extra, "keep me");
+            seabass::infrastructure::paths::setStickRootRuleForTesting([target](const fs::path &root) { return root == target; });
+            // Outlives the looks that were left behind.
+            const auto drives = std::make_shared<Drives>();
+            const std::string silentAt = when == When::AnotherIsSilent ? "/seabass-another-drive" : seabass::pathToUtf8(target);
+            // The system is asked, not the fixture's stand-in for it.
+            EditSessionRegistry::setStickIdentityProbeForTesting({});
+            using namespace seabass::infrastructure::media;
+            setStandInSticksForTesting([target] {
+                DetectedStick picked;
+                picked.mounted = true;
+                picked.mountPoint = seabass::pathToUtf8(target);
+                picked.label = "TARGET";
+                DetectedStick another;
+                another.mounted = true;
+                another.mountPoint = "/seabass-another-drive";
+                another.label = "ANOTHER";
+                return std::vector<DetectedStick>{another, picked};
+            });
+            setStandInDriveAskedForTesting([drives, silentAt](const std::string &mountPoint) {
+                ++drives->asked;
+                if (mountPoint == silentAt && drives->silent) {
+                    ++drives->hanging;
+                    seabass::tests::holdUntil("the drive that does not answer", [&] { return !drives->silent.load(); });
+                    --drives->hanging;
+                }
+            });
+            seabass::gui::CloneStickController::setStickReaderForTesting([](const QString &) {
+                seabass::infrastructure::system::StickHardwareInfo info;
+                info.stickIdentifier = "uuid-A";
+                return info;
+            });
+            const auto until = [&what](const std::function<bool()> &done) {
+                expect(seabass::tests::waitUntil(done), what + ": it ends");
+            };
+            std::unique_ptr<seabass::gui::CloneStickController> clone;
+            std::unique_ptr<seabass::gui::RestoreStickBackupController> restore;
+            if (restores) {
+                restore = std::make_unique<seabass::gui::RestoreStickBackupController>();
+                until([&] { return !restore->disks().isEmpty(); });
+                restore->setArchivePath(pathToQString(f.archive));
+                restore->analyze(pathToQString(target));
+                until([&] { return !restore->preview().isEmpty(); });
+            } else {
+                clone = std::make_unique<seabass::gui::CloneStickController>();
+                clone->configure(QStringLiteral("MYSTICK"), pathToQString(f.mount / "PIONEER"), QString(), pathToQString(target),
+                                 QStringLiteral("TARGET"), pathToQString(f.backups));
+                until([&] { return !clone->busy(); });
+            }
+            // As long as the test may take, where the limit has no part in it.
+            driveAnswersWithinMs = when == When::TargetIsSilent ? 1000 : seabass::tests::HangLimitMs;
+            drives->asked = 0;
+            drives->silent = true;
+            const auto busy = [&] { return restores ? restore->busy() : clone->busy(); };
+            if (restores) {
+                restore->restore(pathToQString(target), true);
+            } else {
+                clone->start(true);
+            }
+            if (when == When::Cancelled || when == When::Closed) {
+                until([&] { return drives->hanging.load() > 0; });
+                expect(busy(), what + ": it waits");
+            }
+            if (when == When::Cancelled) {
+                restores ? restore->cancel() : clone->cancel();
+            }
+            if (when == When::Closed) {
+                clone.reset();
+                restore.reset();
+            } else {
+                until([&] { return !busy(); });
+            }
+            const QString said = when == When::Closed ? QString() : restores ? restore->errorMessage() : clone->errorMessage();
+            if (when == When::AnotherIsSilent) {
+                expect(drives->asked > 0, what + ": the target was asked");
+                expect(said.isEmpty() && fs::exists(library) && !fs::exists(extra), what + ": done (" + said.toStdString() + ")");
+            } else {
+                expect(drives->hanging > 0, what + ": the drive still hangs");
+                expect(!fs::exists(library) && fs::exists(extra), what + ": not touched");
+            }
+            if (when == When::TargetIsSilent) {
+                expect(said.startsWith(QStringLiteral("USB stick TARGET doesn't answer. Nothing was written to it. Unplug it")),
+                       what + ": said, with a way on (" + said.toStdString() + ")");
+            }
+            // The page looks at its drives again after a run: all let go first.
+            drives->silent = false;
+            clone.reset();
+            restore.reset();
+            until([&] { return drives->hanging.load() == 0; });
+            driveAnswersWithinMs = 30000;
+            setStandInDriveAskedForTesting({});
+            setStandInSticksForTesting({});
+            seabass::infrastructure::paths::setStickRootRuleForTesting({});
+            seabass::gui::CloneStickController::setStickReaderForTesting({});
+        }
+    }
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -1470,6 +1596,7 @@ int main(int argc, char **argv)
     anotherTargetThanTheOneRestoredTo();
     aCopyGoesByWhatItsDialogOpenedWith();
     aRestoreGoesByWhatItsDialogOpenedWith();
+    aDriveThatDoesNotAnswer();
     pulledCloneRunsAgainWhenTheStickIsBack();
     pullHeardLateCountsOnlyWhenTheBackupBrokeOff();
     pulledBackupRunsAgainWhenTheStickIsBack();

@@ -71,6 +71,21 @@ std::optional<std::string> udevProperty(udev_device *dev, const char *key)
 
 std::vector<DetectedStick> LinuxRemovableMediaLocator::detect()
 {
+    return list(true);
+}
+
+application::StickIdentity LinuxRemovableMediaLocator::identityAt(const std::string &mountPoint)
+{
+    return identityIn(list(false), mountPoint);
+}
+
+std::vector<DetectedStick> LinuxRemovableMediaLocator::onDisk(const std::string &wholeDiskPath)
+{
+    return ofDisk(list(false), wholeDiskPath);
+}
+
+std::vector<DetectedStick> LinuxRemovableMediaLocator::list(bool lookInside)
+{
     std::unique_ptr<udev, decltype(&udev_unref)> udevContext(udev_new(), udev_unref);
     if (!udevContext) {
         return {};
@@ -248,7 +263,9 @@ std::vector<DetectedStick> LinuxRemovableMediaLocator::detect()
         if (mountIt != mountedByDevice.end()) {
             stick.mounted = true;
             stick.mountPoint = mountIt->second;
-            scanMountedRoot(mountIt->second, stick);
+            if (lookInside) {
+                scanMountedRoot(mountIt->second, stick);
+            }
         } else {
             stick.mounted = false;
         }

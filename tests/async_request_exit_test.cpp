@@ -26,12 +26,15 @@
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <string>
+#include <utility>
 
 #include <QThreadPool>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <thread>
 
+#include "application/bounded_look.hpp"
 #include "gui/async_request.hpp"
 #include "gui/detached_completion.hpp"
 #include "gui/process_end.hpp"
@@ -49,7 +52,7 @@ struct StandsInForTheCatalogCache
 {
     ~StandsInForTheCatalogCache()
     {
-        if (AsyncWorkers::instance().live() > 0) {
+        if (AsyncWorkers::instance().live() > 0 || seabass::application::looksRunning.load() > 0) {
             std::cerr << "a static was destroyed under a running worker\n";
             std::abort();
         }
@@ -90,6 +93,24 @@ int child(int argc, char **argv)
     return seabass::gui::endProcess(0, std::chrono::milliseconds(200));
 }
 
+// The same with nothing stuck but the look a write left behind at a drive
+// that does not answer (#637).
+int childWithALook(int argc, char **argv)
+{
+    QCoreApplication app(argc, argv);
+    const auto never = std::make_shared<std::pair<std::mutex, std::condition_variable>>();
+    const auto write = QtConcurrent::run([never]() {
+        const auto look = seabass::application::lookWithin(std::chrono::milliseconds(50), CancellationToken::none(), [never] {
+            std::unique_lock<std::mutex> lock(never->first);
+            never->second.wait(lock, [] { return false; });
+            return 0;
+        });
+        std::cout << (look.answer ? "answered" : "no answer") << std::endl;
+    });
+    (void)write;
+    return seabass::gui::endProcess(0, std::chrono::milliseconds(200));
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -97,7 +118,22 @@ int main(int argc, char **argv)
     if (argc > 1 && std::string(argv[1]) == "child") {
         return child(argc, argv);
     }
+    if (argc > 1 && std::string(argv[1]) == "look") {
+        return childWithALook(argc, argv);
+    }
     QCoreApplication app(argc, argv);
+    {
+        QProcess look;
+        look.start(QCoreApplication::applicationFilePath(), {QStringLiteral("look")});
+        const bool ended = look.waitForFinished(seabass::tests::HangLimitMs);
+        if (!ended || look.exitStatus() != QProcess::NormalExit || look.exitCode() != 0
+            || !look.readAllStandardOutput().contains("no answer")) {
+            std::cerr << "FAIL: the child with a look left behind " << (ended ? "ended badly: " : "did not end ")
+                      << look.readAllStandardError().toStdString() << "\n";
+            look.kill();
+            return 1;
+        }
+    }
     QProcess process;
     process.start(QCoreApplication::applicationFilePath(), {QStringLiteral("child")});
     if (!process.waitForFinished(seabass::tests::HangLimitMs)) {

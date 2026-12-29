@@ -19,6 +19,7 @@
 #include <optional>
 
 #include "application/find_stick_archive.hpp"
+#include "application/target_look.hpp"
 #include "gui/library_fingerprint_reader.hpp"
 #include "gui/stick_backup_paths.hpp"
 #include "gui/edit/archive_location.hpp"
@@ -617,10 +618,10 @@ void CloneStickController::start(bool exact)
             Qt::QueuedConnection);
     };
     // On the worker, asked of the system itself: the list may not have heard yet.
-    const auto targetRefusalNow = [picked = m_target, root = m_targetRoot, label = m_targetLabel] {
-        return targetRefusal(picked, EditSessionRegistry::freshStickIdentityAt(root), label, TargetPickedIn::StickList);
+    options.targetRefusal = [picked = m_target, root = m_targetRoot, label = m_targetLabel] {
+        return targetRefusal(picked, EditSessionRegistry::freshStickIdentityAt(root), label, TargetPickedIn::StickList)
+            .toStdString();
     };
-    options.targetRefusal = [targetRefusalNow] { return targetRefusalNow().toStdString(); };
     options.targetIdentity = m_targetIdAtRead.toStdString();
     options.targetSerial = m_target.hardwareSerial;
     const QString sourceLabel = m_sourceLabel;
@@ -630,12 +631,20 @@ void CloneStickController::start(bool exact)
     // Awake for the whole copy: see SleepInhibitor.
     auto keepAwake = SleepInhibitor::hold(QStringLiteral("Copying a DJ library to a USB stick"));
     m_runWatcher.setFuture(
-        QtConcurrent::run([keepAwake, options, sourceLabel, sourceRoot, rekordboxPath, enginePath, flushKey, targetRoot,
-                           targetRefusalNow]() mutable {
+        QtConcurrent::run([keepAwake, options, sourceLabel, sourceRoot, rekordboxPath, enginePath, flushKey,
+                           targetRoot]() mutable {
         auto result = std::make_shared<RunResult>();
         result->refusal = refuseIfDjSoftwareRunning();
         if (result->refusal.isEmpty()) {
-            result->refusal = targetRefusalNow();
+            // A target that is gone is said by the run itself, which has the
+            // words for it; a cancel ends it below.
+            std::string refusal;
+            const auto look = application::lookAtTarget({options.targetRefusal, options.targetRoot, true, options.cancel}, refusal);
+            if (look == application::TargetLook::Silent) {
+                refusal = application::targetIsSilent(options.targetLabel, true) + "Nothing was written to it. "
+                    + application::whatToDoWithASilentTarget(true);
+            }
+            result->refusal = QString::fromStdString(refusal);
         }
         if (!result->refusal.isEmpty()) {
             return result;

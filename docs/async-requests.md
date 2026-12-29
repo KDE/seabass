@@ -159,6 +159,12 @@ acceptable. A write carrying on through freed memory is not.
   the page: it forgets the target's catalogs and announces through
   `StickEvents` that the stick changed, so MediaController detects the
   sticks again.
+  A write's own looks at which stick is there (#637) ask the target only,
+  no other drive (`RemovableMediaLocator::identityAt()`, `onDisk()`), and go
+  through `lookWithin()` (src/application/bounded_look.hpp): a thread of
+  their own, left behind after 30 seconds or at a cancel. No answer means
+  that nothing is written. So neither Cancel nor closing the page waits for
+  one of them. A read or a write of a file that hangs is still waited for.
 - **Handed on** (`finishWriteDetached()`, src/gui/detached_write.hpp):
   Clean Up's pending deletions and Create Engine Library. Their workers
   own everything they touch: paths, file lists, and a shared reporter
@@ -202,7 +208,8 @@ order, and `endProcess()` (src/gui/process_end.hpp) does steps 3 to 5:
    write handed on by its page gives its lock back and tells the cache.
    Without this step, a finished write would leave a lock saying a
    Seabass that no longer exists is editing the stick.
-5. The reads get up to 2 seconds. If one is still running, the process
+5. The reads get up to 2 seconds. If one is still running, or a look at a
+   drive that a write left behind (below), the process
    flushes its output and ends with `std::_Exit()`, which runs no static
    destructors. (`std::quick_exit` is missing from Apple's C library.)
    Nothing is lost: a read writes nothing, and every write was finished

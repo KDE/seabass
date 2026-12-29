@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <string>
 #include <vector>
 
 #include "application/ports/removable_media_locator.hpp"
@@ -20,6 +21,13 @@ class MacRemovableMediaLocator : public application::RemovableMediaLocator
 {
 public:
     std::vector<application::DetectedStick> detect() override;
+    application::StickIdentity identityAt(const std::string &mountPoint) override;
+    std::vector<application::DetectedStick> onDisk(const std::string &wholeDiskPath) override;
+
+private:
+    // What the system itself knows of the drives. Only with `lookInside` is
+    // a drive asked anything.
+    std::vector<application::DetectedStick> list(bool lookInside);
 };
 
 }  // namespace seabass::infrastructure::media

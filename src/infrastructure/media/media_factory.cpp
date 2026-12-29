@@ -7,7 +7,11 @@
 #include <algorithm>
 #include <cstdlib>
 #include <mutex>
+#include <string>
 #include <string_view>
+#include <utility>
+
+#include "application/path_key.hpp"
 
 #if defined(_WIN32)
 #include "infrastructure/media/windows_removable_media_locator.hpp"
@@ -48,6 +52,7 @@ struct StandIns
 {
     std::mutex mutex;
     std::function<std::vector<application::DetectedStick>()> sticks;
+    std::function<void(const std::string &)> onAsked;
     std::vector<StandInMonitor *> monitors;
 };
 
@@ -65,12 +70,45 @@ class NoRemovableMediaLocator : public application::RemovableMediaLocator
 public:
     std::vector<application::DetectedStick> detect() override
     {
+        return asked(listed(), [](const application::DetectedStick &) { return true; });
+    }
+    // Asks the one drive only, as the real ones do.
+    application::StickIdentity identityAt(const std::string &mountPoint) override
+    {
+        return identityIn(asked(listed(), [&](const application::DetectedStick &stick) {
+                              return application::samePath(stick.mountPoint, mountPoint);
+                          }),
+                          mountPoint);
+    }
+    std::vector<application::DetectedStick> onDisk(const std::string &wholeDiskPath) override
+    {
+        return asked(ofDisk(listed(), wholeDiskPath), [](const application::DetectedStick &) { return true; });
+    }
+
+private:
+    static std::vector<application::DetectedStick> listed()
+    {
         std::function<std::vector<application::DetectedStick>()> sticks;
         {
             std::lock_guard<std::mutex> lock(standIns().mutex);
             sticks = standIns().sticks;
         }
         return sticks ? sticks() : std::vector<application::DetectedStick>{};
+    }
+    template <typename Which>
+    static std::vector<application::DetectedStick> asked(std::vector<application::DetectedStick> sticks, Which which)
+    {
+        std::function<void(const std::string &)> onAsked;
+        {
+            std::lock_guard<std::mutex> lock(standIns().mutex);
+            onAsked = standIns().onAsked;
+        }
+        for (const application::DetectedStick &stick : sticks) {
+            if (onAsked && stick.mounted && which(stick)) {
+                onAsked(stick.mountPoint);
+            }
+        }
+        return sticks;
     }
 };
 
@@ -132,6 +170,12 @@ void setStandInSticksForTesting(std::function<std::vector<application::DetectedS
 {
     std::lock_guard<std::mutex> lock(standIns().mutex);
     standIns().sticks = std::move(sticks);
+}
+
+void setStandInDriveAskedForTesting(std::function<void(const std::string &)> onAsked)
+{
+    std::lock_guard<std::mutex> lock(standIns().mutex);
+    standIns().onAsked = std::move(onAsked);
 }
 
 void announceMediaChangeForTesting()

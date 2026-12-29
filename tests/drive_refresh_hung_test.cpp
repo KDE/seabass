@@ -20,11 +20,13 @@
 #include <filesystem>
 #include <functional>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "application/bounded_look.hpp"
 #include "application/ports/removable_media_locator.hpp"
 #include "infrastructure/media/media_factory.hpp"
 #include "hang_limit.hpp"
@@ -404,6 +406,61 @@ void checkHalfFormatted()
     seabass::infrastructure::media::setStandInSticksForTesting({});
     std::cout << "format page: a format cut once begun says half formatted, pick again OK\n";
 }
+// #637: the drive to be formatted does not answer. The page says so after the
+// limit, with nothing touched; and a page that is closed
+// meanwhile does not wait for the drive.
+void checkFormatOfASilentDrive()
+{
+    using namespace seabass::infrastructure::media;
+    setStandInSticksForTesting([] {
+        DetectedStick disk;
+        disk.devicePath = "/dev/seabass-no-such-disk1";
+        disk.wholeDiskPath = "/dev/seabass-no-such-disk";
+        disk.label = "SILENT";
+        disk.capacityBytes = 32ull << 30;
+        disk.identity.label = "SILENT";
+        disk.identity.filesystemUuid = "SILENT-0001";
+        disk.mounted = true;
+        disk.mountPoint = "/seabass-no-such-place";
+        return std::vector<DetectedStick>{disk};
+    });
+    static std::atomic<bool> silent{false};
+    static std::atomic<int> hanging{0};
+    setStandInDriveAskedForTesting([](const std::string &) {
+        if (silent) {
+            ++hanging;
+            seabass::tests::holdUntil("the drive that does not answer", [] { return !silent.load(); });
+            --hanging;
+        }
+    });
+    for (const bool closed : {false, true}) {
+        auto controller = std::make_unique<FormatUsbController>();
+        assert(waitUntil([&] { return !controller->disks().isEmpty(); }) && "the drive is listed");
+        controller->chooseDrive(QStringLiteral("/dev/seabass-no-such-disk"));
+        seabass::application::driveAnswersWithinMs = closed ? seabass::tests::HangLimitMs : 1000;
+        silent = true;
+        controller->format(QStringLiteral("/dev/seabass-no-such-disk"), QStringLiteral("fat32"), QStringLiteral("NEW"));
+        assert(controller->busy() && "the format started");
+        assert(waitUntil([] { return hanging.load() > 0; }) && "the drive was asked");
+        if (closed) {
+            controller.reset();
+        } else {
+            assert(waitUntil([&] { return !controller->busy(); }));
+            const QString said = controller->errorMessage();
+            if (!said.contains(QStringLiteral("doesn't answer. Nothing was changed on it. Unplug it"))) {
+                std::cerr << "format of a silent drive said: " << said.toStdString() << "\n";
+                assert(false);
+            }
+        }
+        assert(hanging.load() > 0 && "the page did not wait for the drive");
+        silent = false;
+        assert(waitUntil([] { return hanging.load() == 0; }));
+    }
+    seabass::application::driveAnswersWithinMs = 30000;
+    setStandInDriveAskedForTesting({});
+    setStandInSticksForTesting({});
+    std::cout << "format page: a drive that does not answer is said, and closing does not wait OK\n";
+}
 }  // namespace
 
 int main(int argc, char **argv)
@@ -424,6 +481,7 @@ int main(int argc, char **argv)
     checkFormatRefusedDuringJob();
     checkFormatForgetsAnUnfinishedRestore();
     checkHalfFormatted();
+    checkFormatOfASilentDrive();
     std::cout << "drive_refresh_hung_test: all passed\n";
     return 0;
 }

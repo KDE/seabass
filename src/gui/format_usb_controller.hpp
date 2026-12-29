@@ -15,6 +15,7 @@
 #include <memory>
 #include <vector>
 
+#include "application/ports/cancellation_token.hpp"
 #include "application/ports/removable_media_locator.hpp"
 #include "application/ports/removable_media_monitor.hpp"
 #include "application/ports/usb_formatter.hpp"
@@ -132,6 +133,7 @@ private:
     void setDisks(QVariantList disks);
 
     QFutureWatcher<FormatUsbTaskResult> m_watcher;
+    application::CancellationToken m_pageGone;
     // The walk of the drives, on its own thread (#285).
     LatestAnswer<std::vector<application::DetectedStick>> m_disksAsk{
         this, AskKind::Pages, [this](std::vector<application::DetectedStick> &&found) { onDisks(std::move(found)); },

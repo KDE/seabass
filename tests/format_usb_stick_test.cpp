@@ -6,6 +6,8 @@
 #include <functional>
 #include <iostream>
 #include <optional>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "application/use_cases/format_usb_stick.hpp"
@@ -523,6 +525,50 @@ int main()
         assert(!useCase.driveGone());
     }
     std::cout << "case refused before writing or busy (not half formatted) OK\n";
+    // The drive answers no more once it is formatted (#637): the format is
+    // no failure for that. Before anything is erased, no answer ends it.
+    for (const int silentFrom : {1, 2}) {
+        class SilentLocator : public FakeLocator
+        {
+        public:
+            int looks = 0;
+            int from = 0;
+            std::vector<DetectedStick> onDisk(const std::string &wholeDiskPath) override
+            {
+                if (++looks >= from) {
+                    throw std::runtime_error("no answer");
+                }
+                return FakeLocator::onDisk(wholeDiskPath);
+            }
+        };
+        for (const bool works : {true, false}) {
+            SilentLocator locator;
+            locator.from = silentFrom;
+            locator.disks = {makeKnownDisk("/dev/sdb", 32ULL * 1024 * 1024 * 1024, "MY-SET", "1234ABCD")};
+            FakeMounter mounter;
+            FakeFormatter formatter;
+            formatter.formatShouldSucceed = works;
+            FormatUsbStick useCase(locator, mounter, formatter);
+            std::string error;
+            bool ok = false;
+            bool threw = false;
+            try {
+                ok = useCase.execute("/dev/sdb", locator.disks.front().identity, UsbFilesystem::ExFat, "LABEL", error,
+                                     NullProgressReporter::instance());
+            } catch (const std::runtime_error &) {
+                threw = true;
+            }
+            assert(threw == (silentFrom == 1));
+            assert(formatter.formatCalled == (silentFrom == 2));
+            assert(ok == (silentFrom == 2 && works));
+            if (silentFrom == 1) {
+                assert(useCase.formatState() == FormatState::Untouched);
+            } else if (!works) {
+                assert(useCase.formatState() == FormatState::Begun && !useCase.driveGone() && error == "fake format failure");
+            }
+        }
+    }
+    std::cout << "case no answer before and after the format OK\n";
     std::cout << "All format_usb_stick tests passed.\n";
 
     return 0;

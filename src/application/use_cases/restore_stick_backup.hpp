@@ -163,7 +163,8 @@ struct RestoreOptions
     std::string targetSerial;
     // Why the stick at targetRoot is not, or can't be told to be, the one that
     // was picked (#626); empty: it is. Asked right before the first write, and
-    // again before an exact restore removes anything.
+    // again before an exact restore removes anything. On a thread that is left
+    // behind when no answer comes (lookWithin()): it holds what it uses.
     std::function<std::string()> targetRefusal;
     // Exact only. Set: of the files and folders on the target that are not
     // in the backup, only these may be removed (stick-relative, as an
@@ -379,7 +380,8 @@ struct RestoreSummary
     // mid-restore): a known situation with its own way forward, which
     // the message says, rather than a failure of the restore itself.
     bool driveRemoved = false;
-    // Failed with nothing written: `message` is what targetRefusal said.
+    // Failed with nothing written: `message` is what targetRefusal said, or
+    // that the target did not answer.
     bool notTheTarget = false;
     // A read of the backup failed part way (its drive went, #232), and a
     // write onto the target failed for a reason other than a full disk

@@ -1414,17 +1414,7 @@ application::StickIdentity EditSessionRegistry::freshStickIdentityAt(const QStri
     if (const auto &probe = stickIdentityProbe()) {
         return asStickIdentity(probe(stickRoot));
     }
-    const auto sticks = infrastructure::media::createRemovableMediaLocator()->detect();
-    const std::string root = stickRoot.toStdString();
-    // The exact spelling first, as in MediaController::lastKnownIdentity().
-    for (const bool exact : {true, false}) {
-        for (const application::DetectedStick &stick : sticks) {
-            if (stick.mounted && (exact ? stick.mountPoint == root : application::samePath(stick.mountPoint, root))) {
-                return stick.identity;
-            }
-        }
-    }
-    return {};
+    return infrastructure::media::createRemovableMediaLocator()->identityAt(stickRoot.toStdString());
 }
 
 application::StickIdentity EditSessionRegistry::stickIdentityAt(const QString &stickRoot) const
