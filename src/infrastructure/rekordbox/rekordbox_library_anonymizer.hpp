@@ -130,7 +130,8 @@ RekordboxAnonymizationResult anonymizeRekordboxLibrary(
 // What an export.pdb still holds that the above should have replaced:
 // "key.name", "color.name" and "history.name" for a name that is neither usual nor one of
 // ours, "track.masterContentId" and "track.masterDbId" for a track's number in
-// rekordbox's own database and for the number of that database (#598, #596). Throws when the file cannot be read.
+// rekordbox's own database and for the number of that database (#598, #596),
+// "export.text" for the text about the export itself that is always empty. Throws when the file cannot be read.
 std::vector<std::string> exportPdbFieldsWithOtherTexts(const std::string &exportPdbPath);
 
 }  // namespace seabass::infrastructure::rekordbox

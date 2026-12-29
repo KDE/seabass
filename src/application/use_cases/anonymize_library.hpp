@@ -6,6 +6,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -161,6 +163,10 @@ public:
                                   const std::optional<std::string> &engineRoot, const std::string &outputDir,
                                   const AnonymizationOptions &options,
                                   ProgressReporter &reporter = NullProgressReporter::instance());
+
+    // For tests: asked before the output folder of a refused export is
+    // removed. True leaves it, as when another program holds a file in it.
+    static std::function<bool(const std::filesystem::path &)> &folderStaysForTesting();
 };
 
 }  // namespace seabass::application

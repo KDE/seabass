@@ -672,6 +672,12 @@ RekordboxAnonymizationResult anonymizeRekordboxLibrary(const std::string &source
         renameOthers(PdbRowWriter::NameTable::Keys, isUsualKeyName, "Key", "key");
         renameOthers(PdbRowWriter::NameTable::Colours, isUsualColourName, "Colour", "colour");
         renameOthers(PdbRowWriter::NameTable::Histories, isUsualHistoryName, "History", "history");
+        int recordsLeftAlone = 0;
+        otherEdits += writer.emptyExportRecordTexts(&recordsLeftAlone);
+        if (recordsLeftAlone > 0) {
+            result.rowsNotAnonymized.push_back(std::to_string(recordsLeftAlone)
+                                               + " row(s) about the export itself are of an unknown kind");
+        }
 
         // Last edit of all, after every overwrite above: clear what the
         // format itself considers free. Everything scrubbed so far was
@@ -925,7 +931,11 @@ std::vector<std::string> exportPdbFieldsWithOtherTexts(const std::string &export
         }
     }
     const std::vector<TrackLibraryNumber> numbers = trackLibraryNumbers(bytes);
+    const std::vector<ExportRecordText> records = exportRecordTexts(bytes);
     std::vector<std::string> found;
+    if (std::any_of(records.begin(), records.end(), [](const ExportRecordText &text) { return !text.empty; })) {
+        found.push_back("export.text");
+    }
     if (key) {
         found.push_back("key.name");
     }

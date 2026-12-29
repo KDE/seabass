@@ -8,6 +8,7 @@
 #include "infrastructure/rekordbox/little_endian.hpp"
 #include "infrastructure/work_counters.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <set>
@@ -241,6 +242,57 @@ std::optional<std::string> textIfReadable(Pdb::device_sql_string_t *text)
 }
 
 }  // namespace
+
+std::vector<ExportRecordText> exportRecordTexts(const std::string &exportPdbBytes)
+{
+    constexpr std::uint16_t RowSubtype = 0x0280;
+    constexpr std::size_t DayAt = 0x0c;
+    constexpr std::size_t BetweenDayAndNumber = 2;
+    // How long the text at `at` is with the bytes before it, nothing for a
+    // kind nobody knows or one that ends past `end`.
+    const auto lengthOf = [&](std::size_t at, std::size_t end) -> std::optional<std::size_t> {
+        if (at >= end) {
+            return std::nullopt;
+        }
+        const auto kind = static_cast<std::uint8_t>(exportPdbBytes[at]);
+        std::size_t length = kind >> 1;
+        std::size_t least = 1;
+        if (kind == 0x40 || kind == 0x90) {
+            least = 4;
+            length = at + 3 <= end ? readU16LE(exportPdbBytes, at + 1) : 0;
+        } else if ((kind & 1) == 0) {
+            return std::nullopt;
+        }
+        if (length < least || length > end - at) {
+            return std::nullopt;
+        }
+        return length;
+    };
+    std::vector<ExportRecordText> texts;
+    forEachPresentRow(
+        exportPdbBytes, [](Pdb::page_type_t type) { return type == Pdb::PAGE_TYPE_HISTORY; },
+        [&](Pdb::page_type_t, Pdb::row_ref_t &, std::size_t rowAt, std::size_t room) {
+            ExportRecordText found;
+            found.rowAt = rowAt;
+            const std::size_t end = std::min(rowAt + room, exportPdbBytes.size());
+            if (rowAt + DayAt < end && readU16LE(exportPdbBytes, rowAt) == RowSubtype) {
+                const std::size_t day = rowAt + DayAt;
+                if (const auto dayLength = lengthOf(day, end)) {
+                    const std::size_t number = day + *dayLength + BetweenDayAndNumber;
+                    if (const auto numberLength = lengthOf(number, end)) {
+                        const std::size_t third = number + *numberLength;
+                        if (const auto length = lengthOf(third, end)) {
+                            found.at = third;
+                            found.length = *length;
+                            found.empty = *length == 1;
+                        }
+                    }
+                }
+            }
+            texts.push_back(found);
+        });
+    return texts;
+}
 
 std::vector<UsualName> usualNames(const std::string &exportPdbBytes)
 {

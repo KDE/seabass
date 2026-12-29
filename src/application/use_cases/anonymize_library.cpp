@@ -312,6 +312,36 @@ bool AnonymizationSummary::succeeded() const
         && engineTracksRefused == 0 && unanonymizableFilesLeftBehind.empty() && rowsNotAnonymized.empty();
 }
 
+std::function<bool(const fs::path &)> &AnonymizeLibrary::folderStaysForTesting()
+{
+    static std::function<bool(const fs::path &)> hook;
+    return hook;
+}
+
+namespace
+{
+
+// Removes the output folder of an export that is refused. What is in it may
+// be as it was copied, so a folder that stays is named.
+void removeRefusedOutput(const std::string &outputDir, AnonymizationSummary &summary)
+{
+    const fs::path outputPath = pathFromUtf8(outputDir);
+    const auto &stays = AnonymizeLibrary::folderStaysForTesting();
+    if (!stays || !stays(outputPath)) {
+        infrastructure::removeTreeDeepestFirst(outputPath);
+    }
+    std::error_code ec;
+    if (!fs::exists(infrastructure::longPathSafe(outputPath), ec) && !ec) {
+        return;
+    }
+    summary.outputError += (summary.outputError.empty() ? "" : "\n");
+    summary.outputError += "The folder " + outputDir + " could not be removed and may still hold copies of your library "
+                           "that are not anonymized. Close other programs that may be using it, delete it yourself, "
+                           "and do not share anything from it.";
+}
+
+}  // namespace
+
 AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> &rekordboxRoot,
                                                 const std::optional<std::string> &engineRoot,
                                                 const std::string &outputDir, const AnonymizationOptions &options,
@@ -414,7 +444,7 @@ AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> 
                                   "below. Try again once that is solved; if it stays, please report this with these "
                                   "lines.";
         }
-        infrastructure::removeTreeDeepestFirst(outputPath);
+        removeRefusedOutput(outputDir, summary);
         return summary;
     }
 
@@ -477,7 +507,7 @@ AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> 
     // it while still carrying the real path of a deleted track. See #35
     // for why that removal can fail at all.
     if (!summary.unanonymizableFilesLeftBehind.empty() || !summary.rowsNotAnonymized.empty()) {
-        infrastructure::removeTreeDeepestFirst(outputPath);
+        removeRefusedOutput(outputDir, summary);
         return summary;
     }
 
@@ -485,7 +515,7 @@ AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> 
     if (!verification.ok) {
         summary.verificationFailed = true;
         summary.verificationReport = verification.describe();
-        infrastructure::removeTreeDeepestFirst(outputPath);
+        removeRefusedOutput(outputDir, summary);
         return summary;
     }
 

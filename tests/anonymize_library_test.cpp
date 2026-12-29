@@ -413,6 +413,17 @@ int main()
         assert(!summary.succeeded() && summary.outputZipPath.empty());
         assert(summary.outputError.find("1 track(s) in the Engine library could not be anonymized") != std::string::npos);
         assert(!fs::exists(outDir) && !fs::exists(root / "out_damaged.zip"));
+        assert(summary.outputError.find(seabass::pathToUtf8(outDir)) == std::string::npos && "nothing stayed");
+
+        // Where the folder does not go, with the raw copies in it, it is
+        // named: only the person can delete it then.
+        AnonymizeLibrary::folderStaysForTesting() = [](const fs::path &) { return true; };
+        const auto stuck = AnonymizeLibrary().execute(std::nullopt, seabass::pathToUtf8(damaged), seabass::pathToUtf8(outDir),
+                                                      AnonymizationOptions{});
+        AnonymizeLibrary::folderStaysForTesting() = nullptr;
+        assert(fs::exists(outDir) && !stuck.succeeded() && stuck.outputZipPath.empty());
+        assert(stuck.outputError.find("The folder " + seabass::pathToUtf8(outDir) + " could not be removed") != std::string::npos);
+        assert(stuck.outputError.find("delete it yourself") != std::string::npos);
         std::cout << "case 3a (an Engine track whose cues cannot be read: no export, and it says why) OK\n";
     }
 

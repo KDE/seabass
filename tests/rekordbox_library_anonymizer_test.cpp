@@ -879,11 +879,15 @@ int main()
         for (std::size_t i = 0; i < before.size(); ++i) {
             writeU32LE(bytes, before[i].databaseAt, i == 1 ? 0 : 0x71963C5A);
         }
+        // And a text about the export itself, where every export has none.
+        const auto records = exportRecordTexts(bytes);
+        assert(records.size() == 1 && records[0].at && records[0].empty);
+        bytes.replace(*records[0].at, 12, "\x19" "Winterstick");
 
         const fs::path src = root / "own-words-source";
         const fs::path dst = root / "own-words-dest";
         writeFile(src / "rekordbox" / "export.pdb", bytes);
-        const std::vector<std::string> planted = {"key.name", "color.name", "history.name", "track.masterContentId",
+        const std::vector<std::string> planted = {"export.text", "key.name", "color.name", "history.name", "track.masterContentId",
                                                   "track.masterDbId"};
         assert(exportPdbFieldsWithOtherTexts(seabass::pathToUtf8(src / "rekordbox" / "export.pdb")) == planted);
 
@@ -896,7 +900,7 @@ int main()
             after.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
         }
         for (const std::string &word : {std::string("Sunset"), std::string("\x09" "Zoe"), std::string("\x09" "Zed"), leftover,
-                                        std::string("Wintersport"), std::string("Oldcolor"), std::string("M\0i\0n\0t", 7)}) {
+                                        std::string("Wintersport"), std::string("Winterstick"), std::string("Oldcolor"), std::string("M\0i\0n\0t", 7)}) {
             assert(after.find(word) == std::string::npos && "a word of the person's own is gone");
         }
         int keys = 0;
@@ -921,6 +925,8 @@ int main()
             assert(numbers[i].number == (i == 1 ? 0 : numbers[i].trackId));
             assert(numbers[i].database == (i == 1 ? 0 : seabass::infrastructure::NeutralDatabaseNumber));
         }
+        const auto recordsAfter = exportRecordTexts(after);
+        assert(recordsAfter.size() == 1 && recordsAfter[0].at == records[0].at && recordsAfter[0].empty);
         assert(exportPdbFieldsWithOtherTexts(seabass::pathToUtf8(exported)).empty());
 
         // A name of a kind nobody knows is not written over: the export is
@@ -934,6 +940,15 @@ int main()
         const auto odd = anonymizeRekordboxLibrary(seabass::pathToUtf8(oddSrc), seabass::pathToUtf8(root / "odd-name-dest"));
         assert(std::any_of(odd.rowsNotAnonymized.begin(), odd.rowsNotAnonymized.end(),
                            [](const std::string &r) { return r.find("history row") != std::string::npos; }));
+        // So is a row about the export of another shape.
+        std::string unknownRecord = bytes;
+        unknownRecord[records[0].rowAt] = '\x01';
+        const fs::path recordSrc = root / "odd-record-source";
+        writeFile(recordSrc / "rekordbox" / "export.pdb", unknownRecord);
+        const auto oddRecord =
+            anonymizeRekordboxLibrary(seabass::pathToUtf8(recordSrc), seabass::pathToUtf8(root / "odd-record-dest"));
+        assert(oddRecord.rowsNotAnonymized.size() == 1
+               && oddRecord.rowsNotAnonymized[0].find("about the export itself") != std::string::npos);
         std::cout << "case 15 (own key, colour and history names, and rekordbox's own track numbers, are replaced) OK\n";
     }
 
