@@ -191,10 +191,30 @@ Menu {
         text: qsTr("Keep %1 at Their Places in \"%2\"").arg(root.countText(root.moved)).arg(root.playlist)
         onTriggered: root.edits.keepPositionsInPlaylist(root.playlist, root.page.asGiven(root.moved))
     }
-    NotForSeveral {
+    // Asks first (deleteTracksDialog); with all of them staged, the way back.
+    MenuItem {
         objectName: "tracksDeleteItem"
-        visible: "planDeleteTrack" in root.edits
-        text: root.onlyOne.arg(qsTr("Delete from Stick..."))
+        readonly property bool offered: "planDeleteTracks" in root.edits
+        // A track that can be added to a playlist can be deleted: it has a
+        // file, and is read from the stick.
+        readonly property var staying: offered && root.edits.pendingRevision >= 0
+            ? root.addable.filter(track => !root.edits.isTrackDeleteStaged(track.filePath)) : []
+        readonly property var chosen: offered && root.edits.pendingRevision >= 0 && staying.length === 0
+            ? root.addable.filter(track => root.edits.isTrackChosenForDelete(track.filePath)) : []
+        visible: offered
+        enabled: !root.page.copyingToStick && (staying.length > 0 || chosen.length > 0)
+        height: visible ? implicitHeight : 0
+        text: staying.length > 0 ? qsTr("Delete %1 from Stick...").arg(root.countText(staying))
+            : chosen.length > 0 ? qsTr("Keep %1 on Stick").arg(root.countText(chosen))
+            : qsTr("Delete from Stick... (%1)").arg(root.whyNoneAddable.length > 0 ? root.whyNoneAddable
+                                                                                 : qsTr("they go with their playlist"))
+        onTriggered: {
+            if (staying.length > 0) {
+                root.page.askToDelete(root.tracks, false);
+            } else {
+                root.edits.keepTracks(root.page.asGiven(chosen));
+            }
+        }
     }
     MenuSeparator {}
     NotForSeveral {

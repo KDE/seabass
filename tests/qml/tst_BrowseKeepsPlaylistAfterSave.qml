@@ -392,7 +392,7 @@ TestCase {
         keyClick(Qt.Key_Delete);
         const dialog = findChild(t.page, "deleteKeyDialog");
         tryCompare(dialog, "opened", true);
-        compare(dialog.headline, "Take 3 tracks out of \"" + from + "\"?");
+        compare(dialog.headline, "Take these 3 tracks out of \"" + from + "\", or delete them from the stick?");
         findChild(dialog, "deleteKeyRemoveButton").clicked();
         tryCompare(dialog, "visible", false);
         staged(t, 0, "the removal");
@@ -419,6 +419,32 @@ TestCase {
         compare(t.page.shownPlaylist, from);
         compare(openPlaylist(t, from, 3), others);
         compare(openPlaylist(t, to, 4), [files[0]].concat(chosen), "at its end, in the order of the list");
+
+        // Two of them deleted from the stick, from the menu.
+        const before = t.scan.totalTrackCount;
+        pointerToTheTracks(t);
+        clickTrack(t, 1);
+        clickTrack(t, 2, Qt.ShiftModifier);
+        const second = trackRow(t, 1);
+        mouseClick(second, grabPoint(second).x, grabPoint(second).y, Qt.RightButton);
+        tryCompare(menu, "opened", true);
+        const deletes = findChild(menu, "tracksDeleteItem");
+        compare(deletes.text, "Delete 2 Tracks from Stick...");
+        waitForRendering(deletes);
+        mouseClick(deletes);
+        const question = findChild(t.page, "deleteTracksDialog");
+        tryCompare(question, "opened", true, 60000);
+        compare(question.headline, "Delete 2 tracks from this stick?");
+        verify(question.detailText.indexOf("\n") < 0, "none is left out: " + question.detailText);
+        compare(t.session.pendingCount, 0, "asked first");
+        findChild(question, "deleteTracksButton").clicked();
+        tryCompare(question, "visible", false);
+        staged(t, 0, "the deletes");
+        compare(t.session.pendingCount, 2);
+        compare(files.filter(file => edits.isTrackChosenForDelete(file)), chosen.slice(0, 2));
+        saveAndReread(t);
+        compare(openPlaylist(t, to, 2), [files[0], chosen[2]]);
+        compare(t.scan.totalTrackCount, before - 2, "no other track is gone");
     }
 
     // The row selected when Save is pressed is still selected (#564), also

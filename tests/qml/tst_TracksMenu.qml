@@ -65,8 +65,16 @@ TestCase {
             }
             function movesAmong(playlist, tracks) { return Math.min(moves, tracks.length); }
             function planDeleteTrack() { calls.push("delete"); }
-            function isTrackChosenForDelete(filePath) { return false; }
-            function isTrackDeleteStaged(filePath) { return false; }
+            // The files staged to be deleted, and those that go with a playlist.
+            property var chosen: []
+            property var going: []
+            function planDeleteTracks(rekordboxPath, enginePath, tracks, asked) {
+                calls.push("delete " + tracks.length + ": " + files(tracks));
+                return true;
+            }
+            function keepTracks(tracks) { calls.push("keep " + tracks.length + ": " + files(tracks)); }
+            function isTrackChosenForDelete(filePath) { return chosen.indexOf(filePath) >= 0; }
+            function isTrackDeleteStaged(filePath) { return chosen.indexOf(filePath) >= 0 || going.indexOf(filePath) >= 0; }
             function isRemovalStaged(playlist, filePath) { return leaving.indexOf(filePath) >= 0; }
             function isAdditionStaged(playlist, filePath) {
                 return (pendingAdditions[playlist] ?? []).indexOf(filePath) >= 0;
@@ -185,7 +193,6 @@ TestCase {
             tracksDetailsItem: "Track Details (select one track)",
             tracksMergeItem: "Merge with another track... (select one track)",
             tracksFindMatchingItem: "Find matching tracks (select one track)",
-            tracksDeleteItem: "Delete from Stick... (select one track)",
         };
         for (const name in expected) {
             const item = entry(t.several, name);
@@ -196,6 +203,39 @@ TestCase {
         // All tracks shown: nothing to remove them from.
         compare(entry(t.several, "tracksRemoveItem").visible, false);
         compare(entry(t.several, "tracksDontImportItem").visible, false);
+    }
+
+    // One question for all; what goes already is counted out, and with all
+    // of them staged the entry is the way back.
+    function test_deleteFromStickIsOneCall() {
+        const t = makePage(6);
+        openMenu(t, 5);
+        const item = entry(t.several, "tracksDeleteItem");
+        const files = paths(t, 5);
+        compare(item.visible, true);
+        compare(item.text, "Delete 5 Tracks from Stick...");
+        verify(waitForPolish(item), "the entry is laid out");
+        mouseClick(item);
+        tryCompare(t.several, "visible", false);
+        compare(t.edits.calls.join("; "), "delete 5: " + files.join(","));
+
+        t.edits.calls = [];
+        t.edits.chosen = files.slice(0, 2);
+        ++t.edits.pendingRevision;
+        openMenu(t, 5);
+        compare(item.text, "Delete 3 of 5 Tracks from Stick...");
+        t.edits.chosen = files;
+        ++t.edits.pendingRevision;
+        compare(item.text, "Keep 5 Tracks on Stick");
+        pick(t, item);
+        compare(t.edits.calls.join("; "), "keep 5: " + files.join(","));
+
+        t.edits.chosen = [];
+        t.edits.going = files;
+        ++t.edits.pendingRevision;
+        openMenu(t, 5);
+        compare(item.text, "Delete from Stick... (they go with their playlist)");
+        compare(item.enabled, false);
     }
 
     function test_removeIsOneCall() {

@@ -3105,27 +3105,27 @@ Page {
                                                                          deleteWithTracksDialog.titles)
     }
 
+    // "..., and out of the playlists": five are named, the rest counted.
+    function outOfPlaylistsText(playlists) {
+        const namedAtMost = 5;
+        const n = playlists.length;
+        if (n === 0) {
+            return "";
+        }
+        if (n === 1) {
+            return qsTr(" and out of the playlist \"%1\"").arg(playlists[0]);
+        }
+        const names = playlists.slice(0, namedAtMost).join(", ");
+        return n > namedAtMost ? qsTr(" and out of %1 playlists: %3 and %2 more").arg(n).arg(n - namedAtMost).arg(names)
+                               : qsTr(" and out of %1 playlists: %2").arg(n).arg(names);
+    }
     // What deleting one track comes to, as the controller read it from
     // every library on the stick (deleteTrackPlanned). Delete stages it.
     MessageDialog {
         id: deleteTrackDialog
         objectName: "deleteTrackDialog"
         property var plan: ({})
-        readonly property var playlists: plan.playlists ?? []
-        // As many playlists as are named; the rest are counted.
-        readonly property int namedAtMost: 5
-        readonly property string outOf: {
-            const n = playlists.length;
-            if (n === 0) {
-                return "";
-            }
-            if (n === 1) {
-                return qsTr(" and out of the playlist \"%1\"").arg(playlists[0]);
-            }
-            const names = playlists.slice(0, namedAtMost).join(", ");
-            return n > namedAtMost ? qsTr(" and out of %1 playlists: %2 and %3 more").arg(n).arg(names).arg(n - namedAtMost)
-                                   : qsTr(" and out of %1 playlists: %2").arg(n).arg(names);
-        }
+        readonly property string outOf: root.outOfPlaylistsText(plan.playlists ?? [])
         severity: SeabassDialog.Warning
         title: qsTr("Delete track from the stick")
         messageObjectName: "deleteTrackHeadline"
@@ -3153,6 +3153,92 @@ Page {
             }
         }
         onRejected: root.keyDeletePlanned = ""
+    }
+
+    // The same for several (deleteTracksPlanned). Those that cannot go are
+    // named before the answer, with why.
+    MessageDialog {
+        id: deleteTracksDialog
+        objectName: "deleteTracksDialog"
+        property var plan: ({})
+        readonly property var going: plan.tracks ?? []
+        readonly property var leftOut: [...Array.from((plan.asked ?? {}).leftOut ?? []), ...Array.from(plan.leftOut ?? [])]
+        readonly property int total: going.length + leftOut.length
+        readonly property bool one: going.length === 1
+        readonly property string filesText: {
+            const megabytes = plan.megabytes ?? 0;
+            const unknown = plan.sizesUnknown ?? 0;
+            const size = megabytes === 0 ? "" : unknown > 0 ? qsTr(" (at least %1 MB)").arg(megabytes)
+                                                            : qsTr(" (%1 MB)").arg(megabytes);
+            return (one ? qsTr("Its file%1 stays until you run Free Up Space.")
+                        : qsTr("Their files%1 stay until you run Free Up Space.")).arg(size);
+        }
+        readonly property string twinsText: {
+            const twins = plan.twins ?? 0;
+            return twins === 0 ? ""
+                : twins === 1 ? qsTr("Free Up Space keeps one of the files for now: another track has almost the same file name.")
+                : qsTr("Free Up Space keeps %1 of the files for now: other tracks have almost the same file names.").arg(twins);
+        }
+        readonly property string doublesText: {
+            const doubles = plan.doubles ?? 0;
+            return doubles === 0 ? "" : doubles === 1 ? qsTr("One more selected row is a file that is counted already.")
+                : qsTr("%1 more selected rows are files that are counted already.").arg(doubles);
+        }
+        readonly property int namedAtMost: 10
+        readonly property string leftOutText: {
+            if (leftOut.length === 0) {
+                return "";
+            }
+            const lines = leftOut.slice(0, namedAtMost).map(track => "\"" + track.title + "\": " + track.why);
+            if (leftOut.length > namedAtMost) {
+                lines.push(qsTr("and %1 more").arg(leftOut.length - namedAtMost));
+            }
+            return "\n\n" + qsTr("Not deleted:") + "\n" + lines.join("\n");
+        }
+        severity: SeabassDialog.Warning
+        title: qsTr("Delete tracks from the stick")
+        messageObjectName: "deleteTracksHeadline"
+        detailObjectName: "deleteTracksDetail"
+        headline: leftOut.length > 0 ? qsTr("Delete %1 of the %2 selected tracks from this stick?").arg(going.length).arg(total)
+            : one ? qsTr("Delete \"%1\" from this stick?").arg(going[0].title)
+            : qsTr("Delete %1 tracks from this stick?").arg(going.length)
+        detailText: [
+            (one ? qsTr("It is taken out of %1%2.") : qsTr("They are taken out of %1%2."))
+                .arg(deleteWithTracksDialog.names(plan.libraries ?? [])).arg(root.outOfPlaylistsText(plan.playlists ?? [])),
+            filesText, twinsText, doublesText,
+            one ? qsTr("If rekordbox still has the track, its next export can bring it back.")
+                : qsTr("If rekordbox still has the tracks, its next export can bring them back."),
+            qsTr("Nothing changes until you Save.")
+        ].filter(text => text.length > 0).join(" ") + leftOutText
+        acceptText: qsTr("Delete")
+        destructive: true
+        acceptObjectName: "deleteTracksButton"
+        rejectObjectName: "deleteTracksCancelButton"
+        onAccepted: {
+            root.keyDelete = (plan.asked ?? {}).byKey === true
+                ? {filePath: going[0].filePath, title: going[0].title, count: going.length} : null;
+            if (!root.playlistEditController.deleteTracks(root.rekordboxPath, root.enginePath, going)) {
+                root.keyDelete = null;
+            }
+        }
+    }
+    // Why the track cannot be deleted from the stick, in a few words, or "".
+    // What else is staged and what the stick says is the controller's to tell.
+    function whyNotDeleted(track) {
+        return track.recording === true ? qsTr("a recording, not a track of the library")
+            : (track.streamingSource ?? "").length > 0 || track.filePath.length === 0 ? qsTr("no file on the stick")
+            : track.pendingImport === true ? qsTr("not imported yet")
+            : track.awaitingRead === true ? qsTr("not read from the stick yet")
+            : "";
+    }
+    // Several tracks to delete from the stick: asked by deleteTracksDialog
+    // once the stick was read. `byKey`: said over the list once staged.
+    function askToDelete(tracks, byKey) {
+        const leftOut = tracks.filter(track => root.whyNotDeleted(track).length > 0)
+            .map(track => ({title: track.title, why: root.whyNotDeleted(track)}));
+        root.playlistEditController.planDeleteTracks(
+            root.rekordboxPath, root.enginePath, root.asGiven(tracks.filter(track => root.whyNotDeleted(track).length === 0)),
+            {leftOut: leftOut, byKey: byKey});
     }
 
     // Why none of the tracks can be taken out of the playlist shown.
@@ -3214,7 +3300,7 @@ Page {
             root.keyRemoval = {playlist: playlist, tracks: removable,
                                leftOut: root.leftOutText(tracks, root.without(tracks, removable))};
             root.removeTracks(playlist, removable);
-        } else if (action === "delete" && tracks.length === 1) {
+        } else if (action === "delete") {
             root.deleteFromStickByKey(tracks);
         } else {
             deleteKeyDialog.ask(playlist, tracks, removable);
@@ -3223,9 +3309,23 @@ Page {
     function deleteFromStickByKey(tracks) {
         const track = tracks[0];
         const edits = root.playlistEditController;
-        const why = tracks.length > 1
-            ? qsTr("Seabass deletes one track at a time from the stick for now. Select one track and press Delete again.")
-            : track.recording === true
+        if (tracks.length > 1) {
+            const some = tracks.filter(track => root.whyNotDeleted(track).length === 0);
+            const refusal = some.length === 0
+                ? qsTr("None of these tracks can be deleted: they have no file on the stick, or are not read from it yet. "
+                       + "Open their menu to see what can be done with them.")
+                : some.every(track => edits.isTrackChosenForDelete(track.filePath))
+                ? qsTr("These tracks are deleted from the stick when you Save. To keep them, choose \"Keep\" in their "
+                       + "menu.")
+                : "";
+            if (refusal.length > 0) {
+                playlistEditMessage.show(refusal, false, qsTr("Nothing deleted"));
+            } else {
+                root.askToDelete(tracks, true);
+            }
+            return;
+        }
+        const why = track.recording === true
             ? qsTr("This is a recording, not a track of the library. Its menu has what can be done with it.")
             : track.streamingSource.length > 0 || track.filePath.length === 0
             ? qsTr("This track has no file on the stick that could be deleted. A streaming track is taken off the "
@@ -3256,8 +3356,11 @@ Page {
         const track = root.keyDelete;
         if (track !== null && root.playlistEditController.isTrackChosenForDelete(track.filePath)) {
             root.keyDelete = null;
-            savedToast.show(qsTr("\"%1\" is deleted from the stick when you Save. Until then \"Keep on Stick\" in its "
-                                 + "menu, or Discard, takes that back.").arg(track.title));
+            savedToast.show((track.count ?? 1) > 1
+                ? qsTr("%1 tracks are deleted from the stick when you Save. Until then \"Keep\" in their menu, or "
+                       + "Discard, takes that back.").arg(track.count)
+                : qsTr("\"%1\" is deleted from the stick when you Save. Until then \"Keep on Stick\" in its "
+                       + "menu, or Discard, takes that back.").arg(track.title));
         }
     }
     // What the key's removal leaves out, said without a question before it:
@@ -3303,17 +3406,17 @@ Page {
         title: qsTr("Remove or delete?")
         headline: one ? qsTr("Take this track out of \"%1\", or delete it from the stick?").arg(playlist)
             : removable.length === tracks.length
-            ? qsTr("Take %1 tracks out of \"%2\"?").arg(tracks.length).arg(playlist)
-            : qsTr("Take %1 of the %2 selected tracks out of \"%3\"?").arg(removable.length).arg(tracks.length)
-                .arg(playlist)
+            ? qsTr("Take these %1 tracks out of \"%2\", or delete them from the stick?").arg(tracks.length).arg(playlist)
+            : qsTr("Take %1 of the %2 selected tracks out of \"%3\", or delete the selected tracks from the stick?")
+                .arg(removable.length).arg(tracks.length).arg(playlist)
         detailText: (leftOut.length > 0 ? leftOut + " " : "")
             + (one ? qsTr("Out of the playlist, it stays on the stick.")
-                   : qsTr("Out of the playlist, they stay on the stick. Deleting from the stick works for one "
-                                + "track at a time for now."))
+                   : qsTr("Out of the playlist, they stay on the stick."))
             + " " + qsTr("Nothing changes until you Save. The answer can be changed in Preferences.")
         acceptText: qsTr("Remove from playlist")
         alternateText: qsTr("Delete from stick...")
-        alternateEnabled: deleteKeyDialog.one
+        // For one, why it cannot go is said.
+        alternateEnabled: one || tracks.some(track => root.whyNotDeleted(track).length === 0)
         acceptObjectName: "deleteKeyRemoveButton"
         alternateObjectName: "deleteKeyFromStickButton"
         rejectObjectName: "deleteKeyCancelButton"
@@ -3684,6 +3787,10 @@ Page {
             deleteWithTracksDialog.megabytes = plan.megabytes ?? 0;
             deleteWithTracksDialog.leftAlone = plan.leftAlone ?? "";
             deleteWithTracksDialog.open();
+        }
+        function onDeleteTracksPlanned(plan) {
+            deleteTracksDialog.plan = plan;
+            deleteTracksDialog.open();
         }
         function onDeleteTrackPlanned(plan) {
             deleteTrackDialog.plan = plan;

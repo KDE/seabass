@@ -46,6 +46,23 @@ TestCase {
             property bool refuses: false
             signal pendingChanged()
             signal deleteTrackPlanned(var plan)
+            // Put into what planDeleteTracks() says.
+            property var nextPlan: ({})
+            signal deleteTracksPlanned(var plan)
+            function planDeleteTracks(rekordboxPath, enginePath, tracks, asked) {
+                calls.push("plan " + tracks.length);
+                deleteTracksPlanned(Object.assign({asked: asked, tracks: tracks.map(track => Object.assign({named: ["P"]}, track)),
+                                                   leftOut: [], libraries: ["DeviceLibrary", "Engine DJ"], playlists: ["P"],
+                                                   megabytes: 30, sizesUnknown: 0, twins: 0, doubles: 0}, nextPlan));
+                return true;
+            }
+            function deleteTracks(rekordboxPath, enginePath, tracks) {
+                calls.push("delete " + tracks.length + (tracks.every(track => track.named[0] === "P") ? "" : " without the playlists"));
+                chosen = chosen.concat(tracks.map(track => track.filePath));
+                ++fake.pendingRevision;
+                fake.pendingChanged();
+                return true;
+            }
             function removeTracksFromPlaylist(rekordboxPath, enginePath, playlist, tracks, titles) {
                 calls.push("remove " + tracks.length + " from " + playlist);
                 if (refuses) {
@@ -113,7 +130,8 @@ TestCase {
         const controller = findChild(page, "scanController");
         const t = {page: page, controller: controller, tracks: controller.tracks, edits: edits,
                    list: findChild(page, "trackListView"), keyDialog: findChild(page, "deleteKeyDialog"),
-                   deleteDialog: findChild(page, "deleteTrackDialog"), message: findChild(page, "playlistEditMessage"),
+                   deleteDialog: findChild(page, "deleteTrackDialog"),
+                   severalDialog: findChild(page, "deleteTracksDialog"), message: findChild(page, "playlistEditMessage"),
                    toast: findChild(page, "savedToast")};
         verify(t.keyDialog !== null, "the key has a question");
         tryCompare(t.list, "count", 8, 30000);
@@ -156,9 +174,13 @@ TestCase {
         keyClick(Qt.Key_Delete);
         tryCompare(t.keyDialog, "opened", true);
         compare(calls(t), "", "asked first");
-        compare(findChild(t.keyDialog, "deleteKeyFromStickButton").enabled, false, "one at a time from the stick");
-        verify(t.keyDialog.detailText.indexOf("one track at a time") > 0, t.keyDialog.detailText);
-        answer(t.keyDialog, "deleteKeyCancelButton");
+        compare(t.keyDialog.headline, "Take these 3 tracks out of \"Held Playlist\", or delete them from the stick?");
+        answer(t.keyDialog, "deleteKeyFromStickButton");
+        tryCompare(t.severalDialog, "opened", true);
+        compare(calls(t), "plan 3", "asked once more, with the numbers");
+        answer(t.severalDialog, "deleteTracksCancelButton");
+        compare(calls(t), "plan 3", "nothing is staged");
+        t.edits.calls = [];
         compare(calls(t), "");
         compare(t.tracks.selectedCount, 3);
         pressAgain(t);
@@ -206,7 +228,8 @@ TestCase {
         keyClick(Qt.Key_Delete);
         tryCompare(t.keyDialog, "opened", true);
         const said = "2 of the 5 selected tracks stay as they are: 2 leaving the playlist already.";
-        compare(t.keyDialog.headline, "Take 3 of the 5 selected tracks out of \"Held Playlist\"?");
+        compare(t.keyDialog.headline, "Take 3 of the 5 selected tracks out of \"Held Playlist\", or delete the "
+                + "selected tracks from the stick?");
         verify(t.keyDialog.detailText.indexOf(said) === 0, t.keyDialog.detailText);
         // It acts on the playlist it asked about.
         t.page.shownPlaylist = "Another";
@@ -335,12 +358,20 @@ TestCase {
         compare(calls(t), "plan; plan; delete");
         tryCompare(t.message, "visible", true);
         t.message.close();
-        // Several: it asks, as only one can go at a time.
+        // Several: their own question, and said once they are staged.
+        t.toast.text = "";
         clickRow(t, 3);
         clickRow(t, 4, Qt.ShiftModifier);
         keyClick(Qt.Key_Delete);
-        answer(t.keyDialog, "deleteKeyCancelButton");
-        compare(calls(t), "plan; plan; delete");
+        compare(t.keyDialog.visible, false);
+        answer(t.severalDialog, "deleteTracksButton");
+        compare(calls(t), "plan; plan; delete; plan 2; delete 2");
+        compare(t.toast.text, "2 tracks are deleted from the stick when you Save. Until then \"Keep\" in their menu, or "
+                + "Discard, takes that back.");
+        pressAgain(t);
+        tryCompare(t.message, "visible", true);
+        compare(calls(t), "plan; plan; delete; plan 2; delete 2", "they go already, and it says so");
+        t.message.close();
     }
 
     function test_aRefusedDeleteSaysNoneIsStaged() {
@@ -375,9 +406,101 @@ TestCase {
         compare(calls(t), "plan");
         clickRow(t, 3, Qt.ShiftModifier);
         keyClick(Qt.Key_Delete);
-        tryCompare(t.message, "visible", true);
-        compare(calls(t), "plan", "several: said, nothing done");
-        t.message.close();
+        tryCompare(t.severalDialog, "opened", true);
+        compare(calls(t), "plan; plan 3");
+        answer(t.severalDialog, "deleteTracksCancelButton");
+        compare(calls(t), "plan; plan 3");
+    }
+
+    // What the question about several says.
+    function test_theQuestionAboutSeveral_data() {
+        const end = "If rekordbox still has the tracks, its next export can bring them back. Nothing changes until you Save.";
+        return [
+            {tag: "all", plan: {}, headline: "Delete 3 tracks from this stick?",
+             detail: "They are taken out of DeviceLibrary and Engine DJ and out of the playlist \"P\". "
+                     + "Their files (30 MB) stay until you run Free Up Space. " + end},
+            {tag: "seven playlists, a size unknown",
+             plan: {playlists: ["A", "B", "C", "D", "E", "F", "G"], sizesUnknown: 1}, headline: "Delete 3 tracks from this stick?",
+             detail: "They are taken out of DeviceLibrary and Engine DJ and out of 7 playlists: A, B, C, D, E and 2 more. "
+                     + "Their files (at least 30 MB) stay until you run Free Up Space. " + end},
+            {tag: "no playlist, no size, names alike, a file twice",
+             plan: {playlists: [], megabytes: 0, sizesUnknown: 3, twins: 1, doubles: 1}, headline: "Delete 3 tracks from this stick?",
+             detail: "They are taken out of DeviceLibrary and Engine DJ. Their files stay until you run Free Up Space. "
+                     + "Free Up Space keeps one of the files for now: another track has almost the same file name. "
+                     + "One more selected row is a file that is counted already. " + end},
+            {tag: "one left out", plan: {leftOut: [{title: "Odd %1", why: "a streaming track"}]},
+             headline: "Delete 3 of the 4 selected tracks from this stick?",
+             detail: "They are taken out of DeviceLibrary and Engine DJ and out of the playlist \"P\". "
+                     + "Their files (30 MB) stay until you run Free Up Space. " + end
+                     + "\n\nNot deleted:\n\"Odd %1\": a streaming track"},
+        ];
+    }
+    function test_theQuestionAboutSeveral(data) {
+        const t = makePage(false);
+        t.edits.nextPlan = data.plan;
+        clickRow(t, 0);
+        clickRow(t, 2, Qt.ShiftModifier);
+        keyClick(Qt.Key_Delete);
+        tryCompare(t.severalDialog, "opened", true);
+        compare(findChild(t.severalDialog, "deleteTracksHeadline").text, data.headline);
+        compare(findChild(t.severalDialog, "deleteTracksDetail").text, data.detail);
+        compare(findChild(t.severalDialog, "deleteTracksCancelButton").highlighted, true, "Return cancels");
+        compare(findChild(t.severalDialog, "deleteTracksButton").highlighted, false);
+        answer(t.severalDialog, "deleteTracksCancelButton");
+    }
+
+    // With much to say it stays in the window, its buttons in sight.
+    function test_theQuestionFitsTheWindow_data() {
+        return [{tag: "ten left out", count: 10}, {tag: "forty left out", count: 40}];
+    }
+    function test_theQuestionFitsTheWindow(data) {
+        const t = makePage(false);
+        t.page.width = 1080;
+        t.page.height = 700;
+        const leftOut = [];
+        for (let i = 0; i < data.count; ++i) {
+            leftOut.push({title: "A Track With Quite a Long Name, as They Are (Extended Club Mix) " + i,
+                          why: "the stick may have another file of almost the same name"});
+        }
+        t.edits.nextPlan = {leftOut: leftOut, playlists: ["Aaaaaaaaaaaaaaaa", "Bbbbbbbbbbbbbbbbb", "Ccccccccccccccc", "D", "E", "F"],
+                            twins: 2, doubles: 2};
+        clickRow(t, 0);
+        clickRow(t, 2, Qt.ShiftModifier);
+        keyClick(Qt.Key_Delete);
+        tryCompare(t.severalDialog, "opened", true);
+        verify(waitForPolish(t.page.Window.window), "laid out");
+        const text = findChild(t.severalDialog, "deleteTracksDetail").text;
+        verify(text.indexOf("(Extended Club Mix) 9\"") > 0, "ten are named");
+        compare(text.indexOf("(Extended Club Mix) 10\"") > 0, false);
+        compare(text.endsWith("and 30 more"), data.count === 40);
+        const height = Math.min(700, t.page.Window.window.height);
+        verify(t.severalDialog.height <= height, "the dialog is " + t.severalDialog.height + " high");
+        for (const name of ["deleteTracksButton", "deleteTracksCancelButton"]) {
+            const button = findChild(t.severalDialog, name);
+            const bottom = button.mapToItem(null, 0, button.height).y;
+            verify(button.height > 0 && bottom <= height, name + " ends at " + bottom);
+        }
+        answer(t.severalDialog, "deleteTracksCancelButton");
+    }
+
+    // Those the page knows cannot go are named in the question, and not
+    // asked about on the stick.
+    function test_whatHasNoFileIsLeftOut() {
+        const t = makePage(false);
+        const track = (title, more) => Object.assign({sourceId: title, filePath: "/x/" + title + ".mp3", title: title,
+                                                      streamingSource: ""}, more);
+        t.page.askToDelete([track("Good"), track("Streamed", {filePath: "", streamingSource: "Tidal"}),
+                            track("New", {pendingImport: true}), track("Take", {recording: true}),
+                            track("Later", {awaitingRead: true})], false);
+        tryCompare(t.severalDialog, "opened", true);
+        compare(calls(t), "plan 1");
+        compare(t.severalDialog.headline, "Delete 1 of the 5 selected tracks from this stick?");
+        verify(t.severalDialog.detailText.endsWith("Not deleted:\n\"Streamed\": no file on the stick\n\"New\": not imported yet\n"
+                                                   + "\"Take\": a recording, not a track of the library\n"
+                                                   + "\"Later\": not read from the stick yet"), t.severalDialog.detailText);
+        answer(t.severalDialog, "deleteTracksButton");
+        compare(calls(t), "plan 1; delete 1");
+        compare(t.toast.text, "", "not the key's: the rows show it");
     }
 
     // A search over a playlist: what it hides is not removed.
