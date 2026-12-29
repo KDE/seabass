@@ -98,7 +98,10 @@ private:
 //
 // Measured on a real damaged stick, 2026-09-23, not reasoned about:
 // A1's m.db read 131072 of 274432 bytes and the archive held 0.
-std::optional<hashing::Sha256Digest> hashFile(const fs::path &path)
+//
+// `hold`: FileEntrySource's.
+std::optional<hashing::Sha256Digest> hashFile(const fs::path &path,
+                                              FileEntrySource::Hold hold = FileEntrySource::Hold::Throughout)
 {
     SharedReadStream in(path);
     if (!in) {
@@ -115,7 +118,8 @@ std::optional<hashing::Sha256Digest> hashFile(const fs::path &path)
     const std::optional<std::size_t> stop = stopsAt ? stopsAt(pathToUtf8(path)) : std::nullopt;
     hashing::Sha256 hasher;
     std::uintmax_t came = 0;
-    std::vector<char> buffer(1u << 20);
+    const bool letsGo = hold == FileEntrySource::Hold::LetGoBetween;
+    std::vector<char> buffer(letsGo ? FileEntrySource::Slice : 1u << 20);
     while (in) {
         in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
         std::uintmax_t got = static_cast<std::uintmax_t>(std::max<std::streamsize>(in.gcount(), 0));
@@ -128,6 +132,11 @@ std::optional<hashing::Sha256Digest> hashFile(const fs::path &path)
         came += got;
         if (stop && came >= *stop) {
             break;
+        }
+        if (letsGo && in) {
+            // Gone by now, `in` is not good and what came is not the size.
+            in.open(path);
+            in.seekg(static_cast<std::streamoff>(came));
         }
     }
     if (in.bad() || came != size) {
@@ -460,6 +469,14 @@ DbSetCapture captureDbSet(const fs::path &stickRoot, const std::string &relative
         }
     }
 
+    // A -wal or -journal is not kept from whoever deletes it (#515); both
+    // passes below see it if that happened. The main file is written in
+    // place. A stick being salvaged takes no writes, and what it gives is not
+    // asked for twice.
+    const auto holdOf = [salvage](std::size_t member) {
+        return member > 0 && !salvage ? FileEntrySource::Hold::LetGoBetween : FileEntrySource::Hold::Throughout;
+    };
+
     bool sidecarRefused = false;  // the last attempt's listing, for what an unstable set says
     for (int attempt = 0; attempt <= retries; ++attempt) {
         if (attempt > 0) {
@@ -501,7 +518,7 @@ DbSetCapture captureDbSet(const fs::path &stickRoot, const std::string &relative
             const fs::path &member = members[m];
             std::string relative = relativeNameOf(member);
             fs::file_time_type mtime = seabass::infrastructure::lastWriteTime(member, ec);
-            FileEntrySource file(member);
+            FileEntrySource file(member, holdOf(m));
             const std::optional<std::uint64_t> limit =
                 readLimitForTesting ? readLimitForTesting(relative) : std::optional<std::uint64_t>{};
             StopsAt source(file, limit);
@@ -636,7 +653,7 @@ DbSetCapture captureDbSet(const fs::path &stickRoot, const std::string &relative
             // Second pass: re-hash every member on the stick. Any difference
             // from what was streamed means a writer was active.
             for (std::size_t i = 0; i < members.size() && !torn; ++i) {
-                std::optional<hashing::Sha256Digest> after = hashFile(members[i]);
+                std::optional<hashing::Sha256Digest> after = hashFile(members[i], holdOf(i));
                 torn = !after || *after != capture.entries[i].sha256;
                 capture.bytesRead += capture.entries[i].entry.size;
             }

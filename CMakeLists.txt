@@ -8694,6 +8694,12 @@ target_include_directories(backup_database_capture_test PRIVATE src)
 target_link_libraries(backup_database_capture_test PRIVATE ZLIB::ZLIB SQLite::SQLite3)
 add_test(NAME backup_database_capture_test COMMAND backup_database_capture_test)
 
+# A backup lets go of a journal between two reads (#515).
+add_executable(backup_lets_go_test tests/backup_lets_go_test.cpp)
+target_link_libraries(backup_lets_go_test PRIVATE seabass_core_testing ZLIB::ZLIB SQLite::SQLite3)
+target_include_directories(backup_lets_go_test PRIVATE src)
+add_test(NAME backup_lets_go_test COMMAND backup_lets_go_test)
+
 # Manage Backups over real archives: listing (this stick first, counts
 # from the fingerprint) and deleting under the archive's own write lock.
 add_executable(manage_stick_backups_test tests/manage_stick_backups_test.cpp)

@@ -209,6 +209,12 @@ void SharedReadStream::open(const std::filesystem::path &path, bool unbuffered)
     clear();
 }
 
+void SharedReadStream::close()
+{
+    m_buf.close();
+    setstate(std::ios::failbit);
+}
+
 std::optional<std::uintmax_t> SharedReadStream::sizeNow() const
 {
 #if defined(_WIN32)

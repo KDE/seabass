@@ -126,10 +126,8 @@ struct BusyWriter
     }
 
     // captureDbSet's progress callback. It waits for the next commit, but not
-    // for ever: it is also called while the journal is being read, and on FAT
-    // and exFAT a deleted journal keeps its name until that read is over. No
-    // commit comes before then, and SQLite gives up after about 1.4 s. So a
-    // journal held for longer than this wait is not covered here (#515).
+    // for ever: whether a commit gets through while the journal is being read
+    // is what backup_lets_go_test asks (#515), and a writer held up is no reason to hang.
     std::function<void(std::uint64_t)> pace()
     {
         return [this](std::uint64_t) {

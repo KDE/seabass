@@ -72,7 +72,9 @@ private:
 // on POSIX; by its path it is then "delete pending" on Windows, and every
 // stat and open of the path is refused with access denied until the last
 // handle closes. sizeNow() asks the open file, not the path, for that
-// reason.
+// reason. On FAT32 and exFAT the name is taken for as long, so whoever
+// deletes a file and makes it again waits for this stream (#515): a file
+// that others do that to is let go of in between, see FileEntrySource.
 class SharedReadStream : public std::istream
 {
 public:
@@ -88,6 +90,9 @@ public:
     // system, for reading page by page after a failure. Sets failbit if
     // the file could not be opened.
     void open(const std::filesystem::path &path, bool unbuffered = false);
+
+    // Lets go of the file; open() takes it again.
+    void close();
 
     // The size of the open file now, or nothing if it cannot be told.
     // On Windows from the open handle, so a file that was deleted while

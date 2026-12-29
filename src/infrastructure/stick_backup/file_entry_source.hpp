@@ -37,9 +37,31 @@ namespace seabass::infrastructure::stick_backup
 class FileEntrySource : public EntrySource
 {
 public:
-    explicit FileEntrySource(const std::filesystem::path &path) : m_path(path), m_in(path) {}
+    // Between: the file is let go of after every Slice and taken again for
+    // the next, for a -wal or -journal (#515). Whoever writes the database
+    // deletes such a file and makes it again, and on FAT32 and exFAT its name
+    // stays taken until the last reader closes it: a journal held for the
+    // whole of its way into the archive (0.65 s for 50 MB from memory,
+    // measured on Windows) comes near the 1.4 s after which SQLite gives up,
+    // and that program's save fails. Held a slice at a time, the wait is one
+    // short read, whatever the size of the journal.
+    //
+    // What is read is then not certain to be one file: it can be gone or
+    // another one at the next slice. It is the caller's to read it twice and
+    // compare, as captureDbSet() does for the writes into an open file.
+    enum class Hold
+    {
+        Throughout,
+        LetGoBetween,
+    };
+    static constexpr std::size_t Slice = 256 * 1024;
 
-    // Whether the file opened at all.
+    explicit FileEntrySource(const std::filesystem::path &path, Hold hold = Hold::Throughout)
+        : m_path(path), m_in(path), m_hold(hold)
+    {
+    }
+
+    // Whether the file opened at all. Asked before the first read.
     bool ok() const { return static_cast<bool>(m_in); }
 
     // Whether a read FAILED, as against reaching the end of the file.
@@ -64,6 +86,28 @@ public:
 
     std::size_t read(std::span<std::byte> out) override
     {
+        if (m_hold == Hold::Throughout) {
+            return readOpen(out);
+        }
+        std::size_t got = 0;
+        while (got < out.size() && !m_readFailed && !m_gone && takeAgain()) {
+            const std::size_t want = std::min(Slice, out.size() - got);
+            const std::size_t came = readOpen(out.subspan(got, want));
+            m_in.close();
+            // A journal that grew as it was read, not a device that refuses: the
+            // next slice is a plain read again.
+            m_careful.reset();
+            got += came;
+            if (came < want) {
+                break;
+            }
+        }
+        return got;
+    }
+
+private:
+    std::size_t readOpen(std::span<std::byte> out)
+    {
         if (m_readFailed) {
             return 0;  // the device refused; nothing after the refusal is this file's next bytes
         }
@@ -83,7 +127,28 @@ public:
         return readCarefully(out);
     }
 
-private:
+    // The file where it was let go of. False when it cannot be had: gone, or
+    // on its way out in somebody else's hands ("access denied"), is a writer,
+    // and the file has ended. Anything else is the device.
+    bool takeAgain()
+    {
+        if (m_in) {
+            return true;
+        }
+        m_in.open(m_path);
+        if (m_in) {
+            m_in.seekg(static_cast<std::streamoff>(m_offset));
+        }
+        if (m_in) {
+            return true;
+        }
+        std::error_code ec;
+        std::filesystem::file_size(m_path, ec);
+        m_gone = !ec || ec == std::errc::no_such_file_or_directory || ec == std::errc::permission_denied;
+        m_readFailed = !m_gone;
+        return false;
+    }
+
     // A read that fails loses more than the bytes that could not be read.
     // The kernel reads ahead in windows of 128 KiB and more, one refused
     // page fails the whole window, and a 1 MiB read that runs into it
@@ -159,6 +224,8 @@ private:
     std::optional<SharedReadStream> m_careful;
     std::uint64_t m_offset = 0;
     bool m_readFailed = false;
+    Hold m_hold;
+    bool m_gone = false;
 };
 
 }  // namespace seabass::infrastructure::stick_backup
