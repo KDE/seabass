@@ -156,12 +156,15 @@ struct CountingProgress : seabass::application::ProgressReporter
 };
 
 // The base commit's readAll() digests over this fixture (see the header).
-const std::string RekordboxDigest = "b5b7775ec3990ee5a7e9b6e4d4597082347a18e592dbf219382ada1cc8fdce65";
+// rekordbox's and OneLibrary's are new since the fixture's names and numbers
+// changed (#563, #596, #598): what the readers of before that change
+// (e20c674ba) return over the fixture as it is now. Engine's stayed.
+const std::string RekordboxDigest = "af597a6155e84a527b9802da856c596a12e54d1b870589feba307f053f5d6e81";
 // OneLibrary's changed with #59: its cues are its analysis files' now, not
 // its cue table's (17 rows with table cues before, 264 with file cues).
 // And with #105: the reader reads content.rating and content.djComment,
 // which the digest carries.
-const std::string OneLibraryDigest = "5b50a751bc47bdf0fe971bd577b31aa2175c65183955a2529515e3f465f059c4";
+const std::string OneLibraryDigest = "876590ea3e0bb66f2b62e4976d163cece38393542c2afb0a38caacaa2e7356df";
 const std::string EngineDigest = "70ee572caca6bd8c04e524289b54f1c9a306130befde89b824e5fd1b882d2373";
 
 // What the base commit's readers returned over the same planting: rows
@@ -295,7 +298,8 @@ int main(int argc, char **argv)
         seabass::application::fillFileSizes(split);
         checkSameLibrary(split, reference, "rekordbox cues on a fresh reader vs readAll");
 
-        check(seabass::application::catalogDigest(tracks) == RekordboxDigest, "rekordbox digest equals the base commit's");
+        check(seabass::application::catalogDigest(tracks) == RekordboxDigest,
+              "rekordbox digest equals the pinned one, got " + seabass::application::catalogDigest(tracks));
         check(countIf(tracks, withCues) == RekordboxRowsWithCues,
               "rekordbox rows with cues: " + std::to_string(countIf(tracks, withCues)));
         check(countIf(tracks, sized) == RekordboxRowsSized,
