@@ -185,7 +185,9 @@ struct ArtworkAudit
 // different encodings, different bytes -- so this is not a shared store
 // but a second source to rebuild from, and the only one that is on the
 // stick itself when the Engine copy is gone.
-using ArtworkSourceByTrackFile = std::unordered_map<std::string, std::string>;
+// rekordbox can have more than one row for a file, each with a picture of
+// its own: every one is kept, in the order of the rows.
+using ArtworkSourceByTrackFile = std::unordered_map<std::string, std::vector<std::string>>;
 
 std::string artworkSourceKey(const std::string &trackFile);
 

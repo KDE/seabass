@@ -834,7 +834,7 @@ ArtworkAudit auditArtwork(const std::string &engineLibraryPath, const ArtworkSou
             return std::string();
         }
         const auto found = sources.find(artworkSourceKey(entry.trackFile));
-        return found == sources.end() ? std::string() : found->second;
+        return found == sources.end() || found->second.empty() ? std::string() : found->second.front();
     };
     const auto findASourceFor = [&rekordboxCoverOf, &hasOtherSource](ArtworkEntry &entry) {
         if (const std::string cover = rekordboxCoverOf(entry); !cover.empty() && isImageARepairCanName(pathFromUtf8(cover))) {

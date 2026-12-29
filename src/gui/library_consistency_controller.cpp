@@ -1183,8 +1183,7 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                 if (track.artworkPath.empty() || track.filePath.empty()) {
                     continue;
                 }
-                result.artSources.emplace(infrastructure::engine::artworkSourceKey(track.filePath),
-                                          track.artworkPath);
+                result.artSources[infrastructure::engine::artworkSourceKey(track.filePath)].push_back(track.artworkPath);
             }
         }
 
