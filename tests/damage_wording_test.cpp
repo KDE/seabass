@@ -23,6 +23,9 @@
 //                                 which gets the merged cues, has that .DAT
 //   cleanup-onelibrary-damaged-at-scan  the same, the .DAT damaged already
 //                                 when the page read the row
+//   cleanup-copy-names-another-file  the same Clean Up, nothing damaged, the
+//                                 removed copy's OneLibrary row another
+//                                 song's: left alone as that, nothing written
 //   sync-onelibrary               Sync Cue Points onto that row, .EXT taken
 //                                 away too: its cues read as none
 //   sync-export-onelibrary        the same from Sync after Rekordbox Export
@@ -441,10 +444,48 @@ void repairOneLibrary()
                 QStringLiteral("Its repair was left alone, the broken rows with it."));
 }
 
-// atScan: the file was damaged already when the page read the row, so its
-// cues read back as staged and only the look at Save finds the damage.
-void cleanupOneLibrary(const std::string &name, bool atScan)
+// The removed copy's own OneLibrary row: the other file's row copied (its
+// cues with it, so OneLibrary gets merged cues and nothing but the damage
+// stops the group), its analysis files copied to a folder of their own,
+// and the copy pointed at the removed copy's file. One song's rows, as a
+// scan folds them by the file they name.
+std::optional<Track> oneLibraryRowOfTheCopy(const Stick &stick, const Track &copy)
 {
+    const std::optional<Track> other = oneLibraryRowOf(stick, OtherFile);
+    if (!other || other->cues.empty() || other->analysisFile.empty()) {
+        return std::nullopt;
+    }
+    const std::string dat = "/PIONEER/USBANLZ/P0OW/REMOVED/ANLZ0000.DAT";
+    const fs::path from = (stick.root / pathFromUtf8(other->analysisFile.substr(1))).parent_path();
+    const fs::path to = (stick.root / pathFromUtf8(dat.substr(1))).parent_path();
+    fs::create_directories(to);
+    for (const char *extension : {"DAT", "EXT", "2EX"}) {
+        const fs::path file = from / (std::string("ANLZ0000.") + extension);
+        if (fs::exists(file)) {
+            fs::copy_file(file, to / file.filename(), fs::copy_options::overwrite_existing);
+        }
+    }
+    const std::string id = testing::copyOneLibraryRow(stick.str(), other->sourceId);
+    const std::string onStick = "/" + pathToGenericUtf8(fs::relative(pathFromUtf8(copy.filePath), stick.root));
+    testing::execOnOneLibrary(stick.str(), "UPDATE content SET path = '" + onStick + "', analysisDataFilePath = '" + dat
+                                               + "' WHERE content_id = " + id);
+    std::optional<Track> row = testing::oneLibraryRowWithCues(stick.str(), id);
+    if (!row || row->filePath != copy.filePath || row->cues.empty()) {
+        return std::nullopt;
+    }
+    row->format = "onelibrary";
+    return row;
+}
+
+enum class CleanupCase { Damaged, DamagedAtScan, CopyNamesAnotherFile };
+
+// DamagedAtScan: the file was damaged already when the page read the row,
+// so its cues read back as staged and only the look at Save finds the
+// damage. CopyNamesAnotherFile: nothing damaged, but the OneLibrary row
+// handed over as the removed copy's names another song's file (#626).
+void cleanupOneLibrary(const std::string &name, CleanupCase which)
+{
+    const bool atScan = which == CleanupCase::DamagedAtScan;
     std::optional<Scene> s = scene(name);
     if (!s) {
         return;
@@ -478,10 +519,9 @@ void cleanupOneLibrary(const std::string &name, bool atScan)
         r.annotation = domain::TrackAnnotation{row.rating, row.comment};
         return r;
     };
-    // The copy's OneLibrary row: a real, healthy one with cues of its own
-    // (the other file's), so that OneLibrary gets merged cues and nothing
-    // but the damage stops the group.
-    const std::optional<Track> copyInOneLibrary = oneLibraryRowOf(s->stick, OtherFile);
+    const std::optional<Track> copyInOneLibrary = which == CleanupCase::CopyNamesAnotherFile
+        ? oneLibraryRowOf(s->stick, OtherFile)
+        : oneLibraryRowOfTheCopy(s->stick, *doomed);
     if (!copyInOneLibrary || copyInOneLibrary->cues.empty()) {
         return check(false, name + ": a OneLibrary row with cues for the copy");
     }
@@ -496,6 +536,23 @@ void cleanupOneLibrary(const std::string &name, bool atScan)
     plan.mergedCuesForSurvivor.push_back(memory(7000.0));
     check(domain::catalogNeedsMergedCues(plan, "onelibrary"), name + ": OneLibrary gets the merged cues");
     const auto change = std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), s->stick.pioneerQ(), plan, 2);
+    if (which == CleanupCase::CopyNamesAnotherFile) {
+        const fs::path pdb = s->stick.root / "PIONEER" / "rekordbox" / "export.pdb";
+        const fs::path db = s->stick.root / "PIONEER" / "rekordbox" / "exportLibrary.db";
+        const std::string pdbBefore = readAll(pdb);
+        const std::string dbBefore = readAll(db);
+        const SaveLoopResult result = save(s->stick, {change});
+        const QString notes = result.notes.join(QLatin1Char(' '));
+        std::cout << "  " << name << ": notes \"" << notes.toStdString() << "\"\n";
+        check(result.error.isEmpty(), name + ": the save goes through: " + result.error.toStdString());
+        check(result.leftAloneIds.contains(change->id()) && result.notedIds.contains(change->id()),
+              name + ": left alone by the loop, as still to do");
+        check(notes.contains(QStringLiteral("That entry in OneLibrary names another file now.")),
+              name + ": the note says the row names another file");
+        check(readAll(pdb) == pdbBefore && readAll(db) == dbBefore, name + ": nothing of either library is written");
+        check(fs::exists(pathFromUtf8(doomed->filePath)), name + ": the copy is not removed");
+        return;
+    }
     if (!atScan) {
         damage(*s, false);
     }
@@ -608,9 +665,11 @@ int main(int argc, char **argv)
     } else if (which == "repair-onelibrary") {
         repairOneLibrary();
     } else if (which == "cleanup-onelibrary") {
-        cleanupOneLibrary(which, false);
+        cleanupOneLibrary(which, CleanupCase::Damaged);
     } else if (which == "cleanup-onelibrary-damaged-at-scan") {
-        cleanupOneLibrary(which, true);
+        cleanupOneLibrary(which, CleanupCase::DamagedAtScan);
+    } else if (which == "cleanup-copy-names-another-file") {
+        cleanupOneLibrary(which, CleanupCase::CopyNamesAnotherFile);
     } else if (which == "sync-onelibrary") {
         syncOntoOneLibrary(which, false);
     } else if (which == "sync-export-onelibrary") {
