@@ -1773,11 +1773,10 @@ int main(int argc, char **argv)
             testing::detail::setPathEnv("SEABASS_HOME", scratch / "home-18");
             const fs::path newStorePath = local::MetadataStore::defaultDatabasePath();
             check(newStorePath != storePath && !fs::exists(newStorePath), "18: no store yet");
-            sqlite3 *engineDb = nullptr;
-            const bool renamed = sqlite3_open(pathToUtf8(db).c_str(), &engineDb) == SQLITE_OK
-                && sqlite3_exec(engineDb, "UPDATE Playlist SET title = 'Engine ' || title;", nullptr, nullptr, nullptr) == SQLITE_OK;
-            sqlite3_close(engineDb);
-            check(renamed, "18: Engine's playlists have names of their own");
+            check(inEngine("UPDATE Playlist SET title = 'Engine ' || title;"), "18: Engine's playlists have names of their own");
+            // As on a real stick: seen from Engine Library, a song is one up.
+            check(inEngine("UPDATE Track SET path = '../' || path WHERE id IN (SELECT trackId FROM PlaylistEntity);"),
+                  "18: the songs in them are the files rekordbox has");
             const auto playlistsKept = [] {
                 std::map<std::string, std::set<std::string>> names;
                 for (const domain::Track &row : local::MetadataStore().readAll()) {
