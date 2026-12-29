@@ -30,6 +30,9 @@ struct SaveLoopResult
     bool undoStickGone = false;
     // The stick was too full for the undo's own note (#591).
     bool undoStickFull = false;
+    // A library that was not part of that save uses a song the undo would
+    // remove, or does not read (#640). The error says what to do.
+    bool undoOtherLibrary = false;
     // Undo Last Save refused over work written on the stick since its save
     // (the offer goes). #413.
     bool undoNewerWork = false;

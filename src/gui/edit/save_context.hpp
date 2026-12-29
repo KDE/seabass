@@ -772,7 +772,9 @@ public:
     // states but may be its own (undoAsk()); the undo goes on over them
     // only after a yes (#413).
     // StickFull: not even its note could be written (#591).
-    enum class UndoRefusal { None, RecordsGone, StickGone, NewerWork, CannotCheck, AskFirst, StickFull };
+    // OtherLibrary: a library that was not part of the save uses a song the
+    // undo would remove, or does not read (#640); the offer stays.
+    enum class UndoRefusal { None, RecordsGone, StickGone, NewerWork, CannotCheck, AskFirst, StickFull, OtherLibrary };
     void setUndoRefusal(UndoRefusal why) { m_undoRefusal = why; }
     void setUndoAsk(UndoAsked asked) { m_undoAsk = std::move(asked); }
     // The undo goes on over files the person said yes to (#413).

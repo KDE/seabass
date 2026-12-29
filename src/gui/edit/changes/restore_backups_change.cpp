@@ -1068,7 +1068,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverOtherLibraries(Sav
             return std::move(*pull);
         }
         ctx.log().record("undo: refused, " + pathToUtf8(library.database) + " was not part of that save and cannot be read: " + why);
-        ctx.setUndoRefusal(SaveContext::UndoRefusal::CannotCheck);
+        ctx.setUndoRefusal(SaveContext::UndoRefusal::OtherLibrary);
         return ChangeOutcome::failure(
             QStringLiteral("Undo Last Save did not restore anything: it would remove the %1 that save copied, and Seabass could "
                            "not read %2 on %3 to see whether it uses %4. Close any other program that has it open, then press Undo "
@@ -1140,7 +1140,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverOtherLibraries(Sav
         if (!listed.empty()) {
             ctx.log().record("undo: refused, " + pathToUtf8(library.database) + " was not part of that save and lists "
                              + std::to_string(listed.size()) + " song(s) it would remove, " + *listed.begin() + " first");
-            ctx.setUndoRefusal(SaveContext::UndoRefusal::CannotCheck);
+            ctx.setUndoRefusal(SaveContext::UndoRefusal::OtherLibrary);
             const bool one = listed.size() == 1;
             const QString first = QString::fromStdString(pathToUtf8(pathFromUtf8(*listed.begin()).filename()));
             return ChangeOutcome::failure(
