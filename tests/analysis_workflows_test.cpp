@@ -9,6 +9,9 @@
 //                accent as one letter and the stick stores the two apart, as
 //                after Undo Last Save of an accent put right (#617): Engine's
 //                cues are found and go back to their samples all the same.
+//   again-accent  The same with the name that way before Analyse again (#622):
+//                the song is found and analysed, and a file of another size
+//                under that name is not taken for it.
 //   beside-beat  Analyse again takes a cue point a little off its beat along
 //                only where staying would leave it further from a beat.
 //   interrupted  Analyse again stopped at a given write can be undone, and
@@ -418,11 +421,12 @@ void restoreCase(const fs::path &fixture)
 // export.pdb takes an accent in a path only with an import, so the song is
 // imported, and then made rekordbox's and the player's: its lines in Seabass's
 // ledgers go, and its audio becomes the encode with an Info frame.
-void restoreAccentCase(const fs::path &fixture)
+void restoreAccentCase(const fs::path &fixture, bool againToo)
 {
+    const std::string scope = againToo ? "again-accent" : "restore-accent";
     const std::string file = "caf\xc3\xa9 lead.mp3";
     const std::string stored = "cafe\xcc\x81 lead.mp3";
-    const Stick stick = freshStick(fixture, "analysis_workflows_restore_accent", {});
+    const Stick stick = freshStick(fixture, againToo ? "analysis_workflows_again_accent" : "analysis_workflows_restore_accent", {});
     const auto size = fs::file_size(stick.audio(NewEncode[0]));
     // The folder it comes from names the one on the stick.
     const fs::path source = testing::scratchRoot() / "analysis_workflows_computer" / "UnknownAlbum" / pathFromUtf8(file);
@@ -466,6 +470,24 @@ void restoreAccentCase(const fs::path &fixture)
     assert(before[2].cueTimelineShiftMs > 20.0 && "a lead-in that shows");
     const Track engineBefore = rowsOf(stick, file, true)[2];
 
+    if (againToo) {
+        // Not that song: another size than its rows have.
+        fs::rename(stick.audio(file), stick.audio(stored));
+        fs::resize_file(stick.audio(stored), size - 1);
+        invalidate(stick);
+        const bool looking =
+            importer.analyseTrackAgain(stick.pioneerPath(), stick.enginePath(), pathToQString(stick.audio(file)));
+        assert(looking);
+        (void)looking;
+        waitFor("the look at another file", [&] { return !importer.busy(); });
+        const QVariantList left = importer.lastReanalysis().value("leftAloneTracks").toList();
+        const QString why = left.isEmpty() ? QString() : left.first().toMap().value("why").toString();
+        std::cout << "  another size: " << why.toStdString() << "\n";
+        assert(importer.lastReanalysis().value("analysed").toInt() == 0 && why.contains(QStringLiteral("another size")));
+        fs::copy_file(stick.audio(NewEncode[0]), stick.audio(stored), fs::copy_options::overwrite_existing);
+        invalidate(stick);
+    }
+
     const bool analysing =
         importer.analyseTrackAgain(stick.pioneerPath(), stick.enginePath(), pathToQString(stick.audio(file)));
     assert(analysing);
@@ -474,15 +496,19 @@ void restoreAccentCase(const fs::path &fixture)
     assert(importer.errorMessage().isEmpty() && importer.lastReanalysis().value("analysed").toInt() == 1);
     importer.setMoveCuesForAll(true);
     save(sessionOf(stick));
-    const std::vector<Track> after = rowsOf(stick, file);
+    // Engine's on its own timeline where no lead-in is found under the name.
+    const std::vector<Track> after = rowsOf(stick, file, againToo);
     const double moved = after[0].cues[0].positionMs - before[0].cues[0].positionMs;
     std::cout << "  Analyse again moved the cues by " << moved << " ms\n";
     assert(std::abs(moved) > 2.0);
     for (std::size_t i = 0; i < after.size(); ++i) {
-        sameCues(before[i], after[i], moved, file + " after Analyse again, " + Libraries[i]);
+        sameCues(againToo && i == 2 ? engineBefore : before[i], after[i], moved,
+                 file + " after Analyse again, " + Libraries[i]);
     }
 
-    fs::rename(stick.audio(file), stick.audio(stored));
+    if (!againToo) {
+        fs::rename(stick.audio(file), stick.audio(stored));
+    }
     invalidate(stick);
     OriginalAnalysisController restorer;
     const bool restoring = restorer.restoreOriginalAnalysisOfTrack(stick.pioneerPath(), stick.enginePath(),
@@ -511,7 +537,7 @@ void restoreAccentCase(const fs::path &fixture)
         assert(std::abs(restored[2].cues[i].positionMs - engineBefore.cues[i].positionMs) < 0.05);
     }
     assert(fs::exists(stick.audio(stored)) && fs::file_size(stick.audio(stored)) == size);
-    std::cout << "restore-accent OK\n";
+    std::cout << scope << " OK\n";
 }
 
 // The new grid is 26 ms later for the first file and 26 ms earlier for the
@@ -2001,7 +2027,7 @@ int main(int argc, char **argv)
     seabass::tests::assumeNothingElseRunning();
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
     if (argc != 3 && argc != 4) {
-        std::cerr << "usage: analysis_workflows_test <tests/fixtures/cue-offsets> restore|restore-accent|beside-beat|interrupted|sync|plain-sync|ticks|grids|grids-again|grid-cues|edits\n"
+        std::cerr << "usage: analysis_workflows_test <tests/fixtures/cue-offsets> restore|restore-accent|again-accent|beside-beat|interrupted|sync|plain-sync|ticks|grids|grids-again|grid-cues|edits\n"
                      "       analysis_workflows_test <tests/fixtures/cue-offsets> grid-cues-stick|grid-cues-check <directory>\n";
         return 2;
     }
@@ -2027,7 +2053,9 @@ int main(int argc, char **argv)
     if (scope == "restore") {
         restoreCase(fixture);
     } else if (scope == "restore-accent") {
-        restoreAccentCase(fixture);
+        restoreAccentCase(fixture, false);
+    } else if (scope == "again-accent") {
+        restoreAccentCase(fixture, true);
     } else if (scope == "beside-beat") {
         besideBeatCase(fixture);
     } else if (scope == "interrupted") {

@@ -18,12 +18,15 @@
 #include "domain/mp3_lead_in.hpp"
 #include "gui/edit/changes/analysis_ledger_record.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
+#include "gui/edit/changes/kept_analysis_save.hpp"
 #include "gui/edit/damaged_audio.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_catalogs.hpp"
 #include "gui/unread_cues_text.hpp"
+#include "infrastructure/audio/mp3_lead_in_reader.hpp"
 #include "infrastructure/audio/playback_timeline.hpp"
 #include "infrastructure/engine/libdjinterop_beat_grid_reader.hpp"
+#include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/local/analysis_ledger_file.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/whole_file.hpp"
@@ -48,6 +51,12 @@ struct PlaylistFile
     std::string filePath;
     std::string title;
     std::string artist;
+    // The file itself, where nothing is there by the rows' name and it has an
+    // accent of its name in another form (keptAudioFile(), #622); else empty.
+    std::string storedAs;
+    // Such a file is there, and the rows record no size to know it by.
+    bool otherFormUnsure = false;
+    const std::string &audio() const { return storedAs.empty() ? filePath : storedAs; }
     // The analysis files its rows name, by library.
     std::vector<ReanalyseTrackChange::AnalysisFileOf> analysisFiles;
     bool inEngine = false;
@@ -78,6 +87,7 @@ struct PlaylistFile
     // file (rekordbox's, OneLibrary's, Engine's: all on rekordbox's
     // timeline as read), and its tempo.
     std::optional<std::vector<domain::CuePoint>> cues;
+    bool cuesFromEngine = false;
     double bpm = 0.0;
     // The cover art and the id each library that lists the file has for
     // it, by library ("rekordbox", "onelibrary", "engine"): what the
@@ -226,6 +236,64 @@ std::vector<OldGrid> oldGridsOf(const std::vector<const PlaylistFile *> &files, 
         }
     }
     return grids;
+}
+
+// Finds each file that nothing is there for by its rows' name, and that has
+// an accent of its name in another form (#622). Engine's cues of an MP3 were
+// read by the rows' name, so without its lead-in, 25 to 51 ms from where they
+// are (#50): they are read again as the save will read them.
+void findByOtherAccentForm(std::map<std::string, PlaylistFile> &files, const fs::path &root, const QString &enginePath)
+{
+    std::map<std::string, std::string> stored;  // by the key of `files`
+    for (auto &[key, file] : files) {
+        const bool sizeKnown = !file.recordedSizes.empty();
+        const KeptAudioFile found = keptAudioFile(file.filePath, sizeKnown ? file.recordedSizes.front() : 0, pathToUtf8(root));
+        if (!found.file.empty() && found.file != file.filePath) {
+            // Nothing but the size tells that it is the song the rows mean.
+            if (!sizeKnown) {
+                file.otherFormUnsure = true;
+                continue;
+            }
+            file.storedAs = found.file;
+            if (!file.engineRows.empty()) {
+                stored.emplace(key, found.file);
+            }
+        }
+    }
+    if (stored.empty() || enginePath.isEmpty()) {
+        return;
+    }
+    infrastructure::engine::LibdjinteropEngineReader reader(enginePath.toStdString());
+    // Of these alone: no other song is opened, and no other row used.
+    reader.setLeadInSource([&stored](const std::string &name) -> std::optional<domain::Mp3LeadIn> {
+        const auto it = stored.find(application::normalizedPathKey(name));
+        return it != stored.end() ? infrastructure::audio::readMp3LeadIn(it->second) : std::nullopt;
+    });
+    reader.setSampleRateSource([&stored](const std::string &name) -> std::optional<double> {
+        const auto it = stored.find(application::normalizedPathKey(name));
+        const auto rate = it != stored.end() ? infrastructure::audio::sampleRateOfTrack(it->second) : std::nullopt;
+        return rate ? std::optional<double>(*rate) : std::nullopt;
+    });
+    std::map<std::string, domain::Track> rows;
+    for (domain::Track &row : reader.readAll()) {
+        if (stored.contains(application::normalizedPathKey(row.filePath))) {
+            rows.insert_or_assign(row.sourceId, std::move(row));
+        }
+    }
+    for (const auto &[key, name] : stored) {
+        PlaylistFile &file = files.at(key);
+        for (auto &row : file.engineRows) {
+            const auto now = rows.find(row.id);
+            if (now == rows.end()) {
+                continue;
+            }
+            row.cues = now->second.cues;
+            row.writeShiftMs = now->second.engineCueWriteShiftMs;
+            if (file.cuesFromEngine && row.id == file.engineId) {
+                file.cues = row.cues;
+            }
+        }
+    }
 }
 
 // Whether the save leaves a library's analysis files as they are because the
@@ -417,7 +485,7 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
         }
         for (const auto &[position, row] : listed) {
             const std::string key = application::normalizedPathKey(row->filePath);
-            if (files.emplace(key, PlaylistFile{row->filePath, row->title, row->artist, {}, false}).second) {
+            if (files.emplace(key, PlaylistFile{row->filePath, row->title, row->artist, {}, false, {}, false}).second) {
                 order.push_back(key);
             } else if (!whose.isRowOf(row->filePath, files.at(key).filePath).value_or(false)) {
                 twins.insert(row->filePath);
@@ -518,6 +586,7 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
             }
             if (!file->second.cues) {
                 file->second.cues = row.cues;
+                file->second.cuesFromEngine = std::string(library) == "engine";
                 file->second.bpm = row.bpm;
             }
             if (row.catalogFileBytes > 0) {
@@ -529,6 +598,8 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
     for (auto &[key, file] : files) {
         std::erase_if(file.notTold, [&](const std::string &library) { return surely[key].contains(library); });
     }
+
+    findByOtherAccentForm(files, root, enginePath);
 
     // Every row of rekordbox's libraries by the analysis file it names, once
     // for the request from the rows read (#176).
@@ -554,9 +625,14 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
             continue;
         }
         std::error_code ec;
-        const fs::path audio = infrastructure::longPathSafe(pathFromUtf8(file.filePath));
+        const fs::path audio = infrastructure::longPathSafe(pathFromUtf8(file.audio()));
         if (!fs::is_regular_file(audio, ec)) {
-            prepared.leftAlone.push_back({file.filePath, "is not on the stick"});
+            prepared.leftAlone.push_back(
+                {file.filePath, file.otherFormUnsure
+                                    ? "is not on the stick under this name. A file is there whose name has an accent written "
+                                      "another way, but no library records the size to tell whether it is this track. Library "
+                                      "Health shows both names"
+                                    : "is not on the stick"});
             continue;
         }
         // A file of another size than its rows record is not the file
@@ -616,7 +692,7 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
                 continue;
             }
         }
-        toAnalyse.push_back(file.filePath);
+        toAnalyse.push_back(file.audio());
         analysing.push_back(&file);
     }
 
@@ -709,7 +785,7 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
                 const auto entry = ledger.find(key);
                 std::error_code ec;
                 const std::uintmax_t sizeNow =
-                    fs::file_size(infrastructure::longPathSafe(pathFromUtf8(file.filePath)), ec);
+                    fs::file_size(infrastructure::longPathSafe(pathFromUtf8(file.audio())), ec);
                 if (entry != ledger.end() && !ec && entry->second.fileSize == static_cast<std::uint64_t>(sizeNow)) {
                     if (const std::optional<DamagedAudio> said = damagedAudioFromLedgerField(entry->second.damagedAudio)) {
                         alreadyPartial = said->unreadableFromSeconds.has_value()
@@ -729,7 +805,7 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
         // An MP3 whose lead-in cannot be read: the grid has no known place
         // on rekordbox's timeline, and a grid half a frame off is worse
         // than the one the track has.
-        const std::optional<double> offset = infrastructure::audio::cueTimelineOffsetMs(file.filePath);
+        const std::optional<double> offset = infrastructure::audio::cueTimelineOffsetMs(file.audio());
         if (!offset) {
             prepared.leftAlone.push_back({file.filePath, "its MP3 lead-in could not be read"});
             continue;
@@ -760,7 +836,7 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
                 beat += *offset;
             }
         }
-        for (const domain::Beat &beat : rekordboxAnalysisFilesFor(*made[i], file.filePath, stickPath, 0.0).beats) {
+        for (const domain::Beat &beat : rekordboxAnalysisFilesFor(*made[i], file.audio(), stickPath, 0.0).beats) {
             review.newBeats.push_back(beat.timeMs);
         }
         // Cues that were read only in part are not offered to move: the save

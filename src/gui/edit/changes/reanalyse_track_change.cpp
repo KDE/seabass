@@ -1128,7 +1128,12 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
     // now, Engine's rows asked in a preview, and every library's cues
     // planned. A change that fails takes the save back, so nothing of it
     // may be half on the stick.
-    const RekordboxAnalysisFiles built = rekordboxAnalysisFilesFor(*m_analysis, m_audioFile, m_stickPath, 0.0);
+    // The rows are looked up by the name they have, the file is opened by its
+    // own: an accent may be in another form there (#622).
+    const KeptAudioFile onStick =
+        keptAudioFile(m_audioFile, m_analysis->provenance ? m_analysis->provenance->fileSize : 0, ledgerStickRoot());
+    const std::string audioFile = onStick.file.empty() ? m_audioFile : onStick.file;
+    const RekordboxAnalysisFiles built = rekordboxAnalysisFilesFor(*m_analysis, audioFile, m_stickPath, 0.0);
     if (!built.files || built.beats.empty()) {
         leftAlone("left as it is: the analysis has no grid on rekordbox's timeline"
                   + (built.error.empty() ? std::string() : " (" + built.error + ")"));
@@ -1274,7 +1279,7 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
         // MSVC's file_size() gives a folder 0 bytes, no error: asked
         // first, so a folder where the file was is a size that cannot be
         // read on every platform, not a file of another size (#208).
-        const fs::path audioPath = pathFromUtf8(m_audioFile);
+        const fs::path audioPath = pathFromUtf8(audioFile);
         const fs::file_status audioStatus = fs::status(audioPath, sizeEc);
         if (!sizeEc && !fs::is_regular_file(audioStatus)) {
             sizeEc = std::make_error_code(fs::is_directory(audioStatus) ? std::errc::is_a_directory : std::errc::invalid_argument);
@@ -1333,6 +1338,12 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
             // is read at the file's own rate, which the analysis decoded,
             // not at 44.1 kHz: a 48 kHz file's cues would read 8.8% late.
             const double fileRate = static_cast<double>(m_analysis->waveform.sampleRateHz);
+            if (audioFile != m_audioFile) {
+                // Engine's cues are read and written with the lead-in of the
+                // file, asked for by the name the rows have (#50).
+                useAudioFileAs(ctx, m_enginePath.toStdString(), m_audioFile, audioFile);
+                useSaveRates(ctx, reader, m_enginePath.toStdString());
+            }
             reader.setSampleRateSource([fileRate](const std::string &) {
                 return fileRate > 0.0 ? std::optional<double>(fileRate) : std::nullopt;
             });
@@ -2200,7 +2211,7 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                 entry.pathKey = key;
                 entry.stickPath = m_stickPath;
                 entry.audioFileSize = audioSize;
-                entry.audioFileMtimeUnix = fileMtimeUnixOf(m_audioFile).value_or(0);
+                entry.audioFileMtimeUnix = fileMtimeUnixOf(audioFile).value_or(0);
                 entry.originalGrid = gridNow;
                 infrastructure::local::KeptRekordboxRecord next;
                 next.pathKey = key;
@@ -2573,7 +2584,7 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                 }
             }
             std::error_code ec;
-            const std::uintmax_t sizeNow = fs::file_size(pathFromUtf8(m_audioFile), ec);
+            const std::uintmax_t sizeNow = fs::file_size(pathFromUtf8(audioFile), ec);
             const std::string stickRootForLedger = ledgerStickRoot();
             const std::string pathKey = analysisLedgerKeyOf(m_audioFile, stickRootForLedger);
             if (ec || sizeNow != m_analysis->provenance->fileSize || pathKey.empty()) {
