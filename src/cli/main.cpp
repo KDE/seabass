@@ -1514,7 +1514,7 @@ std::chrono::system_clock::time_point fileMtime(const std::string &path)
     // As the app reads it (#218): under MinGW finer than whole seconds,
     // so the CLI's newer-wins decides as the GUI's does.
     return seabass::infrastructure::toSystemClock(
-        seabass::infrastructure::lastWriteTime(std::filesystem::path(path)));
+        seabass::infrastructure::lastWriteTime(seabass::pathFromUtf8(path)));
 }
 
 std::string describeCues(const std::vector<seabass::domain::CuePoint> &cues)
