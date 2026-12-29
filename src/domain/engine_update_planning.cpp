@@ -460,6 +460,15 @@ private:
         return in.pathKeyOf ? in.pathKeyOf(relative) : relative;
     }
 
+    // Whether export.pdb lists a file the stick does not have.
+    bool listsFileNotOnStick() const
+    {
+        return in.fileExists && std::any_of(in.rekordbox.begin(), in.rekordbox.end(), [&](const Track &r) {
+                   const std::string relative = relativeOf(r.filePath);
+                   return !relative.empty() && !in.fileExists(relative);
+               });
+    }
+
     const Track *engineRow(const std::string &key) const
     {
         const auto it = eByKey.find(key);
@@ -1227,6 +1236,15 @@ private:
                 } else if (b) {
                     remove.header = makeHeader(itemKeyText, true, false, EngineUpdateReason::RekordboxRemoved,
                                                changer() + " removed this track" + since(), state);
+                    // A file moved on the stick and an export that still has
+                    // the old path: without a title and an artist nothing
+                    // pairs this row with rekordbox's at the old one, so it
+                    // may be that track. Offered, not ticked.
+                    if (e->title.empty() && e->artist.empty() && listsFileNotOnStick()) {
+                        remove.header.checkedByDefault = false;
+                        remove.header.reasonText += "; it has no title or artist and may be a file rekordbox lists "
+                                                    "at another path, so it is not ticked";
+                    }
                     out.tracksToRemove.push_back(std::move(remove));
                 } else {
                     EngineOwnItem kept;

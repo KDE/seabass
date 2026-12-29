@@ -1361,6 +1361,79 @@ void testSeabassReplacedCuesRound3()
     std::cout << "cues Seabass replaced, review round 3 (#560) OK\n";
 }
 
+// A file moved on the stick, then an export from a collection that still
+// has the old path: rekordbox lists a file the stick lacks, and Engine's
+// row at the new path pairs with nothing. Without a title and an artist
+// nothing names it as that track, so its removal is offered, not ticked,
+// and the row says why. A track with one of the two, or with neither
+// while no file is missing, is removed as before.
+void testUntaggedMovedTrackRemoval()
+{
+    int failed = 0;
+    const auto expect = [&failed](bool ok, const std::string &what) {
+        if (!ok) {
+            std::cerr << "FAIL untagged moved track: " << what << "\n";
+            ++failed;
+        }
+    };
+    const auto rows = [](const EngineUpdateProposal &p) {
+        std::string text;
+        for (const auto &r : p.tracksToRemove) {
+            text += " [remove " + r.pathKey + (r.header.checkedByDefault ? ", ticked: " : ": ") + r.header.reasonText
+                + "]";
+        }
+        for (const auto &c : p.conflicts) {
+            text += " [asked: " + c.header.reasonText + "]";
+        }
+        return text.empty() ? std::string(" nothing") : text;
+    };
+    // The record: rekordbox's row at the new path, as the relink left it.
+    World recorded;
+    recorded.rekordbox = {rb("1", "Music/Moved.mp3"), rb("2", "Music/Other.mp3")};
+    const RekordboxBaseline base = baselineOf(recorded);
+    const auto world = [](const std::string &title, const std::string &artist, bool oldPathListed) {
+        World w;
+        w.rekordbox = {rb("2", "Music/Other.mp3")};
+        if (oldPathListed) {
+            w.rekordbox.push_back(rb("1", "Music/Old.mp3"));
+            w.missingFiles = {"Music/Old.mp3"};
+        }
+        w.engine = {en("e1", "Music/Moved.mp3"), en("e2", "Music/Other.mp3")};
+        w.engine[0].title = title;
+        w.engine[0].artist = artist;
+        w.importKey = {{"e1", 14204}, {"e2", 14204}};
+        return w;
+    };
+    const std::string moved = "music/moved.mp3";
+    const auto removal = [&](const EngineUpdateProposal &p) -> const TrackToRemove * {
+        for (const auto &r : p.tracksToRemove) {
+            if (r.pathKey == moved) {
+                return &r;
+            }
+        }
+        return nullptr;
+    };
+    {
+        const auto p = plan(world("", "", true), base);
+        const TrackToRemove *r = removal(p);
+        expect(r && !r->header.checkedByDefault, "no title, no artist, a listed file missing: offered unticked, got" + rows(p));
+        expect(r && r->header.reasonText.find("no title or artist") != std::string::npos,
+               "the row says why, got" + rows(p));
+    }
+    for (const auto &[title, artist, listed, what] :
+         std::vector<std::tuple<std::string, std::string, bool, std::string>>{
+             {"", "Artist", true, "no title, an artist"},
+             {"Title", "", true, "a title, no artist"},
+             {"", "", false, "no title, no artist, no file missing"}}) {
+        const auto p = plan(world(title, artist, listed), base);
+        const TrackToRemove *r = removal(p);
+        expect(r && r->header.checkedByDefault && r->header.reasonText.find("no title or artist") == std::string::npos,
+               what + ": removed as before, ticked, got" + rows(p));
+    }
+    assert(failed == 0);
+    std::cout << "untagged moved track: its removal is not ticked OK\n";
+}
+
 void testSeabassAdditions()
 {
     const std::string unknownTrack =
@@ -8762,6 +8835,7 @@ int main()
     testSeabassAdditionsReview();
     testSeabassReplacedCues();
     testSeabassReplacedCuesRound3();
+    testUntaggedMovedTrackRemoval();
 
     std::cout << "engine_update_planning_test: all OK\n";
     return 0;

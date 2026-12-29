@@ -7330,8 +7330,8 @@ void testPutBackWhileExportOpen()
 // move, comes with the old path (#559). Tagged, the track pairs by title
 // and artist with Engine's row at the new path: no row for it. Without a
 // title and an artist on Engine's row nothing pairs them, and the removal
-// of Engine's row is offered, not ticked (here also as it is in a
-// playlist).
+// of Engine's row is offered, not ticked, and says why (#582; here also
+// as it is in a playlist).
 void testMovedThenOldExport(bool untagged)
 {
     using namespace seabass::gui;
@@ -7414,6 +7414,7 @@ void testMovedThenOldExport(bool untagged)
     int removals = 0;
     int notAdded = 0;
     int ticked = 0;
+    bool saysWhy = false;
     for (const Row &row : page.rows()->rows()) {
         const std::string &key = row.header.key;
         seen += "\n  " + std::string(row.included ? "[x] " : "[ ] ") + key + " " + row.header.reasonText;
@@ -7422,11 +7423,15 @@ void testMovedThenOldExport(bool untagged)
         }
         ticked += row.included ? 1 : 0;
         removals += row.section == Section::TracksToRemove && key == "track:" + newKey ? 1 : 0;
+        saysWhy = saysWhy
+            || (row.section == Section::TracksToRemove
+                && row.header.reasonText.find("it has no title or artist") != std::string::npos);
         notAdded += row.section == Section::NotAdded && key == "track:" + oldKey ? 1 : 0;
     }
     expect(ticked == 0, "nothing about B03 is ticked:" + seen);
     if (untagged) {
         expect(removals == 1 && notAdded == 1, "Engine's row at the new path offered for removal, the old path not added:" + seen);
+        expect(saysWhy, "the removal says it has no title or artist (#582):" + seen);
     } else {
         expect(removals == 0 && notAdded == 0, "paired by title and artist, no row for B03:" + seen);
     }
