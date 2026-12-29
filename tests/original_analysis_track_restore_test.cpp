@@ -196,6 +196,7 @@
 #include "infrastructure/rekordbox/rekordbox_waveform_reader.hpp"
 
 #include "engine_change_fixture.hpp"
+#include "few_songs_fixture.hpp"
 #include "nothing_else_running.hpp"
 #include "progress_wait.hpp"
 #include "onelibrary_rows_fixture.hpp"
@@ -501,8 +502,10 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
     const fs::path computer = testing::scratchRoot() / "original_analysis_track_restore_computer";
     fs::remove_all(computer);
+    // Every case is about songs imported here, beside others enough to see
+    // that those stay as they are.
     const testing::EngineChangeStick stick =
-        testing::makeEngineChangeStick(fixture, "original_analysis_track_restore_stick");
+        testing::makeEngineChangeStick(testing::fewSongsFixture(fixture), "original_analysis_track_restore_stick");
     testing::levelImportCounter(stick);
     const QString pioneer = stick.pioneerPath();
     const QString engine = stick.enginePath();
