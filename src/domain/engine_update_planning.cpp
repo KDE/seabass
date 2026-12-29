@@ -13,6 +13,7 @@
 #include <optional>
 #include <set>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 
@@ -504,8 +505,7 @@ private:
 
     std::string since() const
     {
-        return " after Seabass last recorded the stick (export " + std::to_string(in.currentSequence)
-            + ", recorded at " + std::to_string(base ? base->pdbSequence : 0) + ")";
+        return ", and that is not synced yet";
     }
 
     // Where Engine has the recorded `b` after this plan's renames so far:
@@ -1505,6 +1505,25 @@ private:
     bool declinedMemberOf(std::uint32_t id, const std::string &pathKey) const
     {
         return base && base->declined.count(memberItemKey(id, pathKey)) > 0;
+    }
+
+    // The item was left out, and rekordbox's state of it is still that one.
+    bool declinedNow(const std::string &key, const std::string &state) const
+    {
+        if (!base || declinedForTheOldItem(key)) {
+            return false;
+        }
+        const auto it = base->declined.find(key);
+        return it != base->declined.end() && it->second == state;
+    }
+
+    static std::string orderStateOf(const std::vector<std::string> &members)
+    {
+        std::string state = "order:";
+        for (const auto &key : members) {
+            state += key + '\n';
+        }
+        return state;
     }
 
     // A decline the record holds for the item of a reused id (playlist,
@@ -3292,7 +3311,7 @@ private:
                                                              + " that reads the same; Seabass cannot tell whether it is the "
                                                                "deleted one or one of your own"
                                                        : changer() + " deleted this playlist and " + engineName
-                                                             + "'s copy changed since Seabass last recorded the stick",
+                                                             + "'s copy changed too since they were last the same",
                                                  state, deleteDeps);
                     conflict.rekordboxSide = "Delete " + quoted(b->path) + " from " + engineName;
                     conflict.engineSide = "Keep " + quoted(b->path) + " in " + engineName;
@@ -3743,7 +3762,8 @@ private:
                         wholeOrder = true;
                     } else if (eb == bb && rb != bb) {
                         // rekordbox's change: each move its own item.
-                    } else if (rb == bb && eb != bb && !leftOpen(orderItemKey(r.id))) {
+                    } else if (rb == bb && eb != bb && !leftOpen(orderItemKey(r.id))
+                               && !declinedNow(orderItemKey(r.id), engineUpdateStateHash(orderStateOf(rm)))) {
                         EngineOwnItem keptRow;
                         keptRow.playlistPath = path;
                         keptRow.header = makeHeader(orderItemKey(r.id), false, false, EngineUpdateReason::EngineOwn,
@@ -3772,12 +3792,7 @@ private:
                 : std::string();
             // The playlist's order, as rekordbox has it: the order item's
             // state, so a declined order stays out until rekordbox's moves.
-            std::string orderState = "order:";
-            if (wholeOrder) {
-                for (const auto &key : rm) {
-                    orderState += key + '\n';
-                }
-            }
+            const std::string orderState = wholeOrder ? orderStateOf(rm) : std::string("order:");
 
             // A copy of the same song Engine's playlist holds in place of
             // one rekordbox's adds, of a file rekordbox does not list at
@@ -4401,7 +4416,7 @@ private:
                         out.conflicts.push_back(ratingsDiffer());
                     } else {
                         auto c = conflictOf(EngineUpdateReason::BothChanged,
-                                            "Both sides changed the rating since Seabass last recorded the stick "
+                                            "Both sides changed the rating since they were last the same "
                                             "(rekordbox "
                                                 + starsText(rv) + ", " + engineName + " " + starsText(ev)
                                                 + ", recorded " + starsText(bv) + ")");
@@ -4503,8 +4518,8 @@ private:
                     out.engineOwnKept.push_back(std::move(kept));
                 } else if (b && !(b->comment.empty() && leftOpen(itemKeyText))) {
                     out.conflicts.push_back(conflictOf(EngineUpdateReason::BothChanged,
-                                                       "Both sides changed the comment since Seabass last recorded "
-                                                       "the stick"));
+                                                       "Both sides changed the comment since they were last "
+                                                       "the same"));
                 } else if (!r->comment.empty() && !e->comment.empty()) {
                     out.conflicts.push_back(conflictOf(EngineUpdateReason::NoBaselineValuesDiffer,
                                                        "Comments differ and no earlier record says which side "
@@ -4667,7 +4682,7 @@ private:
             out.engineOwnKept.push_back(std::move(kept));
         } else {
             ask(EngineUpdateReason::BothChanged,
-                "Both sides changed the genre since Seabass last recorded the stick, or the recorded genre is "
+                "Both sides changed the genre since they were last the same, or the recorded genre is "
                 "neither side's");
         }
     }
@@ -5491,7 +5506,7 @@ private:
             // All three differ.
             conflicting.push_back(Pending{item, EngineUpdateReason::BothChanged,
                                           describePadDifference(rn, en, "rekordbox", engineName, tolerance)
-                                              + "; both sides changed it since Seabass last recorded the stick "
+                                              + "; both sides changed it since they were last the same "
                                                 "(recorded "
                                               + places(bn) + ")",
                                           rn.empty() ? "Clear " + padName + " in " + engineName
@@ -6048,25 +6063,30 @@ private:
         if (!base || base->declined.empty()) {
             return;
         }
-        const auto declined = [&](const std::string &key, const std::string &state) {
-            if (declinedForTheOldItem(key)) {
-                return false;
-            }
-            const auto it = base->declined.find(key);
-            return it != base->declined.end() && it->second == state;
-        };
+        const auto declined = [&](const std::string &key, const std::string &state) { return declinedNow(key, state); };
         std::set<std::string> suppressed;
+        std::set<std::string> keptOut = cueSuppressed;
         eachDecidable(out, [&](auto &rows) {
             for (const auto &row : rows) {
+                constexpr bool Question = std::is_same_v<std::decay_t<decltype(row)>, EngineUpdateConflict>;
                 const auto &items = row.header.cueItems;
                 if (items.empty() ? declined(row.header.key, row.header.rekordboxState)
                                   : std::all_of(items.begin(), items.end(), [&](const CueItemState &item) {
                                         return declined(item.key, item.rekordboxState);
                                     })) {
                     suppressed.insert(row.header.key);
+                    if constexpr (!Question) {  // a question's is its answer
+                        if (items.empty()) {
+                            keptOut.insert(row.header.key);
+                        }
+                        for (const auto &item : items) {
+                            keptOut.insert(item.key);
+                        }
+                    }
                 }
             }
         });
+        out.keptOut.assign(keptOut.begin(), keptOut.end());
         const auto record = [&](std::set<std::string> keys) {
             keys.insert(cueSuppressed.begin(), cueSuppressed.end());
             keys.insert(genreSuppressed.begin(), genreSuppressed.end());
@@ -6454,6 +6474,30 @@ std::set<std::string> askedWithoutRecord(const EngineUpdateProposal &proposal)
         }
     }
     return keys;
+}
+
+int keptOutCount(const std::vector<std::string> &keys)
+{
+    std::set<std::string> rows;
+    for (const auto &key : keys) {
+        const auto item = parseItemKey(key);
+        const bool cue = item
+            && (item->kind == ItemKey::Kind::HotCue || item->kind == ItemKey::Kind::MemoryCue
+                || item->kind == ItemKey::Kind::MemoryLoop);
+        rows.insert(cue ? "cues of " + item->pathKey : key);
+    }
+    return static_cast<int>(rows.size());
+}
+
+RekordboxBaseline offeringAgain(RekordboxBaseline record, const std::vector<std::string> &keys)
+{
+    for (const auto &key : keys) {
+        record.declined.erase(key);
+        if (const auto item = parseItemKey(key); item && item->kind == ItemKey::Kind::Order) {
+            markLeftOpen(record, key);
+        }
+    }
+    return record;
 }
 
 EngineUpdateProposal EngineUpdatePlanner::plan(const EngineUpdateInput &input)

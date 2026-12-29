@@ -1843,7 +1843,7 @@ int runSyncAfterExportCommand(const std::optional<std::string> &rekordboxPathArg
     if (proposal.declinedBefore > 0) {
         Console::info("");
         Console::info(std::to_string(proposal.declinedBefore)
-                      + " item(s) you declined before are left out: rekordbox has not changed them since.");
+                      + " item(s) you decided before stay as they are: rekordbox has not changed them since.");
     }
 
     Console::info("");

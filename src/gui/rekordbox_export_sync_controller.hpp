@@ -12,6 +12,7 @@
 #include <QVariantMap>
 
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "gui/rekordbox_export_sync_list_model.hpp"
@@ -41,7 +42,7 @@ struct RekordboxExportSyncAnalysis;
 // as one batch in the plan's staging order, every change owned by
 // "rekordbox-export-sync" (borrowed ones through OwnedChange), and
 // RecordRekordboxBaselineChange last, built with domain::nextBaseline
-// from what the page offered, what it stages and what was left unticked.
+// from what the page offered, what it stages and what was left out.
 // A second stageSelected() replaces the first batch: the record is
 // computed from the whole selection, so it cannot be added to.
 //
@@ -107,10 +108,14 @@ class RekordboxExportSyncController : public StagedCueEditController
     // will be saved: an unticked row still counts, and a track that needs
     // a decision is left out.
     Q_PROPERTY(int startCueOverEngineCount READ startCueOverEngineCount NOTIFY listChanged)
-    // Whether stageSelected() would stage anything: a ticked row, the
-    // record of rows left unticked, or a first record. False with a
-    // record on the stick and nothing ticked or left to decline, where
-    // staging would stage nothing (#97).
+    // The rows earlier saves left out and rekordbox has not changed since
+    // (#570), and whether they are in the list again (showKeptOut()).
+    Q_PROPERTY(int keptOutCount READ keptOutCount NOTIFY analysisChanged)
+    Q_PROPERTY(bool keptOutShown READ keptOutShown NOTIFY analysisChanged)
+    // Whether stageSelected() would stage anything: a ticked row, one left
+    // out or offered again, a question decided, or a first record. False
+    // with a record on the stick and none of these, where staging would
+    // stage nothing (#97).
     Q_PROPERTY(bool canStage READ canStage NOTIFY canStageChanged)
     // Once staged, with copying rekordbox's analysis switched off in
     // Preferences (application::SyncAnalysisPolicy, Experimental on): one
@@ -152,6 +157,8 @@ public:
     int conflictCount() const { return m_model.unresolvedConflictCount(); }
     int openAnswerCount() const { return m_model.openAnswerCount(); }
     int startCueOverEngineCount() const { return m_model.startCueOverEngineCount(); }
+    int keptOutCount() const;
+    bool keptOutShown() const;
     bool canStage() const;
     QString analysisOffNote() const;
     QString tracksLeftOutNote() const;
@@ -165,6 +172,12 @@ public:
     // `section` by name: "playlists", "tracksToAdd", ... (sectionCounts'
     // keys). Conflicts can only be unticked here (every answer taken back).
     Q_INVOKABLE void setSectionIncluded(const QString &section, bool included);
+    // Leaves the row out until rekordbox changes it, or offers it again:
+    // recorded by the save, as a tick is.
+    Q_INVOKABLE void setKeptOut(int row, bool keptOut);
+    // Lists what earlier saves left out with the rest, each marked so, and
+    // keeps what is chosen already. Until the next save or analysis.
+    Q_INVOKABLE void showKeptOut();
     // Answers the conflict at `row`: rekordbox's side or Engine's. Its
     // edits become ticked rows of their sections under the conflict's key;
     // nothing is staged until stageSelected().
@@ -246,6 +259,9 @@ private:
     // session freed reads as null, so a new one put at its address is not
     // taken for it and is connected.
     QPointer<LibraryEditSession> m_connectedSession;
+    bool m_showKeptOut = false;
+    // What was chosen before showKeptOut(), chosen again in its list.
+    std::optional<RekordboxExportSyncListModel::Choices> m_choices;
     // What recordSaved() says once the save rememberExport() started lands.
     QString m_rememberedText;
 };

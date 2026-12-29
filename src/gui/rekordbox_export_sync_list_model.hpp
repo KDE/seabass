@@ -121,6 +121,10 @@ public:
         // ticked, or answered, on its own. Ticked through a row that needs
         // it, it still says so.
         ChangedSinceChosenRole,
+        // Whether the row can be left out until rekordbox changes it
+        // (setKeptOut), and whether it is.
+        CanKeepOutRole,
+        KeptOutRole,
     };
 
     // The page's order: the questions first, then what a tick writes,
@@ -192,6 +196,10 @@ public:
         // Unticked by that mark, itself or with what it depends on, and
         // not by the person since: never a "no" of theirs to record.
         bool untickedByMark = false;
+        // Left out until rekordbox changes it ("Leave Out", #570): the save
+        // records it. Only this is a "no": an unticked row is offered again.
+        bool keptOut = false;
+        bool keptOutBefore = false;  // by an earlier save, and shown again
         QString resolvedSide;
         // Unique for the life of the model, never reused: what an answer's
         // rows name their conflict by while indexes move.
@@ -233,6 +241,27 @@ public:
     // deleted (EngineUpdateReason::DeletedBefore), and those that would bring
     // one; and a playlist with nothing else in it.
     void setSectionIncluded(Section section, bool included);
+    // Leaves the row's item out until rekordbox changes it, or offers it
+    // again. Leaving out unticks it and what needs it; a tick, by hand or for
+    // a row that needs it, takes it back in. False where nothing changed or
+    // it cannot be: a question, an answer's row, the delete of a playlist
+    // whose id rekordbox gave to another (the record cannot hold that one),
+    // and cues moved with a beat grid (left alone, that is a question).
+    bool setKeptOut(int row, bool keptOut);
+    static bool canKeepOut(const Row &row);
+    // The rows an earlier save left out, shown again: `items` are theirs
+    // (EngineUpdateProposal::keptOut).
+    void showKeptOut(const std::set<std::string> &items);
+    // What the person chose, by key, to choose it again in the same list
+    // made anew.
+    struct Choices
+    {
+        std::map<std::string, bool> ticks;
+        std::map<std::string, bool> answers;  // true: rekordbox's side
+        std::set<std::string> keptOut;
+    };
+    Choices choices() const;
+    void choose(const Choices &choices);
     // False for a row that is not a conflict, or a side nothing can be
     // written for while the other side can (a refusal: both empty).
     bool resolveConflict(int row, bool rekordboxSide);
@@ -381,8 +410,8 @@ private:
     // Which rows show the mark, no tick touched: a marked row may be
     // ticked, through one that needs it.
     void showChangedMarks();
-    // The keys no "all" button may tick: the unticked marked rows' and, by
-    // dependsOn, those of the rows a tick of which would bring one.
+    // The keys no "all" button may tick: the unticked marked rows', those
+    // of the rows left out and, by dependsOn, those of the rows a tick of which would bring one.
     // `deletedToo`: also the unticked tracks known to be deleted, what would
     // bring one, and the playlists only they are in.
     std::set<std::string> keysLeftOut(bool deletedToo) const;

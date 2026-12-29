@@ -884,6 +884,36 @@ Page {
             }
         }
 
+        // What earlier saves left out ("Leave Out"): the one place that
+        // counts them, and lists them again. A hand-built controller (the
+        // QML tests') may not have the count.
+        RowLayout {
+            objectName: "keptOutRow"
+            readonly property int count: root.controller.keptOutCount ?? 0
+            visible: root.controller.analyzed && count > 0
+            Layout.fillWidth: true
+            spacing: Theme.rowSpacing
+            Label {
+                objectName: "keptOutText"
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: Theme.textMuted
+                text: (parent.count === 1 ? "1 change is left out until rekordbox changes it."
+                                          : parent.count + " changes are left out until rekordbox changes them.")
+                    + (root.controller.keptOutShown ? " They are in the list again, marked \"Left out\"." : "")
+            }
+            Button {
+                objectName: "showKeptOutButton"
+                visible: !root.controller.keptOutShown
+                text: "Show Them"
+                enabled: root.idle
+                ToolTip.visible: hovered
+                ToolTip.text: "List them with the rest. Offer Again on a row takes it back in"
+                onClicked: root.controller.showKeptOut()
+            }
+        }
+
         ListView {
             id: rowsList
             objectName: "rowsList"
@@ -1139,6 +1169,8 @@ Page {
                     required property var cueSides
                     required property var playTrack
                     required property bool changedSinceChosen
+                    required property bool canKeepOut
+                    required property bool keptOut
 
                     readonly property bool writable: root.isWritable(section)
                     readonly property bool expanded: root.expandedIndex === modelRow
@@ -1240,7 +1272,7 @@ Page {
                                             enabled: root.idle
                                             checked: row.included
                                             ToolTip.visible: hovered
-                                            ToolTip.text: row.included ? "Leave this out" : "Include this when staging"
+                                            ToolTip.text: row.included ? "Not now. The next sync offers it again" : "Include this when staging"
                                             onToggled: {
                                                 root.controller.setIncluded(row.modelRow, checked);
                                                 rowCheck.checked = Qt.binding(() => row.included);
@@ -1298,6 +1330,24 @@ Page {
                                         color: Theme.textMuted
                                         text: row.detail
                                     }
+                                    // Shown on the row under the pointer, and
+                                    // to the keyboard; its room is kept, so
+                                    // nothing beside it moves.
+                                    ToolButton {
+                                        id: keepOutButton
+                                        objectName: "keepOutButton"
+                                        visible: row.canKeepOut
+                                        opacity: row.keptOut || hover.hovered || activeFocus ? 1 : 0
+                                        Layout.leftMargin: Theme.tightSpacing
+                                        Layout.alignment: Qt.AlignVCenter
+                                        font.pointSize: Theme.fontSmall
+                                        enabled: root.idle
+                                        text: row.keptOut ? "Offer Again" : "Leave Out"
+                                        ToolTip.visible: hovered
+                                        ToolTip.text: row.keptOut ? "Take this back in: the next sync offers it again"
+                                                                  : "Leave this out until rekordbox changes it"
+                                        onClicked: root.controller.setKeptOut(row.modelRow, !row.keptOut)
+                                    }
                                     IconToolButton {
                                         objectName: "expandButton"
                                         Layout.leftMargin: Theme.tightSpacing
@@ -1335,6 +1385,19 @@ Page {
                                     color: Theme.textMuted
                                     font.pointSize: Theme.fontSmall
                                     text: row.reason
+                                }
+
+                                Label {
+                                    objectName: "keptOutLabel"
+                                    Layout.fillWidth: true
+                                    Layout.leftMargin: row.textIndent
+                                    Layout.rightMargin: Theme.tightSpacing
+                                    visible: row.keptOut
+                                    elide: Text.ElideRight
+                                    textFormat: Text.PlainText
+                                    color: Theme.warnText
+                                    font.pointSize: Theme.fontSmall
+                                    text: "Left out until rekordbox changes it"
                                 }
 
                                 ChangedSinceChosenNote {

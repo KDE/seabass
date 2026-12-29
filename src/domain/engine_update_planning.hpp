@@ -604,6 +604,10 @@ struct EngineUpdateProposal
     // libraries agree on by now: the record drops their marks
     // (settleLeftOpen). None while a track entry is left out (#508).
     std::vector<std::string> leftOpenSettled;
+    // The items of the rows left out ("Leave Out", #570) that rekordbox has
+    // not changed since: a row by its key, a cue by its own. Not what went
+    // with one, nor a question answered with Engine's side.
+    std::vector<std::string> keptOut;
     // How many of those the user declined; the others are held with a
     // refusal, and nobody declined them.
     std::size_t declinedBefore = 0;
@@ -620,6 +624,14 @@ struct EngineUpdateProposal
 // changed it, and a record as rekordbox has it would settle for good: left
 // open, the record marks it (settleLeftOpen, #570).
 std::set<std::string> askedWithoutRecord(const EngineUpdateProposal &proposal);
+
+// How many rows EngineUpdateProposal::keptOut comes to: a track's cues are
+// one.
+int keptOutCount(const std::vector<std::string> &keys);
+
+// `record` as if nobody had left `keys` out: a plan against it offers them
+// again. An order is marked as left open, or it would read as Engine's own.
+RekordboxBaseline offeringAgain(RekordboxBaseline record, const std::vector<std::string> &keys);
 
 // A paired tracks child renamed in rekordbox, as foldTracksChildren()
 // found it.

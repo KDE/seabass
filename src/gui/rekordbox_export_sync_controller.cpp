@@ -106,7 +106,13 @@ struct RekordboxExportSyncAnalysis
     std::size_t rekordboxTracksLeftOut = 0;
     bool rekordboxTracksUncounted = false;
     bool rekordboxTracksMissing() const { return rekordboxTracksLeftOut > 0 || rekordboxTracksUncounted; }
+    // The record as read; with what was left out shown again, as if nobody
+    // had left that out (domain::offeringAgain).
     std::optional<domain::RekordboxBaseline> baseline;
+    // How many rows an earlier save left out ("Leave Out", #570), and, shown
+    // again, their items with rekordbox's state then.
+    int keptOut = 0;
+    std::map<std::string, std::string> shownKeptOut;
     std::uint64_t currentSequence = 0;
     std::string stickRoot;
     // The keys of this stick's tracks (#474), the proposal's and the
@@ -953,7 +959,7 @@ void readOneLibraryRatings(RekordboxExportSyncAnalysis &result, const std::strin
 }
 
 RekordboxExportSyncAnalysis runAnalysis(const QString &rekordboxPath, const QString &enginePath,
-                                        const SyncAnalysisStaging &analysisStaging,
+                                        const SyncAnalysisStaging &analysisStaging, bool showKeptOut,
                                         const std::shared_ptr<QtProgressReporter> &reporter,
                                         application::CancellationToken cancel)
 {
@@ -1063,6 +1069,17 @@ RekordboxExportSyncAnalysis runAnalysis(const QString &rekordboxPath, const QStr
         result.rekordboxTracksLeftOut = rekordboxRead.damage.tracksLeftOut;
         result.rekordboxTracksUncounted = rekordboxRead.damage.tracksUncounted;
         result.proposal = domain::EngineUpdatePlanner::plan(input);
+        result.keptOut = domain::keptOutCount(result.proposal.keptOut);
+        if (showKeptOut && result.keptOut > 0 && result.baseline) {
+            for (const auto &key : result.proposal.keptOut) {
+                if (const auto was = result.baseline->declined.find(key); was != result.baseline->declined.end()) {
+                    result.shownKeptOut.insert(*was);
+                }
+            }
+            result.baseline = domain::offeringAgain(std::move(*result.baseline), result.proposal.keptOut);
+            input.baseline = result.baseline;
+            result.proposal = domain::EngineUpdatePlanner::plan(input);
+        }
         raiseAnalysisConflicts(result.proposal, rekordboxPath, enginePath, analysisStaging, result.baseline,
                                result.rememberedAnalysisAnswers, result.uncomparedAnalysis, result.unkeepableAnalysis,
                                result.replacedAnalysis,
@@ -1130,8 +1147,10 @@ std::map<int, const Row *> conflictRowsByUid(const std::vector<Row> &rows)
 
 // What a stage records beside its changes (domain::nextBaseline): every
 // item the page offered, the items it applies (the ticked rows', and the
-// conflicts decided without a write), and the items left unticked, which
-// are declined. anyTicked: some ticked row makes a change of its own.
+// conflicts decided without a write), and the items declined: left out
+// until rekordbox changes them ("Leave Out"), or a question answered so. A
+// row merely left unticked is offered again (#570). anyTicked: some ticked
+// row makes a change of its own.
 // stageSelected() records this; canStage() asks whether it holds anything.
 struct RecordPlan
 {
@@ -1142,14 +1161,16 @@ struct RecordPlan
     // A conflict on a stick with a record answered with a side that writes
     // nothing: decided all the same, and only the record says so.
     bool answeredWithoutAWrite = false;
+    // A row was left out, or one left out before is offered again.
+    bool keptOutChanged = false;
     // Set where the page lists new tracks it could not tell from deleted
-    // ones: those left out, which the save notes as such
-    // (RecordRekordboxBaselineChange::settlesLostDeletions). To leave them
-    // all out is a choice too, and only a save can keep it.
+    // ones, and each is ticked or left out: those left out, which the save
+    // notes as such (RecordRekordboxBaselineChange::settlesLostDeletions).
+    // With one undecided the note stays lost, and the page asks again.
     std::optional<std::vector<domain::DeletedTrack>> leftOut;
 
     // Whether a stick that has a record has anything to save.
-    bool worthSaving() const { return anyTicked || !declined.empty() || answeredWithoutAWrite || leftOut; }
+    bool worthSaving() const { return anyTicked || keptOutChanged || answeredWithoutAWrite; }
 };
 
 RecordPlan recordPlanOf(const std::vector<Row> &rows, const RekordboxExportSyncAnalysis &analysis)
@@ -1166,7 +1187,13 @@ RecordPlan recordPlanOf(const std::vector<Row> &rows, const RekordboxExportSyncA
     for (const auto &key : analysis.proposal.declinedSuppressed) {
         offered.insert(key);
     }
+    // Shown again, and left out still until the person says otherwise.
+    for (const auto &[key, state] : analysis.shownKeptOut) {
+        offered.insert(key);
+        declined[key] = state;
+    }
     if (analysis.proposal.deletionNotes == domain::DeletionNotes::Unreadable) {
+        bool undecided = false;
         for (const Row &row : rows) {
             const auto *add = row.edit ? std::get_if<domain::TrackToAdd>(&*row.edit) : nullptr;
             if (!add || row.header.reason != domain::EngineUpdateReason::DeletionsUnread) {
@@ -1175,10 +1202,14 @@ RecordPlan recordPlanOf(const std::vector<Row> &rows, const RekordboxExportSyncA
             if (!record.leftOut) {
                 record.leftOut.emplace();
             }
-            if (!row.included) {
+            undecided = undecided || (!row.included && !row.keptOut);
+            if (row.keptOut) {
                 const domain::Track &track = add->rekordbox;
                 record.leftOut->push_back({{}, track.artist, track.title, track.durationSeconds, add->stickRelativePath});
             }
+        }
+        if (undecided) {
+            record.leftOut.reset();
         }
     }
     std::set<int> answeredByARow;
@@ -1187,32 +1218,6 @@ RecordPlan recordPlanOf(const std::vector<Row> &rows, const RekordboxExportSyncA
             answeredByARow.insert(row.fromConflictUid);
         }
     }
-    // A row is declined only when the user unticked it itself: one whose
-    // dependency is unticked went with it (a playlist's create takes its
-    // members) and is neither applied nor declined, so it is offered again
-    // with the record before. Declined on its own key, a member would stay
-    // out after rekordbox renamed its playlist and the create came back.
-    // Nor is a row the page offered unticked and nobody touched (#448): a
-    // far cue move, say, is a "no" only once the person took a tick away.
-    std::set<std::string> listedKeys;
-    std::set<std::string> tickedKeys;
-    for (const Row &row : rows) {
-        if (row.section == Section::Conflicts || RekordboxExportSyncListModel::writable(row.section)) {
-            listedKeys.insert(row.header.key);
-        }
-        for (const auto *conflict : RekordboxExportSyncListModel::conflictsOf(row)) {
-            listedKeys.insert(conflict->header.key);
-        }
-        if (RekordboxExportSyncListModel::writable(row.section) && row.included) {
-            tickedKeys.insert(row.header.key);
-        }
-    }
-    const auto untickedWithADependency = [&](const Row &row) {
-        const auto unticked = [&](const std::string &key) { return listedKeys.count(key) && !tickedKeys.count(key); };
-        const auto &one = row.header.dependsOnOneOf;
-        return std::any_of(row.header.dependsOn.begin(), row.header.dependsOn.end(), unticked)
-            || (!one.empty() && std::all_of(one.begin(), one.end(), unticked));
-    };
     for (const Row &row : rows) {
         if (row.section == Section::Conflicts) {
             // An answer whose side writes nothing is decided all the same:
@@ -1278,27 +1283,18 @@ RecordPlan recordPlanOf(const std::vector<Row> &rows, const RekordboxExportSyncA
             }
             continue;  // unanswered: comes back, never declined
         }
-        if (!RekordboxExportSyncListModel::writable(row.section)) {
-            continue;  // Engine's own and the refused adds are never written
+        // Ticked, it is applied below, through the change it rides in.
+        // Unticked, for whatever reason, it is offered again.
+        if (row.keptOutBefore && !row.keptOut) {
+            record.keptOutChanged = true;
+            for (const auto &key : withCueItems(row.header)) {
+                declined.erase(key);
+            }
         }
-        if (row.included) {
-            continue;  // applied below, through the change it rides in
+        if (!row.keptOut) {
+            continue;
         }
-        if (row.fromConflictUid >= 0) {
-            continue;  // an answer left unticked leaves its conflict open
-        }
-        if (untickedWithADependency(row)) {
-            continue;  // unticked with what it depends on: offered, not declined
-        }
-        if (!row.header.checkedByDefault && !row.touched) {
-            continue;  // offered unticked and never touched: offered, not declined (#448)
-        }
-        if (row.waits != Row::Waits::No) {
-            continue;  // unticked only with something else, ticked again since: no "no" either (#503)
-        }
-        if (row.untickedByMark) {
-            continue;  // changed on the stick since it was chosen: no "no" of the person's (#425)
-        }
+        record.keptOutChanged = record.keptOutChanged || !row.keptOutBefore;
         declined[row.header.key] = row.header.rekordboxState;
         for (const auto &item : row.header.cueItems) {
             declined[item.key] = item.rekordboxState;
@@ -1742,8 +1738,8 @@ bool RekordboxExportSyncController::proposalEmpty() const
 }
 
 // The same test stageSelected() answers "nothing to stage" with: no
-// change, nothing declined or left out for good, and a record already on
-// the stick.
+// change, nothing left out or offered again, no question decided, and a
+// record already on the stick.
 bool RekordboxExportSyncController::canStage() const
 {
     if (!m_analysis) {
@@ -1860,7 +1856,34 @@ void RekordboxExportSyncController::analyze(const QString &stickLabel, const QSt
     m_stickLabel = stickLabel;
     m_rekordboxPath = rekordboxPath;
     m_enginePath = enginePath;
+    m_showKeptOut = false;
+    m_choices.reset();
     startAnalysis(false);
+}
+
+int RekordboxExportSyncController::keptOutCount() const
+{
+    return m_analysis ? m_analysis->keptOut : 0;
+}
+
+bool RekordboxExportSyncController::keptOutShown() const
+{
+    return m_analysis && !m_analysis->shownKeptOut.empty();
+}
+
+void RekordboxExportSyncController::showKeptOut()
+{
+    if (busy() || keptOutCount() == 0 || keptOutShown()) {
+        return;
+    }
+    m_choices = m_model.choices();
+    m_showKeptOut = true;
+    startAnalysis(true);
+}
+
+void RekordboxExportSyncController::setKeptOut(int row, bool keptOut)
+{
+    m_model.setKeptOut(row, keptOut);
 }
 
 void RekordboxExportSyncController::startAnalysis(bool restart)
@@ -1875,15 +1898,17 @@ void RekordboxExportSyncController::startAnalysis(bool restart)
     const SyncAnalysisStaging analysisStaging = SyncAnalysisStaging::fromPreferences(rekordboxPath);
     startScan<RekordboxExportSyncAnalysis>(
         analysisKey(), stickRootOf(enginePath.isEmpty() ? rekordboxPath : enginePath), restart,
-        [rekordboxPath, enginePath, analysisStaging, reporter](application::CancellationToken cancel) {
-            return runAnalysis(rekordboxPath, enginePath, analysisStaging, reporter, std::move(cancel));
+        [rekordboxPath, enginePath, analysisStaging, show = m_showKeptOut, reporter](application::CancellationToken cancel) {
+            return runAnalysis(rekordboxPath, enginePath, analysisStaging, show, reporter, std::move(cancel));
         },
         [this](RekordboxExportSyncAnalysis &&result) { onAnalyzeFinished(std::move(result)); });
 }
 
 void RekordboxExportSyncController::onAnalyzeFinished(RekordboxExportSyncAnalysis &&result)
 {
+    const auto chosen = std::exchange(m_choices, std::nullopt);
     if (result.cancelled) {
+        m_showKeptOut = keptOutShown();
         emit scanCancelled();
         return;
     }
@@ -1898,7 +1923,15 @@ void RekordboxExportSyncController::onAnalyzeFinished(RekordboxExportSyncAnalysi
     }
     auto analysis = std::make_shared<RekordboxExportSyncAnalysis>(std::move(result));
     m_model.setProposal(analysis->proposal, analysis->stickRoot);
+    std::set<std::string> shown;
+    for (const auto &[key, state] : analysis->shownKeptOut) {
+        shown.insert(key);
+    }
+    m_model.showKeptOut(shown);
     m_analysis = std::move(analysis);
+    if (chosen) {
+        m_model.choose(*chosen);
+    }
     // Rows staged before this analysis keep their mark while they are
     // still listed; the changes themselves live in the session.
     for (const auto &[key, info] : m_stagedByKey) {
@@ -1913,6 +1946,7 @@ void RekordboxExportSyncController::onAnalyzeFinished(RekordboxExportSyncAnalysi
 void RekordboxExportSyncController::reanalyzeAfterUndo()
 {
     if (!m_rekordboxPath.isEmpty() && !m_enginePath.isEmpty()) {
+        m_showKeptOut = false;
         startAnalysis(true);
     }
 }
@@ -2002,6 +2036,7 @@ void RekordboxExportSyncController::onSessionSaveFinished(const QVariantMap &sum
         clearStagedStatusIfNothingStaged();
         emit stagedChanged();
     }
+    m_showKeptOut = false;
     // Not when an undo already asked for it (reanalyzeAfterUndo).
     if (!m_rekordboxPath.isEmpty() && !m_enginePath.isEmpty() && !scanServes(analysisKey())) {
         startAnalysis(true);

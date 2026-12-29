@@ -157,7 +157,7 @@ p  pdbPlaylistId  parentId  isFolder  path("Folder/List")
 t  pathKey  stickRelativePath  pdbTrackId  analysisFile  rating|-  ratingOrigin(r|s|?)  comment  bpm  durationMs
 c  kind  pad  posMs  isLoop  endMs  color  origin(r|s|?)        (the cues of the preceding t)
 m  pdbPlaylistId  position  pathKey                           (ordered membership)
-x  itemKey  rStateHash                                        (declined by the user)
+x  itemKey  rStateHash                                        (left out by the user)
 #sha256  <hex>
 ```
 
@@ -178,9 +178,10 @@ parsing is milliseconds.
 Per item, never wholesale:
 
 1. **This page's save.** Every item applied or already level advances to
-   R now. Declined items and unresolved conflicts keep their old B so
-   they come back next time, and each declined item gets an `x` line so
-   the badge does not nag about it until rekordbox changes that item
+   R now. Everything else keeps its old B so it comes back next time:
+   unticked rows and unresolved conflicts are offered again. Only an
+   item the user left out ("Leave Out") gets an `x` line, so neither the
+   page nor the badge brings it up until rekordbox changes that item
    again. The pdb sequence is re-read after the commit, because a
    restore may have written `export.pdb`.
 2. **Any other save that wrote the rekordbox or OneLibrary side while
@@ -240,6 +241,20 @@ have settled the whole stick with it. The thousand questions have one
 answer now, "Keep Engine DJ's for the rest (N)", which leaves the answers
 already given alone. Seabass 1.0 keeps the old rule and says so on its
 page.
+
+**Decision (#570, 2026-12-29):** unticked is "not now", never "no". The
+"no" is a button of its own on the row, "Leave Out": it unticks the row,
+is staged and saved like a tick, goes back with Undo Last Save, and holds
+until rekordbox changes the item. The page counts what is left out in one
+line above the list, and "Show Them" lists it again, each row with "Offer
+Again". An order offered again is marked left open, or it would read as
+Engine's own. A question has no "Leave Out": Engine's side is its answer.
+Nor has the move of a cue with its beat grid, nor the delete of a playlist
+whose id rekordbox gave to another one.
+
+The notes of deleted tracks, unreadable (`DeletionsUnread`), are settled
+only by a save in which every such track is ticked or left out, and those
+left out are noted. With one undecided the page asks again.
 
 The record says what was left open with one more kind of declined entry,
 `open:<itemKey>` with the text `asked`, for what it could not tell apart
@@ -616,14 +631,14 @@ What it reuses, and what it must not:
   each one the record says (a save that fails goes back whole):
   - neither half landed: the record keeps the old playlist whole, with
     exactly its own declines under the id, and the next analysis offers
-    both again. The DJ's unticks about the new playlist in that save (a
-    member left out, the create left out) cannot be recorded under the
+    both again. What the DJ left out of the new playlist in that save (a
+    member, the create) cannot be recorded under the
     id while it holds the old playlist: they are forgotten and asked
     again;
   - the delete landed, the create did not: the record holds nothing
     under the id, and the next analysis offers the create like that of
     any new rekordbox playlist, its tracks' adds ticked, nothing in
-    conflict. A member the DJ unticked stays declined: the decline was
+    conflict. A member the DJ left out stays declined: the decline was
     made about this same new playlist, the only item left under the id;
   - both landed: as for a save that finished.
   Left unticked, the delete is the DJ's choice: the create may land
@@ -634,7 +649,7 @@ What it reuses, and what it must not:
   being in progress is still on the stick, so the next session offers
   Undo Last Save, which puts back m.db and the record together. Without
   the Undo: if both halves had landed, the next analysis proposes nothing
-  for the pair but the member adds the DJ had unticked, offered again;
+  for the pair but the member adds the DJ had not ticked, offered again;
   if only the delete had landed, it raises the general conflict
   "rekordbox renamed this playlist to ... and Engine no longer has ...",
   and choosing the create there can bring "Engine took this track out"
