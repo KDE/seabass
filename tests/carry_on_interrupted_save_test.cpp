@@ -1488,9 +1488,12 @@ int main(int argc, char **argv)
                 check(read(stick.standIns[0]) == newer && session->canUndo(), c + ": nothing written, still offered");
                 session->declineUndoQuestion();
             }
+            std::cout << c << " said: " << (asked.isEmpty() ? "nothing, undone" : asked.toStdString()) << "\n";
         }
     }
-    std::cout << "case 8b (Undo Last Save with the note lost) done\n";
+    if (runs(1, "8b")) {
+        std::cout << "case 8b (Undo Last Save with the note lost) done\n";
+    }
 
     // ---- 9. two halves, cut off in the second: the first stays saved -----------------------------------
     for (const bool tight : {false, true}) {
@@ -2422,6 +2425,12 @@ int main(int argc, char **argv)
         const std::string Unreadable = "Seabass could not read its note of the save that did not finish, so it cannot "
                                        "tell what that save left on the stick. Press Carry On again, or discard your "
                                        "changes. Your changes were not saved and are still staged.";
+        // 24: the note counts as lost and the files decide (#602), so Carry
+        // On goes on to the put-back, which cannot write its own note there.
+        const std::string InTheWay = "Seabass could not first put back what the save that did not finish had written: the "
+                                     "note Seabass needs to finish it, should it be cut off, could not be written to the "
+                                     "stick. Nothing was changed. Check that the stick is plugged in and press Carry On "
+                                     "again, or discard your changes. Your changes were not saved and are still staged.";
         for (const int number : {23, 24}) {
             const std::string c = "case " + std::to_string(number);
             Stick stick(scratch / ("note-" + std::to_string(number)));
@@ -2443,7 +2452,7 @@ int main(int argc, char **argv)
             infrastructure::fileIsUnreadableForTesting() = nullptr;
             const std::string error = summary.value("error").toString().toStdString();
             std::cout << "  " << c << " said: " << error << "\n";
-            check(number == 24 ? !error.empty() : error == Unreadable, c + ": it says why: " + error);
+            check(error == (number == 24 ? InTheWay : Unreadable), c + ": it says why: " + error);
             check(session->pendingCount() == 1 && session->interruptedSave() && session->canUndo(),
                   c + ": the change stays staged, Carry On still offered");
             check(stick.lines() == std::vector<int>{1, 0, 0}, c + ": nothing written (lines " + said(stick.lines()) + ")");
