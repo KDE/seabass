@@ -36,13 +36,13 @@
 #include "domain/engine_pad_colours.hpp"
 #include "domain/matching_policy.hpp"
 #include "gui/cue_variants.hpp"
+#include "gui/local_file_url.hpp"
 #include "gui/stick_events.hpp"
 #include "gui/edit/write_places.hpp"
 #if defined(Q_OS_LINUX)
 #include "mpris_service.hpp"
 #endif
 #ifdef SEABASS_HAVE_TAGLIB
-#include "gui/local_file_url.hpp"
 #include "gui/player_cover_file.hpp"
 #include "infrastructure/audio/embedded_artwork.hpp"
 #include "infrastructure/audio/taglib_metadata_probe.hpp"
