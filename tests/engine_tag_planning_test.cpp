@@ -149,14 +149,13 @@ struct Stick
             }
         }
         in.recorded = recorded;
-        in.declined = declined;
         return in;
     }
 
     EngineUpdateProposal plan() const
     {
         EngineUpdateProposal proposal;
-        planEngineTags(input(), proposal);
+        planEngineTags(input(), proposal, declined);
         return proposal;
     }
 
@@ -383,6 +382,11 @@ void deleted()
     stick.sync();
     require(!stick.engine.contains(House) && nothing(stick.plan()), "5: deleted");
 
+    // The tracks the DJ was told of go along, for the save to compare.
+    require(tagTreeWork(more.input(), {&std::get<TagEdit>(proposal.conflicts[0].rekordboxChoice[0])}, {}, false)
+                    ->tree.tracksOfDeleted.at(House).size() == 3,
+            "5: with what its playlist held");
+
     // Another tag takes the name: the old playlist goes first.
     stick = synced();
     stick.tags = {{11, {1, "House"}}, {20, {2, "Peak"}}};
@@ -462,6 +466,11 @@ void lostOnThePlayer()
             "7: as shown: " + tagEditSummary(whole));
     stick.record();
     require(stick.plan().conflicts.size() == 1 && stick.plan().tags.empty(), "7: left open, asked again");
+    Stick more = stick;
+    more.rekordbox["c"] = {20};
+    require(more.plan().tags.empty() && more.plan().conflicts.size() == 1
+                && std::get<TagEdit>(more.plan().conflicts[0].rekordboxChoice[0]).folderOf.size() == 3,
+            "7: a tag new in rekordbox waits for the same question");
     Stick out = stick;
     out.declined[TagFolderItemKey] = folder.conflicts[0].header.rekordboxState;
     out.record();
@@ -475,7 +484,9 @@ void notRead()
     Stick stick = synced();
     stick.unread = {"a"};
     stick.rekordbox["a"] = {11};
-    require(nothing(stick.plan()), "8: nothing for a track whose tags did not read");
+    const auto unread = stick.plan();
+    require(unread.empty() && unread.engineOwnKept.size() == 1 && unread.engineOwnKept[0].trackCount == 1,
+            "8: a track whose tags did not read is said, and nothing planned for it");
     require(!tagsToRecordAfter(stick.input()).agreed.contains("a"), "8: nor recorded");
 
     stick = synced();
@@ -486,6 +497,37 @@ void notRead()
     require(std::none_of(proposal.tags.begin(), proposal.tags.end(), [](const TagEdit &e) { return e.deletes || e.renamedFrom; })
                 && !tagsToRecordAfter(stick.input()).vocabulary,
             "8: nothing is renamed or deleted on names the two files do not agree on");
+
+    // exportExt.pdb taken away after a Sync, and no OneLibrary.
+    TagPlanInput away = synced().input();
+    away.exportExt = away.oneLibrary = nullptr;
+    for (auto &file : away.files) {
+        file.tags = {};
+    }
+    EngineUpdateProposal silent;
+    planEngineTags(away, silent);
+    require(nothing(silent) && tagsToRecordAfter(away).agreed.empty() && !tagsToRecordAfter(away).vocabulary,
+            "8: without either file nothing is planned, and nothing recorded");
+
+    // Tracks rekordbox's damaged rows left out are not the player's.
+    TagPlanInput damaged = synced().input();
+    std::erase_if(damaged.files, [](const auto &file) { return file.path == "a"; });
+    EngineUpdateProposal quiet;
+    planEngineTags(damaged, quiet, {}, true);
+    require(nothing(quiet), "8: not said to be put in on the player");
+
+    // rekordbox without a single tag.
+    stick = synced();
+    stick.tags.clear();
+    stick.rekordbox = {{"a", {}}, {"b", {}}, {"c", {}}};
+    const auto none = stick.plan();
+    require(none.tags.empty() && none.conflicts.size() == 1
+                && tagEditSummary(std::get<TagEdit>(none.conflicts[0].rekordboxChoice[0])) == "2 My Tags deleted, the whole folder",
+            "8: one question, no deletion ticked");
+    stick.record();
+    require(stick.recorded.vocabulary.size() == 5 && stick.plan().conflicts.size() == 1, "8: left open, and asked again");
+    stick.sync();
+    require(stick.engine.empty() && nothing(stick.plan()), "8: answered");
 
     TagPlanInput in = stick.input();
     in.cannot = "The marks did not read";
@@ -548,6 +590,13 @@ void recordedOfWhatStays()
     const auto proposal = stick.plan();
     require(proposal.tags.size() == 1 && proposal.tags[0].add.size() == 1 && proposal.engineOwnKept.size() == 2,
             "11: each still told for what it is");
+
+    // A track gone from Engine that this save brought back without its tag.
+    stick = synced();
+    stick.engine[House] = {"b"};
+    TagPlanInput after = stick.input();
+    after.files.at(0).rowIsNew = true;
+    require(tagsToRecordAfter(after).agreed.at("a").empty(), "11: its new row never had the tag");
 }
 
 void realExports(const fs::path &fixture)

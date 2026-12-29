@@ -145,6 +145,12 @@ ChangeOutcome EngineTagTreeChange::apply(SaveContext &ctx)
                     .arg(QString::fromStdString(written.topInTheWay)));
         }
 
+        for (const std::string &title : written.keptWithNewTracks) {
+            ctx.addSummaryNote(QStringLiteral("The My Tags playlist \"%1\" was not deleted from Engine: a track was put "
+                                              "into it meanwhile. Sync again to decide about it.")
+                                   .arg(QString::fromStdString(title)));
+        }
+
         // Engine's row of a file, asked as for a playlist (#488); one that
         // cannot be told is left out and stays to be done.
         const std::string pioneer = ctx.rekordboxPath().toStdString();
@@ -159,8 +165,11 @@ ChangeOutcome EngineTagTreeChange::apply(SaveContext &ctx)
             ctx.log().record(label + ": \"" + member.title + "\" left as it is in the tag \"" + member.tag.category
                              + " > " + member.tag.name + "\": Engine has " + std::to_string(ids.size())
                              + " rows that are surely this file");
-            const QString left = QStringLiteral("The My Tags of \"%1\" were not all brought to Engine, which does not "
-                                                "have exactly one track for the file. Clean Up can merge two of them.")
+            const QString left = (ids.empty() ? QStringLiteral("The My Tags of \"%1\" were not all brought to Engine, "
+                                                               "which does not have the track. Sync again to add it.")
+                                              : QStringLiteral("The My Tags of \"%1\" were not all brought to Engine, "
+                                                               "which has the track more than once. Clean Up can merge "
+                                                               "them."))
                                      .arg(QString::fromStdString(member.title));
             if (!ctx.summaryNotes().contains(left)) {
                 ctx.addSummaryNote(left);

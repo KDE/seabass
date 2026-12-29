@@ -111,6 +111,7 @@ infrastructure::local::TagsAfterCommit engineTagsAfterCommit(const domain::TagPl
             continue;
         }
         file.engineId = 0;
+        file.rowIsNew = true;
         const std::string name = pathToUtf8(pathFromUtf8(file.filePath).lexically_normal());
         const auto &rows = file.apart ? byFile : byKey;
         const auto found = rows.find(file.apart ? name : application::normalizedPathKey(name));

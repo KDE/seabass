@@ -80,9 +80,6 @@ std::shared_ptr<const domain::TagPlanInput> engineTagInput(const std::vector<dom
             out->rekordboxTopTitles.push_back(playlist.titles.empty() ? playlist.name : playlist.titles.front());
         }
     }
-    if (facts.baseline) {
-        out->declined = facts.baseline->declined;
-    }
 
     const auto keyOf = trackKeyFunction(facts.trackKeys);
     std::map<const domain::Track *, const domain::Track *> pairOf;

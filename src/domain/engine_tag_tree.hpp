@@ -100,6 +100,9 @@ struct EngineTagTreeEdits
     // (a playlist, a smart playlist) stays, and is the DJ's from then on.
     std::vector<std::string> deletedCategories;
     std::vector<MyTagName> deletedTags;
+    // The tracks (Track.id) the DJ was told are in a playlist to delete. One
+    // that holds another by now stays, and is asked about again.
+    std::map<MyTagName, std::set<std::int64_t>> tracksOfDeleted;
 };
 
 }  // namespace seabass::domain

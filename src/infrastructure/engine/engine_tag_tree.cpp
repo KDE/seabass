@@ -120,8 +120,21 @@ public:
         const auto categories = placementsOfCategories(edits);
 
         for (const MyTagName &tag : edits.deletedTags) {
-            if (const auto id = find(Role::Tag, tag)) {
+            const auto id = find(Role::Tag, tag);
+            if (!id) {
+                continue;
+            }
+            const auto told = edits.tracksOfDeleted.find(tag);
+            if (told == edits.tracksOfDeleted.end() || holdsOnly(*id, told->second)) {
                 remove(*id);
+                continue;
+            }
+            const std::string title = m_lists.at(*id).title;
+            m_written.notes.push_back("\"" + title + "\" is not deleted: it holds a track that was not there when this was chosen");
+            m_written.keptWithNewTracks.push_back(title);
+            // Another tag that takes the name now has the only playlist for it.
+            if (std::any_of(tags.begin(), tags.end(), [&](const Placement &placement) { return placement.tag == tag; })) {
+                m_lists.erase(*id);
             }
         }
         // Of the deleted categories first the empty ones: their titles are
@@ -251,6 +264,13 @@ private:
             }
         }
         return std::nullopt;
+    }
+
+    bool holdsOnly(std::int64_t id, const std::set<std::int64_t> &tracks) const
+    {
+        const auto members = engineTagMembers({m_lists.at(id)}, m_root);
+        const std::set<std::int64_t> &now = members.at(id);
+        return std::includes(tracks.begin(), tracks.end(), now.begin(), now.end());
     }
 
     std::vector<EngineListRow> rows() const { return readLibrary(m_root).rows; }
@@ -477,10 +497,16 @@ std::vector<std::int64_t> withoutTagLists(const std::string &engineLibraryPath, 
     if (ids.empty()) {
         return ids;
     }
-    const std::set<std::int64_t> tags = engineTagLists(engineLibraryPath, databaseRoot).ids();
+    std::string error;
+    const std::set<std::int64_t> tags = engineTagLists(engineLibraryPath, databaseRoot, &error).ids();
+    if (!error.empty()) {
+        throw std::runtime_error("Seabass's list of the playlists in Engine that hold the My Tags could not be read ("
+                                 + error + "), so \"" + named + "\" was left as it is. Update Seabass if a newer one was "
+                                   "used with this stick, or move the file Seabass/engine-my-tags.tsv off the stick.");
+    }
     std::erase_if(ids, [&](std::int64_t id) { return tags.contains(id); });
     if (ids.empty()) {
-        throw std::runtime_error("Seabass keeps rekordbox's My Tags in Engine's \"" + named
+        throw LeadsToTagLists("Seabass keeps rekordbox's My Tags in Engine's \"" + named
                                  + "\", so it was left as it is. Choose another name or folder. If rekordbox has a "
                                    "playlist folder of that name, run Sync after rekordbox Export first: it gives the "
                                    "tags' folder another name.");

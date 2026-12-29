@@ -538,6 +538,23 @@ int main(int argc, char **argv)
     }
 
     {
+        // 10b. A playlist to delete that got a track since the DJ was asked.
+        const Stick stick = makeStick(fixture, "tracks since");
+        EngineTagTreeEdits make;
+        make.tags = {House};
+        apply(stick, make);
+        const std::int64_t track = engine::engineTrackPaths(stick.library).front().first;
+        engine::writeEngineTagMembers(stick.library, listsOf(stick), {{House, track}}, {}, {});
+        EngineTagTreeEdits edits;
+        edits.deletedTags = {House};
+        edits.tracksOfDeleted[House] = {};
+        require(apply(stick, edits).keptWithNewTracks == std::vector<std::string>{"House"} && hasTag(stick, House),
+                "10b: stays, as a tag's playlist still");
+        edits.tracksOfDeleted[House] = {track, track + 1};
+        require(apply(stick, edits).keptWithNewTracks.empty() && !hasTag(stick, House), "10b: goes with the tracks told of");
+    }
+
+    {
         // 11. Two that spell one path, by a "/" in their names.
         const Stick stick = makeStick(fixture, "slashes");
         engine::createEnginePlaylist(stick.library, {"My Tags/Genre/Deep"}, true);

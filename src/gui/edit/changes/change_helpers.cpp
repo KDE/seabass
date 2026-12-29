@@ -1298,6 +1298,19 @@ std::vector<std::int64_t> djsEnginePlaylistsByTitles(const FormatWriteSession &s
                                    engine::enginePlaylistIdsByTitles(session.writeRoot(), titles), named);
 }
 
+ChangeOutcome leftForTagLists(SaveContext &ctx, const infrastructure::engine::LeadsToTagLists &why,
+                              const std::string &label)
+{
+    ctx.log().record(label + ": left alone: " + why.what());
+    const QString note = QStringLiteral("Not every playlist was brought to Engine: it has a folder of the same name with "
+                                        "the My Tags in it. Give the playlist another name in rekordbox, or move your "
+                                        "smart playlist out of that folder in Engine DJ, then sync again.");
+    if (!ctx.summaryNotes().contains(note)) {
+        ctx.addSummaryNote(note);
+    }
+    return ChangeOutcome::leaveAlone();
+}
+
 infrastructure::paths::AskWhoseRow &askWhoseRow(SaveContext &ctx)
 {
     auto &ask = ctx.sharedForWholeSave<infrastructure::paths::AskWhoseRow>(

@@ -20,6 +20,7 @@
 #include <optional>
 
 #include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/engine/engine_tag_tree.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
@@ -507,6 +508,11 @@ infrastructure::engine::EngineTrackFileIndex &sharedEngineTrackFiles(SaveContext
 std::vector<std::int64_t> djsEnginePlaylistsAtPath(const FormatWriteSession &session, const std::string &path);
 std::vector<std::int64_t> djsEnginePlaylistsByTitles(const FormatWriteSession &session,
                                                      const std::vector<std::string> &titles);
+// How a Sync takes that: rekordbox has a playlist "My Tags" and the tags'
+// folder could not give up its name. The change is left alone, so it is
+// offered again, with a note, and the rest of the save stands.
+ChangeOutcome leftForTagLists(SaveContext &ctx, const infrastructure::engine::LeadsToTagLists &why,
+                              const std::string &label);
 
 // What an edit hands those lookups, and the ones in OneLibrary, so a row
 // the stick cannot tell to be its file's is never written (#479): cleared

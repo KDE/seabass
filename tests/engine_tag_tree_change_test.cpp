@@ -118,12 +118,14 @@ int main(int argc, char **argv)
     const QStringList engineOnly{QStringLiteral("engine")};
     refusedAt(std::make_shared<CreatePlaylistChange>(stick.pioneerPath(), stick.enginePath(), "My Tags/Party", engineOnly),
               "a playlist made in Browse");
-    refusedAt(std::make_shared<CreateEnginePlaylistChange>(stick.enginePath(), "My Tags/Party", 1,
-                                                           std::vector<std::string>{"My Tags", "Party"}),
-              "one made by Sync");
-    refusedAt(std::make_shared<CreateEnginePlaylistChange>(stick.enginePath(), "My Tags/Genre/House", 1,
-                                                           std::vector<std::string>{"My Tags", "Genre", "House"}),
-              "one that is there");
+    // Sync leaves it alone and says so: the rest of its save stands.
+    for (const auto &titles : {std::vector<std::string>{"My Tags"}, std::vector<std::string>{"My Tags", "Party"}}) {
+        const std::string path = titles.size() == 1 ? "My Tags" : "My Tags/Party";
+        const auto change = std::make_shared<CreateEnginePlaylistChange>(stick.enginePath(), path, 1, titles);
+        const auto result = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
+        require(result.error.isEmpty() && result.leftAloneIds.contains(change->id()), "2b: Sync's is left alone: " + path);
+        require(testing::differences(withTree, testing::dumpDatabase(stick.db)).empty(), "2b: nothing written: " + path);
+    }
 
     const auto undone = testing::undoSave(saved, stick.pioneerPath(), stick.enginePath());
     require(undone.error.isEmpty(), "3: " + undone.error.toStdString());

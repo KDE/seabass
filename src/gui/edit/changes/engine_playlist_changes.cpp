@@ -148,6 +148,8 @@ ChangeOutcome CreateEnginePlaylistChange::apply(SaveContext &ctx)
         }
         session.noteItemApplied();
         ctx.log().record(label + ": created the Engine playlist \"" + m_path + "\" (id=" + std::to_string(id) + ")");
+    } catch (const infrastructure::engine::LeadsToTagLists &e) {
+        return leftForTagLists(ctx, e, label);
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(QString::fromStdString(e.what()));
     }
@@ -296,6 +298,8 @@ ChangeOutcome RenameEnginePlaylistChange::apply(SaveContext &ctx)
         }
         session.noteItemApplied();
         ctx.log().record(label + ": renamed the Engine playlist \"" + m_from + "\" to \"" + m_to + "\"");
+    } catch (const infrastructure::engine::LeadsToTagLists &e) {
+        return leftForTagLists(ctx, e, label);
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(
             QStringLiteral("Engine could not rename the playlist %1 to %2. Open Sync after rekordbox Export "
@@ -357,6 +361,8 @@ public:
                     }
                 }
             }
+        } catch (const infrastructure::engine::LeadsToTagLists &e) {
+            return leftForTagLists(ctx, e, rekordboxExportSyncOwner().toStdString());
         } catch (const std::exception &e) {
             return ChangeOutcome::failure(QString::fromStdString(e.what()));
         }

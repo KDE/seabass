@@ -164,9 +164,19 @@ int main(int argc, char **argv)
     require(first.proposal.tags.size() == 1 && first.proposal.tags[0].tag == House && first.proposal.tags[0].make
                 && first.proposal.tags[0].add.size() == 2 && ownTags(first.proposal).empty(),
             "1: one row, House with both");
-    const auto saved = sync(stick, first);
+    const auto once = sync(stick, first);
+    require(once.error.isEmpty() && once.warning.isEmpty(),
+            "1: saved: " + once.error.toStdString() + once.warning.toStdString());
+    // Undone, Engine and the record go back together: the same again.
+    const auto undone = testing::undoSave(once, stick.pioneerPath(), stick.enginePath());
+    require(undone.error.isEmpty(), "1: " + undone.error.toStdString());
+    const Planned again = planWith(stick, two);
+    require(again.proposal.tags.size() == 1 && again.proposal.tags[0].make && again.proposal.tags[0].add.size() == 2
+                && again.proposal.declinedBefore == first.proposal.declinedBefore,
+            "1: undone, planned as at first");
+    const auto saved = sync(stick, again);
     require(saved.error.isEmpty() && saved.warning.isEmpty(),
-            "1: saved: " + saved.error.toStdString() + saved.warning.toStdString());
+            "1: saved again: " + saved.error.toStdString() + saved.warning.toStdString());
     const auto lists = engine::engineTagLists(stick.engineUtf8(), stick.engineUtf8()).lists;
     const auto members = engine::engineTagMembers(lists, stick.engineUtf8());
     require(lists.size() == 3 && members.size() == 1 && members.begin()->second.size() == 2, "1: in Engine");

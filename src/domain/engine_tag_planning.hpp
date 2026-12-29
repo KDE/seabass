@@ -35,7 +35,9 @@
 // there. A tag the record has on a track and Engine has no playlist of, in a
 // tree that is there otherwise: the DJ renamed, moved or deleted it on the
 // player, and is asked. With no tag's playlist left at all that is one
-// question for the whole folder.
+// question for the whole folder, and a tag new in rekordbox waits for it too:
+// it would make the folder again. rekordbox without a single tag, which it
+// never writes itself, is one question as well.
 //
 // A tag without a track gets no playlist: rekordbox's own 24 would be 24
 // empty ones on the player. A playlist there keeps when its last track goes.
@@ -61,6 +63,9 @@ struct TagPlanInput
         MyTags tags;  // both files' folded: unread where they differ
         // It shares a path key with another file (#474).
         bool apart = false;
+        // Read back after a save that brought its Engine row: nothing recorded
+        // before is about that row (tagsToRecordAfter()).
+        bool rowIsNew = false;
     };
     std::vector<File> files;
     // What each file has for tags; null: it is not there or did not read.
@@ -80,8 +85,6 @@ struct TagPlanInput
     // Only of tracks the record lists.
     RecordedMyTags recorded;
     std::vector<std::string> rekordboxTopTitles;
-    // The record's declined rows (RekordboxBaseline::declined).
-    std::map<std::string, std::string> declined;
     // Why nothing can be planned, in words for the DJ; empty: it can.
     std::string cannot;
 };
@@ -132,8 +135,12 @@ bool isTagItemKey(const std::string &key);
 std::string tagShown(const MyTagName &tag);
 std::string tagEditSummary(const TagEdit &edit);
 
-// Adds the tags' rows, questions and Engine's own to `proposal`.
-void planEngineTags(const TagPlanInput &input, EngineUpdateProposal &proposal);
+// Adds the tags' rows, questions and Engine's own to `proposal`. `declined`:
+// the record's (RekordboxBaseline::declined). `rekordboxTracksMissing`: the
+// input's own; a track of Engine's that rekordbox does not list is then not
+// said to be the player's.
+void planEngineTags(const TagPlanInput &input, EngineUpdateProposal &proposal,
+                    const std::map<std::string, std::string> &declined = {}, bool rekordboxTracksMissing = false);
 
 // What the ticked rows do to the tree. `adding`: the pathKeys of the tracks
 // this save brings to Engine; a track Engine lacks and that stays out is left

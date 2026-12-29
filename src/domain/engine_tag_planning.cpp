@@ -164,6 +164,9 @@ std::string tagShown(const MyTagName &tag)
 
 std::string tagEditSummary(const TagEdit &edit)
 {
+    if (!edit.folderOf.empty() && edit.deletes) {
+        return counted(edit.folderOf.size(), "My Tag") + " deleted, the whole folder";
+    }
     if (edit.deletes) {
         return "playlist deleted, with " + counted(static_cast<std::size_t>(edit.tracksInEngine), "track") + " in it";
     }
@@ -257,8 +260,10 @@ std::optional<std::set<MyTagName>> recordedOf(const TagPlanInput &input, const T
 class Planner
 {
 public:
-    Planner(const TagPlanInput &input, EngineUpdateProposal &proposal)
-        : m_input(input), m_proposal(proposal), m_names(input), m_lists(input, m_names)
+    Planner(const TagPlanInput &input, EngineUpdateProposal &proposal, const std::map<std::string, std::string> &declined,
+            bool rekordboxTracksMissing)
+        : m_input(input), m_proposal(proposal), m_declined(declined), m_tracksMissing(rekordboxTracksMissing),
+          m_names(input), m_lists(input, m_names)
     {
     }
 
@@ -267,15 +272,16 @@ public:
         // Whether Engine has a tree to have lost one of.
         const bool tree = std::any_of(m_input.lists.begin(), m_input.lists.end(),
                                       [](const EngineTagList &list) { return list.role == Role::Tag; });
-        m_folderLost = !tree && std::any_of(m_input.files.begin(), m_input.files.end(), [&](const TagPlanInput::File &file) {
-            const auto was = m_input.recorded.tagsOf.find(file.path);
-            return was != m_input.recorded.tagsOf.end() && !was->second.empty();
-        });
+        m_folderLost = !tree && std::any_of(m_input.recorded.tagsOf.begin(), m_input.recorded.tagsOf.end(),
+                                            [](const auto &line) { return !line.second.empty(); });
+        m_noTagsLeft = tree && m_names.known() && m_names.tags().empty();
+        std::size_t unread = 0;
         for (const TagPlanInput::File &file : m_input.files) {
             if (file.engineId != 0) {
                 m_files.insert(file.engineId);
             }
             if (!file.tags.read()) {
+                unread += file.tags.unread() ? 1 : 0;
                 continue;
             }
             const std::set<MyTagName> rekordbox = tagsOf(file);
@@ -292,7 +298,7 @@ public:
         // Tracks rekordbox does not have.
         for (const auto &[tag, list] : m_lists.tags) {
             for (const std::int64_t id : membersOf(*list)) {
-                if (!m_files.contains(id) && !m_input.notTold.contains(id) && !leaves(id, list->tag)) {
+                if (!m_tracksMissing && !m_files.contains(id) && !m_input.notTold.contains(id) && !leaves(id, list->tag)) {
                     ++m_rows[tag].playersOwn;
                 }
             }
@@ -320,10 +326,26 @@ public:
         if (!m_folder.folderOf.empty()) {
             m_folder.header.key = TagFolderItemKey;
             m_folder.header.reason = EngineUpdateReason::OriginUnknown;
-            m_folder.header.reasonText = "Engine had a folder with your My Tags, and it is gone. If you deleted it on the "
-                                         "player, leave it out";
-            m_folder.make = true;
-            offer(std::move(m_folder), true, "Make it again in Engine", "Leave it out");
+            m_folder.make = m_folderLost;
+            m_folder.deletes = m_noTagsLeft;
+            m_folder.header.reasonText = m_noTagsLeft
+                ? "rekordbox has no My Tags on this stick any more, not even its own. Something else may have written "
+                  "this export"
+                : "The folder with your My Tags is no longer in Engine: it was deleted or has another name now. One you "
+                  "renamed stays as it is";
+            offer(std::move(m_folder), true, m_noTagsLeft ? "Delete them from Engine" : "Make it again in Engine",
+                  m_noTagsLeft ? "Keep them in Engine" : "Leave it out");
+        }
+        if (unread > 0) {
+            EngineOwnItem own;
+            own.header.key = "tag-kept:unread";
+            own.header.reason = EngineUpdateReason::EngineOwn;
+            own.header.reasonText = "The My Tags of " + counted(unread, "track")
+                + " could not be read for certain, so they stay in Engine as they are. Export to this stick again from "
+                  "rekordbox, then open this page again";
+            own.playlistPath = tagShown({});
+            own.trackCount = static_cast<int>(unread);
+            m_proposal.engineOwnKept.push_back(std::move(own));
         }
     }
 
@@ -517,6 +539,10 @@ private:
         edit.header.reasonText = known ? "rekordbox no longer has this My Tag"
                                        : "rekordbox no longer has this My Tag, and its playlist in Engine has tracks that "
                                          "may have been put in on the player";
+        if (m_noTagsLeft) {
+            m_folder.folderOf.push_back(std::move(edit));
+            return;
+        }
         offer(std::move(edit), !known, "Delete its playlist from Engine", "Keep it in Engine");
     }
 
@@ -549,8 +575,8 @@ private:
     void offer(TagEdit edit, bool ask, const char *rekordboxSide, const char *engineSide)
     {
         edit.header.rekordboxState = stateOf(edit);
-        const auto declined = m_input.declined.find(edit.header.key);
-        if (declined != m_input.declined.end() && declined->second == edit.header.rekordboxState) {
+        const auto declined = m_declined.find(edit.header.key);
+        if (declined != m_declined.end() && declined->second == edit.header.rekordboxState) {
             m_proposal.declinedSuppressed.push_back(edit.header.key);
             ++m_proposal.declinedBefore;
             return;
@@ -572,18 +598,22 @@ private:
 
     const TagPlanInput &m_input;
     EngineUpdateProposal &m_proposal;
+    const std::map<std::string, std::string> &m_declined;
+    bool m_tracksMissing = false;
     TagNames m_names;
     ListsNow m_lists;
     std::set<std::int64_t> m_files;  // Engine's rows of rekordbox's tracks
     std::map<MyTagName, Row> m_rows;
     std::map<std::string, std::string> m_categoryRows;  // renamed as a whole, old name to new
     bool m_folderLost = false;  // the record has tags, Engine no tag's playlist
+    bool m_noTagsLeft = false;  // the other way round: rekordbox has no tag at all
     TagEdit m_folder;
 };
 
 }  // namespace
 
-void planEngineTags(const TagPlanInput &input, EngineUpdateProposal &proposal)
+void planEngineTags(const TagPlanInput &input, EngineUpdateProposal &proposal,
+                    const std::map<std::string, std::string> &declined, bool rekordboxTracksMissing)
 {
     if (!input.cannot.empty()) {
         EngineUpdateConflict refusal;
@@ -595,7 +625,7 @@ void planEngineTags(const TagPlanInput &input, EngineUpdateProposal &proposal)
         proposal.conflicts.push_back(std::move(refusal));
         return;
     }
-    Planner(input, proposal).run();
+    Planner(input, proposal, declined, rekordboxTracksMissing).run();
 }
 
 std::optional<TagTreeWork> tagTreeWork(const TagPlanInput &input, const std::vector<const TagEdit *> &rows,
@@ -624,6 +654,13 @@ std::optional<TagTreeWork> tagTreeWork(const TagPlanInput &input, const std::vec
             categories.emplace(edit->renamedFrom->category, edit->tag.category);
         } else if (edit->deletes) {
             deleted.insert(edit->tag);
+            auto &told = work.tree.tracksOfDeleted[edit->tag];
+            for (const EngineTagList &list : input.lists) {
+                const auto members = input.members.find(list.id);
+                if (list.role == Role::Tag && list.tag == edit->tag && members != input.members.end()) {
+                    told = members->second;
+                }
+            }
         } else if (edit->renamedFrom) {
             moved.emplace(*edit->renamedFrom, edit->tag);
         }
@@ -749,7 +786,8 @@ TagsToRecord tagsToRecordAfter(const TagPlanInput &after, const std::set<std::st
         const auto list = lists.tags.find(tag);
         return list == lists.tags.end() ? tag : list->second->tag;
     };
-    if (names.known()) {
+    // rekordbox without any tag while Engine has some: the ones recorded stay.
+    if (names.known() && (!names.tags().empty() || lists.gone.empty())) {
         out.vocabulary = names.vocabulary();
         std::set<std::string> categories;  // the names Engine's folders have
         for (const auto &[name, list] : lists.categories) {
@@ -787,7 +825,7 @@ TagsToRecord tagsToRecordAfter(const TagPlanInput &after, const std::set<std::st
             }
         }
         const auto was = after.recorded.tagsOf.find(file.path);
-        const bool recorded = was != after.recorded.tagsOf.end() && !after.recorded.interrupted;
+        const bool recorded = was != after.recorded.tagsOf.end() && !after.recorded.interrupted && !file.rowIsNew;
         std::set<MyTagName> before;
         if (after.recorded.interrupted) {
             std::set<MyTagName> differ;

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <map>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -38,9 +39,9 @@ EngineTagLists engineTagLists(const std::string &engineLibraryPath, const std::s
                               std::string *error = nullptr);
 
 // For an edit that found playlists by a path or by titles: `ids` without the
-// tags' ones. Where only those were found it throws, in words for the DJ:
-// `named` leads to a playlist Seabass keeps, and nothing of theirs goes there.
-// None found is none.
+// tags' ones. Where only those were found it throws LeadsToTagLists, in words
+// for the DJ: `named` leads to a playlist Seabass keeps, and nothing of theirs goes there.
+// None found is none. Throws also when it cannot be told which are the tags'.
 std::vector<std::int64_t> withoutTagLists(const std::string &engineLibraryPath, const std::string &databaseRoot,
                                           std::vector<std::int64_t> ids, const std::string &named);
 
@@ -66,6 +67,16 @@ struct EngineTagTreeWritten
     // The top's title when rekordbox has a playlist of that name and the top
     // could not give it up: a smart playlist is filed under it.
     std::string topInTheWay;
+    // Of the tags to delete: the playlists that hold a track the DJ was not
+    // told of (EngineTagTreeEdits::tracksOfDeleted), which stay.
+    std::vector<std::string> keptWithNewTracks;
+};
+
+// An edit by a path or titles that lead only to a playlist of the tags.
+class LeadsToTagLists : public std::runtime_error
+{
+public:
+    using std::runtime_error::runtime_error;
 };
 
 // Does `edits` to the tree `lists` (engineTagListsNow()) in the library at

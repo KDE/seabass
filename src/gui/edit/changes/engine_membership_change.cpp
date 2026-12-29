@@ -307,6 +307,8 @@ ChangeOutcome EngineMembershipChange::apply(SaveContext &ctx)
                 ++m_alreadyDone;
             }
         }
+    } catch (const infrastructure::engine::LeadsToTagLists &e) {
+        return leftForTagLists(ctx, e, label);
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(QString::fromStdString(e.what()));
     }

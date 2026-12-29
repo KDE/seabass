@@ -6510,7 +6510,8 @@ EngineUpdateProposal EngineUpdatePlanner::plan(const EngineUpdateInput &input)
 {
     EngineUpdateProposal proposal = Planner(input).run();
     if (input.tags) {
-        planEngineTags(*input.tags, proposal);
+        planEngineTags(*input.tags, proposal, input.baseline ? input.baseline->declined : std::map<std::string, std::string>{},
+                       input.rekordboxTracksMissing());
     }
     return proposal;
 }
