@@ -6,6 +6,7 @@ import QtQuick
 import QtQuick.Controls
 import QtTest
 import SeabassGui
+import "NarrowWindow.js" as NarrowWindow
 
 // Export Playlist to Another Stick (#347): the playlist menu's entry and
 // the stick it offers, and the export page's overview and questions,
@@ -71,6 +72,7 @@ TestCase {
     }
 
     function cleanup() {
+        SystemFontMetrics.generalPointSizeOverride = 0;
         realAppSettings.experimentalFeaturesEnabled = false;
         realAppSettings.lastPlaylistName = "";
         browseFixture.restore();
@@ -1007,5 +1009,27 @@ TestCase {
         made.controller.exported(true);
         verify(!findChild(made.page, "exportState").text.startsWith("Saved"));
         compare(called(made.controller, "refresh"), 1);
+    }
+
+    // #616: the answers for a playlist that is there go onto more lines where
+    // one has no room for them.
+    function test_theAnswersFitTheLeastWidth_data() {
+        return NarrowWindow.mainWindows();
+    }
+    function test_theAnswersFitTheLeastWidth(data) {
+        const made = makeExportPage();
+        made.controller.setExistingPlaylist("add", "");
+        made.controller.setDifferingChoice("/a/Contents/two.mp3", "keep");
+        const stack = made.page.StackView.view;
+        SystemFontMetrics.generalPointSizeOverride = data.points;
+        if (data.points > 0) {
+            made.page.font.pointSize = data.points;
+        }
+        stack.width = data.width;
+        waitForRendering(made.page);
+        compare(NarrowWindow.settledProblems(testCase, made.page,
+                    ["existingTitle", "addMissingButton", "newNameButton", "newNameField", "existingUndoButton",
+                     "keepAllButton", "differsSourceSide", "differsTargetSide", "keepTargetButton", "leaveOutButton"],
+                    Theme.pageMargin), "");
     }
 }

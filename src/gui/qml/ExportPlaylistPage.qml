@@ -454,12 +454,15 @@ Page {
                         ? (root.overview.nameNeededWhy ?? "")
                         : root.targetName + " has a playlist “" + (root.overview.targetPlaylist ?? "") + "”"
                 }
-                RowLayout {
+                // Onto more lines where one has no room for them (#616).
+                WrappingRow {
+                    id: existingChoices
                     Layout.fillWidth: true
                     spacing: Theme.tightSpacing
                     Button {
                         id: addMissingButton
                         objectName: "addMissingButton"
+                        height: existingChoices.lineHeight
                         visible: !existingSection.nameNeeded
                         text: "Add the Missing Tracks to It"
                         highlighted: root.overview.existingChoice === "add"
@@ -468,6 +471,7 @@ Page {
                     }
                     Button {
                         objectName: "newNameButton"
+                        height: existingChoices.lineHeight
                         text: "Make a New Playlist"
                         highlighted: root.overview.existingChoice === "rename"
                         // One title at the top level; a "/" is part of the name.
@@ -477,7 +481,8 @@ Page {
                     TextField {
                         id: newNameField
                         objectName: "newNameField"
-                        Layout.preferredWidth: 260
+                        width: Math.min(Theme.scaled(260), existingChoices.width)
+                        height: existingChoices.lineHeight
                         placeholderText: "New playlist name"
                         text: (root.overview.newName ?? "").length > 0 ? root.overview.newName
                             : existingSection.nameNeeded ? (root.overview.suggestedName ?? "")
@@ -485,13 +490,13 @@ Page {
                     }
                     ToolButton {
                         objectName: "existingUndoButton"
+                        height: existingChoices.lineHeight
                         visible: root.overview.existingChoice !== undefined && root.overview.existingChoice !== "ask"
                         text: "Undo choice"
                         font.pointSize: Theme.fontSmall
                         enabled: root.idle
                         onClicked: root.exporter.setExistingPlaylist("ask", "")
                     }
-                    Item { Layout.fillWidth: true }
                 }
                 AnswerMark {
                     objectName: "existingAnswer"
