@@ -4,7 +4,6 @@
 
 #include "infrastructure/media/volume_label.hpp"
 
-#include <cctype>
 #include <filesystem>
 #include <memory>
 
@@ -27,25 +26,6 @@
 
 namespace seabass::infrastructure::media
 {
-
-std::string decodedUdevLabel(std::string_view encoded)
-{
-    const auto digit = [](char c) {
-        return c <= '9' ? c - '0' : std::tolower(static_cast<unsigned char>(c)) - 'a' + 10;
-    };
-    std::string label;
-    for (std::size_t i = 0; i < encoded.size(); ++i) {
-        if (encoded[i] == '\\' && i + 3 < encoded.size() && encoded[i + 1] == 'x'
-            && std::isxdigit(static_cast<unsigned char>(encoded[i + 2])) != 0
-            && std::isxdigit(static_cast<unsigned char>(encoded[i + 3])) != 0) {
-            label += static_cast<char>(digit(encoded[i + 2]) * 16 + digit(encoded[i + 3]));
-            i += 3;
-        } else {
-            label += encoded[i];
-        }
-    }
-    return label;
-}
 
 std::optional<std::string> mountedVolumeLabel(const std::string &root)
 {
@@ -111,7 +91,7 @@ std::optional<std::string> mountedVolumeLabel(const std::string &root)
     if (device) {
         // Not ID_FS_LABEL: that has "_" for a space.
         if (const char *encoded = udev_device_get_property_value(device.get(), "ID_FS_LABEL_ENC")) {
-            label = decodedUdevLabel(encoded);
+            label = labelFromUdev(encoded, {});
         }
     }
 #endif

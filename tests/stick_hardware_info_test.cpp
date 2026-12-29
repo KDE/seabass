@@ -13,6 +13,7 @@
 #include <sstream>
 #include <string>
 
+#include "infrastructure/media/volume_label.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/system/stick_hardware_info.hpp"
 #include "scratch_path.hpp"
@@ -134,6 +135,29 @@ void twoFoldersOnOneDisk()
 #endif
 }
 
+// The name udev gives a stick, and the one it recorded before #660. The
+// values are what libblkid makes of these labels.
+void aLabelFromUdev()
+{
+    using seabass::infrastructure::media::labelFromUdev;
+    using seabass::infrastructure::media::recordedLabelMayBe;
+    assert(labelFromUdev("MY\\x20STICK", "MY_STICK") == "MY STICK");
+    assert(labelFromUdev("MY_STICK", "MY_STICK") == "MY_STICK");
+    assert(labelFromUdev("A\\x26B\\x20\\x281\\x29", "A&B_(1)") == "A&B (1)");
+    assert(labelFromUdev("CAF\xC3\x89\\x20X", "CAF\xC3\x89_X") == "CAF\xC3\x89 X");
+    assert(labelFromUdev("CAF\\x90\\x20X", "CAF__X") == "CAF_ X" && "an old code page's byte");
+    assert(labelFromUdev("trail\\x20", "trail") == "trail");
+    assert(labelFromUdev("", "MY_STICK") == "MY_STICK" && labelFromUdev("\\x20", "").empty());
+
+    assert(recordedLabelMayBe("MY_STICK", "MY STICK") && recordedLabelMayBe("my_stick", "MY  STICK", true));
+    assert(recordedLabelMayBe("MY_STICK", "MY_STICK") && recordedLabelMayBe("CAF__X", "CAF\xC3\x89 X"));
+    assert(!recordedLabelMayBe("MY STICK", "MY_STICK") && "only what was recorded has _ for a space");
+    assert(!recordedLabelMayBe("MY_STICK", "MYXSTICK") && !recordedLabelMayBe("MY_STICK", "MY-STICK"));
+    assert(!recordedLabelMayBe("MY_STICK", "MY STICK 2") && !recordedLabelMayBe("MY_STICK_2", "MY STICK"));
+    assert(!recordedLabelMayBe("my_stick", "MY STICK"));
+    assert(!recordedLabelMayBe("", "") && !recordedLabelMayBe("_", ""));
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -151,6 +175,7 @@ int main(int argc, char **argv)
         {"last-device", theLastDeviceMountedThere},
         {"not-mounted", notMounted},
         {"two-folders", twoFoldersOnOneDisk},
+        {"udev-label", aLabelFromUdev},
     };
     // One case by name, for seeing each fail on its own.
     const std::string only = argc > 1 ? argv[1] : "";

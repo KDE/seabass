@@ -15,6 +15,7 @@
 
 #include "infrastructure/media/drive_looks.hpp"
 #include "infrastructure/media/stick_root_scan.hpp"
+#include "infrastructure/media/volume_label.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 namespace seabass::infrastructure::media
@@ -226,7 +227,9 @@ std::vector<DetectedStick> LinuxRemovableMediaLocator::list()
 
         auto fsLabel = udevProperty(dev.get(), "ID_FS_LABEL");
         auto model = udevProperty(dev.get(), "ID_MODEL");
-        stick.label = fsLabel ? *fsLabel : (model ? *model : pathToUtf8(pathFromUtf8(devnode).filename()));
+        // Not ID_FS_LABEL itself: that has "_" for a space, and a player
+        // knows the stick by its real name (#660).
+        stick.label = fsLabel ? labelFromUdev(udevProperty(dev.get(), "ID_FS_LABEL_ENC").value_or(""), *fsLabel) : (model ? *model : pathToUtf8(pathFromUtf8(devnode).filename()));
 
         // ID_DRIVE_FLASH_SD is set by udev's own built-in rules (the same
         // property udisks2/gnome-disks key their own SD-card icon off of,

@@ -581,7 +581,24 @@ sqlite3 *openExisting(const std::string &databaseFile, int flags, std::string *e
     return handle;
 }
 
-// The AlbumArt rows that are links to `label`: id, the hash's storage
+std::function<bool(const std::string &reference)> linkTo(const std::string &label)
+{
+    return [label](const std::string &reference) { return importedPathIsThisStickOnAPlayer(reference, label); };
+}
+
+// Whether a link names the stick a backup was made of, by the label the
+// backup recorded. One made on Linux before #660 has "MY_STICK" where the
+// player's links say "MY STICK".
+bool linkNamesBackedUpStick(std::string_view reference, const std::string &recordedLabel)
+{
+    if (importedPathIsThisStickOnAPlayer(reference, recordedLabel)) {
+        return true;
+    }
+    const auto at = mountedLabelIn(reference);
+    return at && media::recordedLabelMayBe(recordedLabel, reference.substr(at->first, at->second), true);
+}
+
+// The AlbumArt rows whose link is `wanted`: id, the hash's storage
 // class and its bytes. Compared in C++ on the bytes: the column holds
 // blobs of text, which LIKE does not see as text. False with *error set
 // when the table cannot be read.
@@ -592,7 +609,8 @@ struct LinkRow
     std::string hash;
 };
 
-bool linksTo(sqlite3 *handle, const std::string &label, std::vector<LinkRow> &rows, std::string *error)
+bool linksThat(sqlite3 *handle, const std::function<bool(const std::string &reference)> &wanted, std::vector<LinkRow> &rows,
+               std::string *error)
 {
     sqlite3_stmt *stmt = nullptr;
     if (sqlite3_prepare_v2(handle, "SELECT id, hash FROM AlbumArt WHERE hash IS NOT NULL;", -1, &stmt, nullptr)
@@ -612,7 +630,7 @@ bool linksTo(sqlite3 *handle, const std::string &label, std::vector<LinkRow> &ro
             continue;
         }
         std::string hash(static_cast<const char *>(bytes), static_cast<size_t>(size));
-        if (!importedPathIsThisStickOnAPlayer(hash, label)) {
+        if (!wanted(hash)) {
             continue;
         }
         rows.push_back({sqlite3_column_int64(stmt, 0), type == SQLITE_TEXT, std::move(hash)});
@@ -636,11 +654,11 @@ namespace
 {
 // In the transaction `handle` is in. The links in `leave` keep their name.
 // -1 with *error set.
-int relabelLinksIn(sqlite3 *handle, const std::string &label, const std::string &newLabel, const std::set<std::string> &leave,
-                   std::string *error)
+int relabelLinksIn(sqlite3 *handle, const std::function<bool(const std::string &reference)> &wanted,
+                   const std::string &newLabel, const std::set<std::string> &leave, std::string *error)
 {
     std::vector<LinkRow> rows;
-    if (!linksTo(handle, label, rows, error)) {
+    if (!linksThat(handle, wanted, rows, error)) {
         return -1;
     }
     sqlite3_stmt *update = nullptr;
@@ -694,7 +712,7 @@ int relabelLinks(const std::string &databaseFile, const std::string &label, cons
     if (sqlite3_exec(handle, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr) != SQLITE_OK) {
         return fail("could not begin renaming the cover links");
     }
-    const int renamed = relabelLinksIn(handle, label, newLabel, {}, error);
+    const int renamed = relabelLinksIn(handle, linkTo(label), newLabel, {}, error);
     if (renamed < 0) {
         sqlite3_exec(handle, "ROLLBACK;", nullptr, nullptr, nullptr);
         sqlite3_close(handle);
@@ -726,7 +744,7 @@ int countImportedArtworkLinks(const std::string &databaseFile, const std::string
         return -1;
     }
     std::vector<LinkRow> rows;
-    const bool read = linksTo(handle, label, rows, error);
+    const bool read = linksThat(handle, linkTo(label), rows, error);
     sqlite3_close(handle);
     return read ? static_cast<int>(rows.size()) : -1;
 }
@@ -2159,12 +2177,21 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
     // its number has here. One to a third stick names a picture of that
     // stick's export (#641), and renamed to this stick it would look like
     // this stick's own: it stays as it is, and is counted.
+    // A backup back on its own stick whose name it recorded with "_" for a
+    // space: the links there name this stick already, and rightly.
+    const auto isRightAlready = [&](const std::string &reference) {
+        return importedPathIsThisStickOnAPlayer(reference, newLabel) && !importedPathIsThisStickOnAPlayer(reference, source.label)
+            && linkNamesBackedUpStick(reference, source.label);
+    };
+    const auto isOfSource = [&](const std::string &reference) {
+        return linkNamesBackedUpStick(reference, source.label) && !isRightAlready(reference);
+    };
     std::erase_if(linked, [&](const std::pair<std::int64_t, std::string> &link) {
-        const bool ofSource = importedPathIsThisStickOnAPlayer(link.second, source.label);
+        const bool ofSource = isOfSource(link.second);
         if (!ofSource) {
             if (!importedPathIsThisStickOnAPlayer(link.second, newLabel)) {
                 result.otherSticks++;
-            } else if (!source.again) {
+            } else if (!source.again && !isRightAlready(link.second)) {
                 result.namesThisStick++;
             }
         }
@@ -2279,7 +2306,7 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
             return error;
         }
         for (const auto &[trackId, reference] : still) {
-            if (!importedPathIsThisStickOnAPlayer(reference, source.label)) {
+            if (!isOfSource(reference)) {
                 continue;
             }
             (notTheSources.count(reference) != 0 ? otherPicture : nameForLinks ? renamed : left)++;
@@ -2293,7 +2320,7 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
             if (coverLinksHookForTesting) {
                 coverLinksHookForTesting(db, CoverLinksStep::BeforeRename);
             }
-            if (relabelLinksIn(handle, source.label, newLabel, notTheSources, &error) < 0) {
+            if (relabelLinksIn(handle, isOfSource, newLabel, notTheSources, &error) < 0) {
                 return error;
             }
         }

@@ -429,6 +429,45 @@ int main()
         std::cout << "case 6 (a picture that does not read in rekordbox's list: the link stays one) OK\n";
     }
 
+    // 7. A backup made on Linux before #660 recorded "MY_STICK" for a stick
+    //    whose links say "MY STICK": they are its own. Onto a stick of
+    //    another name they are copied or renamed; back onto "MY STICK" they
+    //    are right, and nothing is written. A third stick's link stays.
+    for (const std::string label : {"NEW ONE", "MY STICK"}) {
+        const bool own = label == "MY STICK";
+        const fs::path stick = root / "space-in-the-name" / label;
+        fs::create_directories(stick);
+        fs::copy(pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "anonymized_library" / "engine",
+                 stick / "Engine Library", fs::copy_options::recursive);
+        const fs::path db = stick / "Engine Library" / "Database2" / "m.db";
+        const fs::path image = stick / "PIONEER" / "Artwork" / "00001" / "one.jpg";
+        fs::create_directories(image.parent_path());
+        std::ofstream(image, std::ios::binary) << "\xFF\xD8\xFFone";
+        sqlite3 *handle = nullptr;
+        assert(sqlite3_open(pathToUtf8(db).c_str(), &handle) == SQLITE_OK);
+        const std::int64_t here = plant(handle, "image://fileart//media/MY STICK/PIONEER/Artwork/00001/one.jpg", true);
+        const std::int64_t gone = plant(handle, "image://fileart//media/MY STICK/PIONEER/Artwork/00001/gone.jpg", true);
+        const std::int64_t third = plant(handle, "image://fileart//media/MYXSTICK/PIONEER/Artwork/00001/one.jpg", true);
+        exec(handle, "UPDATE Track SET albumArtId = " + std::to_string(here) + " WHERE id = 1;");
+        exec(handle, "UPDATE Track SET albumArtId = " + std::to_string(gone) + " WHERE id = 2;");
+        exec(handle, "UPDATE Track SET albumArtId = " + std::to_string(third) + " WHERE id = 3;");
+        sqlite3_close(handle);
+        const std::map<std::int64_t, Row> before = albumArt(db);
+        const LinksSource source{"MY_STICK", [](const std::string &, std::uint64_t) { return true; }};
+        const LabelProofArtwork proof = makeArtworkLinksLabelProof(pathToUtf8(stick / "Engine Library"), source, label, 0, 0);
+        assert(proof.error.empty() && proof.namesThisStick == 0);
+        const std::map<std::int64_t, Row> after = albumArt(db);
+        if (own) {
+            assert(proof.linkedTracks == 0 && proof.copied == 0 && proof.renamed == 0);
+            assert(after == before);
+        } else {
+            assert(proof.linkedTracks == 2 && proof.copied == 1 && proof.renamed == 1);
+            assert(after.at(gone).hash == "image://fileart//media/NEW ONE/PIONEER/Artwork/00001/gone.jpg");
+            assert(after.at(third) == before.at(third));
+        }
+    }
+    std::cout << "case 7 (a backup that has _ for the space in its stick's name) OK\n";
+
     std::cout << "All engine_artwork_relabel tests passed." << std::endl;
     return 0;
 }

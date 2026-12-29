@@ -390,7 +390,8 @@ struct RekordboxCovers
 // The stick a library was backed up from.
 struct LinksSource
 {
-    // Its label. Only links to it are looked at.
+    // Its label, as the backup recorded it. Only links to it are looked at,
+    // also when "_" stands there for a space (#660).
     std::string label;
     // Whether it had this picture ("PIONEER/Artwork/00001/a5_m.jpg", from
     // the stick's root) of this size, so that the one here is that one. A
