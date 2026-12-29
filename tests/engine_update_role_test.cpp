@@ -56,6 +56,7 @@
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "hang_limit.hpp"
 #include "scratch_path.hpp"
+#include "unread_engine_playlists_fixture.hpp"
 
 namespace fs = std::filesystem;
 using seabass::gui::DetectedStickListModel;
@@ -540,6 +541,25 @@ int main(int argc, char **argv)
         // Closing the folder forgets the answer with the row.
         controller.closeFolder(pathToQString(root));
         assert(rowOf(model, mountPoint) < 0);
+    }
+
+    // The songs in Engine's playlists do not read (#643): the badge cannot tell
+    // and says nothing. Every one of them looked taken out, which is "library".
+    {
+        const auto badge = [&] {
+            return MediaController::readEngineUpdate(pathToUtf8(pioneer), pathToUtf8(engine), {});
+        };
+        seabass::testing::UnreadEnginePlaylists damage(pathToUtf8(engine / "Database2" / "m.db"));
+        const auto unread = badge();
+        std::cout << "unread: \"" << unread.engineUpdate.toStdString() << "\", " << unread.error.toStdString() << "\n";
+        assert(unread.readCatalogs && "the record is behind, so the libraries are asked");
+        assert(unread.engineUpdate.isEmpty());
+        assert(unread.error.contains(QStringLiteral("playlists of this stick's Engine Library could not be read"))
+               && unread.error.contains(QStringLiteral("cannot tell whether Engine has all of rekordbox's export")));
+        damage.putBack();
+        const auto whole = badge();
+        assert(whole.readCatalogs && whole.error.isEmpty() && "read again: an answer");
+        std::cout << "case 8 (Engine's playlists unread: no guess on the badge) OK\n";
     }
     LibraryCatalogCache::setInstanceForTesting(nullptr);
     fs::remove_all(scratch, ec);

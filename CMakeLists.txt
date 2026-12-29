@@ -6875,7 +6875,7 @@ endif()
     add_executable(engine_update_role_test tests/engine_update_role_test.cpp)
     target_include_directories(engine_update_role_test PRIVATE src tests)
     target_link_libraries(engine_update_role_test PRIVATE seabass_gui_media_testing seabass_catalog_cache_testing
-        seabass_core Qt6::Core Qt6::Concurrent Qt6::Qml)
+        seabass_core SQLite::SQLite3 Qt6::Core Qt6::Concurrent Qt6::Qml)
     add_test(NAME engine_update_role_test COMMAND engine_update_role_test
         ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
     set_tests_properties(engine_update_role_test PROPERTIES LABELS "integration"
@@ -9218,7 +9218,8 @@ foreach(_case sync_onelibrary_fails sync_mirror_fails sync_onelibrary_row_fails 
         consolidate_engine_fails_after_rekordbox consolidate_engine_refused_after_rekordbox consolidate_two_sticks
         copy_grids_record_fails copy_grids_row_fails copy_grids_no_room let_player_analyse_fails
         let_player_analyse_locked let_player_analyse_moved_then_waveform
-        let_player_analyse_rows_swapped export_xml_playlists_unread)
+        let_player_analyse_rows_swapped export_xml_playlists_unread
+        sync_after_export_playlists_unread)
     add_test(NAME cli_put_back_${_case} COMMAND cli_put_back_test ${CMAKE_SOURCE_DIR}/tests/fixtures ${_case})
     # A bare flag with no PATH would look for a real stick.
     set_tests_properties(cli_put_back_${_case} PROPERTIES

@@ -1109,6 +1109,25 @@ void exportXmlPlaylistsUnread()
     fs::remove(xml, ec);
 }
 
+// The same for what a rekordbox export changed for Engine: with Engine's
+// playlists taken for empty, every song would be told as taken out there.
+void syncAfterExportPlaylistsUnread()
+{
+    Stick stick;
+    stick.bothLibraries();
+    testing::UnreadEnginePlaylists damage(stick.mdb);
+    const Run unread = runCli(stick, {"sync-after-export"});
+    check(unread.exitCode == 2 && unread.said.find("playlists of this stick's Engine Library could not be read") != std::string::npos
+              && unread.said.find("nothing was compared") != std::string::npos,
+          "it stops and says why");
+    check(unread.said.find("rekordbox export now:") == std::string::npos, "and proposes nothing");
+    damage.putBack();
+    const Run whole = runCli(stick, {"sync-after-export"});
+    check(whole.exitCode != 2 && whole.said.find("rekordbox export now:") != std::string::npos
+              && whole.said.find("could not be read") == std::string::npos,
+          "with the playlists read it compares");
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -1145,6 +1164,7 @@ int main(int argc, char **argv)
         {"let_player_analyse_moved_then_waveform", letPlayerAnalyseMovedThenWaveform},
         {"let_player_analyse_rows_swapped", letPlayerAnalyseRowsSwapped},
         {"export_xml_playlists_unread", exportXmlPlaylistsUnread},
+        {"sync_after_export_playlists_unread", syncAfterExportPlaylistsUnread},
     };
     const char *ignored = std::getenv("SEABASS_IGNORE_REMOVABLE_MEDIA");
     if (ignored == nullptr || std::string(ignored) != "1") {
