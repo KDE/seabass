@@ -6,7 +6,10 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
+#include <fstream>
+#include <ios>
 #include <optional>
 #include <string>
 #include <utility>
@@ -60,6 +63,30 @@ inline bool breakOneChecksum(const std::filesystem::path &archive)
     backup::Zip64Writer writer(file, std::move(carried));
     writer.finish(manifest->serialize(), std::string(backup::ManifestEntryName), manifest->createdAtUnix, endComment);
     return true;
+}
+
+// The ordinary damage: one byte of `entryName`'s data in the backup is
+// another one, so its CRC is wrong. False when there is no such entry.
+inline bool flipAByteOf(const std::filesystem::path &archive, const std::string &entryName)
+{
+    namespace backup = infrastructure::stick_backup;
+    std::uint64_t at = 0;
+    {
+        backup::PosixArchiveFile file(archive, backup::PosixArchiveFile::OpenMode::ReadOnly);
+        const auto reader = backup::Zip64Reader::open(file);
+        const auto index = reader.findEntry(entryName);
+        if (!index || reader.entries()[*index].compressedSize == 0) {
+            return false;
+        }
+        at = reader.dataOffset(*index) + reader.entries()[*index].compressedSize / 2;
+    }
+    std::fstream bytes(archive, std::ios::binary | std::ios::in | std::ios::out);
+    bytes.seekg(static_cast<std::streamoff>(at));
+    const int byte = bytes.get();
+    bytes.seekp(static_cast<std::streamoff>(at));
+    bytes.put(static_cast<char>(byte ^ 0x01));
+    bytes.flush();
+    return static_cast<bool>(bytes);
 }
 
 }  // namespace seabass::testing

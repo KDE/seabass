@@ -314,6 +314,10 @@ struct VerifyOutcome
 {
     bool ok = false;
     std::string error;  // the archive could not be opened or is structurally broken
+    // With `error`: the entries that were read and whose checksum is wrong,
+    // or whose record in the archive is. A bad read looks the same. A drive
+    // that refuses to read throws ArchiveIoError and names nothing here.
+    std::vector<std::string> damagedEntries;
     std::size_t entriesChecked = 0;
     std::uint64_t bytesChecked = 0;
     std::vector<std::string> failures;  // entries whose bytes do not match the manifest

@@ -23,12 +23,15 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QPointer>
+#include <QStringList>
 #include <QUrl>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <string>
+#include <vector>
 #include <optional>
 #include <utility>
 
@@ -1149,6 +1152,29 @@ void StickBackupController::deleteBackup(const QString &path, const QString &sta
     refreshPreview(true);
 }
 
+// What Verify says when files in the backup at `path` were read with a wrong
+// checksum: which, and what to do, as it may have been the read.
+static QString damagedBackupMessage(const QString &path, const std::vector<std::string> &damaged)
+{
+    constexpr std::size_t Named = 3;
+    QStringList names;
+    for (std::size_t i = 0; i < damaged.size() && i < Named; ++i) {
+        names << QString::fromStdString(damaged[i]).section(QLatin1Char('/'), -1);
+    }
+    QString which = names.join(QStringLiteral(", "));
+    if (damaged.size() > Named) {
+        which += QStringLiteral(" and ") + QString::number(damaged.size() - Named) + QStringLiteral(" more");
+    }
+    // All at once: a name may hold a "%1" of its own.
+    return QStringLiteral("The backup \"%1\" is damaged: %2 (%3). Run Verify Backup again, in case the drive only had a "
+                          "hiccup. If it says the same, make a new backup under another name, then delete this one in "
+                          "Manage Backups.")
+        .arg(QFileInfo(path).fileName(),
+             damaged.size() == 1 ? QStringLiteral("1 file in it is not as it was written")
+                                 : QString::number(damaged.size()) + QStringLiteral(" files in it are not as they were written"),
+             which);
+}
+
 void StickBackupController::verify()
 {
     if (busy() || m_pending) {
@@ -1603,21 +1629,27 @@ void StickBackupController::onRunFinished()
             m_rerun.cancel();
         }
         if (!v.error.empty()) {
-            setErrorMessage(QStringLiteral("Verification failed: ") + QString::fromStdString(v.error));
+            setErrorMessage(v.damagedEntries.empty()
+                                ? QStringLiteral("Verification failed: ") + QString::fromStdString(v.error)
+                                : damagedBackupMessage(result->verified.value(QStringLiteral("path")).toString(),
+                                                       v.damagedEntries));
             emit actionFeedback(m_errorMessage, true);
             // No decision dialog here. This branch is every way verify can
             // stop without having compared the backup's contents: the
-            // archive would not open, there is no backup, its tail could
-            // not be read, or the user cancelled. Several of those are the
+            // archive would not open, there is no backup, a checksum in it
+            // is wrong, or the user cancelled. Several of those are the
             // drive or the moment, not the backup -- a disk that went away,
             // a permission, a transient read error -- and offering Delete
             // as the default there could remove an archive that is intact.
+            // A wrong checksum is no proof either: a bad read gives one too.
             // The message says what failed; running Verify again is the
-            // answer to all of them.
+            // answer to all of them, and for wrong checksums it says what
+            // to do when they come again.
         } else if (!v.ok) {
-            // Only here is the backup itself known to be damaged: every
-            // entry was read back, and these did not match what was
-            // written.
+            // Here it is the backup and not the read: every entry was read
+            // back with the right CRC, and these still are not what the
+            // manifest says was written. Damage that a CRC shows, by far
+            // the usual one, ends in the branch above.
             setErrorMessage(QStringLiteral("Verification found %1 damaged entr%2. This backup should not be trusted; run a new backup.")
                                 .arg(v.failures.size())
                                 .arg(v.failures.size() == 1 ? QStringLiteral("y") : QStringLiteral("ies")));

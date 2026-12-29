@@ -467,6 +467,45 @@ void aVerifyQuestionKeepsItsBackupAndItsStick()
     EditSessionRegistry::setStickIdentityProbeForTesting({});
 }
 
+// Ordinary damage in a backup (#654): Verify says so, with the files, and
+// what to do. It may have been a bad read, so no delete is offered.
+void verifySaysWhatToDoAboutOrdinaryDamage()
+{
+    Fixture f;
+    letGo = true;
+    for (const char *name : {"b.mp3", "c.mp3", "d.mp3"}) {
+        writeFile(f.stickA / "Contents" / name, std::string(200'000, name[0]));
+    }
+    StickJobs *jobs = StickJobs::instance();
+    StickBackupController *page = f.open(f.stickA, "STICKA");
+    const fs::path archive = f.backups / "STICKA.zip";
+    int asked = 0;
+    QObject::connect(page, &StickBackupController::verifyFailed, page, [&asked] { ++asked; });
+    const auto settled = [page] { spinUntil([page] { return !page->busy() && !page->previewing(); }); };
+    page->backUp();
+    settled();
+    expect(seabass::testing::flipAByteOf(archive, "Contents/b.mp3"), "one file in the backup is damaged");
+    page->verify();
+    settled();
+    const QString one = page->errorMessage();
+    expect(one.contains(QStringLiteral("\"STICKA.zip\" is damaged: 1 file in it is not as it was written (b.mp3)."))
+               && one.contains(QStringLiteral("Run Verify Backup again")) && one.contains(QStringLiteral("Manage Backups")),
+           "it says which file, and what to do", one.toStdString());
+
+    for (const char *name : {"Contents/a.mp3", "Contents/c.mp3", "Contents/d.mp3"}) {
+        expect(seabass::testing::flipAByteOf(archive, name), "another file is damaged");
+    }
+    page->verify();
+    settled();
+    const QString four = page->errorMessage();
+    expect(four.contains(QStringLiteral("4 files in it are not as they were written (")) && four.contains(QStringLiteral(" and 1 more).")),
+           "of many files it names the first few", four.toStdString());
+    expect(asked == 0 && fs::exists(archive), "no delete is offered");
+    jobs->takeUnseen(page);
+    jobs->close(page);
+    spinUntil([jobs] { return jobs->countForTesting() == 0; });
+}
+
 // #232 S6 review: a backup that waits to run again after a pull keeps that
 // only while its page is open. Closed, nothing runs by itself later, and the
 // user is told so instead of the job going quietly.
@@ -4007,6 +4046,7 @@ int main(int argc, char **argv)
     theBarGetsTheResultAPageDidNotSee();
     anIdleControllerGoesWithItsPage();
     aVerifyQuestionKeepsItsBackupAndItsStick();
+    verifySaysWhatToDoAboutOrdinaryDamage();
     aClosedBackupPageDropsItsRerun();
     aClosedRestorePageDropsItsRerun();
     aClosedBackupPageKeepsAPlainFailure();

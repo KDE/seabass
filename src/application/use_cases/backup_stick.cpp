@@ -1492,7 +1492,7 @@ VerifyOutcome BackupStick::verify(const fs::path &archivePath, CancellationToken
         return outcome;
     }
     std::string structural;
-    if (!verifyArchiveTail(opened.readable(), 0, &structural)) {
+    if (!verifyArchiveTail(opened.readable(), 0, &structural, nullptr, &outcome.damagedEntries)) {
         outcome.error = structural;
         return outcome;
     }
