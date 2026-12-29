@@ -559,8 +559,9 @@ TestCase {
             mouseWheel(view, view.width / 2, view.height / 2, 0, -120);
             wait(20);
         }
-        verify(inView("railComputer:playFolder"), "the wheel scrolls the rail");
+        // It glides, slower towards its end: looked at once it is still.
         tryCompare(view, "moving", false);
+        verify(inView("railComputer:playFolder"), "the wheel scrolls the rail");
         if (data.count > 0) {
             findByName(page, "railStickKeys").forceActiveFocus();
             findByName(page, "railStickKeys").cursor = 0;
