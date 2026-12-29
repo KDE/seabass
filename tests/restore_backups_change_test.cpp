@@ -2397,11 +2397,25 @@ int main()
         const fs::path beside = pathFromUtf8(seabass::pathToUtf8(db) + side);
         using Clock = std::chrono::steady_clock;
         std::optional<Clock::time_point> until;
-        // Put there now, so that nothing took it along before.
+        const auto putThere = [&] { write(beside, side == "-wal" ? std::string() : std::string(512, '\0')); };
+        // A journal is looked at with m.db, so it is there by then. Not
+        // before the undo, which may take it along with the database.
+        if (side == "-journal") {
+            seabass::infrastructure::fileTimeHooksForTesting() = {[&](const fs::path &asked, fs::file_time_type real) {
+                if (asked.filename() == "m.db" && !fs::exists(beside) && !until && read(db) == "db-before") {
+                    putThere();
+                }
+                return real;
+            }, {}};
+        }
         FilesystemBackupStore::setBeforeRemovalForTesting([&](const std::string &target) {
             if (!until && target == seabass::pathToUtf8(beside)) {
-                write(beside, side == "-wal" ? std::string() : std::string(512, '\0'));
-                until = Clock::now() + std::chrono::milliseconds(200);
+                if (side != "-journal") {
+                    putThere();
+                }
+                if (fs::exists(beside)) {
+                    until = Clock::now() + std::chrono::milliseconds(200);
+                }
             }
         });
         const auto held = [&](const std::string &file) {
@@ -2413,6 +2427,7 @@ int main()
         seabass::infrastructure::fileIsUnreadableForTesting() = nullptr;
         seabass::infrastructure::fileIsOpenForTesting() = nullptr;
         FilesystemBackupStore::setBeforeRemovalForTesting(nullptr);
+        seabass::infrastructure::fileTimeHooksForTesting() = {};
         if (!until || !result.error.isEmpty() || read(db) != "db-before" || fs::exists(beside)) {
             std::cerr << "FAILED: case 30b, " << side << ": held " << until.has_value() << ", there " << fs::exists(beside) << ", m.db \""
                       << read(db) << "\": " << result.error.toStdString() << std::endl;

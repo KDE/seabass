@@ -51,6 +51,7 @@
 #include "gui/qt_path.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/engine/engine_blob_check.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/file_holders.hpp"
 #include "infrastructure/own_checkpoint.hpp"
@@ -893,10 +894,11 @@ int main()
         }
     }
 
-    // 2d. The last of the changes fails, and the other program has m.db so
-    //     while export.pdb goes back. What m.db holds then is what this
-    //     rollback puts there, not what it held before the save: an earlier
-    //     change is in it, and another in the log that goes back (#543).
+    // 2d. One change meets a damaged row and goes back alone, and the other
+    //     program has m.db so while export.pdb goes back. What m.db holds
+    //     then is what this rollback puts there, not what it held before the
+    //     save: an earlier write is in it, and another in the log that goes
+    //     back (#543).
     for (const bool pdbFirst : {true, false}) {
         const std::string what = std::string("m.db held with no sharing in one time step, while a change goes back, export.pdb ")
                                  + (pdbFirst ? "first" : "last");
@@ -922,17 +924,18 @@ int main()
                 return wrote && intoTheLog("UPDATE Track SET title = 'landed' WHERE id = 1;") ? ChangeOutcome::success()
                                                                                               : ChangeOutcome::failure("m.db not written");
             }),
-            std::make_shared<ScriptedChangeOfBoth>("fails", pathToUtf8(stick.db), pathToUtf8(stick.pdb), pdbFirst, [&](SaveContext &) {
-                check(intoTheLog("UPDATE Track SET title = 'failed' WHERE id = 1;")
+            std::make_shared<ScriptedChangeOfBoth>("skipped", pathToUtf8(stick.db), pathToUtf8(stick.pdb), pdbFirst, [&](SaveContext &) {
+                check(intoTheLog("UPDATE Track SET title = 'skipped' WHERE id = 1;")
                           && infrastructure::writeFileDurablyAtomic(pathToUtf8(stick.pdb), "pdb after"),
-                      what + ": the change that fails wrote both");
+                      what + ": the change that is skipped wrote both");
                 other = std::make_unique<OtherProgram>(stick.pdb, stick.db, std::string(), fs::path(), OtherProgram::Has::Alone);
-                return ChangeOutcome::failure("as the test has it");
+                throw infrastructure::engine::DamagedEngineRowError("damaged on purpose");
             }),
         });
         other.reset();
         const std::string wal = pathToUtf8(stick.db) + "-wal";
-        check(!result.error.isEmpty() && result.appliedIds.size() == 1, what + ": the second change failed: " + result.error.toStdString());
+        check(result.error.isEmpty() && result.appliedIds.contains(QStringLiteral("landed")),
+              what + ": the save landed without the one skipped: " + result.error.toStdString());
         check(read(stick.pdb) == pdbBefore, what + ": export.pdb went back");
         const QString said = result.error + result.warning;
         check(!said.contains(QStringLiteral("nother program")), what + ": nothing is said of another program: " + said.toStdString());
