@@ -3832,7 +3832,7 @@ private:
                     const auto bb = keepOnly(firstOccurrences(bp->members), inAll);
                     if (rb != bb) {
                         orderOfBefore = reorderedHere(*base, r.id);
-                        if (orderOfBefore && !sameOrder(rm, orderOfBefore->was)) {
+                        if (orderOfBefore && !hasOrderOfBefore(*orderOfBefore, rm, bp->members)) {
                             orderOfBefore.reset();
                         }
                     }

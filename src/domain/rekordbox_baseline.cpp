@@ -632,8 +632,7 @@ void pruneItemOrigins(RekordboxBaseline &record)
             keep = playlist && (!note || placeOf(record, *playlist) != note->was);
         } else if (const auto reordered = reorderedHereId(key)) {
             const BaselinePlaylist *playlist = record.findPlaylist(*reordered);
-            const auto note = reorderedHere(record, *reordered);
-            keep = playlist && !playlist->folder && (!note || !sameOrder(playlist->members, note->was));
+            keep = playlist && !playlist->folder;  // its order may still have to be taken (#571)
         } else if (key.starts_with(SeabassHead)) {
             const auto item = parseItemKey(key.substr(std::string_view(SeabassHead).size()));
             if (item && item->kind == ItemKey::Kind::Track) {
@@ -2638,8 +2637,8 @@ private:
         const std::string kept = answer == m_record.declined.end() ? std::string() : answer->second;
         members(playlist);
         if (const BaselinePlaylist *was = m_before.findPlaylist(playlist.id)) {
-            noteReorderedHere(m_record, playlist.id, m_after.pdbSequence, was->members, playlist.members,
-                              mine ? had : was->members);
+            noteReorderedHere(m_record, playlist.id, m_before.pdbSequence, m_after.pdbSequence, was->members,
+                              playlist.members, mine ? had : was->members);
         }
         if (const auto note = reorderedHere(m_record, playlist.id);
             note && !kept.empty() && kept == engineUpdateStateHash(reorderedHereState(*note))) {

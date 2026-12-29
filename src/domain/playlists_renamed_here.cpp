@@ -16,6 +16,8 @@
 #include <utility>
 #include <vector>
 
+#include "domain/engine_update_planning.hpp"
+
 namespace seabass::domain
 {
 
@@ -92,6 +94,32 @@ void writeNote(RekordboxBaseline &record, std::uint32_t id, const RenamedHere &n
 {
     record.declined[renamedHereKey(id)] =
         std::to_string(note.pdbSequence) + " " + std::to_string(note.was.parentId) + " " + note.was.title;
+}
+
+// Those of `list` that `in` has.
+std::vector<std::string> onlyIn(const std::vector<std::string> &list, const std::vector<std::string> &in)
+{
+    const std::unordered_set<std::string_view> has(in.begin(), in.end());
+    std::vector<std::string> out;
+    std::copy_if(list.begin(), list.end(), std::back_inserter(out),
+                 [&](const std::string &key) { return has.contains(key); });
+    return out;
+}
+
+// The note also has the tracks put in since, each where rekordbox has it, so
+// that a move of one is seen; and none that is gone from the record.
+void learnAdded(ReorderedHere &note, const std::vector<std::string> &rekordbox, const std::vector<std::string> &recorded)
+{
+    note.was = onlyIn(note.was, recorded);
+    std::unordered_set<std::string> noted(note.was.begin(), note.was.end());
+    auto at = note.was.begin();  // after the one before it in rekordbox
+    for (const std::string &key : onlyIn(rekordbox, recorded)) {
+        if (noted.insert(key).second) {
+            at = std::next(note.was.insert(at, key));
+        } else if (const auto there = std::find(at, note.was.end(), key); there != note.was.end()) {
+            at = std::next(there);
+        }
+    }
 }
 
 }  // namespace
@@ -368,9 +396,15 @@ bool sameOrder(const std::vector<std::string> &a, const std::vector<std::string>
     return shared(a, b) == shared(b, a);
 }
 
-void noteReorderedHere(RekordboxBaseline &record, std::uint32_t id, std::uint64_t pdbSequence,
-                       const std::vector<std::string> &before, const std::vector<std::string> &after,
-                       const std::vector<std::string> &recorded)
+bool hasOrderOfBefore(const ReorderedHere &note, const std::vector<std::string> &rekordbox,
+                      const std::vector<std::string> &recorded)
+{
+    return sameOrder(onlyIn(rekordbox, recorded), note.was);
+}
+
+void noteReorderedHere(RekordboxBaseline &record, std::uint32_t id, std::uint64_t sequenceBefore,
+                       std::uint64_t sequenceAfter, const std::vector<std::string> &before,
+                       const std::vector<std::string> &after, const std::vector<std::string> &recorded)
 {
     const std::string key = reorderedHereKey(id);
     const BaselinePlaylist *mine = record.findPlaylist(id);
@@ -379,23 +413,24 @@ void noteReorderedHere(RekordboxBaseline &record, std::uint32_t id, std::uint64_
         return;
     }
     auto note = reorderedHere(record, id);
+    // export.pdb is as Seabass left it: its order there is Seabass's own.
+    const bool own = note && note->pdbSequence == sequenceBefore;
     if (sameOrder(before, after)) {
-        if (note && !sameOrder(mine->members, recorded) && sameOrder(mine->members, after)) {
+        if (note && !own && !sameOrder(mine->members, recorded) && sameOrder(mine->members, after)) {
             record.declined.erase(key);
         }
         return;
     }
-    if (sameOrder(mine->members, before)) {
-        return;  // not taken: the next Sync asks
-    }
-    if (!note || (!sameOrder(before, note->was) && !sameOrder(before, recorded))) {
-        note = ReorderedHere{pdbSequence, before};
+    // Also where the record did not take the new order, as it does not of a
+    // playlist with a track in it twice: the next Sync does.
+    if (!note || (!own && !sameOrder(before, note->was) && !sameOrder(before, recorded))) {
+        note = ReorderedHere{sequenceAfter, before};
     }
     if (sameOrder(note->was, after)) {
         record.declined.erase(key);
         return;
     }
-    note->pdbSequence = pdbSequence;
+    note->pdbSequence = sequenceAfter;
     writeReorderedHere(record, id, *note);
 }
 
@@ -406,20 +441,36 @@ void carryOrderNotes(RekordboxBaseline &next, const RekordboxBaseline *previous,
         return;
     }
     for (const std::uint32_t id : notedIds(*previous, reorderedHead())) {
-        const auto note = reorderedHere(*previous, id);
+        auto note = reorderedHere(*previous, id);
         const BaselinePlaylist *recorded = next.findPlaylist(id);
         const BaselinePlaylist *before = previous->findPlaylist(id);
-        if (!note || !recorded || recorded->folder || !before || sameOrder(recorded->members, note->was)) {
+        if (!note || !recorded || recorded->folder || !before) {
             continue;
         }
-        if (const BaselinePlaylist *theirs = rekordbox.findPlaylist(id)) {
-            const bool asLeftHere = sameOrder(theirs->members, before->members)
-                && stillAsLeftHere(note->pdbSequence, *previous, rekordbox);
-            if (!sameOrder(theirs->members, note->was) && !asLeftHere) {
-                continue;
-            }
+        const std::string answered = engineUpdateStateHash(reorderedHereState(*note));
+        const BaselinePlaylist *theirs = rekordbox.findPlaylist(id);
+        const bool earlier = theirs && hasOrderOfBefore(*note, theirs->members, before->members);
+        // Seabass's own order, which the record may still have to take.
+        const bool asLeftHere = theirs && !earlier
+            && (rekordbox.pdbSequence == note->pdbSequence
+                || (rekordbox.pdbSequence == previous->pdbSequence && sameOrder(theirs->members, before->members)));
+        if (!asLeftHere && ((theirs && !earlier) || sameOrder(recorded->members, note->was))) {
+            continue;
+        }
+        if (earlier) {
+            learnAdded(*note, theirs->members, recorded->members);
         }
         writeReorderedHere(next, id, *note);
+        // An answer to keep Engine's order is about the order as noted now.
+        const std::string key = orderItemKey(id);
+        for (const auto *answers : {&std::as_const(next.declined), &previous->declined}) {
+            if (const auto it = answers->find(key); it != answers->end()) {
+                if (it->second == answered) {
+                    next.declined[key] = engineUpdateStateHash(reorderedHereState(*note));
+                }
+                break;
+            }
+        }
     }
 }
 
