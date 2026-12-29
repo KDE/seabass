@@ -846,17 +846,25 @@ void removeLanded(SaveContext &ctx, const std::vector<OldAnalysisSets::Set> &set
     }
     // Another program wrote a library during the save (#514, #551 review
     // M6): read now, it shows through Seabass's own log, which is set aside
-    // only after this. Its own rows may name the old files.
+    // only after this. Its own rows may name the old files. Asked again
+    // before each file: a removal can wait for one another program has
+    // open, and a library written in that wait counts the same (S15).
+    const auto othersWrote = [&ctx](const std::string &stickRoot) {
+        const fs::path pioneer = seabass::pathFromUtf8(stickRoot) / "PIONEER";
+        return ctx.changedByOthers(seabass::pathToUtf8(pioneer / "rekordbox" / "export.pdb"))
+            || ctx.changedByOthers(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(seabass::pathToUtf8(pioneer)));
+    };
+    const auto keepTheRest = [&](std::size_t from) {
+        for (std::size_t i = from; i < landed.size(); ++i) {
+            ctx.log().record(landed[i]->label + ": " + landed[i]->dat + " stays: another program changed a library of the stick during the save");
+        }
+        ctx.addSummaryNote(QStringLiteral("Another program changed the stick's library during this save, so the old "
+                                          "analysis files of the songs moved stay where they were: its entries may "
+                                          "still name them."));
+    };
     for (const auto *set : landed) {
-        const fs::path pioneer = seabass::pathFromUtf8(set->stickRoot) / "PIONEER";
-        if (ctx.changedByOthers(seabass::pathToUtf8(pioneer / "rekordbox" / "export.pdb"))
-            || ctx.changedByOthers(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(seabass::pathToUtf8(pioneer)))) {
-            for (const auto *each : landed) {
-                ctx.log().record(each->label + ": " + each->dat + " stays: another program changed a library of the stick during the save");
-            }
-            ctx.addSummaryNote(QStringLiteral("Another program changed the stick's library during this save, so the old "
-                                              "analysis files of the songs moved stay where they were: its entries may "
-                                              "still name them."));
+        if (othersWrote(set->stickRoot)) {
+            keepTheRest(0);
             return;
         }
     }
@@ -864,7 +872,8 @@ void removeLanded(SaveContext &ctx, const std::vector<OldAnalysisSets::Set> &set
     // still names stays. Either that cannot be read: every file stays.
     std::map<std::string, std::unique_ptr<infrastructure::rekordbox::AnlzPathIndex>> pdb;
     std::map<std::string, std::set<std::string>> oneLibrary;
-    for (const auto *set : landed) {
+    for (std::size_t at = 0; at < landed.size(); ++at) {
+        const auto *set = landed[at];
         const std::string pioneer = seabass::pathToUtf8(seabass::pathFromUtf8(set->stickRoot) / "PIONEER");
         bool named = false;
         try {
@@ -922,10 +931,22 @@ void removeLanded(SaveContext &ctx, const std::vector<OldAnalysisSets::Set> &set
         if (ctx.wentWithoutUndoCopy()) {
             ctx.aboutToRemoveForGood();
         }
+        std::string stayed;
+        std::string removed;
+        const auto partly = [&] {
+            if (!removed.empty()) {
+                ctx.log().record(set->label + ": of the old analysis files only " + removed + " was removed");
+            }
+        };
         for (const char *extension : Extensions) {
             const std::string file = sibling(set->dat, extension);
             if (!exists(set->stickRoot, file)) {
                 continue;
+            }
+            if (othersWrote(set->stickRoot)) {
+                partly();
+                keepTheRest(at);
+                return;
             }
             if (oldAnalysisRemovalForTesting()) {
                 oldAnalysisRemovalForTesting()(seabass::pathToUtf8(onStick(set->stickRoot, file)));
@@ -935,7 +956,12 @@ void removeLanded(SaveContext &ctx, const std::vector<OldAnalysisSets::Set> &set
             const auto was = set->copied.find(extension);
             const std::string path = seabass::pathToUtf8(onStick(set->stickRoot, file));
             bool anothers = false;
+            bool othersWroteMeanwhile = false;
             const auto mayRemove = [&]() {
+                if (othersWrote(set->stickRoot)) {
+                    othersWroteMeanwhile = true;
+                    return infrastructure::MayReplace::CannotTell;
+                }
                 if (was == set->copied.end()) {
                     return infrastructure::MayReplace::CannotTell;
                 }
@@ -951,6 +977,11 @@ void removeLanded(SaveContext &ctx, const std::vector<OldAnalysisSets::Set> &set
             };
             std::string failure;
             if (!infrastructure::removeWhileOpen(path, failure, mayRemove)) {
+                if (othersWroteMeanwhile) {
+                    partly();
+                    keepTheRest(at);
+                    return;
+                }
                 if (failure.empty()) {
                     failure = infrastructure::lastReplaceNote();
                 }
@@ -959,9 +990,14 @@ void removeLanded(SaveContext &ctx, const std::vector<OldAnalysisSets::Set> &set
                 }
                 ctx.log().record(set->label + ": " + file + " could not be removed and stays ("
                                  + (anothers ? std::string("it changed while Seabass waited") : failure) + ")");
+                stayed += (stayed.empty() ? "" : ", ") + file;
+                continue;
             }
+            removed += (removed.empty() ? "" : ", ") + file;
         }
-        ctx.log().record(set->label + ": removed the old analysis files " + sibling(set->dat, "*"));
+        // Only what went (#551 review, m14).
+        ctx.log().record(set->label + (stayed.empty() ? ": removed the old analysis files " + sibling(set->dat, "*")
+                                                      : ": removed the old analysis files " + sibling(set->dat, "*") + " but " + stayed));
     }
 }
 

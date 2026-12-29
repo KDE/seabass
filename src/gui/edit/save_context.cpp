@@ -4298,6 +4298,11 @@ std::vector<QString> SaveContext::runAfterCommitHooks(const AfterCommit &after)
         return warnings;
     }
     m_afterCommitRan = true;
+    // A wait in which the stick went is compared now, not at the next one:
+    // a hook asks changedByOthers() (#551 review, m13).
+    if (m_waitWatch) {
+        m_waitWatch->settle();
+    }
     // Written by now: only what is copied from here on is compared.
     m_copied.clear();
     for (auto &hook : m_afterCommitHooks) {

@@ -1292,6 +1292,92 @@ int main(int argc, char **argv)
         std::cout << "case 16 (another program wrote the library: the old analysis stays) OK\n";
     }
 
+    // 18. Another program has an old analysis file open as the removal comes
+    //     to it, and writes exportLibrary.db while Seabass waits (#551
+    //     review, S15): the file waited for may go, the rest of the set stays.
+    if (runs(18)) {
+        const auto stick = testing::makeEngineChangeStick(fixture, "analysis_folder_18");
+        const std::vector<Track> tracks = misplaced(stick, 1);
+        const fs::path library = pathFromUtf8(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(stick.pioneer)));
+        const fs::path oldDat = onStick(stick.root, tracks[0].dat);
+        const fs::path oldExt = onStick(stick.root, sibling(tracks[0].dat, "EXT"));
+        if (!fs::exists(oldExt)) {
+            std::cerr << "FAILED: case 18: the fixture's set has no .EXT\n";
+            return 1;
+        }
+        std::string theirs;
+        {
+            const fs::path copy = library.parent_path() / "theirs.db";
+            fs::copy_file(library, copy);
+            const std::string renamed = testing::oneLibrarySqlApart(
+                pathToUtf8(copy), "UPDATE playlist SET name = 'theirs' WHERE playlist_id = (SELECT MIN(playlist_id) FROM playlist);", false);
+            std::ifstream in(copy, std::ios::binary);
+            theirs.assign(std::istreambuf_iterator<char>(in), {});
+            in.close();
+            fs::remove(copy);
+            if (!renamed.empty() || theirs.empty()) {
+                std::cerr << "FAILED: case 18: their copy of exportLibrary.db could not be made: " << renamed << "\n";
+                return 1;
+            }
+        }
+        std::atomic<bool> armed = false;
+        std::atomic<bool> asked = false;
+        std::atomic<bool> open = true;
+        std::atomic<bool> wrote = false;
+        gui::oldAnalysisRemovalForTesting() = [&](const std::string &file) {
+            if (pathFromUtf8(file) == oldDat) {
+                armed = true;
+            }
+        };
+        const auto held = [&](const std::string &path) {
+            const bool isDat = armed && open && pathFromUtf8(path) == oldDat;
+            asked = asked || isDat;
+            return isDat;
+        };
+        infrastructure::fileIsOpenForTesting() = held;
+        infrastructure::fileIsUnreadableForTesting() = held;
+        std::atomic<bool> stop = false;
+        std::thread other([&] {
+            while (!asked && !stop) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            if (asked) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(300));
+                std::fstream out(library, std::ios::binary | std::ios::in | std::ios::out);
+                out.write(theirs.data(), static_cast<std::streamsize>(theirs.size()));
+                out.close();
+                fs::resize_file(library, theirs.size());
+                wrote = true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            }
+            open = false;
+        });
+        const Saved saved = moveThroughSave(stick, {fixOf(tracks[0])});
+        stop = true;
+        other.join();
+        infrastructure::fileIsOpenForTesting() = nullptr;
+        infrastructure::fileIsUnreadableForTesting() = nullptr;
+        gui::oldAnalysisRemovalForTesting() = nullptr;
+        std::cout << "  the other program " << (wrote ? "wrote" : "did not write") << " in the wait; save "
+                  << (saved.result.error.isEmpty() ? "went through" : "failed: " + saved.result.error.toStdString())
+                  << ", moved " << saved.change->unitsWritten() << ", the old .DAT " << (fs::exists(oldDat) ? "stays" : "went") << "\n";
+        if (!wrote || !saved.result.error.isEmpty() || saved.change->unitsWritten() != 1) {
+            std::cerr << "FAILED: case 18: not the save this is about\n";
+            return 1;
+        }
+        if (!fs::exists(oldExt)) {
+            std::cerr << "FAILED: case 18: the old .EXT was removed after another program wrote the library in the wait (notes: "
+                      << saved.result.notes.join(" | ").toStdString() << ")\n";
+            return 1;
+        }
+        if (!saved.result.notes.join(" ").contains(QStringLiteral("Another program changed the stick's library during this save"))) {
+            std::cerr << "FAILED: case 18: the summary does not say why the old files stay: "
+                      << saved.result.notes.join(" | ").toStdString() << "\n";
+            return 1;
+        }
+        std::cout << "case 18 (another program wrote the library while a removal waited) OK\n";
+    }
+
     // 17. The repoints of a change that landed outlive the rollback of a
     //     later one, which closes the save's index (#551 review, S11); a
     //     change rolled back takes its own away, in both libraries.
