@@ -835,6 +835,78 @@ int main(int argc, char **argv)
         std::cout << "case 9 (the check from the rows alone) OK\n";
     }
 
+    // 11. Two songs whose sets share one wrong folder (ANLZ0000 and
+    //     ANLZ0001 side by side). Moving one leaves the other's files and
+    //     rows as they were; moving both empties the folder of every file.
+    //     Undo after either puts PIONEER back byte for byte.
+    if (runs(11)) {
+        const auto stick = testing::makeEngineChangeStick(fixture, "analysis_folder_11");
+        std::vector<Track> tracks = misplaced(stick, 2);
+        Track &a = tracks[0];
+        Track &b = tracks[1];
+        const std::string shared = a.dat.substr(0, a.dat.find_last_of('/'));  // path-ok: stick path, slashes
+        const std::string bShared = shared + "/ANLZ0001.DAT";
+        assert(bShared.size() == b.dat.size());
+        for (const auto &[extension, bytes] : setBytes(stick, b.dat)) {
+            const fs::path to = onStick(stick.root, sibling(bShared, extension));
+            assert(!fs::exists(to));
+            std::ofstream(to, std::ios::binary) << bytes;
+            fs::remove(onStick(stick.root, sibling(b.dat, extension)));
+        }
+        {
+            infrastructure::rekordbox::PdbRowWriter pdb(pathToUtf8(stick.pioneer / "rekordbox" / "export.pdb"));
+            std::string refusal;
+            assert(pdb.setTrackAnalyzePath(b.pdbId, bShared, &refusal) && pdb.commit());
+            infrastructure::onelibrary::OneLibraryCueWriter writer(pathToUtf8(stick.pioneer));
+            assert(writer.setAnalysisPathOfTrack(pathToUtf8(onStick(stick.root, b.path)), b.dat, bShared) >= 1);
+        }
+        b.dat = bShared;
+        const auto filesIn = [&](const std::string &folder) {
+            std::set<std::string> names;
+            for (const auto &entry : fs::directory_iterator(onStick(stick.root, folder))) {
+                names.insert(pathToUtf8(entry.path().filename()));
+            }
+            return names;
+        };
+        const std::set<std::string> sharedBefore = filesIn(shared);
+        assert(sharedBefore.contains("ANLZ0000.DAT") && sharedBefore.contains("ANLZ0001.DAT"));
+        const Files before = snapshot(stick.pioneer);
+
+        // One of the two.
+        {
+            const Saved saved = moveThroughSave(stick, {fixOf(a)});
+            assert(saved.result.error.isEmpty() && saved.change->unitsWritten() == 1);
+            assert(gui::analysisInItsFolder(pdbNames(stick, a.pdbId), a.path));
+            assert(pdbNames(stick, b.pdbId) == b.dat && oneLibraryNames(stick).contains(b.dat) && "the other's rows untouched");
+            std::set<std::string> left = filesIn(shared);
+            assert(!left.contains("ANLZ0000.DAT") && "the moved song's files went");
+            assert(left.contains("ANLZ0001.DAT") && "the other song's files stay");
+            for (const auto &[extension, bytes] : setBytes(stick, b.dat)) {
+                assert(before.at(sibling(b.dat, extension).substr(std::string("/PIONEER/").size())) == bytes && "byte for byte");
+            }
+            assert(rowsNameMissingFiles(stick, tracks).empty());
+            assert(testing::undoSave(saved.result, stick.pioneerPath(), {}).error.isEmpty());
+            assert(snapshot(stick.pioneer) == before && "Undo puts it back");
+        }
+        // Both in one save.
+        {
+            const Saved saved = moveThroughSave(stick, {fixOf(a), fixOf(b)});
+            assert(saved.result.error.isEmpty() && saved.change->unitsWritten() == 2);
+            for (const Track &track : tracks) {
+                const std::string now = pdbNames(stick, track.pdbId);
+                assert(gui::analysisInItsFolder(now, track.path) && oneLibraryNames(stick).contains(now));
+                assert(cuesAt(stick, now).size() == track.cues.size());
+            }
+            std::set<std::string> left = filesIn(shared);
+            std::erase_if(left, [](const std::string &name) { return !name.starts_with("ANLZ"); });
+            assert(left.empty() && "neither song's files are left in the shared folder");
+            assert(rowsNameMissingFiles(stick, tracks).empty());
+            assert(testing::undoSave(saved.result, stick.pioneerPath(), {}).error.isEmpty());
+            assert(snapshot(stick.pioneer) == before && "Undo puts both back");
+        }
+        std::cout << "case 11 (two songs in one wrong folder) OK\n";
+    }
+
     // 10. A proof on a real stick's copy, only when ANALYSIS_FOLDER_REAL
     //     names one (a folder with PIONEER in it; it is copied first and
     //     never written). Every listed track whose export.pdb row Seabass
