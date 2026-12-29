@@ -113,6 +113,9 @@ Rectangle {
     // Right click, or a long press on touch: Browse offers its playlist
     // menu here. The Matching page's combo ignores it.
     signal contextRequested()
+    // Set while that is asked by a long press: where in the row the finger is,
+    // which is still down (ScanPage.popUpAt()).
+    property var heldAt: undefined
 
     // What a playlist list needs for its summary (PlaylistListView):
     // whether the pointer is on this row, and a press or the wheel in it,
@@ -146,11 +149,13 @@ Rectangle {
     Rectangle {
         objectName: "playlistRowKeyboardRing"
         anchors.fill: parent
-        anchors.margins: 2
+        // Inside the current row's outline, with the row showing between the
+        // two; whole pixels of the screen, as the waveform's ring.
+        anchors.margins: Theme.snap(4)
         visible: root.keyboardHere
         color: "transparent"
-        radius: Theme.cornerRadius
-        border.width: 1
+        radius: Math.max(0, Theme.cornerRadius - anchors.margins)
+        border.width: Math.max(1, Theme.snap(1))
         border.color: Theme.text
     }
 
@@ -167,7 +172,11 @@ Rectangle {
             root.pickModifiers = mouse.modifiers;
             root.picked();
         }
-        onPressAndHold: root.contextRequested()
+        onPressAndHold: mouse => {
+            root.heldAt = {x: mouse.x, y: mouse.y, held: true};
+            root.contextRequested();
+            root.heldAt = undefined;
+        }
         onPressed: root.summaryDismissed()
         // Passed on, so the list still scrolls.
         onWheel: wheel => {

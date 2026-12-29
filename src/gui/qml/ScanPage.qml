@@ -5091,9 +5091,9 @@ Page {
             trackDrag.leftOut = root.leftOutText(tracks, tracks.filter(track => !trackDrag.canDrag(track)));
         }
     }
-    function openRowMenu(row) {
+    function openRowMenu(row, place) {
         root.selectForAction(row);
-        root.openMenuOf(row, row);
+        root.openMenuOf(row, row, place);
     }
     // The menu of the row, or, where it is one of several selected, of all
     // of those.
@@ -5106,9 +5106,18 @@ Page {
         tracksMenu.tracks = tracks.selectedTracks();
         root.popUpAt(tracksMenu, at, place);
     }
+    // At the pointer, or at the point `place` of `at`. One a long press opened
+    // (place.held) comes up beside the finger: under it, letting go could
+    // choose the entry there, and near the window's bottom edge a menu is
+    // pushed up until it is.
     function popUpAt(menu, at, place) {
         if (place === undefined) {
             menu.popup(at);
+        } else if (place.held === true) {
+            const gap = Theme.scaled(12);
+            const width = Math.max(menu.width, menu.implicitWidth);
+            const fits = at.mapToItem(root, place.x, 0).x + gap + width <= root.width;
+            menu.popup(at, fits ? place.x + gap : place.x - gap - width, place.y);
         } else {
             menu.popup(at, place.x, place.y);
         }
@@ -5212,7 +5221,7 @@ Page {
     function openPlaylistMenu(name, row) {
         playlistMenu.playlist = name;
         playlistMenu.treeIndex = row && row.treeIndex !== undefined ? row.treeIndex : -1;
-        playlistMenu.popup(row);
+        root.popUpAt(playlistMenu, row, row?.heldAt);
     }
 
     // A folder's menu: only the pop-up, with all the tracks under it.
@@ -5228,14 +5237,14 @@ Page {
         folderMenu.titles = at >= 0 && rows[at].folder ? playlistSidebarList.titlesAt(rows, at) : [];
         folderMenu.isNew = at >= 0 && rows[at].staged === true;
         folderMenu.hasContent = at >= 0 && at + 1 < rows.length && rows[at + 1].depth > rows[at].depth;
-        folderMenu.popup(row);
+        root.popUpAt(folderMenu, row, row?.heldAt);
     }
 
     // "All tracks" has a menu of its own: Analyse again for every track of
     // the library (an empty playlist, as the controller takes it), and
     // the taking back of what waits.
     function openAllTracksMenu(row) {
-        allTracksMenu.popup(row);
+        root.popUpAt(allTracksMenu, row, row?.heldAt);
     }
 
     // The row's menu, at `at` (the row's menu button, or the row itself
@@ -5267,7 +5276,7 @@ Page {
     function openOwnRecordingsMenu(row) {
         if (root.ownRecordingsMadeByDrag || root.ownRecordingsPendingDelete || root.ownRecordingsRename !== null
                 || root.trackImportController.trackCountChange(root.ownRecordingsPlaylist) > 0) {
-            ownRecordingsMenu.popup(row);
+            root.popUpAt(ownRecordingsMenu, row, row?.heldAt);
         }
     }
     Menu {
@@ -5346,7 +5355,7 @@ Page {
         const view = scanController.viewRow(key);
         if (view.folder !== true && (view.myTags ?? []).length > 0) {
             myTagMenu.key = key;
-            myTagMenu.popup(row);
+            root.popUpAt(myTagMenu, row, row?.heldAt);
         }
     }
     Menu {
@@ -8543,7 +8552,7 @@ Page {
                                 root.doubleClickRow(trackDelegate, mouse.modifiers);
                             }
                         }
-                        onPressAndHold: root.openRowMenu(trackDelegate)
+                        onPressAndHold: mouse => root.openRowMenu(trackDelegate, {x: mouse.x, y: mouse.y, held: true})
                         onDragStarting: root.takeSelectedAlong(trackDelegate)
                     }
 

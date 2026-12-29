@@ -229,6 +229,7 @@ TestCase {
         const row = sidebarRow(t, "Zulu");
         mousePress(row, row.width * 0.5, row.height / 2);
         tryCompare(menu, "opened", true);
+        verify(menu.x > row.width * 0.5, "beside the finger, not under it: letting go would choose the entry");
         mouseRelease(row, row.width * 0.5, row.height / 2);
         compare(chipNames(t), "Genre:Alpha", "holding picks nothing");
         menu.close();
@@ -237,6 +238,28 @@ TestCase {
         const folder = sidebarRow(t, "Genre");
         mouseClick(folder, folder.width * 0.5, folder.height / 2, Qt.RightButton);
         compare(menu.visible, false);
+    }
+
+    // A menu a long press opened is never under the finger, also where it has
+    // no room at its right.
+    function test_aHeldRowsMenuIsBesideTheFinger_data() {
+        return [{tag: "a playlist", from: 0.5}, {tag: "a track", from: 0.2}, {tag: "a track at the right", from: 0.85}];
+    }
+    function test_aHeldRowsMenuIsBesideTheFinger(data) {
+        const t = makePage("read");
+        const playlist = data.tag === "a playlist";
+        const menu = findChild(t.page, playlist ? "playlistMenu" : "trackMenu");
+        verify(menu !== null);
+        const row = playlist ? sidebarRow(t, "Some") : t.list.itemAtIndex(0);
+        const x = row.width * data.from;
+        mousePress(row, x, row.height / 2);
+        tryCompare(menu, "opened", true);
+        verify(menu.x > x || menu.x + menu.width < x, "at " + menu.x + ", " + menu.width + " wide, held at " + x);
+        mouseRelease(row, x, row.height / 2);
+        wait(200);
+        compare(menu.opened, true, "letting go chooses nothing");
+        menu.close();
+        tryCompare(menu, "visible", false);
     }
 
     function test_theKeyboardAddsATag() {
