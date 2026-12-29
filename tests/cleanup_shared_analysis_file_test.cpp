@@ -21,8 +21,6 @@
 
 #include <QCoreApplication>
 
-#include <sqlite3.h>
-
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -52,6 +50,9 @@
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "scratch_path.hpp"
+
+// Last: its macros have the names of sqlcipher_dyn.hpp's constants.
+#include <sqlite3.h>
 
 using namespace seabass;
 using namespace seabass::gui;
