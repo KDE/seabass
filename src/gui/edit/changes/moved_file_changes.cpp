@@ -24,6 +24,7 @@
 #include "gui/edit/changes/copy_analysis_change.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/changes/kept_analysis_save.hpp"
+#include "gui/edit/changes/track_rows.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/qt_path.hpp"
@@ -53,16 +54,6 @@ namespace
 
 constexpr const char *MoveLabel = "moved-files";
 constexpr const char *RelinkLabel = "moved-files-relink";
-
-std::string exportPdbOf(const std::string &pioneerRoot)
-{
-    return pathToUtf8(pathFromUtf8(pioneerRoot) / "rekordbox" / "export.pdb");
-}
-
-std::string engineDbOf(const std::string &enginePath)
-{
-    return pathToUtf8(pathFromUtf8(enginePath) / "Database2" / "m.db");
-}
 
 std::string basenameOf(const std::string &path)
 {
@@ -1136,6 +1127,101 @@ KeptAnalysis respellKeptEngineAnalysis(SaveContext &ctx, const std::string &engi
     return KeptAnalysis::Fine;
 }
 
+// A name put right in OneLibrary, for the original of rekordbox's analysis
+// kept of it.
+struct Respelled
+{
+    QString name;
+    std::string from;  // the paths from the stick's root
+    std::string to;
+    std::uint64_t fileBytes = 0;
+};
+
+// Every spelling the stick's libraries have now of the tracks with a key of
+// `keys`, by key. Throws where a library can't be read whole.
+std::map<std::string, std::set<std::string>> spellingsNow(SaveContext &ctx, const std::string &pioneer,
+                                                          const std::string &engine, const std::string &root,
+                                                          const std::set<std::string> &keys)
+{
+    std::map<std::string, std::set<std::string>> spellings;
+    const auto read = [&](const std::string &format, const std::string &catalog) {
+        for (const auto &[id, file] : filesNamedNow(ctx, format, catalog)) {
+            if (const std::string key = trackKeyOf(file, root); keys.contains(key)) {
+                spellings[key].insert(infrastructure::paths::spellingBelowStickRoot(root, file).value_or(std::string()));
+            }
+        }
+    };
+    if (mayBeThere(exportPdbOf(pioneer))) {
+        const auto *index = sharedAnlzPathIndex(ctx, QString::fromStdString(pioneer));
+        if (index == nullptr || index->sawForeignPage()) {
+            throw std::runtime_error("export.pdb does not read whole");
+        }
+        read("rekordbox", pioneer);
+    }
+    read("onelibrary", pioneer);
+    if (!engine.empty() && mayBeThere(engineDbOf(engine))) {
+        read("engine", engine);
+    }
+    return spellings;
+}
+
+// rekordbox's kept original notes whose it is by the spelling of the file's
+// name, and keptFollowsItsTrack() goes by that (#617): the note gets the new
+// one. Two tracks of almost one name share one kept original (#479), so only
+// where it was kept of a file spelled as this one's rows were, of its size,
+// and no library has a row of another spelling. export.pdb's may keep the old
+// one, and then the note does too. Never at the cost of the rows. Returns the
+// tracks whose note could not be read or written, or not be told.
+QStringList respellKeptRekordboxAnalyses(SaveContext &ctx, const std::string &pioneer, const std::string &engine,
+                                         const std::string &root, const std::vector<Respelled> &respelled)
+{
+    QStringList leftBehind;
+    std::optional<std::map<std::string, std::set<std::string>>> spellings;
+    for (const Respelled &one : respelled) {
+        const auto say = [&](const std::string &what) {
+            ctx.log().record(std::string(RespellLabel) + ": rekordbox's kept analysis of " + one.to + " " + what);
+        };
+        try {
+            const std::string key = application::normalizedPathKey(one.to.substr(1));
+            auto &store = saveKeptRekordboxStore(ctx, root);
+            auto found = store.find(key);
+            using Status = infrastructure::local::KeptRekordboxAnalysisLookup::Status;
+            if (found.status == Status::None || (found.status == Status::Found && found.entry.stickPath == one.to)) {
+                continue;
+            }
+            if (found.status == Status::Damaged) {
+                throw std::runtime_error(found.error);
+            }
+            if (found.entry.stickPath != one.from || found.entry.audioFileSize != one.fileBytes) {
+                say("is of another file, " + found.entry.stickPath + ", and stays as it is");
+                continue;
+            }
+            if (!spellings) {
+                std::set<std::string> keys;
+                for (const Respelled &each : respelled) {
+                    keys.insert(application::normalizedPathKey(each.to.substr(1)));
+                }
+                spellings = spellingsNow(ctx, pioneer, engine, root, keys);
+            }
+            if ((*spellings)[key] != std::set<std::string>{one.to}) {
+                say("keeps the old spelling: a library has another one than the new");
+                continue;
+            }
+            const auto record = store.findRecord(key);
+            if (record.status != infrastructure::local::KeptRekordboxRecordLookup::Status::Found) {
+                throw std::runtime_error("its record is missing or cannot be read " + record.error);
+            }
+            found.entry.stickPath = one.to;
+            store.keep(found.entry, record.record);
+            say("is noted for the new spelling");
+        } catch (const std::exception &e) {
+            say(std::string("keeps the old spelling: ") + e.what());
+            leftBehind << one.name;
+        }
+    }
+    return leftBehind;
+}
+
 // `titles`, quoted, the first few of them.
 QString someOf(const QStringList &titles)
 {
@@ -1261,6 +1347,7 @@ ChangeOutcome RespellAccentsChange::apply(SaveContext &ctx)
     int notReached = 0;
     QStringList keptLeftBehind;
     QStringList keptDamaged;
+    std::vector<Respelled> respelled;
     QString firstLeft;
     const auto leave = [&](const Item &item, const std::string &why) {
         if (m_skipped++ == 0) {
@@ -1306,6 +1393,15 @@ ChangeOutcome RespellAccentsChange::apply(SaveContext &ctx)
             continue;
         }
         ++done;
+        const auto inOneLibrary = std::find_if(one.finding.rows.begin(), one.finding.rows.end(),
+                                               [](const domain::Track &row) { return row.format == "onelibrary"; });
+        if (inOneLibrary != one.finding.rows.end()) {
+            const auto from = infrastructure::paths::spellingBelowStickRoot(root, inOneLibrary->filePath);
+            const auto to = infrastructure::paths::spellingBelowStickRoot(root, file->file.filePath);
+            if (from && to && to->size() > 1) {
+                respelled.push_back({nameOf(item.finding), *from, *to, file->file.fileSizeBytes});
+            }
+        }
         if (std::any_of(one.finding.rows.begin(), one.finding.rows.end(),
                         [](const domain::Track &row) { return row.format == "engine"; })) {
             switch (respellKeptEngineAnalysis(ctx, engine, root, file->file.filePath)) {
@@ -1323,6 +1419,7 @@ ChangeOutcome RespellAccentsChange::apply(SaveContext &ctx)
     if (notReached > 0 && done == 0) {
         return ChangeOutcome::cancel();
     }
+    const QStringList originalsLeftBehind = respellKeptRekordboxAnalyses(ctx, pioneer, engine, root, respelled);
     if (m_skipped > 0) {
         const QString left = m_skipped == 1
             ? QStringLiteral("1 track with an accented letter written another way was left alone. ")
@@ -1344,6 +1441,12 @@ ChangeOutcome RespellAccentsChange::apply(SaveContext &ctx)
         ctx.addSummaryNote(QStringLiteral("The player's original analysis, kept for %1, is damaged and can't be put back. It was "
                                           "so before this save.")
                                .arg(someOf(keptDamaged)));
+    }
+    if (!originalsLeftBehind.isEmpty()) {
+        ctx.addSummaryNote(QStringLiteral("rekordbox's original analysis, kept for %1, could not be given the new name, because "
+                                          "it or a library could not be read or written. Restore original analysis may leave "
+                                          "such a track alone. Undo Last Save brings the old name back.")
+                               .arg(someOf(originalsLeftBehind)));
     }
     return done == 0 ? ChangeOutcome::leaveAlone() : ChangeOutcome::success();
 }
