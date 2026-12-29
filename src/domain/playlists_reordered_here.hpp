@@ -26,7 +26,7 @@ namespace seabass::domain
 //
 // The number is export.pdb's as Seabass last left it: at that number the new
 // order there is Seabass's own writing, and no word from rekordbox. A Seabass
-// without this (1.0.7 and older) reads the line as any other declined entry
+// without this (1.0.6 and older) reads the line as any other declined entry
 // and never takes it for a decline; its Sync drops it. Seabass 2.0 has the
 // same line.
 struct ReorderedHere
