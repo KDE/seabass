@@ -1314,6 +1314,48 @@ void aStickNotEjectedProperlyIsNamed()
 
 }  // namespace
 
+// Files copied onto the stick after its number was shown (#631): an exact
+// restore writes nothing, looks again, and asks the page to confirm again.
+void anExactRestoreAsksAgainForFilesItDidNotCount()
+{
+    const std::string what = "Exact, files added after the preview: ";
+    Fixture f(false, true);
+    RestoreStickBackupController page;
+    QStringList outcomes;
+    QObject::connect(&page, &RestoreStickBackupController::outcome, &page,
+                     [&outcomes](const QString &kind, const QString &, int) { outcomes << kind; });
+    QStringList asked;
+    qlonglong extrasWhenAsked = -1;
+    QObject::connect(&page, &RestoreStickBackupController::confirmAgain, &page, [&](const QString &targetRoot) {
+        asked << targetRoot;
+        extrasWhenAsked = page.preview().value(QStringLiteral("extras")).toLongLong();
+    });
+    page.setArchivePath(pathToQString(f.archive));
+    page.analyze(f.mount());
+    spinUntil([&] { return !page.busy() && !page.preview().isEmpty(); });
+    const qlonglong counted = page.preview().value(QStringLiteral("extras")).toLongLong();
+
+    const std::string a = readFile(f.target / "Contents" / "a.mp3");
+    writeFile(f.target / "Contents" / "copied-meanwhile.mp3", "new");
+    page.restore(f.mount(), true);
+    spinUntil([&] { return !asked.isEmpty() || outcomes.contains(QStringLiteral("done")); });
+    expect(asked == QStringList{f.mount()}, what + "it asks again", asked.join(QLatin1Char(',')).toStdString());
+    expect(extrasWhenAsked == counted + 1, what + "with the new number", std::to_string(extrasWhenAsked));
+    expect(readFile(f.target / "Contents" / "copied-meanwhile.mp3") == "new"
+               && fs::exists(f.target / "Contents" / "old-extra.mp3") && readFile(f.target / "Contents" / "a.mp3") == a,
+           what + "nothing was removed or written");
+    expect(!page.canCarryOn() && page.result().isEmpty(), what + "no report and no Carry On");
+
+    // Confirmed with that number: now it runs.
+    spinUntil([&] { return !page.busy(); });
+    outcomes.clear();
+    page.restore(f.mount(), true);
+    spinUntil([&] { return !outcomes.isEmpty() && !page.busy(); });
+    expect(restoredWhole(f) && !fs::exists(f.target / "Contents" / "copied-meanwhile.mp3"),
+           what + "confirmed again, it restores and removes them", outcomes.join(QLatin1Char(',')).toStdString());
+    expect(asked.size() == 1, what + "and does not ask a third time");
+}
+
 int main(int argc, char **argv)
 {
     seabass::tests::assumeNothingElseRunning();
@@ -1350,6 +1392,7 @@ int main(int argc, char **argv)
         aLockedBackupLeavesTheRecordAlone(variant);
     }
     aStickNotEjectedProperlyIsNamed();
+    anExactRestoreAsksAgainForFilesItDidNotCount();
 
     fs::remove_all(sandbox, ec);
     std::cout << (failures == 0 ? "all passed" : std::to_string(failures) + " FAILED") << std::endl;

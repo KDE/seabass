@@ -597,6 +597,7 @@ void RestoreStickBackupController::onAnalyzeFinished(const std::shared_ptr<Analy
             preview["logNotes"] = logNotes;
         }
         m_preview = preview;
+        m_previewExtras = p.extrasSeen;
         if (result->targetGiven) {
             m_analyzedTargetRoot = result->targetRoot;
             m_analyzedTargetIdentifier = result->targetIdentifier;
@@ -610,6 +611,11 @@ void RestoreStickBackupController::onAnalyzeFinished(const std::shared_ptr<Analy
     }
     emit archiveInfoChanged();
     emit previewChanged();
+    // The number is new: the restore that stopped for it asks again (#631).
+    const QString askAgain = std::exchange(m_confirmAgainFor, {});
+    if (!askAgain.isEmpty() && result && result->targetRoot == askAgain && result->preview.error.empty()) {
+        emit confirmAgain(askAgain);
+    }
 }
 
 void RestoreStickBackupController::applyProgress(const RestoreProgress &progress)
@@ -719,13 +725,7 @@ QString RestoreStickBackupController::copyRefusal(const QString &targetRoot) con
 
 void RestoreStickBackupController::restore(const QString &targetRoot, bool exact, bool checkEveryFile)
 {
-    // Consumed first, before anything can return. restoreAnyway() confirms
-    // exactly the call it makes, and a confirmation that survived an early
-    // return below -- "Still busy" while an analyze or a mount was running
-    // -- would be picked up by some later restore(), after the user had
-    // swapped sticks, and skip the one check that would have caught it.
-    const bool confirmed = m_targetChangeConfirmed;
-    m_targetChangeConfirmed = false;
+    m_confirmAgainFor.clear();
     const bool carryOnRun = m_carryOnAsked;
     m_carryOnAsked = false;
     // A Carry On refused before it began wrote nothing: the offer is back,
@@ -762,13 +762,13 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     // empty): there is nothing to tell them apart with, and warning on
     // every restore to such a drive would teach the user to click through
     // the warning.
-    if (!confirmed) {
+    {
         const QString identifierNow = QString::fromStdString(
             infrastructure::system::readStickHardwareInfo(targetRoot.toStdString(), std::string()).stickIdentifier);
         const bool sameDrive = targetRoot == m_analyzedTargetRoot && identifierNow == m_analyzedTargetIdentifier;
         if (!sameDrive) {
             keepCarryOnOffer();
-            emit targetChangedSinceAnalysis(targetRoot, exact);
+            emit targetChangedSinceAnalysis(targetRoot);
             return;
         }
     }
@@ -796,10 +796,14 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
                                           // carryOn() again: same stick, same backup,
                                           // still a Carry On, and the look for
                                           // changes made meanwhile runs again.
-                                          [this, targetRoot, exact, checkEveryFile, carryOnRun] {
+                                          [this, targetRoot, exact, checkEveryFile, carryOnRun,
+                                           confirmed = m_previewExtras] {
                                               if (carryOnRun) {
                                                   carryOn();
                                               } else {
+                                                  // What was confirmed, also when the
+                                                  // drive was looked at again since (#631).
+                                                  m_previewExtras = confirmed;
                                                   restore(targetRoot, exact, checkEveryFile);
                                               }
                                           },
@@ -884,6 +888,8 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
         const std::vector<std::string> atStop = m_extrasAtStop.value_or(std::vector<std::string>{});
         options.removableExtras = std::set<std::string>(atStop.begin(), atStop.end());
         options.removableExtraStamps = m_extraStampsAtStop;
+    } else if (exact) {
+        options.confirmedExtras = m_previewExtras;
     }
     // The check reads the target the restore has just written, which every
     // other reader keeps off until the restore is done (#342).
@@ -908,8 +914,7 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     // The writing takes a while, and so does the comparing before it: asked
     // on the worker, of the system itself. Of a drive that is gone the
     // restore itself says so (lookAtTarget()).
-    options.targetRefusal = [picked = confirmed ? EditSessionRegistry::instance()->stickIdentityAt(targetRoot)
-                                                : m_analyzedTarget,
+    options.targetRefusal = [picked = m_analyzedTarget,
                              targetRoot, label = QString::fromStdString(options.targetLabel)] {
         return targetRefusal(picked, EditSessionRegistry::freshStickIdentityAt(targetRoot), label, TargetPickedIn::DriveList)
             .toStdString();
@@ -981,15 +986,6 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
         }
         return result;
     }));
-}
-
-void RestoreStickBackupController::restoreAnyway(const QString &targetRoot, bool exact, bool checkEveryFile)
-{
-    // Consumed by exactly the next restore() call, which is this one. A
-    // later restore() -- including the retry after a lock refusal --
-    // checks the drive again.
-    m_targetChangeConfirmed = true;
-    restore(targetRoot, exact, checkEveryFile);
 }
 
 void RestoreStickBackupController::cancel()
@@ -1282,6 +1278,18 @@ void RestoreStickBackupController::onRestoreFinished()
         setErrorMessage(result->refusal);
         emit actionFeedback(result->refusal, true, QString());
         emit outcome(QStringLiteral("failed"), result->refusal, 0);
+        return;
+    }
+    if (result->summary.extrasNotConfirmed > 0) {
+        // Files came onto the drive after the number was shown. Nothing was
+        // written: the drive is looked at again, and then the page asks again
+        // with the new number (confirmAgain()).
+        m_confirmAgainFor = m_restoreTarget;
+        emit outcome(QStringLiteral("failed"),
+                     QStringLiteral("Nothing was restored: files were added to the drive, or changed on it, after you "
+                                    "confirmed. Open Restore a Stick Backup and confirm the new number."),
+                     0);
+        analyze(m_restoreTarget);
         return;
     }
     applySummary(result->summary);

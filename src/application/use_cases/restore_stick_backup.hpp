@@ -91,6 +91,14 @@ struct RestoreExtraStamp {
     bool operator==(const RestoreExtraStamp &) const = default;
 };
 
+// What on a target is not in the backup, as a look at it found it: every
+// path (stick-relative, files and folders), and the size and time of each
+// file. A preview's is what the person is shown the number of (#631).
+struct RestoreExtras {
+    std::set<std::string> paths;
+    std::map<std::string, RestoreExtraStamp> stamps;
+};
+
 // What is known of a flush that failed on this stick before (#532). The
 // system reports a lost write once and keeps the files in its memory, where
 // they read well until the stick is unplugged: only then can anybody tell
@@ -168,6 +176,16 @@ struct RestoreOptions
     // that differs now was changed since, by a player or a computer, and
     // is kept and named in RestoreSummary::keptChangedAfterStop.
     std::map<std::string, RestoreExtraStamp> removableExtraStamps;
+    // Exact only. Set: what the person confirmed the removal of
+    // (RestorePreview::extrasSeen). When the target holds a file that is not
+    // in the backup and not in this, or that changed since, nothing is
+    // written and RestoreSummary::extrasNotConfirmed says how many, so that
+    // the number can be shown and asked about again (#631).
+    std::optional<RestoreExtras> confirmedExtras;
+    // Preview only. Set: what counts as extra is what this stick does not
+    // have, not what the backup lacks. A clone's backup is brought up to
+    // this stick before anything is removed (#631).
+    std::filesystem::path extrasMissingFrom;
     std::function<void(const RestoreProgress &)> onProgress;
     RestoredLibraryCheck libraryCheck;
     // The label the target stick carries. A Denon player mounts a stick
@@ -252,6 +270,7 @@ struct RestorePreview
     // On the target, not in the backup (removed only in exact mode). Without
     // the databases that are held back, which no restore removes.
     std::size_t extras = 0;
+    RestoreExtras extrasSeen;  // those `extras`: RestoreOptions::confirmedExtras
     std::vector<std::pair<std::string, std::string>> rejected;  // entry name, reason
     bool targetHasEngineLibrary = false;
     std::optional<std::uint64_t> freeBytesAtTarget;  // none: could not be measured
@@ -435,6 +454,9 @@ struct RestoreSummary
     // backup, as this run found them before writing anything. Unset when
     // the run stopped before it looked, or in Overlay.
     std::optional<std::vector<std::string>> extrasFound;
+    // Exact with RestoreOptions::confirmedExtras: so many files on the target
+    // that are not in the backup were not confirmed. Nothing was written.
+    std::size_t extrasNotConfirmed = 0;
     // Exact with RestoreOptions::removableExtras: what was kept because it
     // was not on the target when the earlier run stopped. A folder that
     // holds a kept file is named by that file, not by itself. Not a
@@ -539,6 +561,11 @@ public:
     // file directly inside the directory, named .zip.
     static int countArchives(const std::filesystem::path &directory);
     static RestorePreview preview(const RestoreOptions &options);
+    // What the target has that the stick at `stickRoot` has not, without a
+    // backup to plan from: a first clone. Empty when that stick cannot be
+    // read.
+    static RestoreExtras extrasMissingFrom(const std::filesystem::path &stickRoot, const std::filesystem::path &targetRoot,
+                                           const CancellationToken &cancel);
     static RestoreSummary execute(const RestoreOptions &options, ProgressReporter &reporter = NullProgressReporter::instance());
 };
 

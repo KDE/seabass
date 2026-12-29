@@ -66,7 +66,6 @@ TestCase {
             function refreshKnownBackups() {}
             function analyze(mountPoint) { analyzeCalls = analyzeCalls.concat([mountPoint]); }
             function restore(mountPoint, exact, checkEveryFile) { lastRestore = {mountPoint: mountPoint, exact: exact, checkEveryFile: checkEveryFile}; }
-            function restoreAnyway(mountPoint, exact, checkEveryFile) {}
             function retryLockedAction() {}
             function cancel() { cancelCalls += 1; }
             function clearResult() { result = ({}); errorMessage = ""; statusMessage = ""; clearCalls += 1; }
@@ -165,8 +164,6 @@ TestCase {
             refreshKnownBackups: function() {},
             analyze: function(mountPoint) { this.analyzeCalls.push(mountPoint); },
             restore: function(mountPoint, exact, checkEveryFile) { this.lastRestore = {mountPoint: mountPoint, exact: exact, checkEveryFile: checkEveryFile}; },
-            lastRestoreAnyway: null,
-            restoreAnyway: function(mountPoint, exact, checkEveryFile) { this.lastRestoreAnyway = {mountPoint: mountPoint, exact: exact, checkEveryFile: checkEveryFile}; },
             cancel: function() {},
             clearCalls: 0,
             clearResult: function() { this.result = {}; this.clearCalls += 1; },
@@ -744,35 +741,48 @@ TestCase {
     }
 
     // The drive at the restore target changed between the preview and the
-    // confirm. Nothing has been written, and the dialog's default is Cancel:
-    // the highlighted button, and what Return does. Only "Restore Anyway"
-    // goes on, and it goes through restoreAnyway(), never a plain restore()
-    // that would check the drive again and ask again.
-    function test_changedDriveDialogDefaultsToCancel() {
-        var page = makePage([makeDisk({})]);
-        var dialog = findChild(page, "targetChangedDialog");
+    // confirm. Nothing has been written, and nothing is written from the
+    // dialog: it offers only to look at the drive that is there now (#631).
+    function test_changedDriveIsLookedAtAgainNeverRestored() {
+        const page = makePage([makeDisk({})]);
+        const dialog = findChild(page, "targetChangedDialog");
         verify(dialog !== null, "a changed drive must raise a dialog");
         dialog.targetRoot = "/media/STICK";
-        dialog.exact = true;
         dialog.open();
         tryVerify(function() { return dialog.visible; });
-        // Waited for: MessageDialog assigns the default button when it
-        // opens, after DialogButtonBox has written its own highlight.
-        tryCompare(findChild(page, "cancelChangedTargetButton"), "highlighted", true);
-        tryCompare(findChild(page, "restoreAnywayButton"), "highlighted", false);
-        dialog.reject();
+        const analyzed = page.controller.analyzeCalls.length;
+        findChild(page, "cancelChangedTargetButton").clicked();
         tryVerify(function() { return !dialog.visible; });
-        compare(page.controller.lastRestoreAnyway, null, "cancelling must not restore");
-        compare(page.controller.lastRestore, null);
+        compare(page.controller.analyzeCalls.length, analyzed);
 
         dialog.open();
         tryVerify(function() { return dialog.visible; });
-        findChild(page, "restoreAnywayButton").clicked();
-        verify(page.controller.lastRestoreAnyway !== null, "Restore Anyway must go on");
-        compare(page.controller.lastRestoreAnyway.mountPoint, "/media/STICK");
-        compare(page.controller.lastRestoreAnyway.exact, true);
-        compare(page.controller.lastRestoreAnyway.checkEveryFile, false);
-        compare(page.controller.lastRestore, null, "and must not loop back into a checking restore()");
+        findChild(page, "lookAgainButton").clicked();
+        compare(page.controller.analyzeCalls.length, analyzed + 1);
+        compare(page.controller.analyzeCalls[analyzed], "/media/STICK");
+        compare(page.controller.lastRestore, null, "nothing is restored onto a drive nobody looked at");
+    }
+
+    // Files came onto the drive after the number was confirmed: the dialog
+    // comes back by itself, says so, and needs the name typed again (#631).
+    function test_confirmAgainOpensTheDialogAndSaysWhy() {
+        const page = makePage([makeDisk({hasDjLibrary: true})]);
+        page.exact = true;
+        const dialog = findChild(page, "confirmDialog");
+        page.confirmAgain("/media/OTHER");
+        compare(dialog.visible, false, "another drive is selected by now");
+        page.confirmAgain("/media/STICK");
+        tryVerify(function() { return dialog.visible; });
+        const note = findChild(page, "askedAgainNote");
+        compare(note.visible, true);
+        verify(note.text.indexOf("Nothing was restored yet") === 0);
+        compare(findChild(page, "restoreAcceptButton").enabled, false);
+        dialog.reject();
+        tryVerify(function() { return !dialog.visible; });
+        dialog.open();
+        tryVerify(function() { return dialog.visible; });
+        compare(note.visible, false, "an ordinary confirmation says nothing of it");
+        dialog.close();
     }
 
     // A target that already holds a DJ library: the exact label must be

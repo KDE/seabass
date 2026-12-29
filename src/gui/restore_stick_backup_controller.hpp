@@ -170,9 +170,6 @@ public:
     // (same size and time as in the backup), not only after read errors
     // on this stick (#407).
     Q_INVOKABLE void restore(const QString &targetRoot, bool exact, bool checkEveryFile = false);
-    // restore(), after the user was told the drive at targetRoot is not the
-    // one the preview was worked out for, and chose to go on anyway.
-    Q_INVOKABLE void restoreAnyway(const QString &targetRoot, bool exact, bool checkEveryFile = false);
     // Why a restore of the chosen backup onto `targetRoot` may not start
     // now because a Clone or an Update copies from a stick it touches
     // (#342): the stick restored to, the stick the backup lies on, or the
@@ -271,8 +268,12 @@ signals:
     void outcome(const QString &kind, const QString &message, int unread);
     // restore() found a different drive at targetRoot than the one
     // analyze() previewed -- swapped between preview and confirm. Nothing
-    // was written. restoreAnyway() proceeds.
-    void targetChangedSinceAnalysis(const QString &targetRoot, bool exact);
+    // was written; the drive that is there now has to be previewed first.
+    void targetChangedSinceAnalysis(const QString &targetRoot);
+    // An exact restore onto targetRoot wrote nothing, because files it would
+    // have removed came there after their number was shown (#631). The
+    // preview has the new number by now: ask again.
+    void confirmAgain(const QString &targetRoot);
     // Bytes reached the stick, so whatever any other page read off it is
     // now wrong. The catalog cache is invalidated here, but invalidating
     // a cache only stops the old answer being handed out again -- nothing
@@ -321,8 +322,11 @@ private:
     // The same drive as the system tells sticks apart: asked for again by the
     // run itself, before it writes and before it removes (#626).
     application::StickIdentity m_analyzedTarget;
-    // Set by restoreAnyway() for exactly one restore() call.
-    bool m_targetChangeConfirmed = false;
+    // What an exact restore would remove from that drive, as the preview
+    // counted it: what the person confirms (#631).
+    application::RestoreExtras m_previewExtras;
+    // The drive the next preview is followed by confirmAgain() for.
+    QString m_confirmAgainFor;
     DirectWriteHold m_writeHold;
     // While a restore reads a backup whose library it does not hold (the
     // backup is not on that library's stick): a Clone or an Update from
