@@ -54,7 +54,7 @@ struct Job
     }
 };
 
-bool near(int shown, double truth, double share)
+bool within(int shown, double truth, double share)
 {
     return shown >= 0 && std::fabs(shown - truth) <= share * truth + 10.0;
 }
@@ -88,7 +88,7 @@ int main()
         job.nextAt = job.now;
         job.runFor(20000, [](std::int64_t) { return 2000; });
         const double truth = (job.total - job.done) * 2.0;
-        CHECK(near(job.est.etaSeconds(), truth, 0.15), "the slow phase gets its own pace");
+        CHECK(within(job.est.etaSeconds(), truth, 0.15), "the slow phase gets its own pace");
     }
 
     // Steps of 40 seconds each (one slow track after another): a time
@@ -98,7 +98,7 @@ int main()
         job.runFor(130000, [](std::int64_t) { return 40000; });
         CHECK(job.done == 3, "three slow steps");
         const double truth = (job.total - job.done) * 40.0 - 10.0;
-        CHECK(near(job.est.etaSeconds(), truth, 0.15), "slow steps have a pace");
+        CHECK(within(job.est.etaSeconds(), truth, 0.15), "slow steps have a pace");
     }
 
     // Steps alternating 1 s and 3 s: the time falls, changes at most every
@@ -132,7 +132,7 @@ int main()
             previous = eta;
         }
         CHECK(first > 0 && previous < first - 100, "and it falls");
-        CHECK(near(previous, (job.total - job.done) * 2.0, 0.15), "and it ends near the truth");
+        CHECK(within(previous, (job.total - job.done) * 2.0, 0.15), "and it ends near the truth");
         CHECK(changes > 0, "and it does change");
     }
 
@@ -147,7 +147,7 @@ int main()
         CHECK(job.est.etaSeconds() == -1, "unknown while one step hangs");
         job.runFor(30000, [](std::int64_t) { return 1000; });
         CHECK(job.est.etaSeconds() > 0, "back when steps come again");
-        CHECK(near(job.est.etaSeconds(), (job.total - job.done) * 1.0, 0.15), "at the pace after the hang, not with it");
+        CHECK(within(job.est.etaSeconds(), (job.total - job.done) * 1.0, 0.15), "at the pace after the hang, not with it");
     }
 
     // Above a day: never shown.
