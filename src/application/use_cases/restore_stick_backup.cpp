@@ -2096,10 +2096,21 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
             }
             // A directory goes only if it is empty by now, which the
             // deepest-first order above has seen to.
+            // removeEntry() says yes to a name that is not there, which is
+            // every name once the drive went: only what was there and goes
+            // while the drive stays was removed (#631).
+            std::error_code thereEc;
+            const bool wasThere = fs::symlink_status(longPathSafe(target), thereEc).type() != fs::file_type::not_found;
+            if (restoreBeforeRemovingExtraHookForTesting) {
+                restoreBeforeRemovingExtraHookForTesting(target);
+            }
             std::string failure;
-            const bool removed = infrastructure::removeEntry(target, failure);
+            const bool removed = !targetGone() && infrastructure::removeEntry(target, failure);
+            if (targetGone()) {
+                return endWithTargetGone();
+            }
             if (removed) {
-                ++summary.extrasRemoved;
+                summary.extrasRemoved += wasThere ? 1 : 0;
             } else {
                 summary.warnings.push_back(extra + ": could not remove: " + failure);
             }
