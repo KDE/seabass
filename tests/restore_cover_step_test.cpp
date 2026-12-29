@@ -670,6 +670,9 @@ void pulledBetweenTwoLogs()
 void aFlushThatFailsLeavesNoRecord()
 {
     Case c("flush_fails");
+    // The target is a stick here, and folders are made only on one: a
+    // plain folder has to hold a library for that (paths::isStickRoot()).
+    fs::create_directories(c.target / "PIONEER");
     const auto noted = [&c] { return stick_backup::readRestoredDatabases(c.target).count(Database) == 1; };
     const auto restore = [&c](std::optional<EarlierFailedFlush> earlier, bool fails) {
         RestoreOptions options;
@@ -689,6 +692,7 @@ void aFlushThatFailsLeavesNoRecord()
         return summary;
     };
     expect(restore({}, true).flushFailed && !noted(), "the last flush fails: nothing is noted");
+    require(fs::is_regular_file(c.target / Database), "the library was written all the same");
     restore(EarlierFailedFlush{}, false);
     expect(!noted(), "nor by the next restore, the stick not unplugged");
     expect(restore(EarlierFailedFlush{true, false}, false).status == RestoreSummary::Status::Restored && noted(),
