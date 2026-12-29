@@ -2038,6 +2038,13 @@ add_test(NAME engine_playlists_test COMMAND engine_playlists_test
     ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
 set_tests_properties(engine_playlists_test PROPERTIES LABELS "integration")
 
+# Another program writes while the playlists are read (#643).
+add_executable(engine_playlist_gone_test tests/engine_playlist_gone_test.cpp)
+target_include_directories(engine_playlist_gone_test PRIVATE src)
+target_link_libraries(engine_playlist_gone_test PRIVATE seabass_core SQLite::SQLite3 Threads::Threads)
+add_test(NAME engine_playlist_gone_test COMMAND engine_playlist_gone_test)
+set_tests_properties(engine_playlist_gone_test PROPERTIES LABELS "integration")
+
 # The Linux formatter only builds into seabass_core on Linux, but the value
 # this pins is one a second operating system has to agree with -- that is the
 # whole point of it -- so the test compiles the source directly and runs

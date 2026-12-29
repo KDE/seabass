@@ -995,6 +995,7 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracks()
             collectPlaylistMemberships(root, "", playlistsByTrackId);
         }
     } catch (const std::exception &e) {
+        failOnLock(e);  // another program writes: no damage, and nothing to keep
         m_playlistsUnread = e.what();
         if (m_playlistsUnread.empty()) {
             m_playlistsUnread = "unknown error";
