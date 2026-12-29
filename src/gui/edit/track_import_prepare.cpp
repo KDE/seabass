@@ -16,8 +16,11 @@
 #include <mutex>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <optional>
+#include <string>
+#include <unordered_map>
 
 #include "application/path_key.hpp"
 #include "application/playlist_name_rule.hpp"
@@ -81,6 +84,50 @@ bool sameBytes(const std::string &a, const std::string &b, const application::Ca
         }
     }
 }
+
+// sameBytes() for a whole plan. Every two files of one size are compared,
+// and a folder of takes or stems of one length is many of them: each file's
+// start is read once and its hash kept, and only two that start alike are
+// read against each other. Fifteen hundred files of one size were over a
+// million reads before.
+class SameBytes
+{
+public:
+    explicit SameBytes(const application::CancellationToken &cancel) : m_cancel(cancel) {}
+
+    bool operator()(const std::string &a, const std::string &b)
+    {
+        if (m_cancel.cancelled()) {
+            return false;
+        }
+        const std::optional<std::size_t> one = startOf(a);
+        const std::optional<std::size_t> other = startOf(b);
+        return one && other && *one == *other && sameBytes(a, b, m_cancel);
+    }
+
+private:
+    // None when the file cannot be read; it is tried again the next time.
+    std::optional<std::size_t> startOf(const std::string &file)
+    {
+        if (const auto known = m_starts.find(file); known != m_starts.end()) {
+            return known->second;
+        }
+        std::ifstream in(longPathSafe(pathFromUtf8(file)), std::ios::binary);
+        if (!in) {
+            return std::nullopt;
+        }
+        std::string start(1 << 16, '\0');
+        in.read(start.data(), static_cast<std::streamsize>(start.size()));
+        if (in.bad()) {
+            return std::nullopt;
+        }
+        start.resize(static_cast<std::size_t>(in.gcount()));
+        return m_starts.emplace(file, std::hash<std::string>{}(start)).first->second;
+    }
+
+    const application::CancellationToken &m_cancel;
+    std::unordered_map<std::string, std::size_t> m_starts;
+};
 
 std::uint64_t sizeOf(const fs::path &file)
 {
@@ -581,7 +628,8 @@ PlannedImport planOn(const ImportRequest &request, const application::Cancellati
     report(ImportProgress::Step::Check, 0, 0, {});
     domain::ImportPlanTools tools;
     tools.pathKey = [](const std::string &path) { return application::normalizedPathKey(path); };
-    tools.sameBytes = [&cancel](const std::string &a, const std::string &b) { return sameBytes(a, b, cancel); };
+    SameBytes sameBytesOf(cancel);
+    tools.sameBytes = [&sameBytesOf](const std::string &a, const std::string &b) { return sameBytesOf(a, b); };
     tools.composed = [](const std::string &path) { return application::composedPathSpelling(path); };
     domain::ImportChoices choices;
     choices.importAnyway = request.importAnyway;
