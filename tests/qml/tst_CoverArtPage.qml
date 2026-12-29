@@ -382,6 +382,8 @@ TestCase {
         button.clicked();
         verify(controller.statusMessage.indexOf("Staged copying the covers of " + compared + " track(s)") === 0,
                "only the compared ones: " + controller.statusMessage);
+        // The next case has a stick of the same name, and so the same changes.
+        EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(testCase.playerStickLibrary)).discard();
     }
 
     // #641: the stick has a picture with each link's number, and nothing
