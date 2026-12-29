@@ -43,6 +43,7 @@ public:
     QString verb() const override;
     QStringList formatsTouched() const override;
     QStringList targetPaths() const override { return {m_enginePath}; }
+    std::vector<NumberedRow> rowsByNumber() const override;
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     ChangeOutcome apply(SaveContext &ctx) override;
 

@@ -659,6 +659,50 @@ void addCuesOnAScratchCopy()
     check(stored(lib, "Gone") == gone, "nothing of the refused row is written");
 }
 
+// Row 1 of another stick's library, or of this one written anew, is another
+// song (#626). What was staged for the file the page showed goes onto no
+// other: not a cue, and not a sync onto a row that has no cues, which looks
+// like any other row without cues. A row spelled in other letters is the
+// same file, and a cue staged without a file is as before.
+void rowIsAnotherSongNow()
+{
+    const auto shown = [](const Library &lib, const std::string &title, int pad, const std::string &file) {
+        return std::make_shared<gui::AddCueChange>(
+            QStringLiteral("engine"), lib.path(), QString::fromStdString(lib.id(title)), 1000.0, QStringLiteral("hot"), pad,
+            QString(), QString(), false, 0.0, QStringLiteral("Shown"), QString::fromStdString(file));
+    };
+    const Library lib = makeLibrary("another_song", {{"Source", File::At48k, 48000.0, {{3, 96000.0}}},
+                                                     {"Other", File::At48k, 48000.0, {{1, 48000.0}}},
+                                                     {"Bare", File::At48k, 48000.0, {}},
+                                                     {"Same", File::At48k, 48000.0, {}},
+                                                     {"Untold", File::At48k, 48000.0, {}}});
+    const auto other = stored(lib, "Other");
+    const auto bare = stored(lib, "Bare");
+    const std::string elsewhere = pathToUtf8(lib.root / "Contents" / "Shown.wav");
+    domain::SyncPlan plan;
+    plan.kind = domain::SyncPlan::Kind::AOnly;
+    plan.direction = domain::SyncPlan::Direction::ToB;
+    plan.match.trackA = asRead(lib, "Source");
+    plan.match.trackB = asRead(lib, "Bare");
+    plan.match.trackB.filePath = elsewhere;
+    plan.cuesToApply = plan.match.trackA.cues;
+    const auto sync = std::make_shared<gui::SyncPlanChange>(QString(), lib.path(), plan, 1);
+    sync->setCheckTargetAsRead(true);
+    const auto cue = shown(lib, "Other", 2, elsewhere);
+    const auto result = save(lib,
+                             {cue, sync, shown(lib, "Same", 2, pathToUtf8(lib.root / "Contents" / "SAME.wav")),
+                              shown(lib, "Untold", 2, {})},
+                             "a row that is another song now");
+    check(stored(lib, "Other") == other, "Add Cue puts nothing onto another song's row");
+    check(stored(lib, "Bare") == bare, "Sync puts nothing onto another song's row without cues");
+    check(result.leftAloneIds == QStringList({cue->id(), sync->id()}) && result.notedIds == result.leftAloneIds,
+          "those two are left alone: " + result.leftAloneIds.join(QStringLiteral(", ")).toStdString());
+    check(notesSay(result, {"Not written", "is another track now", "choose anew"}),
+          "the summary says why and what to do: " + notesOf(result));
+    checkPad(lib, "Same", 2, 48000.0, "the same file in other letters gets its cue");
+    checkPad(lib, "Untold", 2, 48000.0, "a cue staged without a file lands as before");
+}
+
 // Read from the app's catalog, scanned while the file could not be read.
 void addCueAfterTheFileCameBack()
 {
@@ -1332,6 +1376,7 @@ int main(int argc, char **argv)
         {"the look before Save at a rate nobody knows", lookBeforeSaveAtAnUnknownRate},
         {"Add Cue on a scratch copy", addCuesOnAScratchCopy},
         {"Add Cue after a guess", addCueAfterTheFileCameBack},
+        {"a row that is another song now", rowIsAnotherSongNow},
         {"Restore Metadata after a guess", restoreAfterTheFileCameBack},
         {"Restore Metadata of a cue the row has", restoreOfACueTheRowHas},
         {"a cue out without a rate", removeWithoutARate},

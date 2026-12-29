@@ -1109,4 +1109,9 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
     return ChangeOutcome::success();
 }
 
+std::vector<PendingChange::NumberedRow> RestoreMetadataChange::rowsByNumber() const
+{
+    return {{m_format.toStdString(), m_path.toStdString(), m_sourceId.toStdString(), m_proposal.stickTrack.filePath}};
+}
+
 }  // namespace seabass::gui

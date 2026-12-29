@@ -661,6 +661,13 @@ int main()
         const Track &a = unrated[0];
         const Track &b = unrated[1];
         const Track &aElsewhere = unrated[2];
+        // Another row given a's path, to be a's second piece: a save would
+        // leave it alone, as its row names a file of its own (#626).
+        struct OnMadeUpPath : RestoreMetadataChange
+        {
+            using RestoreMetadataChange::RestoreMetadataChange;
+            std::vector<NumberedRow> rowsByNumber() const override { return {}; }
+        };
         CancellationToken token;
         std::vector<std::shared_ptr<PendingChange>> changes = {
             std::make_shared<CancelsAfterApply>(
@@ -673,7 +680,7 @@ int main()
                                                         restoreOf(b, b.filePath))),
             std::make_shared<OwnedChange>(
                 QStringLiteral("test"),
-                std::make_unique<RestoreMetadataChange>("rekordbox", root, QString::fromStdString(aElsewhere.sourceId),
+                std::make_unique<OnMadeUpPath>("rekordbox", root, QString::fromStdString(aElsewhere.sourceId),
                                                         restoreOf(aElsewhere, a.filePath))),
         };
         auto &noProgress = seabass::application::NullProgressReporter::instance();

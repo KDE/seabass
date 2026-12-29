@@ -82,6 +82,10 @@ struct SaveLoopResult
     // else than they were chosen on (LeftAloneReason::ChangedSinceStaged):
     // their page can offer them again. Never one of damagedRowIds.
     QStringList changedSinceStagedIds;
+    // The part of leftAloneIds the loop itself left alone and named in a
+    // note: a row that names another file now (PendingChange::
+    // rowsByNumber()). As PendingChange::notesWhyLeftAlone() for the summary.
+    QStringList notedIds;
     // The change that failed, if any (it and everything after it stay
     // pending). When writing the rows the changes before had held for
     // export.pdb failed (SaveContext::landHeldWrites()), the last of those

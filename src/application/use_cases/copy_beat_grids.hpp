@@ -33,6 +33,8 @@ struct BeatGridCopyItem
 {
     std::string rekordboxTrackId;
     std::string engineTrackId;
+    // The Engine row's file, absolute; empty when the caller has not said.
+    std::string engineFilePath;
     std::string title;
     std::string artist;
     // rekordbox's file, from the stick root, '/'-separated; empty when it

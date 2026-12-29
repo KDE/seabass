@@ -86,6 +86,7 @@ public:
     QStringList formatsTouched() const override;
     bool opensExportPdb() const override { return formatsTouched().contains(QLatin1String("rekordbox")); }
     QStringList targetPaths() const override { return {m_rekordboxPath, m_enginePath}; }
+    std::vector<NumberedRow> rowsByNumber() const override;
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     // The analysis rider's (#471): it keeps the Engine analysis as the
     // original only when none is kept yet.

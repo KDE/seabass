@@ -48,6 +48,7 @@ public:
     QStringList formatsTouched() const override;
     bool opensExportPdb() const override { return formatsTouched().contains(QLatin1String("rekordbox")); }
     QStringList targetPaths() const override { return {m_path}; }
+    std::vector<NumberedRow> rowsByNumber() const override;
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     // The cues and the rating it puts back, for a rekordbox or OneLibrary
     // track. The comment is not recorded: the baseline has no origin for

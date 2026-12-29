@@ -488,4 +488,18 @@ ChangeOutcome RepairIssueChange::apply(SaveContext &ctx)
     return ChangeOutcome::success();
 }
 
+std::vector<PendingChange::NumberedRow> RepairIssueChange::rowsByNumber() const
+{
+    const QString format = issueFormat(m_issue);
+    std::vector<NumberedRow> rows;
+    if (m_issue.survivor) {
+        rows = numberedRowsOf(*m_issue.survivor, format, m_path);
+    }
+    for (const domain::Track &broken : m_issue.brokenGroup) {
+        const auto more = numberedRowsOf(broken, format, m_path);
+        rows.insert(rows.end(), more.begin(), more.end());
+    }
+    return rows;
+}
+
 }  // namespace seabass::gui

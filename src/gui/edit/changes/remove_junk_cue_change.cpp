@@ -15,6 +15,7 @@
 
 #include "domain/junk_cue.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
+#include "gui/edit/changes/staged_track_check.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
@@ -311,6 +312,11 @@ ChangeOutcome RemoveJunkCueChange::apply(SaveContext &ctx)
     }
     ctx.log().record("junk-cue: removed " + std::to_string(cuesNow.size() - remainingCues.size()) + " cue(s) from \"" + m_track.title + "\" (id=" + m_track.sourceId + ")");
     return ChangeOutcome::success();
+}
+
+std::vector<PendingChange::NumberedRow> RemoveJunkCueChange::rowsByNumber() const
+{
+    return numberedRowsOf(m_track, QString::fromStdString(m_track.format), m_path);
 }
 
 }  // namespace seabass::gui

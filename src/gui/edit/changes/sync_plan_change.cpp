@@ -720,4 +720,17 @@ ChangeOutcome SyncPlanChange::apply(SaveContext &ctx)
     return ChangeOutcome::success();
 }
 
+std::vector<PendingChange::NumberedRow> SyncPlanChange::rowsByNumber() const
+{
+    std::vector<NumberedRow> rows;
+    if (m_rider) {
+        rows = m_rider->rowsByNumber();
+    }
+    for (const domain::Track *side : {&target(), &source()}) {
+        rows.push_back({side->format, (side->format == "engine" ? m_enginePath : m_rekordboxPath).toStdString(),
+                        side->sourceId, side->filePath});
+    }
+    return rows;
+}
+
 }  // namespace seabass::gui

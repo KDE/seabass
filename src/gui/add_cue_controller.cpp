@@ -81,7 +81,8 @@ void AddCueController::attachSession(const QString &format, const QString &path)
 
 void AddCueController::addCue(const QString &format, const QString &path, const QString &sourceId, double positionMs,
                                const QString &kind, int hotCueNumber, const QString &color, const QString &comment,
-                               bool isLoop, double loopEndMs, const QString &trackTitle)
+                               bool isLoop, double loopEndMs, const QString &trackTitle,
+                               const QString &trackFilePath)
 {
     setErrorMessage({});
     setStatusMessage({});
@@ -130,7 +131,7 @@ void AddCueController::addCue(const QString &format, const QString &path, const 
     }
 
     auto change = std::make_unique<AddCueChange>(format, path, sourceId, positionMs, kind, hotCueNumber, color, comment,
-                                                 isLoop, loopEndMs, trackTitle);
+                                                 isLoop, loopEndMs, trackTitle, trackFilePath);
     QString changeId = change->id();
     QString description = change->description();
     QVariantMap summary = change->summary();

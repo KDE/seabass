@@ -27,6 +27,7 @@
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "infrastructure/stick_layout.hpp"
 
 namespace seabass::gui
 {
@@ -524,6 +525,25 @@ SinceStaged cuesSinceStaged(SaveContext &ctx, const std::string &catalogPath, co
 QString chooseAnewAdvice()
 {
     return QStringLiteral("Look at it again on this page and choose anew.");
+}
+
+std::vector<PendingChange::NumberedRow> numberedRowsOf(const domain::Track &track, const QString &format,
+                                                       const QString &path)
+{
+    std::vector<PendingChange::NumberedRow> rows;
+    if (track.isUnreferenced) {
+        return rows;
+    }
+    const std::string own = format.toStdString();
+    const std::string library = path.toStdString();
+    if (track.catalogRows.empty()) {
+        rows.push_back({own, library, track.sourceId, track.filePath});
+    }
+    for (const domain::CatalogRowRef &ref : track.catalogRows) {
+        rows.push_back({ref.format, ref.format == own ? library : infrastructure::catalogPathFor(ref.format, library),
+                        ref.sourceId, track.filePath});
+    }
+    return rows;
 }
 
 SinceStaged whyCuesNotAsRead(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row,

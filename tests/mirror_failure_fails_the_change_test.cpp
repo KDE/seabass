@@ -143,6 +143,16 @@ Track withAPathTheMirrorDoesNotKnow(const Track &real, const std::string &name)
     return track;
 }
 
+// A change on such a track: the save would leave it alone, as its row in
+// export.pdb names another file than the made-up one (#626).
+template <typename Change>
+class OnMadeUpPaths : public Change
+{
+public:
+    using Change::Change;
+    std::vector<PendingChange::NumberedRow> rowsByNumber() const override { return {}; }
+};
+
 // What the stick says is waiting to be deleted. Kept beside the stick's
 // own Seabass folder rather than inside PIONEER, so snapshot() above
 // cannot see it -- and a clean-up writes a line here per copy it
@@ -514,7 +524,7 @@ int main()
     // both used to be decided by one exception type doing two jobs.
     auto cleanupChange = [](const fs::path &root, const Track &survivor, const std::vector<Track> &doomed,
                             bool withAnExtraCue) {
-        return std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"),
+        return std::make_shared<OnMadeUpPaths<CleanupGroupChange>>(QStringLiteral("rekordbox"),
                                                     seabass::gui::pathToQString(root),
                                                     cleanupPlan(survivor, doomed, withAnExtraCue), 1);
     };
@@ -610,7 +620,7 @@ int main()
         assert(catalogNeedsMergedCues(plan, "rekordbox") && "the group would write cues onto the copy it keeps");
         const auto before = snapshot(root);
         const std::string pendingBefore = pendingDeletionBytes(root);
-        const auto held = std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"),
+        const auto held = std::make_shared<OnMadeUpPaths<CleanupGroupChange>>(QStringLiteral("rekordbox"),
                                                                seabass::gui::pathToQString(root), plan, 1);
         const SaveLoopResult result = runOne(root, held);
 
@@ -944,7 +954,7 @@ int main()
         issue.survivor = pair[0];
         issue.brokenGroup = {withAPathTheMirrorDoesNotKnow(pair[1], "broken")};
         const SaveLoopResult result =
-            runOne(root, std::make_shared<RepairIssueChange>(seabass::gui::pathToQString(root), issue, 1));
+            runOne(root, std::make_shared<OnMadeUpPaths<RepairIssueChange>>(seabass::gui::pathToQString(root), issue, 1));
         assertNotLeftAlone("repair-unlisted-broken", result);
 
         if (!result.error.isEmpty()) {
@@ -988,7 +998,7 @@ int main()
         extra.positionMs = 24680.0;
         heldIssue.survivorCues.push_back(extra);
         const auto ordinary = std::make_shared<RepairIssueChange>(seabass::gui::pathToQString(root), ordinaryIssue, 2);
-        const auto held = std::make_shared<RepairIssueChange>(seabass::gui::pathToQString(root), heldIssue, 2);
+        const auto held = std::make_shared<OnMadeUpPaths<RepairIssueChange>>(seabass::gui::pathToQString(root), heldIssue, 2);
         const SaveLoopResult result = runMany(root, {held, ordinary});
 
         const std::string notes = result.notes.join(QStringLiteral(" | ")).toStdString();

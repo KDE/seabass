@@ -2516,7 +2516,7 @@ void LibraryEditSession::onSaveFinished()
                     damagedRowUnits += change->unitsWritten();
                 } else if (leftAlone.count(change->id())) {
                     leftAloneUnits += change->unitsWritten();
-                    if (change->notesWhyLeftAlone()) {
+                    if (change->notesWhyLeftAlone() || result.notedIds.contains(change->id())) {
                         leftAloneNotedUnits += change->unitsWritten();
                     }
                 }

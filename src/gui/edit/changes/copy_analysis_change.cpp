@@ -1596,4 +1596,23 @@ ChangeOutcome EngineAnalysisChange::apply(SaveContext &ctx)
     return ChangeOutcome::success();
 }
 
+std::vector<PendingChange::NumberedRow> CopyAnalysisChange::rowsByNumber() const
+{
+    return {{"rekordbox", m_rekordboxPath.toStdString(), m_item.rekordboxTrackId, m_item.filePath},
+            {"engine", m_enginePath.toStdString(), m_item.engineTrackId, m_item.engineFilePath}};
+}
+
+std::vector<PendingChange::NumberedRow> SyncAnalysisChange::rowsByNumber() const
+{
+    // No Engine row yet: the save makes it and finds it by its file.
+    return {{m_track.rekordbox.format, m_rekordboxPath.toStdString(), m_track.rekordbox.sourceId,
+             m_track.rekordbox.filePath},
+            {"engine", m_enginePath.toStdString(), m_track.engineTrackId, m_track.engineFilePath}};
+}
+
+std::vector<PendingChange::NumberedRow> EngineAnalysisChange::rowsByNumber() const
+{
+    return {{"engine", m_enginePath.toStdString(), m_item.engineTrackId, m_item.engineFilePath}};
+}
+
 }  // namespace seabass::gui

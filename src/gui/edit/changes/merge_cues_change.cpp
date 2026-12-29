@@ -227,4 +227,9 @@ ChangeOutcome MergeCuesChange::apply(SaveContext &ctx)
     return ChangeOutcome::success();
 }
 
+std::vector<PendingChange::NumberedRow> MergeCuesChange::rowsByNumber() const
+{
+    return {{m_format.toStdString(), m_path.toStdString(), m_candidate.stickTrack.sourceId, m_candidate.stickTrack.filePath}};
+}
+
 }  // namespace seabass::gui

@@ -22,7 +22,8 @@ class AddCueChange : public PendingChange
 {
 public:
     AddCueChange(QString format, QString path, QString sourceId, double positionMs, QString kind, int hotCueNumber,
-                 QString color, QString comment, bool isLoop, double loopEndMs, QString trackTitle);
+                 QString color, QString comment, bool isLoop, double loopEndMs, QString trackTitle,
+                 QString trackFilePath = {});
 
     // The id of one staged on hot cue pad `pad` of a library's track.
     static QString idForPad(const QString &format, const QString &path, const QString &sourceId, int pad);
@@ -33,6 +34,7 @@ public:
     QString verb() const override;
     QStringList formatsTouched() const override;
     QStringList targetPaths() const override { return {m_path}; }
+    std::vector<NumberedRow> rowsByNumber() const override;
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
 
     // What the page shows for this staged cue, so it can draw the marker
@@ -64,6 +66,7 @@ private:
     bool m_isLoop;
     double m_loopEndMs;
     QString m_trackTitle;
+    QString m_trackFilePath;  // as the page showed it; empty: not known
 };
 
 }  // namespace seabass::gui

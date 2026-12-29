@@ -108,4 +108,9 @@ ChangeOutcome FillSampleRateChange::apply(SaveContext &ctx)
     return ChangeOutcome::success();
 }
 
+std::vector<PendingChange::NumberedRow> FillSampleRateChange::rowsByNumber() const
+{
+    return {{"engine", m_enginePath.toStdString(), std::to_string(m_entry.trackId), m_entry.trackFile}};
+}
+
 }  // namespace seabass::gui

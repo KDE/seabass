@@ -79,6 +79,7 @@ public:
     void beforeSave(SaveContext &ctx) override;
     QString refusalBeforeSave(SaveContext &ctx) override { return m_inner->refusalBeforeSave(ctx); }
     SourceStick sourceStick() const override { return m_inner->sourceStick(); }
+    std::vector<NumberedRow> rowsByNumber() const override { return m_inner->rowsByNumber(); }
     bool sharesHeldWrites() const override;
     bool doneByAnEarlierOne() const override { return m_inner->doneByAnEarlierOne(); }
     // The summary's count of tracks left alone with a note saying why

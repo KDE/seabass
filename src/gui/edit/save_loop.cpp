@@ -18,6 +18,7 @@
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/restore_backups_change.hpp"
 #include "gui/edit/changes/staged_track_check.hpp"
+#include "gui/edit/changes/track_rows.hpp"
 #include "infrastructure/undo_fingerprint.hpp"
 #include "gui/edit/changes/mark_rekordbox_imported_change.hpp"
 #include "gui/edit/format_write_session.hpp"
@@ -401,6 +402,46 @@ void settleAtTheEnd(const std::vector<std::shared_ptr<PendingChange>> &changes, 
 }
 }  // namespace
 
+namespace
+{
+// By change id: the library in which a row the change goes by the number of
+// (PendingChange::rowsByNumber()) names another file than the page showed
+// (#626). Asked before anything is written. A library that cannot be read,
+// and a row that is gone, are left to the change's own look.
+std::map<QString, std::string> onAnotherTracksRow(const std::vector<std::shared_ptr<PendingChange>> &changes,
+                                                  SaveContext &ctx)
+{
+    std::map<std::pair<std::string, std::string>, std::map<std::string, std::string>> filesOf;
+    std::map<QString, std::string> found;
+    for (const auto &change : changes) {
+        for (const PendingChange::NumberedRow &row : change->rowsByNumber()) {
+            if (row.catalog.empty() || row.sourceId.empty() || row.filePath.empty()) {
+                continue;
+            }
+            const auto [library, unread] = filesOf.try_emplace({row.format, row.catalog});
+            if (unread) {
+                try {
+                    for (auto &[id, file] : filesNamedNow(ctx, row.format, row.catalog)) {
+                        library->second.emplace(std::to_string(id), std::move(file));
+                    }
+                } catch (const std::exception &e) {
+                    ctx.log().record("save: the files of " + row.format + "'s rows were not compared: " + e.what());
+                }
+            }
+            const auto now = library->second.find(row.sourceId);
+            if (now == library->second.end() || application::samePath(now->second, row.filePath)) {
+                continue;
+            }
+            found.emplace(change->id(), row.format);
+            ctx.log().record("save: \"" + change->description().toStdString() + "\" was for " + row.filePath + ", but row "
+                             + row.sourceId + " of " + row.format + " is " + now->second + " now");
+            break;
+        }
+    }
+    return found;
+}
+}  // namespace
+
 SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &changes, SaveContext &ctx)
 {
     SaveLoopResult result;
@@ -767,6 +808,11 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         readRekordboxBeforeSave(ctx, baselineAtStart);
     }
 
+    std::map<QString, std::string> anotherTrack;
+    if (!stoppedLooking && !ctx.cancel().cancelled()) {
+        anotherTrack = onAnotherTracksRow(changes, ctx);
+    }
+
     size_t done = 0;
     // The unit keys of every change that landed (not of one left alone,
     // which wrote nothing), and once a cancel has arrived, which of the
@@ -776,6 +822,15 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     // The unit keys of a change skipped over a damaged Engine row: the rest
     // of its unit is skipped too.
     QStringList skippedUnitKeys;
+    // Those skipped as a row of the unit is another track's now: known
+    // before the first write, so nothing of such a unit lands.
+    QStringList anotherTrackKeys;
+    for (const auto &change : changes) {
+        if (anotherTrack.count(change->id())) {
+            anotherTrackKeys << change->unitKeys();
+        }
+    }
+    skippedUnitKeys << anotherTrackKeys;
     // Those of them skipped for a damaged row, not for an unknown sample
     // rate (#433), whose note says why.
     QStringList damagedUnitKeys;
@@ -845,14 +900,30 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                 finishesAUnit = changesACancelLetsLand(landedKeys, changes, index);
             }
         }
+        if (const auto other = anotherTrack.find(change->id()); other != anotherTrack.end()) {
+            if (cancelled) {
+                continue;  // still to do, as the others not reached
+            }
+            ctx.addSummaryNote(QStringLiteral("Not written: %1. That entry in %2 is another track now. %3")
+                                   .arg(change->description(), formatLabel(other->second), chooseAnewAdvice()));
+            result.appliedIds << change->id();
+            result.skippedIds << change->id();
+            result.leftAloneIds << change->id();
+            result.changedSinceStagedIds << change->id();
+            result.notedIds << change->id();
+            ctx.progress().tick(itemsTick(++done));
+            continue;
+        }
         // The rest of a unit whose change met a damaged Engine row (below)
         // is not applied either: a unit lands whole or not at all. Also
         // after a cancel: still staged without the part that met the row,
         // the next save would write these alone.
         if (sharesAKey(change->unitKeys(), skippedUnitKeys)) {
             const bool damaged = sharesAKey(change->unitKeys(), damagedUnitKeys);
+            const bool another = sharesAKey(change->unitKeys(), anotherTrackKeys);
             ctx.log().record("save: skipped \"" + change->description().toStdString()
-                             + (damaged ? "\": part of the same change as a damaged Engine row"
+                             + (another   ? "\": part of the same change as a row that is another track's now"
+                                : damaged ? "\": part of the same change as a damaged Engine row"
                                         : "\": part of the same change as an Engine row without a sample rate"));
             ctx.addSummaryNote(QStringLiteral("Not written either, part of the same change: %1")
                                    .arg(change->description()));
@@ -863,6 +934,9 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             result.leftAloneIds << change->id();
             if (damaged) {
                 result.damagedRowIds << change->id();
+            }
+            if (another) {
+                result.notedIds << change->id();
             }
             ctx.progress().tick(itemsTick(++done));
             continue;
@@ -1147,6 +1221,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         result.leftAloneIds.clear();
         result.damagedRowIds.clear();
         result.changedSinceStagedIds.clear();
+        result.notedIds.clear();
     }
     // Only when nothing actually failed: a warning saying "the changes are
     // applied, do not save again" beside an error that clears appliedIds

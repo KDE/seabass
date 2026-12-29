@@ -446,6 +446,21 @@ public:
         QString strongId;
     };
     virtual SourceStick sourceStick() const { return {}; }
+    // A library row this change finds by its number alone, and the file the
+    // page showed for it. Row 7 of another library, or of this one written
+    // anew, is another song (#626).
+    struct NumberedRow
+    {
+        std::string format;    // "rekordbox", "onelibrary", "engine"
+        std::string catalog;   // the library's path, as the page read it
+        std::string sourceId;  // the row
+        std::string filePath;  // the file it had, absolute; empty: not known
+    };
+    // The rows it reads or writes by number. The save loop looks at them once
+    // before the first write: a change with a row that names another file by
+    // then is left alone, with the rest of its unit. A change that finds its
+    // rows by the file needs none.
+    virtual std::vector<NumberedRow> rowsByNumber() const { return {}; }
     virtual ChangeOutcome apply(SaveContext &ctx) = 0;
     // Asked once the loop has ended, of every change that applied and was
     // not skipped, before anything is committed; not after a failure. For a

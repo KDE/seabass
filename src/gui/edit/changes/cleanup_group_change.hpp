@@ -144,6 +144,7 @@ public:
     QString verb() const override;
     QStringList formatsTouched() const override;
     QStringList targetPaths() const override { return {m_path}; }
+    std::vector<NumberedRow> rowsByNumber() const override;
     // The catalogs whose rows this group's doomed copies actually live
     // in. Empty of anything but m_format until rows are collapsed into
     // files -- see application::collapseCatalogRows().

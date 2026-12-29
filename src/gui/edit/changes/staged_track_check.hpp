@@ -140,4 +140,10 @@ QString changedSinceStagedNote(const std::string &title, const QString &what, Si
 // The end of such a note: "Look at it again on this page and choose anew."
 QString chooseAnewAdvice();
 
+// The rows of `track`, one per library a folded one is in, for
+// PendingChange::rowsByNumber(). `path` is the library of `format`, the
+// others are found beside it. None for a file no library lists.
+std::vector<PendingChange::NumberedRow> numberedRowsOf(const domain::Track &track, const QString &format,
+                                                       const QString &path);
+
 }  // namespace seabass::gui

@@ -384,4 +384,9 @@ ChangeOutcome AlignCuesChange::apply(SaveContext &ctx)
     return ChangeOutcome::success();
 }
 
+std::vector<PendingChange::NumberedRow> AlignCuesChange::rowsByNumber() const
+{
+    return numberedRowsOf(m_track, QString::fromStdString(m_track.format), m_path);
+}
+
 }  // namespace seabass::gui

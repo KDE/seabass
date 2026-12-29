@@ -43,7 +43,7 @@ QString formatPosition(double positionMs)
 
 AddCueChange::AddCueChange(QString format, QString path, QString sourceId, double positionMs, QString kind,
                             int hotCueNumber, QString color, QString comment, bool isLoop, double loopEndMs,
-                            QString trackTitle)
+                            QString trackTitle, QString trackFilePath)
     : m_format(std::move(format)),
       m_path(std::move(path)),
       m_sourceId(std::move(sourceId)),
@@ -54,7 +54,8 @@ AddCueChange::AddCueChange(QString format, QString path, QString sourceId, doubl
       m_comment(std::move(comment)),
       m_isLoop(isLoop),
       m_loopEndMs(loopEndMs),
-      m_trackTitle(std::move(trackTitle))
+      m_trackTitle(std::move(trackTitle)),
+      m_trackFilePath(std::move(trackFilePath))
 {
 }
 
@@ -411,6 +412,11 @@ ChangeOutcome AddCueChange::apply(SaveContext &ctx)
         }
     }
     return ChangeOutcome::success();
+}
+
+std::vector<PendingChange::NumberedRow> AddCueChange::rowsByNumber() const
+{
+    return {{m_format.toStdString(), m_path.toStdString(), m_sourceId.toStdString(), m_trackFilePath.toStdString()}};
 }
 
 }  // namespace seabass::gui

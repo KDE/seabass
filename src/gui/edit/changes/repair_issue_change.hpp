@@ -31,6 +31,7 @@ public:
     QString verb() const override;
     QStringList formatsTouched() const override;
     QStringList targetPaths() const override { return {m_path}; }
+    std::vector<NumberedRow> rowsByNumber() const override;
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     // The survivor's cues as the stick has them now, against the ones the
     // merge was worked out from (#424). Read before anything of the save

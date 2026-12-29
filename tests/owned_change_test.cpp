@@ -125,6 +125,7 @@ public:
     void beforeSave(SaveContext &) override { ++m_calls; }
     QString refusalBeforeSave(SaveContext &) override { return QStringLiteral("refused"); }
     SourceStick sourceStick() const override { return {QStringLiteral("/a"), QStringLiteral("id")}; }
+    std::vector<NumberedRow> rowsByNumber() const override { return {{"engine", "/a", "7", "/a/x.mp3"}}; }
     ChangeOutcome apply(SaveContext &) override { return ChangeOutcome::success(); }
     std::vector<std::string> genresWritten() const override { return {"/a/Contents/x.mp3"}; }
 
@@ -267,6 +268,8 @@ int main(int argc, char **argv)
             assert(calls == 1 && "the step before the save reaches the wrapped change");
             assert(probe.refusalBeforeSave(ctx) == QStringLiteral("refused") && probe.sourceStick().strongId == QStringLiteral("id")
                    && "its refusal and the stick it copies from are the wrapped change's");
+            assert(probe.rowsByNumber().size() == 1 && probe.rowsByNumber().front().sourceId == "7"
+                   && "the rows it finds by number are the wrapped change's (#626)");
             assert(probe.genresWritten() == std::vector<std::string>{"/a/Contents/x.mp3"}
                    && "the genres it wrote are the wrapped change's (#368)");
         }

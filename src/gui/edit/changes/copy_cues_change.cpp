@@ -340,4 +340,14 @@ ChangeOutcome CopyCuesChange::apply(SaveContext &ctx)
     return ChangeOutcome::success();
 }
 
+std::vector<PendingChange::NumberedRow> CopyCuesChange::rowsByNumber() const
+{
+    std::vector<NumberedRow> rows = numberedRowsOf(m_op.source, m_format, m_path);
+    for (const domain::Track &target : m_op.targets) {
+        const auto more = numberedRowsOf(target, m_format, m_path);
+        rows.insert(rows.end(), more.begin(), more.end());
+    }
+    return rows;
+}
+
 }  // namespace seabass::gui

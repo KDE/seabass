@@ -1698,4 +1698,14 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
     return ChangeOutcome::success();
 }
 
+std::vector<PendingChange::NumberedRow> CleanupGroupChange::rowsByNumber() const
+{
+    std::vector<NumberedRow> rows = numberedRowsOf(m_plan.survivor, m_format, m_path);
+    for (const domain::Track &copy : m_plan.toRemove) {
+        const auto more = numberedRowsOf(copy, m_format, m_path);
+        rows.insert(rows.end(), more.begin(), more.end());
+    }
+    return rows;
+}
+
 }  // namespace seabass::gui

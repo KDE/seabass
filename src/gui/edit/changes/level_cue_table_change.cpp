@@ -98,6 +98,13 @@ ChangeOutcome LevelCueTableChange::apply(SaveContext &ctx)
         std::vector<std::string> removals;                 // logged once they are on the stick
         for (const Row &r : m_rows) {
             const std::string row = "content_id " + std::to_string(r.contentId) + " (" + r.filePath + ")";
+            // Row 7 of another library is another song (#626).
+            using Scanned = infrastructure::onelibrary::OneLibraryCueWriter::ScannedRow;
+            if (writer.scannedRow(r.contentId, r.filePath) == Scanned::Changed) {
+                ++m_skipped;
+                ctx.log().record(std::string(Label) + ": " + row + " left alone: the row names another file now");
+                continue;
+            }
             // The scan's rule, row by row, on the stick as it is now.
             const auto check = domain::checkCueTable(writer.cueTableOf(r.contentId), writer.analysisFileCuesOf(r.contentId),
                                                      domain::cueToleranceMsFor(r.bpm, r.bpm));

@@ -41,6 +41,7 @@ public:
     QString verb() const override;
     QStringList formatsTouched() const override;
     QStringList targetPaths() const override { return {m_path}; }
+    std::vector<NumberedRow> rowsByNumber() const override;
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     // Reads the source and every copy it writes again, before the save
     // writes anything (#424): one that changed on the stick since the

@@ -54,6 +54,7 @@ BeatGridCopyPlan planBeatGridCopy(const std::vector<domain::Track> &rekordbox,
     for (const auto &[rekordboxTrack, engineTrack] : matches) {
         ++timesMatched[engineTrack];
         BeatGridCopyItem item = beatGridCopyItemFor(*rekordboxTrack, engineTrack->sourceId, stickRoot);
+        item.engineFilePath = engineTrack->filePath;
         if (!item.ledgerKey.empty()) {
             ++timesKeyed[item.ledgerKey];
         }

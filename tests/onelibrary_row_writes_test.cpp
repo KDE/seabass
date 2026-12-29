@@ -406,6 +406,32 @@ std::shared_ptr<AddCueChange> addPadEight(const TwoRows &t, const QString &forma
                                           QString(), false, 0.0, QStringLiteral("102"));
 }
 
+// Row 102 is another song than the page showed (#626): in neither library
+// does it get the cue.
+void addCueToAnotherSong()
+{
+    auto t = twoRows("add_cue_another_song");
+    if (!t) return ++failures, void();
+    const auto deviceFile = t->stick.file(t->shared);
+    const auto deviceTable = t->stick.table(t->shared);
+    for (const auto &[format, id] : {std::pair<QString, std::string>{QStringLiteral("rekordbox"), "102"},
+                                     std::pair<QString, std::string>{QStringLiteral("onelibrary"), t->own}}) {
+        const CuePoint cue = padEight();
+        const auto change = std::make_shared<AddCueChange>(
+            format, t->stick.pioneerQ(), QString::fromStdString(id), cue.positionMs, QStringLiteral("hot"),
+            cue.hotCueNumber, QString::fromStdString(cue.color), QString(), false, 0.0, QStringLiteral("Shown"),
+            pathToQString(t->stick.root / "Contents" / "shown.mp3"));
+        const auto result = save(t->stick, {change});
+        check(result.error.isEmpty() && result.leftAloneIds == QStringList{change->id()},
+              "a cue for another song is left alone in " + format.toStdString());
+        check(result.notes.join(QStringLiteral(" ")).contains(QStringLiteral("is another track now")),
+              "and the summary says why: " + result.notes.join(QStringLiteral(" ")).toStdString());
+        check(sameCues(t->stick.file(t->shared), deviceFile) && sameCues(t->stick.table(t->shared), deviceTable),
+              "row 102 has its cues as before");
+        ownRowAsItWas(*t, "a cue for another song");
+    }
+}
+
 void addCueMirror()
 {
     auto t = twoRows("add_cue_mirror");
@@ -1656,6 +1682,7 @@ int main(int argc, char **argv)
         {"remove-junk-own", removeJunkOwnRow},
         {"add-cue-mirror", addCueMirror},
         {"add-cue-own", addCueOwnRow},
+        {"add-cue-another-song", addCueToAnotherSong},
         {"repair-own", repairOwnRow},
         {"merge-cues-mirror", mergeCuesMirror},
         {"adapter-own", adapterOwnRow},
