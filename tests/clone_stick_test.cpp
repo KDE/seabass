@@ -349,6 +349,35 @@ int main()
         std::cout << "case (a database with a new log is kept whole) OK\n";
     }
 
+    // ---- Two counted files whose names differ only in case (#631): both go, nothing is asked ----
+    for (const bool clone : {false, true}) {
+        Fixture f("case_twins");
+        assert(CloneStick::execute(f.options).status == CloneStickOutcome::Status::Cloned);
+        RestoreOptions restore;
+        restore.archivePath = f.archive;
+        restore.targetRoot = f.target;
+        restore.targetLabel = "SOURCE";
+        restore.exact = true;
+        writeFile(f.target / "Set.txt", "one", 1'700'000'100);
+        if (fs::exists(f.target / "set.txt")) {
+            std::cout << "case (names that differ only in case) NOT CHECKED here: this disk keeps them as one\n";
+            break;
+        }
+        writeFile(f.target / "set.txt", "the other", 1'700'000'300);
+        if (clone) {
+            f.options.exact = true;
+            f.options.confirmedExtras = CloneStick::preview(f.options).extras;
+            const CloneStickOutcome outcome = CloneStick::execute(f.options);
+            assert(outcome.status == CloneStickOutcome::Status::Cloned && outcome.restore.extrasRemoved == 2);
+        } else {
+            restore.confirmedExtras = RestoreStickBackup::preview(restore).extrasSeen;
+            const RestoreSummary summary = RestoreStickBackup::execute(restore);
+            assert(summary.extrasNotConfirmed == 0 && summary.extrasRemoved == 2);
+        }
+        assert(snapshot(f.target) == snapshot(f.source));
+        std::cout << "case (names that differ only in case are two counted files) OK\n";
+    }
+
     // ---- Cancel during the backup step: partial backup kept, target untouched ----
     {
         Fixture f("cancel");

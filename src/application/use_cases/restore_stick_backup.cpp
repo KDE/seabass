@@ -1237,6 +1237,32 @@ std::optional<RestoreExtras::Stamp> extraStampOf(const fs::path &targetRoot, con
     return stamp;
 }
 
+// The stamps of a list of extras. A path is looked up as it is first: two
+// names that differ only in case are two files on some drives. Then as the
+// same file under another spelling.
+class SeenStamps
+{
+public:
+    explicit SeenStamps(const std::map<std::string, RestoreExtras::Stamp> &stamps) : m_exact(stamps)
+    {
+        for (const auto &[path, stamp] : stamps) {
+            m_bySpelling[normalizedPathKey(path)] = stamp;
+        }
+    }
+    const RestoreExtras::Stamp *of(const std::string &path) const
+    {
+        if (const auto exact = m_exact.find(path); exact != m_exact.end()) {
+            return &exact->second;
+        }
+        const auto other = m_bySpelling.find(normalizedPathKey(path));
+        return other == m_bySpelling.end() ? nullptr : &other->second;
+    }
+
+private:
+    std::map<std::string, RestoreExtras::Stamp> m_exact;
+    std::map<std::string, RestoreExtras::Stamp> m_bySpelling;
+};
+
 RestoreExtras extrasAsSeen(const fs::path &targetRoot, const std::vector<std::string> &extras)
 {
     RestoreExtras seen;
@@ -1309,10 +1335,7 @@ std::vector<std::string> newLogsBeside(const fs::path &targetRoot, const std::ve
 std::vector<std::string> takeUnconfirmed(const fs::path &targetRoot, std::vector<std::string> &extras,
                                          const RestoreExtras &confirmed)
 {
-    std::map<std::string, RestoreExtras::Stamp> seen;
-    for (const auto &[path, stamp] : confirmed.stamps) {
-        seen[normalizedPathKey(path)] = stamp;
-    }
+    const SeenStamps seen(confirmed.stamps);
     std::vector<std::string> unseen;
     std::set<std::string> databases;
     for (const std::string &extra : extras) {
@@ -1321,9 +1344,9 @@ std::vector<std::string> takeUnconfirmed(const fs::path &targetRoot, std::vector
         if (fs::is_directory(status) || status.type() == fs::file_type::not_found) {
             continue;
         }
-        const auto before = seen.find(normalizedPathKey(extra));
+        const RestoreExtras::Stamp *before = seen.of(extra);
         const auto now = extraStampOf(targetRoot, extra);
-        if (before != seen.end() && now && *now == before->second) {
+        if (before && now && *now == *before) {
             continue;
         }
         unseen.push_back(extra);
