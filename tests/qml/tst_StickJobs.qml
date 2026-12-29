@@ -1068,6 +1068,34 @@ TestCase {
         controllerFixture.restoreStickIdentityProbe();
     }
 
+    // As a player or rekordbox writes a stick. Other content each time: the
+    // same bytes with a new time are no change.
+    property int timesWritten: 0
+    function writeElsewhere(stick) {
+        timesWritten++;
+        verify(stickFixture.writeText(stick + "/PIONEER/rekordbox/exportExt.pdb", "x".repeat(timesWritten)));
+    }
+    // The sticks a page offers. The window's own list holds one opened folder
+    // at a time.
+    Component {
+        id: sticksOfAPage
+        QtObject {
+            property var rows: []
+            readonly property QtObject sticks: QtObject {
+                signal countsChanged()
+                readonly property int count: rows.length
+                function rowCount() { return rows.length; }
+                function get(i) { return rows[i]; }
+            }
+        }
+    }
+    function listOf(sticks) {
+        return createTemporaryObject(sticksOfAPage, testCase, {rows: sticks.map(stick => ({
+            label: stick.slice(stick.lastIndexOf("/") + 1), mountPoint: stick, devicePath: "", mounted: true, isFolder: true,
+            isBrowsedBackup: false, hasRekordbox: true, rekordboxPath: stick + "/PIONEER", hasEngine: false, enginePath: "",
+            libraryId: EditSessionRegistry.libraryIdForPath(stick + "/PIONEER")}))});
+    }
+
     Component {
         id: oneTrackPage
         Item {
@@ -1111,9 +1139,7 @@ TestCase {
             wait(500);
             media.stickRemoved(id, "CHANGED");
             if (changed) {
-                verify(stickFixture.touchNew(stick + "/PIONEER/rekordbox/exportExt.pdb"));
-                verify(stickFixture.touch(stick + "/PIONEER/rekordbox/exportExt.pdb"));
-                verify(stickFixture.touch(stick + "/PIONEER/rekordbox/export.pdb"));
+                writeElsewhere(stick);
             }
             media.stickReturned(id, "folder", stick);
         };
@@ -1192,19 +1218,17 @@ TestCase {
         const comesBackChanged = () => {
             wait(500);
             media.stickRemoved(id, "BESIDE");
-            verify(stickFixture.touchNew(stick + "/PIONEER/rekordbox/exportExt.pdb"));
-            verify(stickFixture.touch(stick + "/PIONEER/rekordbox/exportExt.pdb"));
-            verify(stickFixture.touch(stick + "/PIONEER/rekordbox/export.pdb"));
+            writeElsewhere(stick);
             media.stickReturned(id, "folder", stick);
         };
         comesBackChanged();
         tryCompare(line, "visible", true, 5000);
         const session = page.ownEdits.session;
         verify(session !== null);
-        verify(controllerFixture.stageAs(session, "addcue", 2), "cues staged in Browse");
+        verify(stickFixture.stageAs(session, "addcue", 2), "cues staged in Browse");
         compare(line.text, "This stick was changed since this page read it.", "none of this page's");
         compare(button.text, "Read Again");
-        verify(controllerFixture.stageAs(session, "free-up-space", 1));
+        verify(stickFixture.stageAs(session, "free-up-space", 1));
         verify(line.text.indexOf(" Your unsaved change is discarded when you read again. ") > 0, line.text);
         compare(button.text, "Discard and Read Again");
         button.clicked();
@@ -1231,7 +1255,7 @@ TestCase {
         compare([edits.questions, edits.discards, repairs.reads], [1, 0, 1]);
 
         // The real one, opened with Browse's cues staged.
-        verify(controllerFixture.stageAs(session, "addcue", 3));
+        verify(stickFixture.stageAs(session, "addcue", 3));
         const files = stackView.push("qrc:/qt/qml/SeabassGui/src/gui/qml/AnalysisFilesPage.qml",
             {stickLabel: "BESIDE", rekordboxPath: stick + "/PIONEER", enginePath: ""}, StackView.Immediate);
         verify(files !== null);
@@ -1239,7 +1263,7 @@ TestCase {
         tryCompare(files, "stagedByOthers", 3, 5000, "counted once the session is open");
         compare(line.edits, files.ownEdits);
         compare(button.text, "Read Again", "none of its own yet");
-        verify(controllerFixture.stageAs(session, "addcue", 5), "two repairs beside them");
+        verify(stickFixture.stageAs(session, "addcue", 5), "two repairs beside them");
         verify(line.text.indexOf(" Your 5 unsaved changes are discarded when you read again, 3 of them from Browse Library. ") > 0,
                line.text);
         compare(button.text, "Discard and Read Again");
@@ -1278,10 +1302,9 @@ TestCase {
         const other = controllerFixture.jobStick("OTHERONE");
         const third = controllerFixture.jobStick("THIRDONE");
         compare(media.openFolder(main), "");
-        compare(media.openFolder(other), "");
-        compare(media.openFolder(third), "");
         const mainId = EditSessionRegistry.libraryIdForPath(main + "/PIONEER");
-        const properties = {stickLabel: "MAINONE", rekordboxPath: main + "/PIONEER", enginePath: "", mediaController: media};
+        const properties = {stickLabel: "MAINONE", rekordboxPath: main + "/PIONEER", enginePath: "",
+                            mediaController: listOf([main, other, third])};
         const metadata = data.page === "MetadataBackupPage";
         if (metadata) {
             properties.libraryId = mainId;
@@ -1299,9 +1322,7 @@ TestCase {
             wait(500);
             const id = EditSessionRegistry.libraryIdForPath(stick + "/PIONEER");
             media.stickRemoved(id, label);
-            verify(stickFixture.touchNew(stick + "/PIONEER/rekordbox/exportExt.pdb"));
-            verify(stickFixture.touch(stick + "/PIONEER/rekordbox/exportExt.pdb"));
-            verify(stickFixture.touch(stick + "/PIONEER/rekordbox/export.pdb"));
+            writeElsewhere(stick);
             media.stickReturned(id, "folder", stick);
         };
         pick(other);
@@ -1327,8 +1348,6 @@ TestCase {
         }
         tryCompare(line, "visible", false, 5000);
         stackView.pop(null, StackView.Immediate);
-        media.closeFolder(third);
-        media.closeFolder(other);
         media.closeFolder(main);
     }
 
@@ -1337,21 +1356,19 @@ TestCase {
     // stick is picked while the restore runs.
     function test_o6_aRestoreOfTheOtherStickClosesThePage_data() {
         const pages = [{tag: "update backup", page: "UpdateBackupStickPage"}, {tag: "metadata backup", page: "MetadataBackupPage"}];
-        return pages.flatMap(({tag, page}) => [{tag: tag, page: page, before: false},
-                                               {tag: tag + ", picked during the restore", page: page, before: true}]);
+        return pages.map(({tag, page}) => ({tag: tag, page: page, before: false}))
+            .concat(pages.map(({tag, page}) => ({tag: tag + ", picked during the restore", page: page, before: true})));
     }
     function test_o6_aRestoreOfTheOtherStickClosesThePage(data) {
         const win = makeWindow();
         const stackView = findChild(win, "stackView");
         const dialog = findChild(win, "stickGoneDialog");
         const media = EditSessionRegistry.mediaController;
-        const sticks = ["RESTMAIN", "RESTOTHER", "RESTTHIRD"].map(label => controllerFixture.jobStick(label));
-        const [main, other, third] = sticks;
-        for (const stick of sticks) {
-            compare(media.openFolder(stick), "");
-        }
+        const [main, other, third] = ["RESTMAIN", "RESTOTHER", "RESTTHIRD"].map(label => controllerFixture.jobStick(label));
+        compare(media.openFolder(main), "");
         const metadata = data.page === "MetadataBackupPage";
-        const properties = {stickLabel: "RESTMAIN", rekordboxPath: main + "/PIONEER", enginePath: "", mediaController: media};
+        const properties = {stickLabel: "RESTMAIN", rekordboxPath: main + "/PIONEER", enginePath: "",
+                            mediaController: listOf([main, other, third])};
         if (metadata) {
             properties.libraryId = EditSessionRegistry.libraryIdForPath(main + "/PIONEER");
             properties.appSettingsController = pageSettings;
@@ -1382,9 +1399,7 @@ TestCase {
         dialog.accept();
         tryVerify(() => stackView.depth === 1 && !stackView.busy, 5000, "back to the stick list");
         tryCompare(dialog, "opened", false, 5000);
-        for (const stick of sticks) {
-            media.closeFolder(stick);
-        }
+        media.closeFolder(main);
     }
 
     // A music folder on the stick (#458), also one
