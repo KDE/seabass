@@ -1318,6 +1318,10 @@ void RestoreStickBackupController::startCarryOn()
     // preview's drive check would only ask again.
     m_analyzedTargetRoot = target;
     m_analyzedTargetIdentifier = stick->first;
+    // The stick of the drive list, which is the one checked above, and never
+    // stick->second: exchanged before the list has heard of it, that is the
+    // other stick already, and restore() and the run would compare that one
+    // with itself and write to it (#631).
     m_analyzedTarget = EditSessionRegistry::instance()->stickIdentityAt(target);
     // Every file is read and compared: one the pull cut short has the
     // backup's size but not all its bytes.

@@ -25,6 +25,7 @@
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -117,6 +118,7 @@ enum class Case
     StoppedByTheUser,
     PlayerChangedAFile,
     AnotherStickAtCarryOn,
+    AnotherStickNotHeardOf,
     ExactKeepsFilesAddedAfterTheStop,
     ArchiveChangedWhileAway,
     AnotherBackupPickedWhileWaiting,
@@ -146,6 +148,8 @@ std::string nameOf(Case c)
         return "a player changed a file: ";
     case Case::AnotherStickAtCarryOn:
         return "another stick at Carry On: ";
+    case Case::AnotherStickNotHeardOf:
+        return "Exact, another stick at Carry On that the drive list has not heard of: ";
     case Case::ExactKeepsFilesAddedAfterTheStop:
         return "Exact, files added after the stop: ";
     case Case::ArchiveChangedWhileAway:
@@ -247,6 +251,15 @@ struct Fixture
     }
 };
 
+std::map<std::string, std::string> filesUnder(const fs::path &folder)
+{
+    std::map<std::string, std::string> files;
+    for (const auto &entry : fs::recursive_directory_iterator(folder)) {
+        files[seabass::pathToGenericUtf8(entry.path().lexically_relative(folder))] = entry.is_regular_file() ? readFile(entry.path()) : "";
+    }
+    return files;
+}
+
 // What the stick should hold after a restore of SOURCE.zip in Overlay.
 bool restoredWhole(const Fixture &f)
 {
@@ -259,7 +272,8 @@ bool restoredWhole(const Fixture &f)
 void aPulledRestoreOffersCarryOn(Case c)
 {
     const std::string what = nameOf(c);
-    const bool exact = c == Case::ExactKeepsFilesAddedAfterTheStop || c == Case::LockedAtCarryOn;
+    const bool exact = c == Case::ExactKeepsFilesAddedAfterTheStop || c == Case::LockedAtCarryOn
+        || c == Case::AnotherStickNotHeardOf;
     Fixture f(c == Case::ArchiveOnAnotherStick, exact);
     RestoreStickBackupController page;
     page.rerunForTesting().watchForTesting().setCheck([c](const std::string &, const std::string &) {
@@ -388,6 +402,36 @@ void aPulledRestoreOffersCarryOn(Case c)
         expect(runs == 1 && !page.canCarryOn()
                    && page.errorMessage().contains(QStringLiteral("is not the USB Stick the restore stopped on")),
                what + "Carry On refuses, nothing runs", page.errorMessage().toStdString());
+        return;
+    }
+    if (c == Case::AnotherStickNotHeardOf) {
+        // The list, asked on the GUI thread, still has the stick the restore
+        // stopped on. The drive itself, asked on a thread of its own, is
+        // another one (#631).
+        int notTheDrive = 0;
+        QObject::connect(&page, &RestoreStickBackupController::targetChangedSinceAnalysis, &page, [&notTheDrive] { ++notTheDrive; });
+        const auto exchanged = std::make_shared<std::atomic<bool>>(true);
+        EditSessionRegistry::setStickIdentityProbeForTesting([exchanged, target](const QString &root) {
+            if (seabass::gui::pathFromQString(root) != target) {
+                return EditSessionRegistry::ProbedIdentity{QString(), false};
+            }
+            const bool askedOfTheList = QThread::currentThread() == qApp->thread();
+            return EditSessionRegistry::ProbedIdentity{
+                *exchanged && !askedOfTheList ? QStringLiteral("uuid-X") : QStringLiteral("uuid-T"), true};
+        });
+        const auto before = filesUnder(target);
+        page.carryOn();
+        spinUntil([&] { return (notTheDrive > 0 || runs > 1) && !page.busy(); });
+        spinABit();
+        expect(notTheDrive == 1 && runs == 1, what + "refused, nothing runs", page.errorMessage().toStdString());
+        expect(filesUnder(target) == before, what + "nothing is written and nothing removed");
+        // Put back: the offer is still there.
+        *exchanged = false;
+        expect(page.canCarryOn(), what + "Carry On is still offered");
+        page.carryOn();
+        spinUntil([&] { return runs == 2 && !page.busy(); });
+        expect(restoredWhole(f) && !fs::exists(target / "Contents" / "old-extra.mp3") && notTheDrive == 1,
+               what + "the first one put back, Carry On ends the restore", page.errorMessage().toStdString());
         return;
     }
     if (exact) {
@@ -1389,7 +1433,7 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
 
     for (const Case c : {Case::SameStickBack, Case::ArchiveOnAnotherStick, Case::BackWithDamage, Case::BackReadOnly,
-                         Case::StoppedByTheUser, Case::PlayerChangedAFile, Case::AnotherStickAtCarryOn,
+                         Case::StoppedByTheUser, Case::PlayerChangedAFile, Case::AnotherStickAtCarryOn, Case::AnotherStickNotHeardOf,
                          Case::ExactKeepsFilesAddedAfterTheStop, Case::ArchiveChangedWhileAway,
                          Case::AnotherBackupPickedWhileWaiting, Case::LockedAtCarryOn, Case::BackupLockedAtCarryOn,
                          Case::PulledAgainWhileComparing, Case::CancelledWhileComparing,
