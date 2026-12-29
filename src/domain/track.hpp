@@ -417,6 +417,12 @@ struct Track
     // `artworkPath` is empty for that reason. The cover inside the audio
     // file is certain to be the song's.
     bool artworkElsewhere = false;
+    // `artworkPath` is what this stick has under the number in an Engine
+    // link that names it, and no list of rekordbox's has said that it is
+    // the song's (#644). A player shows it, and so do the pages. Never
+    // copied: it may be another song's since a newer export, and a copy no
+    // longer tells.
+    bool artworkByNumber = false;
     // Set by collapseCatalogRows(): another row spells this path differently,
     // and whether both mean one file could not be told. Neither may be
     // removed as a copy of the other.

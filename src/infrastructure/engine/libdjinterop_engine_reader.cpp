@@ -1239,6 +1239,7 @@ void LibdjinteropEngineReader::fillArtwork(std::vector<domain::Track> &tracks)
             if (found != stored.end()) {
                 track.artworkPath = found->second;
                 track.artworkElsewhere = false;
+                track.artworkByNumber = false;
             }
         } catch (const std::logic_error &) {
             // Not a row id: not a track of this catalog.
@@ -1557,6 +1558,7 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracksOnce()
         auto artworkIt = artworkByTrackId.find(id);
         if (artworkIt != artworkByTrackId.end()) {
             track.artworkPath = artworkIt->second;
+            track.artworkByNumber = true;
         }
         auto streamingIt = streamingSourceByTrackId.find(id);
         if (streamingIt != streamingSourceByTrackId.end()) {

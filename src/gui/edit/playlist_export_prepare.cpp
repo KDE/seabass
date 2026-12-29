@@ -465,8 +465,10 @@ StickTrackSource stickSourceOf(const domain::Track &track, const QString &pionee
     source.comment = track.comment;
     source.key = track.key;
     source.bpm = track.bpm;
+    // Not one by its number alone (#644): the picture inside the song then.
     std::error_code ec;
-    if (!track.artworkPath.empty() && fs::is_regular_file(longPathSafe(pathFromUtf8(track.artworkPath)), ec)) {
+    if (!track.artworkPath.empty() && !track.artworkByNumber
+        && fs::is_regular_file(longPathSafe(pathFromUtf8(track.artworkPath)), ec)) {
         source.artworkFile = track.artworkPath;
     }
     return source;

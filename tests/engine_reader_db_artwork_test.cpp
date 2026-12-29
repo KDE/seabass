@@ -666,6 +666,8 @@ int main()
         link(39, -1, "image://fileart//" + number);
         link(40, 3, "image://fileart/E:/" + number);
         link(41, -1, "image://fileart//Volumes/MINE/" + number);
+        link(42, -1, "image://fileart//media/MINE/" + number);
+        setRow(db, 90042, "image://fileart//media/MINE/" + number, pngImage);
         link(34, -1, "image://fileart//media/ANOTHER/" + number);
         link(35, -1, "image://fileart//Users/dj/Music/" + number);
         // The stick's own picture, under the name it had before.
@@ -686,6 +688,19 @@ int main()
         assert(read.at("30").artworkPath == songs[0].artworkPath && "another stick's: rekordbox's for the same file");
         assert(read.at("31").artworkPath == songs[1].artworkPath && "a computer's: the same");
         assert(read.at("32").artworkPath == numbered && "this stick's: by its number");
+        // By its number alone, so nothing may copy it on.
+        assert(read.at("32").artworkByNumber && !read.at("30").artworkByNumber && !read.at("34").artworkByNumber);
+        {
+            seabass::infrastructure::engine::LibdjinteropEngineReader reader(seabass::pathToUtf8(engine));
+            std::vector<seabass::domain::Track> tracks;
+            for (const char *id : {"32", "42"}) {
+                assert(read.at(id).artworkByNumber);
+                tracks.push_back(read.at(id));
+            }
+            reader.fillArtwork(tracks);
+            assert(tracks[0].artworkByNumber && tracks[0].artworkPath == numbered);
+            assert(!tracks[1].artworkByNumber && slurp(tracks[1].artworkPath) == pngImage && "the row's own image");
+        }
         assert(read.at("33").artworkPath == songs[3].artworkPath && "no name in it: by the song");
         assert(read.at("40").artworkPath == songs[3].artworkPath && "a drive letter: by the song");
         assert(read.at("36").artworkPath == songs[4].artworkPath && "the stick was renamed: its cover stays");

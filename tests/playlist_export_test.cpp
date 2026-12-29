@@ -3691,7 +3691,8 @@ int main(int argc, char **argv)
     // 38. A track neither rekordbox library of A has a cover for, while its
     //     Engine row links to one (#644). A link to another stick: the picture
     //     A has under that number is not the song's, and does not go along.
-    //     One to A itself does.
+    //     Nor does one to A itself, which may be of an older export; with a
+    //     row of OneLibrary's that names the picture, it does.
     {
         const domain::Track song = *byPlace(readBack(a).rekordbox, a.root).at(key(first)).front();
         require(clearPdbCover(a.pioneer / "rekordbox" / "export.pdb", std::stoul(song.sourceId)),
@@ -3708,6 +3709,7 @@ int main(int argc, char **argv)
         fs::create_directories(picture.parent_path());
         std::ofstream(picture, std::ios::binary) << "another song's";
         const std::string engineId = byPlace(readBack(a).engine, a.root).at(key(first)).front()->sourceId;
+        bool namedByOneLibrary = false;
         const auto takesThePicture = [&](const std::string &place) {
             bareAgain();
             const std::string db = pathToUtf8(a.engine / "Database2" / "m.db");
@@ -3718,8 +3720,8 @@ int main(int argc, char **argv)
             LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(a.root));
             const Libraries onA = readBack(a);
             require(byPlace(onA.rekordbox, a.root).at(key(first)).front()->artworkPath.empty()
-                        && byPlace(onA.oneLibrary, a.root).at(key(first)).front()->artworkPath.empty(),
-                    "38: neither rekordbox library has a cover for it");
+                        && byPlace(onA.oneLibrary, a.root).at(key(first)).front()->artworkPath.empty() != namedByOneLibrary,
+                    "38: neither rekordbox library has a cover for it, or OneLibrary alone");
             bool taken = false;
             PlaylistExportRequest request = requestFor(a, b, playlist, probe, tags);
             request.pictureReader = [&](const std::string &file) {
@@ -3740,7 +3742,19 @@ int main(int argc, char **argv)
         };
         expect(!takesThePicture("/media/ANOTHER"), "38: the picture of another song goes along");
         expect(!takesThePicture("E:"), "38: nor does a link with a drive letter say it is the song's");
-        expect(takesThePicture("/media/" + pathToUtf8(a.root.filename())), "38: A's own does not go along");
+        const std::string own = "/media/" + pathToUtf8(a.root.filename());
+        expect(!takesThePicture(own), "38: A's own goes along by its number alone");
+        {
+            const domain::Track one = *byPlace(readBack(a).oneLibrary, a.root).at(key(first)).front();
+            const std::string db = infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(a.pioneer));
+            infrastructure::onelibrary::SqlCipherLibrary lib;
+            infrastructure::onelibrary::SqlCipherDb conn(lib, db, /*readOnly=*/false);
+            conn.exec(infrastructure::onelibrary::oneLibraryKeyPragma(db));
+            conn.exec("INSERT INTO image (image_id, path) VALUES (90644, '/PIONEER/Artwork/00001/a644.jpg')");
+            conn.exec("UPDATE content SET image_id = 90644 WHERE content_id = " + one.sourceId);
+        }
+        namedByOneLibrary = true;
+        expect(takesThePicture(own), "38: the one OneLibrary names stays behind");
     }
     std::cout << "case 38 (Engine's cover link to another stick: its number's picture on A stays behind) done\n";
 

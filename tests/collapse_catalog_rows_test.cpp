@@ -626,9 +626,14 @@ int main()
         Track engine = row("engine", "3", "/stick/Contents/a.mp3", "Sorry", 200.0, 0);
         engine.artworkPath = "/stick/engine.jpg";
         assert(collapseCatalogRows({pdb, engine, plus})[0].artworkPath == "/stick/engine.jpg");
+        assert(!collapseCatalogRows({pdb, engine, plus})[0].artworkByNumber);
+        engine.artworkByNumber = true;
+        assert(collapseCatalogRows({pdb, engine, plus})[0].artworkByNumber && collapseCatalogRows({engine})[0].artworkByNumber);
         plus.artworkPath = "/stick/plus.jpg";
         assert(collapseCatalogRows({pdb, engine, plus})[0].artworkPath == "/stick/plus.jpg");
         assert(collapseCatalogRows({engine, plus})[0].artworkPath == "/stick/plus.jpg");
+        assert(!collapseCatalogRows({engine, plus})[0].artworkByNumber && !collapseCatalogRows({pdb, engine, plus})[0].artworkByNumber
+               && "a list's cover is the song's");
         pdb.artworkPath = "/stick/pdb.jpg";
         assert(collapseCatalogRows({engine, pdb, plus})[0].artworkPath == "/stick/pdb.jpg");
         engine.artworkPath.clear();

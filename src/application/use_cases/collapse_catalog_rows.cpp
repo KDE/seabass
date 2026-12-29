@@ -41,6 +41,7 @@ void fillGapsFrom(domain::Track &into, const domain::Track &from)
     }
     if (into.artworkPath.empty()) {
         into.artworkPath = from.artworkPath;
+        into.artworkByNumber = from.artworkByNumber;
     }
     if (into.title.empty()) {
         into.title = from.title;
@@ -371,6 +372,7 @@ std::vector<domain::Track> collapseCatalogRows(const std::vector<domain::Track> 
         for (const domain::CatalogRowRef &row : file.catalogRows) {
             if (row.format != "engine" && !row.artworkPath.empty()) {
                 file.artworkPath = row.artworkPath;
+                file.artworkByNumber = false;
                 break;
             }
         }
