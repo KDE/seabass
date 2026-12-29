@@ -346,6 +346,9 @@ TestCase {
         return [{tag: "link", refuseFileLink: false}, {tag: "file link refused", refuseFileLink: true}];
     }
     function test_realControllerRefusesALinkedBackup(data) {
+        if (controllerFixture.diskHoldsNoLinks()) {
+            skip("NOT CHECKED here: this disk holds no links");
+        }
         const made = controllerFixture.linkedBackupFolder(data.refuseFileLink);
         compare(made.error, "", "could not make the linked folder");
         console.log("linked backup: a " + made.kind
@@ -384,6 +387,9 @@ TestCase {
     // A backup and a link to it in one folder are two rows with one
     // resolved path: what is asked of either is done to that row.
     function test_realControllerTellsABackupFromALinkToIt() {
+        if (controllerFixture.diskHoldsNoLinks()) {
+            skip("NOT CHECKED here: this disk holds no links");
+        }
         const made = controllerFixture.backupBesideALinkToIt();
         compare(made.error, "");
         const controller = createTemporaryObject(realControllerComponent, testCase);

@@ -5801,6 +5801,12 @@ public:
         std::filesystem::remove_all(seabass::testing::scratchRoot() / "seabass_slow_backup_folder", ec);
     }
 
+    // Whether the scratch folder's disk holds no links at all (FAT32 and
+    // exFAT on Windows), so a case that needs one is left out there.
+    Q_INVOKABLE bool diskHoldsNoLinks() const
+    {
+        return seabass::testing::diskHoldsNoLinks(seabass::testing::scratchRoot());
+    }
     // A backup folder whose one entry, LINKED.zip, is a link: a symlink
     // to "<folder>-target.zip", or, where Windows refuses that (and when
     // `refuseFileLink` asks the test seam to act as refused, on every

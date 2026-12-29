@@ -1195,12 +1195,17 @@ int main()
                      "without it) OK\n";
     }
 
+    // On a disk that holds no links (FAT32, exFAT) the cases that need one
+    // are left out, and say so.
+    const bool noLinks = seabass::testing::diskHoldsNoLinks(root);
     // A link to a folder outside the library, left inside USBANLZ: the
     // recursive copy must not follow it, or the other folder's files end
     // up in the export that is sent to other people. linkFolder() makes
     // a junction on Windows, where a symbolic link needs a right CI
     // cannot count on; a skip counts as failed, so there is no #ifdef.
-    {
+    if (noLinks) {
+        std::cout << "case 16 (a linked folder inside the library) NOT CHECKED here: this disk holds no links\n";
+    } else {
         const fs::path src = root / "link-source";
         const fs::path dst = root / "link-dest";
         writeFile(src / "rekordbox" / "export.pdb", buildSyntheticPdb());
@@ -1237,7 +1242,9 @@ int main()
     // USBANLZ itself a link to a folder elsewhere: the top folder is the
     // user's own library, so it is followed, and the analysis files land
     // in the export.
-    {
+    if (noLinks) {
+        std::cout << "case 17 (USBANLZ itself a link) NOT CHECKED here: this disk holds no links\n";
+    } else {
         const fs::path src = root / "top-link-source";
         const fs::path dst = root / "top-link-dest";
         writeFile(src / "rekordbox" / "export.pdb", buildSyntheticPdb());
@@ -1260,7 +1267,9 @@ int main()
     }
 
     // rekordbox itself a link: followed, so the export still works.
-    {
+    if (noLinks) {
+        std::cout << "case 18 (rekordbox itself a link) NOT CHECKED here: this disk holds no links\n";
+    } else {
         const fs::path src = root / "pdb-link-source";
         const fs::path dst = root / "pdb-link-dest";
         const fs::path realRekordbox = root / "real-rekordbox";
@@ -1360,7 +1369,9 @@ int main()
     // so before the fix this counted as "not there" and the export
     // succeeded without any analysis files. Asked with symlink_status the
     // link is there, and resolving it fails, so the export says so.
-    {
+    if (noLinks) {
+        std::cout << "case 20 (a top folder that is a link to nothing) NOT CHECKED here: this disk holds no links\n";
+    } else {
         const fs::path src = root / "dangling-top-source";
         const fs::path dst = root / "dangling-top-dest";
         writeFile(src / "rekordbox" / "export.pdb", buildSyntheticPdb());
@@ -1377,7 +1388,9 @@ int main()
 
     // A link to a FILE below the top folder: not followed either, so the
     // outside file's bytes are not in the export that goes to other people.
-    {
+    if (noLinks) {
+        std::cout << "case 21 (a linked file inside the library) NOT CHECKED here: this disk holds no links\n";
+    } else {
         const fs::path src = root / "file-link-source";
         const fs::path dst = root / "file-link-dest";
         writeFile(src / "rekordbox" / "export.pdb", buildSyntheticPdb());

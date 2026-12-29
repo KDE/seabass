@@ -2723,7 +2723,14 @@ int main()
             bool fileLink = true;  // false: a link to a folder, named like a backup
         };
         std::vector<Probe> probes{Probe{readOnly, readOnlyDir, readOnly, protectedMessage, "write-protected", true}};
+        const bool noLinks = seabass::testing::diskHoldsNoLinks(dir);
+        if (noLinks) {
+            std::cout << "case 45: a backup reached through a link NOT CHECKED here: this disk holds no links\n";
+        }
         for (const bool refuseFileLink : {false, true}) {
+            if (noLinks) {
+                break;
+            }
             const fs::path linkDir = dir / (refuseFileLink ? "links-fallback" : "links");
             fs::create_directories(linkDir);
             const fs::path link = linkDir / "LINKED.zip";

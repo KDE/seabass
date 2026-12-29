@@ -106,6 +106,26 @@ enum class Kind
 const std::vector<Kind> everyKind{Kind::WriteProtected, Kind::FileLink,      Kind::FolderLink,
                                   Kind::DeadLink,       Kind::LinkUnchecked, Kind::ProtectionUnchecked};
 
+bool isLink(Kind kind)
+{
+    return kind == Kind::FileLink || kind == Kind::FolderLink || kind == Kind::DeadLink;
+}
+
+// Set in main(): the scratch folder's disk holds no links (FAT32, exFAT),
+// so the kinds that are one are left out. main() says so.
+bool noLinks = false;
+
+std::vector<Kind> kindsHere()
+{
+    std::vector<Kind> kinds;
+    for (const Kind kind : everyKind) {
+        if (!noLinks || !isLink(kind)) {
+            kinds.push_back(kind);
+        }
+    }
+    return kinds;
+}
+
 // A stick that changed since its backup, which has dead space (a second
 // update), and that backup reached the way `kind` says. A journal and a
 // lock file lie beside the archive, so a run that opened or cleared
@@ -134,8 +154,7 @@ struct Fixture
         const fs::path elsewhere = root / "elsewhere";
         const fs::path backups = root / "Backups";
         fs::create_directories(backups);
-        const bool link = kind == Kind::FileLink || kind == Kind::FolderLink || kind == Kind::DeadLink;
-        real = (link ? elsewhere : backups) / "STICK.zip";
+        real = (isLink(kind) ? elsewhere : backups) / "STICK.zip";
         options.stickRoot = stick;
         options.archivePath = real;
         options.stickIdentifier = "uuid-stick";
@@ -218,7 +237,7 @@ struct Fixture
 
 void forEveryKind(const std::function<void(Fixture &)> &run)
 {
-    for (const Kind kind : everyKind) {
+    for (const Kind kind : kindsHere()) {
         for (const bool beside : {false, true}) {
             Fixture f(kind, beside);
             run(f);
@@ -253,7 +272,7 @@ void compaction()
 
 void update()
 {
-    for (const Kind kind : everyKind) {
+    for (const Kind kind : kindsHere()) {
         for (const bool beside : {false, true}) {
             Fixture f(kind, beside);
             const std::string what = "update, " + f.label;
@@ -303,7 +322,7 @@ void clone()
 
 void deletion()
 {
-    for (const Kind kind : everyKind) {
+    for (const Kind kind : kindsHere()) {
         for (const bool beside : {false, true}) {
             Fixture f(kind, beside);
             const std::string what = "delete, " + f.label;
@@ -358,7 +377,7 @@ void deletion()
     const BackupStickOutcome again = BackupStick::execute(f.options);
     check(again.status == BackupOutcomeStatus::Complete, "a new backup under the name: \"" + again.message + "\"");
     // Last: every fixture uses the one folder.
-    {
+    if (!noLinks) {
         Fixture linked(Kind::FileLink, false);
         if (fs::is_regular_file(linked.archive)) {  // not the Windows fallback junction
             writeFile(linked.real, "not a zip", 1'700'000'500);
@@ -385,6 +404,9 @@ void restoreAfterAnUnfinishedUpdate()
     for (const Case &c : {Case{Kind::WriteProtected}, Case{Kind::FileLink}, Case{Kind::FileLink, true},
                           Case{Kind::LinkUnchecked}, Case{Kind::ProtectionUnchecked}}) {
         const Kind kind = c.kind;
+        if (noLinks && isLink(kind)) {
+            continue;
+        }
         Fixture f(kind, false);
         if (!fs::is_regular_file(f.archive)) {
             // Windows without the file-link right: the fallback junction
@@ -475,29 +497,39 @@ void anotherUsersFile()
 #endif
 
 // What must go on working: a first backup, an update of an ordinary
-// archive, and both, with compaction, inside a linked backup folder.
+// archive, and both, with compaction, inside a linked backup folder. Where
+// the disk holds no links, in the ordinary one.
 void stillDone()
 {
-    Fixture f(Kind::FolderLink, false);
+    Fixture f(noLinks ? Kind::WriteProtected : Kind::FolderLink, false);
+    if (noLinks) {
+        fs::permissions(f.real, fs::perms::owner_write, fs::perm_options::add);
+    }
     // The link is to the folder "elsewhere"; its STICK.zip is a file.
-    f.options.archivePath = f.archive / "STICK.zip";
-    check(BackupStick::preview(f.options).updateRefused.empty(), "in a linked folder: no refusal");
-    check(BackupStick::execute(f.options).status == BackupOutcomeStatus::Complete, "in a linked folder: updated");
+    const fs::path folder = noLinks ? f.archive.parent_path() : f.archive;
+    const std::string where = noLinks ? "in an ordinary folder" : "in a linked folder";
+    f.options.archivePath = folder / "STICK.zip";
+    check(BackupStick::preview(f.options).updateRefused.empty(), where + ": no refusal");
+    check(BackupStick::execute(f.options).status == BackupOutcomeStatus::Complete, where + ": updated");
     CompactStickBackupOptions compact;
     compact.archivePath = f.options.archivePath;
     compact.freeSpaceMarginBytes = 0;
     check(CompactStickBackup::execute(compact).status == CompactionOutcome::Status::Compacted,
-          "in a linked folder: compacted");
-    f.options.archivePath = f.archive / "new folder" / "NEW.zip";
+          where + ": compacted");
+    f.options.archivePath = folder / "new folder" / "NEW.zip";
     check(BackupStick::preview(f.options).updateRefused.empty(), "nothing there yet: no refusal");
     check(BackupStick::execute(f.options).status == BackupOutcomeStatus::Complete, "a first backup is made");
-    std::cout << "linked folder and first backup checked\n";
+    std::cout << where << ", and a first backup, checked\n";
 }
 
 }  // namespace
 
 int main()
 {
+    noLinks = seabass::testing::diskHoldsNoLinks(seabass::testing::scratchRoot());
+    if (noLinks) {
+        std::cout << "a backup that is a link, a dead link or in a linked folder: NOT CHECKED here, this disk holds no links\n";
+    }
     compaction();
     update();
     clone();
