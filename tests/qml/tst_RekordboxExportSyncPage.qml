@@ -771,18 +771,17 @@ TestCase {
         tryVerify(() => page.controller.hasBaseline && !page.controller.busy, 120000, "the page analyses again");
         compare(page.controller.stagedCount, 0);
         compare(page.controller.sectionCounts["conflicts"], 960);
-        // The 1160 of before, and since #516 round 3 (M1) one track whose
-        // Engine pad holds a hot cue and a loop: with a record, it differs
-        // from rekordbox and is held out with a row naming Sync Cue Points.
-        compare(page.controller.sectionCounts["engineOwnKept"], 1161);
+        // The 1160 of before. The one track whose Engine pad holds a hot cue
+        // and a loop is offered again too: the record has none of its cues.
+        compare(page.controller.sectionCounts["engineOwnKept"], 1160);
+        compare(page.controller.sectionCounts["restoresToRekordbox"], 8);
         let heldOut = 0;
         for (let i = 0; i < rowCount(page); ++i) {
             if (String(rowData(page, i, "reason")).indexOf("Sync them in Sync Cue Points") >= 0) {
                 ++heldOut;
-                compare(rowData(page, i, "section"), "engineOwnKept", "held out among Engine DJ's own");
             }
         }
-        compare(heldOut, 1, "the one track with a hot cue and a loop on a pad is held out");
+        compare(heldOut, 0, "no track is sent to Sync Cue Points");
         compare(page.controller.sectionCounts["engineOnlyPlaylists"], 17);
         compare(page.controller.sectionCounts["playlists"], 0);
         compare(page.controller.sectionCounts["membership"], 925 - 14, "the rest is offered again");

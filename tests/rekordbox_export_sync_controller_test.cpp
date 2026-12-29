@@ -6315,6 +6315,111 @@ void testNothingTickedAtOpening()
     std::cout << "case 26 (#570: nothing ticked at opening; the safe ones are no removal and no order) OK\n";
 }
 
+// "All the safe ones" on the planner's own cue rows, Engine with a cue and a
+// loop on one pad: none it ticks clears a cue or a loop off a pad, whether the
+// track has a record, one without cues, or none.
+void testSafeOnesClearNoPad()
+{
+    namespace d = seabass::domain;
+    using Cues = std::vector<d::CuePoint>;
+    const AsTheAppRuns live;
+    const auto pad = [](int number, double ms) { return d::CuePoint{d::CuePoint::Kind::Hot, number, ms, "", ""}; };
+    const auto loop = [&](int number, double ms) {
+        d::CuePoint cue = pad(number, ms);
+        cue.isLoop = true;
+        cue.loopEndMs = ms + 2000.0;
+        return cue;
+    };
+    const d::CuePoint memory{d::CuePoint::Kind::Memory, 0, 90000.0, "", ""};
+    const d::CuePoint start{d::CuePoint::Kind::Memory, 0, 0.0, "", ""};
+    const std::vector<Cues> rekordboxs{{}, {start}, {pad(1, 20000)}, {pad(1, 25000)}, {loop(1, 60000)}, {pad(2, 40000)},
+                                       {memory}, {pad(1, 20000), loop(2, 60000)}, {pad(1, 20000), loop(4, 60000)},
+                                       {pad(1, 20000), loop(4, 65000)}, {pad(1, 20000), pad(2, 40000), pad(3, 50000)}};
+    const std::vector<Cues> engines{{pad(1, 20000), loop(1, 60000)},
+                                    {pad(1, 20000), loop(1, 60000), pad(2, 40000)},
+                                    {pad(1, 20000), loop(1, 60000), pad(3, 50000), memory}};
+    // How many of a kind on each pad.
+    const auto held = [](const Cues &cues) {
+        std::map<std::pair<int, bool>, int> out;
+        for (const auto &cue : cues) {
+            if (cue.kind == d::CuePoint::Kind::Hot) {
+                ++out[{cue.hotCueNumber, cue.isLoop}];
+            }
+        }
+        return out;
+    };
+    int ticked = 0;
+    int own = 0;
+    int toEngine = 0;
+    bool good = true;
+    for (const Cues &r : rekordboxs) {
+        for (const Cues &e : engines) {
+            d::Track track;
+            track.sourceId = "1";
+            track.filePath = "music/a.mp3";
+            track.filename = "a.mp3";
+            track.title = "A";
+            track.artist = "Artist";
+            track.durationSeconds = 200.0;
+            track.fileSizeBytes = 1000;
+            track.bpm = 120.0;
+            d::EngineUpdateInput in;
+            track.format = "rekordbox";
+            in.rekordbox = {track};
+            const auto recorded = [&](const Cues &cues) {
+                std::vector<d::Track> then = in.rekordbox;
+                then[0].cues = cues;
+                const auto same = [](const std::string &path) { return path; };
+                return d::baselineFrom(then, {}, 100, same, same);
+            };
+            in.rekordbox[0].cues = r;
+            track.format = "engine";
+            track.cues = e;
+            in.engine = {track};
+            in.enginePdbImportKey = {{"1", 100}};
+            in.currentSequence = 200;
+            for (const auto &base : std::vector<std::optional<d::RekordboxBaseline>>{
+                     std::nullopt, recorded({}), recorded({start}), recorded({pad(1, 20000), loop(2, 60000)})}) {
+                in.baseline = base;
+                RekordboxExportSyncListModel model;
+                model.setProposal(d::EngineUpdatePlanner::plan(in), "/stick");
+                model.includeSafe();
+                for (const Row &row : model.rows()) {
+                    const auto *edit = row.edit ? std::get_if<d::CueEdit>(&*row.edit) : nullptr;
+                    if (!edit) {
+                        continue;
+                    }
+                    ++(row.included ? ticked : own);
+                    const auto gets = held(edit->plan.cuesToApply);
+                    const bool ontoEngine = edit->plan.direction == d::SyncPlan::Direction::ToB;
+                    toEngine += ontoEngine ? 1 : 0;
+                    for (const auto &[place, count] : held(ontoEngine ? e : r)) {
+                        const auto now = gets.find(place);
+                        // In rekordbox a loop may go onto another pad, as the
+                        // row says: then it is there.
+                        const bool moved = !ontoEngine && std::all_of(r.begin(), r.end(), [&](const d::CuePoint &cue) {
+                            return cue.kind != d::CuePoint::Kind::Hot || cue.hotCueNumber != place.first
+                                || std::any_of(edit->plan.cuesToApply.begin(), edit->plan.cuesToApply.end(),
+                                               [&](const d::CuePoint &own) {
+                                                   return own.isLoop == cue.isLoop && own.positionMs == cue.positionMs;
+                                               });
+                        });
+                        if (row.included && !moved && (now == gets.end() || now->second < count)) {
+                            std::cerr << "FAIL: \"All the safe ones\" clears a " << (place.second ? "loop" : "cue") << " off pad "
+                                      << place.first << ", rekordbox " << r.size() << " Engine " << e.size() << ": "
+                                      << row.header.reasonText << "\n";
+                            good = false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    std::cout << "  cue rows ticked " << ticked << ", left " << own << ", onto Engine " << toEngine << "\n";
+    assert(good && ticked > 0);
+    std::cout << "the safe ones clear no pad OK\n";
+}
+
 // Staged by another page.
 class AnotherPages final : public PendingChange
 {
@@ -6870,6 +6975,7 @@ std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::pa
         {"testMyTagRows", [&] { testMyTagRows(); }},
         {"testPlacesFollowTheirTrack", [&] { testPlacesFollowTheirTrack(); }},
         {"testNothingTickedAtOpening", [&] { testNothingTickedAtOpening(); }},
+        {"testSafeOnesClearNoPad", [&] { testSafeOnesClearNoPad(); }},
         {"testTickIsStaging", [&] { testTickIsStaging(fixture); }},
         {"testMyTagsAsTheAppRuns", [&] { testMyTagsAsTheAppRuns(); }},
         {"testMyTagsSaved", [&] { testMyTagsSaved(fixture); }},
@@ -7001,6 +7107,7 @@ int main(int argc, char **argv)
         }
         if (which == "opening") {
             testNothingTickedAtOpening();
+            testSafeOnesClearNoPad();
             return 0;
         }
         if (which == "mytags") {
