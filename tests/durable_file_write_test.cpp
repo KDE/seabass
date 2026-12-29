@@ -847,6 +847,78 @@ int main()
         std::cout << "case 15 (something else at the temporary name) OK\n";
     }
 
+    // Case 16: a link or a folder at the temporary name BEFORE the write,
+    // as case 15 leaves one. The next write of the file does not go through
+    // the link (it would empty the file it names), leaves what is there, and
+    // says which name to remove; once that is gone, the write goes through
+    // (#535 review S1, m1).
+    {
+        const auto fails = [](const std::string &what) {
+            std::cerr << "FAILED: case 16, " << what << std::endl;
+            return 1;
+        };
+        const fs::path someonesFile = root / "case16_someones_file";
+        const fs::path target = root / "case16.db";
+        fs::path temp = target;
+        temp += ".tmp-seabass-write";
+        const std::string tempName = seabass::pathToUtf8(temp);
+        const std::string reason = "something that is not Seabass's is at " + tempName
+                                   + ", the name Seabass writes through first. Remove it, then save again";
+        for (const bool link : {true, false}) {
+            const std::string kind = link ? "a link" : "a folder with a file in it";
+            writeFile(someonesFile, "somebody's own content");
+            writeFile(target, "old content");
+            if (link) {
+                fs::create_symlink(someonesFile, temp);
+            } else {
+                fs::create_directory(temp);
+                writeFile(temp / "inside", "x");
+            }
+            const auto stillThere = [&]() {
+                return link ? fs::is_symlink(fs::symlink_status(temp)) && fs::read_symlink(temp) == someonesFile
+                            : fs::is_directory(fs::symlink_status(temp)) && readFile(temp / "inside") == "x";
+            };
+            if (writeFileDurablyAtomic(seabass::pathToUtf8(target), "new")) {
+                return fails(kind + ": written through what is at the temporary name");
+            }
+            if (readFile(someonesFile) != "somebody's own content") {
+                return fails(kind + ": the linked file lost its content: \"" + readFile(someonesFile) + "\"");
+            }
+            if (readFile(target) != "old content" || !stillThere()) {
+                return fails(kind + ": the file or what is at the temporary name changed");
+            }
+            if (whyNotWritten() != reason || lastReplaceNote() != " (" + reason + ")" || !lastReplaceFoundFileOpen()
+                || lastReplaceFoundFileChanged()) {
+                return fails(kind + ": the reason does not name the temporary name: " + whyNotWritten());
+            }
+
+            // In a batch: refused at its write, nothing of it noted, and
+            // what is there stays when the batch is discarded.
+            {
+                DeferredDurableWrites batch;
+                if (batch.write(seabass::pathToUtf8(target), "new")) {
+                    return fails(kind + ": the batch wrote through it");
+                }
+                if (whyNotWritten() != reason || batch.size() != 0) {
+                    return fails(kind + ": the batch does not say why: " + whyNotWritten());
+                }
+                batch.discard();
+            }
+            if (readFile(someonesFile) != "somebody's own content" || !stillThere()) {
+                return fails(kind + ": the batch's discard took it away or emptied the linked file");
+            }
+
+            // Not stuck for good: removed as the reason says, the next write
+            // goes through.
+            fs::remove_all(temp);
+            if (!writeFileDurablyAtomic(seabass::pathToUtf8(target), "new") || readFile(target) != "new") {
+                return fails(kind + ": removed, the write still does not go through: " + whyNotWritten());
+            }
+        }
+        fs::remove(someonesFile);
+        std::cout << "case 16 (a link or folder at the temporary name before the write) OK\n";
+    }
+
     fs::remove_all(root);
     std::cout << "all cases passed\n";
     return 0;

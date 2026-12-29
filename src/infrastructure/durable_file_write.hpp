@@ -275,12 +275,14 @@ std::function<void(const std::string &path)> &letGoOfFile();
 
 // After a write or an attempt above returned false on this thread: whether
 // that was because of another program, which had the file open to the end
-// or changed it while Seabass waited.
+// or changed it while Seabass waited, or left something at the temporary
+// name (what Seabass wrote taken away, or a link or folder there before it
+// wrote: lastReplaceNote() names that name).
 bool lastReplaceFoundFileOpen();
 // Of the two, that the other program changed it.
 bool lastReplaceFoundFileChanged();
-// " (another program has it open)", or that it changed it; nothing for any
-// other failure. For the end of a message that names the file.
+// " (another program has it open)", that it changed it, or what is in the
+// way at the temporary name; nothing for any other failure. For the end of a message that names the file.
 std::string lastReplaceNote();
 // Right after a write on this thread failed: why, in plain words, for a
 // message that names the file.

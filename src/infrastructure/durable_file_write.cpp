@@ -72,6 +72,45 @@ namespace fs = std::filesystem;
 namespace
 {
 
+// NotOurs: what was written is no longer at its temporary name (#535).
+// TempInTheWay: something that is not a file, or a link, is at the
+// temporary name before Seabass writes there (#535 review S1, m1).
+enum class Refused { No, FileOpen, FileChanged, FileMayBeChanged, NotOurs, TempInTheWay };
+
+thread_local bool mayWait = true;
+thread_local bool puttingBack = false;
+thread_local DurableWriteObserver *writeObserver = nullptr;
+thread_local Refused refused = Refused::No;
+// Who has it open, where refused is FileOpen: a program by name only where
+// Windows gave it (#520).
+thread_local std::string refusedBy = "another program";
+constexpr const char *NotOursReason = "another program changed what Seabass wrote before it was put in place";
+// Where refused is TempInTheWay: the temporary name, as the user would
+// remove it.
+thread_local std::string inTheWayPath;
+std::string tempInTheWayReason()
+{
+    return "something that is not Seabass's is at " + inTheWayPath
+           + ", the name Seabass writes through first. Remove it, then save again";
+}
+
+// Whether the temporary name is free to write: nothing there, or a file
+// (a temp left by a write cut short). A link, a folder or anything else is
+// not Seabass's: a write would empty the file a link names, and what is
+// there stays (#535 review S1, m1). The open does not follow a link either,
+// where the system can tell it not to.
+bool tempNameIsFree(const fs::path &temp)
+{
+    std::error_code ec;
+    const fs::file_status status = fs::symlink_status(longPathSafe(temp), ec);
+    if (ec || !fs::exists(status) || fs::is_regular_file(status)) {
+        return true;  // nothing there, or not to be looked at: the open says
+    }
+    refused = Refused::TempInTheWay;
+    inTheWayPath = pathToUtf8(temp);
+    return false;
+}
+
 FileFlushObserverForTests &fileFlushObserverForTests()
 {
     static FileFlushObserverForTests observer;
@@ -597,9 +636,16 @@ bool mayCloseLater(const std::string &name, std::string_view firstBytes)
 // (a DeferredDurableWrites batch flushes it later, with the filesystem).
 bool writeFileDurably(const fs::path &path, const std::string &data, bool closeLaterAllowed, bool flush = true)
 {
-    int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    // Never through a link put at the temporary name between the look in
+    // tempNameIsFree() and here: it would empty the file it names.
+    int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0644);
     if (fd < 0) {
-        noteWriteFailure(std::error_code(errno, std::generic_category()));
+        const int why = errno;
+        if (why == ELOOP || why == EISDIR) {
+            refused = Refused::TempInTheWay;
+            inTheWayPath = pathToUtf8(path);
+        }
+        noteWriteFailure(std::error_code(why, std::generic_category()));
         return false;
     }
     const char *p = data.data();
@@ -789,17 +835,6 @@ int failureOfFlush(int answer, FolderFlushStep step, const std::string &folder)
 thread_local const WaitForOpenFiles *waitForOpenFiles = nullptr;
 thread_local OpenFileWaitWatcher *waitWatcher = nullptr;
 
-// NotOurs: what was written is no longer at its temporary name (#535).
-enum class Refused { No, FileOpen, FileChanged, FileMayBeChanged, NotOurs };
-
-thread_local bool mayWait = true;
-thread_local bool puttingBack = false;
-thread_local DurableWriteObserver *writeObserver = nullptr;
-thread_local Refused refused = Refused::No;
-// Who has it open, where refused is FileOpen: a program by name only where
-// Windows gave it (#520).
-thread_local std::string refusedBy = "another program";
-constexpr const char *NotOursReason = "another program changed what Seabass wrote before it was put in place";
 // The last try was not made because the target could not be looked at.
 thread_local bool couldNotLook = false;
 // Whether tryWhileOpen() gave up right after its attempt failed, rather
@@ -1457,6 +1492,8 @@ std::string lastReplaceNote()
         return " (another program had it open and may have changed it)";
     case Refused::NotOurs:
         return " (" + std::string(NotOursReason) + ")";
+    case Refused::TempInTheWay:
+        return " (" + tempInTheWayReason() + ")";
     case Refused::No:
         break;
     }
@@ -1487,6 +1524,9 @@ std::string whyNotWritten()
     }
     if (refused == Refused::NotOurs) {
         return NotOursReason;
+    }
+    if (refused == Refused::TempInTheWay) {
+        return tempInTheWayReason();
     }
     if (refused != Refused::No) {
         return refused == Refused::FileOpen           ? refusedBy + " has it open"
@@ -1621,9 +1661,14 @@ bool writeAtomic(const std::string &path, const std::string &data, DirectorySync
 #else
     const bool closeLaterAllowed = mayCloseLater(path, data);
 #endif
+    if (!tempNameIsFree(tempPath)) {
+        return false;
+    }
     if (!writeFileDurably(tempPath, data, closeLaterAllowed)) {
-        std::error_code removeEc;
-        fs::remove(longPathSafe(tempPath), removeEc);
+        if (refused != Refused::TempInTheWay) {
+            std::error_code removeEc;
+            fs::remove(longPathSafe(tempPath), removeEc);
+        }
         return false;
     }
 
@@ -1730,11 +1775,20 @@ bool DeferredDurableWrites::write(const std::string &path, const std::string &da
 #else
     const bool closeLaterAllowed = mayCloseLater(path, data);
 #endif
+    if (!tempNameIsFree(tempPath)) {
+        return false;
+    }
     // Noted before the write: a temp that fails halfway is still taken away.
     m_entries.push_back({path, pathToUtf8(tempPath), data.size(), writeObserver,
                          writeObserver ? writeObserver->digest(path, data) : std::string()});
     m_lateCloses.add(pathToUtf8(tempPath));
     if (!writeFileDurably(tempPath, data, closeLaterAllowed, /*flush=*/false)) {
+        if (refused == Refused::TempInTheWay) {
+            // Not Seabass's to take away (keepFirst() would). Nothing was
+            // opened, so nothing is being closed either.
+            m_entries.pop_back();
+            return false;
+        }
         keepFirst(m_entries.size() - 1);
         return false;
     }
