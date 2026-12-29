@@ -1087,11 +1087,20 @@ TagsToRecord tagsToRecordAfter(const TagPlanInput &after, const std::set<std::st
         const bool recorded = was != after.recorded.tagsOf.end() && !after.recorded.interrupted && !file.rowIsNew;
         std::set<MyTagName> before;
         if (after.recorded.interrupted) {
+            // To take out, and nobody decided it: recorded still, or it would
+            // read as put in on the player once this save is over.
+            std::set<MyTagName> toTakeOut = recordedOf(after, names, file.path).value_or(std::set<MyTagName>{});
+            std::erase_if(toTakeOut, [&](const MyTagName &tag) {
+                return rekordbox.contains(tag) || !engine.contains(tag) || leftAsIs.contains(tagItemKey(tag));
+            });
             std::set<MyTagName> differ;
             std::set_symmetric_difference(rekordbox.begin(), rekordbox.end(), engine.begin(), engine.end(),
                                           std::inserter(differ, differ.end()));
             if (!std::all_of(differ.begin(), differ.end(), decided)) {
                 out.open = true;
+                for (const MyTagName &tag : toTakeOut) {
+                    out.agreed[file.path].insert(recordedName(tag));
+                }
                 continue;
             }
             before = rekordbox;
@@ -1100,6 +1109,7 @@ TagsToRecord tagsToRecordAfter(const TagPlanInput &after, const std::set<std::st
             std::erase_if(before, [&](const MyTagName &tag) {
                 return waiting.contains(tagItemKey(tag)) && !leftAsIs.contains(tagItemKey(tag));
             });
+            before.insert(toTakeOut.begin(), toTakeOut.end());
         } else if (recorded) {
             before = *recordedOf(after, names, file.path);
         }

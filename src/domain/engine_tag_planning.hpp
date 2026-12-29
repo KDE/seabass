@@ -188,7 +188,8 @@ struct TagsToRecord
 // playlist still has its old name (its rename was left out) is recorded under
 // that one, or the rename could not be offered again.
 //
-// After a cut-off save nothing recorded before counts. `leftAsIs`: the item
+// After a cut-off save nothing recorded before counts, but for what rekordbox
+// has taken out since and nobody decided about. `leftAsIs`: the item
 // keys answered with Engine's side, in this Sync or before. What differs under
 // one of them is recorded as rekordbox has it, and so reads as changed on the
 // player from then on; what differs otherwise is `open`.

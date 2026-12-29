@@ -702,6 +702,43 @@ void cutOffAndWaiting()
     require(stick.engine == std::map<MyTagName, std::set<std::string>>{{deep, {"a", "b"}}, {House, {"c"}}, {Techno, {"b", "d"}}}
                 && nothing(stick.plan()),
             "6c: all of it, each with its own tracks");
+
+    // A track to take out of one that waits is not the player's own from then
+    // on, also after a save that answered nothing.
+    for (const bool savedBefore : {false, true}) {
+        const std::string when = savedBefore ? "6c, saved without an answer first: " : "6c: ";
+        stick = synced();
+        stick.tags[10].second = "Deep";
+        stick.tags[11].second = "House";
+        stick.rekordbox["b"] = {10};
+        stick.recordedAs.emplace();
+        for (const auto &[id, name] : engineTagNames(stick.input().lists)) {
+            stick.recordedAs->emplace(name, name);
+        }
+        stick.recorded.interrupted = true;
+        if (savedBefore) {
+            stick.record();
+            require(stick.recorded.interrupted, when + "still open");
+        }
+        const auto questions = stick.plan();
+        for (const auto &question : questions.conflicts) {
+            if (question.header.key == tagItemKey(deep)) {
+                stick.declined[question.header.key] = question.header.rekordboxState;
+            }
+        }
+        require(questions.conflicts.size() == 2 && stick.declined.size() == 1, when + "both asked");
+        stick.record();
+        next = stick.plan();
+        require(!stick.recorded.interrupted && next.conflicts.size() == 1 && next.engineOwnKept.empty(),
+                when + "over, one waits, nothing is the player's");
+        stick.declined.clear();
+        next = stick.plan();
+        const auto house = std::find_if(next.tags.begin(), next.tags.end(), [](const TagEdit &row) { return row.tag == House; });
+        require(house != next.tags.end() && house->renamedFrom == Techno && house->remove.size() == 1, when + "taken out with the name");
+        stick.sync();
+        require(stick.engine == std::map<MyTagName, std::set<std::string>>{{deep, {"a", "b"}}, {House, {}}} && nothing(stick.plan()),
+                when + "both as rekordbox has them");
+    }
 }
 
 void lostOnThePlayer()
