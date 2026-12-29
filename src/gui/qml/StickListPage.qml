@@ -540,7 +540,12 @@ Page {
         spacing: Theme.sectionSpacing
 
         RowLayout {
+            id: headerRow
             Layout.fillWidth: true
+            // What the brand may take beside the window's buttons (#572). Of
+            // the page, as a page below that is too wide widens this row too.
+            readonly property real brandRoom: root.availableWidth - 2 * Theme.pageMargin - Theme.crumbTextInset
+                - root.appHeaderReserve - 2 * headerRow.spacing
             // As tall as the other pages' Back button: the window's header
             // row centres on that height on every page.
             Layout.minimumHeight: Theme.headerBackButtonSize
@@ -554,6 +559,7 @@ Page {
             // large and in the regular weight, a wordmark rather than a
             // heading shouting over the page.
             RowLayout {
+                id: brandLockup
                 objectName: "brandLockup"
                 spacing: Theme.rowSpacing
                 // On the rail's text line, where its section labels and
@@ -567,8 +573,11 @@ Page {
                 // the only other place the lockup appears: the Kelp
                 // palette's text, and its accent lightened.
                 Label {
+                    id: brandName
                     textFormat: Text.PlainText
                     objectName: "brandName"
+                    Layout.maximumWidth: Math.max(0, headerRow.brandRoom)
+                    elide: Text.ElideRight
                     text: "Seabass"
                     font.family: Theme.titleFamily
                     font.weight: Font.Normal
@@ -577,8 +586,12 @@ Page {
                     Layout.alignment: Qt.AlignBaseline
                 }
                 Label {
+                    id: brandSlogan
                     textFormat: Text.PlainText
                     objectName: "brandSlogan"
+                    // The first to go where the window is narrow.
+                    visible: Math.ceil(brandName.implicitWidth) + brandLockup.spacing + Math.ceil(brandSlogan.implicitWidth)
+                        <= headerRow.brandRoom
                     text: "Your DJ Toolbox"
                     font.family: Theme.titleFamily
                     font.weight: Theme.titleWeight
