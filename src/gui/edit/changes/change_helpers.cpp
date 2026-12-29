@@ -18,11 +18,13 @@
 #include <optional>
 #include <stdexcept>
 #include <system_error>
+#include <unordered_map>
 #include <utility>
 
 #include "application/path_key.hpp"
 #include "application/ports/track_metadata_probe.hpp"
 #include "gui/edit/save_context.hpp"
+#include "gui/library_catalog_cache.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/engine/engine_cue_timeline.hpp"
 #include "infrastructure/local/cached_sample_rates.hpp"
@@ -30,6 +32,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+#include "infrastructure/stick_layout.hpp"
 
 namespace seabass::gui
 {
@@ -547,6 +550,51 @@ FormatWriteSession *existingFormatWriteSession(SaveContext &ctx, const std::stri
                                                const std::string &catalogPath)
 {
     return ctx.sharedForWholeSaveIfPresent<FormatWriteSession>(writeSessionKey(format, catalogPath));
+}
+
+namespace
+{
+// The file each row of a library names, by the row's number.
+struct FilesByRow
+{
+    std::unordered_map<std::string, std::string> files;
+};
+}  // namespace
+
+bool rowIsAnotherSong(SaveContext &ctx, const domain::Track &track, const QString &format, const QString &path)
+{
+    if (track.isUnreferenced || track.filePath.empty()) {
+        return false;
+    }
+    const std::string own = format.toStdString();
+    const auto isAnother = [&](const std::string &in, const std::string &id) {
+        const std::string at = in == own ? path.toStdString() : infrastructure::catalogPathFor(in, path.toStdString());
+        if (at.empty() || id.empty()) {
+            return false;
+        }
+        // Not to be cancelled: that would come out as a failure of the save,
+        // which looks for a cancel itself before the next change.
+        const FilesByRow &now = ctx.sharedForWholeSave<FilesByRow>("files-by-row:" + in + ":" + at, [&] {
+            auto read = std::make_unique<FilesByRow>();
+            for (const domain::Track &row : LibraryCatalogCache::instance().tracksFor(
+                     in, at, LibraryCatalogCache::Detail::Tracks, application::NullProgressReporter::instance(),
+                     application::CancellationToken::none())) {
+                read->files.emplace(row.sourceId, row.filePath);
+            }
+            return read;
+        });
+        const auto row = now.files.find(id);
+        if (row == now.files.end() || application::samePath(row->second, track.filePath)) {
+            return false;
+        }
+        ctx.log().record("row " + id + " of " + in + " was " + track.filePath + " on the page and is "
+                         + (row->second.empty() ? "without a file" : row->second) + " now: left alone");
+        return true;
+    };
+    return track.catalogRows.empty()
+        ? isAnother(track.format.empty() ? own : track.format, track.sourceId)
+        : std::any_of(track.catalogRows.begin(), track.catalogRows.end(),
+                      [&](const domain::CatalogRowRef &row) { return isAnother(row.format, row.sourceId); });
 }
 
 }  // namespace seabass::gui

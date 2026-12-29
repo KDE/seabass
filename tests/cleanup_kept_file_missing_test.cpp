@@ -12,6 +12,7 @@
 // - both files there, or neither: offered and saved as before.
 // - its file gone between the scan and the save: the save leaves the group.
 // - a row's number another song's by the save (#626): the same, and said.
+//   Library Health's Repair too.
 
 #include <QCoreApplication>
 #include <QSignalSpy>
@@ -24,11 +25,17 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <string>
+#include <vector>
 
 #include "gui/cleanup_controller.hpp"
+#include "gui/edit/changes/repair_issue_change.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
+#include "gui/edit/save_context.hpp"
+#include "gui/edit/save_loop.hpp"
+#include "gui/library_catalog_cache.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -118,6 +125,18 @@ Stick freshStick(const fs::path &scratch, const fs::path &fixture, const std::st
         std::ofstream(stick.other(), std::ios::binary) << "audio";
     }
     return stick;
+}
+
+// The library written anew: the row's number is another song's.
+void renumber(const Stick &stick, const std::string &id)
+{
+    sqlite3 *raw = nullptr;
+    const std::string sql = "UPDATE Track SET title = 'Third Song', path = '../folderC/Third Song.mp3' WHERE id = " + id;
+    if (sqlite3_open(seabass::pathToUtf8(stick.db()).c_str(), &raw) != SQLITE_OK
+        || sqlite3_exec(raw, sql.c_str(), nullptr, nullptr, nullptr) != SQLITE_OK || sqlite3_changes(raw) != 1) {
+        stop("could not renumber the row");
+    }
+    sqlite3_close(raw);
 }
 
 void waitIdle(CleanupController &controller)
@@ -231,6 +250,16 @@ int main(int argc, char **argv)
     for (const char *id : {"1", "2"}) {
         const std::string what = std::string("row ") + id + (*id == '1' ? ", to be removed," : ", kept,") + " is another song now";
         const Stick stick = freshStick(scratch, fixture, std::string("RENUMBERED-") + id, true, true);
+        const QVariantMap summary = cleanUp(stick, what, false, [&] { renumber(stick, id); });
+        check(stick.rows() == "1 2", what + ": both rows are left: " + stick.rows());
+        check(stick.listed() == 0, what + ": no file is listed for deletion");
+    }
+    // The library was written anew on the same stick while the page was open
+    // (#626): the number of the row that goes, or of the one that stays, is
+    // another song's now.
+    for (const char *id : {"1", "2"}) {
+        const std::string what = std::string("row ") + id + (*id == '1' ? ", to be removed," : ", kept,") + " is another song now";
+        const Stick stick = freshStick(scratch, fixture, std::string("RENUMBERED-") + id, true, true);
         const QVariantMap summary = cleanUp(stick, what, false, [&] {
             sqlite3 *raw = nullptr;
             const std::string sql = std::string("UPDATE Track SET title = 'Third Song', path = '../folderC/Third Song.mp3' "
@@ -250,6 +279,36 @@ int main(int argc, char **argv)
         const QString said = summary.value(QStringLiteral("warning")).toString();
         check(said.contains(QStringLiteral("\"Duplicate Song\" was not cleaned up")) && said.contains(QStringLiteral("choose anew")),
               what + ": and said: " + said.toStdString());
+    }
+    // Library Health takes the broken row out by its number as well.
+    for (const std::string id : {"", "1", "2"}) {
+        const std::string what = id.empty() ? "a repair" : "a repair, row " + id + " another song's now";
+        const Stick stick = freshStick(scratch, fixture, "REPAIR-" + id, true, false);
+        seabass::domain::LibraryConsistencyIssue issue;
+        issue.kind = seabass::domain::LibraryConsistencyIssue::Kind::Repairable;
+        for (const auto &track : seabass::gui::LibraryCatalogCache::instance().tracksFor("engine", stick.engine().toStdString())) {
+            if (track.sourceId == "2") {
+                issue.survivor = track;
+            } else {
+                issue.brokenGroup.push_back(track);
+            }
+        }
+        if (!issue.survivor || issue.brokenGroup.size() != 1) {
+            stop("the two rows could not be read");
+        }
+        if (!id.empty()) {
+            renumber(stick, id);
+        }
+        const std::vector<std::shared_ptr<seabass::gui::PendingChange>> changes = {
+            std::make_shared<seabass::gui::RepairIssueChange>(stick.engine(), issue, 1)};
+        seabass::application::CancellationToken token;
+        seabass::gui::SaveContext ctx(token, seabass::application::NullProgressReporter::instance(), {}, QString(), stick.engine());
+        const auto result = seabass::gui::runSaveLoop(changes, ctx);
+        check(result.error.isEmpty(), what + ": no failure: " + result.error.toStdString());
+        check(stick.rows() == (id.empty() ? "2" : "1 2"), what + ": the rows left: " + stick.rows());
+        check(result.skippedIds.size() == (id.empty() ? 0 : 1), what + ": left alone only where a row is another song's");
+        check(result.warning.contains(QStringLiteral("was not repaired")) != id.empty(),
+              what + ": which is said: " + result.warning.toStdString());
     }
 
     fs::remove_all(scratch);

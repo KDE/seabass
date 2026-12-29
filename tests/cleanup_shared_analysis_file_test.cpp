@@ -17,8 +17,11 @@
 //   apart  K's rows name different files: each library keeps its own list
 //   pad    x and z on one pad: export.pdb's x in both libraries
 //   none   domain: rows that name no file keep each library's own list
+//   rows   #626: no row of the stick counts as another song's
 
 #include <QCoreApplication>
+
+#include <sqlite3.h>
 
 #include <algorithm>
 #include <cmath>
@@ -35,6 +38,7 @@
 #include "application/use_cases/collapse_catalog_rows.hpp"
 #include "domain/duplicate_cleanup.hpp"
 #include "domain/track.hpp"
+#include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/cleanup_group_change.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
@@ -304,6 +308,55 @@ void run(const fs::path &fixture, const fs::path &scratch, const Case &c)
     }
 }
 
+// Every file of the stick, as the page folds it from three libraries: Engine's
+// paths are relative and its numbers its own, some files are in one library
+// only, and none is there. No row counts as another song's (#626), but for the
+// one that is given another file.
+void everyRowIsItsOwn(const fs::path &fixture, const fs::path &scratch)
+{
+    const Stick stick{scratch / "rows"};
+    fs::create_directories(stick.root);
+    fs::copy(fixture / "rekordbox", stick.root / "PIONEER", fs::copy_options::recursive);
+    fs::copy(fixture / "engine", stick.root / "Engine Library", fs::copy_options::recursive);
+    LibraryCatalogCache::instance().invalidate("engine", pathToUtf8(stick.root / "Engine Library"));
+    const auto files = cleanupScan(stick);
+    const QString pioneer = pathToQString(stick.root / "PIONEER");
+    const auto left = [&] {
+        LibraryCatalogCache::instance().invalidate("engine", pathToUtf8(stick.root / "Engine Library"));
+        application::CancellationToken token;
+        SaveContext ctx(token, application::NullProgressReporter::instance(), {}, pioneer,
+                        pathToQString(stick.root / "Engine Library"));
+        std::vector<std::string> titles;
+        for (const Track &file : files) {
+            if (rowIsAnotherSong(ctx, file, QStringLiteral("rekordbox"), pioneer)) {
+                titles.push_back(file.filePath);
+            }
+        }
+        return titles;
+    };
+    int inOne = 0;
+    const Track *inAll = nullptr;
+    for (const Track &file : files) {
+        inOne += file.catalogRows.size() == 1 ? 1 : 0;
+        if (file.catalogRows.size() > 2 && !domain::rowIdIn(file, "engine").empty()
+            && domain::rowIdIn(file, "engine") != domain::rowIdIn(file, "rekordbox")) {
+            inAll = &file;
+        }
+    }
+    check(inOne > 0 && inAll, "rows: a file in one library only, and one in all three under other numbers");
+    const auto none = left();
+    check(none.empty(), "rows: none is another song's" + (none.empty() ? std::string() : ", but " + none.front()));
+    if (!inAll) {
+        return;
+    }
+    sqlite3 *raw = nullptr;
+    const std::string sql = "UPDATE Track SET path = '../Contents/another-song.mp3' WHERE id = " + domain::rowIdIn(*inAll, "engine");
+    const bool given = sqlite3_open(pathToUtf8(stick.root / "Engine Library" / "Database2" / "m.db").c_str(), &raw) == SQLITE_OK
+        && sqlite3_exec(raw, sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK && sqlite3_changes(raw) == 1;
+    sqlite3_close(raw);
+    check(given && left() == std::vector<std::string>{inAll->filePath}, "rows: the one given another file in Engine is");
+}
+
 void noneCase()
 {
     domain::DuplicateCleanupPlan plan;
@@ -348,6 +401,7 @@ int main(int argc, char **argv)
         run(fixture, scratch, c);
     }
     noneCase();
+    everyRowIsItsOwn(fixture, scratch);
 
     fs::remove_all(scratch);
     std::cout << failures << " failures" << std::endl;

@@ -41,6 +41,10 @@ public:
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     ChangeOutcome apply(SaveContext &ctx) override;
 
+protected:
+    // Virtual for the tests whose rows have made-up paths.
+    virtual bool namesAnotherSong(SaveContext &ctx) const;
+
 private:
     QString m_format;
     QString m_path;

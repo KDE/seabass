@@ -755,6 +755,8 @@ int main(int argc, char **argv)
         at->clear();
         assert(!registry.anotherStickAt(pioneer));
         (*at)[root] = stick("A");
+        assert(registry.anotherStickAt(pioneer) && "the page on top was opened on B");
+        registry.setOpenPages(browseOnly);
         assert(!registry.anotherStickAt(pioneer) && registry.swappedStick().isEmpty());
         at->clear();
         (*at)[elsewhere] = stick("A");

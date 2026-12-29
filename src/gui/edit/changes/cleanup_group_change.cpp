@@ -20,7 +20,6 @@
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
-#include "gui/library_catalog_cache.hpp"
 #include "gui/onelibrary_cue_writer_adapter.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cleanup_writer.hpp"
@@ -319,59 +318,14 @@ bool writesToCatalog(const domain::DuplicateCleanupPlan &plan)
 
 }  // namespace
 
-namespace
-{
-// The file each row of a catalog names, by the row's number, as the save
-// found it: read once for all groups, before any of them is written.
-struct FilesByRow
-{
-    std::unordered_map<std::string, std::string> files;
-};
-
 // Whether a row of the group, of the copy that stays or of one that goes, is
-// another song's by now (#626): the groups were chosen by row number, and a
-// library written anew on the same stick numbers its songs afresh. A row that
-// is gone is left to the writers.
-bool namesAnotherSong(const domain::DuplicateCleanupPlan &plan, const std::string &ownFormat, const std::string &ownPath,
-                      SaveContext &ctx)
+// another song's by now (#626).
+bool CleanupGroupChange::namesAnotherSong(SaveContext &ctx) const
 {
-    const auto isAnother = [&](const std::string &format, const std::string &id, const domain::Track &track) {
-        const std::string path = format == ownFormat ? ownPath : infrastructure::catalogPathFor(format, ownPath);
-        if (path.empty() || id.empty() || track.filePath.empty()) {
-            return false;
-        }
-        const FilesByRow &now = ctx.sharedForWholeSave<FilesByRow>("cleanup-files:" + format + ":" + path, [&] {
-            auto read = std::make_unique<FilesByRow>();
-            for (const domain::Track &row : LibraryCatalogCache::instance().tracksFor(
-                     format, path, LibraryCatalogCache::Detail::Tracks, application::NullProgressReporter::instance(),
-                     ctx.cancel())) {
-                read->files.emplace(row.sourceId, row.filePath);
-            }
-            return read;
-        });
-        const auto row = now.files.find(id);
-        if (row == now.files.end() || application::samePath(row->second, track.filePath)) {
-            return false;
-        }
-        ctx.log().record("cleanup: left the group of " + plan.survivor.filePath + " alone, row " + id + " of " + format
-                         + " was " + track.filePath + " and is " + (row->second.empty() ? "without a file" : row->second)
-                         + " now");
-        return true;
-    };
-    const auto anyRowIsAnother = [&](const domain::Track &track) {
-        if (track.isUnreferenced) {
-            return false;
-        }
-        if (track.catalogRows.empty()) {
-            return isAnother(ownFormat, track.sourceId, track);
-        }
-        return std::any_of(track.catalogRows.begin(), track.catalogRows.end(), [&](const domain::CatalogRowRef &row) {
-            return isAnother(row.format, row.sourceId, track);
-        });
-    };
-    return anyRowIsAnother(plan.survivor) || std::any_of(plan.toRemove.begin(), plan.toRemove.end(), anyRowIsAnother);
+    return rowIsAnotherSong(ctx, m_plan.survivor, m_format, m_path)
+        || std::any_of(m_plan.toRemove.begin(), m_plan.toRemove.end(),
+                       [&](const domain::Track &doomed) { return rowIsAnotherSong(ctx, doomed, m_format, m_path); });
 }
-}  // namespace
 
 KeptCopyFile keptCopyFile(const domain::DuplicateCleanupPlan &plan)
 {
@@ -461,7 +415,7 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
                          + plan.survivor.filePath);
         return ChangeOutcome::skip();
     }
-    if (namesAnotherSong(plan, m_format.toStdString(), m_path.toStdString(), ctx)) {
+    if (namesAnotherSong(ctx)) {
         ctx.warnAfterSave(QStringLiteral("\"%1\" was not cleaned up, and nothing of it was changed: an entry of it in the "
                                          "library names another file now. Scan for duplicates again, then choose anew.")
                               .arg(QString::fromStdString(plan.survivor.title)));

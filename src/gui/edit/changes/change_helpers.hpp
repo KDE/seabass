@@ -240,4 +240,12 @@ FormatWriteSession &sharedFormatWriteSession(SaveContext &ctx, const std::string
 FormatWriteSession *existingFormatWriteSession(SaveContext &ctx, const std::string &format,
                                                const std::string &catalogPath);
 
+// Whether a row of `track`, by its catalogRows in every library of the stick
+// or else in the library it was read from, names another file by now than the
+// page showed (#626): a page finds its rows by their numbers, and a library
+// written anew on the same stick numbers its songs afresh. `path` is where the
+// page's `format` is. Each library is read once in a save, at the first
+// question. A row that is gone is left to the writers.
+bool rowIsAnotherSong(SaveContext &ctx, const domain::Track &track, const QString &format, const QString &path);
+
 }  // namespace seabass::gui

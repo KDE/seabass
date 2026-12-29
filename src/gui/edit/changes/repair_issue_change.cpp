@@ -139,6 +139,15 @@ std::vector<BackupTarget> RepairIssueChange::filesToBackup(SaveContext &ctx) con
     return targets;
 }
 
+// Whether the kept row or a broken one is another song's by now (#626).
+bool RepairIssueChange::namesAnotherSong(SaveContext &ctx) const
+{
+    const QString format = issueFormat(m_issue);
+    return (m_issue.survivor && rowIsAnotherSong(ctx, *m_issue.survivor, format, m_path))
+        || std::any_of(m_issue.brokenGroup.begin(), m_issue.brokenGroup.end(),
+                       [&](const domain::Track &broken) { return rowIsAnotherSong(ctx, broken, format, m_path); });
+}
+
 ChangeOutcome RepairIssueChange::apply(SaveContext &ctx)
 {
     if (!m_issue.survivor) {
@@ -146,6 +155,12 @@ ChangeOutcome RepairIssueChange::apply(SaveContext &ctx)
     }
     const QString format = issueFormat(m_issue);
     const auto &survivor = *m_issue.survivor;
+    if (namesAnotherSong(ctx)) {
+        ctx.warnAfterSave(QStringLiteral("\"%1\" was not repaired, and nothing of it was changed: an entry of it in the "
+                                         "library names another file now. Open Library Health again and choose there.")
+                              .arg(QString::fromStdString(survivor.title)));
+        return ChangeOutcome::skip();
+    }
     std::string root = m_path.toStdString();
     RepairWriterContext &w = ctx.shared<RepairWriterContext>(
         "repair:" + format.toStdString(),

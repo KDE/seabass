@@ -234,7 +234,7 @@ int main()
         assert(target.freeSlot != 0 && target.usedSlot != 0);
         SaveLoopResult result = addCueThroughSave(pioneerRoot, target, target.filePath + ".another", true);
         assert(result.error.isEmpty() && result.skippedIds.size() == 1);
-        assert(result.warning.contains(QStringLiteral("is another track now")));
+        assert(result.warning.contains(QStringLiteral("names another file now")));
         assert(padAt(pioneerRoot, target, target.freeSlot) < 0 && "another song's row gets no cue");
 
         // The page's song, on a pad taken since the page read it.

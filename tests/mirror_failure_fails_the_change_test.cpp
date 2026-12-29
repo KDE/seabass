@@ -139,6 +139,18 @@ Track withAPathTheMirrorDoesNotKnow(const Track &real, const std::string &name)
     return track;
 }
 
+// A change on such a track: the save would leave it alone, as its row in
+// export.pdb names another file than the made-up one (#626).
+template <typename Change>
+class OnMadeUpPaths : public Change
+{
+public:
+    using Change::Change;
+
+protected:
+    bool namesAnotherSong(SaveContext &) const override { return false; }
+};
+
 // What the stick says is waiting to be deleted. Kept beside the stick's
 // own Seabass folder rather than inside PIONEER, so snapshot() above
 // cannot see it -- and a clean-up writes a line here per copy it
@@ -380,9 +392,9 @@ int main()
     // both used to be decided by one exception type doing two jobs.
     auto cleanupChange = [](const fs::path &root, const Track &survivor, const std::vector<Track> &doomed,
                             bool withAnExtraCue) {
-        return std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"),
-                                                    seabass::gui::pathToQString(root),
-                                                    cleanupPlan(survivor, doomed, withAnExtraCue), 1);
+        return std::make_shared<OnMadeUpPaths<CleanupGroupChange>>(QStringLiteral("rekordbox"),
+                                                                   seabass::gui::pathToQString(root),
+                                                                   cleanupPlan(survivor, doomed, withAnExtraCue), 1);
     };
 
     // A copy Device Library Plus does not list has no second row to
@@ -473,8 +485,8 @@ int main()
         const Track kept = ofTheKept ? withAPathTheMirrorDoesNotKnow(tracks[0], "kept") : tracks[0];
         const Track removed = ofTheKept ? tracks[1] : withAPathTheMirrorDoesNotKnow(tracks[1], "removed");
         const auto change = [&, format = format](const Track &survivor, const Track &doomed) {
-            return std::make_shared<CleanupGroupChange>(format, seabass::gui::pathToQString(root),
-                                                        cleanupPlan(survivor, {doomed}, true), 2);
+            return std::make_shared<OnMadeUpPaths<CleanupGroupChange>>(format, seabass::gui::pathToQString(root),
+                                                                       cleanupPlan(survivor, {doomed}, true), 2);
         };
         auto &noProgress = seabass::application::NullProgressReporter::instance();
         CancellationToken token;
@@ -608,7 +620,7 @@ int main()
         issue.survivor = pair[0];
         issue.brokenGroup = {withAPathTheMirrorDoesNotKnow(pair[1], "broken")};
         const SaveLoopResult result =
-            runOne(root, std::make_shared<RepairIssueChange>(seabass::gui::pathToQString(root), issue, 1));
+            runOne(root, std::make_shared<OnMadeUpPaths<RepairIssueChange>>(seabass::gui::pathToQString(root), issue, 1));
 
         if (!result.error.isEmpty()) {
             std::cerr << "repair-unlisted-broken: refused a broken row Device Library Plus never listed: "
@@ -634,7 +646,7 @@ int main()
             issue.kind = LibraryConsistencyIssue::Kind::Repairable;
             issue.survivor = survivor;
             issue.brokenGroup = {broken};
-            return std::make_shared<RepairIssueChange>(seabass::gui::pathToQString(root), issue, 2);
+            return std::make_shared<OnMadeUpPaths<RepairIssueChange>>(seabass::gui::pathToQString(root), issue, 2);
         };
         auto &noProgress = seabass::application::NullProgressReporter::instance();
         CancellationToken token;

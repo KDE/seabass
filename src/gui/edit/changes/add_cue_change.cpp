@@ -150,7 +150,7 @@ ChangeOutcome AddCueChange::apply(SaveContext &ctx)
     // anew, or another one, has another song there (#626).
     // One that names no file any more is not that song's either.
     if (!m_trackFilePath.isEmpty() && !application::samePath(track->filePath, m_trackFilePath.toStdString())) {
-        ctx.warnAfterSave(QStringLiteral("The cue for %1 was not written: its entry in the library is another track now. "
+        ctx.warnAfterSave(QStringLiteral("The cue for %1 was not written: its entry in the library names another file now. "
                                          "Open Browse Library again and look for the track there.")
                               .arg(m_trackTitle.isEmpty() ? QStringLiteral("a track") : "\"" + m_trackTitle + "\""));
         ctx.log().record("add-cue: left track id=" + id + " alone: it was " + m_trackFilePath.toStdString() + " on the page and is "
