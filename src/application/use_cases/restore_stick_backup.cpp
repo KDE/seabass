@@ -78,6 +78,16 @@ using infrastructure::renameNoReplace;
 namespace
 {
 
+// What a run says of itself: a restore of a backup, or the writing half of
+// Clone Stick, whose person made no backup and has none to restore. Every text
+// here that speaks of a backup or a restore and that a clone can show has its
+// other half (tests/clone_words_test.py).
+struct RunWords
+{
+    bool isCopy = false;
+    std::string operator()(const char *restore, const char *copy) const { return isCopy ? copy : restore; }
+};
+
 // Both left out of every stick walk (stick_tree_walker.hpp): the next
 // backup never stores one a stopped restore left behind.
 constexpr std::string_view TempSuffix = infrastructure::stick_backup::RestoreTempSuffix;
@@ -140,14 +150,15 @@ struct PlacedMain
 // no write. One whose content could be read when placed and cannot now
 // (held by another program, after the wait for that) cannot be told: the
 // log is kept, as at the put-back.
-std::string whyNotAsPlaced(const PlacedMain &placed)
+std::string whyNotAsPlaced(const PlacedMain &placed, const RunWords &forRun)
 {
     const std::string name = pathToUtf8(placed.path.filename());
     const MainLook now = lookAtMain(placed.path);
     if (!now.looked) {
-        return name + " could not be looked at after it was restored";
+        return name + forRun(" could not be looked at after it was restored", " could not be looked at after it was copied");
     }
-    const std::string written = name + " was written after it was restored, by another program perhaps";
+    const std::string written = name + forRun(" was written after it was restored, by another program perhaps",
+                                              " was written after it was copied, by another program perhaps");
     if (now.size != placed.look.size) {
         return written;
     }
@@ -157,8 +168,9 @@ std::string whyNotAsPlaced(const PlacedMain &placed)
         return content.has_value();
     });
     if (!content) {
-        return name + " could not be read after it was restored, so it cannot be told whether another program "
-                      "wrote it";
+        return name
+               + forRun(" could not be read after it was restored, so it cannot be told whether another program wrote it",
+                        " could not be read after it was copied, so it cannot be told whether another program wrote it");
     }
     return *content == placed.sha256 ? std::string() : written;
 }
@@ -896,6 +908,7 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
         rowsByPath.emplace(row.path, &row);
     }
     const KeptAsOne keptAsOne = namesKeptAsOne(reader, rowsByPath);
+    const RunWords forRun{options.isCopy};
     // A Mac writes the composed spelling itself.
 #if !defined(__APPLE__)
     const std::map<std::size_t, std::string> respelled =
@@ -921,9 +934,11 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
         }
         if (keptAsOne.refused.count(i) != 0) {
             plan.backupPaths.insert(pathToGenericUtf8(*relative));  // in the backup, so no extra
-            plan.rejected.emplace_back(entry.name, "the backup holds two names here that differ only in accents or "
-                                                   "capitals, and this Mac can keep only one. Restore on a Windows or "
-                                                   "Linux computer");
+            plan.rejected.emplace_back(entry.name,
+                                       forRun("the backup holds two names here that differ only in accents or capitals, and "
+                                              "this Mac can keep only one. Restore on a Windows or Linux computer",
+                                              "the source stick has two names here that differ only in accents or capitals, "
+                                              "and this Mac can keep only one. Clone it on a Windows or Linux computer"));
             continue;
         }
         PlannedEntry planned;
@@ -1399,7 +1414,7 @@ using infrastructure::backup::availableBytes;
 // that is there; otherwise it stays under its temporary name, the mark
 // (#511), and `keptApart` is set: the error names it, the sweep does not.
 // Returns an error message or empty.
-std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, const ManifestRow *row,
+std::string writeEntry(const RunWords &forRun, const Zip64Reader &reader, const PlannedEntry &planned, const ManifestRow *row,
                        const fs::path &destination, std::size_t chunkSize,
                        const std::function<void(std::uint64_t)> &progress, bool replaceSidecars = false, std::vector<std::string> *warnings = nullptr,
                        bool *logsKeptAside = nullptr, const std::vector<fs::path> &logMarks = {},
@@ -1409,7 +1424,8 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
 {
     const CentralEntry &entry = reader.entries()[planned.index];
     if (row == nullptr) {
-        return entry.name + " is not described by the backup's manifest; not restored";
+        return entry.name + forRun(" is not described by the backup's manifest; not restored",
+                                   " is not described by the backup's manifest; not copied");
     }
     if (const std::error_code doubt = infrastructure::doubtAboutName(destination)) {
         return "could not write " + entry.name + ": " + doubt.message();
@@ -1470,7 +1486,8 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
         if (damaged) {
             // Removed once `out` is closed: Windows cannot remove an open file.
             fs::remove(longPathSafe(temp), ec);
-            return "backup data for " + entry.name + " is damaged (checksum mismatch); not restored";
+            return "backup data for " + entry.name
+                   + forRun(" is damaged (checksum mismatch); not restored", " is damaged (checksum mismatch); not copied");
         }
         // A database main file never lands beside the destination's own
         // -wal, -journal or -shm: they belong to the database being
@@ -1610,9 +1627,10 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
                                 && warnings != nullptr
                                 && fs::exists(longPathSafe(destination.parent_path()), goneEc)) {
                                 warnings->push_back(entry.name + ": what " + pathToUtf8(moved.aside.filename())
-                                                    + " is kept aside for could not be noted beside it, so a backup "
-                                                      "of the stick may take the database without it. Restore again "
-                                                      "before you back the stick up");
+                                                    + forRun(" is kept aside for could not be noted beside it, so a backup of the stick "
+                                                             "may take the database without it. Restore again before you back the stick up",
+                                                             " is kept aside for could not be noted beside it, so a backup of the stick "
+                                                             "may take the database without it. Clone again before you back the stick up"));
                             }
                         }
                     }
@@ -1633,7 +1651,9 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
                                                               + (moved.movedNow ? ", made by another program perhaps" : "")
                                                                     : "it could not be renamed back (" + renameError + ")";
                         *kept += (kept->empty() ? "" : ", ") + pathToUtf8(moved.aside.filename()) + " ("
-                                 + (moved.movedNow ? "" : "left by an earlier restore that stopped; ") + why + ")";
+                                 + (moved.movedNow ? std::string()
+                                                  : forRun("left by an earlier restore that stopped; ",
+                                                           "left by an earlier restore or copy that stopped; ")) + why + ")";
                     }
                 }
             }
@@ -1655,7 +1675,8 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
             for (const MovedAside &moved : movedAside) {
                 if (!moved.movedNow && moved.isBack) {
                     said += "; " + pathToUtf8(moved.side.filename()) + " put back from "
-                            + pathToUtf8(moved.aside.filename()) + ", left by an earlier restore that stopped";
+                            + pathToUtf8(moved.aside.filename())
+                            + forRun(", left by an earlier restore that stopped", ", left by an earlier restore or copy that stopped");
                 }
             }
             return said;
@@ -1666,7 +1687,8 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
         auto advice = [&](bool keptSome) {
             std::error_code goneEc;
             if (keptSome && !fs::exists(longPathSafe(destination.parent_path()), goneEc)) {
-                return std::string(". The stick was taken out. Plug it in again, then restore again");
+                return forRun(". The stick was taken out. Plug it in again, then restore again",
+                              ". The stick was taken out. Plug it in again, then clone again");
             }
             if (keptInDoubt) {
                 const std::string logs = inDoubt > 1 ? "logs" : "log";
@@ -1674,17 +1696,22 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
                        + (ownInDoubt ? ", without the changes in its " + logs + " kept aside" : std::string())
                        + ". Don't use the stick in players, " + std::string(domain::product_names::kRekordbox) + " or "
                        + std::string(domain::product_names::kEngineDj)
-                       + " yet. Close other programs that use it, then restore again. That replaces the library with "
-                         "the one in the backup, and the changes in the " + logs + " kept aside with it";
+                       + forRun(" yet. Close other programs that use it, then restore again. That replaces the library with "
+                                "the one in the backup, and the changes in the ",
+                                " yet. Close other programs that use it, then clone again. That replaces the library with "
+                                "the one from the source stick, and the changes in the ")
+                       + logs + " kept aside with it";
             }
-            return keptSome ? std::string(". What is kept aside stays where no program reads it; restoring again removes it")
+            return keptSome ? forRun(". What is kept aside stays where no program reads it; restoring again removes it",
+                                     ". What is kept aside stays where no program reads it; cloning again removes it")
                             : std::string();
         };
         auto refuse = [&](const std::string &why) {
             std::string kept;
             putBack(&kept);
             fs::remove(longPathSafe(temp), ec);
-            return "could not restore " + entry.name + ": " + why + "; not restored" + namesPutBack()
+            return forRun("could not restore ", "could not copy ") + entry.name + ": " + why
+                   + forRun("; not restored", "; not copied") + namesPutBack()
                    + (kept.empty() ? std::string() : "; kept aside: " + kept) + advice(!kept.empty());
         };
         const auto step = [&destination]() {
@@ -1716,7 +1743,9 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
                         std::string staleFailure;
                         if (!removeAsideAndRecord(stale, staleFailure) && warnings != nullptr) {
                             warnings->push_back(entry.name + ": " + pathToUtf8(stale.filename())
-                                                + ", left by an earlier restore, could not be removed: " + staleFailure);
+                                                + forRun(", left by an earlier restore, could not be removed: ",
+                                                         ", left by an earlier restore or copy, could not be removed: ")
+                                                + staleFailure);
                         }
                     }
                 } else {
@@ -1726,8 +1755,10 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
                         // move the live one to.
                         return refuse(pathToUtf8(side.filename()) + ", " + pathToUtf8(aside.filename()) + " and "
                                       + pathToUtf8(secondAside.filename())
-                                      + " are beside it, left by earlier restores that stopped, and any could hold "
-                                        "the database's latest changes; all kept");
+                                      + forRun(" are beside it, left by earlier restores that stopped, and any could hold "
+                                               "the database's latest changes; all kept",
+                                               " are beside it, left by earlier restores or copies that stopped, and any "
+                                               "could hold the database's latest changes; all kept"));
                     }
                     if (secondThere && !asideThere && sideThere) {
                         // A second aside alone beside a live log: it moves to
@@ -1745,8 +1776,10 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
                             // back beside it.
                             std::error_code recordEc;
                             fs::rename(longPathSafe(asideRecordPath(aside)), longPathSafe(asideRecordPath(secondAside)), recordEc);
-                            return refuse(pathToUtf8(secondAside.filename()) + ", left by an earlier restore that stopped, "
-                                          "could not be renamed to make room for " + pathToUtf8(side.filename())
+                            return refuse(pathToUtf8(secondAside.filename()) + forRun(", left by an earlier restore that stopped, could not be renamed to make room for ",
+                                                   ", left by an earlier restore or copy that stopped, could not be renamed to "
+                                                   "make room for ")
+                                          + pathToUtf8(side.filename())
                                           + " (" + shiftEc.message() + "); both kept");
                         }
                         infrastructure::fsyncDirectoryContaining(pathToUtf8(destination));
@@ -1785,7 +1818,9 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
                     }
                     return refuse(pathToUtf8(side.filename()) + " beside it could not be moved aside ("
                                   + moveEc.message() + ")"
-                                  + (isLog ? ", and its contents would be replayed over the restored database" : ""));
+                                  + (isLog ? forRun(", and its contents would be replayed over the restored database",
+                                                   ", and its contents would be replayed over the copied database")
+                                          : std::string()));
                 }
                 movedAside.push_back({side, to, true, true, false, atMove});
                 step();
@@ -1826,8 +1861,11 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
             const std::string mainName = pathToUtf8(placedMain->path.filename());
             const std::string advice = ". Don't use the stick in players, " + std::string(domain::product_names::kRekordbox)
                                        + " or " + std::string(domain::product_names::kEngineDj)
-                                       + " yet. Close other programs that use it, then restore again. That replaces "
-                                         "the library with the one in the backup, and the changes another program made";
+                                       + forRun(" yet. Close other programs that use it, then restore again. That replaces the "
+                                                "library with the one in the backup, and the changes another program made",
+                                                " yet. Close other programs that use it, then clone again. That replaces the "
+                                                "library with the one from the source stick, and the changes another program "
+                                                "made");
             // The other log's name as well: a -journal made while the -wal
             // goes in, or the other way round, does not belong with it.
             fs::path otherLog = placedMain->path;
@@ -1844,8 +1882,10 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
                 }
                 return "could not write " + entry.name + ": " + why;
             };
-            if (const std::string why = whyNotAsPlaced(*placedMain); !why.empty()) {
-                return keptApartBecause(why + ", so the backup's log may not belong to it any more. Seabass left "
+            if (const std::string why = whyNotAsPlaced(*placedMain, forRun); !why.empty()) {
+                return keptApartBecause(why
+                                        + forRun(", so the backup's log may not belong to it any more. Seabass left ",
+                                                 ", so the source stick's log may not belong to it any more. Seabass left ")
                                         + mainName + " as it is and kept the log apart, as "
                                         + pathToUtf8(temp.filename()) + advice);
             }
@@ -1854,19 +1894,22 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
                 return keptApartBecause(
                     (otherType == fs::file_type::none ? otherName + " could not be looked at"
                                                       : otherName + " is there, made by another program perhaps")
-                    + ", so Seabass left it and " + mainName + " as they are and kept the backup's log apart, as "
+                    + ", so Seabass left it and " + mainName + forRun(" as they are and kept the backup's log apart, as ",
+                                                            " as they are and kept the source stick's log apart, as ")
                     + pathToUtf8(temp.filename()) + advice);
             }
             const NoReplaceRename placed = renameNoReplace(temp, destination);
             if (placed.status == NoReplaceRename::Status::TargetExists) {
                 return keptApartBecause(pathToUtf8(destination.filename())
                                         + " is there, made by another program perhaps, so Seabass left it and "
-                                        + mainName + " as they are and kept the backup's log apart, as "
+                                        + mainName + forRun(" as they are and kept the backup's log apart, as ",
+                                                            " as they are and kept the source stick's log apart, as ")
                                         + pathToUtf8(temp.filename()) + advice);
             }
             if (placed.status == NoReplaceRename::Status::Failed) {
-                return keptApartBecause(placed.error + ". The backup's log is kept apart, as "
-                                        + pathToUtf8(temp.filename()) + ". Restore again");
+                return keptApartBecause(placed.error
+                                        + forRun(". The backup's log is kept apart, as ", ". The source stick's log is kept apart, as ")
+                                        + pathToUtf8(temp.filename()) + forRun(". Restore again", ". Clone again"));
             }
             if (placed.oldNameRemains) {
                 fs::remove(longPathSafe(temp), ec);
@@ -1905,9 +1948,11 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
                 names += (names.empty() ? "" : ", ") + pathToUtf8(moved.aside.filename());
             }
             if (warnings != nullptr) {
-                warnings->push_back(entry.name + ": the drive did not confirm the restored file (" + flushEc.message()
+                warnings->push_back(entry.name
+                                    + forRun(": the drive did not confirm the restored file (", ": the drive did not confirm the copied file (")
+                                    + flushEc.message()
                                     + "), so what was beside the old one is kept as " + names
-                                    + ". Restore again to finish it");
+                                    + forRun(". Restore again to finish it", ". Clone again to finish it"));
             }
             if (logsKeptAside != nullptr) {
                 *logsKeptAside = true;
@@ -1954,13 +1999,14 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
 // backup's. A database set member never comes here: its old -wal, -journal
 // and -shm must be moved aside before it is in place (writeEntry()).
 // Returns an error message or empty.
-std::string writeInPlace(const Zip64Reader &reader, const PlannedEntry &planned, const ManifestRow *row,
+std::string writeInPlace(const RunWords &forRun, const Zip64Reader &reader, const PlannedEntry &planned, const ManifestRow *row,
                          const fs::path &destination, std::size_t chunkSize,
                          const std::function<void(std::uint64_t)> &progress, std::vector<std::string> *keptTemps = nullptr)
 {
     const CentralEntry &entry = reader.entries()[planned.index];
     if (row == nullptr) {
-        return entry.name + " is not described by the backup's manifest; not restored";
+        return entry.name + forRun(" is not described by the backup's manifest; not restored",
+                                   " is not described by the backup's manifest; not copied");
     }
     if (const std::error_code doubt = infrastructure::doubtAboutName(destination)) {
         return "could not write " + entry.name + ": " + doubt.message();
@@ -2018,7 +2064,8 @@ std::string writeInPlace(const Zip64Reader &reader, const PlannedEntry &planned,
             // Removed once `out` is closed: Windows cannot remove an open file.
             // A file that was there before is left as it was.
             fs::remove(longPathSafe(target), ec);
-            return "backup data for " + entry.name + " is damaged (checksum mismatch); not restored"
+            return "backup data for " + entry.name
+                   + forRun(" is damaged (checksum mismatch); not restored", " is damaged (checksum mismatch); not copied")
                    + (replacing ? "; the file on the drive was left as it was" : "");
         }
         if (replacing) {
@@ -2062,7 +2109,8 @@ std::string writeInPlace(const Zip64Reader &reader, const PlannedEntry &planned,
             if (placed == WrittenFilePlaced::Gone) {
                 return "could not replace " + entry.name
                        + ": Seabass's new copy of it was gone before it could take its place, as when a stick is pulled" + oldFile
-                       + (oldFileGone ? ". Restore again to put it back." : ". Restore again to replace it.");
+                       + (oldFileGone ? forRun(". Restore again to put it back.", ". Clone again to put it back.")
+                                      : forRun(". Restore again to replace it.", ". Clone again to replace it."));
             }
             if (placed == WrittenFilePlaced::Refused) {
                 // The old file may be gone by now: the temporary file is the one copy left then, and stays.
@@ -2071,7 +2119,7 @@ std::string writeInPlace(const Zip64Reader &reader, const PlannedEntry &planned,
                     keptTemps->push_back(normalizedPathKey(pathToGenericUtf8(temp)));
                 }
                 return "could not replace " + entry.name + ": " + refused.message() + oldFile
-                       + (seen ? "; the restored copy was left as " + pathToUtf8(temp.filename())
+                       + (seen ? forRun("; the restored copy was left as ", "; the new copy was left as ") + pathToUtf8(temp.filename())
                                : std::string("; Seabass could not look at its new copy"));
             }
         }
@@ -2188,20 +2236,23 @@ RestoreSummary::RekordboxList rekordboxListOn(const fs::path &root, const Manife
 }
 
 // Why covers were left on their links, after "N covers ".
-std::string notComparedText(RestoreSummary::RekordboxList list)
+std::string notComparedText(RestoreSummary::RekordboxList list, const RunWords &forRun)
 {
     switch (list) {
     case RestoreSummary::RekordboxList::Read: break;
     case RestoreSummary::RekordboxList::PartlyRead:
         return "could not be compared, because rekordbox's list could not be read whole.";
     case RestoreSummary::RekordboxList::DrivesOwn:
-        return "could not be compared, because rekordbox's list on this drive is not the one from the backup.";
+        return forRun("could not be compared, because rekordbox's list on this drive is not the one from the backup.",
+                      "could not be compared, because rekordbox's list on this drive is not the one from the source stick.");
     case RestoreSummary::RekordboxList::NotOnDrive:
-        return "could not be compared, because rekordbox's list from the backup is not on this drive.";
+        return forRun("could not be compared, because rekordbox's list from the backup is not on this drive.",
+                      "could not be compared, because rekordbox's list from the source stick is not on this drive.");
     case RestoreSummary::RekordboxList::NotCompared:
         return "could not be compared, because rekordbox's list on this drive could not be read.";
     case RestoreSummary::RekordboxList::NotInBackup:
-        return "could not be compared, because the backup is not complete and does not have rekordbox's list.";
+        return forRun("could not be compared, because the backup is not complete and does not have rekordbox's list.",
+                      "could not be compared, because rekordbox's list on the source stick could not be read.");
     }
     return "could not be compared with rekordbox's list.";
 }
@@ -2209,18 +2260,21 @@ std::string notComparedText(RestoreSummary::RekordboxList list)
 // What to do about the covers left. Never Cover Art while the list on this
 // drive is, or may be, another one than the backup's: it would take the
 // pictures that one names for the right ones, and put them in for good.
-std::string coverLinksNextStep(RestoreSummary::RekordboxList list, int covers)
+std::string coverLinksNextStep(RestoreSummary::RekordboxList list, int covers, const RunWords &forRun)
 {
     switch (list) {
     case RestoreSummary::RekordboxList::Read:
     case RestoreSummary::RekordboxList::PartlyRead: break;
     case RestoreSummary::RekordboxList::DrivesOwn: return {};  // said in a warning, also when no cover was left
-    case RestoreSummary::RekordboxList::NotOnDrive: return " Restore again.";
+    case RestoreSummary::RekordboxList::NotOnDrive: return forRun(" Restore again.", " Clone again.");
     case RestoreSummary::RekordboxList::NotCompared:
-        return " Restore again before you use Cover Art on this drive. If this happens again, the drive may be failing.";
+        return forRun(" Restore again before you use Cover Art on this drive. If this happens again, the drive may be failing.",
+                      " Clone again before you use Cover Art on this drive. If this happens again, the drive may be failing.");
     case RestoreSummary::RekordboxList::NotInBackup:
-        return " If the original stick can still be read, make a new backup of it and restore that. Or export the songs to "
-               "this drive again in rekordbox.";
+        return forRun(" If the original stick can still be read, make a new backup of it and restore that. Or export the songs to "
+                      "this drive again in rekordbox.",
+                      " If the source stick can still be read, clone it again. Or export the songs to this drive again in "
+                      "rekordbox.");
     }
     return std::string(" Open Library Health > Cover Art: it looks for the right ") + (covers == 1 ? "one." : "ones.");
 }
@@ -2233,11 +2287,16 @@ std::string libraryKeptSentence(const RestoreSummary &summary)
     for (const std::string &library : summary.librariesKept) {
         names += (names.empty() ? "" : ", ") + library;
     }
-    return names.empty() ? names : "Already on the drive from this backup, so not written: " + names + ".";
+    const RunWords forRun{summary.isCopy};
+    return names.empty() ? names
+                         : forRun("Already on the drive from this backup, so not written: ",
+                                  "Already on the drive as on the source stick, so not written: ")
+                               + names + ".";
 }
 
 std::string coverLinksSentence(const RestoreSummary &summary)
 {
+    const RunWords forRun{summary.isCopy};
     std::string text;
     if (!summary.coverLinksLabel.empty()) {
         text = std::to_string(summary.coversCopied) + " covers copied into the " + std::string(domain::product_names::kEngineDjLibrary) + ", "
@@ -2257,14 +2316,17 @@ std::string coverLinksSentence(const RestoreSummary &summary)
         "still name another stick, so players may not show them.");
     say(summary.coverLinksOtherPicture, "still names another stick, because this drive has another picture under its number.",
         "still name another stick, because this drive has other pictures under their numbers.");
-    say(summary.coverLinksNamedThis, "named this stick before it was restored, so players may show another picture for it.",
-        "named this stick before it was restored, so players may show other pictures for them.");
-    const std::string notCompared = notComparedText(summary.rekordboxList);
+    say(summary.coverLinksNamedThis,
+        forRun("named this stick before it was restored, so players may show another picture for it.",
+               "named this stick before it was copied, so players may show another picture for it."),
+        forRun("named this stick before it was restored, so players may show other pictures for them.",
+               "named this stick before they were copied, so players may show other pictures for them."));
+    const std::string notCompared = notComparedText(summary.rekordboxList, forRun);
     say(summary.coverLinksNotCompared, notCompared, notCompared);
     if (const int left = summary.coverLinksUnknown + summary.coverLinksOtherPicture + summary.coverLinksNamedThis
             + summary.coverLinksNotCompared;
         left > 0) {
-        text += coverLinksNextStep(summary.rekordboxList, left);
+        text += coverLinksNextStep(summary.rekordboxList, left, forRun);
     }
     return text;
 }
@@ -2307,12 +2369,15 @@ std::string failedFlushSentence(const RestoreSummary &summary)
 
 std::string repairedSentence(const RestoreSummary &summary)
 {
+    const RunWords forRun{summary.isCopy};
     std::string said;
     if (summary.filesRepaired == 1) {
-        said = "1 file already on the drive did not match the backup and was replaced.";
+        said = forRun("1 file already on the drive did not match the backup and was replaced.",
+                      "1 file already on the drive did not match the source stick and was replaced.");
     } else if (summary.filesRepaired > 1) {
         said = std::to_string(summary.filesRepaired)
-               + " files already on the drive did not match the backup and were replaced.";
+               + forRun(" files already on the drive did not match the backup and were replaced.",
+                        " files already on the drive did not match the source stick and were replaced.");
     }
     if (summary.filesUnreadable > 0) {
         said += (said.empty() ? "" : " ")
@@ -2867,6 +2932,7 @@ namespace {
 void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &plan,
                                 const std::set<std::string> &setsHeldOnTarget, RestoreSummary &summary)
 {
+    const RunWords forRun{summary.isCopy};
     const fs::path record = infrastructure::paths::stickRekordboxBaseline(targetRoot);
     const std::string recordKey = normalizedPathKey(pathToGenericUtf8(record.lexically_relative(targetRoot)));
     const fs::path companion = infrastructure::paths::stickRekordboxBaselineMore(targetRoot);
@@ -2918,7 +2984,8 @@ void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &p
     if (!removes && !removesCompanion && !removesTagLists) {
         return;
     }
-    const std::string libraries = ", does not describe the libraries this backup brings back and could not be ";
+    const std::string libraries = forRun(", does not describe the libraries this backup brings back and could not be ",
+                                         ", does not describe the libraries copied from the source stick and could not be ");
     bool removed = false;
     const auto removeFromStick = [&](const fs::path &file, const std::string &what, const std::string &advice) {
         const std::string name = pathToGenericUtf8(file.lexically_relative(targetRoot));
@@ -2940,12 +3007,15 @@ void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &p
     };
     if (removes) {
         removeFromStick(record, ", the record of the last Sync after rekordbox Export",
-                        ". Sync may take the restored rekordbox values for changes made in rekordbox; remove the "
-                        "file before you sync.");
+                        forRun(". Sync may take the restored rekordbox values for changes made in rekordbox; remove the file "
+                               "before you sync.",
+                               ". Sync may take the copied rekordbox values for changes made in rekordbox; remove the file "
+                               "before you sync."));
     }
     if (removesCompanion) {
         removeFromStick(companion, ", the companion of the record of the last Sync after rekordbox Export",
-                        ". Sync may take restored tracks for deleted ones; remove the file before you sync.");
+                        forRun(". Sync may take restored tracks for deleted ones; remove the file before you sync.",
+                               ". Sync may take copied tracks for deleted ones; remove the file before you sync."));
     }
     if (removesTagLists) {
         removeFromStick(tagLists, ", the list of the Engine playlists that hold rekordbox's My Tags",
@@ -2960,11 +3030,13 @@ void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &p
 RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &reporter, RunFailures &failures)
 {
     RestoreSummary summary;
+    summary.isCopy = options.isCopy;
+    const RunWords forRun{options.isCopy};
     // Every way out before the first write (#232): the stick is as this
     // run found it, which the page says, and the record of an earlier
     // restore stays as it was. A stick already partly restored is not
     // "unchanged" in the sense the user reads.
-    const auto untouched = [&summary, &options](std::string reason, const char *after = "") {
+    const auto untouched = [&summary, &options](std::string reason, const std::string &after = {}) {
         summary.stickUntouched = true;
         summary.stillPartlyRestored = options.targetPartlyRestored;
         summary.message = std::move(reason)
@@ -3012,11 +3084,13 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     // real scale of it -- past the point of taking the target stick back.
     if (const std::size_t total = opened.reader->entries().size(); total > 0 && opened.unreadableEntries * 2 > total) {
         return untouched(std::to_string(opened.unreadableEntries) + " of " + std::to_string(total)
-                         + " entries in this backup have no readable data: the archive appears to be damaged");
+                         + forRun(" entries in this backup have no readable data: the archive appears to be damaged",
+                                  " entries in the backup of the source stick have no readable data: the archive appears "
+                                  "to be damaged"));
     }
     std::error_code ec;
     if (!fs::is_directory(options.targetRoot, ec)) {
-        return untouched("the restore target is not a directory: " + seabass::pathToUtf8(options.targetRoot));
+        return untouched(forRun("the restore target is not a directory: ", "the target is not a directory: ") + seabass::pathToUtf8(options.targetRoot));
     }
     // The background prefetches reading the target stop, and nothing is
     // replaced until they have let go of its files (#229): Windows refuses
@@ -3055,8 +3129,9 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     // A backup kept on the target itself was open on the filesystem that
     // went away: nothing more can be read from it.
     if (reads.stickCameBack() && pathIsAtOrUnder(seabass::pathToUtf8(options.archivePath), targetRoot)) {
-        return untouched("the stick was removed while the restore waited, and the backup on it with it",
-                         ". Start the restore again");
+        return untouched(forRun("the stick was removed while the restore waited, and the backup on it with it",
+                                "the stick was removed while the copy waited, and the backup of the source stick on it with it"),
+                         forRun(". Start the restore again", ". Start the copy again"));
     }
 
     RestoreProgress progress;
@@ -3129,7 +3204,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             report(RestoreProgress::Phase::Comparing);
         });
     bar.toWrite = plan.bytesToWrite;
-    const auto goneUntouched = [&summary, &options] {
+    const auto goneUntouched = [&summary, &options, &forRun] {
         summary.stickUntouched = true;
         summary.stillPartlyRestored = options.targetPartlyRestored;
         summary.driveRemoved = true;
@@ -3137,7 +3212,8 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                               ? "The drive went before anything more was written. It is still only partly "
                                 "restored from the restore that stopped earlier: reconnect it and carry on, or "
                                 "restore again."
-                              : "The drive went before anything was written. Reconnect it and restore again.";
+                              : forRun("The drive went before anything was written. Reconnect it and restore again.",
+                                       "The drive went before anything was written. Reconnect it and clone again.");
         return summary;
     };
     if (!comparedAll) {
@@ -3168,9 +3244,13 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     // A backup that did not read the whole stick leaves out what it could
     // not read, and the stick may well hold it: nothing is extra then, in
     // a Carry On of such a restore as well (extrasFound stays empty).
-    if (const std::string reason = extrasStayReason(*opened.manifest); options.exact && !reason.empty()) {
+    std::string notAllRead = extrasStayReason(*opened.manifest);
+    if (options.isCopy && !notAllRead.empty()) {
+        notAllRead = "not all of the source stick could be read";
+    }
+    if (options.exact && !notAllRead.empty()) {
         if (!extras.empty()) {
-            summary.warnings.push_back("Nothing was removed from the drive, because " + reason
+            summary.warnings.push_back("Nothing was removed from the drive, because " + notAllRead
                                        + ", so Seabass cannot tell which files are extra.");
         }
         extras.clear();
@@ -3257,10 +3337,15 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     std::set<std::string> setsKept = setsLeftAlone(plan);
     setsKept.insert(setsHeldOnTarget.begin(), setsHeldOnTarget.end());
     for (const auto &[main, logs] : plan.setsLeftWithLog) {
-        summary.warnings.push_back(main + ": left as it is on this drive, with " + logs + " beside it. The log is not in "
-                                   "the backup, but " + extrasStayReason(*opened.manifest) + ", so Seabass cannot tell whether the "
-                                   "database needs it. To get the backup's database, restore onto another, empty drive. If you only "
-                                   "have this one, back it up first, then empty it and restore again.");
+        summary.warnings.push_back(main + ": left as it is on this drive, with " + logs + " beside it. "
+                                   + forRun("The log is not in the backup, but ", "No such log was copied from the source stick, but ")
+                                   + notAllRead
+                                   + forRun(", so Seabass cannot tell whether the database needs it. To get the backup's database, "
+                                            "restore onto another, empty drive. If you only have this one, back it up first, then "
+                                            "empty it and restore again.",
+                                            ", so Seabass cannot tell whether the database needs it. To get the source stick's "
+                                            "database, clone onto another, empty drive. If you only have this one, back it up "
+                                            "first, then empty it and clone again."));
     }
     // Only what the person was asked about is removed (#631): with more on the
     // target by now, it is for them to say so again. Before anything is
@@ -3473,7 +3558,8 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         std::string error;
         const std::vector<std::string> rest(written.begin() + static_cast<std::ptrdiff_t>(flushedFiles), written.end());
         if (!infrastructure::flushWrittenFiles(pathToUtf8(options.targetRoot), rest, error, &closes)) {
-            return "the restored files could not all be written out to the drive: " + error;
+            return forRun("the restored files could not all be written out to the drive: ",
+                          "the copied files could not all be written out to the drive: ") + error;
         }
         written.clear();
         flushedFiles = 0;
@@ -3531,7 +3617,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         report(RestoreProgress::Phase::Writing);
     };
     report(RestoreProgress::Phase::Writing);
-    reporter.start("Restoring files", progress.filesTotal);
+    reporter.start(forRun("Restoring files", "Copying files"), progress.filesTotal);
     bool targetLost = false;  // the target went during the restore: no file after that is written
     // A write that failed, and not because the backup could not be read or
     // the drive is full: what a stick whose mount still answers after the
@@ -3563,11 +3649,12 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         // Read under the popup's title "The drive was removed", and
         // on its own as the page's status line, so it names the drive.
         summary.message = std::to_string(complete) + (complete == 1 ? " file was" : " files were")
-                          + " restored before the drive went; " + (complete == 1 ? "that one is" : "those are") + " complete."
+                          + forRun(" restored before the drive went; ", " copied before the drive went; ") + (complete == 1 ? "that one is" : "those are") + " complete."
                           + (unconfirmed > 0 ? " " + std::to_string(unconfirmed) + (unconfirmed == 1 ? " more was" : " more were")
                                                    + " written but not confirmed on the drive."
                                              : std::string())
-                          + " Reconnect it and restore again to continue where this left off.";
+                          + forRun(" Reconnect it and restore again to continue where this left off.",
+                                   " Reconnect it and clone again to continue where this left off.");
     };
     // Told at once: a crash after it must not lose it.
     const auto noteFlushFailed = [&] {
@@ -3589,8 +3676,10 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         reporter.finish();
         summary.status = RestoreSummary::Status::Cancelled;
         summary.message = summary.writeErrors.empty()
-                              ? "cancelled; files already restored are complete, nothing half-written was left behind"
-                              : "cancelled; the files already restored could not all be written out to the drive";
+                              ? forRun("cancelled; files already restored are complete, nothing half-written was left behind",
+                                       "cancelled; files already copied are complete, nothing half-written was left behind")
+                              : forRun("cancelled; the files already restored could not all be written out to the drive",
+                                       "cancelled; the files already copied could not all be written out to the drive");
         if (const std::string advice = failedFlushSentence(summary); !advice.empty()) {
             summary.message += ". " + advice;
         }
@@ -3629,7 +3718,9 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             !makeTargetFolder(destination.parent_path(), folderEc) && folderEc == std::errc::no_such_device
             && fs::is_directory(longPathSafe(options.targetRoot), dirEc)) {
             targetLost = true;
-            summary.writeErrors.push_back(file.name + ": the target is no longer there, so this and the files after it were not restored");
+            summary.writeErrors.push_back(file.name
+                                          + forRun(": the target is no longer there, so this and the files after it were not restored",
+                                                   ": the target is no longer there, so this and the files after it were not copied"));
             passFile(file);
             continue;
         }
@@ -3674,10 +3765,15 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         const bool mainFailed = file.databaseMember && file.setMainPath != file.name && mainsNotWritten.count(file.setMainPath) != 0;
         if (mainFailed || isHeldBack(plan, file)) {
             summary.warnings.push_back(file.name
-                                       + (mainFailed ? ": not restored, because its database could not be restored."
-                                                     : ": not restored, because the backup has no database to go with this log. "
+                                       + (mainFailed
+                                              ? forRun(": not restored, because its database could not be restored.",
+                                                       ": not copied, because its database could not be copied.")
+                                              : forRun(": not restored, because the backup has no database to go with this log. "
                                                        "Seabass left the database on this drive as it is. If the original stick "
-                                                       "has the database, a new backup of it brings both."));
+                                                       "has the database, a new backup of it brings both.",
+                                                       ": not copied, because no database to go with this log came from the source "
+                                                       "stick. Seabass left the database on this drive as it is. If the source stick "
+                                                       "has the database, cloning it again brings both.")));
             ++summary.filesHeldBack;
             passFile(file);
             continue;
@@ -3735,10 +3831,10 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         const PlacedMain *placedMain = placedIt == placedMains.end() ? nullptr : &placedIt->second;
         bool logKeptApart = false;
         std::string error = file.databaseMember
-                                ? writeEntry(*opened.reader, file, row, destination, options.chunkSize, wroteSoFar,
+                                ? writeEntry(forRun, *opened.reader, file, row, destination, options.chunkSize, wroteSoFar,
                                              replaceSidecars, &summary.warnings, &logsKeptAside, logMarks, &marksMade,
                                              &keptAsides, placedMain, &logKeptApart)
-                                : writeInPlace(*opened.reader, file, row, destination, options.chunkSize, wroteSoFar,
+                                : writeInPlace(forRun, *opened.reader, file, row, destination, options.chunkSize, wroteSoFar,
                                                &keptTemps);
         if (logsKeptAside) {
             mainsNotConfirmed.insert(normalizedPathKey(file.name));
@@ -3833,14 +3929,16 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                 // flush at the end would not see it again.)
                 reporter.finish();
                 noteFlushFailed();
-                summary.writeErrors.push_back("the restored files could not all be written out to the drive: " + groupError);
+                summary.writeErrors.push_back(forRun("the restored files could not all be written out to the drive: ",
+                                                     "the copied files could not all be written out to the drive: ")
+                                              + groupError);
                 noteTargetWriteFailed(0);
                 if (!fs::is_directory(options.targetRoot, ec)) {
                     ec.clear();
                     driveGone(written.size() - flushedFiles);
                 } else {
                     summary.status = RestoreSummary::Status::Failed;
-                    summary.message = "the restore was stopped (" + groupError + "), and nothing was removed. "
+                    summary.message = forRun("the restore was stopped (", "the copy was stopped (") + groupError + "), and nothing was removed. "
                                       + failedFlushSentence(summary);
                 }
                 return summary;
@@ -3889,7 +3987,8 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         // It can take a while, and a cancel meanwhile keeps them.
         if (options.cancel.cancelled()) {
             stoppedByCancel();
-            summary.message += ". Files that are not in the backup were left in place.";
+            summary.message += forRun(". Files that are not in the backup were left in place.",
+                                      ". Files that are not on the source stick were left in place.");
             return summary;
         }
         if (!flushFailed) {
@@ -3991,7 +4090,10 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             const fs::path path = options.targetRoot / seabass::pathFromUtf8(leftover);
             std::string failure;
             auto couldNotRemove = [&]() {
-                summary.warnings.push_back(leftover + ", left by an earlier restore, could not be removed: " + failure);
+                summary.warnings.push_back(leftover
+                                           + forRun(", left by an earlier restore, could not be removed: ",
+                                                    ", left by an earlier restore or copy, could not be removed: ")
+                                           + failure);
             };
             // A log's temporary name marks its database as standing without
             // it: it goes only once that database is settled, or gone (an
@@ -4078,7 +4180,9 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             const fs::path side = options.targetRoot / seabass::pathFromUtf8(sidePath);
             const fs::path main = options.targetRoot / seabass::pathFromUtf8(mainPath);
             std::error_code sideEc;
-            const std::string taken = leftover + " was kept: an earlier restore that stopped moved it aside, and "
+            const std::string taken = leftover
+                                      + forRun(" was kept: an earlier restore that stopped moved it aside, and ",
+                                               " was kept: an earlier restore or copy that stopped moved it aside, and ")
                                       + sidePath + " is there now, so it cannot go back under that name, and it "
                                                    "may hold the latest changes of " + mainPath;
             if (fs::symlink_status(longPathSafe(side), sideEc).type() != fs::file_type::not_found) {
@@ -4089,7 +4193,9 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             if (compareWithAsideRecord(main, path) != AsideRecordAnswer::Same) {
                 std::error_code recordEc;
                 const bool hasRecord = fs::exists(fs::symlink_status(longPathSafe(asideRecordPath(path)), recordEc));
-                summary.warnings.push_back(leftover + " was kept: an earlier restore that stopped moved it aside, and "
+                summary.warnings.push_back(leftover
+                                      + forRun(" was kept: an earlier restore that stopped moved it aside, and ",
+                                               " was kept: an earlier restore or copy that stopped moved it aside, and ")
                                            + (hasRecord ? mainPath + " is not the database it was moved from"
                                                         : "it has no record of its database")
                                            + ", so it cannot go back beside " + mainPath
@@ -4119,8 +4225,9 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             std::string recordFailure;
             infrastructure::removeEntry(asideRecordPath(path), recordFailure);
             summary.warnings.push_back(sidePath + " was put back under its own name from " + leftover
-                                       + ", where an earlier restore that stopped had moved it; " + mainPath
-                                       + " is as it was before that restore");
+                                       + forRun(", where an earlier restore that stopped had moved it; ",
+                                                ", where an earlier restore or copy that stopped had moved it; ")
+                                       + mainPath + forRun(" is as it was before that restore", " is as it was before that"));
             // The log is back beside its database: nothing stands without it.
             fs::path mark = side;
             mark += std::string(TempSuffix);
@@ -4136,15 +4243,19 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             if (marksNamedInErrors.count(normalizedPathKey(pathToGenericUtf8(markPath))) == 0
                 && fs::exists(fs::symlink_status(longPathSafe(markPath), markEc))) {
                 summary.warnings.push_back(mark + " was kept: it marks " + mainPath
-                                           + " as placed by a restore that did not write its log. Restore a backup "
-                                             "that holds that database to finish it");
+                                           + forRun(" as placed by a restore that did not write its log. Restore a backup that holds "
+                                                    "that database to finish it",
+                                                    " as placed by a restore or copy that did not write its log. Clone a stick "
+                                                    "that has that database onto this one to finish it"));
             }
         }
     }
 
     // Said once the restore has written, not in one it refused before that.
     for (const std::string &kept : undecidedOnTarget) {
-        summary.warnings.push_back(kept + " was kept: Seabass could not tell whether it is a file of the backup");
+        summary.warnings.push_back(kept
+                                   + forRun(" was kept: Seabass could not tell whether it is a file of the backup",
+                                            " was kept: Seabass could not tell whether it is a file of the source stick"));
     }
     if (const std::string kept = keptSpellingsWarning(keptSpellings); !kept.empty()) {
         summary.warnings.push_back(kept);
@@ -4155,8 +4266,10 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         // just failed to write -- under a spelling of its name nothing here
         // recognises -- and removing it would leave the stick with neither.
         summary.warnings.push_back(std::to_string(extras.size())
-                                   + " file(s) or folder(s) not in the backup were left in place, because not "
-                                     "everything in the backup could be restored");
+                                   + forRun(" file(s) or folder(s) not in the backup were left in place, because not everything in "
+                                            "the backup could be restored",
+                                            " file(s) or folder(s) not on the source stick were left in place, because not "
+                                            "everything on it could be copied"));
     } else if (options.exact && summary.writeErrors.empty() && summary.rejected.empty()
                && (!extras.empty() || !shmFiles.empty())) {
         // The writing took a while: these are the files of the stick that was
@@ -4164,7 +4277,8 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         const TargetLook beforeRemoving = lookAtTarget(asPicked, refusal);
         if (beforeRemoving == TargetLook::Cancelled) {
             stoppedByCancel();
-            summary.message += ". Files that are not in the backup were left in place.";
+            summary.message += forRun(". Files that are not in the backup were left in place.",
+                                      ". Files that are not on the source stick were left in place.");
             return summary;
         }
         if (beforeRemoving == TargetLook::Silent) {
@@ -4249,7 +4363,9 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             if (!isDirectory) {
                 const std::optional<bool> backupFile = extraIsBackupFile(options.targetRoot, target, plan);
                 if (!backupFile) {
-                    summary.warnings.push_back(extra + " was kept: Seabass could not tell whether it is a file of the backup");
+                    summary.warnings.push_back(extra
+                                               + forRun(" was kept: Seabass could not tell whether it is a file of the backup",
+                                                        " was kept: Seabass could not tell whether it is a file of the source stick"));
                     keptUnsure.push_back(extra);
                     continue;
                 }
@@ -4297,7 +4413,9 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                                                    + " was kept, as " + extra + " beside it could not be removed");
                     } else if (!removeAsideAndRecord(aside, asideFailure)) {
                         summary.warnings.push_back(extra + std::string(log) + std::string(asideSuffix)
-                                                   + ", left by an earlier restore, could not be removed: " + asideFailure);
+                                                   + forRun(", left by an earlier restore, could not be removed: ",
+                                                            ", left by an earlier restore or copy, could not be removed: ")
+                                                   + asideFailure);
                     }
                 }
             }
@@ -4368,9 +4486,11 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         summary.warnings.push_back(
             setsSalvaged.count(engineMain->setMainPath) != 0
                 ? "Some covers may not show on players, because only part of the " + library
-                      + " could be read from the original stick. If that stick can still be read, make a new backup "
-                        "of it and restore that"
-                : "Some covers may not show on players until the " + library + " is restored whole. Restore again");
+                      + forRun(" could be read from the original stick. If that stick can still be read, make a new backup of it "
+                               "and restore that",
+                               " could be read from the source stick. If that stick can still be read, clone it again")
+                : "Some covers may not show on players until the " + library
+                      + forRun(" is restored whole. Restore again", " is copied whole. Clone again"));
     }
     if (restoreCoverStepHookForTesting) {
         restoreCoverStepHookForTesting(targetDatabase, CoverStep::Before);
@@ -4437,7 +4557,8 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             std::string("Do not fill in missing covers with Cover Art on this drive yet: rekordbox's list here belongs to other "
                         "pictures, so a song could get the cover of another. The covers that players show now stay as they are. ")
             + (list != opened.manifest->rows.end() && list->salvagedFromSize == 0
-                   ? "Restore again, or export the songs to this drive again in rekordbox."
+                   ? forRun("Restore again, or export the songs to this drive again in rekordbox.",
+                            "Clone again, or export the songs to this drive again in rekordbox.")
                    : "Export the songs to this drive again in rekordbox first."));
     }
     // The database as this restore left it, when it still stands so: what
@@ -4448,8 +4569,10 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         coverStepFailed = true;
         summary.warnings.push_back(
             "Some covers may not show on players. The " + std::string(domain::product_names::kEngineDjLibrary)
-            + " could not be read again after it was restored, so Seabass did not prepare its covers. Close other "
-              "programs that use the stick, then restore again. If this happens again, the stick may be failing.");
+            + forRun(" could not be read again after it was restored, so Seabass did not prepare its covers. Close other "
+                     "programs that use the stick, then restore again. If this happens again, the stick may be failing.",
+                     " could not be read again after it was copied, so Seabass did not prepare its covers. Close other "
+                     "programs that use the stick, then clone again. If this happens again, the stick may be failing."));
     };
     if (notReadBack) {
         noteLibraryNotRead();
@@ -4518,9 +4641,12 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             coverStepFailed = true;
             summary.warnings.push_back(
                 "Some covers may not show on players. The " + std::string(domain::product_names::kEngineDjLibrary)
-                + " was written after it was restored, by another program perhaps, so Seabass left it as it is. Close "
-                  "other programs that use the stick, then restore again. That puts back the library from the backup; "
-                  "the changes the other program made are lost.");
+                + forRun(" was written after it was restored, by another program perhaps, so Seabass left it as it is. Close "
+                         "other programs that use the stick, then restore again. That puts back the library from the backup; "
+                         "the changes the other program made are lost.",
+                         " was written after it was copied, by another program perhaps, so Seabass left it as it is. Close "
+                         "other programs that use the stick, then clone again. That puts back the library from the source "
+                         "stick; the changes the other program made are lost."));
         } else if (proof.notCompared) {
             noteLibraryNotRead();
         } else if (proof.inUse) {
@@ -4528,7 +4654,8 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             summary.warnings.push_back(
                 "Some covers may not show on players. Another program is using the "
                 + std::string(domain::product_names::kEngineDjLibrary)
-                + ", so Seabass could not prepare its covers. Close that program, then restore again.");
+                + forRun(", so Seabass could not prepare its covers. Close that program, then restore again.",
+                         ", so Seabass could not prepare its covers. Close that program, then clone again."));
         } else if (!proof.error.empty()) {
             // Not recorded below: the next run writes the database again
             // and tries again, rather than taking this for its result.
@@ -4678,8 +4805,11 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         const bool rewrite = record != before || (record.empty() && recordFileThere);
         if (rewrite && !infrastructure::stick_backup::writeRestoredDatabases(options.targetRoot, record, options.targetIsStick)) {
             summary.warnings.push_back(
-                "could not note on this drive what the restore wrote into its " + std::string(domain::product_names::kEngineDjLibrary) + ", so it may read as "
-                "behind its backup and be offered the same update again");
+                forRun("could not note on this drive what the restore wrote into its ",
+                       "could not note on this drive what the copy wrote into its ")
+                + std::string(domain::product_names::kEngineDjLibrary)
+                + forRun(", so it may read as behind its backup and be offered the same update again",
+                         ", so it may read as behind the source stick and be offered the same update again"));
         }
         // A record taken away leaves no empty folder of its own behind:
         // the backup does not hold it, so it would be an extra the next
@@ -4718,7 +4848,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         } catch (const LibraryCheckMessage &e) {
             summary.warnings.push_back(e.what());
         } catch (const std::exception &e) {
-            summary.warnings.push_back(std::string("the restored database could not be checked: ") + e.what());
+            summary.warnings.push_back(forRun("the restored database could not be checked: ", "the copied database could not be checked: ") + e.what());
         }
     }
 

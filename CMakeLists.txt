@@ -2746,6 +2746,13 @@ target_include_directories(file_operation_log_test PRIVATE src tests)
 target_link_libraries(file_operation_log_test PRIVATE seabass_core)
 add_test(NAME file_operation_log_test COMMAND file_operation_log_test)
 
+# What the writing half of Clone Stick says speaks of a copy (#641): reads
+# the source, needs no build.
+if(Python3_Interpreter_FOUND)
+    add_test(NAME clone_words_test
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/clone_words_test.py)
+endif()
+
 # A dev build names the commit it was built from, not the one the build
 # directory was configured at (#320): after a build, the generated commit
 # header must match git describe of the source tree. Skip-free: with no

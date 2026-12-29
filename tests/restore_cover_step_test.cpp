@@ -121,6 +121,7 @@ struct Case
     fs::path main;  // the target's
     std::vector<std::int64_t> tracks;
     BackupStickOptions backup;
+    bool isCopy = false;  // as Clone Stick writes it
 
     explicit Case(const std::string &name, Logs logs = Logs::None, bool coverLinks = true)
         : root(seabass::testing::scratchRoot() / ("seabass_restore_cover_step_test_" + name)), stick(root / "stick"),
@@ -187,6 +188,7 @@ struct Case
         options.archivePath = backup.archivePath;
         options.targetRoot = target;
         options.targetLabel = label;
+        options.isCopy = isCopy;
         const RestoreSummary summary = RestoreStickBackup::execute(options);
         require(summary.writeErrors.empty(),
                 "a restore without write errors" + (summary.writeErrors.empty() ? "" : ": " + summary.writeErrors.front()));
@@ -294,6 +296,49 @@ std::string allWarnings(const RestoreSummary &summary)
         all += " | " + w;
     }
     return all;
+}
+
+// The same three of a clone, which has no backup to restore.
+constexpr const char *CopyNotReadAgain =
+    "Some covers may not show on players. The Engine DJ library could not be read again after it was copied, so Seabass "
+    "did not prepare its covers. Close other programs that use the stick, then clone again. If this happens again, the "
+    "stick may be failing.";
+constexpr const char *CopyInUse =
+    "Some covers may not show on players. Another program is using the Engine DJ library, so Seabass could not prepare "
+    "its covers. Close that program, then clone again.";
+constexpr const char *CopyWarning =
+    "Some covers may not show on players. The Engine DJ library was written after it was copied, by another program "
+    "perhaps, so Seabass left it as it is. Close other programs that use the stick, then clone again. That puts back the "
+    "library from the source stick; the changes the other program made are lost.";
+
+void aCloneSaysItOfACopy()
+{
+    const auto said = [](const std::string &what, const char *text, const std::function<void(const fs::path &)> &act) {
+        Case c("copy_" + what);
+        c.isCopy = true;
+        Hooks hooks;
+        Hooks::at(CoverStep::Before, act);
+        const RestoreSummary summary = c.restore("C");
+        expect(warnings(summary, text) == 1 && summary.warnings.size() == 1, "a clone, " + what + ":" + allWarnings(summary));
+    };
+    {
+        Other other;
+        said("written", CopyWarning, [&](const fs::path &main) { other.write(main); });
+    }
+    {
+        Other other;
+        said("in_use", CopyInUse, [&](const fs::path &main) {
+            other.db = open(main);
+            run(other.db, "BEGIN IMMEDIATE;");
+        });
+        other.close();
+    }
+#if !defined(_WIN32)
+    said("not_read", CopyNotReadAgain, [](const fs::path &main) {
+        const fs::path link = logOf(main, "-journal");
+        fs::create_symlink(link.filename(), link);
+    });
+#endif
 }
 
 // Nothing on the stick or in the result calls the library, as it is now,
@@ -758,6 +803,7 @@ int main(int argc, char **argv)
         notReadAgain(Logs::None, true);
 #endif
         aNameNoLinkCanHave();
+        aCloneSaysItOfACopy();
         pulledBetweenTwoLogs();
     } catch (const std::exception &e) {
         std::cerr << e.what() << "\n";

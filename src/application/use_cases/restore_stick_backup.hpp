@@ -377,6 +377,7 @@ struct RestoreSummary
     };
     Status status = Status::Failed;
     std::string message;
+    bool isCopy = false;  // RestoreOptions::isCopy, for what the sentences below call it
     // Failed because the target went away part way (a stick pulled
     // mid-restore): a known situation with its own way forward, which
     // the message says, rather than a failure of the restore itself.

@@ -458,6 +458,11 @@ int main()
         assert(snapshot(f.target) == whole);
         assert(summary.filesRepaired == 2 && summary.filesWritten == 2 && summary.filesUnchanged == 6);
         assert(repairedSentence(summary) == "2 files already on the drive did not match the backup and were replaced.");
+        RestoreSummary copy = summary;
+        copy.isCopy = true;
+        assert(repairedSentence(copy) == "2 files already on the drive did not match the source stick and were replaced.");
+        copy.filesRepaired = 1;
+        assert(repairedSentence(copy) == "1 file already on the drive did not match the source stick and was replaced.");
         assert(!comparing.empty() && !writing.empty());
         assert(comparing.front().bytesDone == 0);
         assert(writing.front().filesAlreadyPresent == 6);
@@ -2151,6 +2156,22 @@ int main()
         // Once more: the link renamed to C is this restore's own work, not
         // one the backup had.
         assert(coverLinksSentence(RestoreStickBackup::execute(options)).find("named this stick before") == std::string::npos);
+        // Clone Stick writes with the same code, and its person has no backup.
+        const std::map<std::string, std::string> ofAClone{
+            {"-own-list", "rekordbox's list on this drive is not the one from the source stick."},
+            {"-not-in-backup", "rekordbox's list on the source stick could not be read. If the source stick can still be read, clone it "
+                               "again. Or export the songs to this drive again in rekordbox."},
+            {"-not-written", "rekordbox's list from the source stick is not on this drive. Clone again."}};
+        RestoreSummary copy = summary;
+        copy.isCopy = true;
+        const auto other = ofAClone.find(which);
+        const std::string ofTheCopy = other == ofAClone.end()
+            ? says
+            : "0 covers copied into the Engine DJ library, 4 renamed to C. 4 covers could not be compared, because " + other->second;
+        if (coverLinksSentence(copy) != ofTheCopy) {
+            std::cerr << "labelproof-rekordbox" << which << ", a clone: " << coverLinksSentence(copy) << "\n";
+        }
+        assert(coverLinksSentence(copy) == ofTheCopy);
         std::cout << "case label-proof-rekordbox" << which << " (#641: the same picture copied, another replaced by rekordbox's, a song only "
                      "in Engine as before, one that cannot be compared left a link) OK\n";
     }
@@ -2239,6 +2260,17 @@ int main()
         assert(coverLinksSentence(summary)
                == "3 covers named this stick before it was restored, so players may show other pictures for them. Open "
                   "Library Health > Cover Art: it looks for the right ones.");
+        summary.isCopy = true;
+        assert(coverLinksSentence(summary)
+               == "3 covers named this stick before they were copied, so players may show other pictures for them. Open "
+                  "Library Health > Cover Art: it looks for the right ones.");
+        summary.coverLinksNamedThis = 1;
+        assert(coverLinksSentence(summary)
+               == "1 cover named this stick before it was copied, so players may show another picture for it. Open "
+                  "Library Health > Cover Art: it looks for the right one.");
+        summary.rekordboxList = RestoreSummary::RekordboxList::NotCompared;
+        assert(coverLinksSentence(summary).ends_with(
+            " Clone again before you use Cover Art on this drive. If this happens again, the drive may be failing."));
         assert(coverOf(n.target, ours[0]).hash == "image://fileart//media/C/PIONEER/Artwork/00001/cover0.jpg");
 
         // Onto a stick with no label: copied, the imageless one left and said.

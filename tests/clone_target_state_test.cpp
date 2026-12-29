@@ -283,7 +283,7 @@ int main()
         f.expectCoversStored();
         f.expect(f.target, f.source, State::Current, Kind::None, false, "after a second run");
         assert(libraryKeptSentence(outcome.restore)
-               == "Already on the drive from this backup, so not written: DeviceLibrary, Engine DJ library.");
+               == "Already on the drive as on the source stick, so not written: DeviceLibrary, Engine DJ library.");
         std::cout << "case 1 (clone reads current, a second run writes nothing) OK\n";
 
         // ---- The source really changes: the update is offered, applied, and current again ----
@@ -297,7 +297,7 @@ int main()
         assert(outcome.status == CloneStickOutcome::Status::Cloned);
         assert(outcome.backupStatus == BackupOutcomeStatus::Complete);
         assert(outcome.restore.filesWritten >= 1);
-        assert(libraryKeptSentence(outcome.restore) == "Already on the drive from this backup, so not written: DeviceLibrary.");
+        assert(libraryKeptSentence(outcome.restore) == "Already on the drive as on the source stick, so not written: DeviceLibrary.");
         assert(outcome.restore.coversCopied == 3 && outcome.restore.coverLinksRenamed == 1);
         f.expectCoversStored();
         f.expect(f.target, f.source, State::Current, Kind::None, false, "after the update");
@@ -467,7 +467,7 @@ int main()
         assert(outcome.restore.filesWritten == 0 && readFile(Fixture::mdb(f.target)) == before);
         const std::string sentence = libraryKeptSentence(outcome.restore);
         std::cout << "covers failed halfway: " << sentence << "\n";
-        assert(sentence == "Already on the drive from this backup, so not written: DeviceLibrary.");
+        assert(sentence == "Already on the drive as on the source stick, so not written: DeviceLibrary.");
         std::cout << "case 3h (covers failed halfway: the library is not called unwritten) OK\n";
     }
 
