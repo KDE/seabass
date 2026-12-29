@@ -164,6 +164,7 @@ TestCase {
         settled(host);
         const line = 700 - Theme.scaled(20);
         compare(edges(host).bottom, line, "the short card on its line");
+        const before = edges(host).height;
         host.say("2 more were left alone. Their track details show what the stick has now, and what is staged again.",
                  {kind: "warning"});
         let worst = edges(host).bottom;
@@ -171,7 +172,10 @@ TestCase {
             wait(16);
             worst = Math.max(worst, edges(host).bottom);
         }
-        verify(edges(host).height > Theme.scaled(100), "the warning wraps: " + edges(host).height);
+        // Against the short card: how much of a scaled length three lines are
+        // depends on the font.
+        verify(findChild(host.cardItem, "toastTitle").lineCount > 1 && edges(host).height > before,
+               "the warning wraps, and the card grew: " + edges(host).height + " after " + before);
         verify(worst <= line + 1, "its bottom never went past its line: " + worst + ", line " + line);
         compare(edges(host).bottom, line, "and stands on it");
     }
