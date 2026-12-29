@@ -100,8 +100,8 @@
 // 28. #369, #570: My Tags by the same rules: one that takes tracks or a
 //     playlist out of Engine is not one of the safe ones, nor is the question
 //     about the whole folder answered with them (testMyTagsAsTheAppRuns); and
-//     on a stick, one ticked, one not and one left out, saved
-//     (testMyTagsSaved; argv[2] "mytags" runs both).
+//     on a stick, one ticked, one not and one left out, saved, and a new one
+//     under the old name of another (testMyTagsSaved; argv[2] "mytags" runs both).
 // The other cases stage by hand (setStageByHandForTesting).
 //
 // argv[1]: tests/fixtures/anonymized_library.
@@ -6257,9 +6257,9 @@ void testMyTagsSaved(const fs::path &fixture)
     const auto lists = [&](const std::string &title) {
         return testing::sqlScalar(stick.db, "SELECT count(*) FROM Playlist WHERE title = '" + title + "'");
     };
-    const auto saveTicked = [&] {
-        assert(controller.checkedCount() == 1);
-        assert(seabass::tests::waitUntil([&] { return controller.stagedCount() == 1; }));
+    const auto saveTicked = [&](int rows) {
+        assert(controller.checkedCount() == rows);
+        assert(seabass::tests::waitUntil([&] { return controller.stagedCount() == rows; }));
         QTest::qWait(20);
         const QVariantMap summary = saveAndWait(sessionOf(stick), controller,
                                                 [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
@@ -6270,16 +6270,48 @@ void testMyTagsSaved(const fs::path &fixture)
     assert(controller.checkedCount() == 0);
     controller.setKeptOut(rowOf(leftOut), true);
     controller.setIncluded(rowOf(ticked), true);
-    saveTicked();
+    saveTicked(1);
     assert(lists("Ta18x") == 1 && lists("Ta09x") == 0 && lists("Tag 015") == 0 && "only the ticked one is written");
     assert(rowOf(ticked) < 0 && "that one is done");
     assert(rowOf(unticked) >= 0 && !included(controller, rowOf(unticked)) && "the unticked one is offered again");
     assert(rowOf(leftOut) < 0 && controller.keptOutCount() == 1 && "the one left out is not");
 
     controller.setIncluded(rowOf(unticked), true);
-    saveTicked();
+    saveTicked(1);
     assert(lists("Ta18x") == 1 && lists("Ta09x") == 1 && lists("Tag 015") == 0);
     assert(rowOf(unticked) < 0 && controller.keptOutCount() == 1);
+
+    // rekordbox renames the first and makes a new one under its old name: a
+    // tick on the new one brings the rename, and each has its own tracks.
+    {
+        testing::ExportExtFile ext(rekordbox / "exportExt.pdb");
+        const std::size_t row = ext.tag(2382471205u).row;
+        const std::size_t name = ext.bytes.find("Ta18x", row);
+        assert(name != std::string::npos && name < row + 64);
+        ext.bytes.replace(name, 5, "Deep1");
+        ext.addTag(3000000001u, 1, 20, testing::sqlShortString("Ta18x"));
+        ext.tagTrack(tracks[1], 3000000001u);
+        ext.save();
+    }
+    seabass::gui::LibraryCatalogCache::instance().invalidateEveryCatalogOn(testing::stickRootOf(stick));
+    analyze(controller, stick);
+    const std::string renamed = d::tagItemKey({"Ca01x", "Deep1"});
+    assert(rowOf(renamed) >= 0 && rowOf(ticked) >= 0 && controller.checkedCount() == 0);
+    controller.setIncluded(rowOf(ticked), true);
+    assert(included(controller, rowOf(renamed)) && "the rename comes along");
+    controller.setIncluded(rowOf(renamed), false);
+    assert(controller.checkedCount() == 0 && "and takes the new one with it");
+    controller.setIncluded(rowOf(ticked), true);
+    saveTicked(2);
+    const auto tracksIn = [&](const std::string &title) {
+        return testing::sqlScalar(stick.db, "SELECT count(*) FROM PlaylistEntity WHERE listId IN (SELECT id FROM Playlist "
+                                            "WHERE title = '" + title + "')");
+    };
+    // Track 1 and 2 of that export have the first tag too, where both
+    // libraries have them.
+    assert(lists("Deep1") == 1 && lists("Ta18x") == 1);
+    assert(tracksIn("Deep1") >= 2 && tracksIn("Ta18x") == 1 && "each with its own tracks");
+    assert(rowOf(renamed) < 0 && rowOf(ticked) < 0 && controller.keptOutCount() == 1);
 
     controller.showKeptOut();
     waitUntilIdle(controller);

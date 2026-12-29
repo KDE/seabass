@@ -13,6 +13,8 @@
 // 3. Marks that do not read: said, nothing planned.
 // 4. Two tags that swap names: each playlist keeps its tracks under its new
 //    name, and later Syncs find nothing to do.
+// 5. A tag renamed and a new one under its old name: the new one alone writes
+//    nothing, and both are two playlists with their own tracks.
 
 #include <cstddef>
 #include <cstdint>
@@ -80,16 +82,18 @@ struct Planned
 
 // As the page does, with House on the tracks at `tagged` (from the stick's
 // root) as if exportExt.pdb had it; nullopt: on every track.
-// `second`: on these the other tag, Techno. `swapped`: the two have each
-// other's name.
+// `second`: on these the last tag of `tags`, whose first is on the others.
+using Tags = std::vector<domain::MyTag>;
+const Tags AtFirst{{10, 1, "Genre", "House"}, {11, 1, "Genre", "Techno"}};
+
 Planned planWith(const testing::EngineChangeStick &stick, const std::optional<std::set<std::string>> &tagged,
-                 const std::set<std::string> &second = {}, bool swapped = false)
+                 const std::set<std::string> &second = {}, const Tags &tags = AtFirst)
 {
     auto facts = infrastructure::local::readEngineUpdateStickFacts(pathToUtf8(stick.pioneer), stick.engineUtf8());
     facts.tags.readOneLibrary = nullptr;  // the fixture's has no tags
     auto vocabulary = std::make_shared<domain::MyTagVocabulary>();
     vocabulary->categories = {{1, "Genre"}};
-    vocabulary->tags = {{10, 1, "Genre", swapped ? "Techno" : "House"}, {11, 1, "Genre", swapped ? "House" : "Techno"}};
+    vocabulary->tags = tags;
     Planned out;
     out.rekordbox = infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll();
     for (auto &track : out.rekordbox) {
@@ -114,13 +118,17 @@ Planned planWith(const testing::EngineChangeStick &stick, const std::optional<st
     return out;
 }
 
-// The tags' part of what the page stages, and the record.
-SaveLoopResult sync(const testing::EngineChangeStick &stick, const Planned &planned)
+// The tags' part of what the page stages, and the record. `only`: that tag's
+// row alone is ticked.
+SaveLoopResult sync(const testing::EngineChangeStick &stick, const Planned &planned,
+                    const std::optional<domain::MyTagName> &only = std::nullopt)
 {
     std::vector<std::shared_ptr<PendingChange>> changes;
     std::vector<const domain::TagEdit *> ticked;
     for (const auto &edit : planned.proposal.tags) {
-        ticked.push_back(&edit);
+        if (!only || edit.tag == *only) {
+            ticked.push_back(&edit);
+        }
     }
     if (auto edits = engineTagEdits(*planned.tags, ticked, {}, false)) {
         changes.push_back(std::make_shared<EngineTagTreeChange>(stick.enginePath(), std::move(*edits), 1));
@@ -146,39 +154,88 @@ std::vector<domain::EngineOwnItem> ownTags(const domain::EngineUpdateProposal &p
     return out;
 }
 
+const domain::MyTagName Techno{"Genre", "Techno"};
+
+// How many tracks each tag's playlist in Engine has.
+std::map<domain::MyTagName, std::size_t> tracksIn(const testing::EngineChangeStick &stick)
+{
+    const auto lists = engine::engineTagLists(stick.engineUtf8(), stick.engineUtf8()).lists;
+    const auto members = engine::engineTagMembers(lists, stick.engineUtf8());
+    std::map<domain::MyTagName, std::size_t> out;
+    for (const auto &list : lists) {
+        if (list.role == domain::EngineTagList::Role::Tag) {
+            out[list.tag] = members.at(list.id).size();
+        }
+    }
+    return out;
+}
+
+void saved(const SaveLoopResult &result, const std::string &what)
+{
+    require(result.error.isEmpty() && result.warning.isEmpty(),
+            what + ": " + result.error.toStdString() + result.warning.toStdString());
+}
+
+// A stick synced once: House on both of `two`, Techno on the first of them.
+testing::EngineChangeStick syncedOnce(const fs::path &fixture, const std::string &name, const std::set<std::string> &two)
+{
+    const auto stick = testing::makeEngineChangeStick(fixture, "engine_tag_staging_" + name);
+    testing::levelImportCounter(stick);
+    saved(sync(stick, planWith(stick, two, {*two.begin()})), name);
+    require(tracksIn(stick) == std::map<domain::MyTagName, std::size_t>{{House, 2}, {Techno, 1}},
+            name + ": House with both, Techno with one");
+    return stick;
+}
+
+void nothingOfTags(const Planned &planned, const std::string &what)
+{
+    for (const auto &edit : planned.proposal.tags) {
+        require(false, what + ": a row " + domain::tagShown(edit.tag) + ", " + domain::tagEditSummary(edit));
+    }
+    for (const auto &conflict : planned.proposal.conflicts) {
+        require(!domain::isTagItemKey(conflict.header.key), what + ": asked: " + conflict.header.reasonText);
+    }
+    for (const auto &own : planned.proposal.engineOwnKept) {
+        require(own.playlistPath.rfind("My Tags/", 0) != 0, what + ": taken for the player's: " + own.playlistPath);
+    }
+}
+
 // 4.
 void swappedNames(const fs::path &fixture, const std::set<std::string> &two)
 {
-    const auto stick = testing::makeEngineChangeStick(fixture, "engine_tag_staging_swap");
-    testing::levelImportCounter(stick);
+    const auto stick = syncedOnce(fixture, "swap", two);
     const std::set<std::string> one{*two.begin()};
-    const domain::MyTagName techno{"Genre", "Techno"};
-    const auto tracksIn = [&](const domain::MyTagName &tag) {
-        const auto lists = engine::engineTagLists(stick.engineUtf8(), stick.engineUtf8()).lists;
-        const auto members = engine::engineTagMembers(lists, stick.engineUtf8());
-        for (const auto &list : lists) {
-            if (list.role == domain::EngineTagList::Role::Tag && list.tag == tag) {
-                return members.at(list.id).size();
-            }
-        }
-        return std::size_t{0};
-    };
-    const auto first = sync(stick, planWith(stick, two, one));
-    require(first.error.isEmpty() && first.warning.isEmpty(), "4: " + first.error.toStdString() + first.warning.toStdString());
-    require(tracksIn(House) == 2 && tracksIn(techno) == 1, "4: House with both, Techno with one");
-
+    const Tags swapped{{10, 1, "Genre", "Techno"}, {11, 1, "Genre", "House"}};
     for (int round = 0; round < 3; ++round) {
-        const Planned planned = planWith(stick, two, one, true);
-        require(planned.proposal.tags.size() == (round == 0 ? 2u : 0u),
-                "4: " + std::to_string(planned.proposal.tags.size()) + " rows in round " + std::to_string(round));
-        for (const auto &own : planned.proposal.engineOwnKept) {
-            require(own.playlistPath.rfind("My Tags/", 0) != 0, "4: nothing is taken for the player's: " + own.playlistPath);
+        const Planned planned = planWith(stick, two, one, swapped);
+        if (round == 0) {
+            require(planned.proposal.tags.size() == 2, "4: a row for each");
+        } else {
+            nothingOfTags(planned, "4: round " + std::to_string(round));
         }
-        const auto saved = sync(stick, planned);
-        require(saved.error.isEmpty() && saved.warning.isEmpty(),
-                "4: " + saved.error.toStdString() + saved.warning.toStdString());
-        require(tracksIn(techno) == 2 && tracksIn(House) == 1, "4: each under its new name");
+        saved(sync(stick, planned), "4");
+        require(tracksIn(stick) == std::map<domain::MyTagName, std::size_t>{{Techno, 2}, {House, 1}},
+                "4: each under its new name");
     }
+}
+
+// 5.
+void newUnderAnOldName(const fs::path &fixture, const std::set<std::string> &two)
+{
+    const auto stick = syncedOnce(fixture, "old_name", two);
+    const domain::MyTagName deep{"Genre", "Deep"};
+    // Techno goes, so that what the last tag is on is told by it alone.
+    const Tags now{{10, 1, "Genre", "Deep"}, {12, 1, "Genre", "House"}};
+    const Planned planned = planWith(stick, two, {*two.rbegin()}, now);
+    require(planned.proposal.tags.size() == 3, "5: the rename, the new one and the one deleted");
+    saved(sync(stick, planned, House), "5: the new one alone");
+    require(tracksIn(stick) == std::map<domain::MyTagName, std::size_t>{{House, 2}, {Techno, 1}}, "5: nothing written");
+
+    const Planned again = planWith(stick, two, {*two.rbegin()}, now);
+    require(again.proposal.tags.size() == 3, "5: all three again");
+    saved(sync(stick, again), "5: all");
+    require(tracksIn(stick) == std::map<domain::MyTagName, std::size_t>{{deep, 2}, {House, 1}}, "5: each with its own tracks");
+    nothingOfTags(planWith(stick, two, {*two.rbegin()}, now), "5: and then");
 }
 
 }  // namespace
@@ -259,6 +316,7 @@ int main(int argc, char **argv)
     require(said, "3: and said");
 
     swappedNames(pathFromUtf8(argv[1]), two);
+    newUnderAnOldName(pathFromUtf8(argv[1]), two);
 
     std::cout << "engine_tag_staging_test: ok\n";
     return 0;

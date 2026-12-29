@@ -9,6 +9,8 @@
 //  2. a tag put on and taken off in rekordbox
 //  3. put in and taken out on the player: kept and listed, with no row
 //  4. renamed, moved, swapped; a category renamed; one of a swap alone
+//  4b. a new tag or category under the old name of a renamed one: only with
+//     that rename
 //  5. deleted: ticked only while each of its tracks is a recorded one
 //  6. a save cut off: asked, never ticked, and again while it is left open
 //  7. a tag the player no longer has: asked; the whole folder: one question
@@ -227,11 +229,15 @@ struct Stick
         engine = next;
     }
 
-    std::optional<TagTreeWork> work(const EngineUpdateProposal &proposal, bool answers = false) const
+    // `only`: of the rows these alone, by their place.
+    std::optional<TagTreeWork> work(const EngineUpdateProposal &proposal, bool answers = false,
+                                    const std::set<std::size_t> &only = {}) const
     {
         std::vector<const TagEdit *> ticked;
-        for (const auto &edit : proposal.tags) {
-            ticked.push_back(&edit);
+        for (std::size_t i = 0; i < proposal.tags.size(); ++i) {
+            if (only.empty() || only.contains(i)) {
+                ticked.push_back(&proposal.tags[i]);
+            }
         }
         for (const auto &conflict : proposal.conflicts) {
             for (const auto &edit : conflict.rekordboxChoice) {
@@ -398,6 +404,62 @@ void renamed()
     require(proposal.tags.size() == 1 && proposal.conflicts.empty() && proposal.engineOwnKept.empty()
                 && proposal.tags[0].renamedFrom == MyTagName{"Style", "House"},
             "4: the tag's rename is offered again");
+}
+
+// A tag renamed, and a new one made under its old name.
+void newUnderAnOldName()
+{
+    const MyTagName deep{"Genre", "Deep"};
+    Stick stick = synced();
+    stick.tags[10].second = "Deep";
+    stick.tags[30] = {1, "House"};
+    stick.rekordbox["c"] = {30};
+    auto proposal = stick.plan();
+    require(proposal.tags.size() == 2 && proposal.tags[0].tag == deep && proposal.tags[1].tag == House && proposal.tags[1].make,
+            "4b: the rename and the new one");
+    require(proposal.tags[1].header.dependsOn == std::vector<std::string>{proposal.tags[0].header.key},
+            "4b: the new one needs the rename");
+    require(!stick.work(proposal, false, {1}), "4b: alone it writes nothing, least of all into the other's playlist");
+    stick.sync();
+    require(stick.engine == std::map<MyTagName, std::set<std::string>>{{deep, {"a", "b"}}, {House, {"c"}}, {Techno, {"b"}}}
+                && nothing(stick.plan()),
+            "4b: both, each with its own tracks");
+
+    // The same with a category, and a tag in it of a name the old one has.
+    const std::string folder = tagCategoryItemKey("Genre");
+    for (const std::string name : {"House", "Trance"}) {
+        stick = synced();
+        stick.categories = {{1, "Style"}, {2, "Mood"}, {3, "Genre"}};
+        stick.tags[30] = {3, name};
+        stick.rekordbox["c"] = {30};
+        proposal = stick.plan();
+        require(proposal.tags.size() == 2 && proposal.tags[0].header.key == folder && proposal.tags[1].make
+                    && proposal.tags[1].header.dependsOn == std::vector<std::string>{folder},
+                "4b: the new category's tag needs the old one's rename: " + name);
+        require(!stick.work(proposal, false, {1}), "4b: alone it writes nothing: " + name);
+        stick.sync();
+        require(stick.engine
+                        == std::map<MyTagName, std::set<std::string>>{
+                            {{"Style", "House"}, {"a", "b"}}, {{"Style", "Techno"}, {"b"}}, {{"Genre", name}, {"c"}}}
+                    && nothing(stick.plan()),
+                "4b: each in its own category: " + name);
+    }
+
+    // And with a tag that moves into the new category.
+    stick = synced();
+    stick.rekordbox["c"] = {20};
+    stick.sync();
+    stick.categories = {{1, "Style"}, {2, "Mood"}, {3, "Genre"}};
+    stick.tags[20].first = 3;
+    proposal = stick.plan();
+    require(proposal.tags.size() == 2 && proposal.tags[1].renamedFrom == Peak
+                && proposal.tags[1].header.dependsOn == std::vector<std::string>{folder},
+            "4b: one that moves there needs it too");
+    require(!stick.work(proposal, false, {1}), "4b: alone it writes nothing");
+    stick.sync();
+    require(stick.engine[(MyTagName{"Genre", "Peak"})] == std::set<std::string>{"c"}
+                && stick.engine.contains({"Style", "House"}) && nothing(stick.plan()),
+            "4b: moved");
 
     stick = synced();
     stick.categories[1] = "Style";
@@ -794,6 +856,7 @@ int main(int argc, char **argv)
     changedInRekordbox();
     changedOnThePlayer();
     renamed();
+    newUnderAnOldName();
     deleted();
     cutOff();
     lostOnThePlayer();
