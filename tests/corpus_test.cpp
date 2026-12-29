@@ -2497,6 +2497,15 @@ void caseCopyCues(const DataSet &set, const fs::path &scratch, const Catalogs &c
     const std::string targetId = target->sourceId;
     const size_t expectedCues = source->cues.size();
     const fs::path root = freshRekordboxCopy(set, scratch, "matrix-copycues");
+    // As the page reads them: from the library that is saved. A save leaves a
+    // row alone whose file is not the one the page showed (#626).
+    const auto shown = rescanRekordbox(root);
+    source = findTrack(shown, sourceId);
+    target = findTrack(shown, targetId);
+    if (!check(source != nullptr && target != nullptr, "both tracks are in the copy of the library")) {
+        fs::remove_all(root);
+        return;
+    }
 
     gui::DuplicatesCopyOp op;
     op.source = *source;
@@ -2509,7 +2518,8 @@ void caseCopyCues(const DataSet &set, const fs::path &scratch, const Catalogs &c
     expected.expect("matrix.copyCues.durableWritesPerSave", counts.durableFileWrites,
                     "copy-cues durable whole-file writes for the whole save unchanged");
     std::cout << "    copy cues: " << counts.describe() << "\n";
-    if (!check(result.error.isEmpty(), "the copy-cues save reported no error: " + result.error.toStdString())) {
+    if (!check(result.error.isEmpty(), "the copy-cues save reported no error: " + result.error.toStdString())
+        || !check(result.skippedIds.isEmpty(), "the copy-cues save left nothing alone")) {
         fs::remove_all(root);
         return;
     }
@@ -2555,6 +2565,13 @@ void caseLocalCueRestore(const DataSet &set, const fs::path &scratch, const Cata
     }
     const std::string id = target->sourceId;
     const fs::path root = freshRekordboxCopy(set, scratch, "matrix-localcue");
+    // As the page reads it: from the library that is saved (#626).
+    const auto shown = rescanRekordbox(root);
+    target = findTrack(shown, id);
+    if (!check(target != nullptr, "the track is in the copy of the library")) {
+        fs::remove_all(root);
+        return;
+    }
 
     domain::RestoreCandidate candidate;
     candidate.stickTrack = *target;
@@ -2572,7 +2589,8 @@ void caseLocalCueRestore(const DataSet &set, const fs::path &scratch, const Cata
     expected.expect("matrix.mergeCues.durableWritesPerSave", counts.durableFileWrites,
                     "merge-cues durable whole-file writes for the whole save unchanged");
     std::cout << "    merge cues: " << counts.describe() << "\n";
-    if (!check(result.error.isEmpty(), "the local-restore save reported no error: " + result.error.toStdString())) {
+    if (!check(result.error.isEmpty(), "the local-restore save reported no error: " + result.error.toStdString())
+        || !check(result.skippedIds.isEmpty(), "the local-restore save left nothing alone")) {
         fs::remove_all(root);
         return;
     }
