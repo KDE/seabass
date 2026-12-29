@@ -129,6 +129,7 @@
 #include "engine_change_fixture.hpp"
 #include "rekordbox_baseline_fixture.hpp"
 #include "application/sync_analysis_policy.hpp"
+#include "gui/edit/changes/moved_file_changes.hpp"
 #include "gui/edit/changes/delete_tracks_change.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
@@ -7324,6 +7325,115 @@ void testPutBackWhileExportOpen()
     std::cout << "putback: an entry Browse put back while the export's other change was open stays Seabass's OK\n";
 }
 
+// Library Health's Repair Moved Files points the rows at the file where
+// it is now; then an export from rekordbox's computer, which never saw the
+// move, comes with the old path (#559). Tagged, the track pairs by title
+// and artist with Engine's row at the new path: no row for it. Without a
+// title and an artist on Engine's row nothing pairs them, and the removal
+// of Engine's row is offered, not ticked (here also as it is in a
+// playlist).
+void testMovedThenOldExport(bool untagged)
+{
+    using namespace seabass::gui;
+    namespace rbx = seabass::infrastructure::rekordbox;
+    SyncAnalysisPolicy::reset();
+    const auto stick = makeStick(untagged ? "t73_movedold_untagged" : "t73_movedold", "m-after-R3d.db",
+                                 "rekordbox-baseline-export128.tsv.gz");
+    if (untagged) {
+        sqlite3 *handle = nullptr;
+        assert(sqlite3_open_v2(stick.db.c_str(), &handle, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK);
+        const int rc = sqlite3_exec(handle, "UPDATE Track SET title = NULL, artist = NULL WHERE filename LIKE 'T73-B03%';",
+                                    nullptr, nullptr, nullptr);
+        assert(rc == SQLITE_OK && sqlite3_changes(handle) == 1);
+        sqlite3_close(handle);
+    }
+    const fs::path pdb = stick.pioneer / "rekordbox" / "export.pdb";
+    fs::path oldName = stick.root.filename();
+    oldName += "-old-export.pdb";
+    const fs::path oldExport = stick.root / ".." / oldName;
+    fs::copy_file(pdb, oldExport, fs::copy_options::overwrite_existing);
+
+    // Repair Moved Files: B03 renamed (export.pdb keeps a path's length,
+    // and a name one letter apart reads as maybe one file), both rows
+    // pointed at it.
+    const d::Track rekordboxRow = rekordboxRowOf(stick, "B03");
+    std::optional<d::Track> engineRow;
+    for (const auto &t : seabass::infrastructure::engine::LibdjinteropEngineReader(pathToUtf8(stick.engine)).readAll()) {
+        if (t.filename == rekordboxRow.filename) {
+            engineRow = t;
+        }
+    }
+    assert(engineRow && (engineRow->title.empty() && engineRow->artist.empty()) == untagged);
+    d::MovedFileFinding finding;
+    d::Track r = rekordboxRow;
+    r.format = "rekordbox";
+    d::Track e = *engineRow;
+    e.format = "engine";
+    finding.rows = {r, e};
+    finding.expectedPath = r.filePath;
+    const fs::path from = pathFromUtf8(r.filePath);
+    std::string movedName = pathToUtf8(from.filename());
+    movedName.replace(movedName.find("click-44k-106bpm"), 16, "moved-to-another");
+    const fs::path to = from.parent_path() / movedName;
+    fs::rename(from, to);
+    d::Track file;
+    file.filePath = pathToUtf8(to);
+    file.fileSizeBytes = fs::file_size(to);
+    assert(relinkRefusalFor(stick.pioneerPath(), finding, file.filePath).empty());
+    {
+        Changes changes;
+        changes.push_back(std::make_unique<RelinkMovedFileChange>(stick.pioneerPath(), stick.enginePath(), finding, file));
+        saveOwn(stick, std::move(changes));
+    }
+    assert(rekordboxRowOf(stick, "B03").filePath == file.filePath);
+    const std::string oldKey = Base + "t73-b03-click-44k-106bpm.flac";
+    const std::string newKey = Base + "t73-b03-moved-to-another.flac";
+
+    // rekordbox's next export, from a collection with the old path, after
+    // the relink's record (two commits: one more than the relink's).
+    fs::copy_file(oldExport, pdb, fs::copy_options::overwrite_existing);
+    fs::remove(oldExport);
+    for (const int stars : {5, 4}) {
+        rbx::PdbRowWriter writer(pathToUtf8(pdb));
+        assert(writer.setTrackRating(static_cast<std::uint32_t>(std::stoul(rekordboxRowOf(stick, "B02").sourceId)),
+                                     stars));
+        assert(writer.commit());
+    }
+    assert(rekordboxRowOf(stick, "B03").filePath != file.filePath);
+
+    RekordboxExportSyncController page;
+    analyze(page, stick);
+    int failed = 0;
+    const auto expect = [&failed](bool ok, const std::string &what) {
+        if (!ok) {
+            std::cerr << "FAIL movedold" << " : " << what << "\n";
+            ++failed;
+        }
+    };
+    std::string seen;
+    int removals = 0;
+    int notAdded = 0;
+    int ticked = 0;
+    for (const Row &row : page.rows()->rows()) {
+        const std::string &key = row.header.key;
+        seen += "\n  " + std::string(row.included ? "[x] " : "[ ] ") + key + " " + row.header.reasonText;
+        if (key.find("t73-b03") == std::string::npos) {
+            continue;
+        }
+        ticked += row.included ? 1 : 0;
+        removals += row.section == Section::TracksToRemove && key == "track:" + newKey ? 1 : 0;
+        notAdded += row.section == Section::NotAdded && key == "track:" + oldKey ? 1 : 0;
+    }
+    expect(ticked == 0, "nothing about B03 is ticked:" + seen);
+    if (untagged) {
+        expect(removals == 1 && notAdded == 1, "Engine's row at the new path offered for removal, the old path not added:" + seen);
+    } else {
+        expect(removals == 0 && notAdded == 0, "paired by title and artist, no row for B03:" + seen);
+    }
+    assert(failed == 0);
+    std::cout << "movedold" << (untagged ? " untagged" : "") << ": a moved file and an old export, nothing ticked OK\n";
+}
+
 // The mark of a genre edited in Browse (#370) along the path it lives on:
 // the edit, a Sync save about another track that keeps the mark, then an
 // export that brings rekordbox's old genre back. Sync asks, and never ticks
@@ -7404,7 +7514,7 @@ int main(int argc, char **argv)
 {
     seabass::tests::assumeNothingElseRunning();
     if (argc < 3) {
-        std::cerr << "usage: testshark_t73_test <tests/fixtures/testshark_t73> fixture|proposal|save|insync|replay|analysis|create|cuesync|folder|reused|reusedrenamed|renamedparent|conflictedparent|deleteunderunticked|deletechained|deletebesiderenamed|deletebesiderenamedcreate|foldermovedout|folderholdsown|reusedpulled|reusedpath|kindrefused|remembered|genremark\n";
+        std::cerr << "usage: testshark_t73_test <tests/fixtures/testshark_t73> fixture|proposal|save|insync|replay|analysis|create|cuesync|folder|reused|reusedrenamed|renamedparent|conflictedparent|deleteunderunticked|deletechained|deletebesiderenamed|deletebesiderenamedcreate|foldermovedout|folderholdsown|reusedpulled|reusedpath|kindrefused|remembered|genremark|movedold|movedolduntagged\n";
         return 2;
     }
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
@@ -7427,6 +7537,10 @@ int main(int argc, char **argv)
         testUnmarked();
     } else if (which == "masterids") {
         testMasterIds();
+    } else if (which == "movedold") {
+        testMovedThenOldExport(false);
+    } else if (which == "movedolduntagged") {
+        testMovedThenOldExport(true);
     } else if (which == "putback") {
         testPutBackWhileExportOpen();
     } else if (which == "seabassadded") {
