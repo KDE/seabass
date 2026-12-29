@@ -1661,7 +1661,10 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
 {
     m_writeNotice.clear();
     m_waitingToPutBack = false;
-    m_deletesTogether = DeleteTracksChange::deletedTogetherIn(changes);
+    // The second half has none of them, and the dialog keeps what it said.
+    if (m_savingHalf != SaveHalf::Second) {
+        m_deletesTogether = DeleteTracksChange::deletedTogetherIn(changes);
+    }
     // No total yet: the save loop announces its one bar, with the undo
     // copy, the items and the commit in one total (#58), as soon as it
     // knows the count, and until then the bar sweeps.

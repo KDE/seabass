@@ -411,6 +411,9 @@ public:
     // The change running wrote a playlist edit straight into the stick's
     // exportLibrary.db.
     void noteOneLibraryEditDirect() { m_changeOneLibraryDirect = true; }
+    // The change running does the work of many: its time says nothing of
+    // what one edit costs, so it is not measured.
+    void noteWorkOfMany() { m_changeWorkOfMany = true; }
     // The save loop, after a change that landed: `seconds` it took,
     // checkpoints included. What of it was neither an Engine edit nor
     // time that was no edit (a backup, a wait for the undo copy, a big
@@ -1106,6 +1109,7 @@ private:
     int m_changeEngineEdits = 0;
     double m_changeNotEditSeconds = 0.0;
     bool m_changeOneLibraryDirect = false;
+    bool m_changeWorkOfMany = false;
     std::uint64_t m_changeWaitsBefore = 0;
 
     // The -wal / -journal beside a SQLite database, when they exist and

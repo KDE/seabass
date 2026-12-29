@@ -458,7 +458,8 @@ ChangeOutcome DeleteTracksChange::deleteTogether(SaveContext &ctx, const std::ve
     std::vector<DeleteTracksChange *> lookedFor;
     try {
         if (together.size() > 1) {
-            ctx.status(QStringLiteral("Deleting %1 tracks").arg(together.size()));
+            ctx.status(QStringLiteral("Looking up %1 tracks").arg(together.size()));
+            ctx.noteWorkOfMany();
             // The save has copied aside what this change writes, not yet what
             // the others do.
             std::set<std::string> files;
@@ -602,9 +603,10 @@ ChangeOutcome DeleteTracksChange::deleteTogether(SaveContext &ctx, const std::ve
                 all.emplace_back(one, &e);
             }
         }
+        // While they are looked up, a cancel keeps all of them.
+        const auto cancelled = [&] { return m_playlistsNamed && ctx.cancel().cancelled() && !ctx.unitBegun(); };
         for (const auto &[change, asked] : all) {
-            // The last moment a cancel keeps them, all of them.
-            if (m_playlistsNamed && ctx.cancel().cancelled() && !ctx.unitBegun()) {
+            if (cancelled()) {
                 return ChangeOutcome::cancel();
             }
             const Entry &e = *asked;
@@ -693,6 +695,13 @@ ChangeOutcome DeleteTracksChange::deleteTogether(SaveContext &ctx, const std::ve
                 doomed.push_back(std::move(r));
             }
         }
+        if (together.size() > 1 && !doomed.empty()) {
+            ctx.status(QStringLiteral("Deleting %1 tracks").arg(doomed.size()));
+        }
+        // From here on it keeps none.
+        if (cancelled()) {
+            return ChangeOutcome::cancel();
+        }
         for (const QString &note : leftAlone) {
             ctx.addSummaryNote(note);
         }
@@ -763,12 +772,12 @@ ChangeOutcome DeleteTracksChange::deleteTogether(SaveContext &ctx, const std::ve
             const std::vector<std::int64_t> leaving(engineIds.begin(), engineIds.end());
             int removed = 0;
             if (m_playlistsNamed) {
-                // Its playlist entries with it, which removeEngineTracks()
+                // Their playlist entries with them, which removeEngineTracks()
                 // refuses.
                 std::string error;
                 removed = infrastructure::engine::removeEngineTrackRows(engineDbOf(engineSession->writeRoot()), leaving, &error);
                 if (removed < 0) {
-                    throw std::runtime_error("engine: could not remove the track: " + error);
+                    throw std::runtime_error("engine: could not remove the tracks: " + error);
                 }
             } else {
                 removed = infrastructure::engine::removeEngineTracks(engineSession->writeRoot(), leaving);
@@ -832,9 +841,14 @@ ChangeOutcome DeleteTracksChange::deleteTogether(SaveContext &ctx, const std::ve
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(QString::fromStdString(e.what()));
     }
+    std::vector<const DeleteTracksChange *> unsure;
     for (const DeleteTracksChange *one : lookedFor) {
         one->sayWhatWasNotExpected(ctx);
+        if (one->m_deleted > 0 && !one->m_unreadRows.empty()) {
+            unsure.push_back(one);
+        }
     }
+    sayWhatWasUnread(ctx, unsure);
     return outcome();
 }
 
@@ -856,16 +870,33 @@ void DeleteTracksChange::sayWhatWasNotExpected(SaveContext &ctx) const
                                           "too. Undo Last Save brings it back.")
                                .arg(title, names.join(QStringLiteral(", "))));
     }
-    if (!m_unreadRows.empty()) {
-        std::vector<application::CatalogTracks::UnreadPath> unread;
-        for (const domain::Track &row : m_unreadRows) {
-            unread.push_back({row.format, &row});
-        }
+}
+
+void DeleteTracksChange::sayWhatWasUnread(SaveContext &ctx, const std::vector<const DeleteTracksChange *> &deleted)
+{
+    if (deleted.empty()) {
+        return;
+    }
+    // Each has the unread rows of every library it is in: the most any has.
+    const DeleteTracksChange *most = *std::max_element(
+        deleted.begin(), deleted.end(), [](const DeleteTracksChange *a, const DeleteTracksChange *b) {
+            return a->m_unreadRows.size() < b->m_unreadRows.size();
+        });
+    std::vector<application::CatalogTracks::UnreadPath> unread;
+    for (const domain::Track &row : most->m_unreadRows) {
+        unread.push_back({row.format, &row});
+    }
+    const QString problem = QString::fromStdString(application::unreadPathProblem(unread));
+    const QString remedy = QString::fromStdString(application::unreadPathRemedy(unread));
+    if (deleted.size() == 1) {
         ctx.addSummaryNote(QStringLiteral("\"%1\" was deleted, but %2, so Seabass could not check whether that one is the "
                                           "same track. %3.")
-                               .arg(title, QString::fromStdString(application::unreadPathProblem(unread)),
-                                    QString::fromStdString(application::unreadPathRemedy(unread))));
+                               .arg(QString::fromStdString(most->m_entries.front().title), problem, remedy));
+        return;
     }
+    ctx.addSummaryNote(QStringLiteral("%1 tracks were deleted, but %2, so Seabass could not check whether that one is the "
+                                      "same track as one of them. %3.")
+                           .arg(QString::number(deleted.size()), problem, remedy));
 }
 
 QStringList DeleteTracksChange::unitKeys() const
@@ -876,7 +907,9 @@ QStringList DeleteTracksChange::unitKeys() const
 int DeleteTracksChange::deletedTogetherIn(const std::vector<std::shared_ptr<PendingChange>> &changes)
 {
     return static_cast<int>(std::count_if(changes.begin(), changes.end(), [](const auto &change) {
-        return change->unitKeys().contains(QLatin1String(TogetherKey));
+        // An OwnedChange puts its owner in front.
+        const QStringList keys = change->unitKeys();
+        return std::any_of(keys.begin(), keys.end(), [](const QString &key) { return key.endsWith(QLatin1String(TogetherKey)); });
     }));
 }
 

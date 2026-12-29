@@ -130,6 +130,8 @@ private:
     ChangeOutcome deleteTogether(SaveContext &ctx, const std::vector<DeleteTracksChange *> &together);
     ChangeOutcome outcome() const;
     void sayWhatWasNotExpected(SaveContext &ctx) const;
+    // The rows that could not be compared with the `deleted` tracks, once.
+    static void sayWhatWasUnread(SaveContext &ctx, const std::vector<const DeleteTracksChange *> &deleted);
     // The directory the stick's libraries are in.
     std::filesystem::path stickRootPath() const;
     bool has(const std::string &format) const;

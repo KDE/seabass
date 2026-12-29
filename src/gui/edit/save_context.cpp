@@ -790,7 +790,7 @@ void SaveContext::noteEngineEditDone()
 
 void SaveContext::noteChangeMeasured(double seconds)
 {
-    if (infrastructure::openFileWaits() != m_changeWaitsBefore) {
+    if (m_changeWorkOfMany || infrastructure::openFileWaits() != m_changeWaitsBefore) {
         return;
     }
     m_measured.engineEditSeconds += m_changeEngineSeconds;
@@ -2347,6 +2347,7 @@ void SaveContext::beginChange(const std::vector<BackupTarget> &declared)
     m_changeNotEditSeconds = 0.0;
     m_engineEditNotEditBefore = 0.0;
     m_changeOneLibraryDirect = false;
+    m_changeWorkOfMany = false;
     m_changeWaitsBefore = infrastructure::openFileWaits();
     noteOnlyWhereFree(declared);
     std::vector<std::string> files;

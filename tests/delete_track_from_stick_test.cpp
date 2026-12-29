@@ -27,6 +27,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <set>
@@ -328,6 +329,45 @@ bool isStickFile(const Stick &stick, const std::string &path)
     const std::string root = pathToGenericUtf8(stick.at.root) + "/";
     const std::string file = pathToGenericUtf8(pathFromUtf8(path));
     return file.rfind(root, 0) == 0 && file.rfind(root + "Seabass/backups/", 0) != 0;
+}
+
+template<typename Id>
+std::vector<Id> without(const std::vector<Id> &ids, const std::set<Id> &gone)
+{
+    std::vector<Id> left;
+    std::copy_if(ids.begin(), ids.end(), std::back_inserter(left), [&](Id id) { return gone.count(id) == 0; });
+    return left;
+}
+
+// Every playlist of the player's two libraries with its tracks in order,
+// and export.pdb's tracks, less those named.
+struct PlayerLists
+{
+    std::vector<std::uint32_t> tracks;
+    std::map<std::uint32_t, std::vector<std::uint32_t>> pdb;
+    std::map<std::int64_t, std::vector<std::int64_t>> oneLibrary;
+};
+PlayerLists playerLists(const Stick &stick, const std::set<std::uint32_t> &pdbGone, const std::set<std::int64_t> &oneLibraryGone)
+{
+    PlayerLists lists;
+    const PdbRowWriter rows(stick.pdbFile);
+    for (const auto &[id, path] : rows.trackFilePaths()) {
+        lists.tracks.push_back(id);
+    }
+    std::sort(lists.tracks.begin(), lists.tracks.end());
+    lists.tracks = without(lists.tracks, pdbGone);
+    for (const auto &node : rows.playlistTree()) {
+        lists.pdb[node.id] = without(rows.playlistTrackIds(node.id), pdbGone);
+    }
+    OneLibraryCueWriter writer(stick.pioneerUtf8());
+    for (const auto &node : writer.playlistTree()) {
+        std::vector<std::int64_t> ids;
+        for (const auto &[id, sequence] : writer.playlistContentById(node.id)) {
+            ids.push_back(id);
+        }
+        lists.oneLibrary[node.id] = without(ids, oneLibraryGone);
+    }
+    return lists;
 }
 
 // Which libraries still have a row of track `t`.
@@ -1556,6 +1596,7 @@ int main(int argc, char **argv)
         std::size_t playlists = 0;
         std::size_t rowsGoing = 0;
         std::set<std::uint32_t> pdbIds;
+        std::set<std::int64_t> oneLibraryIds;
         for (const TrackDeletePlan &plan : planTrackDeletes(stick.at.pioneerPath(), stick.at.enginePath(), files)) {
             if (changes.size() == 300) {
                 break;
@@ -1571,6 +1612,8 @@ int main(int argc, char **argv)
                         if (row.format == "rekordbox") {
                             ++rowsGoing;
                             pdbIds.insert(static_cast<std::uint32_t>(std::stoul(row.sourceId)));
+                        } else if (row.format == "onelibrary") {
+                            oneLibraryIds.insert(std::stoll(row.sourceId));
                         }
                     }
                 }
@@ -1580,7 +1623,8 @@ int main(int argc, char **argv)
         const std::size_t rowsBefore = PdbRowWriter(stick.pdbFile).trackFilePaths().size();
         const auto bytesBefore = fs::file_size(pathFromUtf8(stick.pdbFile));
         // Each playlist that loses any is written again once, on pages of
-        // its own at worst; one holds more than 200 entries.
+        // its own at worst; one holds more than 200 entries. An estimate:
+        // on another fixture it may be the bound that is wrong.
         std::size_t newPages = 0;
         {
             const PdbRowWriter rows(stick.pdbFile);
@@ -1591,6 +1635,9 @@ int main(int argc, char **argv)
                 }
             }
         }
+        const PlayerLists expected = playerLists(stick, pdbIds, oneLibraryIds);
+        require(expected.pdb.size() > 2 && expected.oneLibrary.size() > 2 && !oneLibraryIds.empty(),
+                "300: precondition: the fixture's own playlists are compared");
         const Bytes before = databases(stick);
         infrastructure::WorkCounters::instance().reset();
         QElapsedTimer clock;
@@ -1603,6 +1650,20 @@ int main(int argc, char **argv)
                   << " ms; export.pdb " << bytesBefore << " bytes, now " << fs::file_size(pathFromUtf8(stick.pdbFile)) << std::endl;
         require(PdbRowWriter(stick.pdbFile).trackFilePaths().size() == rowsBefore - rowsGoing, "300: that many rows are gone from export.pdb");
         requirePlaylist(stick, Beta, {3, 1, 0}, "300: a playlist of others");
+        {
+            const PlayerLists now = playerLists(stick, {}, {});
+            requireSame(now.tracks, expected.tracks, "300: export.pdb's tracks are the old ones less the 300");
+            require(now.pdb.size() == expected.pdb.size() && now.oneLibrary.size() == expected.oneLibrary.size(),
+                    "300: no playlist came or went");
+            for (const auto &[id, tracks] : expected.pdb) {
+                require(now.pdb.count(id) == 1, "300: export.pdb still has playlist " + std::to_string(id));
+                requireSame(now.pdb.at(id), tracks, "300: export.pdb's playlist " + std::to_string(id));
+            }
+            for (const auto &[id, tracks] : expected.oneLibrary) {
+                require(now.oneLibrary.count(id) == 1, "300: OneLibrary still has playlist " + std::to_string(id));
+                requireSame(now.oneLibrary.at(id), tracks, "300: OneLibrary's playlist " + std::to_string(id));
+            }
+        }
         require(commits == 1, "300: export.pdb is written once, not " + std::to_string(commits) + " times");
         require(fs::file_size(pathFromUtf8(stick.pdbFile)) <= bytesBefore + newPages * 4096,
                 "300: export.pdb grows by one copy of each playlist at most (" + std::to_string(newPages) + " pages)");
@@ -1674,6 +1735,7 @@ int main(int argc, char **argv)
         const Bytes before = databases(stick);
         application::CancellationToken token;
         bool asked = false;
+        QStringList labels;
         if (looking) {
             infrastructure::doubtAboutNameForTesting = [&](const fs::path &path) {
                 if (pathToUtf8(path) == stick.files[2]) {
@@ -1690,11 +1752,15 @@ int main(int argc, char **argv)
         }
         SaveLoopResult result;
         {
-            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, stick.at.pioneerPath(), stick.at.enginePath());
+            SaveContext ctx(token, application::NullProgressReporter::instance(), [&](const QString &label) { labels << label; },
+                            stick.at.pioneerPath(), stick.at.enginePath());
             result = runSaveLoop(changes, ctx);
         }
         infrastructure::doubtAboutNameForTesting = nullptr;
         setChangeAppliedHookForTesting({});
+        // "Deleting" is said once a cancel keeps none of them, not before.
+        require(labels.contains(QStringLiteral("Looking up 3 tracks")), what + ": the label as they are looked up");
+        require(labels.contains(QStringLiteral("Deleting 3 tracks")) == !looking, what + ": the label as they are deleted");
         require(asked, what + ": precondition: the cancel was pressed");
         require(result.error.isEmpty(), what + ": " + result.error.toStdString());
         require(result.cancelled, what + ": the save says it was cancelled");
