@@ -1208,14 +1208,28 @@ void keepTrack(RekordboxBaseline &next, const RekordboxBaseline *previous, const
 {
     const bool inNext = next.findTrack(pathKey) != nullptr;
     const bool inPrevious = previous && previous->findTrack(pathKey) != nullptr;
+    // The track's cue marks (#560) go and come with it.
+    const auto cueMarkOfTrack = [&](const std::string &text) {
+        if (!text.starts_with(SeabassHead)) {
+            return false;
+        }
+        const auto item = parseItemKey(text.substr(SeabassHead.size()));
+        return item && isCueKind(item->kind) && item->pathKey == pathKey;
+    };
     if (inNext && !inPrevious) {
         std::erase_if(next.tracks, [&](const BaselineTrack &t) { return t.pathKey == pathKey; });
         next.trackIndex.invalidate();
+        std::erase_if(next.declined, [&](const auto &entry) { return cueMarkOfTrack(entry.first); });
     } else if (!inNext && inPrevious) {
         for (const std::size_t i : previous->trackRowsOf(pathKey)) {
             next.tracks.push_back(previous->tracks[i]);
         }
         next.trackIndex.invalidate();
+        for (const auto &[text, state] : previous->declined) {
+            if (cueMarkOfTrack(text)) {
+                next.declined[text] = state;
+            }
+        }
     }
 }
 
@@ -1394,8 +1408,37 @@ std::vector<std::string> recordSeabassWrites(RekordboxBaseline &baseline, const 
         // A cue still asked about or declined (cueKeysLeft) stays as the
         // record has it, with its mark: the write carried rekordbox's cue
         // there only because nobody chose yet.
+        // And a cue the write left as rekordbox had it just before, where
+        // that already differed from the record: an export's or the DJ's,
+        // not the write's (cuesBefore).
+        std::set<std::string> untouched;
+        if (found && write.cues && write.cuesBefore) {
+            const auto at = [&](const std::vector<CuePoint> &list, const std::string &cueKey) {
+                std::vector<CuePoint> out;
+                std::copy_if(list.begin(), list.end(), std::back_inserter(out),
+                             [&](const CuePoint &cue) { return cueItemKey(write.pathKey, cue) == cueKey; });
+                return out;
+            };
+            std::vector<CuePoint> recorded;
+            for (const BaselineCue &cue : baseline.tracks[rows.front()].cues) {
+                recorded.push_back(cue.cue);
+            }
+            std::set<std::string> keys;
+            for (const std::vector<CuePoint> *list : {&std::as_const(recorded), &*write.cuesBefore}) {
+                for (const CuePoint &cue : *list) {
+                    keys.insert(cueItemKey(write.pathKey, cue));
+                }
+            }
+            for (const std::string &cueKey : keys) {
+                const auto before = at(*write.cuesBefore, cueKey);
+                if (!sameWrittenCues(before, at(recorded, cueKey)) && sameWrittenCues(at(*write.cues, cueKey), before)) {
+                    untouched.insert(cueKey);
+                }
+            }
+        }
         const auto left = [&](const CuePoint &cue) {
-            return !cueKeysLeft.empty() && cueKeysLeft.contains(cueItemKey(write.pathKey, cue));
+            const std::string cueKey = cueItemKey(write.pathKey, cue);
+            return cueKeysLeft.contains(cueKey) || untouched.contains(cueKey);
         };
         std::vector<CuePoint> written;
         if (write.cues) {

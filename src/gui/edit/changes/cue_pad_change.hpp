@@ -130,6 +130,7 @@ private:
     PadHeld m_held;
     // What the last apply() left in rekordbox's cue list.
     std::optional<std::vector<domain::CuePoint>> m_rekordboxCues;
+    std::vector<domain::CuePoint> m_rekordboxCuesBefore;  // as read just before the write
     QString m_whyLeftAlone;
 };
 

@@ -294,7 +294,7 @@ ChangeOutcome AddCueChange::apply(SaveContext &ctx)
         recordCuesLeftOut(ctx, track->filePath, id, cues);
         ctx.log().record("add-cue: added " + kind + " cue at " + positionText + "ms to OneLibrary track id=" + id
                          + " (\"" + track->title + "\")");
-        m_written = RekordboxWrite{track->filePath, cues, std::nullopt};
+        m_written = RekordboxWrite{track->filePath, cues, std::nullopt, std::nullopt, std::nullopt, track->cues};
         // As below for the other formats: the next cue of this save reads
         // the list again, and must not get it from before this write.
         LibraryCatalogCache::instance().invalidateWithOneLibraryMirror(m_format.toStdString(),
@@ -398,7 +398,7 @@ ChangeOutcome AddCueChange::apply(SaveContext &ctx)
     }
 
     if (m_format == "rekordbox" && !track->filePath.empty()) {
-        m_written = RekordboxWrite{track->filePath, cues, std::nullopt};
+        m_written = RekordboxWrite{track->filePath, cues, std::nullopt, std::nullopt, std::nullopt, track->cues};
     }
 
     if (m_format == "engine" && newCue.kind == domain::CuePoint::Kind::Memory) {

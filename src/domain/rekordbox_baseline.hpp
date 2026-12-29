@@ -440,6 +440,11 @@ struct SeabassWrite
     // cleared. The genre itself goes into the record's companion; the
     // record keeps only seabassGenreMarker(genre) as a declined entry.
     std::optional<std::string> genre;
+    // The cue set rekordbox had just before the write, where the writer
+    // knows it (Browse's cue edits, #560). A cue the write left as rekordbox
+    // had it, where that already differed from the record, is not the
+    // write's: the record keeps its own value and mark of it.
+    std::optional<std::vector<CuePoint>> cuesBefore;
 };
 
 // The origin ledger: each written track's cues become the written set,

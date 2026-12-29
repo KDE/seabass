@@ -55,7 +55,7 @@ std::vector<domain::SeabassWrite> seabassWritesFor(const std::string &stickRoot,
     for (const auto &write : writes) {
         const std::string key = pathKeyOf(baselineStickRelativePath(stickRoot, write.filePath));
         if (!key.empty()) {
-            out.push_back({key, write.cues, write.rating, write.comment, write.genre});
+            out.push_back({key, write.cues, write.rating, write.comment, write.genre, write.cuesBefore});
         }
     }
     return out;

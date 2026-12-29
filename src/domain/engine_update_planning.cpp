@@ -5449,37 +5449,44 @@ private:
         for (const CuePoint &gone : memoryReplaced) {
             const bool inRekordbox = std::any_of(rMem.begin(), rMem.end(),
                                                  [&](const CuePoint &rc) { return sameCuePlace(rc, gone, 1.0); });
-            if (inRekordbox
-                && (within(seen.memoryCues, gone) > 0 || within(eMain, gone) > 0 || within(leftOut, gone) > 0)) {
+            // Engine holds it on a pad; its cue point nearby, or no pad
+            // free for it, is not holding it.
+            if (inRekordbox && within(seen.memoryCues, gone) > 0) {
                 out.cueMarksSettled.push_back(cueItemKey(key, gone));
             }
         }
         for (std::size_t i = 0; i < rMem.size(); ++i) {
             const CuePoint &rc = rMem[i];
-            if (rUsed[i] || within(seen.memoryCues, rc) > 0 || within(eMain, rc) > 0 || within(leftOut, rc) > 0) {
-                continue;  // level, or no pad is free for it on Engine
+            if (rUsed[i] || within(seen.memoryCues, rc) > 0) {
+                continue;  // level
+            }
+            // One Seabass removed (#560) is brought back whatever Engine has
+            // near it: Engine's cue point or full pads do not hold it.
+            const bool marked = std::any_of(memoryReplaced.begin(), memoryReplaced.end(),
+                                            [&](const CuePoint &cue) { return sameCuePlace(cue, rc, 1.0); });
+            if (!marked && (within(eMain, rc) > 0 || within(leftOut, rc) > 0)) {
+                continue;  // no pad is free for it on Engine
             }
             const CueItemState item{cueItemKey(key, rc), engineUpdateStateHash(memoryState(&rc))};
             if (declinedAt(item)) {
                 cueSuppressed.insert(item.key);
                 continue;
             }
-            if (std::any_of(memoryReplaced.begin(), memoryReplaced.end(),
-                            [&](const CuePoint &cue) { return sameCuePlace(cue, rc, 1.0); })) {
+            if (marked) {
                 dropMemory.push_back(rc);
                 broughtBack.push_back(Pending{item, EngineUpdateReason::ExportBroughtBack,
                                               "rekordbox's export brought back " + memoryName(rc)
                                                   + "; Seabass had removed it"});
                 continue;
             }
-            if (const auto near = std::find_if(memoryReplaced.begin(), memoryReplaced.end(),
+            if (const auto removedNear = std::find_if(memoryReplaced.begin(), memoryReplaced.end(),
                                                [&](const CuePoint &cue) { return sameCuePlace(cue, rc, tol); });
-                near != memoryReplaced.end()) {
+                removedNear != memoryReplaced.end()) {
                 // Near the one Seabass removed, not on it: rekordbox's new
                 // cue, or the old one moved there; nothing says which.
                 conflicting.push_back(Pending{item, EngineUpdateReason::BothChanged,
                                               "rekordbox has " + memoryName(rc) + "; Seabass had removed the one at "
-                                                  + places({*near}),
+                                                  + places({*removedNear}),
                                               "Add " + memoryName(rc) + " to " + engineName + ", rekordbox's",
                                               "Leave " + memoryName(rc) + " out of " + engineName
                                                   + " and remove it from rekordbox"});
@@ -5596,6 +5603,27 @@ private:
         // the start cues, a conflict's choice too, as it is the last write.
         // The cues brought back go (dropPads, dropMemory), Engine's on
         // those pads in their place.
+        // Engine's way of several cues, as it is: how many go onto
+        // rekordbox, and the memory cues it takes from rekordbox.
+        const auto engineWayText = [&](std::size_t all, std::size_t onto, const std::vector<CuePoint> &takenOut) {
+            std::vector<std::string> does;
+            if (onto > 0) {
+                does.push_back(onto >= all ? std::string("write them onto rekordbox")
+                                           : "write " + std::to_string(onto) + " of them onto rekordbox");
+            }
+            if (takenOut.size() == 1) {
+                does.push_back("remove " + memoryName(takenOut.front()) + " from rekordbox");
+            } else if (takenOut.size() > 1) {
+                does.push_back("remove " + std::to_string(takenOut.size()) + " memory cues from rekordbox");
+            }
+            std::string text = "Keep these " + std::to_string(all) + " cues in " + engineName;
+            if (does.size() == 1) {
+                text += " and " + does[0];
+            } else if (does.size() == 2) {
+                text += ", " + does[0] + " and " + does[1];
+            }
+            return text;
+        };
         const auto ontoRekordbox = [&](const std::vector<CuePoint> &extra) {
             std::vector<CuePoint> cues =
                 withEngineCuesOverEmptyPads(withEngineCuesOverStartCues(r.cues, goingBack), emptyGoingBack);
@@ -5704,7 +5732,7 @@ private:
                 const std::string n = std::to_string(conflicting.size());
                 conflict.rekordboxSide = "Set these " + n + " cues in " + engineName + " as rekordbox has them";
                 conflict.engineSide = !askedPads.empty() || !askedMemory.empty()
-                    ? "Keep these " + n + " cues in " + engineName + " and write them onto rekordbox"
+                    ? engineWayText(conflicting.size(), askedPads.size() + unknownCues.size(), askedMemory)
                     : unknownCues.empty()
                     ? "Keep these " + n + " cues in " + engineName + " as they are"
                     : "Keep these " + n + " cues in " + engineName + " and write the ones rekordbox lacks back "

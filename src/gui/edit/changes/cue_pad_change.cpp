@@ -751,6 +751,7 @@ std::vector<RekordboxWrite> CuePadChange::rekordboxWrites() const
     RekordboxWrite write;
     write.filePath = m_filePath;
     write.cues = m_rekordboxCues;
+    write.cuesBefore = m_rekordboxCuesBefore;
     return {std::move(write)};
 }
 
@@ -1038,6 +1039,7 @@ void CuePadChange::write(SaveContext &ctx, Plan &plan, QString &at)
             writer.writeHotCuePad(library.row.analysisFile, m_edit.pad, padOf(library), moves, label);
         }
         m_rekordboxCues = library.after;
+        m_rekordboxCuesBefore = library.now;
     }
     if (plan.oneLibrary && plan.oneLibrary->changes) {
         const Library &library = *plan.oneLibrary;
@@ -1058,6 +1060,7 @@ void CuePadChange::write(SaveContext &ctx, Plan &plan, QString &at)
         }
         if (!plan.rekordbox) {
             m_rekordboxCues = library.after;
+            m_rekordboxCuesBefore = library.now;
         }
     }
     if (plan.engine && plan.engine->changes) {

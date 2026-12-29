@@ -68,6 +68,9 @@ struct RekordboxWrite
     // The genre written into export.pdb (#370); nullopt when none was, ""
     // when one was cleared.
     std::optional<std::string> genre;
+    // The track's cue set just before the write, where the writer knows it
+    // (domain::SeabassWrite::cuesBefore); nullopt otherwise.
+    std::optional<std::vector<domain::CuePoint>> cuesBefore;
 };
 
 // Why a change was skipped or left alone, as far as the page it was chosen
