@@ -1129,6 +1129,21 @@ void testTheOrderWithATrackTwice()
     }
 }
 
+// Sorted in Seabass and in rekordbox alike, and then back in Seabass: what
+// rekordbox has is the order it was given there.
+void testSortedBackHere()
+{
+    RekordboxBaseline record = turned();
+    Engine engine = engineOf(ordered(Turned));
+    sync(record, ordered(Turned), engine, 20);
+    save(record, ordered(Turned), ordered(Earlier), 20);
+    engine = engineOf(ordered(Earlier));
+    expect(notedOrder(record) == Turned, "sorted back: rekordbox's order is noted");
+    expect(rowsOf(planOf(ordered(Earlier), engine, record, 30)) == 0, "sorted back: nothing where rekordbox never had it");
+    expectAsked(sync(record, ordered(Turned), engine, 30), "sorted back, and the next export");
+    expect(engine["Set"].members == Earlier, "sorted back: Engine's stays");
+}
+
 // Seabass moves a track in each library's own list. Where the two are in
 // different orders, export.pdb then has rekordbox's with that move, and Seabass's
 // number: still not the order the DJ kept.
@@ -1198,6 +1213,7 @@ int main()
     testTheOrderAndLaterTracks();
     testTheOrderWithATrackTwice();
     testAMoveOverTwoOrders();
+    testSortedBackHere();
     testPlaces();
     assert(failed == 0);
     std::cout << "playlists_renamed_here OK\n";

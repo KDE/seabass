@@ -471,8 +471,11 @@ void noteReorderedHere(RekordboxBaseline &record, std::uint32_t id, std::uint64_
         note = ReorderedHere{sequenceAfter, before};
     }
     if (sameOrder(note->was, after)) {
-        record.declined.erase(key);
-        return;
+        if (own) {
+            record.declined.erase(key);
+            return;
+        }
+        note->was = before;  // rekordbox may have that one by now
     }
     note->pdbSequence = sequenceAfter;
     writeReorderedHere(record, id, *note);
