@@ -7,6 +7,7 @@ import QtQuick.Controls
 import QtTest
 import SeabassGui
 import "TabWalk.js" as TabWalk
+import "NarrowWindow.js" as NarrowWindow
 
 // Match Duplicate Cues' header, at the widths a real window actually gets.
 //
@@ -922,5 +923,27 @@ TestCase {
         tryVerify(() => list.contentY < 0, 1000, "the scroll stays below 0, contentY=" + list.contentY);
         made.page.destroy();
         wait(0);
+    }
+
+    function cleanup() {
+        SystemFontMetrics.generalPointSizeOverride = 0;
+    }
+
+    // #616: a group's title gives way to its badges and its button.
+    function test_aGroupsButtonFitsTheLeastWidth() {
+        const page = makePage(880);
+        tryVerify(() => stageButton(page).enabled, 5000);
+        stageButton(page).clicked();
+        const list = findChild(page, "plansList");
+        verify(list !== null);
+        tryVerify(() => {
+            const button = findChild(list.itemAtIndex(0), "copyCuesButton");
+            return button !== null && button.visible && button.text === "Unstage";
+        }, 5000, "the group is staged");
+        for (const data of NarrowWindow.mainWindows()) {
+            NarrowWindow.show(testCase, page, SystemFontMetrics, data);
+            compare(NarrowWindow.settledProblems(testCase, list.itemAtIndex(0), ["kindBadge", "copyCuesButton"], 0), "", data.tag);
+        }
+        EditSessionRegistry.discardAll();
     }
 }

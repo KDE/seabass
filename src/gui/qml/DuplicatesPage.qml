@@ -545,7 +545,10 @@ Page {
                                         : delegateRoot.filename
                                     font.bold: true
                                     elide: Text.ElideRight
+                                    // Less where the button needs the room (#616).
+                                    Layout.fillWidth: true
                                     Layout.preferredWidth: 320
+                                    Layout.maximumWidth: 320
                                 }
                                 StatusBadge {
                                     objectName: "kindBadge"
