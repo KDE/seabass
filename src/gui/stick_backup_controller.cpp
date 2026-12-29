@@ -1153,27 +1153,47 @@ void StickBackupController::deleteBackup(const QString &path, const QString &sta
     refreshPreview(true);
 }
 
-// What Verify says when files in the backup at `path` were read with a wrong
-// checksum: which, and what to do, as it may have been the read.
-static QString damagedBackupMessage(const QString &path, const std::vector<std::string> &damaged)
+QString StickBackupController::damagedBackupMessage(const QString &path, const std::vector<std::string> &damaged)
 {
-    constexpr std::size_t Named = 3;
+    constexpr qsizetype Named = 3;
     QStringList names;
-    for (std::size_t i = 0; i < damaged.size() && i < Named; ++i) {
-        names << QString::fromStdString(damaged[i]).section(QLatin1Char('/'), -1);
+    bool ownList = false;
+    bool files = false;
+    bool folders = false;
+    for (const std::string &entry : damaged) {
+        if (infrastructure::stick_backup::isArchiveMetadataEntry(entry)) {
+            ownList = true;
+            continue;
+        }
+        // A folder's entry ends in "/".
+        QString name = QString::fromStdString(entry);
+        const bool folder = name.endsWith(QLatin1Char('/'));
+        if (folder) {
+            name.chop(1);
+        }
+        (folder ? folders : files) = true;
+        names << name.section(QLatin1Char('/'), -1);
     }
-    QString which = names.join(QStringLiteral(", "));
-    if (damaged.size() > Named) {
-        which += QStringLiteral(" and ") + QString::number(damaged.size() - Named) + QStringLiteral(" more");
+    QString what = QStringLiteral("the backup's own list is not as it was written");
+    if (!names.isEmpty()) {
+        const qsizetype count = names.size();
+        QString which = names.mid(0, Named).join(QStringLiteral(", "));
+        if (count > Named) {
+            which += QStringLiteral(" and ") + QString::number(count - Named) + QStringLiteral(" more");
+        }
+        const QString kind = files && folders ? QStringLiteral("files and folders")
+            : folders ? (count == 1 ? QStringLiteral("folder") : QStringLiteral("folders"))
+                      : (count == 1 ? QStringLiteral("file") : QStringLiteral("files"));
+        what = QString::number(count) + QLatin1Char(' ') + kind
+            + (count == 1 ? QStringLiteral(" in it is not as it was written (")
+                          : QStringLiteral(" in it are not as they were written ("))
+            + which + QLatin1Char(')') + (ownList ? QStringLiteral(", nor is the backup's own list") : QString());
     }
     // All at once: a name may hold a "%1" of its own.
-    return QStringLiteral("The backup \"%1\" is damaged: %2 (%3). Run Verify Backup again, in case the drive only had a "
+    return QStringLiteral("The backup \"%1\" is damaged: %2. Run Verify Backup again, in case the drive only had a "
                           "hiccup. If it says the same, make a new backup under another name, then delete this one in "
                           "Manage Backups.")
-        .arg(QFileInfo(path).fileName(),
-             damaged.size() == 1 ? QStringLiteral("1 file in it is not as it was written")
-                                 : QString::number(damaged.size()) + QStringLiteral(" files in it are not as they were written"),
-             which);
+        .arg(QFileInfo(path).fileName(), what);
 }
 
 void StickBackupController::verify()

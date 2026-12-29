@@ -14,6 +14,8 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "gui/async_request.hpp"
 #include "gui/transfer_keep_alive.hpp"
@@ -204,6 +206,9 @@ public:
     Q_INVOKABLE void deleteBackup(const QString &path, const QString &stamp);
     // Path, size and time of the backup at `path`, to tell it changed.
     static QString stampOf(const QString &path);
+    // What Verify says when entries of the backup at `path` were read with a
+    // wrong checksum: which, and what to do, as it may have been the read.
+    static QString damagedBackupMessage(const QString &path, const std::vector<std::string> &damaged);
     // The stick the page was opened on, when that can be told for certain.
     QString stickIdAtRead() const { return m_stickIdAtRead; }
     // Synchronous and cheap (reads the central directory only) -- the

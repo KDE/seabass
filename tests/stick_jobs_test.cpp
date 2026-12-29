@@ -485,6 +485,25 @@ void verifySaysWhatToDoAboutOrdinaryDamage()
     const auto settled = [page] { spinUntil([page] { return !page->busy() && !page->previewing(); }); };
     page->backUp();
     settled();
+    // A folder's entry, whose name ends in "/", is named too.
+    expect(seabass::testing::flipAByteOf(archive, "Contents/"), "a folder's entry is damaged");
+    page->verify();
+    settled();
+    expect(page->errorMessage().contains(QStringLiteral("1 folder in it is not as it was written (Contents). Run")),
+           "a damaged folder's entry is named", page->errorMessage().toStdString());
+    expect(seabass::testing::flipAByteOf(archive, "Contents/"), "and mended again");
+    // The backup's own entries are no files of the person's.
+    const std::string own(seabass::infrastructure::stick_backup::ManifestEntryName);
+    const QString path = pathToQString(archive);
+    const QString list = StickBackupController::damagedBackupMessage(path, {own});
+    expect(list.contains(QStringLiteral("is damaged: the backup's own list is not as it was written. Run")),
+           "the manifest is the backup's own list", list.toStdString());
+    const QString both = StickBackupController::damagedBackupMessage(
+        path, {"Contents/a.mp3", std::string(seabass::infrastructure::stick_backup::SalvageLogEntryName), "Contents/"});
+    expect(both.contains(QStringLiteral("2 files and folders in it are not as they were written (a.mp3, Contents), nor is "
+                                        "the backup's own list. Run")),
+           "and is told beside the files", both.toStdString());
+
     expect(seabass::testing::flipAByteOf(archive, "Contents/b.mp3"), "one file in the backup is damaged");
     page->verify();
     settled();

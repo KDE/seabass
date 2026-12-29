@@ -66,7 +66,9 @@ inline bool breakOneChecksum(const std::filesystem::path &archive)
 }
 
 // The ordinary damage: one byte of `entryName`'s data in the backup is
-// another one, so its CRC is wrong. False when there is no such entry.
+// another one, so its CRC is wrong. Of a folder ("Contents/"), which has no
+// data, it is one of the time in its header. The same call again mends it.
+// False when there is no such entry.
 inline bool flipAByteOf(const std::filesystem::path &archive, const std::string &entryName)
 {
     namespace backup = infrastructure::stick_backup;
@@ -75,10 +77,16 @@ inline bool flipAByteOf(const std::filesystem::path &archive, const std::string 
         backup::PosixArchiveFile file(archive, backup::PosixArchiveFile::OpenMode::ReadOnly);
         const auto reader = backup::Zip64Reader::open(file);
         const auto index = reader.findEntry(entryName);
-        if (!index || reader.entries()[*index].compressedSize == 0) {
+        if (!index) {
             return false;
         }
-        at = reader.dataOffset(*index) + reader.entries()[*index].compressedSize / 2;
+        const backup::CentralEntry &entry = reader.entries()[*index];
+        if (!entry.isDirectory && entry.compressedSize == 0) {
+            return false;
+        }
+        constexpr std::uint64_t TimeInHeader = 10;
+        at = entry.isDirectory ? entry.localHeaderOffset + TimeInHeader
+                               : reader.dataOffset(*index) + entry.compressedSize / 2;
     }
     std::fstream bytes(archive, std::ios::binary | std::ios::in | std::ios::out);
     bytes.seekg(static_cast<std::streamoff>(at));
