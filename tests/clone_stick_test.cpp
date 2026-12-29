@@ -328,6 +328,32 @@ int main()
         std::cout << "case (a database with a new log is kept whole) OK\n";
     }
 
+    // ---- The same while a copy runs: it is called a copy ----
+    for (const std::string changed : {"old.db-wal", "notes.txt"}) {
+        Fixture f("new_log_copy");
+        assert(CloneStick::execute(f.options).status == CloneStickOutcome::Status::Cloned);
+        const fs::path old = f.target / "Old";
+        writeFile(old / "old.db", "counted", 1'700'000'100);
+        writeFile(old / "notes.txt", "counted", 1'700'000'100);
+        f.options.exact = true;
+        f.options.confirmedExtras = CloneStick::preview(f.options).extras;
+        bool wrote = false;
+        f.options.onProgress = [&](const CloneProgress &progress) {
+            if (progress.stage == CloneProgress::Stage::Restore && progress.restore.phase == RestoreProgress::Phase::Writing
+                && !std::exchange(wrote, true)) {
+                writeFile(old / changed, "written while it ran", 1'700'000'400);
+            }
+        };
+        const CloneStickOutcome outcome = CloneStick::execute(f.options);
+        assert(wrote && readFile(old / changed) == "written while it ran");
+        const std::string said = changed == "notes.txt"
+            ? "Old/notes.txt was kept: it changed while the copy ran. Remove it by hand if it should go"
+            : "Old/old.db and Old/old.db-wal were kept: a program wrote to them while the copy ran. Remove both by hand if "
+              "they should go";
+        assert(std::count(outcome.restore.warnings.begin(), outcome.restore.warnings.end(), said) == 1);
+        std::cout << "case (what a copy keeps, it says as a copy) OK\n";
+    }
+
     // ---- Two counted files whose names differ only in case (#631): both go, nothing is asked ----
     for (const bool clone : {false, true}) {
         Fixture f("case_twins");

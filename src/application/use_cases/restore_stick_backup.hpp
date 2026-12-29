@@ -121,6 +121,8 @@ struct RestoreOptions
     // Overlay (default): files on the target that are not in the backup
     // stay. Exact: they are removed after the restore.
     bool exact = false;
+    // The restore half of a clone: what it says of itself calls it a copy.
+    bool isCopy = false;
     // A file already on the target with the backup's size and mtime is
     // taken as the backup's, and not read, unless there is a reason to
     // doubt the drive (#407): the person asked to check every file, or the

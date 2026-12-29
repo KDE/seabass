@@ -2477,15 +2477,16 @@ std::set<std::string> setsWritten(const RestorePlan &plan, const std::set<std::s
 }
 
 // A counted file that is another one by the time it would go.
-std::string keptAsChanged(const std::string &extra)
+std::string keptAsChanged(const std::string &extra, bool isCopy)
 {
+    const std::string run = isCopy ? "copy" : "restore";
     for (const std::string_view log : {"-wal", "-journal"}) {
         if (extra.ends_with(log)) {
             return extra.substr(0, extra.size() - log.size()) + " and " + extra
-                   + " were kept: a program wrote to them while the restore ran. Remove both by hand if they should go";
+                   + " were kept: a program wrote to them while the " + run + " ran. Remove both by hand if they should go";
         }
     }
-    return extra + " was kept: it changed while the restore ran. Remove it by hand if it should go";
+    return extra + " was kept: it changed while the " + run + " ran. Remove it by hand if it should go";
 }
 
 // The logs beside the databases among `extras` that are not among them: a
@@ -3999,12 +4000,12 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                         }
                     }
                     databases.insert(database);
-                    summary.warnings.push_back(keptAsChanged(extra));
+                    summary.warnings.push_back(keptAsChanged(extra, options.isCopy));
                 }
             }
             for (const std::string &log : newLogsBeside(options.targetRoot, extras)) {
                 databases.insert(log.substr(0, log.rfind('-')));
-                summary.warnings.push_back(keptAsChanged(log));
+                summary.warnings.push_back(keptAsChanged(log, options.isCopy));
             }
             if (!databases.empty()) {
                 const std::vector<std::string> before = extras;

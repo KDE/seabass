@@ -57,6 +57,7 @@ RestoreOptions restoreOptionsFor(const CloneStickOptions &options)
     restore.archivePath = options.backup.archivePath;
     restore.targetRoot = options.targetRoot;
     restore.exact = options.exact;
+    restore.isCopy = true;
     restore.targetRefusal = options.targetRefusal;
     restore.targetIdentity = options.targetIdentity;
     restore.targetSerial = options.targetSerial;
