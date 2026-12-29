@@ -50,6 +50,45 @@ constexpr const char *Label = "delete-unplaylisted-tracks";
 constexpr const char *DeletedKey = "delete-tracks:deleted";
 using DeletedFiles = std::multimap<std::string, std::string>;
 
+// The tracks this save deletes by themselves (forTrack()), counted before
+// it writes anything, and what the summary said of their files.
+constexpr const char *ChosenKey = "delete-tracks:chosen";
+struct ChosenTracks
+{
+    int count = 0;
+    std::set<std::string> files;  // in every spelling a library has
+    bool saidUntilFreeUp = false;
+    bool saidForNow = false;
+};
+ChosenTracks &chosenTracks(SaveContext &ctx)
+{
+    return ctx.sharedForWholeSave<ChosenTracks>(ChosenKey, [] { return std::make_unique<ChosenTracks>(); });
+}
+
+// What the summary says of the files, once for all of them. `forNow`:
+// another file has almost the same name and its track stays, and Free Up
+// Space goes by the path key, which the two share.
+void sayFilesStay(SaveContext &ctx, bool forNow)
+{
+    ChosenTracks &chosen = chosenTracks(ctx);
+    const bool several = chosen.count > 1;
+    if (!chosen.saidUntilFreeUp && (several || !forNow)) {
+        chosen.saidUntilFreeUp = true;
+        ctx.addSummaryInfo(several ? QStringLiteral("The files of the deleted tracks stay on the stick until you run Free Up Space.")
+                                   : QStringLiteral("The file of a deleted track stays on the stick until you run Free Up Space."),
+                           several ? QStringLiteral("the files stay until you run Free Up Space")
+                                   : QStringLiteral("the file stays until you run Free Up Space"));
+    }
+    if (forNow && !chosen.saidForNow) {
+        chosen.saidForNow = true;
+        ctx.addSummaryInfo(several ? QStringLiteral("Free Up Space keeps a file for now while a track that is still on the stick "
+                                                    "has almost the same file name.")
+                                   : QStringLiteral("The file of a deleted track stays on the stick for now: Free Up Space keeps "
+                                                    "it while another track has almost the same file name."),
+                           several ? QStringLiteral("some of them longer") : QStringLiteral("the file stays for now"));
+    }
+}
+
 // `entry`'s file is one of `deleted`, by what the stick says: not when it
 // cannot tell, nor when it said they are two and can no longer say.
 bool deletedAlready(const DeletedFiles &deleted, const DeleteTracksChange::Entry &entry, infrastructure::paths::FolderNames &folders)
@@ -287,6 +326,12 @@ void DeleteTracksChange::beforeSave(SaveContext &ctx)
         return;
     }
     const std::string &file = m_entries.front().filePath;
+    ChosenTracks &chosen = chosenTracks(ctx);
+    ++chosen.count;
+    chosen.files.insert(file);
+    for (const domain::Track &row : m_entries.front().rows) {
+        chosen.files.insert(row.filePath);
+    }
     const std::string key = application::normalizedPathKey(file);
     infrastructure::paths::FolderNames folders;
     for (const char *format : {"rekordbox", "onelibrary", "engine"}) {
@@ -551,12 +596,20 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
                     } catch (const infrastructure::rekordbox::PdbPageFull &full) {
                         ctx.log().record(std::string(Label) + ": \"" + doomed[i].entry->filePath + "\" not taken out of playlist "
                                          + std::to_string(playlist) + ": " + full.what());
+                        const QString spelled = QString::fromStdString(spelledPlaylist(*pdb, playlist));
+                        if (const int count = chosenTracks(ctx).count; count > 1) {
+                            return ChangeOutcome::failure(
+                                QStringLiteral("None of the %1 tracks was deleted: DeviceLibrary has no room to write the "
+                                               "playlist \"%2\" again without those it holds, so nothing was saved. Select "
+                                               "the tracks of that playlist and choose Keep in their menu, then Save again "
+                                               "to delete the others and save your other edits.")
+                                    .arg(QString::number(count), spelled));
+                        }
                         return ChangeOutcome::failure(
                             QStringLiteral("\"%1\" was not deleted: DeviceLibrary has no room to write the playlist \"%2\" "
                                            "again without it, so nothing was saved. Choose Keep on Stick for the track, "
                                            "then Save again to save your other edits.")
-                                .arg(QString::fromStdString(doomed[i].entry->title),
-                                     QString::fromStdString(spelledPlaylist(*pdb, playlist))));
+                                .arg(QString::fromStdString(doomed[i].entry->title), spelled));
                     }
                 }
                 if (pdb->removeTrack(id)) {
@@ -617,14 +670,10 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
                                               : removedFrom[i] == "onelibrary" ? infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer)
                                                                                 : exportPdbOf(pioneer));
             manifest.append(pending);
-            if (deletedFiles.empty() && m_playlistsNamed && !e->otherFiles.empty()) {
-                // Free Up Space goes by the path key, which the two share.
-                ctx.addSummaryInfo(QStringLiteral("The file of a deleted track stays on the stick for now: Free Up Space keeps "
-                                                  "it while another track has almost the same file name."),
-                                   QStringLiteral("the file stays for now"));
-            } else if (deletedFiles.empty() && m_playlistsNamed) {
-                ctx.addSummaryInfo(QStringLiteral("The file of a deleted track stays on the stick until you run Free Up Space."),
-                                   QStringLiteral("the file stays until you run Free Up Space"));
+            if (m_playlistsNamed) {
+                const std::set<std::string> &going = chosenTracks(ctx).files;
+                sayFilesStay(ctx, std::any_of(e->otherFiles.begin(), e->otherFiles.end(),
+                                              [&](const std::string &other) { return going.count(other) == 0; }));
             }
             deletedFiles.emplace(application::normalizedPathKey(e->filePath), e->filePath);
             ++m_deleted;

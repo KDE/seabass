@@ -550,7 +550,6 @@ bool PlaylistEditController::attachSession(const QString &rekordboxPath, const Q
                 m_appliedAlreadyIn.clear();
                 m_appliedReordered.clear();
                 m_appliedTrackDeletes.clear();
-                m_appliedTwinDelete = false;
                 if (m_lastSavedSummary != described) {
                     m_lastSavedSummary = described;
                     emit lastSavedSummaryChanged();
@@ -4149,6 +4148,17 @@ PlaylistEditController::AddsByKey PlaylistEditController::stagedAddsByKey() cons
     return adds;
 }
 
+bool PlaylistEditController::anyStays(const std::vector<std::string> &files,
+                                      const std::function<bool(const std::string &)> &goes)
+{
+    return std::any_of(files.begin(), files.end(), [&](const std::string &file) { return !goes(file); });
+}
+
+bool PlaylistEditController::preparesDeleteQuestion() const
+{
+    return std::any_of(m_lookups.begin(), m_lookups.end(), [](const Lookup &lookup) { return lookup.asksToDelete; });
+}
+
 PlaylistEditController::PlaylistsLeft PlaylistEditController::playlistsLeft(const TrackDeletePlan &plan,
                                                                             const QString &filePath,
                                                                             const AddsByKey &adds) const
@@ -4186,7 +4196,10 @@ PlaylistEditController::PlaylistsLeft PlaylistEditController::playlistsLeft(cons
 bool PlaylistEditController::planDeleteTrack(const QString &rekordboxPath, const QString &enginePath,
                                              const QString &filePath, const QString &title)
 {
-    return lookUpTrackDelete(rekordboxPath, enginePath, filePath, title, [=, this](const TrackDeletePlan &plan) {
+    if (preparesDeleteQuestion()) {
+        return false;
+    }
+    const bool asked = lookUpTrackDelete(rekordboxPath, enginePath, filePath, title, [=, this](const TrackDeletePlan &plan) {
         const PlaylistsLeft left = playlistsLeft(plan, filePath, stagedAddsByKey());
         QStringList libraries;
         for (const QString &library : plan.having) {
@@ -4198,14 +4211,25 @@ bool PlaylistEditController::planDeleteTrack(const QString &rekordboxPath, const
                                  {QStringLiteral("playlists"), left.shown},
                                  {QStringLiteral("named"), left.named},
                                  // Beside which Free Up Space keeps the file.
-                                 {QStringLiteral("twin"), !plan.entry.otherFiles.empty()},
+                                 {QStringLiteral("twin"),
+                                  anyStays(plan.entry.otherFiles,
+                                           [this](const std::string &other) {
+                                               return isTrackChosenForDelete(QString::fromStdString(other));
+                                           })},
                                  {QStringLiteral("megabytes"), static_cast<int>((plan.bytes + 1024 * 1024 - 1) / (1024 * 1024))}});
     });
+    if (asked) {
+        m_lookups.back().asksToDelete = true;
+    }
+    return asked;
 }
 
 bool PlaylistEditController::planDeleteTracks(const QString &rekordboxPath, const QString &enginePath,
                                               const QVariantList &tracks, const QVariantMap &asked)
 {
+    if (preparesDeleteQuestion()) {
+        return false;
+    }
     setErrorMessage({});
     PlaylistTracks files = tracksOf(tracks);
     std::erase_if(files, [](const PlaylistTrack &track) { return track.filePath.isEmpty(); });
@@ -4221,7 +4245,8 @@ bool PlaylistEditController::planDeleteTracks(const QString &rekordboxPath, cons
         std::set<QString> ids;
         std::uint64_t bytes = 0;
         int sizesUnknown = 0;
-        int twins = 0;
+        std::vector<const DeleteTracksChange::Entry *> withTwins;
+        std::set<std::string> goingFiles;  // in every spelling a library has
         int doubles = 0;
         const AddsByKey adds = stagedAddsByKey();
         for (std::size_t i = 0; i < files.size(); ++i) {
@@ -4256,8 +4281,19 @@ bool PlaylistEditController::planDeleteTracks(const QString &rekordboxPath, cons
             }
             bytes += plan.bytes;
             sizesUnknown += plan.bytes == 0 ? 1 : 0;
-            twins += plan.entry.otherFiles.empty() ? 0 : 1;
+            goingFiles.insert(plan.entry.filePath);
+            for (const domain::Track &row : plan.entry.rows) {
+                goingFiles.insert(row.filePath);
+            }
+            if (!plan.entry.otherFiles.empty()) {
+                withTwins.push_back(&plan.entry);
+            }
         }
+        const auto twins = std::count_if(withTwins.begin(), withTwins.end(), [&](const DeleteTracksChange::Entry *entry) {
+            return anyStays(entry->otherFiles, [&](const std::string &other) {
+                return goingFiles.count(other) > 0 || isTrackChosenForDelete(QString::fromStdString(other));
+            });
+        });
         // None goes, or a library cannot be read and so none may: said as an
         // error, with what to do.
         if (going.isEmpty()) {
@@ -4275,10 +4311,12 @@ bool PlaylistEditController::planDeleteTracks(const QString &rekordboxPath, cons
                                   {QStringLiteral("libraries"), libraries},
                                   {QStringLiteral("playlists"), playlists},
                                   {QStringLiteral("sizesUnknown"), sizesUnknown},
-                                  {QStringLiteral("twins"), twins},
+                                  {QStringLiteral("twins"), static_cast<int>(twins)},
+                                  {QStringLiteral("twinsGoing"), static_cast<int>(withTwins.size()) - static_cast<int>(twins)},
                                   {QStringLiteral("doubles"), doubles},
                                   {QStringLiteral("megabytes"), static_cast<int>((bytes + 1024 * 1024 - 1) / (1024 * 1024))}});
     });
+    m_lookups.back().asksToDelete = true;
     return true;
 }
 
@@ -5661,9 +5699,11 @@ void PlaylistEditController::noteApplied(const QString &changeId)
     if (kind == QLatin1String("delete-track")) {
         if (const auto it = m_requests.find(changeId);
             it != m_requests.end() && !(m_session && m_session->lastSkippedIds().contains(changeId))) {
-            m_appliedTrackDeletes << it->second.title;
-            const std::string file = it->second.file.toStdString();
-            m_appliedTwinDelete = m_appliedTwinDelete || changeId == DeleteTracksChange::idForTrack(file, true);
+            AppliedTrackDelete applied{it->second.title, it->second.file.toStdString(), {}};
+            if (const auto files = m_trackDeletes.find(changeId); files != m_trackDeletes.end() && !files->second.empty()) {
+                applied.otherFiles = files->second.begin()->second;
+            }
+            m_appliedTrackDeletes.push_back(std::move(applied));
         }
         return;
     }
@@ -5810,14 +5850,23 @@ QString PlaylistEditController::describeReordered(const QString &leaving) const
 QString PlaylistEditController::describeApplied() const
 {
     const QString playlists = describePlaylistsApplied();
-    const qsizetype n = m_appliedTrackDeletes.size();
+    const std::size_t n = m_appliedTrackDeletes.size();
     if (n == 0) {
         return playlists;
     }
-    const QString until = m_appliedTwinDelete ? QStringLiteral("for now") : QStringLiteral("until you run Free Up Space");
+    const auto kept = std::count_if(m_appliedTrackDeletes.begin(), m_appliedTrackDeletes.end(), [this](const auto &one) {
+        return anyStays(one.otherFiles, [this](const std::string &other) {
+            return std::any_of(m_appliedTrackDeletes.begin(), m_appliedTrackDeletes.end(), [&](const auto &gone) {
+                return infrastructure::paths::spelledAlike(gone.file, other);
+            });
+        });
+    });
     const QString deleted =
-        n == 1 ? QStringLiteral("\"%1\" deleted from the stick, its file stays %2").arg(m_appliedTrackDeletes.front(), until)
-               : QStringLiteral("%1 tracks deleted from the stick, their files stay %2").arg(n).arg(until);
+        n > 1 ? QStringLiteral("%1 tracks deleted from the stick, their files stay until you run Free Up Space%2")
+                    .arg(QString::number(n), kept > 0 ? QStringLiteral(", %1 of them longer").arg(kept) : QString())
+              : QStringLiteral("\"%1\" deleted from the stick, its file stays %2")
+                    .arg(m_appliedTrackDeletes.front().title,
+                         kept > 0 ? QStringLiteral("for now") : QStringLiteral("until you run Free Up Space"));
     return playlists.isEmpty() ? deleted : playlists + QStringLiteral("; ") + deleted;
 }
 

@@ -3179,6 +3179,14 @@ Page {
                 : twins === 1 ? qsTr("Free Up Space keeps one of the files for now: another track has almost the same file name.")
                 : qsTr("Free Up Space keeps %1 of the files for now: other tracks have almost the same file names.").arg(twins);
         }
+        // Both of almost one name chosen: neither keeps the other's file.
+        readonly property string twinsGoingText: {
+            const going = plan.twinsGoing ?? 0;
+            return going === 0 ? ""
+                : going === 1 ? qsTr("One file has almost the same name as that of a track you chose to delete before: both files go with Free Up Space.")
+                : going === 2 ? qsTr("Two of the files have almost the same name: both files go with Free Up Space.")
+                : qsTr("%1 of the files have almost the same names as others of them: all these files go with Free Up Space.").arg(going);
+        }
         readonly property string doublesText: {
             const doubles = plan.doubles ?? 0;
             return doubles === 0 ? "" : doubles === 1 ? qsTr("One more selected row is a file that is counted already.")
@@ -3205,7 +3213,7 @@ Page {
         detailText: [
             (one ? qsTr("It is taken out of %1%2.") : qsTr("They are taken out of %1%2."))
                 .arg(deleteWithTracksDialog.names(plan.libraries ?? [])).arg(root.outOfPlaylistsText(plan.playlists ?? [])),
-            filesText, twinsText, doublesText,
+            filesText, twinsText, twinsGoingText, doublesText,
             one ? qsTr("If rekordbox still has the track, its next export can bring it back.")
                 : qsTr("If rekordbox still has the tracks, its next export can bring them back."),
             qsTr("Nothing changes until you Save.")
@@ -3276,7 +3284,13 @@ Page {
     // (Preferences); a delete from the stick then still has its own question
     // above. With no playlist shown there is only that one. What cannot be
     // done is said, never the other thing done instead.
+    // Ignored while such a question is open or the stick is read for it: the
+    // next would take its place, and the answer meant for one get the other.
     function deleteSelected() {
+        if (root.playlistEditController.preparesDeleteQuestion() || deleteTrackDialog.visible || deleteTracksDialog.visible
+                || deleteKeyDialog.visible) {
+            return;
+        }
         const tracks = scanController.tracks.selectedTracks();
         if (tracks.length === 0) {
             return;

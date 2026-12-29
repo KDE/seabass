@@ -631,6 +631,8 @@ int main(int argc, char **argv)
         requirePlaylist(stick, Beta, {3, 0}, "two tracks");
         require(onPendingDeletions(stick, stick.files[1]) && onPendingDeletions(stick, stick.files[2]),
                 "both files are listed for Free Up Space");
+        require(result.info == QStringList{QStringLiteral("The files of the deleted tracks stay on the stick until you run Free Up Space.")},
+                "two tracks: the summary speaks for both, once: " + result.info.join(QLatin1Char(' ')).toStdString());
         const SaveLoopResult undone = testing::undoSave(result, stick.at.pioneerPath(), stick.at.enginePath());
         require(undone.error.isEmpty(), "the undo of two: " + undone.error.toStdString());
         requireSameBytes(databases(stick), before, "two undone");
@@ -797,6 +799,15 @@ int main(int argc, char **argv)
         require(result.appliedIds.isEmpty(), "nothing landed");
         requireSameBytes(databases(stick), before, "no room");
         require(!onPendingDeletions(stick, stick.files[1]), "no room: the file is not listed");
+
+        // Two of them: the number is said, not the one it stopped at.
+        const SaveLoopResult two = save(stick, {deleteOne(stick, choose(stick, stick.files[1])),
+                                                deleteOne(stick, choose(stick, stick.files[2]))});
+        require(two.error.startsWith(QStringLiteral("None of the 2 tracks was deleted: "))
+                    && two.error.contains(QStringLiteral("\"Delete Long\"")) && two.error.contains(QStringLiteral("choose Keep in their menu")),
+                "the message for two: " + two.error.toStdString());
+        require(two.appliedIds.isEmpty(), "two: nothing landed");
+        requireSameBytes(databases(stick), before, "no room for two");
     }
     std::cout << "case 6 (no room for the playlist's other entries) OK\n";
 
@@ -1169,9 +1180,24 @@ int main(int argc, char **argv)
             const SaveLoopResult undone = testing::undoSave(result, stick.at.pioneerPath(), stick.at.enginePath());
             require(undone.error.isEmpty() && testing::rowsOnStick(stick.at) == rows, "one of two, undone: " + undone.error.toStdString());
 
+            // One of the two beside a track of another name.
+            {
+                const SaveLoopResult mixed = save(stick, {deleteOne(stick, one), deleteOne(stick, choose(stick, stick.files[1]))});
+                requireLanded(mixed, "one of two and another");
+                require(mixed.info.size() == 2 && mixed.info[0].startsWith(QStringLiteral("The files of the deleted tracks stay"))
+                            && mixed.info[1].startsWith(QStringLiteral("Free Up Space keeps a file for now")),
+                        "one of two and another: " + mixed.info.join(QLatin1Char(' ')).toStdString());
+                const SaveLoopResult back = testing::undoSave(mixed, stick.at.pioneerPath(), stick.at.enginePath());
+                require(back.error.isEmpty() && testing::rowsOnStick(stick.at) == rows, "one of two and another, undone: "
+                                                                                            + back.error.toStdString());
+            }
+
             const std::vector<std::shared_ptr<PendingChange>> changes{deleteOne(stick, one), deleteOne(stick, two)};
             require(changes[0]->id() != changes[1]->id(), "two files are two changes");
-            requireLanded(save(stick, changes), "both");
+            const SaveLoopResult both = save(stick, changes);
+            requireLanded(both, "both");
+            require(both.info == QStringList{QStringLiteral("The files of the deleted tracks stay on the stick until you run Free Up Space.")},
+                    "both: neither keeps the other's file: " + both.info.join(QLatin1Char(' ')).toStdString());
             require(testing::rowsOnStick(stick.at) == testing::withoutTitle(testing::withoutTitle(rows, "Composed"), "Decomposed"),
                     "both: the rows of each go");
             require(listed(composed) == 1 && listed(decomposed) == 1, "both: both files wait for Free Up Space");

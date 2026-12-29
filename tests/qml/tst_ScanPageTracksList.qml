@@ -1409,6 +1409,50 @@ TestCase {
         compare(browse.lastSavedSummary, "\"Twin\" deleted from the stick, its file stays for now");
     }
 
+    // Both of them: neither keeps the other's file, in the question, the
+    // summary and the toast. Chosen one after the other as well.
+    function test_theFilesOfBothTwinsGoWithFreeUpSpace() {
+        const t = leftOverCopy();
+        const twins = stickFixture.plantTwinTracks(t.stick);
+        if (twins.length === 0) {
+            return;  // this disk takes both names for one file
+        }
+        const page = leftOverPage(t);
+        const browse = page.playlistEditController;
+        const dialog = findChild(page, "deleteTracksDialog");
+        const both = twins.map(file => ({filePath: file, title: "Twin"}));
+        verify(browse.planDeleteTracks(t.pioneer, t.engine, both), browse.errorMessage);
+        verify(browse.preparesDeleteQuestion());
+        compare(browse.planDeleteTrack(t.pioneer, t.engine, twins[0], "Twin"), false, "one question at a time");
+        tryCompare(dialog, "opened", true, 60000);
+        compare(browse.preparesDeleteQuestion(), false);
+        compare(dialog.plan.twins, 0);
+        compare(dialog.plan.twinsGoing, 2);
+        verify(dialog.detailText.indexOf("both files go with Free Up Space") > 0, dialog.detailText);
+        dialog.reject();
+        tryCompare(dialog, "visible", false);
+
+        verify(browse.deleteTrack(t.pioneer, t.engine, twins[0], "Twin", []), browse.errorMessage);
+        tryCompare(browse, "busy", false, 60000);
+        const single = findChild(page, "deleteTrackDialog");
+        verify(browse.planDeleteTrack(t.pioneer, t.engine, twins[1], "Twin"), browse.errorMessage);
+        tryCompare(single, "opened", true, 60000);
+        compare(single.plan.twin, false, "the other goes too");
+        single.accept();
+        tryCompare(browse, "busy", false, 60000);
+        compare(browse.errorMessage, "");
+        const session = leftOverSession(t);
+        compare(session.pendingCount, 2);
+        let summary = null;
+        const done = (result) => { summary = result; };
+        session.saveFinished.connect(done);
+        session.save();
+        tryVerify(() => summary !== null, 120000, "the save finishes");
+        session.saveFinished.disconnect(done);
+        compare(summary.error, "", JSON.stringify(summary));
+        compare(browse.lastSavedSummary, "2 tracks deleted from the stick, their files stay until you run Free Up Space");
+    }
+
     // "Delete from Stick..." on one track, with the real controller: asked,
     // staged behind its other edits, taken back, kept over a crash, saved.
     function test_aTrackDeletedFromARealStick() {

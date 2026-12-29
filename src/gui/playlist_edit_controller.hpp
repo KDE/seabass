@@ -239,6 +239,9 @@ public:
     // then refuses them all.
     Q_INVOKABLE bool planDeleteTracks(const QString &rekordboxPath, const QString &enginePath,
                                       const QVariantList &tracks, const QVariantMap &asked = {});
+    // The stick is being read for one of these two questions. Another asked
+    // for meanwhile is not taken: it would take the place of the first.
+    Q_INVOKABLE bool preparesDeleteQuestion() const;
     Q_INVOKABLE bool deleteTracks(const QString &rekordboxPath, const QString &enginePath, const QVariantList &tracks);
     Q_INVOKABLE void keepTrack(const QString &filePath);
     Q_INVOKABLE void keepTracks(const QVariantList &tracks);
@@ -600,7 +603,8 @@ signals:
     // leftOut (each title and why, in a few words), libraries, playlists and
     // megabytes of all that go together, sizesUnknown (how many of them no
     // library knows the size of), twins (how many of the files Free Up Space
-    // keeps for now), doubles (how many rows named a file counted already).
+    // keeps for now, beside a track of almost the same file name that
+    // stays), twinsGoing (how many have one that goes too), doubles (how many rows named a file counted already).
     void deleteTracksPlanned(const QVariantMap &plan);
     // What planFolderDelete found: path (titles joined by "/"), name,
     // titles, playlists (how many go with it), subfolders and contents
@@ -965,6 +969,7 @@ private:
         std::vector<std::string> byTitles;  // not empty: find the node of these titles instead
         std::function<void(const QString &)> refused;  // the lookup ended without `then` (see lookUp)
         QStringList tracksToDelete;  // not empty: read what deleting these files comes to instead
+        bool asksToDelete = false;  // that is for the question, not to stage it
     };
     std::deque<Lookup> m_lookups;
     int m_lookupsStarted = 0;
@@ -989,11 +994,16 @@ private:
     // ...and the playlists such an add put in the order of the library it
     // was made in (#410 review): said as that, not as "already in".
     std::set<QString> m_appliedReordered;
-    // The titles of the tracks deleteTrack() took off the stick.
-    QStringList m_appliedTrackDeletes;
-    // One of them has a twin: another file of almost the same name, beside
-    // which Free Up Space keeps it.
-    bool m_appliedTwinDelete = false;
+    // The tracks deleteTrack() took off the stick, each with the files of
+    // almost the same name: Free Up Space keeps its file while one of those
+    // is a track's still.
+    struct AppliedTrackDelete
+    {
+        QString title;
+        std::string file;
+        std::vector<std::string> otherFiles;
+    };
+    std::vector<AppliedTrackDelete> m_appliedTrackDeletes;
     QString describeReordered(const QString &leaving) const;
     void noteWhere(const QString &kind, const QString &subject, const QString &ownName, const QString &parentTitles);
     QString m_lastSavedSummary;
@@ -1103,6 +1113,8 @@ private:
     // of other files the stick has under that key.
     using FilesGoing = std::multimap<std::string, std::vector<std::string>>;
     std::map<QString, FilesGoing> m_trackDeletes;
+    // One of `files` is a track's that stays, by what `goes` says of each.
+    static bool anyStays(const std::vector<std::string> &files, const std::function<bool(const std::string &)> &goes);
     // `filePath`, whose key is `key`, is one of `files`.
     static bool isAmong(const FilesGoing &files, const std::string &key, const std::string &filePath);
     // The id of the staged delete of this one file (deleteTrack), or "".

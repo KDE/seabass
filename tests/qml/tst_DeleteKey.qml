@@ -49,6 +49,9 @@ TestCase {
             // Put into what planDeleteTracks() says.
             property var nextPlan: ({})
             signal deleteTracksPlanned(var plan)
+            // The stick is being read for a question.
+            property bool preparing: false
+            function preparesDeleteQuestion() { return preparing; }
             function planDeleteTracks(rekordboxPath, enginePath, tracks, asked) {
                 calls.push("plan " + tracks.length);
                 deleteTracksPlanned(Object.assign({asked: asked, tracks: tracks.map(track => Object.assign({named: ["P"]}, track)),
@@ -412,6 +415,30 @@ TestCase {
         compare(calls(t), "plan; plan 3");
     }
 
+    // A question open, or the stick read for one: the key asks no second,
+    // which would take its place.
+    function test_oneQuestionAtATime() {
+        const t = makePage(false);
+        clickRow(t, 0);
+        clickRow(t, 2, Qt.ShiftModifier);
+        t.edits.preparing = true;
+        keyClick(Qt.Key_Delete);
+        compare(calls(t), "", "while the first is prepared");
+        t.edits.preparing = false;
+        keyClick(Qt.Key_Delete);
+        tryCompare(t.severalDialog, "opened", true);
+        compare(calls(t), "plan 3");
+        t.page.deleteSelected();
+        compare(calls(t), "plan 3", "while it is open");
+        answer(t.severalDialog, "deleteTracksCancelButton");
+        tryCompare(t.severalDialog, "visible", false);
+        clickRow(t, 1);
+        keyClick(Qt.Key_Delete);
+        compare(calls(t), "plan 3; plan", "answered: the next one");
+        tryCompare(t.deleteDialog, "opened", true);
+        answer(t.deleteDialog, "deleteTrackCancelButton");
+    }
+
     // What the question about several says.
     function test_theQuestionAboutSeveral_data() {
         const end = "If rekordbox still has the tracks, its next export can bring them back. Nothing changes until you Save.";
@@ -428,6 +455,14 @@ TestCase {
              detail: "They are taken out of DeviceLibrary and Engine DJ. Their files stay until you run Free Up Space. "
                      + "Free Up Space keeps one of the files for now: another track has almost the same file name. "
                      + "One more selected row is a file that is counted already. " + end},
+            {tag: "both of almost one name", plan: {twinsGoing: 2}, headline: "Delete 3 tracks from this stick?",
+             detail: "They are taken out of DeviceLibrary and Engine DJ and out of the playlist \"P\". "
+                     + "Their files (30 MB) stay until you run Free Up Space. "
+                     + "Two of the files have almost the same name: both files go with Free Up Space. " + end},
+            {tag: "one whose like was chosen before", plan: {twinsGoing: 1}, headline: "Delete 3 tracks from this stick?",
+             detail: "They are taken out of DeviceLibrary and Engine DJ and out of the playlist \"P\". "
+                     + "Their files (30 MB) stay until you run Free Up Space. One file has almost the same name as that of a "
+                     + "track you chose to delete before: both files go with Free Up Space. " + end},
             {tag: "one left out", plan: {leftOut: [{title: "Odd %1", why: "a streaming track"}]},
              headline: "Delete 3 of the 4 selected tracks from this stick?",
              detail: "They are taken out of DeviceLibrary and Engine DJ and out of the playlist \"P\". "
