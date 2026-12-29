@@ -943,7 +943,8 @@ std::vector<std::pair<size_t, size_t>> rowKeepRanges(const std::string &buffer, 
             break;
         }
         case Pdb::PAGE_TYPE_GENRES:
-        case Pdb::PAGE_TYPE_LABELS: {
+        case Pdb::PAGE_TYPE_LABELS:
+        case Pdb::PAGE_TYPE_HISTORY_PLAYLISTS: {
             const size_t header = rowBase + SimpleNameRowNameOffset;
             if (header > bound || !addString(header, header)) {
                 return wholeExtent;
@@ -1403,6 +1404,9 @@ int PdbRowWriter::overwriteOtherNames(NameTable table, const std::function<bool(
     case NameTable::Colours:
         pageType = Pdb::PAGE_TYPE_COLORS;
         break;
+    case NameTable::Histories:
+        pageType = Pdb::PAGE_TYPE_HISTORY_PLAYLISTS;
+        break;
     }
 
     // Collect every row first and only then write. Overwriting mutates
@@ -1435,11 +1439,16 @@ int PdbRowWriter::overwriteOtherNames(NameTable table, const std::function<bool(
         }
     }
 
+    int unread = 0;
     if (keep) {
+        const UsualName::Kind kind = table == NameTable::Keys ? UsualName::Kind::Key
+            : table == NameTable::Colours                     ? UsualName::Kind::Colour
+                                                              : UsualName::Kind::History;
         std::set<size_t> kept;
-        for (const KeyOrColourName &row : keyAndColourNames(m_buffer)) {
-            if (row.isKey == (table == NameTable::Keys) && row.name && keep(*row.name)) {
+        for (const UsualName &row : usualNames(m_buffer)) {
+            if (row.kind == kind && (!row.name || keep(*row.name))) {
                 kept.insert(row.rowAt);
+                unread += row.name ? 0 : 1;
             }
         }
         rows.erase(std::remove_if(rows.begin(), rows.end(),
@@ -1484,7 +1493,7 @@ int PdbRowWriter::overwriteOtherNames(NameTable table, const std::function<bool(
     // it -- derived rather than incremented at each `continue`, the way
     // overwriteAllTagNames() does it, so a skip added later is counted
     // without anyone remembering to.
-    *rowsLeftAlone = static_cast<int>(rows.size()) - replaced;
+    *rowsLeftAlone = static_cast<int>(rows.size()) - replaced + unread;
     return replaced;
 }
 

@@ -202,7 +202,7 @@ public:
     // title, artist and path. Found by the byte sweep in
     // anonymization_byte_sweep.hpp.
     //
-    // Keys and colours only with a `keep` (#598): "Am" and "Red" say
+    // Keys, colours and histories only with a `keep` (#598): "Am" and "Red" say
     // nothing about whose library this is, a colour renamed in rekordbox
     // or a word typed as a key does.
     enum class NameTable
@@ -214,6 +214,7 @@ public:
         Playlists,
         Keys,
         Colours,
+        Histories,
     };
 
     // Every My Tag and tag category name in an exportExt.pdb, replaced
@@ -262,8 +263,9 @@ public:
     int overwriteAllNames(NameTable table, const std::function<std::string(size_t index)> &placeholder,
                           int *rowsLeftAlone);
 
-    // The same for the Keys or the Colours only, except that a row whose
-    // name `keep` takes stays as it is. It is not among `rowsLeftAlone`.
+    // The same for the Keys, the Colours or the Histories only, except that
+    // a row whose name `keep` takes stays as it is and is not among
+    // `rowsLeftAlone`. One whose name does not read is, and is not written.
     int overwriteOtherNames(NameTable table, const std::function<bool(const std::string &name)> &keep,
                             const std::function<std::string(size_t index)> &placeholder, int *rowsLeftAlone);
 

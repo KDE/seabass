@@ -91,15 +91,17 @@ std::string trackFilePathOnStick(const std::string &stickRoot, std::string store
 // these bodies live in. Throws if export.pdb cannot be read.
 std::vector<std::string> deletedTrackFilePaths(const std::string &pioneerRoot);
 
-// One present row of export.pdb's key or colour table. `name` is not there
-// when it could not be read.
-struct KeyOrColourName
+// One present row of export.pdb's keys, colours or history playlists: names
+// that are the same for everybody unless someone changed them. `name` is not
+// there when it could not be read.
+struct UsualName
 {
-    bool isKey = false;
+    enum class Kind { Key, Colour, History };
+    Kind kind = Kind::Key;
     std::size_t rowAt = 0;  // where the row begins in the file
     std::optional<std::string> name;
 };
-std::vector<KeyOrColourName> keyAndColourNames(const std::string &exportPdbBytes);
+std::vector<UsualName> usualNames(const std::string &exportPdbBytes);
 
 // The number each present track of export.pdb has in rekordbox's own
 // database (masterContentId), 0 for one Seabass added: where it stands, and

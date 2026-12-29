@@ -345,8 +345,15 @@ void clear(const Column &column, const std::string &which, const LibraryDatabase
 
 bool isUsualKeyName(const std::string &name) { return name.empty() || isKey(name); }
 bool isUsualColourName(const std::string &name) { return name.empty() || isStockColour(name); }
+// What a player calls a session it recorded.
+bool isUsualHistoryName(const std::string &name)
+{
+    static const std::regex form("HISTORY [0-9]{3,}");
+    return name.empty() || std::regex_match(name, form);
+}
 bool isReplacedKeyName(const std::string &name) { return isNumberedAndCut(name, "Key"); }
 bool isReplacedColourName(const std::string &name) { return isNumberedAndCut(name, "Colour"); }
+bool isReplacedHistoryName(const std::string &name) { return isNumberedAndCut(name, "History"); }
 
 void clearOtherTexts(LibraryDatabase kind, const LibraryDatabaseAccess &database)
 {
