@@ -234,6 +234,9 @@ public:
     virtual void olderLogStayed(const std::string &log, bool sure) { (void)log; (void)sure; }
     // Whether another program was seen to write `file` since the save began.
     virtual bool changedByAnother(const std::string &file) const { (void)file; return false; }
+    // Whether that is not proven: another program had `file` open and may
+    // have changed it (#543).
+    virtual bool onlyMayHaveChanged(const std::string &file) const { (void)file; return false; }
 
 private:
     OpenFileWaitWatcher *m_outer;

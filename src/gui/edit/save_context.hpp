@@ -701,6 +701,10 @@ public:
     // Whether another program was seen to change `path`, or the database it
     // belongs to, during this save: it is left as it is then.
     bool changedByOthers(const std::string &path) const;
+    // Whether one of `files` is so without proof: another program had it
+    // open with no sharing and may have changed it (#543). What is said then
+    // does not claim more.
+    bool onlyMayHaveChanged(const std::vector<std::string> &files) const;
     // Where a write to `liveFile` has to go: `liveFile` itself, or the
     // scratch copy a redirect points at. A change that opens a file by
     // path of its own -- rather than through a writer this class hands out
@@ -782,6 +786,8 @@ public:
     // After a rollBackSave() that returned something: the files it left to
     // another program, when they are all that did not go back.
     QString onlyLeftToOthers() const { return m_onlyLeftToOthers; }
+    // Whether another program only may have changed one of those left to it.
+    bool othersOnlyMayHaveChanged() const;
     // The files the last rollback found where this save was to put its own
     // and that are not its own (another program's, or damaged as the stick
     // was pulled), and left there (noteOnlyWhereFree()). Not something that did not go
@@ -857,6 +863,7 @@ public:
         bool mayTry() const override { return !m_unsettled && !m_cannotTell && !m_ctx.stickWent(); }
         void olderLogStayed(const std::string &log, bool sure) override;
         bool changedByAnother(const std::string &file) const override;
+        bool onlyMayHaveChanged(const std::string &file) const override;
 
     private:
         struct Stamp
@@ -878,6 +885,8 @@ public:
         // an older database than the one there now (m_olderLogs).
         void noteHolds();
         void noteOlderLogs(const std::vector<std::string> &changed);
+        // One held at the first look and not known to be as before (#543).
+        void noteMayBeChanged(const Stamp &database);
 
         SaveContext &m_ctx;
         std::set<std::string> m_files;  // normalizedPathKey
@@ -1475,6 +1484,13 @@ private:
     // From before the save's first backup, for its stick alone.
     std::optional<infrastructure::DeviceWriteErrorWatch> m_stickWrites;
     std::set<std::string> m_changedByOthers;  // normalizedPathKey, this save
+    // The databases of those of which that is not proven: another program had
+    // it to itself, and it is not known to be as before (#543).
+    std::set<std::string> m_onlyMayHaveChanged;
+    // Whether what `path` holds now is as before this save or a write of its
+    // own: by the save's copy from before its first write, the hashes of what
+    // it wrote, and its log. None where none of these is there.
+    infrastructure::ContentStamp::Known knownContent(const std::string &path);
     // An m.db with a log of the save's beside it that a wait found held:
     // another program has it, and what it holds can't be told (#543). Held
     // as the writers close where it is not as before the save, as one
@@ -1504,6 +1520,10 @@ private:
     // (`from` empty), which is no other program's change.
     void noteOwnPutBack(const std::string &path, const std::string &from);
     WaitWatch *m_waitWatch = nullptr;
+    // The save's copy of a file from before its first write, by
+    // normalizedPathKey(), and its SHA-256 (empty when it did not read).
+    Checkpoint *saveCopyOf(const std::string &key);
+    static const std::string &hashOfCopy(Checkpoint &checkpoint);
     // Logs beside a database another program wrote that are of the one from
     // before: it held the database with no sharing, wrote it, and the log
     // stayed as it was. By whichever way that was found out, they come here,

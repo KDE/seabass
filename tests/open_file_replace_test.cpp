@@ -1032,7 +1032,8 @@ int main()
     }
     {
         // Held with no sharing at the first look, so its content was not
-        // read then: once let go it counts as the same, and from there on a
+        // read then, and its time may hide a write: once let go nothing
+        // tells, unless the caller knows the content (#543). From there on a
         // write in the same step is seen.
         const Stick stick("one_step_held_first");
         const testing::OneTimeStep step(1s);
@@ -1044,7 +1045,21 @@ int main()
         check(stamp.wasHeld() && !stamp.whole(), "the precondition: held, so not read");
         check(stamp.contentSince(stick.db, now()) == ContentStamp::Since::Held, "still held: to ask again, not said to be changed");
         letGo();
-        check(stamp.contentSince(stick.db, now()) == ContentStamp::Since::Same, "let go: the same as far as anything tells");
+        ContentStamp unknown = stamp;
+        ContentStamp other = stamp;
+        ContentStamp nothing = stamp;
+        check(unknown.contentSince(stick.db, now()) == ContentStamp::Since::CannotTell && unknown.mayBeWritten()
+                  && unknown.contentSince(stick.db, now()) == ContentStamp::Since::CannotTell,
+              "let go: nothing tells, and that stays so");
+        check(other.contentSince(stick.db, now(), [](const std::string &) { return false; }) == ContentStamp::Since::CannotTell
+                  && other.mayBeWritten(),
+              "let go, and not what the caller knows: the same answer");
+        check(nothing.contentSince(stick.db, now(), [](const std::string &) { return std::nullopt; }) == ContentStamp::Since::Same,
+              "let go, and the caller knows of nothing: taken as it is");
+        const std::string whole = infrastructure::undoWholeHashOfFile(stick.db).value_or("");
+        check(stamp.contentSince(stick.db, now(), [&](const std::string &its) { return its == whole; }) == ContentStamp::Since::Same
+                  && !stamp.mayBeWritten(),
+              "let go, and what the caller knows: the same");
         write(stick.db, stick.dbBefore.substr(0, stick.dbBefore.size() - 1) + "!");
         check(stamp.contentSince(stick.db, now()) == ContentStamp::Since::Changed, "written after that: seen");
     }

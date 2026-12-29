@@ -218,7 +218,8 @@ private:
                 return one;
             }
             if (one == Since::CannotTell) {
-                why = pathToUtf8(pathFromUtf8(library.main + Suffixes[i]).filename()) + " could not be looked at";
+                why = pathToUtf8(pathFromUtf8(library.main + Suffixes[i]).filename())
+                      + (before.mayBeWritten() ? OpenAndMaybeWritten : " could not be looked at");
                 found = one;
             } else if (one == Since::Held && found == Since::Same) {
                 found = one;

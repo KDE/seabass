@@ -9,6 +9,7 @@
 #include <map>
 #include <string>
 
+#include "infrastructure/content_stamp.hpp"
 #include "infrastructure/durable_file_write.hpp"
 
 namespace seabass::infrastructure
@@ -46,6 +47,9 @@ struct DatabasePutBack
     // By normalizedPathKey(), files here that do not read and whose time, as
     // given, tells although it is ahead of the clock (TimeTells).
     std::map<std::string, std::filesystem::file_time_type> timeTells;
+    // Whether what the database holds is known, for one another program had
+    // open with no sharing at the first look (#543). None: it is not.
+    ContentStamp::Known known;
 };
 
 enum class PutBackPrepared {

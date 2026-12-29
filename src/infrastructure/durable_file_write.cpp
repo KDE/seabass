@@ -788,7 +788,7 @@ int failureOfFlush(int answer, FolderFlushStep step, const std::string &folder)
 thread_local const WaitForOpenFiles *waitForOpenFiles = nullptr;
 thread_local OpenFileWaitWatcher *waitWatcher = nullptr;
 
-enum class Refused { No, FileOpen, FileChanged };
+enum class Refused { No, FileOpen, FileChanged, FileMayBeChanged };
 
 thread_local bool mayWait = true;
 thread_local bool puttingBack = false;
@@ -900,6 +900,10 @@ bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()
     endedOnFailedAttempt = false;
     OpenFilesWait longer;
     WatchedWait watched;
+    const auto foundChanged = [&files] {
+        const bool maybe = waitWatcher && waitWatcher->onlyMayHaveChanged(pathToUtf8(files.front()));
+        return maybe ? Refused::FileMayBeChanged : Refused::FileChanged;
+    };
     // A test's open file is refused here: elsewhere than on Windows the
     // attempt would work.
     const auto openForTesting = [&files] {
@@ -919,7 +923,7 @@ bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()
             const bool went = differed && !watched.stickIsThere(files.front());
             const bool changed = watched.changed(differed && !went && differs());
             if (changed || went) {
-                refused = changed ? Refused::FileChanged : Refused::No;
+                refused = changed ? foundChanged() : Refused::No;
                 endedOnFailedAttempt = false;
                 return false;
             }
@@ -1421,7 +1425,7 @@ bool lastReplaceFoundFileOpen()
 
 bool lastReplaceFoundFileChanged()
 {
-    return refused == Refused::FileChanged;
+    return refused == Refused::FileChanged || refused == Refused::FileMayBeChanged;
 }
 
 std::string lastReplaceNote()
@@ -1431,6 +1435,8 @@ std::string lastReplaceNote()
         return " (" + refusedBy + " has it open)";
     case Refused::FileChanged:
         return " (another program changed it while Seabass waited for it)";
+    case Refused::FileMayBeChanged:
+        return " (another program had it open and may have changed it)";
     case Refused::No:
         break;
     }
@@ -1460,8 +1466,9 @@ std::string whyNotWritten()
         return "Seabass could not check it for changes first";
     }
     if (refused != Refused::No) {
-        return refused == Refused::FileOpen ? refusedBy + " has it open"
-                                            : "another program changed it while Seabass waited for it";
+        return refused == Refused::FileOpen           ? refusedBy + " has it open"
+               : refused == Refused::FileMayBeChanged ? "another program had it open and may have changed it"
+                                                      : "another program changed it while Seabass waited for it";
     }
     return meansNoRoom(lastDurableWriteFailure()) ? "the stick is full" : "it could not be written";
 }
@@ -1844,7 +1851,7 @@ bool DeferredDurableWrites::commit(std::string &error)
             const std::string why = ec ? ec.message() : std::string();
             const std::string note = lastReplaceNote();
             const bool open = refused == Refused::FileOpen;
-            const bool changed = refused == Refused::FileChanged;
+            const bool changed = lastReplaceFoundFileChanged();
             m_entries.erase(m_entries.begin(), m_entries.begin() + static_cast<std::ptrdiff_t>(i));
             for (const std::string &file : firstFiles) {
                 fsyncDirectoryContaining(file);

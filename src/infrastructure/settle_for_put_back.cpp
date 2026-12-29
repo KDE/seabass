@@ -73,7 +73,7 @@ public:
     using Since = ContentStamp::Since;
 
     explicit SinceLooked(const DatabasePutBack &putBack)
-        : m_database(putBack.target), m_stickGone(putBack.stickGone), m_before(look())
+        : m_database(putBack.target), m_stickGone(putBack.stickGone), m_known(putBack.known), m_before(look())
     {
         for (std::size_t i = 0; i < m_before.size(); ++i) {
             m_before[i].goByTimesAhead(putBack.timeTells, beside(m_database, suffixOf(i)));
@@ -188,7 +188,10 @@ public:
             m_before[i] = ContentStamp::of(whereIs(i), lookAt(i));
         }
     }
-    std::string notLookedAt() const { return pathToUtf8(m_notLookedAt.filename()) + " could not be looked at"; }
+    std::string notLookedAt() const
+    {
+        return pathToUtf8(m_notLookedAt.filename()) + (m_mayBeWritten ? OpenAndMaybeWritten : " could not be looked at");
+    }
 
     Since since = Since::Same;  // as last asked
     std::vector<std::pair<fs::path, fs::path>> setAside;
@@ -239,7 +242,13 @@ private:
         if (!now.looked) {
             return Since::Same;  // neither look says anything
         }
-        return now.sameAsFarAsRead(before.stamp) ? before.contentSince(whereIs(i), now, m_pace) : Since::Changed;
+        if (!now.sameAsFarAsRead(before.stamp)) {
+            return Since::Changed;
+        }
+        // Of a log nobody knows what it held: where the caller answers for
+        // the database, a log let go of is taken as it is.
+        static const ContentStamp::Known AsItIs = [](const std::string &) { return std::nullopt; };
+        return before.contentSince(whereIs(i), now, i == 0 || !m_known ? m_known : AsItIs, m_pace);
     }
     Since compare()
     {
@@ -265,6 +274,7 @@ private:
             if (one == Since::CannotTell) {
                 found = one;
                 m_notLookedAt = beside(m_database, suffixOf(i));
+                m_mayBeWritten = m_before[i].mayBeWritten();
             }
         }
         return found;
@@ -272,8 +282,10 @@ private:
 
     fs::path m_database;
     std::function<bool()> m_stickGone;
+    ContentStamp::Known m_known;
     bool m_wentMeanwhile = false;
     fs::path m_notLookedAt;
+    bool m_mayBeWritten = false;  // that one
     bool m_databaseHeldNow = false;
     bool m_databaseWasHeld = false;  // at the first look, or when asked
     std::vector<bool> m_heldFirst;   // at the first look; a log also when it is known to be theirs

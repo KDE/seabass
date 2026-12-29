@@ -219,7 +219,10 @@ QString settleImportLevel(SaveContext &ctx, bool mayWrite)
         ctx.log().record("engine import counter: left at " + std::to_string(now.engineCounter)
                          + ", apart from export.pdb's " + std::to_string(now.librarySequence)
                          + ": another program changed m.db during this save");
-        return notLevel.arg(QStringLiteral("another program changed the Engine library during this save"));
+        const std::string database = FormatWriteSession::databaseFileFor("engine", ctx.enginePath().toStdString());
+        return notLevel.arg(ctx.onlyMayHaveChanged({database})
+                                ? QStringLiteral("another program had the Engine library open during this save and may have changed it")
+                                : QStringLiteral("another program changed the Engine library during this save"));
     }
     std::string error;
     if (infrastructure::engine::markRekordboxLibraryImported(ctx.enginePath().toStdString(), now.librarySequence,
@@ -246,7 +249,8 @@ QString settleImportLevel(SaveContext &ctx, bool mayWrite)
 // longer fit it; then the one thing to do, with its price. Empty when
 // neither is so. `newOnly`: a rollback has said olderLogsBeside() and
 // maybeOlderLogsBeside() in its own words already, and names Undo itself.
-QString besideOthersSaid(const SaveContext &ctx, bool newOnly = false)
+// `maybe`: whether that program wrote anything is not known (#543).
+QString besideOthersSaid(const SaveContext &ctx, bool newOnly = false, bool maybe = false)
 {
     QString said;
     bool several = false;
@@ -261,8 +265,9 @@ QString besideOthersSaid(const SaveContext &ctx, bool newOnly = false)
                         : QStringLiteral(" A change log is still beside %1 and may no longer fit it.").arg(stays);
     }
     if (!said.isEmpty() && !newOnly) {
-        said += QStringLiteral(" To be safe, press Undo Last Save before you save again; it also removes what the other "
-                               "program wrote.");
+        said += QStringLiteral(" To be safe, press Undo Last Save before you save again; it also removes %1 the other "
+                               "program wrote.")
+                    .arg(maybe ? QStringLiteral("anything") : QStringLiteral("what"));
     }
     return said;
 }
@@ -1331,9 +1336,13 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             // What happened, what else is true of it, and what to do, each
             // once. Nothing sends the person to Library Health: it does not
             // look for a damaged database.
-            QString warning = QStringLiteral("Another program changed %1 during this save, so some of these changes may "
-                                             "be missing there.")
-                                  .arg(which);
+            const bool maybe = ctx.onlyMayHaveChanged(changed.databases);
+            QString warning = (maybe ? QStringLiteral("Another program had %1 open during this save and may have changed "
+                                                      "%2, so some of these changes may be missing there.")
+                                           .arg(which, plural ? QStringLiteral("them") : QStringLiteral("it"))
+                                     : QStringLiteral("Another program changed %1 during this save, so some of these "
+                                                      "changes may be missing there.")
+                                           .arg(which));
             const QString close = QStringLiteral("Close %1 and %2").arg(productName(domain::product_names::kRekordbox),
                                                                         productName(domain::product_names::kEngineDj));
             // Where a log both wrote stays, rows are in it a player does not
@@ -1344,11 +1353,12 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                                           "not read it. Open the stick once in %2 before you play from it.")
                                .arg(shared, productName(domain::product_names::kRekordbox));
             }
-            const QString facts = besideOthersSaid(ctx);
+            const QString facts = besideOthersSaid(ctx, false, maybe);
             if (facts.isEmpty()) {
                 warning += QStringLiteral(" %1 before you save again. Undo Last Save brings back %2 from before this "
-                                          "save, but also removes what the other program wrote.")
-                               .arg(close, plural ? QStringLiteral("the libraries") : QStringLiteral("the library"));
+                                          "save, but also removes %3 the other program wrote.")
+                               .arg(close, plural ? QStringLiteral("the libraries") : QStringLiteral("the library"),
+                                    maybe ? QStringLiteral("anything") : QStringLiteral("what"));
             } else {
                 warning += QStringLiteral(" %1.").arg(close) + facts;
             }
@@ -1359,8 +1369,10 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                     names << QString::fromStdString(pathToUtf8(pathFromUtf8(file).filename()));
                 }
                 ctx.addSummaryNote(QStringLiteral("Seabass kept its own change log of %1 aside as %2, so that nothing "
-                                                  "plays it into what the other program wrote.")
-                                       .arg(which, names.join(QStringLiteral(", "))));
+                                                  "plays it into %3.")
+                                       .arg(which, names.join(QStringLiteral(", ")),
+                                            maybe ? QStringLiteral("a library another program may have changed")
+                                                  : QStringLiteral("what the other program wrote")));
             }
         }
     }
@@ -1455,7 +1467,9 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
                 result.error += result.error.contains(left + QStringLiteral(" could not be put back: another program changed it"))
                         || result.error.contains(left + QStringLiteral(" could not be removed: another program changed it"))
                     ? QStringLiteral("; Seabass left that as it is now. ")
-                    : QStringLiteral("; another program changed %1 while Seabass waited, so Seabass left that as it is now. ")
+                    : (ctx.othersOnlyMayHaveChanged()
+                           ? QStringLiteral("; another program had %1 open and may have changed it, so Seabass left that as it is now. ")
+                           : QStringLiteral("; another program changed %1 while Seabass waited, so Seabass left that as it is now. "))
                           .arg(left);
                 result.error += QStringLiteral("The other library files are back as they were before %1, so the "
                                                "libraries on the stick may not match each other. ")

@@ -18,6 +18,7 @@
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/paths/presence.hpp"
+#include "infrastructure/own_checkpoint.hpp"
 #include "infrastructure/own_folder.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/library_watch.hpp"
@@ -1681,10 +1682,11 @@ void SaveContext::retakeUndoCopy()
             const auto differs = [this, &file, &notLookedAt] {
                 const auto now = infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(file.path), 100);
                 const auto since = sinceNoted(file.path, file.before, now);
-                if (since == infrastructure::ContentStamp::Since::CannotTell) {
+                if (since == infrastructure::ContentStamp::Since::CannotTell && !file.before.mayBeWritten()) {
                     notLookedAt = pathToUtf8(pathFromUtf8(file.path).filename());
                 }
-                return since == infrastructure::ContentStamp::Since::Changed;
+                // Nothing is written yet: what is not as the copy is theirs.
+                return since == infrastructure::ContentStamp::Since::Changed || file.before.mayBeWritten();
             };
             // Again once the stick is known to be there: one that went is
             // nobody's change.
@@ -1713,13 +1715,58 @@ void SaveContext::retakeUndoCopy()
     noteChangeTimeNotEdit(secondsSince(started));
 }
 
+infrastructure::ContentStamp::Known SaveContext::knownContent(const std::string &path)
+{
+    return [this, path](const std::string &whole) -> std::optional<bool> {
+        if (databaseOf(path) != path) {
+            return std::nullopt;  // a log: the database beside it is asked about
+        }
+        const std::string key = application::normalizedPathKey(path);
+        bool wrote = false;
+        {
+            const std::lock_guard<std::mutex> guard(m_writtenLock);
+            if (const auto it = m_cutOffWrites.wholes.find(key); it != m_cutOffWrites.wholes.end()) {
+                wrote = !it->second.empty();
+                if (std::find(it->second.begin(), it->second.end(), whole) != it->second.end()) {
+                    return true;
+                }
+            }
+        }
+        Checkpoint *copy = saveCopyOf(key);
+        if (!copy) {
+            return wrote ? std::optional<bool>(false) : std::nullopt;
+        }
+        return hashOfCopy(*copy) == whole
+               || (path.ends_with(".db")
+                   && infrastructure::whereChangedPagesAreFrom(pathFromUtf8(path), pathFromUtf8(copy->copy))
+                          == infrastructure::PagesFrom::OurLog);
+    };
+}
+
+SaveContext::Checkpoint *SaveContext::saveCopyOf(const std::string &key)
+{
+    const auto copy = std::find_if(m_saveCheckpoints.begin(), m_saveCheckpoints.end(), [&key](const Checkpoint &c) {
+        return application::normalizedPathKey(c.original) == key;
+    });
+    return copy != m_saveCheckpoints.end() && !copy->copy.empty() ? &*copy : nullptr;
+}
+
+const std::string &SaveContext::hashOfCopy(Checkpoint &checkpoint)
+{
+    // Nobody writes the local copy: hashed once, read or not.
+    if (!checkpoint.copyHash) {
+        checkpoint.copyHash = infrastructure::stampWholeFile(pathFromUtf8(checkpoint.copy), true).db.head;
+    }
+    return *checkpoint.copyHash;
+}
+
 infrastructure::ContentStamp::Since SaveContext::sinceNoted(const std::string &path, infrastructure::ContentStamp &before,
                                                             const infrastructure::StickDatabaseStamp::File &now)
 {
     using Since = infrastructure::ContentStamp::Since;
     auto is = now;
     if (is.sameAsFarAsRead(before.stamp)) {
-        const Since since = before.contentSince(pathFromUtf8(path), is);
+        const Since since = before.contentSince(pathFromUtf8(path), is, knownContent(path));
         if (since != Since::Changed) {
             return since;
         }
@@ -1763,14 +1810,10 @@ bool SaveContext::onlyTimeMoved(const std::string &path, const infrastructure::S
         return false;  // nothing says what it held: no file is hashed for that
     }
     if (hasCopy) {
-        // Nobody writes the local copy: hashed once, read or not.
-        if (!kept->copyHash) {
-            kept->copyHash = infrastructure::stampWholeFile(pathFromUtf8(kept->copy), true).db.head;
-        }
         if (was.empty()) {
-            was = *kept->copyHash;
+            was = hashOfCopy(*kept);
         }
-        if (was.empty() || *kept->copyHash != was) {
+        if (was.empty() || hashOfCopy(*kept) != was) {
             return false;
         }
     }
@@ -2504,10 +2547,10 @@ void SaveContext::stopIfCopiedFilesChanged()
         const fs::path path = pathFromUtf8(copied.path);
         const auto now = infrastructure::StickDatabaseStamp::fileStamp(path, 100);
         const auto since = sinceNoted(copied.path, copied.before, now);
-        if (since == infrastructure::ContentStamp::Since::CannotTell) {
+        if (since == infrastructure::ContentStamp::Since::CannotTell && !copied.before.mayBeWritten()) {
             throw std::runtime_error(pathToUtf8(path.filename()) + " could not be looked at");
         }
-        if (since == infrastructure::ContentStamp::Since::Changed) {
+        if (since != infrastructure::ContentStamp::Since::Same && since != infrastructure::ContentStamp::Since::Held) {
             throw std::runtime_error(pathToUtf8(path.filename())
                                      + " was changed by another program while Seabass waited for an open file. Open "
                                        "the stick again to see what is on it now.");
@@ -2903,7 +2946,18 @@ infrastructure::MayReplace SaveContext::mayReplace(const std::string &path)
                                                  std::tuple{&source->second.wal, &now.wal, "-wal"},
                                                  std::tuple{&source->second.journal, &now.journal, "-journal"}}) {
             const fs::path path = pathFromUtf8(database + suffix);
-            since = held->contentSince(path, *file);
+            // What the scratch copy was made from is known, unless it took a
+            // log in as well.
+            since = held->contentSince(path, *file, [&](const std::string &whole) -> std::optional<bool> {
+                if (*suffix != 0 || whole == source->second.hash) {
+                    return *suffix != 0 ? std::nullopt : std::optional<bool>(true);
+                }
+                const std::optional<bool> known = knownContent(database)(whole);
+                return known || before.wal.present ? known : std::optional<bool>(false);
+            });
+            if (held->mayBeWritten()) {
+                since = Since::Changed;  // not what was copied
+            }
             if (since == Since::CannotTell) {
                 m_notLookedAt = pathToUtf8(path.filename());
             }
@@ -3233,6 +3287,10 @@ bool SaveContext::WaitWatch::compare(const std::function<bool(const Stamp &)> &w
         const auto now = stampOf(stamp.path, stamp.head);
         const bool neverLooked = !now.looked && !stamp.before.stamp.looked;
         const auto since = m_ctx.sinceNoted(stamp.path, stamp.before, now);
+        if (stamp.before.mayBeWritten()) {
+            noteMayBeChanged(stamp);
+            return true;
+        }
         // Not known to be changed (#418). One that could be looked at and no
         // longer can, or the other way round, is not tried on.
         m_cannotTell = m_cannotTell || (!neverLooked && since == infrastructure::ContentStamp::Since::CannotTell);
@@ -3259,9 +3317,43 @@ bool SaveContext::WaitWatch::compare(const std::function<bool(const Stamp &)> &w
             }
         }
     }
+    for (const Stamp &stamp : m_stamps) {
+        if (!stamp.before.mayBeWritten() && std::find(changed.begin(), changed.end(), application::normalizedPathKey(stamp.path)) != changed.end()) {
+            m_ctx.m_onlyMayHaveChanged.erase(application::normalizedPathKey(databaseOf(stamp.path)));
+        }
+    }
     noteOlderLogs(changed);
     m_ctx.m_changedByOthers.insert(changed.begin(), changed.end());
     return !changed.empty();
+}
+
+void SaveContext::WaitWatch::noteMayBeChanged(const Stamp &database)
+{
+    // Of any other file every write of Seabass's is known, so what it holds
+    // is another program's. A database Seabass may have written through
+    // SQLite.
+    const std::string key = application::normalizedPathKey(database.path);
+    if (!database.path.ends_with(".db")) {
+        return;
+    }
+    if (!m_ctx.changedByOthers(database.path)) {
+        m_ctx.m_onlyMayHaveChanged.insert(key);
+    }
+    // Pages of Seabass's log in it, and the log has to stay: moved away, it
+    // would leave those without the rest.
+    const Checkpoint *copy = m_ctx.saveCopyOf(key);
+    if (copy && infrastructure::whereChangedPagesAreFrom(pathFromUtf8(database.path), pathFromUtf8(copy->copy))
+                    == infrastructure::PagesFrom::Elsewhere) {
+        return;
+    }
+    for (Stamp &log : m_stamps) {
+        log.heldAlone = log.heldAlone || (log.path != database.path && databaseOf(log.path) == database.path);
+    }
+}
+
+bool SaveContext::WaitWatch::onlyMayHaveChanged(const std::string &file) const
+{
+    return m_ctx.onlyMayHaveChanged({file});
 }
 
 bool SaveContext::WaitWatch::settle()
@@ -3307,6 +3399,9 @@ bool SaveContext::WaitWatch::changed(bool seen)
 {
     if (seen) {
         m_ctx.m_changedByOthers.insert(m_files.begin(), m_files.end());
+        for (const std::string &set : m_sets) {
+            m_ctx.m_onlyMayHaveChanged.erase(set);
+        }
     }
     // The other analysis files, of which a save may have thousands, only
     // in a wait that lasts.
@@ -3333,6 +3428,22 @@ bool SaveContext::changedByOthers(const std::string &path) const
     return m_changedByOthers.contains(application::normalizedPathKey(database))
            || m_changedByOthers.contains(application::normalizedPathKey(database + "-wal"))
            || m_changedByOthers.contains(application::normalizedPathKey(database + "-journal"));
+}
+
+bool SaveContext::onlyMayHaveChanged(const std::vector<std::string> &files) const
+{
+    return std::any_of(files.begin(), files.end(), [this](const std::string &file) {
+        return m_onlyMayHaveChanged.contains(application::normalizedPathKey(databaseOf(file)));
+    });
+}
+
+bool SaveContext::othersOnlyMayHaveChanged() const
+{
+    std::vector<std::string> files;
+    for (const auto &[key, file] : m_leftToOthers) {
+        files.push_back(file);
+    }
+    return onlyMayHaveChanged(files);
 }
 
 QString SaveContext::leftToOthers() const
@@ -3389,7 +3500,9 @@ std::optional<QString> SaveContext::withLeftToOthers(const std::optional<QString
         return error;
     }
     const QString left =
-        QStringLiteral("another program changed %1 while Seabass waited, so Seabass left that as it is now")
+        (othersOnlyMayHaveChanged()
+             ? QStringLiteral("another program had %1 open and may have changed it, so Seabass left that as it is now")
+             : QStringLiteral("another program changed %1 while Seabass waited, so Seabass left that as it is now"))
             .arg(leftToOthers());
     return error ? *error + QStringLiteral("; ") + left : left;
 }
@@ -3404,7 +3517,8 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
         notPutBack.insert(application::normalizedPathKey(file));
         m_leftToOthers[application::normalizedPathKey(database)] = database;
         if (hasStick()) {
-            log().record("put back: left " + database + " as it is, which another program changed");
+            log().record("put back: left " + database + " as it is, which another program "
+                         + (onlyMayHaveChanged({database}) ? "had open and may have changed" : "changed"));
             for (const char *suffix : {"-wal", "-journal"}) {
                 const std::string aside = database + suffix + infrastructure::SetAsideSuffix;
                 if (infrastructure::lookAt(pathFromUtf8(aside)).isFile()) {
@@ -3652,6 +3766,7 @@ void SaveContext::putCopyBack(const std::string &copy, const std::string &origin
         infrastructure::DatabasePutBack database;
         database.target = pathFromUtf8(original);
         database.stickGone = [this] { return !settled(); };
+        database.known = knownContent(original);
         database.writeTo = [&](const std::string &path) { return infrastructure::copyFileDurablyAtomic(copy, path); };
         const auto prepared = infrastructure::settleForPutBack(database, failure, guard);
         forgetWrittenFile(original + infrastructure::RestoredBesideSuffix);  // renamed or removed
@@ -4064,7 +4179,10 @@ SaveContext::ChangedByOthers SaveContext::setAsideLogsOfLibrariesChangedByOthers
             } else {
                 logIs = "no log of this save's is left beside it";
             }
-            log().record("save: " + name + " was changed by another program while this save waited; the save stands, and "
+            log().record("save: " + name
+                         + (onlyMayHaveChanged({database}) ? " was open in another program while this save waited and may have been changed"
+                                                           : " was changed by another program while this save waited")
+                         + "; the save stands, and "
                          + logIs);
         }
     }
@@ -4150,15 +4268,9 @@ std::vector<std::string> SaveContext::closeWritersBesideOthers(bool wholeSave)
             // As the save's own copy from before its first write: nobody
             // wrote it, and the log is folded in as ever. One that can't be
             // compared is held.
-            const auto copy = std::find_if(m_saveCheckpoints.begin(), m_saveCheckpoints.end(), [&key](const Checkpoint &c) {
-                return application::normalizedPathKey(c.original) == key;
-            });
-            if (copy != m_saveCheckpoints.end() && !copy->copy.empty()) {
-                if (!copy->copyHash) {
-                    copy->copyHash = infrastructure::stampWholeFile(pathFromUtf8(copy->copy), true).db.head;
-                }
+            if (Checkpoint *copy = saveCopyOf(key)) {
                 const auto live = infrastructure::stampWholeFile(pathFromUtf8(database), true).db;
-                if (!copy->copyHash->empty() && live.headRead && live.head == *copy->copyHash) {
+                if (!hashOfCopy(*copy).empty() && live.headRead && live.head == hashOfCopy(*copy)) {
                     continue;
                 }
             }

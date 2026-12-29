@@ -5,6 +5,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -21,6 +22,9 @@
 
 namespace seabass::infrastructure
 {
+
+// Said of a file ContentStamp::mayBeWritten() is so for, after its name.
+inline constexpr const char *OpenAndMaybeWritten = " was open in another program and may have been changed";
 
 // What a file on the stick held, for the question right before it is
 // replaced: whether another program wrote it since. Its size, time and
@@ -39,8 +43,13 @@ namespace seabass::infrastructure
 //
 // Left open: a write in the same step while the question's own read runs, if
 // the step isn't over by its end, or between that and the replace or the
-// removal; and one by a program that had the file open with no sharing at the
-// first look, where only size and time tell.
+// removal.
+//
+// Where a program had the file open with no sharing at the first look, and
+// its time may hide a write, nothing says whether the first content there is
+// to read is still the one from that look (#543). The caller may know it
+// (`Known`); otherwise the answer is CannotTell from then on
+// (mayBeWritten()).
 //
 // Held is taken for Same by the callers that only note what a file held
 // (SaveContext's sinceNoted() and its wait watch): the replace itself still
@@ -53,6 +62,11 @@ public:
     // count (#520). To ask again, and not to replace it now: that program may
     // write and close it before the replace.
     enum class Since { Same, Changed, CannotTell, Held };
+
+    // Whether a file that holds `whole` (SHA-256, hex) is as it was before
+    // another program had it. None where nothing says so: its content is
+    // taken as it is then.
+    using Known = std::function<std::optional<bool>(const std::string &whole)>;
 
     ContentStamp() = default;
     static ContentStamp of(const std::filesystem::path &file)
@@ -123,9 +137,13 @@ public:
     // QuestionPace::Every ago, and gives Held or what the content says, as a
     // fresh one would; one that nobody has it is always of this question.
     // Without one, every call asks.
-    Since contentSince(const std::filesystem::path &file, const StickDatabaseStamp::File &now, QuestionPace *pace = nullptr)
+    Since contentSince(const std::filesystem::path &file, const StickDatabaseStamp::File &now, const Known &known = {},
+                       QuestionPace *pace = nullptr)
     {
         m_unreadNow = false;
+        if (m_mayBeWritten) {
+            return Since::CannotTell;
+        }
         if (!now.present) {
             return Since::Same;
         }
@@ -163,9 +181,14 @@ public:
         }
         const auto after = StickDatabaseStamp::fileStamp(file, 100);
         if (whole && m_held && after.sameAsFarAsRead(now)) {
-            // Held then and let go now: the first content there is to go by.
-            // Refusing would leave every file a virus scanner had open for a
-            // moment as a failed save left it.
+            // Held then and let go now. Where its time would show a write, or
+            // the caller knows the content, it is the one to go by: refusing
+            // would leave every file a virus scanner had open for a moment as
+            // a failed save left it.
+            if (m_heldInStep && !(known && known(*whole).value_or(true))) {
+                m_mayBeWritten = true;
+                return Since::CannotTell;
+            }
             m_whole = whole;
             m_held = false;
             m_heldUnshared = false;
@@ -187,6 +210,9 @@ public:
     // want of sharing: another program had it open with no sharing. Not
     // where the read failed otherwise while one that shares it had it (#520).
     bool wasHeld() const { return m_heldUnshared; }
+    // Held at the first look and let go of since, and it is not known whether
+    // it was written in between (#543).
+    bool mayBeWritten() const { return m_mayBeWritten; }
     // As last asked, Held since its content could not be read, the open
     // refused for want of sharing: another program has it with no sharing.
     // Not where one that shares it only keeps its time from counting, nor
@@ -220,6 +246,7 @@ private:
         m_whole = undoWholeHashOfFile(file);
         m_held = !m_whole && fileIsHeldOpen(pathToUtf8(file));
         m_heldUnshared = m_held && readRefusedForSharing(pathToUtf8(file));
+        m_heldInStep = m_held && timeMayHideAWrite(stamp.modified);
         // Written while it was read: what was read is of neither state.
         if (m_whole && !StickDatabaseStamp::fileStamp(file, 100).sameAsFarAsRead(stamp)) {
             m_whole.reset();
@@ -232,6 +259,9 @@ private:
     bool m_held = false;
     // Of those, the read refused for want of sharing (wasHeld()).
     bool m_heldUnshared = false;
+    // Of those, its time may hide a write from before it was let go of.
+    bool m_heldInStep = false;
+    bool m_mayBeWritten = false;
     bool m_unreadNow = false;
     bool m_tellsAhead = false;
     std::optional<std::string> m_whole;

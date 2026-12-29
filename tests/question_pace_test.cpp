@@ -282,14 +282,14 @@ void contentSinceAtPace(const fs::path &root)
     const auto now = [](const fs::path &file) { return StickDatabaseStamp::fileStamp(file, 100); };
     QuestionPace pace;
     using Since = ContentStamp::Since;
-    check(dbStamp.contentSince(db, now(db), &pace) == Since::Held && library[0].asked == 1,
+    check(dbStamp.contentSince(db, now(db), {}, &pace) == Since::Held && library[0].asked == 1,
           "loop 3, condition 1: the database held, asked once");
-    check(walStamp.contentSince(wal, now(wal), &pace) == Since::Same && library[1].asked == 1,
+    check(walStamp.contentSince(wal, now(wal), {}, &pace) == Since::Same && library[1].asked == 1,
           "loop 3, condition 1: its log asked about for itself, not taken from the database's answer");
     for (int pass = 0; pass < 3; ++pass) {
         clock.now += 25ms;
-        dbStamp.contentSince(db, now(db), &pace);
-        walStamp.contentSince(wal, now(wal), &pace);
+        dbStamp.contentSince(db, now(db), {}, &pace);
+        walStamp.contentSince(wal, now(wal), {}, &pace);
     }
     check(library[0].asked == 1, "loop 3: the held database is not asked about again within 200 ms ("
                                      + std::to_string(library[0].asked) + ")");
@@ -298,13 +298,13 @@ void contentSinceAtPace(const fs::path &root)
     // Let go of at 100 ms; at 125 the old answer still says held, and gives
     // Held, never Same.
     clock.now += 50ms;
-    check(dbStamp.contentSince(db, now(db), &pace) == Since::Held && library[0].asked == 1,
+    check(dbStamp.contentSince(db, now(db), {}, &pace) == Since::Held && library[0].asked == 1,
           "loop 3: let go of within the 200 ms, the old answer gives Held, nothing that would let a step go on");
     pace.askAfresh(pathToUtf8(db));
-    check(dbStamp.contentSince(db, now(db), &pace) == Since::Same && library[0].asked == 2,
+    check(dbStamp.contentSince(db, now(db), {}, &pace) == Since::Same && library[0].asked == 2,
           "loop 3: asked afresh, free by an answer of that moment");
     clock.now += 10ms;
-    dbStamp.contentSince(db, now(db), &pace);
+    dbStamp.contentSince(db, now(db), {}, &pace);
     check(library[0].asked == 3, "loop 3, condition 1: once found free it is asked about every time");
 }
 
