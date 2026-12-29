@@ -35,6 +35,7 @@
 #include "folder_link.hpp"
 #include "names_path.hpp"
 #include "one_time_step.hpp"
+#include "read_stops.hpp"
 #include "scratch_path.hpp"
 #include "whole_stick.hpp"
 
@@ -1863,6 +1864,33 @@ int main()
             }
         }
         assert(readBack);
+
+        // There, but it can't be read: not taken for a record without one,
+        // and no later move writes it anew without the lines it has.
+        const fs::path note = pathFromUtf8(named.path) / ".named-before";
+        const std::string lines = readFile(note);
+        const std::string manifest = readFile(pathFromUtf8(named.path) / ".manifest");
+        const fs::path otherFrom = stick / "Contents" / "New" / "Other.mp3";
+        const fs::path otherTo = stick / "Contents" / "Old" / "Other.mp3";
+        {
+            const seabass::testing::ReadStops stops(note, 3);
+            bool unread = false;
+            for (const auto &r : store.list()) {
+                if (r.id == named.id) {
+                    unread = r.namedBeforeUnread && r.namedBeforeMove.size() == 1 && r.namedBeforeMove.begin()->second.empty();
+                }
+            }
+            assert(unread);
+            std::string said;
+            try {
+                store.recordMoved(named.id, pathToUtf8(otherFrom), pathToUtf8(otherTo), 5, {{"engine", std::nullopt}});
+            } catch (const std::runtime_error &e) {
+                said = e.what();
+            }
+            assert(said.find("could not read the note of the songs") != std::string::npos
+                   && said.find("then save again") != std::string::npos);
+        }
+        assert(readFile(note) == lines && readFile(pathFromUtf8(named.path) / ".manifest") == manifest);
 
         // Left where the save moved it, when told to.
         store.setLeaveOnStick({seabass::application::normalizedPathKey(pathToUtf8(fs::absolute(to)))});

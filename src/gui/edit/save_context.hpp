@@ -605,7 +605,10 @@ public:
     // neither Undo nor a rollback moves another file put at `to` since.
     // Throws when the file at `from` cannot be measured or the record
     // cannot be written, which fails the change before it has moved
-    // anything. `namedBefore`: the libraries that name `to` already (#645).
+    // anything. `namedBefore`: the libraries that name `to` already (#645). A
+    // change that moves a song has to give them: without any, Undo takes the
+    // move for one of an earlier Seabass and moves the song back even where a
+    // newer library lists it. Only a file no library lists may go without.
     void noteMoved(const std::string &from, const std::string &to, const std::string &label,
                    const std::vector<application::LibraryNamingPlace> &namedBefore = {});
     // Renames `file`, whose bytes cannot be read and so cannot be backed

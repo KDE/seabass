@@ -61,8 +61,11 @@ struct BackupRecord
     // ::recordMoved): restoring moves each back.
     std::vector<std::pair<std::string, std::string>> movedPaths;
     // For the second path of those, the libraries that named it before the
-    // move. None for a move noted without them, as by an earlier Seabass.
+    // move. No entry in a record without such a note, as by an earlier
+    // Seabass; an empty one where the note is there and tells of none.
     std::map<std::string, std::vector<LibraryNamingPlace>> namedBeforeMove;
+    // The note is there and could not be read: every entry is empty.
+    bool namedBeforeUnread = false;
     // Defaults to Automatic because that is what a record with nothing
     // recorded actually is: until this field existed, every record in
     // this store was written by a save. See readOrigin() in

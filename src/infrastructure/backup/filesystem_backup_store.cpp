@@ -18,6 +18,7 @@
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/settle_for_put_back.hpp"
 #include "infrastructure/paths/absence_check.hpp"
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/utc_timestamp.hpp"
 #include "infrastructure/whole_file.hpp"
@@ -308,13 +309,24 @@ Manifest readManifest(const fs::path &dir)
     return manifest;
 }
 
-// The lines of NamedBeforeFileName, by the recorded place they are about. One
-// that doesn't read is left out: its library then counts as one that did not
-// name the place, and Undo asks or refuses for it.
-std::map<std::string, std::vector<application::LibraryNamingPlace>> readNamedBefore(const fs::path &dir)
+// NamedBeforeFileName of a record: empty when it is not there, nullopt and
+// `why` when it is and doesn't read, which must not pass for the first.
+std::optional<std::string> namedBeforeText(const fs::path &dir, std::string *why = nullptr)
+{
+    const fs::path file = dir / NamedBeforeFileName;
+    if (infrastructure::lookAt(infrastructure::longPathSafe(file)).notThere()) {
+        return std::string();
+    }
+    return infrastructure::readWholeFile(file, why);
+}
+
+// Its lines, by the recorded place they are about. One that doesn't read is
+// left out: its library then counts as one that did not name the place, and
+// Undo asks or refuses for it.
+std::map<std::string, std::vector<application::LibraryNamingPlace>> readNamedBefore(const std::string &text)
 {
     std::map<std::string, std::vector<application::LibraryNamingPlace>> named;
-    std::istringstream in(infrastructure::readWholeFile(dir / NamedBeforeFileName).value_or(std::string()));
+    std::istringstream in(text);
     std::string line;
     while (std::getline(in, line)) {
         std::vector<std::string> parts;
@@ -1458,8 +1470,16 @@ void FilesystemBackupStore::recordMoved(const std::string &id, const std::string
     }
     manifest.moved.push_back({recordedPathFor(pathFromUtf8(from)), recordedPathFor(pathFromUtf8(to)), sizeBytes});
     if (!namedBefore.empty()) {
-        // Before the manifest: a move that is noted has them.
-        std::string text = infrastructure::readWholeFile(dir / NamedBeforeFileName).value_or(std::string());
+        // Before the manifest: a move that is noted has them. Never written
+        // anew without the lines of the moves before this one.
+        std::string why;
+        std::optional<std::string> before = namedBeforeText(dir, &why);
+        if (!before) {
+            throw std::runtime_error("could not read the note of the songs this save has moved (" + why
+                                     + "), so this one was not moved. Check that the stick is still plugged in and that no "
+                                       "other program uses it, then save again");
+        }
+        std::string text = std::move(*before);
         for (const application::LibraryNamingPlace &library : namedBefore) {
             text += manifest.moved.back().to + '\t' + library.library + '\t'
                 + (library.database ? std::to_string(library.database->size) : std::string()) + '\t'
@@ -1861,8 +1881,17 @@ std::vector<BackupRecord> FilesystemBackupStore::list()
                                            pathToUtf8(resolveRecordedPath(note.to)));
         }
         if (!manifest.moved.empty()) {
-            for (auto &[to, libraries] : readNamedBefore(entry.path())) {
-                record.namedBeforeMove.emplace(pathToUtf8(resolveRecordedPath(to)), std::move(libraries));
+            const std::optional<std::string> text = namedBeforeText(entry.path());
+            record.namedBeforeUnread = !text;
+            if (text) {
+                for (auto &[to, libraries] : readNamedBefore(*text)) {
+                    record.namedBeforeMove.emplace(pathToUtf8(resolveRecordedPath(to)), std::move(libraries));
+                }
+            }
+            if (!text || !text->empty()) {
+                for (const auto &[from, to] : record.movedPaths) {
+                    record.namedBeforeMove.try_emplace(to);
+                }
             }
         }
         records.push_back(std::move(record));

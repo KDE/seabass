@@ -1075,7 +1075,7 @@ static bool writtenSince(const std::optional<application::LibraryNamingPlace::Da
     return std::min(off, Quarter - off) > 2;
 }
 
-std::map<std::string, RestoreBackupsChange::SongTaken> RestoreBackupsChange::songsTakenAway(std::size_t *unknown) const
+std::map<std::string, RestoreBackupsChange::SongTaken> RestoreBackupsChange::songsTakenAway(std::size_t *unknown, bool *noteUnread) const
 {
     const auto isSongThere = [](const std::string &file) {
         return infrastructure::undoComparesByEnds(pathFromUtf8(file), std::numeric_limits<std::uintmax_t>::max())
@@ -1104,6 +1104,9 @@ std::map<std::string, RestoreBackupsChange::SongTaken> RestoreBackupsChange::son
                         ++*unknown;
                     }
                     continue;
+                }
+                if (noteUnread) {
+                    *noteUnread = *noteUnread || record.namedBeforeUnread;
                 }
                 SongTaken song{to, true, {}};
                 for (const application::LibraryNamingPlace &library : named->second) {
@@ -1202,7 +1205,12 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverOtherLibraries(Sav
     namespace fs = std::filesystem;
     m_unread.clear();
     std::size_t unknown = 0;
-    const std::map<std::string, SongTaken> songs = songsTakenAway(&unknown);
+    bool noteUnread = false;
+    const std::map<std::string, SongTaken> songs = songsTakenAway(&unknown, &noteUnread);
+    if (noteUnread) {
+        ctx.log().record("undo: the note of which libraries named the moved songs' places before cannot be read, so every "
+                         "library that lists one counts as newer");
+    }
     if (unknown > 0 && !m_saidUnknown) {
         m_saidUnknown = true;
         ctx.log().record("undo: moves " + std::to_string(unknown) + " song(s) back without a look at the other libraries, the "
@@ -1386,6 +1394,11 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverOtherLibraries(Sav
                 next += QStringLiteral(" To take %1 off the stick everywhere, choose Delete from Stick in Browse.")
                             .arg(one ? QStringLiteral("it") : listedMoved.empty() ? QStringLiteral("them")
                                  : listed.size() == 1 ? QStringLiteral("the first") : QStringLiteral("the first ones"));
+            }
+            if (!listedMoved.empty() && noteUnread) {
+                next += QStringLiteral(" Seabass could not read its note of which libraries knew that place before the save, so "
+                                       "this may be one of them. Close any other program that uses the stick, then press Undo "
+                                       "Last Save again.");
             }
             if (!listedMoved.empty()) {
                 next += QStringLiteral(" To have %1 in the old folder all the same, move %1 there with a file manager. Moved "

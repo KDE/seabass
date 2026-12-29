@@ -76,6 +76,7 @@
 
 #include "engine_change_fixture.hpp"
 #include "fixture_copy.hpp"
+#include "read_stops.hpp"
 #include "scratch_path.hpp"
 // Last: on Windows it brings in windows.h's macros, which the headers
 // above need not meet.
@@ -1987,6 +1988,106 @@ int main(int argc, char **argv)
         const bool oneRefused = told("a OneLibrary made since", one, one.undoOtherLibrary && stays()
             && one.error.contains(QStringLiteral("OneLibrary there uses it")));
         assert(oneRefused);
+        fs::rename(expected, moved);
+
+        // The note of who named the place is there and can't be read: not an
+        // old record. rekordbox lists the song, so Undo refuses, and says to
+        // press again; once it reads, the song goes back.
+        backups = moveBack(both.rows);
+        const auto isTheNote = [](const fs::path &file) -> std::optional<std::size_t> {
+            return file.filename() == ".named-before" ? std::optional<std::size_t>(3) : std::nullopt;
+        };
+        {
+            const seabass::testing::ReadStops stops(isTheNote);
+            const SaveLoopResult unread = undo(backups);
+            const bool noteRefused = told("the note can't be read", unread, unread.undoOtherLibrary && stays()
+                && unread.error.contains(QStringLiteral("could not read its note")));
+            assert(noteRefused);
+        }
+        const SaveLoopResult reads = undo(backups);
+        const bool readsGoes = told("the note reads again", reads, reads.error.isEmpty() && went());
+        assert(readsGoes);
+
+        // Two songs moved back by one save. The second one no library lists,
+        // which Undo doesn't need to know.
+        const fs::path otherMoved = moved.parent_path() / "Another Song.mp3";
+        const fs::path otherExpected = expected.parent_path() / "Another Song.mp3";
+        write(otherMoved, "other bytes");
+        const auto relocate = [&](const fs::path &from, const std::string &to, const std::vector<domain::Track> &rows) {
+            domain::MovedFileFinding finding;
+            finding.expectedPath = to;
+            finding.rows = rows;
+            finding.candidates.push_back({fileAt(from), domain::MovedFileCandidate::Confidence::High, "the same"});
+            return std::make_shared<RelocateMovedFileChange>(finding, finding.candidates[0].file, pathToQString(f.pioneer));
+        };
+        const auto moveTwo = [&] {
+            return save({relocate(moved, both.expectedPath, both.rows),
+                         relocate(otherMoved, pathToUtf8(otherExpected), {row("rekordbox", "9999", pathToUtf8(otherExpected), "Another")})},
+                        pathToQString(f.pioneer), {});
+        };
+        const auto otherIs = [&](const fs::path &there, const fs::path &notThere) {
+            return fs::exists(there) && read(there) == "other bytes" && !fs::exists(notThere);
+        };
+        {
+            // The note can't be read as the second one is added: the save
+            // stops before that song moves, and puts the first one back.
+            const seabass::testing::ReadStops stops(isTheNote);
+            const SaveLoopResult stopped = moveTwo();
+            const bool putBack = told("the note can't be read during the save", stopped,
+                stopped.error.contains(QStringLiteral("could not read the note of the songs")) && went() && otherIs(otherMoved, otherExpected));
+            assert(putBack);
+        }
+        const SaveLoopResult two = moveTwo();
+        const bool twoSaved = told("two songs saved", two, two.error.isEmpty() && stays() && otherIs(otherExpected, otherMoved));
+        assert(twoSaved);
+        engineIs("engine-with");
+        const SaveLoopResult twoRefused = undo(two.backups);
+        const bool bothStay = told("two songs, one of them listed", twoRefused, twoRefused.undoOtherLibrary && stays()
+            && otherIs(otherExpected, otherMoved) && twoRefused.error.contains(name) && !twoRefused.error.contains(QStringLiteral("2 songs")));
+        assert(bothStay);
+        engineIs(nullptr);
+        const SaveLoopResult twoUndone = undo(two.backups);
+        const bool bothGo = told("two songs undone", twoUndone, twoUndone.error.isEmpty() && went() && otherIs(otherMoved, otherExpected));
+        assert(bothGo);
+
+        // One save that made a song and moved another, beside an Engine
+        // library that does not read. Did it name the moved one's place
+        // before, only the new song is asked about and stays; did it not,
+        // both.
+        const fs::path made = f.stick / "Contents" / "New Song.mp3";
+        for (const bool engineNamedIt : {true, false}) {
+            const char *which = engineNamedIt ? "made and moved, Engine named it" : "made and moved, Engine did not name it";
+            std::vector<domain::Track> rows = both.rows;
+            if (engineNamedIt) {
+                rows.push_back(row("engine", engineId, both.expectedPath, "the song"));
+            }
+            engineIs(engineNamedIt ? "engine-with" : "engine-without");
+            const SaveLoopResult mixed = save({std::make_shared<ScriptedChange>("makes", [&](SaveContext &ctx) {
+                                                   ctx.backupOnceRemovable(pathToUtf8(made), "test-made");
+                                                   write(made, "new bytes");
+                                                   return ChangeOutcome::success();
+                                               }),
+                                               relocate(moved, both.expectedPath, rows)},
+                                              pathToQString(f.pioneer), {});
+            const bool mixedSaved = told(which, mixed, mixed.error.isEmpty() && stays() && fs::exists(made));
+            assert(mixedSaved);
+            write(db, std::string(8192, 'x'));
+            const SaveLoopResult question = undo(mixed.backups);
+            const bool mixedAsked = told(which, question, question.undoAsk.size() == 1 && stays() && fs::exists(made)
+                && question.error.contains(engineNamedIt ? QStringLiteral("the song that save copied is used there")
+                                                         : QStringLiteral("the 2 songs that save copied or moved are used there")));
+            assert(mixedAsked);
+            const SaveLoopResult answered = undo(mixed.backups, question.undoAsk);
+            const QString summary = answered.notes.join(QLatin1Char(' '));
+            const bool mixedLeft = told(which, answered, answered.error.isEmpty() && fs::exists(made) && read(made) == "new bytes"
+                && (engineNamedIt ? went() : stays()) && summary.contains(QStringLiteral("One song that save copied stays"))
+                && summary.contains(QStringLiteral("One song that save moved stays")) != engineNamedIt);
+            assert(mixedLeft);
+            fs::remove(made);
+            if (!engineNamedIt) {
+                fs::rename(expected, moved);
+            }
+        }
         std::cout << "case 22 (Undo leaves a song moved back where a newer library lists it) OK\n";
     }
 

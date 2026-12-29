@@ -157,7 +157,9 @@ private:
     };
     // `unknown`: set to how many moved songs are left out, as their record
     // doesn't say which libraries named them (made by an earlier Seabass).
-    std::map<std::string, SongTaken> songsTakenAway(std::size_t *unknown = nullptr) const;
+    // `noteUnread`: set when a record's note of that can't be read. Its songs
+    // then count as named by none, so that a library listing one refuses.
+    std::map<std::string, SongTaken> songsTakenAway(std::size_t *unknown = nullptr, bool *noteUnread = nullptr) const;
     // Refuses while a library on the stick that is not in the records lists a
     // song this undo would remove (#640) or move away (#645): one made since,
     // or changed by another program. One that cannot be read is asked about: after a yes
