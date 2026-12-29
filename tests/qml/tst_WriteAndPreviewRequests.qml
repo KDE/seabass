@@ -140,6 +140,12 @@ TestCase {
         tryCompare(keep, "busy", false, 10000);
     }
 
+    // Asks for the listed backup `name` as its row stands in `rows`.
+    function deleteListed(backups, rows, name) {
+        const row = rows.find(backup => backup.fileName === name);
+        backups.deleteBackup(row.listedPath, row.stamp);
+    }
+
     // A second delete asked for while one runs is done too, and both say
     // so. Deleting was isRunning(), which goes false before the first
     // delete's result is handled: a second delete in that window replaced
@@ -150,8 +156,10 @@ TestCase {
         verify(folder.length > 0, "the backup folder must be made");
         const backups = createTemporaryObject(fullBackupsComponent, testCase, {backupDirectory: folder});
         const deleted = spyComponent.createObject(testCase, {target: backups, signalName: "backupDeleted"});
-        backups.deleteBackup(folder + "/backup-0.zip");
-        backups.deleteBackup(folder + "/backup-1.zip");
+        tryVerify(() => !backups.listing && backups.backups.length === 2, 5000, "the listing lands");
+        const rows = backups.backups;
+        deleteListed(backups, rows, "backup-0.zip");
+        deleteListed(backups, rows, "backup-1.zip");
         tryVerify(() => deleted.count === 2, 5000, "both deletes must be done and said, got " + deleted.count);
         tryVerify(() => !backups.deleting, 2000, "and nothing is deleting after");
     }
@@ -163,15 +171,45 @@ TestCase {
         const folder = controllerFixture.slowBackupFolder(3);
         verify(folder.length > 0, "the backup folder must be made");
         const backups = fullBackupsComponent.createObject(testCase, {backupDirectory: folder});
-        backups.deleteBackup(folder + "/backup-0.zip");
-        backups.deleteBackup(folder + "/backup-1.zip");
-        backups.deleteBackup(folder + "/backup-2.zip");
+        tryVerify(() => !backups.listing && backups.backups.length === 3, 5000, "the listing lands");
+        const rows = backups.backups;
+        deleteListed(backups, rows, "backup-0.zip");
+        deleteListed(backups, rows, "backup-1.zip");
+        deleteListed(backups, rows, "backup-2.zip");
         backups.destroy();
         wait(0);
         tryVerify(() => !stickFixture.exists(folder + "/backup-0.zip")
                   && !stickFixture.exists(folder + "/backup-1.zip")
                   && !stickFixture.exists(folder + "/backup-2.zip"), 5000,
                   "every delete asked for is done");
+    }
+
+    // A backup finished under the name while its delete waited is another
+    // one than the person agreed to delete (#659): it stays, with the page
+    // open and with the page gone.
+    function test_aQueuedDeleteKeepsABackupWrittenSince_data() {
+        return [{tag: "page open", leaves: false}, {tag: "page gone", leaves: true}];
+    }
+    function test_aQueuedDeleteKeepsABackupWrittenSince(data) {
+        const folder = controllerFixture.slowBackupFolder(3);
+        const backups = fullBackupsComponent.createObject(testCase, {backupDirectory: folder});
+        tryVerify(() => !backups.listing && backups.backups.length === 3, 5000, "the listing lands");
+        const rows = backups.backups;
+        deleteListed(backups, rows, "backup-0.zip");
+        deleteListed(backups, rows, "backup-1.zip");
+        deleteListed(backups, rows, "backup-2.zip");
+        verify(stickFixture.writeText(folder + "/backup-1.zip", "a newer backup"));
+        if (data.leaves) {
+            backups.destroy();
+            wait(0);
+        }
+        tryVerify(() => !stickFixture.exists(folder + "/backup-0.zip")
+                  && !stickFixture.exists(folder + "/backup-2.zip"), 5000, "the others go");
+        verify(stickFixture.exists(folder + "/backup-1.zip"), "the newer backup stays");
+        if (!data.leaves) {
+            tryVerify(() => !backups.deleting, 5000);
+            backups.destroy();
+        }
     }
 
     // An analysis of the archive being left does not land under the one

@@ -5,6 +5,7 @@
 #pragma once
 
 #include <QFutureWatcher>
+#include <QList>
 #include <QObject>
 #include <QQmlEngine>
 #include <QString>
@@ -70,7 +71,9 @@ public:
 
     Q_INVOKABLE void refresh();
     // A row is named by its listedPath, here and in vacuumBackup().
-    Q_INVOKABLE void deleteBackup(const QString &listedPath);
+    // `stamp` is the row's own as the person saw it: a file written since is
+    // another backup, and is not deleted (#659).
+    Q_INVOKABLE void deleteBackup(const QString &listedPath, const QString &stamp);
     // Compacts the SQLite databases inside the backup (and drops its dead
     // space): a new archive is written and verified before the old one is
     // replaced, so the backup stays valid throughout.
@@ -109,7 +112,12 @@ private:
     QString m_deletingPath;
     QString m_vacuumingPath;
     // Deletes asked for while one runs, done in turn: each is answered.
-    QStringList m_deleteQueue;
+    struct QueuedDelete
+    {
+        QString listedPath;
+        QString stamp;
+    };
+    QList<QueuedDelete> m_deleteQueue;
     bool m_refreshAgain = false;
     bool m_listing = false;
     QFutureWatcher<QVariantList> m_listWatcher;

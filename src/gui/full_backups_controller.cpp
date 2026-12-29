@@ -15,9 +15,11 @@
 #include "gui/backup_changelog_text.hpp"  // humanBytes, shared with the changelog renderer
 #include <QtConcurrent/QtConcurrentRun>
 
+#include <algorithm>
 #include <exception>
 #include <filesystem>
 #include <string>
+#include <utility>
 
 #include "gui/future_result.hpp"
 #include "gui/qt_path.hpp"
@@ -40,6 +42,17 @@ QString canonical(const QString &path)
         return {};
     }
     return pathToQString(infrastructure::local::canonicalOrAbsolute(pathFromQString(path)));
+}
+
+// Deletes the backup at `listedPath` while it is still the file `stamp` was
+// taken of: the person agreed to that one, and a backup finished under its
+// name since may be a good one (#659).
+application::DeleteStickBackupResult removeListed(const QString &listedPath, const QString &stamp)
+{
+    const fs::path archive = pathFromQString(listedPath);
+    return application::ManageStickBackups::remove(archive, [&] {
+        return !stamp.isEmpty() && application::RestoreStickBackup::fileStamp(archive) == stamp.toStdString();
+    });
 }
 
 }  // namespace
@@ -72,10 +85,10 @@ FullBackupsController::~FullBackupsController()
     // one after the other as they would have been. Each takes the
     // archive's own write lock, so nothing else is writing it meanwhile;
     // one open for browsing is still left alone, as deleteBackup() would.
-    QStringList queued;
-    for (const QString &path : std::as_const(m_deleteQueue)) {
-        if (!isOpen(path)) {
-            queued << path;
+    QList<QueuedDelete> queued;
+    for (const QueuedDelete &asked : std::as_const(m_deleteQueue)) {
+        if (!isOpen(asked.listedPath)) {
+            queued << asked;
         }
     }
     if (!queued.isEmpty()) {
@@ -85,9 +98,9 @@ FullBackupsController::~FullBackupsController()
         // folder again when they are next shown (the backup advisor's
         // reassessAll()), so none of them is left listing a deleted one.
         QThreadPool::globalInstance()->start([queued]() {
-            for (const QString &path : queued) {
+            for (const auto &[path, stamp] : queued) {
                 try {
-                    const auto result = application::ManageStickBackups::remove(pathFromQString(path));
+                    const auto result = removeListed(path, stamp);
                     if (result.status == application::DeleteStickBackupResult::Status::Deleted) {
                         qInfo("Deleted the backup %s, asked for before its page closed.", qUtf8Printable(path));
                     } else {
@@ -169,6 +182,7 @@ void FullBackupsController::refresh()
             // a vacuum or a delete is handed, so it sees the link and
             // refuses (refusalFor in archive_refusal.hpp).
             map["listedPath"] = pathToQString(d.archivePath);
+            map["stamp"] = QString::fromStdString(d.fileStamp);
             map["fileName"] = pathToQString(d.archivePath.filename());
             map["error"] = QString::fromStdString(d.error);
             map["newerVersion"] = d.newerVersion;
@@ -237,7 +251,7 @@ void FullBackupsController::openChangelog(const QString &archivePath)
     QDesktopServices::openUrl(QUrl::fromLocalFile(path));
 }
 
-void FullBackupsController::deleteBackup(const QString &listedPath)
+void FullBackupsController::deleteBackup(const QString &listedPath, const QString &stamp)
 {
     // The path as listed, never resolved: a delete handed the file a link
     // points to would delete that.
@@ -245,8 +259,12 @@ void FullBackupsController::deleteBackup(const QString &listedPath)
         return;
     }
     if (deleting()) {
-        if (listedPath != m_deletingPath && !m_deleteQueue.contains(listedPath)) {
-            m_deleteQueue << listedPath;
+        const auto queued = std::find_if(m_deleteQueue.begin(), m_deleteQueue.end(),
+                                         [&](const QueuedDelete &asked) { return asked.listedPath == listedPath; });
+        if (queued != m_deleteQueue.end()) {
+            queued->stamp = stamp;
+        } else if (listedPath != m_deletingPath) {
+            m_deleteQueue << QueuedDelete{listedPath, stamp};
         }
         return;
     }
@@ -258,8 +276,7 @@ void FullBackupsController::deleteBackup(const QString &listedPath)
     }
     setMessages({}, {});
     m_deletingPath = listedPath;
-    const fs::path archive = pathFromQString(listedPath);
-    m_deleteWatcher.setFuture(QtConcurrent::run([archive]() { return application::ManageStickBackups::remove(archive); }));
+    m_deleteWatcher.setFuture(QtConcurrent::run([listedPath, stamp]() { return removeListed(listedPath, stamp); }));
     emit busyChanged();
 }
 
@@ -287,7 +304,8 @@ void FullBackupsController::onDeleteFinished()
     refresh();
     // One refused (open for browsing) must not strand the rest.
     while (!m_deleteQueue.isEmpty() && !deleting()) {
-        deleteBackup(m_deleteQueue.takeFirst());
+        const QueuedDelete next = m_deleteQueue.takeFirst();
+        deleteBackup(next.listedPath, next.stamp);
     }
 }
 

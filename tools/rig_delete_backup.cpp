@@ -79,6 +79,8 @@ std::string toString(DeleteStickBackupResult::Status status)
         return "Busy";
     case DeleteStickBackupResult::Status::Refused:
         return "Refused";
+    case DeleteStickBackupResult::Status::Changed:
+        return "Changed";
     case DeleteStickBackupResult::Status::Gone:
         return "Gone";
     case DeleteStickBackupResult::Status::Failed:

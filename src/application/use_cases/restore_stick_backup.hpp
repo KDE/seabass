@@ -303,6 +303,7 @@ struct RestorePreview
 struct StickBackupDescription
 {
     std::filesystem::path archivePath;
+    std::string fileStamp;  // RestoreStickBackup::fileStamp(), taken before anything was read
     std::string error;  // non-empty: unreadable, the other fields are unset
     // With `error`: the backup is whole but was written by a newer
     // Seabass (its manifest's format version is unknown here), and
@@ -574,6 +575,9 @@ public:
     // header per database, no entry data), so a listing that shows the
     // figure does not open and parse every archive a second time.
     static StickBackupDescription describe(const std::filesystem::path &archivePath, bool measureVacuum = false);
+    // Size and time of the file at `archivePath`: another one once the
+    // backup was written again. Empty when it cannot be looked at.
+    static std::string fileStamp(const std::filesystem::path &archivePath);
     static std::vector<StickBackupDescription> describeAll(const std::filesystem::path &directory,
                                                            bool measureVacuum = false);
 

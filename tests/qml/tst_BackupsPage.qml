@@ -48,6 +48,7 @@ TestCase {
              trackCount: 1161, playlistCount: 24, isCurrentStick: true},
             {archivePath: "/home/u/Backups/SPARE.zip", listedPath: "/home/u/Backups/SPARE.zip",
              fileName: "SPARE.zip", error: "", label: "SPARE", identifier: "uuid-spare",
+             stamp: "as listed",
              status: "partial-cancelled", createdAt: daysAgo(40), bytes: 3 * 1024 * 1024 * 1024, entries: 200,
              trackCount: -1, playlistCount: -1, isCurrentStick: false},
             {archivePath: "/home/u/Backups/BROKEN.zip", listedPath: "/home/u/Backups/BROKEN.zip",
@@ -70,7 +71,8 @@ TestCase {
             statusMessage: "",
             calls: [],
             refresh: function() { this.calls.push("refresh"); },
-            deleteBackup: function(path) { this.calls.push("delete:" + path); },
+            deleteBackup: function(path, stamp) { this.calls.push("delete:" + path); this.deletedStamp = stamp; },
+            deletedStamp: "",
             vacuumBackup: function(path) { this.calls.push("vacuum:" + path); },
             browsedArchiveFor: function(root) { return root === "/cache/main" ? "/home/u/Backups/MAIN.zip" : ""; },
             isOpen: function(path) { return this.openArchivePaths.indexOf(path) >= 0; },
@@ -242,6 +244,27 @@ TestCase {
         saveScreenshot(page, "manage-backups-delete-confirm");
         dialog.accept();
         verify(page.controller.calls.indexOf("delete:/home/u/Backups/SPARE.zip") >= 0, page.controller.calls.join(","));
+        compare(page.controller.deletedStamp, "as listed", "the backup as the question showed it");
+    }
+
+    // A backup finished under the name while the question was open is not
+    // the one agreed to (#659): it stays, that is said, and the list shows it.
+    function test_realControllerKeepsABackupWrittenSinceItWasListed() {
+        const folder = controllerFixture.slowBackupFolder(1);
+        const file = folder + "/backup-0.zip";
+        const controller = createTemporaryObject(realControllerComponent, testCase, {backupDirectory: folder});
+        tryVerify(() => !controller.listing && controller.backups.length === 1, 10000, "the listing lands");
+        const listed = controller.backups[0];
+        verify(stickFixture.writeText(file, "a newer backup"));
+        controller.deleteBackup(listed.listedPath, listed.stamp);
+        tryVerify(() => !controller.deleting && !controller.listing, 10000);
+        verify(stickFixture.fileExists(file), "the newer backup stays");
+        verify(controller.errorMessage.indexOf("backup-0.zip was written again meanwhile, so it was not deleted.") === 0,
+               controller.errorMessage);
+        verify(controller.backups[0].stamp !== listed.stamp, "and the list was read again");
+        controller.deleteBackup(controller.backups[0].listedPath, controller.backups[0].stamp);
+        tryVerify(() => !controller.deleting, 10000);
+        verify(!stickFixture.fileExists(file), "asked about that one, it goes");
     }
 
     function test_aBackupOpenForBrowsingCannotBeDeleted() {
@@ -369,7 +392,7 @@ TestCase {
             verify(controller.backups[0].archivePath !== link, "listed under the file it points to as well");
             compare(controller.backups[0].deleteRefusal, "This backup is a link to another file, so it is not deleted.");
         }
-        controller.deleteBackup(link);
+        controller.deleteBackup(link, "");
         tryVerify(function() { return !controller.deleting && !controller.listing; }, 10000);
         compare(controller.errorMessage, "This backup is a link to another file, so it is not deleted.");
         verify(controllerFixture.isLink(link), "Delete leaves the link a link");
@@ -417,7 +440,8 @@ TestCase {
             }
         }
         verify(controllerFixture.isLink(made.link), "the link is still a link");
-        controller.deleteBackup(made.real);
+        const real = controller.backups.find(backup => backup.listedPath === made.real);
+        controller.deleteBackup(made.real, real.stamp);
         tryVerify(function() { return !controller.deleting && !controller.listing; }, 10000);
         compare(controller.statusMessage, "Deleted REAL.zip.", controller.errorMessage);
         verify(controllerFixture.isLink(made.link), "only the row asked for goes");

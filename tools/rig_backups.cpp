@@ -272,7 +272,8 @@ Problems refusals(const fs::path &mount, const fs::path &archive, const std::str
     manage.vacuumBackup(pathToQString(archive));
     need(idle(), "vacuum ends");
     after("Vacuum", (manage.errorMessage() + manage.statusMessage()).toStdString());
-    manage.deleteBackup(pathToQString(archive));
+    manage.deleteBackup(pathToQString(archive),
+                        QString::fromStdString(application::RestoreStickBackup::fileStamp(archive)));
     need(idle(), "delete ends");
     after("Delete in Manage Backups", manage.errorMessage().toStdString());
     return out;

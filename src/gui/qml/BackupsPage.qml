@@ -244,7 +244,8 @@ Page {
             + ", from this computer."
         detailText: "The stick itself is not touched. Once deleted, the next backup of that stick copies the whole stick again."
         acceptText: "Delete"
-        onAccepted: root.controller.deleteBackup(confirmDeleteDialog.backup.listedPath)
+        onAccepted: root.controller.deleteBackup(confirmDeleteDialog.backup.listedPath,
+                                                 confirmDeleteDialog.backup.stamp || "")
     }
 
     ColumnLayout {

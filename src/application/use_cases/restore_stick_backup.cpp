@@ -2366,10 +2366,25 @@ bool lacksCatalog(const BackupManifest &manifest)
 
 }  // namespace
 
+std::string RestoreStickBackup::fileStamp(const fs::path &archivePath)
+{
+    std::error_code sizeEc;
+    std::error_code timeEc;
+    const std::uintmax_t size = fs::file_size(archivePath, sizeEc);
+    const fs::file_time_type written = fs::last_write_time(archivePath, timeEc);
+    if (sizeEc || timeEc) {
+        return {};
+    }
+    const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(written.time_since_epoch()).count();
+    return std::to_string(size) + " " + std::to_string(static_cast<long long>(ns));
+}
+
 StickBackupDescription RestoreStickBackup::describe(const fs::path &archivePath, bool measureVacuum)
 {
     StickBackupDescription description;
     description.archivePath = archivePath;
+    // First: a file written while this reads is another one than described.
+    description.fileStamp = fileStamp(archivePath);
     Opened opened;
     // Listing only: read-only, and an unfinished update is listed as the
     // backup it will roll back to rather than as unreadable -- otherwise the
