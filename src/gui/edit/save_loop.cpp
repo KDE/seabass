@@ -546,6 +546,10 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             result.warning = result.warning.isEmpty() ? warning : result.warning + QStringLiteral("; ") + warning;
         }
     }
+    if (!finish.error && result.error.isEmpty() && !ctx.warningsAfterSave().isEmpty()) {
+        const QString skipped = ctx.warningsAfterSave().join(QStringLiteral(" "));
+        result.warning = result.warning.isEmpty() ? skipped : skipped + QStringLiteral(" ") + result.warning;
+    }
     if (finish.error) {
         // Whatever the hooks were committing did not land: report every
         // change as still pending rather than guess which did.

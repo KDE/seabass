@@ -51,6 +51,36 @@ TestCase {
                 comment: "Big room, drop at 1:04", album: "Sounds From The Deep"};
     }
 
+    // Add Cue tells the file shown for the row, so that Save puts the cue
+    // onto no other song, and whether its pad was free on the page (#626).
+    function test_addCueTellsTheFileAndTheFreePad() {
+        const panel = makePanel();
+        const calls = [];
+        panel.addCueController = {
+            statusMessage: "", errorMessage: "", busy: false,
+            addCue: function (format, path, id, positionMs, kind, slot, color, comment, isLoop, loopEndMs, title,
+                              file, padWasFree) {
+                calls.push({slot: slot, file: file, padWasFree: padWasFree});
+            }
+        };
+        const delegate = makeDelegate();
+        delegate.filePath = "/media/MAIN/Contents/Major Tom.mp3";
+        panel.showFor(delegate);
+        panel.pendingPositionMs = 1000;
+        const button = findChild(panel, "addCueButton");
+        verify(button !== null);
+        button.clicked();
+        delegate.cues = [];
+        panel.showFor(delegate);
+        panel.pendingPositionMs = 1000;
+        button.clicked();
+        compare(calls.length, 2);
+        compare(calls[0].slot, 1);
+        compare(calls[0].file, delegate.filePath);
+        verify(!calls[0].padWasFree, "the page shows a cue on pad 1");
+        verify(calls[1].padWasFree);
+    }
+
     // The artist list is built from the track being SHOWN, not the one
     // that was showing before. showFor() assigns trackSourceId first, so
     // refreshing on that property's change read the previous track's

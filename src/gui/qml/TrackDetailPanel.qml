@@ -638,6 +638,7 @@ Pane {
                     }
                 }
                 Button {
+                    objectName: "addCueButton"
                     text: panel.pendingLoopEndMs >= 0 ? "Add Loop" : "Add Cue"
                     enabled: !addCueController.busy
                         && !(panel.pendingLoopEndMs >= 0 && panel.format !== "engine")
@@ -648,7 +649,8 @@ Pane {
                             panel.trackSourceId, panel.pendingPositionMs,
                             isHot ? "hot" : "memory", hotCueNumberSpin.value,
                             isLoop ? "#3daee9" : (isHot ? "#ffcc00" : "#00a5e3"), cueCommentField.text,
-                            isLoop, isLoop ? panel.pendingLoopEndMs : 0, panel.trackTitle);
+                            isLoop, isLoop ? panel.pendingLoopEndMs : 0, panel.trackTitle, panel.trackFilePath,
+                            !panel.trackCues.some((c) => c.kind === "hot" && c.hotCueNumber === hotCueNumberSpin.value));
                     }
                 }
             }

@@ -79,10 +79,14 @@ public:
     // is only honored for format == "engine" and kind == "hot" -- see
     // the .cpp for why rekordbox and OneLibrary loop writes are refused
     // rather than silently downgraded to a point cue. trackTitle is only
-    // for the pending-change description.
+    // for the pending-change description. trackFilePath is the file the page
+    // shows for the row: at Save the cue goes onto no other (#626).
+    // padWasFree: the page shows no cue on that pad, so one found there at
+    // Save is not replaced.
     Q_INVOKABLE void addCue(const QString &format, const QString &path, const QString &sourceId, double positionMs,
                              const QString &kind, int hotCueNumber, const QString &color, const QString &comment,
-                             bool isLoop, double loopEndMs, const QString &trackTitle = QString());
+                             bool isLoop, double loopEndMs, const QString &trackTitle = QString(),
+                             const QString &trackFilePath = QString(), bool padWasFree = false);
 
     // Staged cues for one track, each {changeId, kind, hotCueNumber,
     // positionMs, isLoop, loopEndMs, color, comment}.

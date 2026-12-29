@@ -26,6 +26,7 @@
 #include <QString>
 
 #include <cassert>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -60,6 +61,8 @@ struct Target
     std::string sourceId;
     std::string title;
     int freeSlot = 0;
+    int usedSlot = 0;
+    std::string filePath;
 };
 
 fs::path freshCopy(const std::string &name)
@@ -97,7 +100,7 @@ Target findTarget(const fs::path &pioneerRoot)
         }
         for (int slot = 1; slot <= 8; ++slot) {
             if (!used.count(slot)) {
-                return {track.sourceId, track.title, slot};
+                return {track.sourceId, track.title, slot, *used.begin(), track.filePath};
             }
         }
     }
@@ -128,7 +131,22 @@ std::map<std::string, std::string> snapshot(const fs::path &pioneerRoot)
     return files;
 }
 
-SaveLoopResult addCueThroughSave(const fs::path &pioneerRoot, const Target &target)
+// Where the hot cue on the target's pad is, or -1 without one.
+double padAt(const fs::path &pioneerRoot, const Target &target, int pad)
+{
+    seabass::infrastructure::rekordbox::KaitaiRekordboxReader reader(seabass::pathToUtf8(pioneerRoot));
+    for (const Track &track : reader.readAll()) {
+        for (const CuePoint &cue : track.cues) {
+            if (track.sourceId == target.sourceId && cue.kind == CuePoint::Kind::Hot && cue.hotCueNumber == pad) {
+                return cue.positionMs;
+            }
+        }
+    }
+    return -1;
+}
+
+SaveLoopResult addCueThroughSave(const fs::path &pioneerRoot, const Target &target, const std::string &shownFile = {},
+                                 bool padWasFree = false)
 {
     auto &noProgress = seabass::application::NullProgressReporter::instance();
     CancellationToken token;
@@ -137,7 +155,8 @@ SaveLoopResult addCueThroughSave(const fs::path &pioneerRoot, const Target &targ
     SaveContext ctx(token, noProgress, {}, root, {});
     std::vector<std::shared_ptr<PendingChange>> changes = {std::make_shared<AddCueChange>(
         QStringLiteral("rekordbox"), root, QString::fromStdString(target.sourceId), 1234.0, QStringLiteral("hot"),
-        target.freeSlot, QStringLiteral("#FF0000"), QString(), false, 0.0, QString::fromStdString(target.title))};
+        target.freeSlot, QStringLiteral("#FF0000"), QString(), false, 0.0, QString::fromStdString(target.title),
+        QString::fromStdString(shownFile), padWasFree)};
     return runSaveLoop(changes, ctx);
 }
 
@@ -208,7 +227,38 @@ int main()
         }
     }
 
+    // ---- #626: the row is another song now, or its pad was taken ----------
+    {
+        const fs::path pioneerRoot = freshCopy("seabass_add_cue_another_song");
+        Target target = findTarget(pioneerRoot);
+        assert(target.freeSlot != 0 && target.usedSlot != 0);
+        SaveLoopResult result = addCueThroughSave(pioneerRoot, target, target.filePath + ".another", true);
+        assert(result.error.isEmpty() && result.skippedIds.size() == 1);
+        assert(result.warning.contains(QStringLiteral("is another track now")));
+        assert(padAt(pioneerRoot, target, target.freeSlot) < 0 && "another song's row gets no cue");
+
+        // The page's song, on a pad taken since the page read it.
+        Target taken = target;
+        taken.freeSlot = target.usedSlot;
+        const double before = padAt(pioneerRoot, target, target.usedSlot);
+        assert(before >= 0 && std::abs(before - 1234.0) > 100.0);
+        result = addCueThroughSave(pioneerRoot, taken, target.filePath, true);
+        assert(result.error.isEmpty() && result.skippedIds.size() == 1);
+        assert(result.warning.contains(QStringLiteral("which was free when you added this one")));
+        assert(padAt(pioneerRoot, target, target.usedSlot) == before && "a cue the page did not show stays");
+
+        // One the page showed is replaced, and a free pad is written.
+        result = addCueThroughSave(pioneerRoot, taken, target.filePath, false);
+        assert(result.error.isEmpty() && result.skippedIds.isEmpty() && result.warning.isEmpty());
+        assert(std::abs(padAt(pioneerRoot, target, target.usedSlot) - 1234.0) < 5.0);
+        result = addCueThroughSave(pioneerRoot, target, target.filePath, true);
+        assert(result.error.isEmpty() && result.skippedIds.isEmpty());
+        assert(std::abs(padAt(pioneerRoot, target, target.freeSlot) - 1234.0) < 5.0);
+        std::cout << "case 3 (#626: another song's row and a pad taken meanwhile are left alone) OK\n";
+    }
+
     std::error_code ec;
+    fs::remove_all(seabass::testing::scratchRoot() / "seabass_add_cue_another_song", ec);
     fs::remove_all(seabass::testing::scratchRoot() / "seabass_add_cue_mirror_ok", ec);
     fs::remove_all(seabass::testing::scratchRoot() / "seabass_add_cue_mirror_readonly", ec);
     std::cout << "add_cue_mirror_failure_test passed\n";

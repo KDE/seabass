@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "application/path_key.hpp"
 #include "application/ports/cue_writer.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/save_context.hpp"
@@ -40,7 +41,7 @@ QString formatPosition(double positionMs)
 
 AddCueChange::AddCueChange(QString format, QString path, QString sourceId, double positionMs, QString kind,
                             int hotCueNumber, QString color, QString comment, bool isLoop, double loopEndMs,
-                            QString trackTitle)
+                            QString trackTitle, QString trackFilePath, bool padWasFree)
     : m_format(std::move(format)),
       m_path(std::move(path)),
       m_sourceId(std::move(sourceId)),
@@ -51,7 +52,9 @@ AddCueChange::AddCueChange(QString format, QString path, QString sourceId, doubl
       m_comment(std::move(comment)),
       m_isLoop(isLoop),
       m_loopEndMs(loopEndMs),
-      m_trackTitle(std::move(trackTitle))
+      m_trackTitle(std::move(trackTitle)),
+      m_trackFilePath(std::move(trackFilePath)),
+      m_padWasFree(padWasFree)
 {
 }
 
@@ -141,6 +144,30 @@ ChangeOutcome AddCueChange::apply(SaveContext &ctx)
     }
     if (!track) {
         return ChangeOutcome::failure("This track no longer exists in the library. Rescan and try again.");
+    }
+
+    // The row's number says which row, not which song: a stick prepared
+    // anew, or another one, has another song there (#626).
+    if (!m_trackFilePath.isEmpty() && !track->filePath.empty()
+        && !application::samePath(track->filePath, m_trackFilePath.toStdString())) {
+        ctx.warnAfterSave(QStringLiteral("The cue for %1 was not written: its entry in the library is another track now. "
+                                         "Open Browse Library again and look for the track there.")
+                              .arg(m_trackTitle.isEmpty() ? QStringLiteral("a track") : "\"" + m_trackTitle + "\""));
+        ctx.log().record("add-cue: left track id=" + id + " alone: it was " + m_trackFilePath.toStdString() + " on the page and is "
+                         + track->filePath + " now");
+        return ChangeOutcome::skip();
+    }
+    if (m_padWasFree && m_kind == "hot"
+        && std::any_of(track->cues.begin(), track->cues.end(), [&](const domain::CuePoint &c) {
+               return c.kind == domain::CuePoint::Kind::Hot && c.hotCueNumber == m_hotCueNumber;
+           })) {
+        ctx.warnAfterSave(QStringLiteral("%1 was left alone: it has a cue point on pad %2 now, which was free when you added "
+                                         "this one. Open Browse Library again, look at the track, then choose again.")
+                              .arg(m_trackTitle.isEmpty() ? QStringLiteral("A track") : "\"" + m_trackTitle + "\"",
+                                   QString::number(m_hotCueNumber)));
+        ctx.log().record("add-cue: left track id=" + id + " alone: pad " + std::to_string(m_hotCueNumber)
+                         + " was free when the cue was added and holds one now");
+        return ChangeOutcome::skip();
     }
 
     domain::CuePoint newCue;

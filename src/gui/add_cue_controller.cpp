@@ -80,7 +80,8 @@ void AddCueController::attachSession(const QString &format, const QString &path)
 
 void AddCueController::addCue(const QString &format, const QString &path, const QString &sourceId, double positionMs,
                                const QString &kind, int hotCueNumber, const QString &color, const QString &comment,
-                               bool isLoop, double loopEndMs, const QString &trackTitle)
+                               bool isLoop, double loopEndMs, const QString &trackTitle,
+                               const QString &trackFilePath, bool padWasFree)
 {
     setErrorMessage({});
     setStatusMessage({});
@@ -116,8 +117,16 @@ void AddCueController::addCue(const QString &format, const QString &path, const 
     }
 
     auto change = std::make_unique<AddCueChange>(format, path, sourceId, positionMs, kind, hotCueNumber, color, comment,
-                                                 isLoop, loopEndMs, trackTitle);
+                                                 isLoop, loopEndMs, trackTitle, trackFilePath, padWasFree);
     QString changeId = change->id();
+    // Added again on the pad before Save: the page shows the cue not saved
+    // yet, and the pad on the stick is as free as it was.
+    for (const auto &pending : m_session->pendingChanges()) {
+        const auto earlier = std::dynamic_pointer_cast<const AddCueChange>(pending);
+        if (earlier && earlier->id() == changeId && earlier->padWasFree()) {
+            change->setPadWasFree(true);
+        }
+    }
     QString description = change->description();
     QVariantMap summary = change->summary();
     if (!m_session->stage(std::move(change))) {

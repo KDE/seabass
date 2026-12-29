@@ -15,6 +15,7 @@
 #include <cstdint>
 
 #include <QString>
+#include <QStringList>
 
 #include <functional>
 #include <map>
@@ -384,6 +385,16 @@ public:
     };
     FinishOutcome runFinishHooks(bool ok);
 
+    // Why a change skipped what it was staged for, as a whole sentence: the
+    // summary shows it once the save has gone through.
+    void warnAfterSave(const QString &sentence)
+    {
+        if (!m_warningsAfterSave.contains(sentence)) {
+            m_warningsAfterSave.push_back(sentence);
+        }
+    }
+    const QStringList &warningsAfterSave() const { return m_warningsAfterSave; }
+
     std::vector<UndoableBackup> takeBackups();
 
 private:
@@ -431,6 +442,7 @@ private:
     };
     std::map<std::string, WalDatabase> m_walDatabases;  // normalizedPathKey -> how to fold it
     std::vector<std::function<void(bool)>> m_finishHooks;
+    QStringList m_warningsAfterSave;
     bool m_hooksRan = false;
     std::vector<std::function<void(const AfterCommit &)>> m_afterCommitHooks;
     bool m_afterCommitRan = false;
