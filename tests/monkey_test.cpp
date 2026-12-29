@@ -2124,6 +2124,9 @@ int main(int argc, char **argv)
     testing::sandboxSeabassHome(scratch / "home");
     testing::sandboxSettings(scratch / "config");
     QCoreApplication app(argc, argv);
+    // Tests what a selection stages: the list opens ticked, and stageSelected()
+    // stages it.
+    seabass::gui::RekordboxExportSyncController::setStageByHandForTesting(true);
 
     if (qgetenv("SEABASS_MONKEY_AUDIO") == "1") {
         std::cout << "monkey: track import is not in stage 1 (the fixture carries no audio); skipped\n";

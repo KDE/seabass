@@ -218,6 +218,9 @@ int main(int argc, char **argv)
     testing::sandboxSeabassHome(testing::scratchRoot() / (scratch + "_home"));
     testing::sandboxSettings(testing::scratchRoot() / (scratch + "_config"));
     QCoreApplication app(argc, argv);
+    // Tests what a selection stages: the list opens ticked, and stageSelected()
+    // stages it.
+    seabass::gui::RekordboxExportSyncController::setStageByHandForTesting(true);
     using application::SyncAnalysisPolicy;
     SyncAnalysisPolicy::reset();
     SyncAnalysisPolicy::set(true, false);

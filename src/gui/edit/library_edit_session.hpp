@@ -334,6 +334,13 @@ public:
     // The same for changes a caller made as shared ones (a batch built
     // and inspected before it is staged: stageTrackImport).
     bool stageAll(std::vector<std::shared_ptr<PendingChange>> changes, bool announceRefusal = true);
+    // Whether `owner` may stage now, with everything stageAll() would take or
+    // say for it: the stick's edit lock, or the refusal. For a page whose
+    // tick is the staging: asked before the tick moves.
+    bool prepareToStage(const QString &owner, bool announceRefusal = true);
+    // `changes` in place of everything `owner` has staged, all or none, with
+    // one pendingChanged(). An empty list takes the owner's out.
+    bool replaceAll(const QString &owner, std::vector<std::unique_ptr<PendingChange>> changes);
     Q_INVOKABLE void unstage(const QString &changeId);
     // Same, for taking a batch back out again.
     void unstageAll(const QStringList &changeIds);

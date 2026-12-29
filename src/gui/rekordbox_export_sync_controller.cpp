@@ -1468,22 +1468,6 @@ QString analysisOffPageNote(int tracks, bool grids, bool waveforms)
                    QLatin1String(PreferencesCuesAndGridsName));
 }
 
-// On the page, once a part left out when staged has been switched on: the
-// staged save still copies none of it.
-QString analysisSwitchedOnPageNote(int tracks, bool grids, bool waveforms)
-{
-    const QString copying = grids && waveforms ? QStringLiteral("Copying beat grids and waveforms")
-        : grids                                ? QStringLiteral("Copying beat grids")
-                                               : QStringLiteral("Copying waveforms");
-    const QString parts = grids && waveforms ? QStringLiteral("beat grids and waveforms")
-        : grids                              ? QStringLiteral("beat grids")
-                                             : QStringLiteral("waveforms");
-    const QString which = tracks == 1 ? QStringLiteral("the one track this sync writes to Engine")
-                                      : QStringLiteral("the %1 tracks this sync writes to Engine").arg(tracks);
-    return QStringLiteral("%1 was switched on after this was staged: stage again for %2 to get rekordbox's %3.")
-        .arg(copying, which, parts);
-}
-
 QString tracksWereWritten(int tracks)
 {
     return tracks == 1 ? QStringLiteral("One track was") : QStringLiteral("%1 tracks were").arg(tracks);
@@ -1571,10 +1555,21 @@ private:
     bool m_waveforms;
 };
 
+bool g_stageByHand = false;
+
 }  // namespace
+
+void RekordboxExportSyncController::setStageByHandForTesting(bool byHand)
+{
+    g_stageByHand = byHand;
+    RekordboxExportSyncListModel::setTickedAtOpening(byHand);
+}
 
 RekordboxExportSyncController::RekordboxExportSyncController(QObject *parent) : StagedCueEditController(parent)
 {
+    m_stageSoon.setSingleShot(true);
+    m_stageSoon.setInterval(0);
+    connect(&m_stageSoon, &QTimer::timeout, this, &RekordboxExportSyncController::stageNow);
     // Every count the page shows comes from the rows, and the rows change
     // from many places: an analysis, a tick, an answer, a row leaving once
     // its change landed. The model says so for all of them.
@@ -1605,19 +1600,9 @@ QString RekordboxExportSyncController::analysisOffNote() const
     if (pending == 0 || !application::SyncAnalysisPolicy::experimentalEnabled()) {
         return {};
     }
-    const bool gridsOn = m_analysisLeftOutGrids && application::SyncAnalysisPolicy::copyBeatGrids();
-    const bool waveformsOn = m_analysisLeftOutWaveforms && application::SyncAnalysisPolicy::copyWaveforms();
-    const bool gridsOff = m_analysisLeftOutGrids && !gridsOn;
-    const bool waveformsOff = m_analysisLeftOutWaveforms && !waveformsOn;
-    // Both, when one part was switched on and the other is still off.
-    QStringList said;
-    if (gridsOn || waveformsOn) {
-        said << analysisSwitchedOnPageNote(pending, gridsOn, waveformsOn);
-    }
-    if (gridsOff || waveformsOff) {
-        said << analysisOffPageNote(pending, gridsOff, waveformsOff);
-    }
-    return said.join(QLatin1Char(' '));
+    const bool gridsOff = m_analysisLeftOutGrids && !application::SyncAnalysisPolicy::copyBeatGrids();
+    const bool waveformsOff = m_analysisLeftOutWaveforms && !application::SyncAnalysisPolicy::copyWaveforms();
+    return gridsOff || waveformsOff ? analysisOffPageNote(pending, gridsOff, waveformsOff) : QString();
 }
 
 bool RekordboxExportSyncController::hasBaseline() const
@@ -1737,19 +1722,16 @@ bool RekordboxExportSyncController::proposalEmpty() const
     return m_analysis && m_analysis->proposal.empty();
 }
 
-// The same test stageSelected() answers "nothing to stage" with: no
-// change, nothing left out or offered again, no question decided, and a
-// record already on the stick.
+// The same test stageNow() finds nothing to stage with. Without a record,
+// libraries that match are worth one; otherwise the first comes with the
+// first choice.
 bool RekordboxExportSyncController::canStage() const
 {
     if (!m_analysis) {
         return false;
     }
-    if (!m_analysis->proposal.hasBaseline) {
-        return true;  // the first record is worth staging on its own
-    }
-    const RecordPlan record = recordPlanOf(m_model.rows(), *m_analysis);
-    return record.worthSaving();
+    return (!m_analysis->proposal.hasBaseline && m_analysis->proposal.empty())
+        || recordPlanOf(m_model.rows(), *m_analysis).worthSaving();
 }
 
 // Nothing to write or decide, and the stick has no record yet. One that is
@@ -1883,7 +1865,10 @@ void RekordboxExportSyncController::showKeptOut()
 
 void RekordboxExportSyncController::setKeptOut(int row, bool keptOut)
 {
-    m_model.setKeptOut(row, keptOut);
+    if (mayChoose()) {
+        m_model.setKeptOut(row, keptOut);
+        stageSoon();
+    }
 }
 
 void RekordboxExportSyncController::startAnalysis(bool restart)
@@ -1915,6 +1900,8 @@ void RekordboxExportSyncController::onAnalyzeFinished(RekordboxExportSyncAnalysi
     if (!result.errorMessage.isEmpty()) {
         // Refuse, never fall back: nothing of an earlier analysis stays
         // listed to be staged against a stick it no longer describes.
+        // What is staged stays staged, and is ticked again in the next list.
+        m_choices = chosen;
         m_analysis.reset();
         m_model.clear();
         setErrorMessage(result.errorMessage);
@@ -1941,6 +1928,26 @@ void RekordboxExportSyncController::onAnalyzeFinished(RekordboxExportSyncAnalysi
         }
     }
     emit analysisChanged();
+    LibraryEditSession *s = session();
+    if (g_stageByHand || !s || s->writing()) {
+        return;
+    }
+    if (chosen) {
+        // Staged from the list before this one. Not after a save cut off
+        // half way: Carry On puts that back first, and saves what was staged
+        // for the stick as it was.
+        if (!s->saveFinishesInterruptedFirst()) {
+            stageSoon();
+        }
+        return;
+    }
+    const auto &pending = s->pendingChanges();
+    if (std::any_of(pending.begin(), pending.end(), [this](const auto &change) {
+            return change->owner() == rekordboxExportSyncOwner() && !m_stagedIds.contains(change->id());
+        })) {
+        setStatusMessage(QStringLiteral("What was selected here before is still waiting to be saved. Sync Engine writes "
+                                        "it. Anything you select now replaces it."));
+    }
 }
 
 void RekordboxExportSyncController::reanalyzeAfterUndo()
@@ -1955,6 +1962,12 @@ void RekordboxExportSyncController::onStagedCleared()
 {
     m_stagedIds.clear();
     m_analysisLeftOut.clear();
+    m_choices.reset();
+    if (!g_stageByHand) {
+        // Discarded: a tick with nothing staged for it would say otherwise.
+        m_stageSoon.stop();
+        m_model.selectNone();
+    }
     emit analysisOffNoteChanged();
 }
 
@@ -1974,6 +1987,7 @@ void RekordboxExportSyncController::attachSession()
     if (s != m_connectedSession) {
         m_connectedSession = s;
         connect(s, &LibraryEditSession::saveFinished, this, &RekordboxExportSyncController::onSessionSaveFinished);
+        connect(s, &LibraryEditSession::aboutToSave, this, &RekordboxExportSyncController::onAboutToSave);
         // analysisOffNote counts what the session holds, which another page
         // (a cue unstaged from the track panel) can change too.
         connect(s, &LibraryEditSession::pendingChanged, this,
@@ -2036,6 +2050,15 @@ void RekordboxExportSyncController::onSessionSaveFinished(const QVariantMap &sum
         clearStagedStatusIfNothingStaged();
         emit stagedChanged();
     }
+    if (m_stagedIds.isEmpty()) {
+        m_analysisLeftOut.clear();
+    }
+    if (!g_stageByHand && m_analysis) {
+        m_choices.reset();
+        if (!m_stagedIds.isEmpty()) {
+            m_choices = stillStaged();
+        }
+    }
     m_showKeptOut = false;
     // Not when an undo already asked for it (reanalyzeAfterUndo).
     if (!m_rekordboxPath.isEmpty() && !m_enginePath.isEmpty() && !scanServes(analysisKey())) {
@@ -2047,41 +2070,180 @@ void RekordboxExportSyncController::onSessionSaveFinished(const QVariantMap &sum
     }
 }
 
+RekordboxExportSyncListModel::Choices RekordboxExportSyncController::stillStaged() const
+{
+    RekordboxExportSyncListModel::Choices left;
+    const LibraryEditSession *s = session();
+    const bool recordWaits = s && s->hasChange(RecordRekordboxBaselineChange::idString());
+    std::set<int> answeredByARow;
+    std::set<int> waiting;
+    for (const Row &row : m_model.rows()) {
+        if (!RekordboxExportSyncListModel::writable(row.section) || !row.included) {
+            continue;
+        }
+        const bool staged = m_stagedByKey.count(row.planKey) != 0;
+        if (row.fromConflictUid >= 0) {
+            answeredByARow.insert(row.fromConflictUid);
+            if (staged) {
+                waiting.insert(row.fromConflictUid);
+            }
+        } else if (staged) {
+            left.ticks[row.header.key] = true;
+        }
+    }
+    for (const Row &row : m_model.rows()) {
+        // An answer that writes nothing is in the record alone.
+        if (row.section == Section::Conflicts && !row.resolvedSide.isEmpty()
+            && (waiting.count(row.uid) || (recordWaits && !answeredByARow.count(row.uid)))) {
+            left.answers.emplace(RekordboxExportSyncListModel::conflictsOf(row).front()->header.key,
+                                 row.resolvedSide == QLatin1String("rekordbox"));
+        }
+    }
+    const RekordboxExportSyncListModel::Choices all = m_model.choices();
+    for (const auto &[key, ticked] : all.ticks) {
+        if (!ticked) {
+            left.ticks.emplace(key, false);
+        }
+    }
+    if (recordWaits) {
+        left.keptOut = all.keptOut;
+    }
+    left.waiting = all.waiting;
+    return left;
+}
+
+bool RekordboxExportSyncController::mayChoose()
+{
+    if (g_stageByHand) {
+        return true;
+    }
+    if (busy()) {
+        setErrorMessage("Not changed: the stick is being read. Try again when the list is there.");
+        return false;
+    }
+    if (!m_analysis) {
+        return false;
+    }
+    attachSession();
+    LibraryEditSession *s = session();
+    if (!s) {
+        setErrorMessage("Not changed: this stick's library could not be identified, so nothing can be saved to it. "
+                        "Take the stick out, put it back and open this page again.");
+        return false;
+    }
+    if (s->writing()) {
+        // What runs, and what to do meanwhile: a save in the background
+        // (#371) has no dialog on screen that says it.
+        setErrorMessage(s->writeRefusalText());
+        return false;
+    }
+    if (s->saveFinishesInterruptedFirst()) {
+        setErrorMessage("Not changed: the last save to this stick did not finish. Press Carry On or Undo Last Save "
+                        "first, then choose again.");
+        return false;
+    }
+    if (!s->prepareToStage(rekordboxExportSyncOwner())) {
+        return false;  // the session said why (a lock, a read-only backup, another page)
+    }
+    setErrorMessage({});
+    setStatusMessage({});
+    return true;
+}
+
+void RekordboxExportSyncController::stageSoon()
+{
+    if (!g_stageByHand) {
+        m_stageSoon.start();
+    }
+}
+
+// What is on the page is what is saved: a choice made just now, and what
+// Preferences copies now (#178).
+void RekordboxExportSyncController::onAboutToSave()
+{
+    const LibraryEditSession *s = session();
+    if (g_stageByHand || !s || s->saveFinishesInterruptedFirst()) {
+        return;
+    }
+    const bool copiesMore = !m_analysisLeftOut.empty()
+        && ((m_analysisLeftOutGrids && application::SyncAnalysisPolicy::copyBeatGrids())
+            || (m_analysisLeftOutWaveforms && application::SyncAnalysisPolicy::copyWaveforms()));
+    if (m_stageSoon.isActive() || copiesMore) {
+        stageNow();
+    }
+}
+
 void RekordboxExportSyncController::setIncluded(int row, bool included)
 {
-    m_model.setIncluded(row, included);
+    if (mayChoose()) {
+        m_model.setIncluded(row, included);
+        stageSoon();
+    }
 }
 
 void RekordboxExportSyncController::setSectionIncluded(const QString &section, bool included)
 {
-    if (const auto s = RekordboxExportSyncListModel::sectionFromName(section)) {
+    const auto s = RekordboxExportSyncListModel::sectionFromName(section);
+    if (s && mayChoose()) {
         m_model.setSectionIncluded(*s, included);
+        stageSoon();
+    }
+}
+
+void RekordboxExportSyncController::includeSafe()
+{
+    if (mayChoose()) {
+        m_model.includeSafe();
+        stageSoon();
+    }
+}
+
+void RekordboxExportSyncController::selectNone()
+{
+    if (mayChoose()) {
+        m_model.selectNone();
+        stageSoon();
     }
 }
 
 void RekordboxExportSyncController::resolveConflict(int row, bool rekordboxSide)
 {
-    m_model.resolveConflict(row, rekordboxSide);
+    if (mayChoose()) {
+        m_model.resolveConflict(row, rekordboxSide);
+        stageSoon();
+    }
 }
 
 void RekordboxExportSyncController::clearConflictResolution(int row)
 {
-    m_model.clearResolution(row);
+    if (mayChoose()) {
+        m_model.clearResolution(row);
+        stageSoon();
+    }
 }
 
 void RekordboxExportSyncController::resolveAllConflicts(bool rekordboxSide)
 {
-    m_model.resolveAllConflicts(rekordboxSide);
+    if (mayChoose()) {
+        m_model.resolveAllConflicts(rekordboxSide);
+        stageSoon();
+    }
 }
 
 void RekordboxExportSyncController::keepEngineForTheRest()
 {
-    m_model.resolveAllConflicts(false, true);
+    if (mayChoose()) {
+        m_model.resolveAllConflicts(false, true);
+        stageSoon();
+    }
 }
 
 void RekordboxExportSyncController::clearAllConflictResolutions()
 {
-    m_model.clearAllResolutions();
+    if (mayChoose()) {
+        m_model.clearAllResolutions();
+        stageSoon();
+    }
 }
 
 void RekordboxExportSyncController::unstageAll()
@@ -2192,10 +2354,16 @@ void RekordboxExportSyncController::stageSelected()
     }
     setErrorMessage({});
     setStatusMessage({});
-    // The record of a save is computed from the whole selection, so a
-    // second stage replaces the first rather than adding to it.
-    unstageAll();
+    stageNow();
+}
 
+void RekordboxExportSyncController::stageNow()
+{
+    m_stageSoon.stop();
+    LibraryEditSession *s = session();
+    if (busy() || !m_analysis || !s || s->writing()) {
+        return;
+    }
     const RekordboxExportSyncAnalysis &analysis = *m_analysis;
     const std::vector<Row> &rows = m_model.rows();
 
@@ -2714,8 +2882,14 @@ void RekordboxExportSyncController::stageSelected()
         }
     }
 
-    if (changes.empty() && !record.worthSaving() && analysis.proposal.hasBaseline) {
-        setStatusMessage(QStringLiteral("Nothing is selected, so there is nothing to stage."));
+    if (changes.empty() && !record.worthSaving() && (analysis.proposal.hasBaseline || !analysis.proposal.empty())) {
+        if (s->replaceAll(rekordboxExportSyncOwner(), {})) {
+            m_stagedIds.clear();
+            m_stagedByKey.clear();
+            m_analysisLeftOut.clear();
+            m_model.clearStaged();
+            emit stagedChanged();
+        }
         return;
     }
 
@@ -2753,7 +2927,6 @@ void RekordboxExportSyncController::stageSelected()
             }
         }
     }
-    std::size_t riderCount = 0;
     if (!analysisTracks.empty()) {
         std::vector<std::unique_ptr<PendingChange>> riders;
         for (const auto &track : analysisTracks) {
@@ -2781,7 +2954,6 @@ void RekordboxExportSyncController::stageSelected()
                                                                   options, analysisStaging.probe, engineChanges,
                                                                   riders.empty()));
         }
-        riderCount = riders.size();
         changes.insert(changes.begin() + static_cast<std::ptrdiff_t>(analysisAt),
                        std::make_move_iterator(riders.begin()), std::make_move_iterator(riders.end()));
     }
@@ -2797,7 +2969,6 @@ void RekordboxExportSyncController::stageSelected()
                              analysis.rekordboxPlaylists, analysis.currentSequence, offered, applied, declined,
                              stickRelativeOf, analysis.pathKeyOf, nullptr, analysis.rekordboxTracksMissing());
     next.authorUnknown = analysis.baseline && analysis.baseline->authorUnknown && leavesOpen(rows, record);
-    const int changeCount = static_cast<int>(changes.size() - riderCount);
     std::set<std::string> reusedIds;
     // Who put each track, playlist and entry there (#559).
     domain::settleItemOrigins(next, analysis.baseline ? &*analysis.baseline : nullptr, applied, offered,
@@ -2868,30 +3039,23 @@ void RekordboxExportSyncController::stageSelected()
     for (const auto &change : changes) {
         ids << change->id();
     }
-    if (!s->stageAll(std::move(changes))) {
+    if (!s->replaceAll(rekordboxExportSyncOwner(), std::move(changes))) {
         return;  // the session said why (a lock, a read-only backup, another page)
     }
     m_stagedIds = ids;
     m_analysisLeftOut = std::move(leftOutForPage);
     m_analysisLeftOutGrids = gridsOff;
     m_analysisLeftOutWaveforms = waveformsOff;
+    m_stagedByKey.clear();
+    std::vector<std::pair<std::size_t, QString>> stagedRows;
     for (const RowsOfChange &staged : rowsOfChange) {
         for (std::size_t i : staged.rows) {
             m_stagedByKey[rows[i].planKey] = {staged.id, staged.description};
-            m_model.setStaged(static_cast<int>(i), true, staged.description);
+            stagedRows.emplace_back(i, staged.description);
         }
     }
+    m_model.setStagedRows(stagedRows);
     emit stagedChanged();
-    setStagedStatusMessage(changeCount > 0
-                               ? QStringLiteral("Staged %1 change(s). Press Sync Engine to write them to the stick.")
-                                     .arg(changeCount)
-                                   + (analysisTracks.empty()
-                                          ? QString()
-                                          : QStringLiteral(" The tracks it writes also get rekordbox's %1, as set in "
-                                                           "Preferences.")
-                                                .arg(analysisStaging.partsInWords()))
-                               : QStringLiteral("Staged the record of your choices. Press Sync Engine to write it "
-                                                "to the stick."));
 }
 
 }  // namespace seabass::gui

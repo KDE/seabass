@@ -424,7 +424,7 @@ std::string engineUpdateIntroText(const domain::EngineUpdateProposal &proposal)
     }
     const std::string unread = deletionsUnreadText(proposal);
     return "No earlier record of this stick. What rekordbox has and " + std::string(domain::product_names::kEngineDj)
-           + " lacks is taken as added in rekordbox" + (unread.empty() ? " and is selected" : "") + "; what "
+           + " lacks is taken as added in rekordbox" + (unread.empty() ? " and is offered" : "") + "; what "
            + std::string(domain::product_names::kEngineDj) + " has and rekordbox lacks is left for you to decide. Anything you leave "
            "undecided stays as it is and is asked again next time." + unread;
 }

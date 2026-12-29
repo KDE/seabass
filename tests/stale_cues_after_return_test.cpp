@@ -1442,6 +1442,9 @@ int main(int argc, char **argv)
     testing::sandboxSeabassHome(scratch / "home");
     testing::sandboxSettings(scratch / "config");
     QCoreApplication app(argc, argv);
+    // Tests what a selection stages: the list opens ticked, and stageSelected()
+    // stages it.
+    seabass::gui::RekordboxExportSyncController::setStageByHandForTesting(true);
     if (argc < 2) {
         std::cerr << "usage: stale_cues_after_return_test copies|cleanup|metadata|control|rating|samesave|unreadable|looped|twin|consistency|untouched|exportanswer|exportsync|exportall|timing [fixture]\n";
         return 2;

@@ -486,7 +486,7 @@ void testDeletionsUnread()
                && !p.playlistsToCreate[0].header.forDeletedTrack && "nor is the playlist, which would be made empty");
         const std::string intro = application::engineUpdateIntroText(p);
         assert(intro.find(said) != std::string::npos);
-        assert(intro.find("and is selected") == std::string::npos && "it does not say the opposite as well");
+        assert(intro.find("and is offered") == std::string::npos && "it does not say the opposite as well");
     }
     // With a track Engine has in it, the playlist is wanted all the same.
     {

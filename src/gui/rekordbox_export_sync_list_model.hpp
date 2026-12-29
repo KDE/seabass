@@ -39,6 +39,11 @@ namespace seabass::gui
 // (details), from its own payload and the rows beside it, never from a
 // file: built on demand, for the row the page expands.
 //
+// Nothing is ticked when the list opens (#570): a tick is the person's, and
+// the page stages it at once. includeSafe() ticks what the planner offers
+// and takes nothing out. A row nobody has decided comes along only with what
+// it adds to: a place with its new playlist or its new track.
+//
 // Ticks follow the planner's rules. Rows sharing a key are one item and
 // are ticked together. dependsOn holds both ways: unticking a row unticks
 // every row that depends on it (a playlist's create takes its members
@@ -189,6 +194,7 @@ public:
             No,
             ForTrack,  // offered so (header.untickedWithTrack)
             ForWhatWent,  // it was ticked, and something it needs was unticked
+            Offered,  // the planner's tick (header.checkedByDefault), nobody's yet
         };
         Waits waits = Waits::No;
         // ChangedSinceChosenRole.
@@ -213,6 +219,11 @@ public:
     };
 
     explicit RekordboxExportSyncListModel(QObject *parent = nullptr);
+
+    // The one place that says what is ticked when a list opens: nothing, or
+    // (tests and the rig) all the planner offers.
+    static bool tickedAtOpening();
+    static void setTickedAtOpening(bool ticked);
 
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
     QVariant data(const QModelIndex &index, int role) const override;
@@ -241,6 +252,17 @@ public:
     // deleted (EngineUpdateReason::DeletedBefore), and those that would bring
     // one; and a playlist with nothing else in it.
     void setSectionIncluded(Section section, bool included);
+    // "All the safe ones": every row the planner ticks, but not what takes
+    // something out of Engine, a playlist's order, what "all" of a section
+    // leaves out, and what needs one of those. Rows behind an open conflict
+    // follow its answer. False when nothing changed.
+    bool includeSafe();
+    // How many that are ("safe"), those not ticked yet ("left"), and the rows
+    // left to a tick of their own: "removals" and "orders".
+    QVariantMap safeCounts() const;
+    // Every row as the list opened: no tick, no answer, nothing left out
+    // since. False when nothing was chosen.
+    bool selectNone();
     // Leaves the row's item out until rekordbox changes it, or offers it
     // again. Leaving out unticks it and what needs it; a tick, by hand or for
     // a row that needs it, takes it back in. False where nothing changed or
@@ -259,6 +281,7 @@ public:
         std::map<std::string, bool> ticks;
         std::map<std::string, bool> answers;  // true: rekordbox's side
         std::set<std::string> keptOut;
+        std::set<std::string> waiting;  // to come with what they need
     };
     Choices choices() const;
     void choose(const Choices &choices);
@@ -344,6 +367,8 @@ public:
     int planCount() const override { return static_cast<int>(m_rows.size()); }
     QString planKeyAt(int index) const override;
     void setStaged(int index, bool staged, const QString &description) override;
+    // These rows staged, each with what its change says, and no other.
+    void setStagedRows(const std::vector<std::pair<std::size_t, QString>> &staged);
     void removePlanAt(int index) override;
     void clearStaged() override;
     // The item's key and, for cues, the track they are on: cues are listed
@@ -388,6 +413,18 @@ private:
     // places: those stay offered.
     void tickWhatWaitsFor(const std::vector<std::string> &keys);
     static bool comesBack(const Row &row);
+    // What a row waits for when the list opens.
+    static Row::Waits waitsAtOpening(const Row &row);
+    // Why a row is not one of "the safe ones", for every kind of row.
+    enum class OwnTick
+    {
+        No,
+        TakesOut,
+        Order,
+    };
+    OwnTick needsOwnTick(const Row &row) const;
+    // Whether a row nobody decided comes with `key`, ticked just now.
+    bool comesAlongWith(const Row &row, const std::string &key) const;
 
     // The writable rows by their key and by what they need, as indexes into
     // m_rows. Made when a tick asks, dropped when rows come or go.
@@ -413,8 +450,9 @@ private:
     // The keys no "all" button may tick: the unticked marked rows', those
     // of the rows left out and, by dependsOn, those of the rows a tick of which would bring one.
     // `deletedToo`: also the unticked tracks known to be deleted, what would
-    // bring one, and the playlists only they are in.
-    std::set<std::string> keysLeftOut(bool deletedToo) const;
+    // bring one, and the playlists only they are in. `safeOnly`: also what
+    // needs a tick of its own, and what waits on an open conflict.
+    std::set<std::string> keysLeftOut(bool deletedToo, bool safeOnly = false) const;
     // The conflict row an answered conflict's rows wait on: the answer
     // writes something, none of its rows is ticked, and what it depends on
     // leads to a conflict still open (#128). Null when it waits on none.

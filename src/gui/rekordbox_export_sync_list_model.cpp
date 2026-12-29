@@ -472,6 +472,21 @@ bool RekordboxExportSyncListModel::writable(Section section)
     return false;
 }
 
+namespace
+{
+bool g_tickedAtOpening = false;
+}
+
+bool RekordboxExportSyncListModel::tickedAtOpening()
+{
+    return g_tickedAtOpening;
+}
+
+void RekordboxExportSyncListModel::setTickedAtOpening(bool ticked)
+{
+    g_tickedAtOpening = ticked;
+}
+
 int RekordboxExportSyncListModel::rowCount(const QModelIndex &parent) const
 {
     return parent.isValid() ? 0 : static_cast<int>(m_rows.size());
@@ -899,6 +914,14 @@ void RekordboxExportSyncListModel::setProposal(const domain::EngineUpdateProposa
         assignPlanKey(row);
         m_rows.push_back(std::move(row));
     }
+    if (!tickedAtOpening()) {
+        for (Row &row : m_rows) {
+            if (row.included) {
+                row.included = false;
+                row.waits = waitsAtOpening(row);
+            }
+        }
+    }
     // Held back while the conflicts they depend on are open (#128).
     m_bulk = true;
     const std::set<std::string> open = openConflictKeys();
@@ -1093,6 +1116,56 @@ bool RekordboxExportSyncListModel::comesBack(const Row &row)
     return row.waits != Row::Waits::No && !row.included && !row.changedSinceChosen && !row.keptOut;
 }
 
+RekordboxExportSyncListModel::Row::Waits RekordboxExportSyncListModel::waitsAtOpening(const Row &row)
+{
+    if (row.header.untickedWithTrack) {
+        return Row::Waits::ForTrack;
+    }
+    return row.header.checkedByDefault && !tickedAtOpening() ? Row::Waits::Offered : Row::Waits::No;
+}
+
+RekordboxExportSyncListModel::OwnTick RekordboxExportSyncListModel::needsOwnTick(const Row &row) const
+{
+    if (!row.edit) {
+        return OwnTick::No;
+    }
+    if (row.header.key.rfind("order:", 0) == 0) {
+        return OwnTick::Order;
+    }
+    if (std::holds_alternative<TrackToRemove>(*row.edit) || std::holds_alternative<PlaylistDelete>(*row.edit)) {
+        return OwnTick::TakesOut;
+    }
+    const auto isPlace = [](const Row &of, MembershipEdit::Kind kind) {
+        const auto *place = of.edit ? std::get_if<MembershipEdit>(&*of.edit) : nullptr;
+        return place && place->kind == kind;
+    };
+    if (!isPlace(row, MembershipEdit::Kind::Remove)) {
+        return OwnTick::No;
+    }
+    // Taken out and put back in under one key is a move.
+    const auto &same = rowsOf(row.header.key);
+    return std::any_of(same.begin(), same.end(),
+                       [&](std::size_t at) { return isPlace(visited(at), MembershipEdit::Kind::Add); })
+        ? OwnTick::No
+        : OwnTick::TakesOut;
+}
+
+bool RekordboxExportSyncListModel::comesAlongWith(const Row &row, const std::string &key) const
+{
+    const auto *place = row.edit ? std::get_if<MembershipEdit>(&*row.edit) : nullptr;
+    const bool adds = (place && place->kind == MembershipEdit::Kind::Add)
+        || (row.edit && std::holds_alternative<PlaylistCreate>(*row.edit));
+    if (!adds || needsOwnTick(row) != OwnTick::No) {
+        return false;
+    }
+    const auto &with = rowsOf(key);
+    return std::any_of(with.begin(), with.end(), [this](std::size_t at) {
+        const Row &made = visited(at);
+        return made.included && made.edit
+            && (std::holds_alternative<PlaylistCreate>(*made.edit) || std::holds_alternative<TrackToAdd>(*made.edit));
+    });
+}
+
 void RekordboxExportSyncListModel::tickWhatWaitsFor(const std::vector<std::string> &keys)
 {
     if (!m_links && std::none_of(m_rows.begin(), m_rows.end(), [&keys](const Row &row) {
@@ -1109,7 +1182,10 @@ void RekordboxExportSyncListModel::tickWhatWaitsFor(const std::vector<std::strin
         return std::all_of(rows.begin(), rows.end(), [&](std::size_t at) {
             const Row &row = visited(at);
             const auto &needs = row.header.dependsOn;
-            return row.included || (comesBack(row) && std::all_of(needs.begin(), needs.end(), mayBring));
+            // Nobody decided it: a place brings its track, and no playlist.
+            const bool undecided = row.waits == Row::Waits::Offered
+                && !(row.edit && std::holds_alternative<TrackToAdd>(*row.edit));
+            return row.included || (!undecided && comesBack(row) && std::all_of(needs.begin(), needs.end(), mayBring));
         });
     };
     // What comes back brings what waited for it in turn: a folder its
@@ -1123,6 +1199,9 @@ void RekordboxExportSyncListModel::tickWhatWaitsFor(const std::vector<std::strin
             const auto &needs = row.header.dependsOn;
             if (row.section == Section::Playlists && row.waits == Row::Waits::ForTrack) {
                 continue;  // comes with a track in it; with its folder it would be empty
+            }
+            if (row.waits == Row::Waits::Offered && !comesAlongWith(row, key)) {
+                continue;
             }
             // One by one: a row that waits on an open conflict holds back no
             // other.
@@ -1214,7 +1293,7 @@ void RekordboxExportSyncListModel::applyChangedMarks()
     }
 }
 
-std::set<std::string> RekordboxExportSyncListModel::keysLeftOut(bool deletedToo) const
+std::set<std::string> RekordboxExportSyncListModel::keysLeftOut(bool deletedToo, bool safeOnly) const
 {
     std::set<std::string> keys;
     std::vector<std::string> pending;
@@ -1227,8 +1306,14 @@ std::set<std::string> RekordboxExportSyncListModel::keysLeftOut(bool deletedToo)
         // Not one ticked already, by hand or through a row that needs it.
         const bool deleted = deletedToo && writable(row.section)
             && row.header.reason == domain::EngineUpdateReason::DeletedBefore;
-        if ((row.changedSinceChosen || deleted || row.keptOut) && !row.included) {
+        const bool own = safeOnly && writable(row.section) && needsOwnTick(row) != OwnTick::No;
+        if ((row.changedSinceChosen || deleted || row.keptOut || own) && !row.included) {
             add(row.header.key);
+        }
+    }
+    if (safeOnly) {
+        for (const std::string &key : openConflictKeys()) {
+            add(key);
         }
     }
     // Per playlist only deleted tracks are in: the rows in it not left out.
@@ -1488,10 +1573,14 @@ bool RekordboxExportSyncListModel::setKeptOut(int rowIndex, bool keptOut)
     for (const std::size_t at : rowsOf(key)) {
         Row &row = m_rows[at];
         row.keptOut = keptOut;
-        row.waits = Row::Waits::No;
-        emit dataChanged(index(static_cast<int>(at)), index(static_cast<int>(at)), {KeptOutRole});
+        row.waits = keptOut || tickedAtOpening() ? Row::Waits::No : waitsAtOpening(row);
+        if (!m_bulk) {
+            emit dataChanged(index(static_cast<int>(at)), index(static_cast<int>(at)), {KeptOutRole});
+        }
     }
-    emit countsChanged();
+    if (!m_bulk) {
+        emit countsChanged();
+    }
     return true;
 }
 
@@ -1535,6 +1624,9 @@ RekordboxExportSyncListModel::Choices RekordboxExportSyncListModel::choices() co
             } else if (row.touched) {
                 chosen.ticks[row.header.key] = row.included;
             }
+            if (row.waits == Row::Waits::ForWhatWent && !row.included) {
+                chosen.waiting.insert(row.header.key);
+            }
         }
     }
     return chosen;
@@ -1542,9 +1634,13 @@ RekordboxExportSyncListModel::Choices RekordboxExportSyncListModel::choices() co
 
 void RekordboxExportSyncListModel::choose(const Choices &chosen)
 {
+    // One reset and one count: there may be thousands of them.
+    beginResetModel();
+    m_bulk = true;
     std::vector<std::pair<int, bool>> answers;
     for (const Row &row : m_rows) {
-        if (row.section != Section::Conflicts) {
+        // What a save found changed on the stick waits to be chosen anew.
+        if (row.section != Section::Conflicts || row.changedSinceChosen) {
             continue;
         }
         const auto answer = chosen.answers.find(conflictsOf(row).front()->header.key);
@@ -1562,19 +1658,156 @@ void RekordboxExportSyncListModel::choose(const Choices &chosen)
             rowOf.emplace(m_rows[i].header.key, static_cast<int>(i));
         }
     }
-    // What was unticked first: a tick may bring what it needs.
+    // What was unticked first: a tick may bring what it needs, and brings
+    // nothing the person said no to.
     for (const bool included : {false, true}) {
         for (const auto &[key, ticked] : chosen.ticks) {
-            if (const auto row = rowOf.find(key); ticked == included && row != rowOf.end()) {
-                setIncluded(row->second, included);
+            const auto row = rowOf.find(key);
+            if (ticked != included || row == rowOf.end()
+                || (included && m_rows[static_cast<std::size_t>(row->second)].changedSinceChosen)) {
+                continue;
+            }
+            setIncluded(row->second, included);
+            if (!included) {
+                for (const std::size_t at : rowsOf(key)) {
+                    m_rows[at].waits = Row::Waits::No;
+                    m_rows[at].touched = true;
+                }
+            }
+        }
+        for (const auto &key : chosen.keptOut) {
+            if (const auto row = rowOf.find(key); !included && row != rowOf.end()) {
+                setKeptOut(row->second, true);
             }
         }
     }
-    for (const auto &key : chosen.keptOut) {
-        if (const auto row = rowOf.find(key); row != rowOf.end()) {
-            setKeptOut(row->second, true);
+    for (const auto &key : chosen.waiting) {
+        for (const std::size_t at : rowsOf(key)) {
+            if (Row &row = m_rows[at]; !row.included && !row.keptOut) {
+                row.waits = Row::Waits::ForWhatWent;
+            }
         }
     }
+    m_bulk = false;
+    endResetModel();
+    emit countsChanged();
+}
+
+bool RekordboxExportSyncListModel::includeSafe()
+{
+    const std::set<std::string> leftOut = keysLeftOut(true, true);
+    const auto offered = [this](const Row &row) {
+        return writable(row.section) && row.fromConflictUid < 0 && row.header.checkedByDefault && !row.included
+            && !row.keptOut && needsOwnTick(row) == OwnTick::No;
+    };
+    std::vector<std::string> keys;
+    for (const Row &row : m_rows) {
+        if (offered(row) && !leftOut.count(row.header.key)) {
+            keys.push_back(row.header.key);
+        }
+    }
+    // Behind an open conflict: with its answer, as if ticked and held back.
+    const std::set<std::string> open = openConflictKeys();
+    std::vector<std::string> pending(open.begin(), open.end());
+    std::set<std::string> held;
+    while (!pending.empty()) {
+        const std::string key = std::move(pending.back());
+        pending.pop_back();
+        for (const std::size_t at : rowsNeeding(key)) {
+            Row &row = m_rows[at];
+            if (!row.changedSinceChosen && offered(row)) {
+                row.waits = Row::Waits::ForWhatWent;
+                if (held.insert(row.header.key).second) {
+                    pending.push_back(row.header.key);
+                }
+            }
+        }
+    }
+    bool changed = false;
+    const bool bulk = std::exchange(m_bulk, true);
+    for (const std::string &key : keys) {
+        changed = setKeysIncluded({key}, true) || changed;
+    }
+    m_bulk = bulk;
+    if (changed) {
+        announceIncluded();
+    }
+    return changed;
+}
+
+QVariantMap RekordboxExportSyncListModel::safeCounts() const
+{
+    int safe = 0;
+    int left = 0;
+    int removals = 0;
+    int orders = 0;
+    const std::set<std::string> leftOut = keysLeftOut(true, true);
+    std::set<std::string> orderKeys;
+    for (const Row &row : m_rows) {
+        if (!writable(row.section) || row.fromConflictUid >= 0) {
+            continue;
+        }
+        switch (needsOwnTick(row)) {
+        case OwnTick::TakesOut:
+            ++removals;
+            break;
+        case OwnTick::Order:
+            orders += orderKeys.insert(row.header.key).second ? 1 : 0;
+            break;
+        case OwnTick::No:
+            if (row.header.checkedByDefault && !leftOut.count(row.header.key)) {
+                ++safe;
+                left += row.included ? 0 : 1;
+            }
+            break;
+        }
+    }
+    return {{QStringLiteral("safe"), safe},
+            {QStringLiteral("left"), left},
+            {QStringLiteral("removals"), removals},
+            {QStringLiteral("orders"), orders}};
+}
+
+bool RekordboxExportSyncListModel::selectNone()
+{
+    std::vector<int> answered;
+    bool chosen = false;
+    for (const Row &row : m_rows) {
+        if (row.section == Section::Conflicts && !row.resolvedSide.isEmpty()) {
+            answered.push_back(row.uid);
+        }
+        chosen = chosen || row.included || row.touched || row.keptOut != row.keptOutBefore
+            || (writable(row.section) && row.waits == Row::Waits::ForWhatWent);
+    }
+    if (!chosen && answered.empty()) {
+        return false;
+    }
+    if (!answered.empty()) {
+        beginResetModel();
+    }
+    m_bulk = true;
+    for (const int uid : answered) {
+        clearResolution(rowIndexOfUid(uid));
+    }
+    for (Row &row : m_rows) {
+        if (!writable(row.section)) {
+            continue;
+        }
+        row.included = false;
+        row.touched = false;
+        row.brought = false;
+        row.keptOut = row.keptOutBefore;
+        row.untickedByMark = row.changedSinceChosen;
+        row.waits = row.keptOut ? Row::Waits::No : waitsAtOpening(row);
+    }
+    m_bulk = false;
+    if (!answered.empty()) {
+        endResetModel();
+        emit countsChanged();
+    } else {
+        announceIncluded();
+    }
+    return true;
 }
 
 void RekordboxExportSyncListModel::setSectionIncluded(Section section, bool included)
@@ -1606,7 +1839,8 @@ void RekordboxExportSyncListModel::setSectionIncluded(Section section, bool incl
         // A no to all of it, also to what had gone out with something else,
         // whichever section was cleared first.
         for (Row &row : m_rows) {
-            if (row.section == section && row.waits == Row::Waits::ForWhatWent && !row.untickedByMark) {
+            if (row.section == section && !row.untickedByMark
+                && (row.waits == Row::Waits::ForWhatWent || row.waits == Row::Waits::Offered)) {
                 row.waits = Row::Waits::No;
                 row.touched = true;
             }
@@ -2531,6 +2765,18 @@ void RekordboxExportSyncListModel::setStaged(int index, bool staged, const QStri
     row.staged = staged;
     row.stagedDescription = staged ? description : QString();
     emit dataChanged(this->index(index), this->index(index), {StagedRole, StagedDescriptionRole});
+}
+
+void RekordboxExportSyncListModel::setStagedRows(const std::vector<std::pair<std::size_t, QString>> &staged)
+{
+    clearStaged();
+    for (const auto &[at, description] : staged) {
+        m_rows[at].staged = true;
+        m_rows[at].stagedDescription = description;
+    }
+    if (!staged.empty()) {
+        emit dataChanged(index(0), index(static_cast<int>(m_rows.size()) - 1), {StagedRole, StagedDescriptionRole});
+    }
 }
 
 void RekordboxExportSyncListModel::removePlanAt(int index)

@@ -915,6 +915,9 @@ int main(int argc, char **argv)
     }
 
     QCoreApplication app(argc, argv);
+    // Tests what a selection stages: the list opens ticked, and stageSelected()
+    // stages it.
+    seabass::gui::RekordboxExportSyncController::setStageByHandForTesting(true);
     try {
         if (command == "--pick") {
             return pick(stick);

@@ -266,6 +266,10 @@ goes once the item is answered or declined, or once both libraries agree
 reads the entry as any other declined entry, never takes it for a decline
 and drops it at its next Sync, which then follows 1.0's rule.
 
+An order that differs in a playlist the DJ says was renamed is marked so
+too: the answer settles the name, and the order is offered afterwards,
+unticked, until it is ticked, left out or the same on both sides.
+
 **Decision:** rows Seabass creates keep `pdbImportKey` 0. Stamping the
 pdb sequence would make them look like player imports, which is a lie
 with unmeasured player semantics; the baseline is the provenance.
@@ -285,7 +289,7 @@ intro line saying what it was compared against ("Compared with how this
 stick looked when Seabass last saved it, export 15132" or, on the first
 run, a few sentences saying what and to what: "No earlier record of this
 stick. What rekordbox has and Engine lacks is taken as added in rekordbox
-and is selected; what Engine has and rekordbox lacks is left for you to
+and is offered; what Engine has and rekordbox lacks is left for you to
 decide. Anything you leave undecided stays as it is and is asked again
 next time."; one text for the page and the CLI,
 application::engineUpdateIntroText),
@@ -308,13 +312,37 @@ row with its reason:
 10. Not added: the adds refused because the file is not on the stick
 
 **Decision (first look, 2026-10-09):** conflicts come first, since they
-are the only rows that need an answer before staging. Under the intro a
+are the only rows that need an answer. Under the intro a
 legend says what the three direction chips mean, and the intro and the
 legend fold away while the list scrolls (ScrollCollapse, as Clean Up
 Duplicates). A row opens on a click to say exactly what the save does
 with it, one line each, from the row's own payload (the model's
-`details` role). The button reads "Stage Selected", the counts
-"selected".
+`details` role). The counts read "selected".
+
+**Decision (#570, 2026-12-29):** nothing is ticked when the page opens,
+and a tick is the staging, as on the other pages (#548). Leaving the page
+as it opened asks nothing. After every choice the controller stages the
+whole selection anew, once per turn of the event loop however many rows
+moved, with the record last; a choice the session refuses (a save runs,
+another page's edits wait, the last save was cut off) moves no row and
+says why. "Sync Engine" writes what is counted. The rest is offered
+again: a save settles only what was ticked, answered or left out.
+
+"All the safe ones (N)" ticks what the planner offers. It leaves to a
+tick of its own whatever takes something out of Engine (a track, a
+playlist, a place in one), a playlist's order, what waits on an open
+question, and what "all" leaves out anyway (changed since it was chosen,
+known to be deleted, left out). A sentence on the page counts the removals
+and orders. `needsOwnTick()` in the list model is the one place that
+decides it for each kind of row, and `tickedAtOpening()` the one place
+for what is ticked at opening. "Select None" puts the page back as it
+opened.
+
+A tick brings what the row cannot be written without. Of the rows nobody
+has decided, a new playlist brings what is in it, and a new track its
+places in playlists Engine has, but no new playlist. What a cancelled or
+failed save did not reach stays ticked and staged. Copying switched on in
+Preferences after a tick is staged as the save starts.
 
 Save label "Sync Engine". After the save the badge is gone, because the
 save loop levels the counter and the baseline is recorded.
@@ -324,9 +352,8 @@ no stage and no save. With a baseline it says the stick is in sync.
 Without one it offers "Remember this export", which records the baseline
 through the session's save at once (`rememberExport()`: staged alone and
 saved, backed up as every save is), so the first visit never asks for an
-empty stage and a Save reading "(1)". Stage Selected is disabled, with
-the reason in its tooltip, whenever staging would stage nothing
-(`canStage`). A save that landed whole is the confirmation toast, as on
+empty stage and a Save reading "(1)". Where the libraries differ, a first
+record comes with the first choice, never on its own (#570). A save that landed whole is the confirmation toast, as on
 the other editing pages; a save of the record alone counts no unit, so
 the controller says what it recorded (`recordSaved`).
 
@@ -909,8 +936,8 @@ deletes, track removals, restores to rekordbox, record baseline.
   `readEngineRowProvenance()` for `pdbImportKey` (kept out of
   `domain::Track`, like the analysis state), the baseline and the import
   state, then runs the planner. `setIncluded`, `setSectionIncluded`,
-  `stageSelected()` (honours `dependsOn`: unticking an add unticks its
-  memberships), `resolveConflict(index, rekordboxSide)`.
+  each staging at once (`stageNow()`; `dependsOn` is honoured: unticking an
+  add unticks its memberships), `resolveConflict(index, rekordboxSide)`.
 - `src/gui/engine_update_list_model.{hpp,cpp}`: `QAbstractListModel`
   plus `StagedPlanModel`, modelled on `SyncPlanListModel`. Roles:
   section, kind, title, artist, detail, reason, isConflict, included,

@@ -315,6 +315,9 @@ int main(int argc, char **argv)
     seabass::testing::sandboxSeabassHome(scratch / "home");
     seabass::testing::sandboxSettings(scratch / "config");
     QCoreApplication app(argc, argv);
+    // Tests what a selection stages: the list opens ticked, and stageSelected()
+    // stages it.
+    seabass::gui::RekordboxExportSyncController::setStageByHandForTesting(true);
     testSyncControllerCount();
     testExportControllerCount();
     if (const int failures = testPadCounts(); failures > 0) {

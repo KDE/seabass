@@ -88,6 +88,17 @@
 //     save's ledger both put it first (#490, settleEngineUpdateTwinRows)
 //     (testTwinRowAnswer; argv[2] "twinrow" runs it alone).
 //
+// 26. #570: nothing is ticked when the list opens; "All the safe ones" ticks
+//     what is offered, and no removal, no playlist's order and nothing behind
+//     an open question; what comes along with a tick, on the model, and what
+//     5,000 rows cost (testNothingTickedAtOpening; argv[2] "opening").
+// 27. #570: a tick is the staging, through the page's controller: opening
+//     stages nothing and takes no lock, a tick stages and unticking takes it
+//     back, each choice stages once, a refused tick stays unticked, a save
+//     writes what is counted, and what a cancelled one did not reach stays
+//     ticked and staged (testTickIsStaging; argv[2] "tick").
+// The other cases stage by hand (setStageByHandForTesting).
+//
 // argv[1]: tests/fixtures/anonymized_library.
 
 #include <QCoreApplication>
@@ -307,7 +318,7 @@ void testProposalTicksAndAnswers(const fs::path &fixture)
     assert(controller.currentSequence() == 15132);
     assert(controller.introText()
            == QStringLiteral("No earlier record of this stick. What rekordbox has and Engine DJ lacks is taken as added in "
-                             "rekordbox and is selected; what Engine DJ has and rekordbox lacks is left for you to "
+                             "rekordbox and is offered; what Engine DJ has and rekordbox lacks is left for you to "
                              "decide. Anything you leave undecided stays as it is and is asked again next time."));
     assert(count(controller, "playlists") == FixtureCreates);
     assert(firstRow(controller, Section::Playlists, QStringLiteral("createPlaylist")) >= 0);
@@ -3836,14 +3847,12 @@ void testAnalysisOffSaid(const fs::path &fixture)
             assert(controller.errorMessage().isEmpty());
             assert(controller.analysisOffNote() == stagedThree && "staged again, three");
         }
-        // Beat grids switched on since staging, waveforms still off: both
-        // said.
+        // Beat grids switched on since staging, waveforms still off: only
+        // what is off is said, the rest is staged as the save starts.
         SyncAnalysisPolicy::set(true, false);
         assert(controller.analysisOffNote()
-               == QStringLiteral("Copying beat grids was switched on after this was staged: stage again for the 3 "
-                                 "tracks this sync writes to Engine to get rekordbox's beat grids. 3 tracks this "
-                                 "sync writes to Engine get no waveform from rekordbox, because copying waveforms is "
-                                 "off in Preferences, under Cues & Grids."));
+               == QStringLiteral("3 tracks this sync writes to Engine get no waveform from rekordbox, because "
+                                 "copying waveforms is off in Preferences, under Cues & Grids."));
         SyncAnalysisPolicy::set(false, false);
         assert(testing::sqlExec(stick.db, "UPDATE PerformanceData SET quickCues = substr(quickCues, 1, 14) WHERE "
                                           "trackId = " + engineIds[0] + ";"));
@@ -5757,12 +5766,353 @@ void testDamagedPdbEntry(const fs::path &fixture)
     std::cout << "case 25b (#508: a damaged playlist entry stops Sync, saying so) OK\n";
 }
 
+// As the app runs, for one case: nothing ticked, and every choice stages.
+struct AsTheAppRuns
+{
+    AsTheAppRuns() { RekordboxExportSyncController::setStageByHandForTesting(false); }
+    ~AsTheAppRuns() { RekordboxExportSyncController::setStageByHandForTesting(true); }
+};
+
+// 26.
+void testNothingTickedAtOpening()
+{
+    namespace d = seabass::domain;
+    using Keys = std::set<std::string>;
+    using Clock = std::chrono::steady_clock;
+    const AsTheAppRuns live;
+    const auto header = [](const std::string &key, std::vector<std::string> needs = {}) {
+        d::EngineUpdateItemHeader h;
+        h.key = key;
+        h.dependsOn = std::move(needs);
+        h.checkedByDefault = true;
+        return h;
+    };
+    const auto place = [&](const std::string &key, const std::string &track, d::MembershipEdit::Kind kind,
+                           std::vector<std::string> needs = {}) {
+        d::MembershipEdit m;
+        m.header = header(key, std::move(needs));
+        m.pathKey = track;
+        m.kind = kind;
+        return m;
+    };
+    const auto adds = d::MembershipEdit::Kind::Add;
+    const auto takes = d::MembershipEdit::Kind::Remove;
+    d::EngineUpdateProposal proposal;
+    d::PlaylistCreate create;
+    create.header = header("playlist:7");
+    create.path = "New";
+    proposal.playlistsToCreate.push_back(create);
+    d::TrackToAdd add;
+    add.header = header("track:a");
+    add.pathKey = "a";
+    proposal.tracksToAdd.push_back(add);
+    proposal.membership = {place("member:7:a", "a", adds, {"playlist:7", "track:a"}),
+                           place("member:8:a", "a", adds, {"track:a"}),
+                           place("member:8:b", "b", adds),
+                           place("member:8:c", "c", takes),
+                           place(d::orderItemKey(8), "d", takes),
+                           place(d::orderItemKey(8), "d", adds)};
+    d::TrackToRemove gone;
+    gone.header = header("track:gone");
+    gone.pathKey = "gone";
+    proposal.tracksToRemove.push_back(gone);
+    // One the planner itself leaves to the person (#582): listed with why.
+    d::TrackToRemove unsure;
+    unsure.header = header("track:unsure");
+    unsure.header.checkedByDefault = false;
+    unsure.header.reasonText = "Look before you take it out";
+    unsure.pathKey = "unsure";
+    proposal.tracksToRemove.push_back(unsure);
+
+    RekordboxExportSyncListModel model;
+    const auto fresh = [&] { model.setProposal(proposal, "/stick"); };
+    const auto rowAt = [&](const std::string &key) {
+        for (std::size_t i = 0; i < model.rows().size(); ++i) {
+            if (model.rows()[i].header.key == key) {
+                return static_cast<int>(i);
+            }
+        }
+        assert(false && "no such row");
+        return -1;
+    };
+    const auto ticked = [&] {
+        Keys keys;
+        for (const Row &row : model.rows()) {
+            if (row.included) {
+                keys.insert(row.header.key);
+            }
+        }
+        return keys;
+    };
+    const auto counted = [&](const char *what) { return model.safeCounts().value(QString::fromLatin1(what)).toInt(); };
+
+    fresh();
+    assert(ticked().empty() && model.checkedCount() == 0);
+    std::cout << "  safe " << counted("safe") << ", left " << counted("left") << ", removals " << counted("removals")
+              << ", orders " << counted("orders") << "\n";
+    assert(counted("safe") == 5 && counted("left") == 5);
+    assert(counted("removals") == 3 && counted("orders") == 1);
+
+    const Keys safe{"playlist:7", "track:a", "member:7:a", "member:8:a", "member:8:b"};
+    assert(model.includeSafe() && ticked() == safe);
+    assert(counted("safe") == 5 && counted("left") == 0);
+    assert(!model.includeSafe() && "nothing more to tick");
+    assert(model.rows()[static_cast<std::size_t>(rowAt("track:unsure"))].header.reasonText == "Look before you take it out");
+    assert(model.selectNone() && ticked().empty() && !model.selectNone());
+
+    // A removal and an order are ticked by hand, and stay with the rest.
+    model.setIncluded(rowAt("track:gone"), true);
+    model.setIncluded(rowAt(d::orderItemKey(8)), true);
+    assert(model.includeSafe());
+    Keys all = safe;
+    all.insert({"track:gone", d::orderItemKey(8)});
+    assert(ticked() == all);
+
+    // A new playlist comes with what is in it. A track comes with its places
+    // in the playlists Engine has, and makes no new playlist.
+    fresh();
+    model.setIncluded(rowAt("playlist:7"), true);
+    assert(ticked() == (Keys{"playlist:7", "member:7:a", "track:a"}));
+    fresh();
+    model.setIncluded(rowAt("track:a"), true);
+    assert(ticked() == (Keys{"track:a", "member:8:a"}));
+
+    // Unticked by hand is a no to the row, and not one of the safe ones' way
+    // around it: it is offered with them again.
+    fresh();
+    model.setIncluded(rowAt("member:8:b"), true);
+    model.setIncluded(rowAt("member:8:b"), false);
+    assert(ticked().empty() && counted("left") == 5);
+
+    // Left out, it is no longer one of them, and offered again it is.
+    assert(model.setKeptOut(rowAt("member:8:b"), true) && counted("safe") == 4);
+    assert(model.includeSafe() && !ticked().count("member:8:b"));
+    assert(model.setKeptOut(rowAt("member:8:b"), false) && counted("safe") == 5 && counted("left") == 1);
+
+    // Chosen again in the next list: the same rows, and nothing beside them.
+    fresh();
+    model.setIncluded(rowAt("track:a"), true);
+    model.setIncluded(rowAt("member:8:a"), false);
+    const auto chosen = model.choices();
+    fresh();
+    assert(ticked().empty());
+    model.choose(chosen);
+    assert(ticked() == Keys{"track:a"});
+
+    // 5,000 tracks in one new playlist. What holds on a busy machine is how
+    // many rows are looked at; the time is for whoever reads the log.
+    constexpr int Many = 5000;
+    proposal = {};
+    proposal.playlistsToCreate.push_back(create);
+    for (int i = 0; i < Many; ++i) {
+        const std::string name = std::to_string(i);
+        proposal.membership.push_back(place("member:7:" + name, name, adds, {"playlist:7"}));
+    }
+    fresh();
+    const auto timed = [&](const char *what, const std::function<void()> &act) {
+        const long long before = model.rowsVisitedForTests();
+        const auto start = Clock::now();
+        act();
+        const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count();
+        const long long visits = model.rowsVisitedForTests() - before;
+        std::cout << "  5,000 rows, " << what << ": " << took << " ms, " << visits << " rows looked at\n";
+        assert(visits <= 40LL * Many);
+    };
+    const int one = rowAt("member:7:17");
+    timed("one tick", [&] { model.setIncluded(one, true); });
+    assert(ticked() == (Keys{"playlist:7", "member:7:17"}));
+    timed("untick", [&] { model.setIncluded(one, false); });
+    timed("all the safe ones", [&] { assert(model.includeSafe()); });
+    assert(model.checkedCount() == Many + 1);
+    timed("counting them", [&] { assert(counted("safe") == Many + 1); });
+    timed("select none", [&] { assert(model.selectNone()); });
+    assert(model.checkedCount() == 0);
+    std::cout << "case 26 (#570: nothing ticked at opening; the safe ones are no removal and no order) OK\n";
+}
+
+// Staged by another page.
+class AnotherPages final : public PendingChange
+{
+public:
+    QString id() const override { return QStringLiteral("another-page:edit"); }
+    QString description() const override { return QStringLiteral("an edit of another page"); }
+    QString unit() const override { return QStringLiteral("changes"); }
+    QString owner() const override { return QStringLiteral("another-page"); }
+    QStringList formatsTouched() const override { return {}; }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
+    {
+        return seabass::gui::ChangeOutcome::success();
+    }
+};
+
+// 27.
+void testTickIsStaging(const fs::path &fixture)
+{
+    using Clock = std::chrono::steady_clock;
+    const AsTheAppRuns live;
+    const auto stick = testing::makeEngineChangeStick(fixture, "export_sync_tick_is_staging");
+    testing::giveRowsASampleRate(stick.engine);  // no cues without a rate (#433)
+    RekordboxExportSyncController controller;
+    analyze(controller, stick);
+    assert(controller.errorMessage().isEmpty());
+    LibraryEditSession *session = sessionOf(stick);
+    QSignalSpy staged(session, &LibraryEditSession::pendingChanged);
+    // What a choice stages, staged once.
+    const auto settle = [&](int times = 1) {
+        assert(seabass::tests::waitUntil([&] { return staged.count() >= times; }) && "the choice was staged");
+        QTest::qWait(20);
+        if (staged.count() != times) {
+            std::cerr << "FAIL: staged " << staged.count() << " times, not " << times << "\n";
+        }
+        assert(staged.count() == times);
+        staged.clear();
+        assert(controller.stagedCount() == controller.checkedCount() && "what is counted is what Save writes");
+    };
+
+    // Opened, and left: nothing to ask about.
+    QTest::qWait(50);
+    assert(controller.checkedCount() == 0 && controller.stagedCount() == 0 && !controller.canStage());
+    assert(!session->dirty() && !session->lockHeld() && staged.isEmpty());
+
+    // One tick, and back.
+    const int cue = firstRow(controller, Section::CuesToEngine);
+    assert(cue >= 0);
+    controller.setIncluded(cue, true);
+    assert(session->lockHeld() && "held before the tick moved");
+    settle();
+    assert(included(controller, cue) && controller.checkedCount() == 1);
+    assert(session->pendingCount() == 2 && "the cues and the record");
+    controller.setIncluded(cue, false);
+    settle();
+    assert(!session->dirty() && "nothing left to ask about");
+
+    // All the safe ones in one go, and none.
+    const QVariantMap counts = controller.safeCounts();
+    assert(counts.value("safe").toInt() > FixtureMembership / 2 && counts.value("left") == counts.value("safe"));
+    const auto start = Clock::now();
+    controller.includeSafe();
+    const auto chosen = Clock::now();
+    settle();
+    const auto ms = [](Clock::time_point a, Clock::time_point b) {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(b - a).count();
+    };
+    std::cout << "  " << controller.checkedCount() << " rows ticked in " << ms(start, chosen) << " ms, staged within "
+              << ms(chosen, Clock::now()) << " ms\n";
+    assert(controller.checkedCount() >= counts.value("safe").toInt());
+    assert(controller.safeCounts().value("left").toInt() == 0);
+    for (const Row &row : rowsOf(controller)) {
+        assert(!row.included || !std::holds_alternative<seabass::domain::TrackToRemove>(*row.edit));
+    }
+    // Several choices before the event loop comes round are staged once.
+    controller.selectNone();
+    controller.setIncluded(cue, true);
+    controller.selectNone();
+    settle();
+    assert(controller.checkedCount() == 0 && !session->dirty());
+
+    // Another page's edit waits on this stick: the tick springs back.
+    std::vector<std::unique_ptr<PendingChange>> others;
+    others.push_back(std::make_unique<AnotherPages>());
+    assert(session->stageAll(std::move(others)));
+    staged.clear();
+    QSignalSpy conflict(session, &LibraryEditSession::editorConflict);
+    controller.setIncluded(cue, true);
+    controller.includeSafe();
+    QTest::qWait(20);
+    assert(conflict.count() == 2 && "and it is said");
+    assert(controller.checkedCount() == 0 && controller.stagedCount() == 0 && staged.isEmpty());
+    session->unstageAll({QStringLiteral("another-page:edit")});
+    staged.clear();
+
+    // A save cancelled after the first of two: the second is still ticked,
+    // and staged, in the list read afterwards.
+    int second = -1;
+    for (std::size_t i = static_cast<std::size_t>(cue) + 1; i < rowsOf(controller).size() && second < 0; ++i) {
+        if (rowsOf(controller)[i].section == Section::CuesToEngine) {
+            second = static_cast<int>(i);
+        }
+    }
+    assert(second >= 0);
+    controller.setIncluded(cue, true);
+    controller.setIncluded(second, true);
+    settle();
+    assert(session->pendingCount() == 3);
+    const std::set<std::string> both{rowsOf(controller)[static_cast<std::size_t>(cue)].header.key,
+                                     rowsOf(controller)[static_cast<std::size_t>(second)].header.key};
+    const auto waiting = session->pendingChanges();
+    std::vector<std::unique_ptr<PendingChange>> stopped;
+    for (std::size_t i = 0; i < waiting.size(); ++i) {
+        stopped.push_back(std::make_unique<Forwarded>(waiting[i], i == 0));
+    }
+    assert(session->replaceAll(QStringLiteral("rekordbox-export-sync"), std::move(stopped)));
+    QVariantMap summary = saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &c) {
+        s->save();
+        assert(s->writing());
+        // Refused while it writes, and said why.
+        const int before = c.checkedCount();
+        c.selectNone();
+        assert(c.checkedCount() == before && !c.errorMessage().isEmpty());
+    });
+    assert(summary.value("cancelled").toBool() && summary.value("written").toInt() == 1);
+    assert(seabass::tests::waitUntil([&] { return controller.stagedCount() == 1; }));
+    assert(controller.checkedCount() == 1 && session->dirty());
+    for (const Row &row : rowsOf(controller)) {
+        assert(!row.included || both.count(row.header.key));
+    }
+
+    // Saved, a tick made just before Save with it: the event loop had not
+    // come round.
+    const int place = firstRow(controller, Section::Membership);
+    assert(place >= 0);
+    controller.setIncluded(place, true);
+    const int ticked = controller.checkedCount();
+    assert(ticked >= 2 && controller.stagedCount() == 1);
+    const std::string late = rowsOf(controller)[static_cast<std::size_t>(place)].header.key;
+    summary = saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
+    assert(summary.value("error").toString().isEmpty() && !summary.value("cancelled").toBool());
+    assert(summary.value("written").toInt() == summary.value("total").toInt());
+    QTest::qWait(50);
+    assert(!keysListed(controller).count(late) && "written with it");
+    assert(controller.checkedCount() == 0 && !session->dirty() && "and nothing is ticked anew");
+
+    // Copying switched on after the tick: the save copies (#178). What the
+    // switch says is read as the save starts.
+    {
+        using seabass::application::SyncAnalysisPolicy;
+        SyncAnalysisPolicy::set(false, false);
+        SyncAnalysisPolicy::setExperimentalEnabled(true);
+        staged.clear();
+        // Until one is of a track rekordbox analysed.
+        for (std::size_t i = 0; i < rowsOf(controller).size() && controller.analysisOffNote().isEmpty(); ++i) {
+            if (rowsOf(controller)[i].section == Section::CuesToEngine && !rowsOf(controller)[i].included) {
+                controller.setIncluded(static_cast<int>(i), true);
+                settle();
+            }
+        }
+        assert(!controller.analysisOffNote().isEmpty() && "the fixture has such a track left");
+        const auto idsNow = [&] { return session->pendingIds(); };
+        const QStringList before = idsNow();
+        SyncAnalysisPolicy::set(true, true);
+        assert(controller.analysisOffNote().isEmpty());
+        emit session->aboutToSave();
+        std::cout << "  copying switched on: " << before.size() << " changes, then " << idsNow().size() << "\n";
+        assert(idsNow().size() > before.size() && "the copying is staged with it");
+        SyncAnalysisPolicy::reset();
+    }
+    // Discarded: the ticks go with it.
+    session->discard();
+    assert(controller.checkedCount() == 0 && controller.stagedCount() == 0 && !session->dirty());
+    std::cout << "case 27 (#570: a tick is the staging, a save writes what is ticked and offers the rest again) OK\n";
+}
+
 std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::path &fixture)
 {
     std::vector<std::pair<std::string, std::function<void()>>> cases{
         {"testOrderAndDetails", [&] { testOrderAndDetails(); }},
         {"testWaitingAnswers", [&] { testWaitingAnswers(); }},
         {"testPlacesFollowTheirTrack", [&] { testPlacesFollowTheirTrack(); }},
+        {"testNothingTickedAtOpening", [&] { testNothingTickedAtOpening(); }},
+        {"testTickIsStaging", [&] { testTickIsStaging(fixture); }},
         {"testChangedSinceChosen", [&] { testChangedSinceChosen(); }},
         {"testMetadataWords", [&] { testMetadataWords(); }},
         {"testProposalTicksAndAnswers", [&] { testProposalTicksAndAnswers(fixture); }},
@@ -5856,6 +6206,9 @@ int main(int argc, char **argv)
     testing::sandboxSeabassHome(scratch / "home");
     testing::sandboxSettings(scratch / "config");
     QCoreApplication app(argc, argv);
+    // Tests what a selection stages: the list opens ticked, and stageSelected()
+    // stages it.
+    seabass::gui::RekordboxExportSyncController::setStageByHandForTesting(true);
 
     // One case alone, for a quick red/green run (argv[2]: a to f of
     // 14, or "waiting" for 15).
@@ -5880,6 +6233,14 @@ int main(int argc, char **argv)
         if (which == "waiting") {
             testWaitingAnswers();
             testPlacesFollowTheirTrack();
+            return 0;
+        }
+        if (which == "opening") {
+            testNothingTickedAtOpening();
+            return 0;
+        }
+        if (which == "tick") {
+            testTickIsStaging(fixture);
             return 0;
         }
         if (which == "marked") {

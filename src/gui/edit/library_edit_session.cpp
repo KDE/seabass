@@ -901,16 +901,6 @@ bool LibraryEditSession::stageAll(std::vector<std::shared_ptr<PendingChange>> ch
     if (changes.empty()) {
         return false;
     }
-    if (m_writing) {
-        if (announceRefusal) {
-            emit writeRefused(writeRefusalText());
-        }
-        return false;
-    }
-    if (editsBrowsedBackup()) {
-        m_registry->reportReadOnlyRefusal(m_libraryId, m_stickLabel);
-        return false;
-    }
     // The owner comes from the first change there actually is. stage()
     // refuses a null change outright, and this has to refuse the same
     // way: fronting the batch with a null one used to dereference it, and
@@ -921,17 +911,8 @@ bool LibraryEditSession::stageAll(std::vector<std::shared_ptr<PendingChange>> ch
     if (first == changes.end()) {
         return false;
     }
-    const QString owner = (*first)->owner();
-    if (ownerRefused(owner)) {
-        emit editorConflict(m_editorOwner, owner);
+    if (!prepareToStage((*first)->owner(), announceRefusal)) {
         return false;
-    }
-    if (!acquireLock()) {
-        return false;
-    }
-    // As in stage(): the stick the page just read is this one.
-    if (m_stickIdentity.isEmpty()) {
-        m_stickIdentity = m_registry->strongStickIdentityAt(stickRoot());
     }
     const bool wasDirty = dirty();
     std::erase(changes, nullptr);
@@ -945,6 +926,64 @@ bool LibraryEditSession::stageAll(std::vector<std::shared_ptr<PendingChange>> ch
         emit stateChanged();
         m_registry->sessionStateChanged();
     }
+    return true;
+}
+
+bool LibraryEditSession::prepareToStage(const QString &owner, bool announceRefusal)
+{
+    if (m_writing) {
+        if (announceRefusal) {
+            emit writeRefused(writeRefusalText());
+        }
+        return false;
+    }
+    if (editsBrowsedBackup()) {
+        m_registry->reportReadOnlyRefusal(m_libraryId, m_stickLabel);
+        return false;
+    }
+    if (ownerRefused(owner)) {
+        emit editorConflict(m_editorOwner, owner);
+        return false;
+    }
+    if (!acquireLock()) {
+        return false;
+    }
+    // As in stage(): the stick the page just read is this one.
+    if (m_stickIdentity.isEmpty()) {
+        m_stickIdentity = m_registry->strongStickIdentityAt(stickRoot());
+    }
+    return true;
+}
+
+bool LibraryEditSession::replaceAll(const QString &owner, std::vector<std::unique_ptr<PendingChange>> changes)
+{
+    std::erase(changes, nullptr);
+    const auto owned = [&owner](const auto &c) { return c->owner() == owner; };
+    if (changes.empty() && std::none_of(m_changes.begin(), m_changes.end(), owned)) {
+        releaseLockIfUnneeded();
+        return true;
+    }
+    if (!prepareToStage(owner)) {
+        return false;
+    }
+    const bool wasDirty = dirty();
+    std::erase_if(m_changes, owned);
+    if (!changes.empty()) {
+        std::vector<std::shared_ptr<PendingChange>> placed;
+        placed.reserve(changes.size());
+        for (auto &change : changes) {
+            m_stagedAgainIds.erase(change->id());
+            placed.push_back(std::move(change));
+        }
+        place(m_changes, std::move(placed));
+    }
+    updateOwner();
+    emit pendingChanged();
+    if (dirty() != wasDirty) {
+        emit stateChanged();
+        m_registry->sessionStateChanged();
+    }
+    releaseLockIfUnneeded();
     return true;
 }
 

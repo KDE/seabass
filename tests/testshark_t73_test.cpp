@@ -27,7 +27,7 @@
 //           And one row of the 24 alone, the others only unticked: the next
 //           analysis has the other 23 again (#570).
 // insync    The libraries match (#97). With the record at 128: nothing to
-//           stage or save, Stage Selected not offered, nothing staged by
+//           stage or save, nothing to select offered, nothing staged by
 //           a press. Without a record: "Remember this export" records
 //           export 128 through the session's save, backed up, with
 //           nothing left staged, and says what it recorded; the page then
@@ -1981,19 +1981,17 @@ void testAnalysisOff()
                                  "because copying beat grids and waveforms is off in Preferences, under Cues & Grids."));
         off = stateOf(run.stick);
     }
-    // Staged with both off, then switched on before the save: the staged
-    // save still copies nothing, the page says to stage again, and the
-    // summary never says copying is off.
+    // Staged by hand with both off, then switched on before the save: the
+    // staged save still copies nothing, the page no longer says it is off,
+    // and nor does the summary. (The page stages again as its save starts:
+    // rekordbox_export_sync_controller_test 27.)
     {
         RekordboxExportSyncController controller;
         AnalysisRun run = runSyncWith("t73_analysis_on_after_staging", std::make_pair(false, false), false, false,
                                       controller, true, [] { SyncAnalysisPolicy::set(true, true); });
         assert(ridersIn(run.pending) == 0);
         std::cout << "  page at the save: \"" << run.offNoteAtSave.toStdString() << "\"\n";
-        assert(run.offNoteAtSave
-               == QStringLiteral("Copying beat grids and waveforms was switched on after this was staged: stage "
-                                 "again for the 4 tracks this sync writes to Engine to get rekordbox's beat grids "
-                                 "and waveforms."));
+        assert(run.offNoteAtSave.isEmpty());
         const QString notes = run.summary.value("notes").toString();
         assert(notes
                == QStringLiteral("4 tracks were written to Engine without rekordbox's beat grid and waveform, "
@@ -7561,6 +7559,9 @@ int main(int argc, char **argv)
     testing::sandboxSeabassHome(scratch / "home");
     testing::sandboxSettings(scratch / "config");
     QCoreApplication app(argc, argv);
+    // Tests what a selection stages: the list opens ticked, and stageSelected()
+    // stages it.
+    seabass::gui::RekordboxExportSyncController::setStageByHandForTesting(true);
 
     if (which == "fixture") {
         testFixture();

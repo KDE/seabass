@@ -17,7 +17,7 @@ import "common/SaveSummary.js" as SaveSummary
 // three directions mean (folded away while the list scrolls, as Clean Up
 // Duplicates' header is), the counts and the controls that act on the
 // list, then the list, one section per kind of change, the conflicts
-// first: they are the only rows that need an answer before staging. A
+// first: they are the only rows that need an answer. A
 // section heads its rows with a section-wide checkbox; a row has its own,
 // its direction, what it is and why, and opens on a click to say exactly
 // what the save does with it (the model's details). A conflict has no
@@ -26,13 +26,12 @@ import "common/SaveSummary.js" as SaveSummary
 // selected rows of their own sections. Engine's own, the playlists only
 // Engine has and the refused adds are listed and never written.
 //
-// Selecting is not staging. "Stage Selected" hands the selected rows to
-// the controller (stageSelected), which stages them as one batch with the
-// record of this save last; the floating "Sync Engine" writes that batch.
-// The host's Save only shows once something is staged, so the page cannot
-// stage on its press; staging again replaces the batch. There is no
-// per-row Unstage: the record is computed from the whole selection
-// (see RekordboxExportSyncController), so only all of it can go back.
+// Nothing is selected when the page opens, and leaving it then asks
+// nothing (#570). Selecting is the staging: the controller stages the whole
+// selection anew after every choice, with the record of this save last,
+// and the floating "Sync Engine" writes it. What is not selected is offered
+// again at the next sync; "Leave Out" on a row keeps it out. A choice the
+// session refuses changes nothing, and the box springs back.
 //
 // The list can hold a few thousand rows, so a row is one light delegate
 // for every kind, built only while it is in view.
@@ -364,6 +363,25 @@ Page {
 
     readonly property bool idle: !root.controller.busy && !root.controller.writing
 
+    // A hand-built controller (the QML tests') may not have the counts.
+    readonly property var safeCounts: root.controller.safeCounts ?? ({})
+    // What "All the safe ones" leaves for a look at each row.
+    function ownTickText() {
+        const removals = root.safeCounts.removals ?? 0;
+        const orders = root.safeCounts.orders ?? 0;
+        const parts = [];
+        if (removals > 0) {
+            parts.push(removals === 1 ? "1 removal" : removals + " removals");
+        }
+        if (orders > 0) {
+            parts.push(orders === 1 ? "the order of 1 playlist" : "the order of " + orders + " playlists");
+        }
+        if (parts.length === 0) {
+            return "";
+        }
+        return " \"All the safe ones\" leaves out " + parts.join(" and ") + ": select those yourself.";
+    }
+
     function directionColor(direction) {
         if (direction === "to Engine") {
             return Theme.accent;
@@ -518,6 +536,20 @@ Page {
                         text: root.controller.introText
                     }
 
+                    // What Save does with the rows, and what "All the safe
+                    // ones" leaves to the person: the same whatever is
+                    // selected, so nothing moves with a tick.
+                    Label {
+                        textFormat: Text.PlainText
+                        objectName: "selectionLabel"
+                        Layout.fillWidth: true
+                        visible: root.controller.analyzed && !root.controller.proposalEmpty
+                        wrapMode: Text.WordWrap
+                        color: Theme.textMuted
+                        text: "Sync Engine writes what you select. The rest stays as it is and is offered again at the "
+                            + "next sync." + root.ownTickText()
+                    }
+
                     // What the chips say, one line each, the chip as rows
                     // show it.
                     Repeater {
@@ -574,13 +606,6 @@ Page {
                     label: "conflicts"
                     valueColor: root.controller.conflictCount > 0 ? Theme.conflictText : Theme.text
                 }
-                Figure {
-                    objectName: "stagedFigure"
-                    Layout.leftMargin: Theme.rowSpacing
-                    value: root.controller.stagedCount
-                    label: "staged"
-                    valueColor: root.controller.stagedCount > 0 ? Theme.warnText : Theme.text
-                }
                 Label {
                     id: cuesLink
                     objectName: "syncCuePointsLink"
@@ -613,51 +638,52 @@ Page {
                     ToolTip.text: "Revert the last save: restores every file it touched to what it was before"
                     onClicked: root.controller.undoLastOperation()
                 }
+                // Neither while the libraries match: there is nothing to
+                // select then (#97). They keep their places and widths
+                // whatever is selected.
                 Button {
-                    objectName: "unstageAllButton"
-                    text: "Unstage All"
-                    visible: root.controller.stagedCount > 0
-                    enabled: root.idle
+                    objectName: "selectNoneButton"
+                    text: "Select None"
+                    visible: !root.controller.proposalEmpty
+                    enabled: root.idle && (root.controller.canStage === true || root.ownBatchStaged)
                     ToolTip.visible: hovered
-                    ToolTip.text: "Take everything staged here back out of the changes to save"
-                    onClicked: root.controller.unstageAll()
+                    ToolTip.text: "Take back every selected row, every answer and every Leave Out chosen here"
+                    onClicked: root.controller.selectNone()
                 }
-                // Not offered while the libraries match: there is nothing
-                // to stage then (#97). Disabled while nothing is selected
-                // and nothing would be recorded, and says why on hover: a
-                // disabled control gets no hover events of its own, so the
+                // A disabled control gets no hover events of its own, so the
                 // handler sits on the slot around it (as BackBreadcrumb's).
                 Item {
-                    id: stageSlot
-                    objectName: "stageSlot"
+                    id: safeSlot
+                    objectName: "safeSlot"
                     visible: !root.controller.proposalEmpty
-                    implicitWidth: stageButton.implicitWidth
-                    implicitHeight: stageButton.implicitHeight
-                    readonly property bool tipShown: stageHover.hovered
+                    implicitWidth: safeButton.implicitWidth
+                    implicitHeight: safeButton.implicitHeight
+                    readonly property bool tipShown: safeHover.hovered
                     Button {
-                        id: stageButton
-                        objectName: "stageButton"
+                        id: safeButton
+                        objectName: "safeButton"
                         anchors.fill: parent
                         highlighted: true
-                        text: root.controller.stagedCount > 0 ? "Stage Selected Again" : "Stage Selected"
-                        readonly property bool nothingToStage: root.controller.analyzed
-                            && root.controller.canStage !== true
-                        enabled: root.idle && root.controller.analyzed && !stageButton.nothingToStage
-                        readonly property string tip: stageButton.nothingToStage
-                            ? "Nothing is selected. Tick the rows to stage, or answer a conflict."
-                            : "Stage every selected row, and the record of what was left, as one batch; "
-                              + "Sync Engine writes it. Staging again replaces the batch."
-                        ToolTip.visible: stageHover.hovered
-                        ToolTip.text: stageButton.tip
-                        onClicked: root.controller.stageSelected()
+                        readonly property int safe: root.safeCounts.safe ?? 0
+                        readonly property int left: root.safeCounts.left ?? 0
+                        text: "All the safe ones (" + safeButton.safe + ")"
+                        enabled: root.idle && safeButton.left > 0
+                        readonly property string tip: safeButton.left > 0
+                            ? "Select everything that takes nothing out of " + FormatLabels.label("engine")
+                              + " and needs no answer from you"
+                            : safeButton.safe > 0 ? "All of them are selected"
+                            : "There is none. Look at each row and select what you want, or answer a conflict"
+                        ToolTip.visible: safeHover.hovered
+                        ToolTip.text: safeButton.tip
+                        onClicked: root.controller.includeSafe()
                     }
-                    HoverHandler { id: stageHover }
+                    HoverHandler { id: safeHover }
                 }
             }
 
             // The libraries match and the stick has no record yet: the record
             // is what the next sync compares against, so it gets a button of
-            // its own that saves it at once, not an empty stage and a Save
+            // its own that saves it at once, not a Save of nothing
             // (#97). An older one moves on with any save on the stick (#451).
             RowLayout {
                 objectName: "rememberRow"
@@ -833,8 +859,8 @@ Page {
             wrapMode: Text.WordWrap
             Layout.fillWidth: true
         }
-        // Staged with copying rekordbox's analysis switched off: how many of
-        // the tracks still staged get none of it, and where the switch is;
+        // Selected with copying rekordbox's analysis switched off: how many
+        // of the tracks to be written get none of it, and where the switch is;
         // read again whenever a switch changes, so it never says off what
         // is on (#178). No link: Preferences over a page with staged
         // changes could leave them with no page showing them.
@@ -1037,7 +1063,7 @@ Page {
                             summaryText: root.conflictExplanation
                             explanationText: "Seabass cannot tell which library is right about these, so it asks.\n\n"
                                 + "Open a conflict to see, under each button's words, every line that answer writes. "
-                                + "An answer's edits are selected in their own sections and staged with the rest."
+                                + "An answer's edits are selected in their own sections and saved with the rest."
                         }
                         Label {
                             textFormat: Text.PlainText
@@ -1159,8 +1185,6 @@ Page {
                     required property string engineChoiceLabel
                     required property string resolvedSide
                     required property bool included
-                    required property bool staged
-                    required property string stagedDescription
                     required property string direction
                     required property bool fromConflict
                     required property var details
@@ -1275,7 +1299,7 @@ Page {
                                             ToolTip.visible: hovered
                                             // The delete of a playlist whose id rekordbox gave to another
                                             // one: left alone, the record cannot hold it beside that one.
-                                            ToolTip.text: !row.included ? "Include this when staging"
+                                            ToolTip.text: !row.included ? "Write this with Sync Engine"
                                                 : row.key.startsWith("reused:") ? qsTr("Keep this playlist in %1").arg(FormatLabels.label("engine"))
                                                 : "Not now. The next sync offers it again"
                                             onToggled: {
@@ -1563,19 +1587,6 @@ Page {
                                             }
                                         }
                                     }
-                                }
-
-                                Label {
-                                    objectName: "stagedLabel"
-                                    Layout.fillWidth: true
-                                    Layout.leftMargin: row.textIndent
-                                    Layout.rightMargin: Theme.tightSpacing
-                                    visible: row.staged
-                                    elide: Text.ElideRight
-                                    textFormat: Text.PlainText
-                                    color: Theme.warnText
-                                    font.pointSize: Theme.fontSmall
-                                    text: "Staged: " + row.stagedDescription
                                 }
                             }
                         }

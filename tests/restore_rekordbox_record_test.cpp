@@ -931,6 +931,9 @@ int main(int argc, char **argv)
     testing::sandboxSettings(scratch / "config");
     testing::everyScratchFolderIsAStick();
     QCoreApplication app(argc, argv);
+    // Tests what a selection stages: the list opens ticked, and stageSelected()
+    // stages it.
+    seabass::gui::RekordboxExportSyncController::setStageByHandForTesting(true);
 
     const std::string which = argc >= 3 ? argv[2] : "";
     if (which.empty() || which == "1") {
