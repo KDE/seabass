@@ -1126,6 +1126,7 @@ std::vector<BackupTarget> ImportTrackChange::filesToBackup(SaveContext &) const
     if (!m_inPlace && fs::symlink_status(infrastructure::longPathSafe(pathFromUtf8(destination)), ec).type() == fs::file_type::not_found) {
         BackupTarget audio{destination, Label};
         audio.removeOnRestoreIfAbsent = true;
+        audio.onlyWhereFree = true;
         targets.push_back(std::move(audio));
     }
     // The analysis ledger, which the save adds this track to.
@@ -2339,6 +2340,14 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
         // own copy is, every 8 MB.
         infrastructure::track_import::FileCopyResult copied;
         std::optional<infrastructure::NoReplaceRename> renamed;
+        // What Undo Last Save compares the copy with, from the copy's own
+        // hashes: nothing of it is read back at the end of the save (#413).
+        // Right after the file is in its place, before anything can fail: a
+        // rollback removes only what was noted here (#583). Not of a file
+        // taken in place: this save did not write it.
+        const auto notePlaced = [&] {
+            ctx.noteWrittenFile(destination, infrastructure::hashing::toHex(copied.sha256), copied.endsSha256);
+        };
         if (m_inPlace) {
             ctx.status(QStringLiteral("Adding %1").arg(subject()));
             // Still the file asked about above, or the rows would give
@@ -2386,11 +2395,12 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                                      + " and could not be removed (" + removeError.message() + ")");
                 }
             }
-            infrastructure::fsyncDirectoryContaining(destination);
             copied.copied = true;
             copied.bytes = m_copiedAhead->bytes;
             copied.sha256 = m_copiedAhead->sha256;
             copied.endsSha256 = m_copiedAhead->endsSha256;
+            notePlaced();
+            infrastructure::fsyncDirectoryContaining(destination);
         } else if (!m_inPlace) {
             infrastructure::track_import::FileCopyOptions copying;
             const QString megabytes = QString::number((sourceSize + (1u << 20) - 1) >> 20);
@@ -2409,18 +2419,13 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
             if (!copied.copied) {
                 return ChangeOutcome::failure(QString::fromStdString(copied.error));
             }
+            notePlaced();
         }
         // The row holds the size that was measured before the copy: a
         // file that is another size now is not the file the row is for.
         if (copied.bytes != sourceSize) {
             return ChangeOutcome::failure(
                 QStringLiteral("%1 changed while it was imported.").arg(sourceName()));
-        }
-        // What Undo Last Save compares the copy with, from the copy's own
-        // hashes: nothing of it is read back at the end of the save (#413).
-        // Not of a file taken in place: this save did not write it.
-        if (!m_inPlace) {
-            ctx.noteWrittenFile(destination, infrastructure::hashing::toHex(copied.sha256), copied.endsSha256);
         }
 
         if (!analysisFile.empty()) {

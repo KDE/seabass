@@ -272,6 +272,87 @@ std::optional<SaveContext::WrittenFile> SaveContext::writtenFile(const std::stri
     return it->second;
 }
 
+void SaveContext::noteOnlyWhereFree(const std::string &path)
+{
+    const std::lock_guard<std::mutex> guard(m_writtenLock);
+    m_onlyWhereFree.insert(application::normalizedPathKey(path));
+}
+
+void SaveContext::noteOnlyWhereFree(const std::vector<BackupTarget> &targets)
+{
+    for (const BackupTarget &target : targets) {
+        if (target.onlyWhereFree) {
+            noteOnlyWhereFree(target.file);
+        }
+    }
+}
+
+bool SaveContext::isOwnFile(const std::string &path) const
+{
+    const std::string key = application::normalizedPathKey(path);
+    std::vector<std::string> wholes;  // of all this save wrote there
+    {
+        const std::lock_guard<std::mutex> guard(m_writtenLock);
+        if (!m_onlyWhereFree.contains(key)) {
+            return true;
+        }
+        if (const auto it = m_cutOffWrites.wholes.find(key); it != m_cutOffWrites.wholes.end()) {
+            wholes = it->second;
+        }
+    }
+    if (wholes.empty()) {
+        return false;  // nothing of this save's ever got there
+    }
+    const auto wrote = [&](const std::string &whole) {
+        return std::find(wholes.begin(), wholes.end(), whole) != wholes.end();
+    };
+    if (const std::optional<WrittenFile> written = writtenFile(path); written && wrote(written->whole)) {
+        const fs::path file = infrastructure::longPathSafe(pathFromUtf8(path));
+        std::error_code sizeEc;
+        std::error_code timeEc;
+        if (fs::file_size(file, sizeEc) == written->size && fs::last_write_time(file, timeEc) == written->modified
+            && !sizeEc && !timeEc) {
+            return true;
+        }
+    }
+    // Another time may be the same file: a stick that was away rounds it.
+    const std::optional<std::string> whole = infrastructure::undoWholeHashOfFile(pathFromUtf8(path));
+    if (!whole) {
+        throw std::runtime_error("could not remove " + path + ": "
+                                 + (stickWent() ? "the stick was taken out"
+                                                : "it could not be read to tell whether it is still the file Seabass put there"));
+    }
+    return wrote(*whole);
+}
+
+bool SaveContext::holdsAnothersFile(const std::string &path) const
+{
+    {
+        const std::lock_guard<std::mutex> guard(m_writtenLock);
+        if (!m_onlyWhereFree.contains(application::normalizedPathKey(path))) {
+            return false;
+        }
+    }
+    std::error_code ec;
+    if (!infrastructure::existsAsWindowsSaysIt(infrastructure::longPathSafe(pathFromUtf8(path)), ec) && !ec) {
+        return false;
+    }
+    try {
+        return !isOwnFile(path);
+    } catch (const std::exception &) {
+        return true;
+    }
+}
+
+QString SaveContext::leftInPlace(bool *plural) const
+{
+    std::vector<std::string> files;
+    for (const auto &[key, file] : m_leftInPlace) {
+        files.push_back(file);
+    }
+    return files.empty() ? QString() : namedOnStick(files, stickRoot(), plural);
+}
+
 infrastructure::DurableWriteObserver *SaveContext::writeObserver()
 {
     if (!m_writeObserver) {
@@ -1040,6 +1121,7 @@ void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool ti
                                std::optional<std::uint64_t> progressCap)
 {
     joinUndoCopy();
+    noteOnlyWhereFree(targets);
     BackupPlan plan = planBackup(targets);
     std::vector<std::string> &labelOrder = plan.labelOrder;
     std::map<std::string, std::vector<std::string>> &byLabel = plan.byLabel;
@@ -1336,6 +1418,7 @@ bool SaveContext::startUndoCopyInBackground(const std::vector<BackupTarget> &tar
     if (!m_recordByLabel.empty()) {
         return false;
     }
+    noteOnlyWhereFree(targets);
     infrastructure::backup::FilesystemBackupStore &store = archiveStore();
     BackupPlan plan = planBackup(targets);
     std::set<std::string> pending;
@@ -2196,6 +2279,7 @@ void SaveContext::beginChange(const std::vector<BackupTarget> &declared)
     m_engineEditNotEditBefore = 0.0;
     m_changeOneLibraryDirect = false;
     m_changeWaitsBefore = infrastructure::openFileWaits();
+    noteOnlyWhereFree(declared);
     std::vector<std::string> files;
     for (const BackupTarget &target : declared) {
         noteEngineDbWrite(target.file);
@@ -2844,6 +2928,11 @@ CarryOnStamps SaveContext::carryOnStamps() const
         if (!stamp && !m_carryOnUnstamped.contains(key)) {
             stamp = file.stamp;
         }
+        // Another program's file is not what this save left there: unknown,
+        // so that Carry On asks before it removes it (#583).
+        if (stamp && holdsAnothersFile(file.path)) {
+            stamp.reset();
+        }
         if (stamp) {
             out.known.emplace_back(file.path, *stamp);
         } else {
@@ -3279,7 +3368,9 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
             std::error_code ec;
             if (it->copy.empty()) {
                 // No copy means the file did not exist before this change,
-                // so putting it back means deleting it.
+                // so putting it back means deleting it. Unless it is a file
+                // another program put where this save was to put its own
+                // (noteOnlyWhereFree()): that one stays (#583).
                 //
                 // Through removeEntry() rather than fs::remove(): the
                 // plain call answers "did I unlink something" and reports
@@ -3317,6 +3408,13 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
                 }
                 if (stillThere && changedByOthers(it->original)) {
                     leave(it->original);
+                    continue;
+                }
+                if (stillThere && !isOwnFile(it->original)) {
+                    m_leftInPlace[application::normalizedPathKey(it->original)] = it->original;
+                    if (hasStick()) {
+                        log().record("put back: left " + it->original + ", which another program put there");
+                    }
                     continue;
                 }
                 if (stillThere) {
@@ -3585,6 +3683,7 @@ std::optional<QString> SaveContext::rollBackChange(bool skipped)
     std::set<std::string> notPutBack;
     int putBackCount = 0;
     m_leftToOthers.clear();
+    m_leftInPlace.clear();
     m_putBackHeldOpen = false;
     m_restored.clear();
     // And the files this change moved (#103), back where they were. The
@@ -3713,6 +3812,7 @@ std::optional<QString> SaveContext::rollBackSave()
     std::set<std::string> notPutBack;
     int putBackCount = 0;
     m_leftToOthers.clear();
+    m_leftInPlace.clear();
     m_putBackHeldOpen = false;
     // With every file a change of this save moved (#103), back where it was.
     std::optional<QString> firstError =

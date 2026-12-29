@@ -215,6 +215,13 @@ public:
     CutOffWrites cutOffWrites() const;
     void noteWrittenFile(const std::string &path, const std::string &whole, const std::string &ends);
     std::optional<WrittenFile> writtenFile(const std::string &path) const;
+    // `path` gets a file of this save's only where nothing has its name, and
+    // noteWrittenFile() says when it did (BackupTarget::onlyWhereFree). A
+    // rollback leaves any other file there as it is (leftInPlace(), #583).
+    void noteOnlyWhereFree(const std::string &path);
+    // Whether such a place holds a file that is not this save's, or may not
+    // be, as it could not be read.
+    bool holdsAnothersFile(const std::string &path) const;
     // Every file noted written, by normalizedPathKey, with its time as
     // it is now (asked at the end of the save, under its lock: a restore
     // puts a file's recorded time back after writing it).
@@ -747,6 +754,11 @@ public:
     // After a rollBackSave() that returned something: the files it left to
     // another program, when they are all that did not go back.
     QString onlyLeftToOthers() const { return m_onlyLeftToOthers; }
+    // The files the last rollback found where this save was to put its own,
+    // and left there (noteOnlyWhereFree()). Not something that did not go
+    // back: the stick is as it was, with another program's file. Empty for
+    // none.
+    QString leftInPlace(bool *plural = nullptr) const;
     // And the files it could not put back on a stick that is there, by what
     // they are: they may still hold what the save wrote. Empty for none.
     QString notPutBack() const { return m_notPutBack; }
@@ -1218,6 +1230,13 @@ private:
     std::set<std::string> m_unknownBeforeWriting;
     CutOffWrites m_cutOffWrites;  // under m_writtenLock
     std::set<std::string> m_mayBeWritten;  // by normalizedPathKey, under m_writtenLock
+    std::set<std::string> m_onlyWhereFree;  // by normalizedPathKey, under m_writtenLock
+    std::map<std::string, std::string> m_leftInPlace;  // leftInPlace(): key -> path
+    void noteOnlyWhereFree(const std::vector<BackupTarget> &targets);
+    // Whether the file at `path`, which is there, is one this save put there.
+    // Always yes for a path not noted by noteOnlyWhereFree(). Throws when it
+    // could not be read to tell.
+    bool isOwnFile(const std::string &path) const;
     bool m_everyWriteIsTold = false;
     std::vector<UndoableBackup> m_backups;
     std::vector<std::string> m_spareOfThisClick;  // spareBackupsOfThisClick()

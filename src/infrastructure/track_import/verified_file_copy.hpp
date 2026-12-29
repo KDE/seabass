@@ -78,11 +78,14 @@ struct FileCopyResult
 // destination are created, and taken away again, while empty, when the
 // copy does not arrive.
 //
+// A file that comes to `destination` while the copy is made is not replaced
+// either: the last rename is renameNoReplace(), which says on which
+// filesystems a gap is left between its look and the rename.
+//
 // Two things are the caller's: that `destination` is inside the stick,
-// and that nothing else writes the stick meanwhile (the stick's write
-// lock). The last look at the destination and the rename are two steps,
-// and two copies into one new folder at the same time may take that
-// folder from each other: one copy at a time.
+// and that no other copy goes there meanwhile (the stick's write lock).
+// Two copies into one new folder at the same time may take that folder
+// from each other: one copy at a time.
 //
 // The read-back is of the file as the operating system has it, which may
 // be its cache rather than the device: it proves the temporary file holds

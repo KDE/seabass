@@ -36,6 +36,11 @@ struct BackupTarget
     // What the change adds to `file` beyond what any change may
     // (SaveContext::roomToPutBack()), as images kept in a database.
     std::uint64_t adds = 0;
+    // The change puts `file` there only while nothing has its name, and
+    // calls SaveContext::noteWrittenFile() right after it did. A rollback
+    // then removes it only if it is that file: one another program put
+    // there meanwhile stays (#583).
+    bool onlyWhereFree = false;
 };
 
 // What a change wrote onto the rekordbox side of a stick: a track's

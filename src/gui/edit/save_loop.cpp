@@ -1509,6 +1509,23 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             ctx.discardBackupsTakenThisSave();
             ctx.noteAsBeforeSave();
         }
+        bool plural = false;
+        if (QString theirs = ctx.leftInPlace(&plural); !theirs.isEmpty()) {
+            theirs[0] = theirs[0].toUpper();
+            result.error += result.error.endsWith(QLatin1Char('.')) ? QStringLiteral(" ") : QStringLiteral(". ");
+            result.error += (plural ? QStringLiteral("%1 were put there by another program while Seabass was saving, so "
+                                                     "Seabass left them as they are.")
+                                    : QStringLiteral("%1 was put there by another program while Seabass was saving, so "
+                                                     "Seabass left it as it is."))
+                                .arg(theirs);
+            // Where something else is to be done first, that is said above.
+            if (!rollbackError && !inDoubt && !dynamic_cast<const RestoreBackupsChange *>(changes.front().get())) {
+                result.error += (plural ? QStringLiteral(" To save your changes, move them somewhere else or rename them, "
+                                                         "then press Save again.")
+                                        : QStringLiteral(" To save your changes, move it somewhere else or rename it, then "
+                                                         "press Save again."));
+            }
+        }
     } else if (nothingRun && !inDoubt) {
         // Nothing was written: its undo copy is of no use to anybody.
         ctx.discardBackupsTakenThisSave();
@@ -1562,6 +1579,13 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     for (const std::string &database : changedByOthers) {
         for (const char *suffix : {"", "-wal", "-journal"}) {
             result.changedDuringSave.insert(application::normalizedPathKey(database + suffix));
+        }
+    }
+    // Nor is a file another program put where a song of this save was to go
+    // and did not (left out, cancelled): asked about too, not removed (#583).
+    for (const std::string &file : result.recordFiles) {
+        if (ctx.holdsAnothersFile(file)) {
+            result.changedDuringSave.insert(application::normalizedPathKey(file));
         }
     }
     result.unknownBeforeWriting = ctx.unknownBeforeWriting();

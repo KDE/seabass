@@ -52,6 +52,7 @@ struct SaveLoopResult
     std::set<std::string> unknownBeforeWriting;
     // The files of each library another program wrote while this save
     // waited (#514), by path key: nothing of the save vouches for them.
+    // And a file another put where a song of this save was to go (#583).
     std::set<std::string> changedDuringSave;
     // SaveContext::cutOffWrites(): what a run cut off may have left.
     CutOffWrites cutOffWrites;

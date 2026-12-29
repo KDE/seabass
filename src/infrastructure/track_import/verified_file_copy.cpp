@@ -20,6 +20,7 @@
 #include "application/path_key.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/fs_remove.hpp"
+#include "infrastructure/no_replace_rename.hpp"
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/long_paths.hpp"
@@ -252,19 +253,26 @@ FileCopyResult copy(const fs::path &source, const fs::path &destination, const F
         // As finely as it was read (#218): MinGW's own setter keeps whole seconds.
         seabass::infrastructure::setLastWriteTime(longPathSafe(temp), modified, ec);
         ec.clear();
-        // Asked again: the copy of a large file takes minutes. Between
-        // this and the rename nothing else writes the stick, which the
-        // stick's write lock is for; the rename itself would replace.
+        // Asked again: the copy of a large file takes minutes.
         if (refusedPlace(destination)) {
             return fail(result.error);
         }
-        switch (placeWrittenFile(longPathSafe(temp), longPathSafe(destination), size, ec)) {
-        case WrittenFilePlaced::Yes:
-            break;
-        case WrittenFilePlaced::NotOurs:
-            return fail("could not place " + name + ": another program changed its temporary file");
-        case WrittenFilePlaced::Refused:
-            return fail("could not place " + name + ": " + ec.message());
+        if (!isStillAsWritten(longPathSafe(temp), size, ec)) {
+            return fail("could not place " + name + ": "
+                        + (ec ? ec.message() : std::string("another program changed its temporary file")));
+        }
+        // Never over a file that came there since: the write lock keeps
+        // other Seabasses away, not a file manager or a sync program (#583).
+        const NoReplaceRename placed = renameNoReplace(temp, destination);
+        if (placed.status == NoReplaceRename::Status::TargetExists) {
+            return fail(name + " is on the stick already; not replaced");
+        }
+        if (placed.status != NoReplaceRename::Status::Renamed) {
+            return fail("could not place " + name + ": " + placed.error);
+        }
+        if (placed.oldNameRemains) {
+            std::error_code ignored;
+            fs::remove(longPathSafe(temp), ignored);  // else the next import's sweep takes it
         }
         // The file is in place from here, whatever the flush of its
         // folder's entry does.

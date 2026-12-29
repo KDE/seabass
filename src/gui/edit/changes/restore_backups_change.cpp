@@ -1253,6 +1253,13 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
             // Files the save created, which the restore removes: a
             // rollback has to bring them back too.
             for (const std::string &file : record.absentPaths) {
+                // A song gone already is not brought back by the undo: one
+                // that comes there meanwhile is another program's (#583).
+                std::error_code ec;
+                if (infrastructure::undoComparesByEnds(pathFromUtf8(file), std::numeric_limits<std::uintmax_t>::max())
+                    && !infrastructure::existsAsWindowsSaysIt(infrastructure::longPathSafe(pathFromUtf8(file)), ec) && !ec) {
+                    ctx.noteOnlyWhereFree(file);
+                }
                 protect(file);
                 if (infrastructure::isAnalysisFilePath(file)) {
                     analysisFilesCovered.insert(file);

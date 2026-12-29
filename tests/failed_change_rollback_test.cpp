@@ -14,6 +14,7 @@
 #include <QStringList>
 
 #include <cassert>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -30,16 +31,19 @@
 #include <unistd.h>
 #endif
 
+#include "application/path_key.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "domain/track.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
+#include "gui/edit/changes/restore_backups_change.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/pending_change.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
@@ -81,6 +85,26 @@ private:
     QString m_id;
     std::vector<std::string> m_declared;
     std::function<ChangeOutcome(SaveContext &)> m_run;
+};
+
+// Puts a song where nothing has its name, as an import does.
+class SongChange : public ScriptedChange
+{
+public:
+    SongChange(QString id, const fs::path &song, std::function<ChangeOutcome(SaveContext &)> run)
+        : ScriptedChange(std::move(id), {}, std::move(run)), m_song(pathToUtf8(song))
+    {
+    }
+    std::vector<BackupTarget> filesToBackup(SaveContext &) const override
+    {
+        BackupTarget target{m_song, "rollback-test"};
+        target.removeOnRestoreIfAbsent = true;
+        target.onlyWhereFree = true;
+        return {target};
+    }
+
+private:
+    std::string m_song;
 };
 
 std::string read(const fs::path &file)
@@ -952,6 +976,105 @@ int main()
             assert(fs::last_write_time(file) <= fs::last_write_time(origins) && "the record goes back last");
         }
         std::cout << "case 14 (where cues were first goes back after the cues) OK\n";
+    }
+
+    // 15. A song's place, free before the save (#583): the rollback removes
+    //     what this save put there, and leaves what another program did.
+    {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_failed_change_rollback_song");
+        const fs::path &stick = scratch.path;
+        write(stick / "PIONEER" / "here.txt", "a library folder");
+        const fs::path song = stick / "Contents" / "Song.mp3";
+        const auto put = [&](SaveContext &c, const std::string &bytes) {
+            write(song, bytes);
+            c.noteWrittenFile(pathToUtf8(song), infrastructure::hashing::toHex(infrastructure::hashing::Sha256::of(bytes)), {});
+        };
+        const auto save = [&](std::vector<std::shared_ptr<PendingChange>> changes) {
+            CancellationToken token;
+            SaveContext ctx(token, noProgress, {}, pathToQString(stick / "PIONEER"), {});
+            return runSaveLoop(changes, ctx);
+        };
+        const auto run = [&](std::function<ChangeOutcome(SaveContext &)> what) {
+            return save({std::make_shared<SongChange>("a", song, std::move(what))});
+        };
+        const auto check = [](bool ok, const char *what, const SaveLoopResult &result) {
+            if (!ok) {
+                std::cerr << "case 15, " << what << ": " << result.error.toStdString() << "\n";
+            }
+            assert(ok);
+        };
+        const QString theirs = QStringLiteral("The file Contents/Song.mp3 was put there by another program");
+
+        auto result = run([&](SaveContext &c) {
+            put(c, "Seabass's own");
+            return ChangeOutcome::failure("refused");
+        });
+        check(result.rolledBack && !fs::exists(song) && !result.error.contains(theirs), "its own goes", result);
+
+        result = run([&](SaveContext &c) {
+            put(c, "Seabass's own");
+            fs::last_write_time(song, fs::last_write_time(song) - std::chrono::hours(1));
+            return ChangeOutcome::failure("refused");
+        });
+        check(result.rolledBack && !fs::exists(song), "its own under another time goes", result);
+
+        result = run([&](SaveContext &) {
+            write(song, "someone's");
+            return ChangeOutcome::failure("refused");
+        });
+        check(result.rolledBack && fs::exists(song) && read(song) == "someone's", "another's stays", result);
+        check(result.error.contains(theirs) && result.error.contains(QStringLiteral("press Save again")), "it is named", result);
+        fs::remove(song);
+
+        result = run([&](SaveContext &c) {
+            put(c, "Seabass's own");
+            write(song, "someone's");
+            return ChangeOutcome::failure("refused");
+        });
+        check(result.rolledBack && fs::exists(song) && read(song) == "someone's" && result.error.contains(theirs),
+              "another's over its own stays", result);
+        fs::remove(song);
+
+        // Cannot tell: not removed, and not told as gone back.
+        result = run([&](SaveContext &c) {
+            put(c, "Seabass's own");
+            fs::remove(song);
+            write(song / "inside.txt", "inside");
+            return ChangeOutcome::failure("refused");
+        });
+        check(!result.rolledBack && read(song / "inside.txt") == "inside" && !result.error.contains(theirs),
+              "what cannot be read is told", result);
+        fs::remove_all(stick / "Seabass");
+        fs::remove_all(song);
+
+        // A save that finished without its song: Undo asks about the file
+        // there, as about any other a program changed during the save.
+        const std::string key = application::normalizedPathKey(pathToUtf8(song));
+        result = run([&](SaveContext &) {
+            write(song, "someone's");
+            return ChangeOutcome::success();
+        });
+        check(result.error.isEmpty() && result.changedDuringSave.contains(key), "Undo is told", result);
+        fs::remove(song);
+        fs::remove_all(stick / "Seabass");
+
+        result = run([&](SaveContext &c) {
+            put(c, "Seabass's own");
+            return ChangeOutcome::success();
+        });
+        check(result.error.isEmpty() && !result.changedDuringSave.contains(key) && !result.backups.empty(), "its own is its own",
+              result);
+        // Its Undo fails after the song went by hand and another came.
+        fs::remove(song);
+        const SaveLoopResult undone = save({std::make_shared<RestoreBackupsChange>(result.backups),
+                                            std::make_shared<ScriptedChange>("b", std::vector<std::string>{}, [&](SaveContext &) {
+                                                write(song, "someone's");
+                                                return ChangeOutcome::failure("refused");
+                                            })});
+        check(undone.failedId == "b" && fs::exists(song) && read(song) == "someone's", "a failed undo leaves it", undone);
+        check(undone.error.contains(theirs) && !undone.error.contains(QStringLiteral("press Save again")),
+              "and names it", undone);
+        std::cout << "case 15 (a rollback removes this save's song, never another program's) OK\n";
     }
 
     return 0;
