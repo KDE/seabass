@@ -90,7 +90,7 @@ public:
             return readOpen(out);
         }
         std::size_t got = 0;
-        while (got < out.size() && !m_readFailed && !m_gone && takeAgain()) {
+        while (got < out.size() && !m_readFailed && !m_ended && takeAgain()) {
             const std::size_t want = std::min(Slice, out.size() - got);
             const std::size_t came = readOpen(out.subspan(got, want));
             m_in.close();
@@ -144,9 +144,9 @@ private:
             return true;
         }
         std::error_code ec;
-        std::filesystem::file_size(m_path, ec);
-        m_gone = !ec || ec == std::errc::no_such_file_or_directory || ec == std::errc::permission_denied;
-        m_readFailed = !m_gone;
+        static_cast<void>(std::filesystem::file_size(m_path, ec));
+        m_ended = !ec || ec == std::errc::no_such_file_or_directory || ec == std::errc::permission_denied;
+        m_readFailed = !m_ended;
         return false;
     }
 
@@ -226,7 +226,7 @@ private:
     std::uint64_t m_offset = 0;
     bool m_readFailed = false;
     Hold m_hold;
-    bool m_gone = false;
+    bool m_ended = false;
 };
 
 }  // namespace seabass::infrastructure::stick_backup
