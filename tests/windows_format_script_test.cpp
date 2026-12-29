@@ -61,9 +61,14 @@ struct Found
     std::string size = "31000000000";
     std::string serial = "AB''12  ";  // as inside a PowerShell literal
     std::string partitionStyle = "MBR";
-    std::string volumeSerial = "0A2B3C4D";  // "" for no volume
+    std::string volumeSerial = "0A2B3C4D";  // "" for a volume that has none
+    std::string secondVolumeSerial;          // of a second partition, where there is one
+    bool partitions = true;                  // false: Get-Partition fails as it does for none
+    bool partitionsUnread = false;           // Get-Partition fails for another reason
     bool there = true;
-    bool swappedByTheWipe = false;  // another serial once Clear-Disk ran
+    bool swappedByTheWipe = false;     // another serial once Clear-Disk ran
+    bool swappedByTheVolumes = false;  // another serial once the volumes were asked
+    int awayAfterTheWipe = 0;          // so many looks after Clear-Disk find no disk
 };
 
 struct Ran
@@ -80,18 +85,32 @@ Ran run(const std::filesystem::path &dir, const DiskToFormat &disk, const Found 
     std::filesystem::remove(dir / "calls.txt");
     std::filesystem::remove(dir / "result.txt");
     std::string mocks;
-    mocks += "$script:wiped = $false\n";
+    mocks += "$script:wiped = $false\n$script:volumesAsked = $false\n";
+    mocks += "$script:away = " + std::to_string(found.awayAfterTheWipe) + "\n";
+    mocks += "function Start-Sleep { param($Milliseconds) }\n";
     mocks += "function Get-Disk { param($Number)\n";
     mocks += found.there ? "" : "    throw 'no such disk'\n";
+    mocks += "    if ($script:wiped -and $script:away -gt 0) { $script:away--; throw 'not ready' }\n";
     mocks += "    $s = '" + found.serial + "'\n";
+    mocks += found.swappedByTheVolumes ? "    if ($script:volumesAsked) { $s = 'OTHER' }\n" : "";
     mocks += found.swappedByTheWipe ? "    if ($script:wiped) { $s = 'OTHER' }\n" : "";
     mocks += "    [pscustomobject]@{ BusType = '" + found.busType + "'; Size = [uint64]'" + found.size
         + "'; SerialNumber = $s; PartitionStyle = '" + found.partitionStyle + "' } }\n";
     mocks += "function Get-Partition { param($DiskNumber)\n";
-    mocks += found.volumeSerial.empty() ? "}\n" : "    [pscustomobject]@{ DriveLetter = [char]'X' } }\n";
+    mocks += "    $script:volumesAsked = $true\n";
+    // As the cmdlet says it of a disk without partitions.
+    mocks += found.partitions ? "" : "    Write-Error -Message 'none' -Category ObjectNotFound -ErrorAction Stop\n";
+    mocks += found.partitionsUnread ? "    throw 'not answered'\n" : "";
+    mocks += "    [pscustomobject]@{ DriveLetter = [char]'X' }\n";
+    mocks += found.secondVolumeSerial.empty() ? "" : "    [pscustomobject]@{ DriveLetter = [char]'Y' }\n";
+    // One without a letter, as an EFI partition is.
+    mocks += "    [pscustomobject]@{ DriveLetter = [char]0 } }\n";
     mocks += "function Get-CimInstance { param($ClassName, $Filter)\n";
-    mocks += "    if ($Filter -ne \"DeviceID='X:'\") { throw 'wrong filter' }\n";
-    mocks += "    [pscustomobject]@{ VolumeSerialNumber = '" + found.volumeSerial + "' } }\n";
+    mocks += "    if ($Filter -eq \"DeviceID='X:'\") { return [pscustomobject]@{ VolumeSerialNumber = '" + found.volumeSerial
+        + "' } }\n";
+    mocks += "    if ($Filter -eq \"DeviceID='Y:'\") { return [pscustomobject]@{ VolumeSerialNumber = '"
+        + found.secondVolumeSerial + "' } }\n";
+    mocks += "    throw 'wrong filter' }\n";
     mocks += "function Clear-Disk { param($Number, [switch]$RemoveData, [switch]$RemoveOEM, $Confirm)\n";
     mocks += "    $script:wiped = $true; Add-Content -Path '" + calls + "' -Value 'clear' }\n";
     mocks += "function Set-Disk { param($Number, $PartitionStyle) Add-Content -Path '" + calls + "' -Value 'style' }\n";
@@ -127,12 +146,14 @@ int main()
         const std::string text = script(stick());
         const auto check = text.find("Test-ChosenDisk $true");
         const auto wipe = text.find("Clear-Disk -Number 98765");
+        const auto again = text.find("Test-ChosenDisk $false", check);
+        assert(again < wipe && "the disk itself is asked last before the wipe");
         const auto style = text.find("Set-Disk -Number 98765");
         const auto partition = text.find("New-Partition -DiskNumber 98765");
         assert(check != std::string::npos && wipe != std::string::npos && check < wipe);
-        const auto second = text.find("Test-ChosenDisk $false", wipe);
+        const auto second = text.find("Confirm-ChosenDisk", wipe);
         assert(second < style);
-        const auto third = text.find("Test-ChosenDisk $false", style);
+        const auto third = text.find("Confirm-ChosenDisk", style);
         assert(third < partition);
         assert(has(text, "exit 10"));
         assert(has(text, "exit 11"));
@@ -162,6 +183,12 @@ int main()
         assert(has(text, "if ($serial -ne '') { return 'DIFFERENT' }"));
         assert(has(text, "if ($volumes.Count -eq 0) { return 'UNREADABLE' }"));
         assert(!has(script(stick()), "if ($volumes.Count -eq 0)"));
+
+        // Neither: a disk with a volume of its own is another one.
+        DiskToFormat nothing = noSerial;
+        nothing.filesystemUuid.clear();
+        assert(has(script(nothing), "if ($volumes.Count -gt 0) { return 'DIFFERENT' }"));
+        assert(!has(text, "if ($volumes.Count -gt 0) { return 'DIFFERENT' }"));
 
         DiskToFormat blank = noSerial;
         blank.filesystemUuid.clear();
@@ -246,14 +273,70 @@ int main()
     other.volumeSerial = "";
     refused(noSerial, other, "UNREADABLE", 11);
 
+    // Chosen with neither: the same size is not enough for a stick that has
+    // a volume, with or without a serial number that is the same.
+    DiskToFormat nothing = noSerial;
+    nothing.filesystemUuid.clear();
+    other.volumeSerial = "DEADBEEF";
+    refused(nothing, other, "DIFFERENT", 10);
+    DiskToFormat onlySerial = stick();
+    onlySerial.filesystemUuid.clear();
+    refused(onlySerial, Found{}, "DIFFERENT", 10);
+    other.volumeSerial = "";
+    ran = run(dir, nothing, other);
+    assert(ran.result == "OK" && ran.calls == all);
+    other.partitionsUnread = true;
+    refused(nothing, other, "UNREADABLE", 11);
+    // As a format that failed leaves it: a partition table and nothing in it.
+    other = {};
+    other.serial = "";
+    other.partitions = false;
+    ran = run(dir, nothing, other);
+    assert(ran.result == "OK" && ran.calls == all);
+    other = {};
+    other.partitions = false;
+    ran = run(dir, onlySerial, other);
+    assert(ran.result == "OK" && ran.calls == all);
+
+    // Two partitions: known by either.
+    other = {};
+    other.serial = "";
+    other.volumeSerial = "11112222";
+    other.secondVolumeSerial = "0A2B3C4D";
+    ran = run(dir, noSerial, other);
+    assert(ran.result == "OK" && ran.calls == all);
+    other.volumeSerial = "";
+    ran = run(dir, noSerial, other);
+    assert(ran.result == "OK" && ran.calls == all);
+    other.secondVolumeSerial = "33334444";
+    refused(noSerial, other, "DIFFERENT", 10);
+
     DiskToFormat blank = noSerial;
     blank.filesystemUuid.clear();
     blank.hasNoPartitions = true;
+    other = {};
+    other.serial = "";
+    other.partitions = false;
     other.partitionStyle = "RAW";
     ran = run(dir, blank, other);
     assert(ran.result == "OK" && ran.calls == all);
     other.partitionStyle = "MBR";
     refused(blank, other, "DIFFERENT", 10);
+
+    // Swapped while the script asks for the volumes: nothing is wiped.
+    other = {};
+    other.swappedByTheVolumes = true;
+    refused(stick(), other, "DIFFERENT", 10);
+
+    // Not there for a moment after the wipe: the same stick is finished. Not
+    // there for longer: said.
+    other = {};
+    other.awayAfterTheWipe = 3;
+    ran = run(dir, stick(), other);
+    assert(ran.result == "OK" && ran.calls == all);
+    other.awayAfterTheWipe = 100;
+    ran = run(dir, stick(), other);
+    assert(ran.calls == "clear;" && ran.result == "ERROR: CHANGED" && ran.exitCode == 1);
 
     // Swapped between the wipe and the next step: the other disk is left
     // alone.

@@ -128,15 +128,29 @@ public:
         diskToFormat.wholeDiskPath = wholeDiskPath;
         diskToFormat.hardwareSerial =
             target->identity.hardwareSerial.empty() ? chosen.hardwareSerial : target->identity.hardwareSerial;
+        // Of any partition that has one: an entry without is no word that the
+        // disk has none, and the formatter takes it for that (#630).
         diskToFormat.filesystemUuid = target->identity.filesystemUuid;
+        for (const auto &disk : disks) {
+            if (diskToFormat.filesystemUuid.empty() && disk.wholeDiskPath == wholeDiskPath) {
+                diskToFormat.filesystemUuid = disk.identity.filesystemUuid;
+            }
+        }
+        if (diskToFormat.filesystemUuid.empty()) {
+            diskToFormat.filesystemUuid = chosen.filesystemUuid;
+        }
         diskToFormat.capacityBytes = target->capacityBytes;
         diskToFormat.hasNoPartitions = target->hasNoFilesystem;
         if (!m_formatter.format(diskToFormat, fs, volumeLabel, errorMessage, m_formatState, progress)) {
-            // Known gone only when the system no longer lists the disk at
-            // all; a disk still listed may have failed for any reason.
+            // Known gone only when the system no longer lists the disk, or
+            // lists another one in its place, which must not be picked for
+            // it (#630); a disk still listed may have failed for any reason.
             m_driveGone = true;
             for (const auto &disk : m_locator.detect()) {
-                if (disk.wholeDiskPath == wholeDiskPath) {
+                const bool another = (!disk.identity.hardwareSerial.empty() && !diskToFormat.hardwareSerial.empty()
+                                      && disk.identity.hardwareSerial != diskToFormat.hardwareSerial)
+                    || (disk.capacityBytes != 0 && disk.capacityBytes != diskToFormat.capacityBytes);
+                if (disk.wholeDiskPath == wholeDiskPath && !another) {
                     m_driveGone = false;
                     break;
                 }
@@ -189,7 +203,8 @@ public:
     // may not be. Untouched after a success, too.
     FormatState formatState() const { return m_formatState; }
     // The last execute() failed in the formatter and the disk was no longer
-    // listed afterwards: it was pulled out or lost its connection.
+    // listed afterwards, or another one in its place: it was pulled out or
+    // lost its connection.
     bool driveGone() const { return m_driveGone; }
 
     // "Still the same drive", for a decision that destroys everything on

@@ -72,7 +72,7 @@ inline std::string windowsFormatScript(int diskNumber, const application::DiskTo
     const std::string number = std::to_string(diskNumber);
     const std::string serial = escapePowerShellSingleQuoted(comparableSerial(disk.hardwareSerial));
     const std::string volumeSerial = escapePowerShellSingleQuoted(comparableSerial(disk.filesystemUuid));
-    const std::string answer = "Set-Content -Path '" + escapePowerShellSingleQuoted(resultPath) + "' -Value ";
+    const std::string answer = "Set-Content -LiteralPath '" + escapePowerShellSingleQuoted(resultPath) + "' -Value ";
 
     std::string s;
     s += "$ErrorActionPreference = 'Stop'\n";
@@ -96,26 +96,50 @@ inline std::string windowsFormatScript(int diskNumber, const application::DiskTo
         // Chosen as blank: a disk with anything on it is not it.
         s += "    if (\"$($disk.PartitionStyle)\" -ne 'RAW') { return 'DIFFERENT' }\n";
     }
-    if (!volumeSerial.empty()) {
+    if (!disk.hasNoPartitions) {
         // The serial number Windows gives a volume when it is formatted:
         // tells apart drives that report no serial number of their own, or
-        // all the same one.
+        // all the same one. Asked also when the chosen disk had none: then
+        // one that has one is not it. A disk without any partition, as a
+        // format that failed leaves it, is an error of its own to
+        // Get-Partition, and no reason to refuse.
+        s += "    $unread = $false\n";
         s += "    try {\n";
         s += "        $volumes = @(Get-Partition -DiskNumber " + number + " | Where-Object { [int]$_.DriveLetter -ne 0 } | "
              "ForEach-Object { (Get-CimInstance -ClassName Win32_LogicalDisk -Filter (\"DeviceID='\" + "
              "$_.DriveLetter + \":'\")).VolumeSerialNumber } | Where-Object { $_ } | "
              "ForEach-Object { \"$_\".TrimStart('0') })\n";
-        s += "    } catch { $volumes = @() }\n";
-        s += "    if ($volumes.Count -gt 0 -and $volumes -notcontains '" + volumeSerial
-            + "'.TrimStart('0')) { return 'DIFFERENT' }\n";
-        if (serial.empty()) {
-            s += "    if ($volumes.Count -eq 0) { return 'UNREADABLE' }\n";
+        s += "    } catch { $volumes = @(); $unread = \"$($_.CategoryInfo.Category)\" -ne 'ObjectNotFound' }\n";
+        if (!volumeSerial.empty()) {
+            s += "    if ($volumes.Count -gt 0 -and $volumes -notcontains '" + volumeSerial
+                + "'.TrimStart('0')) { return 'DIFFERENT' }\n";
+            if (serial.empty()) {
+                s += "    if ($volumes.Count -eq 0) { return 'UNREADABLE' }\n";
+            }
+        } else {
+            s += "    if ($volumes.Count -gt 0) { return 'DIFFERENT' }\n";
+            if (serial.empty()) {
+                s += "    if ($unread) { return 'UNREADABLE' }\n";
+            }
         }
     }
     s += "    return ''\n";
     s += "}\n";
+    // Windows reads the disk anew after the wipe, and may not have it for a
+    // moment: asked again for that, never for another disk.
+    s += "function Confirm-ChosenDisk {\n";
+    s += "    for ($look = 1; $look -le 5; $look++) {\n";
+    s += "        $why = Test-ChosenDisk $false\n";
+    s += "        if ($why -ne 'UNREADABLE') { break }\n";
+    s += "        if ($look -lt 5) { Start-Sleep -Milliseconds 500 }\n";
+    s += "    }\n";
+    s += "    if ($why -ne '') { throw 'CHANGED' }\n";
+    s += "}\n";
     s += "try {\n";
     s += "    $why = Test-ChosenDisk $true\n";
+    // Partitions and volumes can take a while to answer: the disk itself
+    // once more, straight before the wipe.
+    s += "    if ($why -eq '') { $why = Test-ChosenDisk $false }\n";
     s += "    if ($why -eq 'DIFFERENT') { try { " + answer + "$why } catch { }; exit " + std::to_string(WindowsFormatOtherDisk) + " }\n";
     s += "    if ($why -ne '') { try { " + answer + "$why } catch { }; exit " + std::to_string(WindowsFormatUnreadable) + " }\n";
     s += "    $begun = $true\n";
@@ -128,7 +152,7 @@ inline std::string windowsFormatScript(int diskNumber, const application::DiskTo
     // already destroyed the previous layout. Set-Disk changes the
     // partition style of an already-initialized disk directly and is
     // what actually enforces this feature's "always MBR" promise.
-    s += "    if ((Test-ChosenDisk $false) -ne '') { throw 'CHANGED' }\n";
+    s += "    Confirm-ChosenDisk\n";
     s += "    Set-Disk -Number " + number + " -PartitionStyle MBR\n";
     // -AssignDriveLetter matters as much as the format itself here.
     // Without it Windows creates the partition but assigns no drive
@@ -145,7 +169,7 @@ inline std::string windowsFormatScript(int diskNumber, const application::DiskTo
     // could recover this (see WindowsRemovableMediaMounter::mount(),
     // which only confirms a letter Windows already assigned) -- so if
     // it isn't requested here, nothing else will do it.
-    s += "    if ((Test-ChosenDisk $false) -ne '') { throw 'CHANGED' }\n";
+    s += "    Confirm-ChosenDisk\n";
     s += "    $partition = New-Partition -DiskNumber " + number + " -UseMaximumSize -AssignDriveLetter\n";
     // By the partition just made, not by number or letter: it stays on the
     // disk it was made on.

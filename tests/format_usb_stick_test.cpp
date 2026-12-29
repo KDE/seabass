@@ -376,6 +376,22 @@ int main()
         assert(formatter.lastDisk.capacityBytes == 32ULL * 1024 * 1024 * 1024);
         assert(!formatter.lastDisk.hasNoPartitions);
 
+        // The first entry, with nothing readable on it, stands for the disk:
+        // the number of the other one is handed on all the same, or the
+        // stick is refused for having one.
+        first.identity.filesystemUuid.clear();
+        locator.disks = {first, second};
+        assert(useCase.execute("/dev/sdb", first.identity, UsbFilesystem::ExFat, "LABEL", error,
+                               NullProgressReporter::instance()));
+        assert(formatter.lastDisk.filesystemUuid == "BBBB2222");
+        // Listed with one, and by now no entry has any.
+        auto now = second;
+        now.identity.filesystemUuid.clear();
+        locator.disks = {now};
+        assert(useCase.execute("/dev/sdb", second.identity, UsbFilesystem::ExFat, "LABEL", error,
+                               NullProgressReporter::instance()));
+        assert(formatter.lastDisk.filesystemUuid == "BBBB2222");
+
         auto blank = makeDisk("/dev/sdb", 16ULL * 1024 * 1024 * 1024);
         blank.hasNoFilesystem = true;
         locator.disks = {blank};
@@ -459,6 +475,28 @@ int main()
         assert(!ok);
         assert(useCase.formatState() == FormatState::Begun && "the formatter had begun");
         assert(useCase.driveGone() == pull && "gone only when the disk is no longer listed");
+    }
+    // Another disk has its place by then: gone too, or the page asks to pick
+    // the drive again where only the other one is listed (#630).
+    for (const bool otherSerial : {true, false}) {
+        FakeLocator locator;
+        auto stick = makeKnownDisk("/dev/sdb", 32ULL * 1024 * 1024 * 1024, "STICK", "AAAA-1111");
+        stick.identity.hardwareSerial = "SER1";
+        locator.disks = {stick};
+        FakeMounter mounter;
+        FakeFormatter formatter;
+        formatter.formatShouldSucceed = false;
+        formatter.duringFormat = [&locator, otherSerial] {
+            if (otherSerial) {
+                locator.disks.front().identity.hardwareSerial = "SER2";
+            }
+            locator.disks.front().capacityBytes = (otherSerial ? 32ULL : 16ULL) * 1024 * 1024 * 1024;
+        };
+        FormatUsbStick useCase(locator, mounter, formatter);
+        std::string error;
+        assert(!useCase.execute("/dev/sdb", stick.identity, UsbFilesystem::Fat32, "LABEL", error,
+                                NullProgressReporter::instance()));
+        assert(useCase.driveGone() && "the disk listed there is another one");
     }
     std::cout << "case half formatted (started and gone reported) OK\n";
 

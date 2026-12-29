@@ -33,7 +33,7 @@ struct DiskToFormat
     // The *disk*, not a partition (e.g. "/dev/sdb", not "/dev/sdb1").
     std::string wholeDiskPath;
     std::string hardwareSerial;  // "" when the device reports none
-    std::string filesystemUuid;  // of one of its partitions; "" when none is mounted
+    std::string filesystemUuid;  // of one of its partitions; "" when none has one
     std::uint64_t capacityBytes = 0;
     bool hasNoPartitions = false;  // blank: no partition table at all
 };
