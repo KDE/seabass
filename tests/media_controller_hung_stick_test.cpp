@@ -19,6 +19,7 @@
 // - case 6: after a mount task ends the drives are asked off the GUI thread.
 // - case 8: opening and closing a folder do not walk the drives on the GUI thread (#285).
 // - case 9: the constructor waits a moment for the first walk and no longer; the list says it is being looked for.
+// - case 12: quitting unmounts what Seabass mounted, asks no other drive, and does not wait for ever (#637).
 // - case 11: a drive that does not answer is not taken for one that was pulled (#637).
 
 #include <QCoreApplication>
@@ -32,6 +33,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -451,6 +453,69 @@ int main(int argc, char **argv)
         media::setStandInDriveAskedForTesting({});
         media::setStandInSticksForTesting({});
         std::cout << "case 11 (a drive that does not answer is not taken for one that was pulled) OK\n";
+    }
+
+    // ---- 12. quitting with drives that do not answer ------------------------
+    {
+        namespace media = seabass::infrastructure::media;
+        // Outlives the unmounts that were left behind.
+        struct Seen
+        {
+            std::atomic<bool> hang{false};
+            std::atomic<int> hanging{0};
+            std::atomic<int> othersAsked{0};
+            std::atomic<int> unmounts{0};
+        };
+        for (const bool ownHangs : {false, true}) {
+            const auto seen = std::make_shared<Seen>();
+            media::setStandInSticksForTesting([mount] {
+                DetectedStick own = aStick(mount);
+                own.devicePath = "/dev/own1";
+                DetectedStick other = aStick("/seabass-no-such-place");
+                other.devicePath = "/dev/other1";
+                return std::vector<DetectedStick>{own, other};
+            });
+            MediaController::setMediaTaskForTesting([seen, ownHangs](bool mounts, const QString &devicePath) {
+                seabass::gui::MediaTaskResult result;
+                result.success = true;
+                result.mountedHere = mounts;
+                if (!mounts) {
+                    assert(devicePath == QStringLiteral("/dev/own1"));
+                    ++seen->unmounts;
+                    if (ownHangs) {
+                        ++seen->hanging;
+                        seabass::tests::holdUntil("the unmount that does not end", [&] { return !seen->hang.load(); });
+                        --seen->hanging;
+                    }
+                }
+                return result;
+            });
+            auto window = std::make_unique<MediaController>();
+            window->mountStick(QStringLiteral("/dev/own1"));
+            assert(waitUntil([&] { return !window->busy(); }));
+            // The list made after the mount, so that nothing is out at the end.
+            window->detectNow();
+            ticksIn(300);
+            seen->hang = true;
+            media::setStandInDriveAskedForTesting([seen, mount](const std::string &mountPoint) {
+                if (mountPoint != mount) {
+                    ++seen->othersAsked;
+                    seabass::tests::holdUntil("the other drive", [&] { return !seen->hang.load(); });
+                }
+            });
+            MediaController::releaseMountsWithinMs = ownHangs ? 300 : seabass::tests::HangLimitMs;
+            window.reset();
+            assert(seen->unmounts == 1 && "the stick Seabass mounted is unmounted");
+            assert(seen->othersAsked == 0 && "no other drive is asked");
+            assert(seen->hanging == (ownHangs ? 1 : 0) && "one that hangs is left to itself");
+            seen->hang = false;
+            assert(waitUntil([&] { return seen->hanging == 0; }));
+        }
+        MediaController::releaseMountsWithinMs = 10000;
+        MediaController::setMediaTaskForTesting({});
+        media::setStandInDriveAskedForTesting({});
+        media::setStandInSticksForTesting({});
+        std::cout << "case 12 (quitting asks only the sticks Seabass mounted, and not for ever) OK\n";
     }
 
     std::cout << "media_controller_hung_stick_test: all passed\n";

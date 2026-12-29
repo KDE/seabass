@@ -95,6 +95,11 @@ public:
     {
         return asked(ofDisk(listed(), wholeDiskPath), [](const application::DetectedStick &) { return true; });
     }
+    std::optional<application::DetectedStick> onDevice(const std::string &devicePath) override
+    {
+        return ofDevice(asked(listed(), [&](const application::DetectedStick &stick) { return stick.devicePath == devicePath; }),
+                        devicePath);
+    }
 
 private:
     static std::vector<application::DetectedStick> listed()

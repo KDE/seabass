@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -21,6 +22,7 @@ public:
     std::vector<application::DetectedStick> detect() override;
     application::StickIdentity identityAt(const std::string &mountPoint) override;
     std::vector<application::DetectedStick> onDisk(const std::string &wholeDiskPath) override;
+    std::optional<application::DetectedStick> onDevice(const std::string &devicePath) override;
 
 private:
     // What the system itself knows of the drives. No drive is asked anything.

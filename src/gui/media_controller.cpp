@@ -17,7 +17,6 @@
 #include <QFileInfo>
 #include <QLockFile>
 #include <QSettings>
-#include <QtConcurrent/QtConcurrentRun>
 
 #include <QDateTime>
 #include <QLocale>
@@ -26,6 +25,7 @@
 #include <cmath>
 #include <mutex>
 #include <set>
+#include <thread>
 #include <filesystem>
 #include <iterator>
 #include <system_error>
@@ -114,6 +114,28 @@ MediaTaskResult runMediaTask(bool mount, QString devicePath)
         result.errorMessage = QString::fromStdString(error);
     }
     return result;
+}
+
+// Unmounts one that Seabass mounted, at the end: once, with nobody left to
+// tell of a refusal.
+void releaseOwnMount(const QString &devicePath)
+{
+    // Only what is still mounted: the user may have ejected it meanwhile.
+    const auto stick = infrastructure::media::createRemovableMediaLocator()->onDevice(devicePath.toStdString());
+    if (!stick || !stick->mounted) {
+        return;
+    }
+    std::function<MediaTaskResult(bool, const QString &)> standIn;
+    {
+        std::lock_guard<std::mutex> lock(standInMediaTask().mutex);
+        standIn = standInMediaTask().task;
+    }
+    if (standIn) {
+        standIn(false, devicePath);
+        return;
+    }
+    std::string error;
+    infrastructure::media::createRemovableMediaMounter()->unmount(devicePath.toStdString(), error);
 }
 
 // How long an eject waits for the prefetches it stopped.
@@ -2221,10 +2243,14 @@ void MediaController::startTask(const PendingTask &task)
     m_busy = true;
     m_busyTask = task;
     emit busyChanged();
+    // Not on the global pool, whose threads the end of the process waits for
+    // without a limit: a drive that does not answer would hold it (#637).
     if (task.mount) {
-        m_watcher.setFuture(QtConcurrent::run(runMediaTask, true, task.devicePath));
+        m_watcher.setFuture(runRead([devicePath = task.devicePath] { return runMediaTask(true, devicePath); }));
     } else {
-        m_watcher.setFuture(QtConcurrent::run(runEject, mountPointOf(task.devicePath).toStdString(), task.devicePath));
+        m_watcher.setFuture(runRead([mountPoint = mountPointOf(task.devicePath).toStdString(), devicePath = task.devicePath] {
+            return runEject(mountPoint, devicePath);
+        }));
     }
 }
 
@@ -2316,25 +2342,33 @@ void MediaController::unmountOwnMounts()
     }
     m_ownMountsReleased = true;
     m_taskQueue.clear();
-    awaitQuietly(m_watcher);
-    if (m_mountedByUs.isEmpty()) {
-        return;
-    }
-    // Only what is still mounted: the user may have ejected it meanwhile.
-    QSet<QString> stillMounted;
-    auto locator = infrastructure::media::createRemovableMediaLocator();
-    for (const application::DetectedStick &stick : locator->detect()) {
-        if (stick.mounted) {
-            stillMounted.insert(QString::fromStdString(stick.devicePath));
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(releaseMountsWithinMs.load());
+    const auto ended = [until](const auto &future) {
+        while (!future.isFinished()) {
+            if (std::chrono::steady_clock::now() >= until) {
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
+        return true;
+    };
+    if (!ended(m_watcher.future())) {
+        qWarning("Quitting: a mount or an eject that does not end is left to itself.");
     }
-    auto mounter = infrastructure::media::createRemovableMediaMounter();
+    // Each on a thread of its own, so that one that hangs keeps no other
+    // mounted. No drive but these is asked anything (#637).
+    std::vector<QFuture<bool>> releases;
     for (const QString &devicePath : std::as_const(m_mountedByUs)) {
-        if (!stillMounted.contains(devicePath)) {
-            continue;
+        releases.push_back(runRead([devicePath] {
+            releaseOwnMount(devicePath);
+            return true;
+        }));
+    }
+    for (const QFuture<bool> &release : releases) {
+        if (!ended(release)) {
+            qWarning("Quitting: a stick Seabass mounted did not answer and may stay mounted.");
+            break;
         }
-        std::string error;
-        mounter->unmount(devicePath.toStdString(), error);  // best effort: nothing left to report to
     }
     m_mountedByUs.clear();
 }

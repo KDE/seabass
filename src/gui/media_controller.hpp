@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <QAbstractListModel>
@@ -347,6 +348,10 @@ public:
     // Test seam: runs in place of the real mount or unmount (on the task's
     // thread) while set, so a test can hold a task or count which ran.
     static void setMediaTaskForTesting(std::function<MediaTaskResult(bool mount, const QString &devicePath)> task);
+    // How long quitting waits for the sticks Seabass mounted to be unmounted
+    // (#637). One that takes longer is left mounted, or its unmount goes on
+    // without Seabass. Tests change it.
+    static inline std::atomic<int> releaseMountsWithinMs{10000};
     // Test seam: as though an eject of `devicePath` was just refused by
     // `holder`.
     Q_INVOKABLE void noteEjectHeldForTesting(const QString &devicePath, const QString &label, const QString &holder,

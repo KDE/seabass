@@ -583,6 +583,17 @@ std::vector<DetectedStick> listAll()
     return sticks;
 }
 
+// The letter whose root this is: nothing else is ever listed.
+std::optional<char> letterOfRoot(const std::string &path)
+{
+    const std::string root = pathToUtf8(pathFromUtf8(path).make_preferred());
+    if (root.size() < 2 || root.size() > 3 || root[1] != ':' || (root.size() == 3 && root[2] != '\\')
+        || !std::isalpha(static_cast<unsigned char>(root[0]))) {
+        return std::nullopt;
+    }
+    return static_cast<char>(std::toupper(static_cast<unsigned char>(root[0])));
+}
+
 }  // namespace
 
 std::vector<DetectedStick> WindowsRemovableMediaLocator::detect()
@@ -592,14 +603,16 @@ std::vector<DetectedStick> WindowsRemovableMediaLocator::detect()
 
 application::StickIdentity WindowsRemovableMediaLocator::identityAt(const std::string &mountPoint)
 {
-    // Only a letter's root is ever listed.
-    const std::string root = pathToUtf8(pathFromUtf8(mountPoint).make_preferred());
-    if (root.size() < 2 || root.size() > 3 || root[1] != ':' || (root.size() == 3 && root[2] != '\\')
-        || !std::isalpha(static_cast<unsigned char>(root[0]))) {
-        return {};
-    }
-    const char letter = static_cast<char>(std::toupper(static_cast<unsigned char>(root[0])));
-    return identityIn(listOnly(OnlyDrive{letter, std::nullopt}), driveLetterToPath(letter));
+    const std::optional<char> letter = letterOfRoot(mountPoint);
+    return letter ? identityIn(listOnly(OnlyDrive{*letter, std::nullopt}), driveLetterToPath(*letter))
+                  : application::StickIdentity{};
+}
+
+std::optional<DetectedStick> WindowsRemovableMediaLocator::onDevice(const std::string &devicePath)
+{
+    // A letter's device path is its root.
+    const std::optional<char> letter = letterOfRoot(devicePath);
+    return letter ? ofDevice(listOnly(OnlyDrive{*letter, std::nullopt}), driveLetterToPath(*letter)) : std::nullopt;
 }
 
 std::vector<DetectedStick> WindowsRemovableMediaLocator::onDisk(const std::string &wholeDiskPath)

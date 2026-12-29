@@ -85,6 +85,11 @@ std::vector<DetectedStick> LinuxRemovableMediaLocator::onDisk(const std::string 
     return ofDisk(list(), wholeDiskPath);
 }
 
+std::optional<DetectedStick> LinuxRemovableMediaLocator::onDevice(const std::string &devicePath)
+{
+    return ofDevice(list(), devicePath);
+}
+
 std::vector<DetectedStick> LinuxRemovableMediaLocator::list()
 {
     std::unique_ptr<udev, decltype(&udev_unref)> udevContext(udev_new(), udev_unref);

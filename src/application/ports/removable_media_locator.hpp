@@ -120,6 +120,8 @@ public:
     // answers these without a look at another drive.
     virtual StickIdentity identityAt(const std::string &mountPoint) { return identityIn(detect(), mountPoint); }
     virtual std::vector<DetectedStick> onDisk(const std::string &wholeDiskPath) { return ofDisk(detect(), wholeDiskPath); }
+    // The one entry with that devicePath, or none.
+    virtual std::optional<DetectedStick> onDevice(const std::string &devicePath) { return ofDevice(detect(), devicePath); }
 
 protected:
     static StickIdentity identityIn(const std::vector<DetectedStick> &sticks, const std::string &mountPoint)
@@ -133,6 +135,15 @@ protected:
             }
         }
         return {};
+    }
+    static std::optional<DetectedStick> ofDevice(const std::vector<DetectedStick> &sticks, const std::string &devicePath)
+    {
+        for (const DetectedStick &stick : sticks) {
+            if (stick.devicePath == devicePath) {
+                return stick;
+            }
+        }
+        return std::nullopt;
     }
     static std::vector<DetectedStick> ofDisk(std::vector<DetectedStick> sticks, const std::string &wholeDiskPath)
     {

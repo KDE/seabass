@@ -5,6 +5,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -53,6 +54,10 @@ public:
     std::vector<DetectedStick> onDisk(const std::string &wholeDiskPath) override
     {
         return answered([behind = m_behind, wholeDiskPath] { return behind->onDisk(wholeDiskPath); });
+    }
+    std::optional<DetectedStick> onDevice(const std::string &devicePath) override
+    {
+        return answered([behind = m_behind, devicePath] { return behind->onDevice(devicePath); });
     }
 
 private:

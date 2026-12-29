@@ -32,6 +32,11 @@ std::vector<DetectedStick> MacRemovableMediaLocator::onDisk(const std::string &w
     return ofDisk(list(), wholeDiskPath);
 }
 
+std::optional<DetectedStick> MacRemovableMediaLocator::onDevice(const std::string &devicePath)
+{
+    return ofDevice(list(), devicePath);
+}
+
 std::vector<DetectedStick> MacRemovableMediaLocator::list()
 {
     const auto all = describeAllDisks();
