@@ -116,6 +116,7 @@
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "analysis_place_fixture.hpp"
 #include "engine_change_fixture.hpp"
+#include "few_songs_fixture.hpp"
 #include "nothing_else_running.hpp"
 #include "unlookable.hpp"
 #include <djinterop/djinterop.hpp>
@@ -351,8 +352,9 @@ int main(int argc, char **argv)
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
     const fs::path fixture = pathFromUtf8(argv[1]);
     testing::sandboxSeabassHome(testing::scratchRoot() / "playlist_export_home");
-    const testing::EngineChangeStick a = testing::makeEngineChangeStick(fixture, "playlist_export_a");
-    const testing::EngineChangeStick b = testing::makeEngineChangeStick(fixture, "playlist_export_b");
+    const fs::path fewSongs = testing::fewSongsFixture(fixture, 15, 10);
+    const testing::EngineChangeStick a = testing::makeEngineChangeStick(fewSongs, "playlist_export_a");
+    const testing::EngineChangeStick b = testing::makeEngineChangeStick(fewSongs, "playlist_export_b");
     testing::levelImportCounter(b);
 
     // The playlist, made on A: the fixture's anonymized libraries share no

@@ -82,9 +82,10 @@ inline EngineChangeStick makeEngineChangeStick(const std::filesystem::path &fixt
 inline void levelImportCounter(const EngineChangeStick &stick)
 {
     const auto state = infrastructure::engine::readRekordboxImportState(pathToUtf8(stick.engine), pathToUtf8(stick.pioneer));
-    assert(state.error.empty() && state.librarySequence == 15132 && state.engineCounter == 14204);
+    // As far behind in a fixture with a few songs (few_songs_fixture.hpp).
+    assert(state.error.empty() && state.librarySequence >= 15132 && state.engineCounter == state.librarySequence - (15132 - 14204));
     std::string error;
-    const bool marked = infrastructure::engine::markRekordboxLibraryImported(pathToUtf8(stick.engine), 15132, &error);
+    const bool marked = infrastructure::engine::markRekordboxLibraryImported(pathToUtf8(stick.engine), state.librarySequence, &error);
     assert(marked && error.empty());
     (void)marked;
 }
