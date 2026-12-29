@@ -122,6 +122,9 @@ int main(int argc, char **argv)
     assert(expected.size() == 6);
     const fs::path stick = seabass::testing::scratchRoot() / "seabass_onelibrary_playlist_tree_test";
     fs::remove_all(stick);
+    // The log is what this library is for. Whoever opens the fixture itself
+    // empties it: tools/clean-library-fixtures.py makes it again.
+    assert(fs::file_size(ref / "0-base" / "PIONEER" / "rekordbox" / "exportLibrary.db-wal") == 32 + 3 * (24 + 4096));
     // A copy first: SQLite rewrites -wal and -shm beside whatever it opens.
     fs::create_directories(stick / "PIONEER" / "rekordbox");
     for (const char *name : {"exportLibrary.db", "exportLibrary.db-wal"}) {

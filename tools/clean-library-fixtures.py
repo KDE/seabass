@@ -45,6 +45,10 @@ TOOLS = pathlib.Path(__file__).resolve().parent
 FIXTURES = TOOLS.parent / "tests" / "fixtures"
 ANONYMIZED = FIXTURES / "anonymized_library"
 NEUTRAL = 1
+# This library is there for its -wal: a copy of it that is opened without one
+# is another test. Three transactions, as rekordbox left them.
+LOGGED = FIXTURES / "onelibrary_playlist_tree/0-base/PIONEER/rekordbox/exportLibrary.db"
+LOG_BYTES = 32 + 3 * (24 + 4096)
 
 
 def tool(name):
@@ -409,7 +413,8 @@ def clean_one_library(path, scratch, texts, check):
     work.mkdir()
     copy = work / path.name
     log = path.with_name(path.name + "-wal")
-    has_log = log.exists() and log.stat().st_size > 0
+    has_log = path == LOGGED
+    log_lost = has_log and (not log.exists() or log.stat().st_size != LOG_BYTES)
 
     def plain(name):
         # On a copy: a connection that closes takes the log away.
@@ -426,7 +431,7 @@ def clean_one_library(path, scratch, texts, check):
         return db
 
     shutil.copyfile(path, copy)
-    if has_log:
+    if log.exists():
         shutil.copyfile(log, str(copy) + "-wal")
     old = plain("before")
     number = "typeof(%s) <> 'null' AND %s NOT IN (0, 1)"
@@ -434,7 +439,7 @@ def clean_one_library(path, scratch, texts, check):
     tags = old.execute("SELECT count(*) FROM property WHERE " + number % (("myTagMasterDBID",) * 2)).fetchone()[0]
     typed = "isrc <> '' OR (djComment <> '' AND djComment NOT LIKE '% Comment')"
     fields = old.execute("SELECT count(*) FROM content WHERE " + typed).fetchone()[0] if texts else 0
-    if tracks + tags + fields == 0:
+    if tracks + tags + fields == 0 and not log_lost:
         return False
     before = contents(old)
     old.close()
@@ -451,11 +456,15 @@ def clean_one_library(path, scratch, texts, check):
     db.run("PRAGMA wal_checkpoint(TRUNCATE)")
     db.close()
     if has_log:
-        # The fixture is there with a log beside it: a new one, holding
-        # what the database says already.
+        # What rekordbox's own log held: the tags taken out, the same tags
+        # put back, the categories written again.
         db = database(copy)
         db.run("PRAGMA wal_autocheckpoint = 0")
-        db.run("UPDATE property SET myTagMasterDBID = myTagMasterDBID")
+        db.run("CREATE TEMP TABLE kept AS SELECT * FROM myTag")
+        db.run("DELETE FROM myTag")
+        db.run("INSERT INTO myTag SELECT * FROM kept")
+        db.run("CREATE TEMP TABLE kinds AS SELECT * FROM category")
+        db.run("BEGIN; DELETE FROM category; INSERT INTO category SELECT * FROM kinds; COMMIT")
         kept = work / "kept"
         kept.mkdir()
         for end in ("", "-wal"):
@@ -463,6 +472,8 @@ def clean_one_library(path, scratch, texts, check):
         db.close()
         for end in ("", "-wal"):
             shutil.copyfile(str(kept / copy.name) + end, str(copy) + end)
+        if os.path.getsize(str(copy) + "-wal") != LOG_BYTES:
+            raise SystemExit("%s: its new -wal is not three pages long; nothing was written" % path)
 
     new = plain("after")
     after = contents(new)
@@ -475,8 +486,8 @@ def clean_one_library(path, scratch, texts, check):
             was, now = ([[row[i] for i in keep] for row in side[1]] for side in (was, now))
         if was != now:
             raise SystemExit("%s would read back differently, so it was left as it was" % path)
-    print("%s: %d tracks and %d tag lists with a database number%s" % (
-        path.relative_to(FIXTURES), tracks, tags, ", %d tracks with an ISRC or a comment" % fields if texts else ""))
+    print("%s: %d tracks and %d tag lists with a database number%s%s" % (
+        path.relative_to(FIXTURES), tracks, tags, ", its -wal made again" if has_log else "", ", %d tracks with an ISRC or a comment" % fields if texts else ""))
     if not check:
         # Read before the log goes back: opening this copy again would
         # take the log into the database.
