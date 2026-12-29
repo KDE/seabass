@@ -875,30 +875,145 @@ std::vector<BackupTarget> backupsFor(const QStringList &libraries, const QString
     return targets;
 }
 
-// `order` (one library's copy of a playlist, by that library's ids) with
-// the one entry whose id is in `file` moved to `toIndex`, clamped to the
-// end. Nothing, with `why` saying so, when the copy holds the file not
-// exactly once.
-template<typename Id>
-std::optional<std::vector<Id>> movedOrder(const std::vector<Id> &order, const std::set<Id> &file, int toIndex,
-                                          const std::string &library, std::string &why)
+// The playlists this save took tracks out of, or put one at a place in, by
+// library ("rekordbox", "onelibrary", "engine") and the playlist's id there:
+// a rename in the same save leaves the id.
+struct PlaylistsCounted
 {
+    std::map<std::pair<std::string, std::int64_t>, std::vector<CountedRow>> in;
+};
+std::vector<CountedRow> &countedIn(SaveContext &ctx, const std::string &format, std::int64_t list)
+{
+    return ctx
+        .sharedForWholeSave<PlaylistsCounted>("playlist-edits:counted", [] { return std::make_unique<PlaylistsCounted>(); })
+        .in[{format, list}];
+}
+
+template<typename Id>
+std::vector<std::int64_t> wideIds(const std::vector<Id> &ids)
+{
+    return std::vector<std::int64_t>(ids.begin(), ids.end());
+}
+
+// Before the rows `ids` are taken out of a playlist: where they stand.
+// `order` reads the playlist, only when that is not known yet. One that
+// cannot be read is no reason to leave the track in: only a place staged
+// after it is counted without it then.
+void countTakenOut(SaveContext &ctx, const std::string &format, std::int64_t list, const std::set<std::int64_t> &ids,
+                   const std::function<std::vector<std::int64_t>()> &order)
+{
+    std::vector<CountedRow> &rows = countedIn(ctx, format, list);
+    if (std::none_of(rows.begin(), rows.end(), [&](const CountedRow &row) { return ids.count(row.id) > 0; })) {
+        try {
+            rows = countedRows(rows, order());
+        } catch (const std::exception &e) {
+            ctx.log().record("playlist-remove: the order in " + format + " is not known: " + e.what());
+            return;
+        }
+    }
+    for (CountedRow &row : rows) {
+        row.out = row.out || ids.count(row.id) > 0;
+    }
+}
+
+// `order` (the library's playlist `list`, by its ids) with the one entry
+// whose id is in `file` moved to `toIndex`, counted as Browse shows the
+// list (CountedRow), clamped to the end. Nothing, with `why` saying so, when
+// it holds the file not exactly once. `pastOneOut`: something moved in the
+// list as shown, which a track taken out keeps from showing in `order`.
+template<typename Id>
+std::optional<std::vector<Id>> movedOrder(SaveContext &ctx, const std::string &format, std::int64_t list,
+                                          const std::vector<Id> &order, const std::set<Id> &file, int toIndex,
+                                          const std::string &library, std::string &why, bool *pastOneOut = nullptr)
+{
+    std::vector<CountedRow> &rows = countedIn(ctx, format, list);
+    rows = countedRows(rows, wideIds(order));
     const auto held = std::count_if(order.begin(), order.end(), [&](Id id) { return file.count(id) > 0; });
+    if (held < 2) {
+        const bool placed = placeCounted(rows, std::set<std::int64_t>(file.begin(), file.end()), toIndex);
+        if (pastOneOut != nullptr && placed
+            && std::any_of(rows.begin(), rows.end(), [](const CountedRow &row) { return row.out; })) {
+            *pastOneOut = true;
+        }
+    }
     if (held != 1) {
         why = held == 0 ? library + "'s playlist does not hold the file"
                         : library + "'s playlist holds the file " + std::to_string(held) + " times";
         return std::nullopt;
     }
-    std::vector<Id> moved = order;
-    const auto at = std::find_if(moved.begin(), moved.end(), [&](Id id) { return file.count(id) > 0; });
-    const Id id = *at;
-    moved.erase(at);
-    const size_t to = std::min(static_cast<size_t>(std::max(toIndex, 0)), moved.size());
-    moved.insert(moved.begin() + static_cast<std::ptrdiff_t>(to), id);
+    std::vector<Id> moved;
+    for (const CountedRow &row : rows) {
+        if (!row.out) {
+            moved.push_back(static_cast<Id>(row.id));
+        }
+    }
     return moved;
 }
 
+// OneLibrary's id of the playlist at `path`, no folder.
+std::optional<std::int64_t> oneLibraryListAt(infrastructure::onelibrary::OneLibraryCueWriter &writer, const std::string &path)
+{
+    for (const auto &[node, spelled] : spelledPaths(writer.playlistTree())) {
+        if (spelled == path && !node.isFolder) {
+            return node.id;
+        }
+    }
+    return std::nullopt;
+}
+
 }  // namespace
+
+std::vector<CountedRow> countedRows(const std::vector<CountedRow> &known, const std::vector<std::int64_t> &held)
+{
+    const std::set<std::int64_t> holds(held.begin(), held.end());
+    std::vector<CountedRow> rows;
+    std::map<std::int64_t, std::vector<std::int64_t>> outBehind;
+    std::optional<std::int64_t> before;
+    for (const CountedRow &row : known) {
+        if (!row.out) {
+            before = holds.count(row.id) > 0 ? std::optional<std::int64_t>(row.id) : before;
+        } else if (holds.count(row.id) == 0) {
+            if (before) {
+                outBehind[*before].push_back(row.id);
+            } else {
+                rows.push_back({row.id, true});
+            }
+        }
+    }
+    for (const std::int64_t id : held) {
+        rows.push_back({id, false});
+        if (const auto behind = outBehind.find(id); behind != outBehind.end()) {
+            for (const std::int64_t out : behind->second) {
+                rows.push_back({out, true});
+            }
+            outBehind.erase(behind);
+        }
+    }
+    return rows;
+}
+
+bool placeCounted(std::vector<CountedRow> &rows, const std::set<std::int64_t> &file, int toIndex)
+{
+    auto at = std::find_if(rows.begin(), rows.end(), [&](const CountedRow &row) { return !row.out && file.count(row.id) > 0; });
+    if (at == rows.end()) {
+        at = std::find_if(rows.begin(), rows.end(), [&](const CountedRow &row) { return file.count(row.id) > 0; });
+    }
+    if (at == rows.end()) {
+        return false;
+    }
+    const CountedRow placed = *at;
+    const auto from = at - rows.begin();
+    rows.erase(at);
+    std::set<std::int64_t> passed;
+    auto to = rows.begin();
+    while (to != rows.end() && (passed.count(to->id) > 0 || static_cast<int>(passed.size()) < toIndex)) {
+        passed.insert(to->id);
+        ++to;
+    }
+    const auto place = to - rows.begin();
+    rows.insert(to, placed);
+    return place != from;
+}
 
 // The side store's file as a backup target, when there is one: declared
 // removeOnRestoreIfAbsent, so an Undo of a save that created the file
@@ -4918,8 +5033,8 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
                 // a move within the playlist writes them (MoveInPlaylistChange).
                 if (m_toIndex) {
                     std::string why;
-                    if (const auto order = movedOrder(rows.playlistTrackIds(*playlist), std::set<uint32_t>{ids.front()},
-                                                      *m_toIndex, "rekordbox", why)) {
+                    if (const auto order = movedOrder(ctx, "rekordbox", *playlist, rows.playlistTrackIds(*playlist),
+                                                      std::set<uint32_t>{ids.front()}, *m_toIndex, "rekordbox", why)) {
                         if (rows.reorderPlaylist(*playlist, *order)) {
                             rows.endEdit();
                         }
@@ -5025,19 +5140,22 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
                     const std::string placedPath = childPath ? *childPath : playlistPath;
                     if (m_toIndex && byTitles && !childPath) {
                         notPlaced.push_back("OneLibrary's playlist is found by its titles, and placing goes by path");
-                    } else if (m_toIndex) {
+                    } else if (const auto listId = m_toIndex ? oneLibraryListAt(writer, placedPath) : std::nullopt) {
                         const auto file = writer.contentIdsForFile(m_filePath);
                         std::vector<int64_t> order;
                         for (const auto &[content, sequence] : writer.playlistContent(placedPath)) {
                             order.push_back(content);
                         }
                         std::string why;
-                        if (const auto wanted = movedOrder(order, std::set<int64_t>(file.begin(), file.end()), *m_toIndex,
+                        if (const auto wanted = movedOrder(ctx, "onelibrary", *listId, order,
+                                                           std::set<int64_t>(file.begin(), file.end()), *m_toIndex,
                                                            "OneLibrary", why)) {
                             writer.reorderPlaylistContent(placedPath, *wanted);
                         } else {
                             notPlaced.push_back(why);
                         }
+                    } else if (m_toIndex) {
+                        notPlaced.push_back("OneLibrary's playlist was not found again");
                     }
                 }
             }
@@ -5104,7 +5222,8 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
                     const auto order = infrastructure::engine::engineTrackIdsInPlaylistById(session.writeRoot(), *listId);
                     std::string why;
                     if (const auto wanted =
-                            movedOrder(order, std::set<std::int64_t>{ids.front()}, *m_toIndex, std::string(domain::product_names::kEngineDj), why)) {
+                            movedOrder(ctx, "engine", *listId, order, std::set<std::int64_t>{ids.front()}, *m_toIndex,
+                                       std::string(domain::product_names::kEngineDj), why)) {
                         const auto at = std::find(wanted->begin(), wanted->end(), ids.front());
                         const std::optional<std::int64_t> after =
                             at == wanted->begin() ? std::nullopt : std::optional<std::int64_t>(*(at - 1));
@@ -5333,6 +5452,8 @@ ChangeOutcome RemoveFromPlaylistChange::apply(SaveContext &ctx)
                 playlist = child ? std::optional<std::uint32_t>(static_cast<std::uint32_t>(*child)) : std::nullopt;
             }
             if (playlist && !ids.empty()) {
+                countTakenOut(ctx, "rekordbox", *playlist, std::set<std::int64_t>(ids.begin(), ids.end()),
+                              [&] { return wideIds(rows.playlistTrackIds(*playlist)); });
                 const size_t n = rows.removePlaylistEntries(*playlist, std::set<uint32_t>(ids.begin(), ids.end()));
                 if (n > 0) {
                     rows.endEdit();
@@ -5369,6 +5490,16 @@ ChangeOutcome RemoveFromPlaylistChange::apply(SaveContext &ctx)
                 }
             }
             try {
+                if (const auto listId = oneLibraryListAt(writer, path)) {
+                    const auto ids = writer.contentIdsForFile(m_filePath);
+                    countTakenOut(ctx, "onelibrary", *listId, std::set<std::int64_t>(ids.begin(), ids.end()), [&] {
+                        std::vector<std::int64_t> order;
+                        for (const auto &[content, sequence] : writer.playlistContentById(*listId)) {
+                            order.push_back(content);
+                        }
+                        return order;
+                    });
+                }
                 removed += writer.removeFromPlaylist(path, m_filePath) ? 1 : 0;
             } catch (const infrastructure::onelibrary::OneLibraryRowMissing &) {
                 // OneLibrary does not list the file: nothing to take out.
@@ -5384,6 +5515,9 @@ ChangeOutcome RemoveFromPlaylistChange::apply(SaveContext &ctx)
                 if (!listId) {
                     throw std::runtime_error("Engine has no playlist \"" + m_playlist + "\" to take the track out of");
                 }
+                countTakenOut(ctx, "engine", *listId, {id}, [&] {
+                    return infrastructure::engine::engineTrackIdsInPlaylistById(session.writeRoot(), *listId);
+                });
                 if (infrastructure::engine::removeFromEnginePlaylistById(session.writeRoot(), *listId, id)) {
                     session.noteItemApplied();
                     ++removed;
@@ -5483,6 +5617,9 @@ ChangeOutcome MoveInPlaylistChange::apply(SaveContext &ctx)
     int moved = 0;
     int aligned = 0;  // in another order before: the whole of it written
     std::vector<std::string> leftAlone;
+    // Done as the list shows it, with nothing to write: past a track that
+    // this save takes out, or that track itself.
+    bool pastOneOut = false;
     try {
         if (libraries.contains(QStringLiteral("rekordbox"))) {
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, MoveLabel);
@@ -5492,8 +5629,9 @@ ChangeOutcome MoveInPlaylistChange::apply(SaveContext &ctx)
             std::string why;
             if (!playlist) {
                 leftAlone.push_back("rekordbox has no such playlist");
-            } else if (const auto order = movedOrder(rows.playlistTrackIds(*playlist),
-                                                     std::set<uint32_t>(ids.begin(), ids.end()), m_toIndex, "rekordbox", why)) {
+            } else if (const auto order = movedOrder(ctx, "rekordbox", *playlist, rows.playlistTrackIds(*playlist),
+                                                     std::set<uint32_t>(ids.begin(), ids.end()), m_toIndex, "rekordbox", why,
+                                                     &pastOneOut)) {
                 if (rows.reorderPlaylist(*playlist, *order)) {
                     rows.endEdit();
                     session.noteItemApplied();
@@ -5509,7 +5647,8 @@ ChangeOutcome MoveInPlaylistChange::apply(SaveContext &ctx)
             ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), MoveLabel);
             auto &writer = sharedOneLibraryWriter(ctx, pioneer);
             requireOneOneLibraryPlaylist(writer, m_playlist);
-            if (writer.playlistCountAtPath(m_playlist) == 0) {
+            const auto listId = oneLibraryListAt(writer, m_playlist);
+            if (!listId) {
                 leftAlone.push_back("OneLibrary has no such playlist");
             } else {
                 std::vector<int64_t> file;
@@ -5525,7 +5664,8 @@ ChangeOutcome MoveInPlaylistChange::apply(SaveContext &ctx)
                 }
                 std::string why;
                 if (const auto wanted =
-                        movedOrder(order, std::set<int64_t>(file.begin(), file.end()), m_toIndex, "OneLibrary", why)) {
+                        movedOrder(ctx, "onelibrary", *listId, order, std::set<int64_t>(file.begin(), file.end()),
+                                   m_toIndex, "OneLibrary", why, &pastOneOut)) {
                     if (writer.reorderPlaylistContent(m_playlist, *wanted)) {
                         ++moved;
                     } else {
@@ -5547,7 +5687,8 @@ ChangeOutcome MoveInPlaylistChange::apply(SaveContext &ctx)
                 const auto order = infrastructure::engine::engineTrackIdsInPlaylistById(session.writeRoot(), *listId);
                 std::string why;
                 if (const auto wanted =
-                        movedOrder(order, std::set<std::int64_t>(ids.begin(), ids.end()), m_toIndex, std::string(domain::product_names::kEngineDj), why)) {
+                        movedOrder(ctx, "engine", *listId, order, std::set<std::int64_t>(ids.begin(), ids.end()),
+                                   m_toIndex, std::string(domain::product_names::kEngineDj), why, &pastOneOut)) {
                     // Engine orders by links, not numbers: the entry goes
                     // after the one before its new place, or first.
                     const auto at = std::find_if(wanted->begin(), wanted->end(), [&](std::int64_t id) {
@@ -5572,6 +5713,11 @@ ChangeOutcome MoveInPlaylistChange::apply(SaveContext &ctx)
     }
     for (const auto &why : leftAlone) {
         ctx.log().record("playlist-move: \"" + m_filePath + "\" not moved in \"" + m_playlist + "\" there: " + why);
+    }
+    if (moved == 0 && aligned == 0 && pastOneOut) {
+        ctx.log().record("playlist-move: \"" + m_filePath + "\" is where \"" + m_playlist
+                         + "\" showed it, with what this save took out gone");
+        return ChangeOutcome::success();
     }
     if (moved == 0 && aligned == 0) {
         ctx.log().record("playlist-move: \"" + m_filePath + "\" moved in \"" + m_playlist + "\" nowhere, skipped");

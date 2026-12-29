@@ -449,8 +449,9 @@ TestCase {
 
     // Row `from`, one of several selected, dragged to gap `gap` of the
     // list (as dragInList() in tst_DragSeveral.qml).
-    function dragToGap(t, from, gap) {
-        const before = t.session.pendingCount;
+    // `again`: a move staged before is replaced, so none more waits.
+    function dragToGap(t, from, gap, again) {
+        const before = t.session.pendingCount - (again === true ? 1 : 0);
         const row = trackRow(t, from);
         const start = grabPoint(row);
         const x = row.mapToItem(t.list, start.x, 0).x;
@@ -503,6 +504,42 @@ TestCase {
         }
         saveAndReread(t);
         compare(openPlaylist(t, name, 6), order(wanted), "and so it is on the stick");
+    }
+
+    // What the list shows after a drag is what Save writes, whatever else
+    // waits: a track above that is to leave, or a move past the one dragged.
+    function test_theOrderShownIsSaved_data() {
+        return [{tag: "one leaves, several dragged", leaves: 0, rows: [4, 5], drags: [[4, 2]], shown: [0, 1, 4, 5, 2, 3]},
+                {tag: "one leaves, one dragged", leaves: 0, rows: [], drags: [[5, 2]], shown: [0, 1, 5, 2, 3, 4]},
+                {tag: "one leaves, kept after all", leaves: 0, kept: true, rows: [], drags: [[5, 2]],
+                 shown: [0, 1, 5, 2, 3, 4]},
+                {tag: "dragged again", leaves: -1, rows: [], drags: [[0, 4], [5, 1], [4, 1]], shown: [1, 0, 5, 2, 3, 4]}];
+    }
+    function test_theOrderShownIsSaved(data) {
+        const name = "Order 564";
+        const t = browse(false, (stick) => {
+            compare(stickFixture.plantPlaylist(stick, name, ["rekordbox", "onelibrary"], 6).length, 6);
+        });
+        t.sidebar.springLoadDelay = 60000;
+        const files = openPlaylist(t, name, 6);
+        if (data.leaves >= 0) {
+            removeTrackByMenu(t, data.leaves);
+        }
+        pointerToTheTracks(t);
+        data.rows.forEach((row, i) => clickTrack(t, row, i > 0 ? Qt.ControlModifier : Qt.NoModifier));
+        data.drags.forEach((drag, i) => {
+            pointerToTheTracks(t);
+            dragToGap(t, drag[0], drag[1], i > 1);
+        });
+        const shown = () => [0, 1, 2, 3, 4, 5].map(i => files.indexOf(t.list.itemAtIndex(i)?.filePath));
+        tryVerify(() => JSON.stringify(shown()) === JSON.stringify(data.shown), 10000, "shown where it was dropped");
+        const edits = t.page.playlistEditController;
+        if (data.kept === true) {
+            edits.keepInPlaylist(name, files[data.leaves]);
+        }
+        const saved = data.shown.filter(i => i !== data.leaves || data.kept === true);
+        saveAndReread(t);
+        compare(openPlaylist(t, name, saved.length).map(file => files.indexOf(file)), saved, "and so it is on the stick");
     }
 
     // The row selected when Save is pressed is still selected (#564), also

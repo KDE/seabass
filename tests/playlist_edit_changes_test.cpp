@@ -24,6 +24,7 @@
 #include <numeric>
 #include <optional>
 #include <random>
+#include <set>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -156,9 +157,197 @@ static void severalBySingleMoves()
     std::cout << "several by single moves OK\n";
 }
 
+// One edit staged in a playlist of numbered tracks.
+struct ListEdit
+{
+    enum Kind { Remove, Add, Move } kind;
+    int id = 0;
+    int toIndex = -1;
+};
+
+// The places of `edits` as Browse has them. A track the playlist holds and
+// no edit took out is not added again.
+static std::vector<StagedPlace<int>> placesOf(const std::vector<ListEdit> &edits, const std::vector<int> &held)
+{
+    std::set<int> in(held.begin(), held.end());
+    std::vector<StagedPlace<int>> places;
+    for (const ListEdit &edit : edits) {
+        if (edit.kind == ListEdit::Remove) {
+            in.erase(edit.id);
+        } else if (edit.kind == ListEdit::Move || in.insert(edit.id).second) {
+            places.push_back({edit.id, edit.toIndex, edit.kind == ListEdit::Add});
+        }
+    }
+    return places;
+}
+
+// What Save leaves of `held` after `edits`, counted as the changes count.
+static std::vector<int> savedAfter(const std::vector<ListEdit> &edits, const std::vector<int> &before)
+{
+    std::vector<std::int64_t> held(before.begin(), before.end());
+    std::vector<CountedRow> rows;
+    for (const ListEdit &edit : edits) {
+        const bool in = std::find(held.begin(), held.end(), edit.id) != held.end();
+        if (edit.kind == ListEdit::Remove) {
+            if (std::none_of(rows.begin(), rows.end(), [&](const CountedRow &row) { return row.id == edit.id; })) {
+                rows = countedRows(rows, held);
+            }
+            for (CountedRow &row : rows) {
+                row.out = row.out || row.id == edit.id;
+            }
+            std::erase(held, edit.id);
+            continue;
+        }
+        if (edit.kind == ListEdit::Add) {
+            if (in) {
+                continue;
+            }
+            held.push_back(edit.id);
+            if (edit.toIndex < 0) {
+                continue;
+            }
+        }
+        rows = countedRows(rows, held);
+        placeCounted(rows, {edit.id}, edit.toIndex);
+        held.clear();
+        for (const CountedRow &row : rows) {
+            if (!row.out) {
+                held.push_back(row.id);
+            }
+        }
+    }
+    return std::vector<int>(held.begin(), held.end());
+}
+
+// `moves` staged: each replaces the move before it, -1 none in its place.
+static void stageMoves(std::vector<ListEdit> &edits, const std::vector<StagedPlace<int>> &moves)
+{
+    for (const StagedPlace<int> &move : moves) {
+        std::erase_if(edits, [&](const ListEdit &edit) { return edit.kind == ListEdit::Move && edit.id == move.id; });
+    }
+    for (const StagedPlace<int> &move : moves) {
+        if (move.toIndex >= 0) {
+            edits.push_back({ListEdit::Move, move.id, move.toIndex});
+        }
+    }
+}
+
+// Moves among other edits waiting (#564): every row stays where the list
+// shows it, and Save leaves that order, less the tracks taken out.
+static void movesAmongOtherEdits()
+{
+    const std::vector<int> six{0, 1, 2, 3, 4, 5};
+    {
+        // One to leave above the drop: it is counted, and still is when it
+        // is kept after all.
+        std::vector<ListEdit> edits{{ListEdit::Remove, 0}};
+        stageMoves(edits, movesPutting<int>(six, placesOf(edits, six), {4, 5}, 2));
+        assert(orderAfter(six, placesOf(edits, six)) == std::vector<int>({0, 1, 4, 5, 2, 3}));
+        assert(savedAfter(edits, six) == std::vector<int>({1, 4, 5, 2, 3}));
+        edits.erase(edits.begin());
+        assert(savedAfter(edits, six) == std::vector<int>({0, 1, 4, 5, 2, 3}));
+        edits = {{ListEdit::Remove, 0}};
+        stageMoves(edits, movesPutting<int>(six, placesOf(edits, six), {5}, 2));
+        assert(savedAfter(edits, six) == std::vector<int>({1, 5, 2, 3, 4}));
+    }
+    {
+        // Dragged again, after another was moved past its new place.
+        std::vector<ListEdit> edits{{ListEdit::Move, 0, 3}, {ListEdit::Move, 5, 1}};
+        assert(orderAfter(six, placesOf(edits, six)) == std::vector<int>({1, 5, 2, 3, 0, 4}));
+        std::vector<ListEdit> toEnd = edits;
+        stageMoves(toEnd, movesPutting<int>(six, placesOf(edits, six), {0}, std::nullopt));
+        assert(savedAfter(toEnd, six) == std::vector<int>({1, 5, 2, 3, 4, 0}));
+        stageMoves(edits, movesPutting<int>(six, placesOf(edits, six), {0}, 5));
+        assert(savedAfter(edits, six) == std::vector<int>({1, 0, 5, 2, 3, 4}));
+    }
+    // A track listed twice counts once, by its first row, as it is shown.
+    {
+        std::vector<CountedRow> rows = countedRows({}, {7, 8, 7, 9, 5});
+        assert(placeCounted(rows, {5}, 2));
+        std::vector<std::int64_t> order;
+        for (const CountedRow &row : rows) {
+            order.push_back(row.id);
+        }
+        assert(order == std::vector<std::int64_t>({7, 8, 7, 5, 9}));
+    }
+
+    constexpr unsigned Seed = 20261229;
+    std::cout << "moves among other edits, seed " << Seed << std::endl;
+    std::mt19937 random(Seed);
+    const auto below = [&](std::size_t n) { return static_cast<int>(random() % n); };
+    for (int round = 0; round < 20000; ++round) {
+        std::vector<int> held(2 + below(6));
+        std::iota(held.begin(), held.end(), 0);
+        std::vector<ListEdit> edits;
+        const auto last = [&](int id, ListEdit::Kind kind) {
+            int at = -1;
+            for (std::size_t i = 0; i < edits.size(); ++i) {
+                at = edits[i].kind == kind && edits[i].id == id ? static_cast<int>(i) : at;
+            }
+            return at;
+        };
+        const auto leaves = [&](int id) {
+            const int out = last(id, ListEdit::Remove);
+            return out >= 0 && out > last(id, ListEdit::Add);
+        };
+        const int steps = 1 + below(9);
+        for (int step = 0; step < steps; ++step) {
+            const std::vector<int> shown = orderAfter(held, placesOf(edits, held));
+            const int id = below(held.size() + 3);
+            const bool listed = std::find(shown.begin(), shown.end(), id) != shown.end();
+            switch (below(5)) {
+            case 0:
+                if (const int added = last(id, ListEdit::Add); added >= 0) {
+                    edits.erase(edits.begin() + added);
+                } else if (listed && !leaves(id)) {
+                    edits.push_back({ListEdit::Remove, id});
+                }
+                break;
+            case 1:
+                if (!listed || leaves(id)) {
+                    edits.push_back({ListEdit::Add, id, below(2) == 0 ? -1 : below(shown.size() + 1)});
+                }
+                break;
+            case 2:
+                if (!edits.empty()) {
+                    edits.erase(edits.begin() + below(edits.size()));
+                }
+                break;
+            default: {
+                std::vector<int> run = shown;
+                std::shuffle(run.begin(), run.end(), random);
+                run.resize(1 + below(std::min<std::size_t>(shown.size(), 3)));
+                std::optional<int> next;
+                int before = 0;
+                const int gap = below(shown.size() + 1);
+                for (std::size_t i = 0; i < shown.size() && !next; ++i) {
+                    if (std::find(run.begin(), run.end(), shown[i]) != run.end()) {
+                        continue;
+                    }
+                    if (static_cast<int>(i) >= gap) {
+                        next = shown[i];
+                    } else {
+                        ++before;
+                    }
+                }
+                const auto wanted = orderWithRunAt(shown, run, before);
+                stageMoves(edits, movesPutting(held, placesOf(edits, held), run, next));
+                assert(wanted && orderAfter(held, placesOf(edits, held)) == *wanted);
+                break;
+            }
+            }
+        }
+        std::vector<int> shown = orderAfter(held, placesOf(edits, held));
+        std::erase_if(shown, leaves);
+        assert(savedAfter(edits, held) == shown);
+    }
+    std::cout << "moves among other edits OK\n";
+}
+
 int main(int argc, char **argv)
 {
     severalBySingleMoves();
+    movesAmongOtherEdits();
     if (argc < 3) {
         std::cerr << "usage: playlist_edit_changes_test <pdb_playlist_tree dir> <onelibrary_playlist_tree dir>\n";
         return 2;

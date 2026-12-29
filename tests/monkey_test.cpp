@@ -1178,6 +1178,19 @@ private:
                            [&](const auto &entry) { return entry.second.nodes.contains(path); });
     }
 
+    // A playlist's tracks as Browse shows them, and as places count them:
+    // one listed twice by its first entry alone.
+    static std::vector<std::string> onceEach(const std::vector<std::string> &entries)
+    {
+        std::vector<std::string> once;
+        for (const std::string &entry : entries) {
+            if (std::find(once.begin(), once.end(), entry) == once.end()) {
+                once.push_back(entry);
+            }
+        }
+        return once;
+    }
+
     struct Promise
     {
         std::optional<Kind> kind;
@@ -1269,13 +1282,14 @@ private:
                 break;
             }
             case Kind::Move: {
-                const int n = static_cast<int>(entries.size());
+                const std::vector<std::string> shown = onceEach(entries);
+                const int n = static_cast<int>(shown.size());
                 if (n < 2) {
                     m_note = "too short to move in";
                     return std::nullopt;
                 }
                 const int from = static_cast<int>(step.b % n);
-                promise.rel = entries[from];
+                promise.rel = shown[from];
                 if (std::count(entries.begin(), entries.end(), promise.rel) != 1 || !rb.tracks.contains(promise.rel)) {
                     m_note = "the track is in it twice";
                     return std::nullopt;
@@ -1949,8 +1963,9 @@ private:
                     break;  // a different order there to begin with
                 }
                 const auto list = c.playlists.find(p.playlist);
-                if (list == c.playlists.end() || p.toIndex >= static_cast<int>(list->second.size())
-                    || list->second[p.toIndex] != p.rel) {
+                const std::vector<std::string> shown =
+                    list == c.playlists.end() ? std::vector<std::string>{} : onceEach(list->second);
+                if (p.toIndex >= static_cast<int>(shown.size()) || shown[p.toIndex] != p.rel) {
                     return fail(6, "the moved track is not at place " + std::to_string(p.toIndex + 1) + " of '"
                                        + p.playlist + "'" + in);
                 }

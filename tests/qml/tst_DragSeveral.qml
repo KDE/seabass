@@ -436,6 +436,26 @@ TestCase {
         compare(calls(t), "reorder Held Playlist: 1002>2,1000>2");
     }
 
+    // One row dragged again, that another was moved past since: that one is
+    // moved again too, or it would not stay where it is shown.
+    function test_oneWithinThePlaylistAfterAMovePastIt() {
+        const t = makePage("Held Playlist");
+        t.edits.pendingMoves = {"Held Playlist": [{filePath: trackRow(t, 0).filePath, toIndex: 3},
+                                                  {filePath: trackRow(t, 5).filePath, toIndex: 1}]};
+        const shown = () => [0, 1, 2, 3, 4, 5].map(i => t.list.itemAtIndex(i))
+            .map(row => row === null ? "" : t.edits.numbers([row])).join(",");
+        tryVerify(() => shown() === "1001,1005,1002,1003,1000,1004", 5000, shown());
+        const at = dragInList(t, 4, 1);
+        compare(findChild(t.page, "playlistDropGap").gapIndex, 1);
+        mouseRelease(t.list, at.x, at.y, Qt.LeftButton);
+        compare(calls(t), "reorder Held Playlist: 1000>1,1005>2");
+        // The same by its card's "Move to the end".
+        t.edits.calls = [];
+        t.card.filePath = trackRow(t, 4).filePath;
+        t.card.moveToEndChosen("Held Playlist");
+        compare(calls(t), "reorder Held Playlist: 1005>2,1000>5");
+    }
+
     // Sorted another way, a row's place is no place in the playlist.
     function test_sortedNothingMoves() {
         const t = makePage("Held Playlist");

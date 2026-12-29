@@ -1369,6 +1369,130 @@ std::optional<std::vector<int>> placesForRunAt(std::vector<Id> order, const std:
     return places;
 }
 
+// A place staged in a playlist, as the list shows it until Save: `id` taken
+// out of the order the edits before it left and put at `toIndex` of what is
+// left (-1: last). `added`: the place an add carries, which is the add's
+// and stays when the track is moved after it; a track that was not in the
+// order comes into it there.
+template<typename Id>
+struct StagedPlace
+{
+    Id id;
+    int toIndex = -1;
+    bool added = false;
+};
+
+// `order` after `places`, one after another; without the moves of
+// `movedAgain`, which are to be staged anew.
+template<typename Id>
+std::vector<Id> orderAfter(std::vector<Id> order, const std::vector<StagedPlace<Id>> &places,
+                           const std::set<Id> &movedAgain = {})
+{
+    for (const StagedPlace<Id> &place : places) {
+        const auto at = std::find(order.begin(), order.end(), place.id);
+        if (!place.added && (at == order.end() || movedAgain.count(place.id) > 0)) {
+            continue;
+        }
+        if (at != order.end()) {
+            order.erase(at);
+        }
+        const size_t to = place.toIndex < 0 ? order.size() : std::min(static_cast<size_t>(place.toIndex), order.size());
+        order.insert(order.begin() + static_cast<std::ptrdiff_t>(to), place.id);
+    }
+    return order;
+}
+
+// The moves to stage that put `run` together before `next` (none: at the
+// end) of the list as shown, `order` after `staged`; every other row stays
+// where it is shown. They replace the moves staged for the same rows. The
+// moves staged since were counted with those in place, so where the rest
+// would come out in another order without them, the other rows staged are
+// staged again too: those not in `run`. -1: that row needs no move. Empty
+// when `run` cannot be placed.
+template<typename Id>
+std::vector<StagedPlace<Id>> movesPutting(const std::vector<Id> &order, const std::vector<StagedPlace<Id>> &staged,
+                                          const std::vector<Id> &run, const std::optional<Id> &next)
+{
+    const std::vector<Id> shown = orderAfter(order, staged);
+    const auto placeIn = [&](const std::vector<Id> &rows) {
+        int place = 0;
+        for (const Id &id : rows) {
+            if (next && id == *next) {
+                break;
+            }
+            place += std::find(run.begin(), run.end(), id) == run.end() ? 1 : 0;
+        }
+        return place;
+    };
+    const auto wanted = orderWithRunAt(shown, run, placeIn(shown));
+    if (!wanted || run.empty()) {
+        return {};
+    }
+    std::set<Id> again(run.begin(), run.end());
+    std::vector<Id> now;
+    // Whether the rows not staged again are in the order wanted.
+    const auto restIsRight = [&] {
+        now = orderAfter(order, staged, again);
+        const auto rest = [&](std::vector<Id> rows) {
+            std::erase_if(rows, [&](const Id &id) { return again.count(id) > 0; });
+            return rows;
+        };
+        return rest(now) == rest(*wanted);
+    };
+    std::vector<StagedPlace<Id>> moves;
+    if (restIsRight()) {
+        const auto places = placesForRunAt(now, run, placeIn(now));
+        for (size_t i = 0; places && i < run.size(); ++i) {
+            moves.push_back({run[i], (*places)[i]});
+        }
+        return moves;
+    }
+    // Rows without a staged place are always in the order they had: with
+    // all the others staged again the rest is right.
+    for (const bool added : {false, true}) {
+        for (const StagedPlace<Id> &place : staged) {
+            if (place.added == added && std::find(shown.begin(), shown.end(), place.id) != shown.end()) {
+                again.insert(place.id);
+            }
+        }
+        if (restIsRight()) {
+            break;
+        }
+    }
+    // Each behind the row before it, from the top.
+    for (auto row = wanted->begin(); row != wanted->end(); ++row) {
+        if (again.count(*row) == 0) {
+            continue;
+        }
+        const auto at = std::find(now.begin(), now.end(), *row);
+        const auto from = at - now.begin();
+        now.erase(at);
+        const auto to = row == wanted->begin() ? std::ptrdiff_t{0}
+                                               : std::find(now.begin(), now.end(), *(row - 1)) - now.begin() + 1;
+        now.insert(now.begin() + to, *row);
+        moves.push_back({*row, to == from ? -1 : static_cast<int>(to)});
+    }
+    return moves;
+}
+
+// One row of a library's playlist while a save runs. `out`: this save took
+// it out. The list Browse shows keeps such a row at its place until Save,
+// and every place staged is counted with it, whether its removal was staged
+// before or after, or is taken back later. So Save counts it too.
+struct CountedRow
+{
+    std::int64_t id = 0;
+    bool out = false;
+};
+// `held`, the playlist as the library has it now, with the rows `known` has
+// as taken out, each behind the row it stood behind. One it holds again is
+// where it is now.
+std::vector<CountedRow> countedRows(const std::vector<CountedRow> &known, const std::vector<std::int64_t> &held);
+// The row of `file` (one the playlist holds before one taken out) put at
+// `toIndex` of the others, past their end last. A track listed twice counts
+// once, by its first row, as the list shows it. Whether anything moved.
+bool placeCounted(std::vector<CountedRow> &rows, const std::set<std::int64_t> &file, int toIndex);
+
 // Renames a playlist (the last segment of its path; the folders above it
 // stay, and an Engine playlist's children follow it) in every library on
 // the stick named, each through its own writer: export.pdb's level

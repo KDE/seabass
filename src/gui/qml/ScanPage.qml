@@ -9086,19 +9086,21 @@ Page {
                                                                   toIndex)
                     onMoveRequested: (filePath, title, toIndex) => {
                         root.settle(dropGap.releasedIndex);
+                        // More than its own move: others moved before it
+                        // would not stay where they are shown.
+                        const moves = trackDrag.filePath === filePath
+                            ? scanController.movesToGap([trackDrag.sourceId], dropGap.releasedIndex) : [];
+                        if (moves.length > 1) {
+                            root.moveShownTracks(moves);
+                            return;
+                        }
                         root.playlistEditController.moveInPlaylist(root.rekordboxPath, root.enginePath,
                                                                    root.shownPlaylist, filePath, title, toIndex,
                                                                    root.playlistTitles(root.shownPlaylist));
                     }
                     onSeveralMoveRequested: gap => {
                         root.settle(dropGap.releasedIndex);
-                        const moves = scanController.movesToGap(trackDrag.tracks.map(track => track.sourceId), gap);
-                        if (moves.length === 0
-                            || !root.playlistEditController.moveTracksInPlaylist(root.rekordboxPath, root.enginePath,
-                                                                                 root.shownPlaylist, moves,
-                                                                                 root.playlistTitles(root.shownPlaylist))) {
-                            root.settled();
-                        }
+                        root.moveShownTracks(scanController.movesToGap(trackDrag.tracks.map(track => track.sourceId), gap));
                     }
                 }
             }
@@ -9582,11 +9584,26 @@ Page {
         // Already in the playlist: a move to its last place, as a drag
         // within the playlist stages it.
         onMoveToEndChosen: playlist => {
-            const count = (scanController.playlistTrackCounts[playlist] ?? 0)
-                + playlistSidebarList.trackCountChange(playlist);
+            const moves = scanController.movesToEnd(playlist, trackDrag.filePath);
+            if (moves.length > 1) {
+                root.playlistEditController.moveTracksInPlaylist(root.rekordboxPath, root.enginePath, playlist, moves,
+                                                                 root.playlistTitles(playlist));
+                return;
+            }
+            // Of the rows as shown: places count those to be taken out too.
+            const count = scanController.playlistTracks(playlist).length
+                || (scanController.playlistTrackCounts[playlist] ?? 0) + playlistSidebarList.trackCountChange(playlist);
             root.playlistEditController.moveInPlaylist(root.rekordboxPath, root.enginePath, playlist,
                                                        trackDrag.filePath, trackDrag.title, Math.max(0, count - 1),
                                                        root.playlistTitles(playlist));
+        }
+    }
+    // What movesToGap() has for the playlist shown.
+    function moveShownTracks(moves) {
+        if (moves.length === 0
+            || !root.playlistEditController.moveTracksInPlaylist(root.rekordboxPath, root.enginePath, root.shownPlaylist,
+                                                                 moves, root.playlistTitles(root.shownPlaylist))) {
+            root.settled();
         }
     }
 

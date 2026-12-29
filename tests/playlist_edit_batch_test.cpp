@@ -2884,6 +2884,76 @@ int main(int argc, char **argv)
     }
     std::cout << "case 22 (several moved within a playlist) OK" << std::endl;
 
+    // 24. Places staged beside a track that is to leave above them: Save
+    //     counts it, as the list does, also when it is kept after all.
+    {
+        struct Edited
+        {
+            std::string what;
+            std::vector<std::pair<std::string, int>> moves;
+            std::optional<std::pair<std::string, int>> added;
+            Names shown;  // a01 is to leave
+        };
+        const std::vector<Edited> all{
+            {"24: several", {{"a04", 2}, {"a05", 3}}, {}, {"a01", "a02", "a04", "a05", "a03"}},
+            {"24: one", {{"a05", 2}}, {}, {"a01", "a02", "a05", "a03", "a04"}},
+            {"24: past it alone", {{"a02", 0}}, {}, {"a02", "a01", "a03", "a04", "a05"}},
+            {"24: added at a place", {}, std::pair<std::string, int>{"b01", 2}, {"a01", "a02", "b01", "a03", "a04", "a05"}},
+            {"24: the one that leaves moved too", {{"a01", 3}, {"a05", 3}}, {}, {"a02", "a03", "a04", "a05", "a01"}}};
+        const QString list = QStringLiteral("Q1");
+        for (const Edited &edited : all) {
+            for (const bool back : {false, true}) {
+                const std::string what = edited.what + (back ? ", kept after all" : "");
+                const Stick stick = makeStick(pdbFixtures, olFixture);
+                PlaylistEditController edits;
+                waitStaged(edits,
+                           edits.removeTracksFromPlaylist(stick.pioneer, stick.engine, list, stick.tracks({"a01"}), {list}),
+                           what + ": remove");
+                for (const auto &[name, place] : edited.moves) {
+                    waitStaged(edits,
+                               edits.moveInPlaylist(stick.pioneer, stick.engine, list, QString::fromStdString(stick.file(name)),
+                                                    QStringLiteral("Tone"), place, {list}),
+                               what + ": move");
+                }
+                if (edited.added) {
+                    waitStaged(edits,
+                               edits.addToPlaylist(stick.pioneer, stick.engine, list,
+                                                   QString::fromStdString(stick.file(edited.added->first)),
+                                                   QStringLiteral("Tone"), edited.added->second, {}, {list}),
+                               what + ": add");
+                }
+                Names saved = edited.shown;
+                if (back) {
+                    edits.keepTracksInPlaylist(list, stick.tracks({"a01"}));
+                } else {
+                    std::erase(saved, "a01");
+                }
+                const SaveLoopResult result = saveLoop(stick);
+                sessionOf(stick)->discard();
+                check(result.skippedIds.isEmpty(), what + ": skipped is " + result.skippedIds.join(QStringLiteral(", ")).toStdString());
+                checkHolds(stick, "Q1", "Q1", saved, saved, what);
+            }
+        }
+        // Added again behind a move: until its turn it counts where it was.
+        const Stick stick = makeStick(pdbFixtures, olFixture);
+        PlaylistEditController edits;
+        const auto one = [&](const char *name) { return QString::fromStdString(stick.file(name)); };
+        waitStaged(edits, edits.removeFromPlaylist(stick.pioneer, stick.engine, list, one("a01"), QStringLiteral("Tone"), {list}),
+                   "24: remove");
+        waitStaged(edits, edits.moveInPlaylist(stick.pioneer, stick.engine, list, one("a05"), QStringLiteral("Tone"), 2, {list}),
+                   "24: move");
+        waitStaged(edits, edits.addToPlaylist(stick.pioneer, stick.engine, list, one("a01"), QStringLiteral("Tone"), -1, {}, {list}),
+                   "24: add again");
+        const QVariantList places = edits.pendingMoves().value(list).toList();
+        check(places.size() == 2 && places.last().toMap().value(QStringLiteral("filePath")).toString() == one("a01")
+                  && places.last().toMap().value(QStringLiteral("toIndex")).toInt() == -1,
+              "24: the list is told its turn");
+        save(stick, "24: added again");
+        const Names again{"a02", "a05", "a03", "a04", "a01"};
+        checkHolds(stick, "Q1", "Q1", again, again, "24: added again");
+    }
+    std::cout << "case 24 (places beside a track that leaves) OK" << std::endl;
+
     std::cout << "playlist_edit_batch_test OK, " << seedsRun << std::endl;
     return 0;
 }

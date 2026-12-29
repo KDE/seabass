@@ -3435,11 +3435,15 @@ bool PlaylistEditController::moveTracksInPlaylist(const QString &rekordboxPath, 
 {
     PlaylistTracks moves;
     QStringList inPlace;
+    std::set<QString> carried;
     for (const QVariant &entry : tracks) {
         const QVariantMap track = entry.toMap();
         const PlaylistTrack move{track.value(QStringLiteral("filePath")).toString(),
                                  track.value(QStringLiteral("title")).toString(),
                                  track.value(QStringLiteral("toIndex"), -1).toInt()};
+        if (track.value(QStringLiteral("carried")).toBool()) {
+            carried.insert(move.filePath);
+        }
         if (move.toIndex >= 0) {
             moves.push_back(move);
         } else {
@@ -3450,12 +3454,12 @@ bool PlaylistEditController::moveTracksInPlaylist(const QString &rekordboxPath, 
         keepPositionsInPlaylist(playlist, tracks);
         return true;
     }
-    return requestMoves(rekordboxPath, enginePath, playlist, moves, titles, inPlace);
+    return requestMoves(rekordboxPath, enginePath, playlist, moves, titles, inPlace, carried);
 }
 
 bool PlaylistEditController::requestMoves(const QString &rekordboxPath, const QString &enginePath, const QString &listed,
                                           const PlaylistTracks &asked, const QStringList &titles,
-                                          const QStringList &inPlace)
+                                          const QStringList &inPlace, const std::set<QString> &carried)
 {
     const QString playlist = pathListedAs(listed, titles);
     const QString shown = shownForEdit();
@@ -3469,8 +3473,10 @@ bool PlaylistEditController::requestMoves(const QString &rekordboxPath, const QS
         || !attachSession(rekordboxPath, enginePath)) {
         return false;
     }
+    // One carried along was moved before it was to be deleted, and stays
+    // where the list shows it until then.
     const std::optional<PlaylistTracks> allowed = withoutRefused(asked, QStringLiteral("moved"), [&](const PlaylistTrack &track) {
-        return trackGoingRefusal(track.filePath, track.title, playlist);
+        return carried.count(track.filePath) > 0 ? QString() : trackGoingRefusal(track.filePath, track.title, playlist);
     });
     if (!allowed) {
         return false;
@@ -3543,11 +3549,20 @@ bool PlaylistEditController::requestMoves(const QString &rekordboxPath, const QS
             return;
         }
         QStringList dropped;
-        for (const QString &file : inPlace) {
-            for (const QString &spelled : namesOf(playlist)) {
-                const QString id = MoveInPlaylistChange::idFor(spelled.toStdString(), file.toStdString());
-                if (m_staged.erase(id) > 0) {
-                    dropped << id;
+        const auto dropMove = [&](const QString &file, const QString &spelled) {
+            const QString id = MoveInPlaylistChange::idFor(spelled.toStdString(), file.toStdString());
+            if (m_staged.erase(id) > 0) {
+                dropped << id;
+            }
+        };
+        for (const QString &spelled : namesOf(playlist)) {
+            for (const QString &file : inPlace) {
+                dropMove(file, spelled);
+            }
+            // Moved before a rename: under the old name, so not replaced.
+            for (const PlaylistTrack &track : tracks) {
+                if (spelled != playlist) {
+                    dropMove(track.filePath, spelled);
                 }
             }
         }
@@ -3618,6 +3633,25 @@ QVariantMap PlaylistEditController::pendingMoves() const
     for (const Edit &a : m_additions) {
         if (m_staged.count(a.id) > 0 && a.toIndex >= 0) {
             edits.push_back(&a);
+        }
+    }
+    // Any other add after one of these goes to the end when its turn comes:
+    // the places staged before it are counted without it, or, taken out and
+    // added again, where it was.
+    std::map<QString, std::uint64_t> firstPlace;
+    for (const Edit *e : edits) {
+        const auto first = firstPlace.try_emplace(e->playlist, e->sequence).first;
+        first->second = std::min(first->second, e->sequence);
+    }
+    for (const Edit &a : m_additions) {
+        if (firstPlace.empty() || m_staged.count(a.id) == 0 || a.toIndex >= 0) {
+            continue;
+        }
+        for (const QString &name : namesOf(a.playlist)) {
+            if (const auto first = firstPlace.find(name); first != firstPlace.end() && first->second < a.sequence) {
+                edits.push_back(&a);
+                break;
+            }
         }
     }
     std::sort(edits.begin(), edits.end(), [](const Edit *a, const Edit *b) { return a->sequence < b->sequence; });

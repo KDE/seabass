@@ -62,7 +62,8 @@ class PlaylistEditController : public QObject
     // [{filePath, toIndex}]}, each list in the order they were moved (a
     // track moved again counts as moved last): Browse shows them at their
     // new place until Save writes them. A track added at a place is listed
-    // here too, at the point it was added, with "addedAt": true.
+    // here too, at the point it was added, with "addedAt": true; so is one
+    // added at the end after such an edit, with toIndex -1.
     Q_PROPERTY(QVariantMap pendingMoves READ pendingMoves NOTIFY pendingChanged)
     // Of pendingAdditions, in the same shape, the tracks staged out of the
     // playlist before they were added to it again (moved there and back,
@@ -332,7 +333,8 @@ public:
                                     const QStringList &titles = {});
     // The same for several in one step, all or none: each {filePath, title,
     // toIndex}, made in this order, as ScanController::movesToGap() has
-    // them. One with toIndex -1 needs no move: one staged before goes.
+    // them. One with toIndex -1 needs no move: one staged before goes. One
+    // with "carried" is moved again only to stay where it is shown.
     Q_INVOKABLE bool moveTracksInPlaylist(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
                                           const QVariantList &tracks, const QStringList &titles = {});
     Q_INVOKABLE void keepPositionInPlaylist(const QString &playlist, const QString &filePath);
@@ -912,9 +914,11 @@ private:
                                 const QStringList &moveFromTitles);
     bool requestRemoval(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
                         const PlaylistTracks &tracks, const QStringList &titles);
-    // `inPlace`: files whose move staged before goes with it.
+    // `inPlace`: files whose move staged before goes with it; `carried`:
+    // those moved though they are to be deleted.
     bool requestMoves(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
-                      const PlaylistTracks &tracks, const QStringList &titles, const QStringList &inPlace = {});
+                      const PlaylistTracks &tracks, const QStringList &titles, const QStringList &inPlace = {},
+                      const std::set<QString> &carried = {});
     // Why tracks cannot move out of `moveFrom` into `playlist`, "".
     QString moveOutRefusal(const QString &moveFrom, const QString &playlist, std::size_t tracks) const;
     // Why nothing may be made or added where `playlist` is missing now, ""
