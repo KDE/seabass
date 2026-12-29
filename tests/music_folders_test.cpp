@@ -430,6 +430,52 @@ int main(int argc, char **argv)
         std::cout << "case 5c (a damaged list) OK\n";
     }
 
+    // The one opened last is known at the next start, once it answers: not
+    // when it was closed or is gone.
+    {
+        setSettings([](QSettings &) {});
+        const auto starts = [&](const QString &wanted, const char *what) {
+            MediaController media;
+            assert(media.startMusicFolder().isEmpty() && "not before it answered");
+            waitFor([&] { return media.startMusicFolder() == wanted; }, what);
+        };
+        const auto startsWithNone = [&](const char *what) {
+            MediaController media;
+            const QString gone = asQString(scratch / "never-there");
+            media.openMusicFolder(gone);
+            waitFor([&] { return !there(media, media.musicFolders().size() - 1); }, what);
+            media.closeMusicFolder(gone);
+            assert(media.startMusicFolder().isEmpty());
+        };
+        startsWithNone("none open");
+        {
+            MediaController media;
+            media.openMusicFolder(asQString(music));
+            media.openMusicFolder(asQString(sets));
+            media.openMusicFolder(asQString(music));
+            assert(media.startMusicFolder().isEmpty() && "that is for the next start");
+        }
+        starts(asQString(music), "the last one opened, not the last in the list");
+        fs::rename(music, scratch / "Music-away");
+        {
+            MediaController media;
+            waitFor([&] { return !there(media, 0); }, "gone");
+            assert(media.startMusicFolder().isEmpty());
+        }
+        fs::rename(scratch / "Music-away", music);
+        {
+            MediaController media;
+            waitFor([&] { return media.startMusicFolder() == asQString(music); }, "back");
+            media.closeMusicFolder(asQString(music));
+            assert(media.startMusicFolder().isEmpty());
+        }
+        startsWithNone("closed");
+        setSettings([&](QSettings &settings) { settings.setValue(QStringLiteral("lastMusicFolder"), asQString(sets)); });
+        starts(asQString(sets), "as the settings of before had it");
+        setSettings([](QSettings &) {});
+    }
+    std::cout << "case 5d (the one to start with) OK\n";
+
     // A network drive that does not answer: neither opening the window nor
     // the list, nor closing it, waits for it.
     {
@@ -463,6 +509,7 @@ int main(int argc, char **argv)
             media.detectNow();
             assert(paths(media).size() == 2);
             assert(there(media, 0) && "not known to be gone");
+            assert(media.startMusicFolder().isEmpty() && "nor known to be there");
             // Another folder's answer does not wait for it either.
             media.openMusicFolder(asQString(other));
             waitFor([&] { return !there(media, 2); }, "the folder that answers");

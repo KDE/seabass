@@ -1265,6 +1265,14 @@ ApplicationWindow {
         onToolsShown: (next) => window.sayDone(next.length > 0 ? next : "You can hide them again in Preferences, Display.")
     }
 
+    // It plays nothing by itself, and Back leads to the start page.
+    StartWithMusic {
+        appSettingsController: appSettingsCtrl
+        mediaController: mediaCtrl
+        atHome: stackView.depth <= 1 && !stackView.busy && !window.dialogInFront
+        onOpenRequested: (folderPath) => stackView.push(folderPlayerPageComponent, {folderPath: folderPath}, StackView.Immediate)
+    }
+
     // The window's own header row: the home's menu, About, Preferences
     // and Support, laid over the page stack so it stays still while pages
     // slide. From the home a button pushes its page; from one of those

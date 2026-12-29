@@ -1123,6 +1123,36 @@ TestCase {
         }
     }
 
+    // Just a music player: the window opens on the folder that was open last,
+    // plays nothing, and Back leads to the start page (#553).
+    function test_q_aPlayerStartsInItsFolder() {
+        const folder = controllerFixture.jobStick("JOBSTART") + "/PIONEER";
+        verify(artworkFixture.writeNoiseWav(folder + "/song.wav", 20, 0, 5));
+        const first = makeWindow();
+        const settings = findChild(first, "stackView").get(0).appSettingsController;
+        const before = settings.justPlayer;
+        try {
+            settings.justPlayer = true;
+            findChild(first, "stackView").get(0).playPickedFolder("file://" + (folder.startsWith("/") ? "" : "/") + folder);
+            const win = makeWindow();
+            const stackView = findChild(win, "stackView");
+            tryCompare(stackView, "depth", 2, 10000);
+            compare(stackView.currentItem.folderPath, folder);
+            tryCompare(findChild(stackView.currentItem, "folderTrackList"), "count", 1, 10000);
+            compare(windowPlayer(win).hasTrack, false);
+            stackView.pop(null, StackView.Immediate);
+            wait(1500);
+            compare(stackView.depth, 1, "Back stays on the start page");
+            stackView.get(0).closeMusicRequested("musicFolder:" + folder);
+
+            const closed = makeWindow();
+            wait(1500);
+            compare(findChild(closed, "stackView").depth, 1, "closed: the start page");
+        } finally {
+            settings.justPlayer = before;
+        }
+    }
+
     // Not behind a dialog, which keeps the mouse and the keys from the page
     // but not a drag.
     function test_r_nothingIsDroppedBehindADialog() {

@@ -304,6 +304,10 @@ class MediaController : public QObject
     // {path, name, detail, there}. `detail` is the folder they are in,
     // where two have the same name.
     Q_PROPERTY(QVariantList musicFolders READ musicFolders NOTIFY musicFoldersChanged)
+    // The one of them that was opened last when Seabass was closed, once it
+    // has answered that it is there; empty until then, and when it was closed
+    // or is gone.
+    Q_PROPERTY(QString startMusicFolder READ startMusicFolder NOTIFY startMusicFolderChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QString busyDevicePath READ busyDevicePath NOTIFY busyChanged)
@@ -445,6 +449,7 @@ public:
     // Whether both name the same music folder.
     Q_INVOKABLE static bool sameMusicFolder(const QString &a, const QString &b);
     QVariantList musicFolders() const;
+    QString startMusicFolder() const;
     // Asks again whether each is there, on a thread of its own.
     void askForMusicFolders();
     // Test seam: asked in place of the disk.
@@ -537,6 +542,7 @@ public:
 signals:
     void listingChanged();
     void musicFoldersChanged();
+    void startMusicFolderChanged();
     void errorMessageChanged();
     void busyChanged();
     void ejectHeldChanged();
@@ -689,6 +695,8 @@ public:
     static void changeStoredFolders(const std::function<void(std::vector<StoredFolder> &)> &change);
     static void storeFolder(const OpenedFolder &opened);
     static void forgetFolder(const OpenedFolder &opened);
+    std::string m_startFolder;
+    bool m_startFolderIsThere = false;
     std::optional<application::DetectedStick> openedLibrary() const;
     void setOpenedLibrary(std::optional<application::DetectedStick> folder);
     static application::DetectedStick folderFor(const std::string &path, const QString &label);

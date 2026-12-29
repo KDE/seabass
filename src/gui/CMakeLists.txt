@@ -116,6 +116,7 @@ set(SEABASS_GUI_QML_FILES
     qml/common/AskStrip.qml
     qml/common/StickOffers.qml
     qml/common/StickOfferStrip.qml
+    qml/common/StartWithMusic.qml
     qml/common/HeartIcon.qml
     qml/common/SeabassIcon.qml
     qml/common/IconToolButton.qml

@@ -31,7 +31,8 @@ PreferencesCategory {
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
             color: Theme.textMuted
-            text: "Hides Sync, Backup and the other tools for DJ sticks. Seabass offers them again when you plug one in."
+            text: "Hides Sync, Backup and the other tools for DJ sticks. Seabass offers them again when you plug one in. "
+                + "It starts with the music folder you had open last."
         }
     }
 

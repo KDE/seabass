@@ -1590,6 +1590,7 @@ namespace
 const QString FoldersKey = QStringLiteral("openedFolders");
 const QString OldLibraryKey = QStringLiteral("openedFolder");
 const QString OldMusicKey = QStringLiteral("lastMusicFolder");
+const QString LastMusicKey = QStringLiteral("musicFolderOpenedLast");
 const QString MusicKind = QStringLiteral("music");
 const QString LibraryKind = QStringLiteral("library");
 // More than anybody opens: a damaged list is not gone through without end.
@@ -1709,6 +1710,11 @@ QVariantList MediaController::musicFolders() const
     return folders;
 }
 
+QString MediaController::startMusicFolder() const
+{
+    return m_startFolderIsThere ? qtPathFromUtf8(m_startFolder) : QString();
+}
+
 QString MediaController::openMusicFolder(const QString &path)
 {
     const QString wanted = musicFolderPath(path);
@@ -1736,6 +1742,7 @@ QString MediaController::openMusicFolder(const QString &path)
         }
     }
     storeFolder(*known);
+    openSeabassSettings().setValue(LastMusicKey, QString::fromStdString(known->folder.mountPoint));
     askForMusicFolders();
     return qtPathFromUtf8(known->folder.mountPoint);
 }
@@ -1748,6 +1755,11 @@ void MediaController::closeMusicFolder(const QString &path)
     });
     if (closed != m_openedFolders.end()) {
         forgetFolder(*closed);
+        if (closed->folder.mountPoint == m_startFolder) {
+            m_startFolder.clear();
+            m_startFolderIsThere = false;
+            emit startMusicFolderChanged();
+        }
         m_openedFolders.erase(closed);
         emit musicFoldersChanged();
     }
@@ -1785,6 +1797,10 @@ void MediaController::onFolderAnswer(const std::string &path, const FolderAnswer
         if (real) {
             opened.real = *real;
         }
+        if (path == m_startFolder && m_startFolderIsThere != real.has_value()) {
+            m_startFolderIsThere = real.has_value();
+            emit startMusicFolderChanged();
+        }
         if (opened.there != real.has_value()) {
             opened.there = real.has_value();
             emit musicFoldersChanged();
@@ -1815,6 +1831,7 @@ void MediaController::loadOpenedFolders()
     const QString music = musicFolderPath(settings.value(OldMusicKey).toString());
     if (!music.isEmpty()) {
         storeFolder({FolderKind::Music, folderFor(music.toStdString(), {}), true, {}});
+        settings.setValue(LastMusicKey, music);
         settings.remove(OldMusicKey);  // only now, with the list written
     }
     for (const StoredFolder &stored : StoredFolder::read(settings)) {
@@ -1826,6 +1843,12 @@ void MediaController::loadOpenedFolders()
                                    [&](const OpenedFolder &opened) { return stored.is(opened); })) {
             m_openedFolders.push_back({FolderKind::Music, std::move(folder), true, {}});
         }
+    }
+    const std::string last = settings.value(LastMusicKey).toString().toStdString();
+    if (std::any_of(m_openedFolders.begin(), m_openedFolders.end(), [&](const OpenedFolder &opened) {
+            return opened.kind == FolderKind::Music && opened.folder.mountPoint == last;
+        })) {
+        m_startFolder = last;  // whether it is there is asked with the others
     }
 }
 
