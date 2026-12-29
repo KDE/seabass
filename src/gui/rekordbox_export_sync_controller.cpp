@@ -1557,6 +1557,12 @@ private:
 
 bool g_stageByHand = false;
 
+QString waitsFromBeforeText()
+{
+    return QStringLiteral("What was selected here before is still waiting to be saved. Sync Engine writes it. Anything "
+                          "you select now replaces it.");
+}
+
 }  // namespace
 
 void RekordboxExportSyncController::setStageByHandForTesting(bool byHand)
@@ -1932,7 +1938,12 @@ void RekordboxExportSyncController::onAnalyzeFinished(RekordboxExportSyncAnalysi
     if (g_stageByHand || !s || s->writing()) {
         return;
     }
-    if (chosen) {
+    const auto &pending = s->pendingChanges();
+    const bool waitsFromBefore = std::any_of(pending.begin(), pending.end(), [this](const auto &change) {
+        return change->owner() == rekordboxExportSyncOwner() && !m_stagedIds.contains(change->id());
+    });
+    // Read again with nothing chosen (Show Them) replaces nothing.
+    if (chosen && (!waitsFromBefore || canStage())) {
         // Staged from the list before this one. Not after a save cut off
         // half way: Carry On puts that back first, and saves what was staged
         // for the stick as it was.
@@ -1941,12 +1952,8 @@ void RekordboxExportSyncController::onAnalyzeFinished(RekordboxExportSyncAnalysi
         }
         return;
     }
-    const auto &pending = s->pendingChanges();
-    if (std::any_of(pending.begin(), pending.end(), [this](const auto &change) {
-            return change->owner() == rekordboxExportSyncOwner() && !m_stagedIds.contains(change->id());
-        })) {
-        setStatusMessage(QStringLiteral("What was selected here before is still waiting to be saved. Sync Engine writes "
-                                        "it. Anything you select now replaces it."));
+    if (waitsFromBefore) {
+        setStatusMessage(waitsFromBeforeText());
     }
 }
 
@@ -1963,6 +1970,9 @@ void RekordboxExportSyncController::onStagedCleared()
     m_stagedIds.clear();
     m_analysisLeftOut.clear();
     m_choices.reset();
+    if (statusMessage() == waitsFromBeforeText()) {
+        setStatusMessage({});
+    }
     if (!g_stageByHand) {
         // Discarded: a tick with nothing staged for it would say otherwise.
         m_stageSoon.stop();
@@ -2001,6 +2011,10 @@ void RekordboxExportSyncController::attachSession()
 void RekordboxExportSyncController::onSessionSaveFinished(const QVariantMap &summary)
 {
     LibraryEditSession *s = session();
+    // Said again by the next list if it still waits.
+    if (statusMessage() == waitsFromBeforeText()) {
+        setStatusMessage({});
+    }
     // A save of the record and nothing else counts no unit, so the
     // session's summary has nothing to say about it ("0 records
     // recorded"): the page says it in the words given here.
@@ -2087,7 +2101,8 @@ RekordboxExportSyncListModel::Choices RekordboxExportSyncController::stillStaged
             if (staged) {
                 waiting.insert(row.fromConflictUid);
             }
-        } else if (staged) {
+        } else if (staged && !row.brought) {
+            // What was only brought along comes with what needs it.
             left.ticks[row.header.key] = true;
         }
     }

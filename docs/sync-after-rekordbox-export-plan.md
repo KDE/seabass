@@ -330,7 +330,9 @@ again: a save settles only what was ticked, answered or left out.
 
 "All the safe ones (N)" ticks what the planner offers. It leaves to a
 tick of its own whatever takes something out of Engine (a track, a
-playlist, a place in one), a playlist's order, what waits on an open
+playlist, a place in one, a cue from a pad, the cue point, a rating,
+comment or genre emptied; by what the row writes, not by its reason), a
+playlist's order, what waits on an open
 question, and what "all" leaves out anyway (changed since it was chosen,
 known to be deleted, left out). A sentence on the page counts the removals
 and orders. `needsOwnTick()` in the list model is the one place that

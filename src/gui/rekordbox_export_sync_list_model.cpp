@@ -475,6 +475,36 @@ bool RekordboxExportSyncListModel::writable(Section section)
 namespace
 {
 bool g_tickedAtOpening = false;
+
+// Whether a write leaves less on a pad, or no cue point where there was one:
+// a cue moved, or another in its place, takes nothing out.
+bool takesCuesOut(const std::vector<domain::CuePoint> &has, const std::vector<domain::CuePoint> &gets)
+{
+    std::map<std::pair<bool, int>, int> left;
+    const auto count = [&left](const std::vector<domain::CuePoint> &cues, int by) {
+        for (const auto &cue : cues) {
+            const bool hot = cue.kind == domain::CuePoint::Kind::Hot;
+            left[{hot, hot ? cue.hotCueNumber : 0}] += by;
+        }
+    };
+    count(gets, 1);
+    count(has, -1);
+    return std::any_of(left.begin(), left.end(), [](const auto &place) { return place.second < 0; });
+}
+
+// Whether a write leaves nothing where Engine has a rating, comment or genre.
+bool empties(const domain::MetadataEdit &edit)
+{
+    switch (edit.field) {
+    case domain::MetadataEdit::Field::Rating:
+        return edit.engine.rating.value_or(0) > 0 && edit.rating.value_or(0) <= 0;
+    case domain::MetadataEdit::Field::Comment:
+        return !edit.engine.comment.empty() && edit.comment.empty();
+    case domain::MetadataEdit::Field::Genre:
+        return (!edit.engine.genre.empty() || edit.engine.genreUnread) && edit.genre.empty();
+    }
+    return true;
+}
 }
 
 bool RekordboxExportSyncListModel::tickedAtOpening()
@@ -1134,6 +1164,18 @@ RekordboxExportSyncListModel::OwnTick RekordboxExportSyncListModel::needsOwnTick
     }
     if (std::holds_alternative<TrackToRemove>(*row.edit) || std::holds_alternative<PlaylistDelete>(*row.edit)) {
         return OwnTick::TakesOut;
+    }
+    // By what is written, not by the reason: a cue row has one for all the
+    // changes of its track.
+    if (const auto *cues = std::get_if<CueEdit>(&*row.edit)) {
+        return cues->plan.direction == SyncPlan::Direction::ToB
+                && takesCuesOut(cues->plan.match.trackB.cues, cues->plan.cuesToApply)
+            ? OwnTick::TakesOut
+            : OwnTick::No;
+    }
+    if (const auto *words = std::get_if<domain::MetadataEdit>(&*row.edit)) {
+        return words->direction == domain::MetadataEdit::Direction::ToEngine && empties(*words) ? OwnTick::TakesOut
+                                                                                              : OwnTick::No;
     }
     const auto isPlace = [](const Row &of, MembershipEdit::Kind kind) {
         const auto *place = of.edit ? std::get_if<MembershipEdit>(&*of.edit) : nullptr;
