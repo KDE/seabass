@@ -1464,6 +1464,7 @@ int main(int argc, char **argv)
                 std::cerr << "FAILED: case 13: the fixture's set has no .EXT\n";
                 return 1;
             }
+            testing::ownAnalysisFile(ext);  // not the fixture's, which it is a link to
             std::ofstream(ext, std::ios::binary | std::ios::trunc) << (empty ? "" : "PMAI not an analysis file at all");
             const auto look = gui::placeForAnalysis(pathToUtf8(stick.root), tracks[0].path, tracks[0].dat,
                                                     gui::libraryRowsNaming(pathToUtf8(stick.pioneer)));
