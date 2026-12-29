@@ -904,6 +904,18 @@ QVariantMap undo(LibraryEditSession *session)
     return finishOne(finished);
 }
 
+// What a pull can leave of the note (#600): "gone", "empty", or "garbage".
+void loseNote(LibraryEditSession *session, const std::string &how)
+{
+    const fs::path note = infrastructure::backup::interruptedSaveNote(session->stickBackupDir());
+    check(fs::exists(note), "the note is there to be lost");
+    if (how == "gone") {
+        fs::remove(note);
+    } else {
+        write(note, how == "empty" ? std::string() : std::string(read(note).size(), '\0'));
+    }
+}
+
 // Undo Last Save, the question it may ask after a cut-off run answered
 // yes (#413). `asked`, if given, gets the question.
 QVariantMap undoAnsweringYes(LibraryEditSession *session, QString *asked = nullptr)
@@ -1217,6 +1229,43 @@ int main(int argc, char **argv)
         check(stick.lines() == std::vector<int>{1, 1, 1}, "case 8: the line once in each (lines " + said(stick.lines()) + ")");
         std::cout << "case 8 (the note is gone: nothing put back, saved) done\n";
     }
+
+    // ---- 8b. Undo Last Save with the note lost by the pull (#600) ---------------------------------------
+    // In the session that saved, the files prove themselves: as the save
+    // left them, no question. One that does not is asked about, and the
+    // note is said first.
+    for (const char *how : {"gone", "empty", "garbage"}) {
+        for (const bool changed : {false, true}) {
+            if (!runs(1)) {
+                break;
+            }
+            const std::string c = std::string("case 8b (") + how + (changed ? ", a file changed)" : ")");
+            Stick stick(scratch / (std::string("eight-b-") + how + (changed ? "-changed" : "")));
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-8b-%1-%2").arg(QLatin1String(how)).arg(changed), stick);
+            check(pullMidSave(session, stick), c + ": the pull leaves an interrupted save");
+            pulled = false;
+            loseNote(session, how);
+            const std::string newer = read(stick.standIns[0]) + "a player wrote this\n";
+            if (changed) {
+                write(stick.standIns[0], newer);
+            }
+            session->setStickPresent(true, QStringLiteral("hardware"));
+            session->discard();
+            check(session->canUndo() && session->interruptedSave(), c + ": the undo is offered");
+            const QVariantMap summary = undo(session);
+            const QString asked = summary.value("undoQuestion").toString();
+            if (!changed) {
+                check(asked.isEmpty() && summary.value("error").toString().isEmpty() && stick.asBefore() && !session->canUndo(),
+                      c + ": undone without a question: " + asked.toStdString() + summary.value("error").toString().toStdString());
+            } else {
+                check(asked.startsWith(QStringLiteral("Seabass's note of the save to be undone ")),
+                      c + ": it asks, the note first: " + asked.toStdString() + summary.value("error").toString().toStdString());
+                check(read(stick.standIns[0]) == newer && session->canUndo(), c + ": nothing written, still offered");
+                session->declineUndoQuestion();
+            }
+        }
+    }
+    std::cout << "case 8b (Undo Last Save with the note lost) done\n";
 
     // ---- 9. two halves, cut off in the second: the first stays saved -----------------------------------
     for (const bool tight : {false, true}) {
@@ -5697,6 +5746,26 @@ int main(int argc, char **argv)
             check(!session->canUndo() && !session->interruptedSave()
                       && !fs::exists(infrastructure::backup::interruptedSaveNote(session->stickBackupDir())),
                   "case 39a: and nothing is offered after it");
+        }
+        // The same with its note lost too (#600): undone when every file is
+        // as the save left it, asked about otherwise.
+        for (const bool lostAFile : {false, true}) {
+            const std::string c = lostAFile ? "case 39a, no note, a file lost" : "case 39a, no note";
+            Stick stick(scratch / (lostAFile ? "thirty-nine-a3" : "thirty-nine-a2"));
+            LibraryEditSession *session = open(lostAFile ? QStringLiteral("lib-39a3") : QStringLiteral("lib-39a2"), stick);
+            loseWhen(stick, [&] { return stick.lines() == std::vector<int>{1, 1, 1}; });
+            const QVariantMap saved = saveLine(session, std::make_unique<LineChange>(stick.files(), false));
+            check(said(saved, "error").isEmpty() && offered(session), c + ": saved, and the undo offered");
+            loseNote(session, "gone");
+            if (lostAFile) {
+                write(stick.standIns[1], "");
+            }
+            QString asked;
+            const QVariantMap undone = undoAnsweringYes(session, &asked);
+            check(lostAFile ? asked.contains(QStringLiteral("no longer on the stick")) : asked.isEmpty(),
+                  c + ": asked: " + asked.toStdString());
+            check(said(undone, "error").isEmpty() && stick.asBefore() && !session->canUndo(),
+                  c + ": undone: " + said(undone, "error").toStdString());
         }
         // The undo itself: offered again.
         {

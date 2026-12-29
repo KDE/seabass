@@ -622,13 +622,14 @@ private:
     // which the registry kept when that session went (#79). Asked first by
     // adoptInterruptedSave(), with the stick's backups folder.
     bool adoptKeptSave(const std::string &backupDir);
-    // A save that did not finish and was undone or saved over in another
-    // Seabass since: the note reads and does not name all of `backups`,
-    // while they, or some, are there (#600). False when it can't tell:
-    // Undo Last Save looks again when pressed, and says what it found.
-    static bool settledElsewhere(const std::string &backupDir, const std::vector<UndoableBackup> &backups);
+    // A save that did not finish and was saved over in another Seabass
+    // since: the stick's note names another save, and none of `backups`,
+    // which are there (#600). A note that is gone or damaged tells nothing,
+    // the pull may have taken it: the offer stays, and Undo Last Save looks
+    // at the files when pressed.
+    static bool savedOverElsewhere(const std::string &backupDir, const std::vector<UndoableBackup> &backups);
     // Takes the offer for such a save away, once the stick is back.
-    void forgetSaveSettledElsewhere();
+    void forgetSaveSavedOverElsewhere();
     QFutureWatcher<SaveLoopResult> m_watcher;
     application::CancellationToken m_writeCancel;
     QString m_writeLabel;

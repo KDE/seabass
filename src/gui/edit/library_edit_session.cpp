@@ -193,24 +193,26 @@ std::string LibraryEditSession::stickBackupDir() const
     return root.empty() ? std::string() : infrastructure::backup::backupDirForStickRoot(root);
 }
 
-bool LibraryEditSession::settledElsewhere(const std::string &backupDir, const std::vector<UndoableBackup> &backups)
+bool LibraryEditSession::savedOverElsewhere(const std::string &backupDir, const std::vector<UndoableBackup> &backups)
 {
-    const auto note = infrastructure::backup::readInterruptedSaveNote(backupDir);
-    if (note.unreadable) {
+    std::set<std::string> ours;
+    for (const UndoableBackup &backup : backups) {
+        ours.insert(backup.id.toStdString());
+    }
+    if (infrastructure::backup::whatTheNoteNames(backupDir, ours) != infrastructure::backup::NoteNames::Another) {
         return false;
     }
-    const bool named = std::all_of(backups.begin(), backups.end(), [&note](const UndoableBackup &backup) {
-        return std::find(note.ids.begin(), note.ids.end(), backup.id.toStdString()) != note.ids.end();
-    });
-    // Looked at after the note: none reads as gone on a stick that is out,
-    // and on another stick in its place.
-    return !named && std::any_of(backups.begin(), backups.end(), [](const UndoableBackup &backup) {
-        return infrastructure::backup::FilesystemBackupStore(backup.backupDir.toStdString())
-            .isRestorable(backup.id.toStdString());
+    // Another stick in this one's place has none of these backups, or one
+    // of the same name that is not the same.
+    return std::any_of(backups.begin(), backups.end(), [](const UndoableBackup &backup) {
+        const infrastructure::backup::FilesystemBackupStore store(backup.backupDir.toStdString());
+        const std::string id = backup.id.toStdString();
+        return store.isRestorable(id)
+            && (backup.identity.isEmpty() || store.identityOf(id) == backup.identity.toStdString());
     });
 }
 
-void LibraryEditSession::forgetSaveSettledElsewhere()
+void LibraryEditSession::forgetSaveSavedOverElsewhere()
 {
     // What Carry On can put back stays with it: it looks at the note itself,
     // and says what became of that save.
@@ -218,10 +220,10 @@ void LibraryEditSession::forgetSaveSettledElsewhere()
         return;
     }
     const std::string backupDir = stickBackupDir();
-    if (backupDir.empty() || !settledElsewhere(backupDir, m_lastBackups)) {
+    if (backupDir.empty() || !savedOverElsewhere(backupDir, m_lastBackups)) {
         return;
     }
-    qCInfo(lcSave) << "session: the save that did not finish was undone or saved over elsewhere, its undo is not offered any more";
+    qCInfo(lcSave) << "session: the save that did not finish was saved over elsewhere, its undo is not offered any more";
     m_lastBackups.clear();
     m_undoFingerprints.clear();
     m_cutOffWrites = {};
@@ -287,8 +289,8 @@ bool LibraryEditSession::adoptKeptSave(const std::string &backupDir)
     if (!anyThere) {
         return false;
     }
-    if (kept->interrupted && settledElsewhere(backupDir, kept->backups)) {
-        qCInfo(lcSave) << "session: the kept save that did not finish was undone or saved over elsewhere, no undo is offered for it";
+    if (kept->interrupted && savedOverElsewhere(backupDir, kept->backups)) {
+        qCInfo(lcSave) << "session: the kept save that did not finish was saved over elsewhere, no undo is offered for it";
         return false;
     }
     m_lastBackups = std::move(kept->backups);
@@ -2712,8 +2714,8 @@ void LibraryEditSession::onSaveFinished()
         m_lastBackups.clear();
         m_undoFingerprints.clear();
     } else if (result.undoNewerWork) {
-        // The stick holds work written since that save, or that save was
-        // undone or saved over in another Seabass (#600): the undo can
+        // The stick holds work written since that save, or another save's
+        // note, from another Seabass (#600): the undo can
         // never go through now, so it is no longer offered, and nothing is
         // left for Carry On to put back.
         m_lastBackups.clear();
@@ -3739,7 +3741,7 @@ void LibraryEditSession::undoLastSave()
         m_stickLabel.isEmpty() ? QString() : QStringLiteral("USB Stick ") + m_stickLabel);
     if (m_interruptedSave) {
         restore->compareAfterCutOff(m_cutOffWrites, m_undoWasCutOff);
-        restore->onlyWhileNoted();
+        restore->lookAtNote();
     }
     // After a finished save it asks about a library another program changed
     // during that save (#514), about damaged files (#519), and about a file
@@ -3780,7 +3782,7 @@ void LibraryEditSession::setStickPresent(bool present, const QString &identitySt
     emit stickPresenceChanged();
     if (present && !elsewhere) {
         // It may have been in another Seabass meanwhile (#600).
-        forgetSaveSettledElsewhere();
+        forgetSaveSavedOverElsewhere();
         adoptInterruptedSave();
     }
 }

@@ -518,7 +518,7 @@ int main(int argc, char **argv)
         fs::remove(goneRecord);
         LibraryEditSession *session = sessionWithLastSave(stick, QStringLiteral("STICK6"), {earlier});
         check(session->canUndo(), "6: the earlier save can be undone");
-        // Its undo goes on only while the note names it (#600).
+        // With its note, as a save that was cut off has it (#600).
         check(seabass::infrastructure::backup::noteSaveInProgress(
                   seabass::infrastructure::backup::backupDirForStickRoot(seabass::pathToUtf8(stick.root)), {earlier}),
               "6: the note is back");

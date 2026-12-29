@@ -16,6 +16,7 @@
 
 #include "gui/edit/pending_change.hpp"
 #include "gui/undo_tracking.hpp"
+#include "infrastructure/backup/interrupted_save.hpp"
 #include "infrastructure/database_read_copy.hpp"
 
 namespace seabass::gui
@@ -90,12 +91,12 @@ public:
         m_undoCutOff = undoCutOff;
     }
     void allowOver(UndoAsked asked) { m_allowedOver = std::move(asked); }
-    // For the undo of a save that did not finish: goes on only while the
-    // stick's note still names every record of it, looked at under the
-    // undo's lock (#600). Another Seabass that undid or finished that save
-    // took the note away, and one that saved since has its own there: what
-    // is on the stick then is newer, and not this undo's to replace.
-    void onlyWhileNoted() { m_onlyWhileNoted = true; }
+    // For the undo of a save that did not finish: looks at the stick's note
+    // of it again, under the undo's lock (#600). One that names another save
+    // alone refuses: the stick was saved to since. Gone or damaged, by the
+    // pull or by an undo in another Seabass, it proves neither: the files are
+    // compared as ever, and the question about them says so first.
+    void lookAtNote() { m_lookAtNote = true; }
     // Test seam, process-wide: runs as apply() starts, before the records
     // are looked at (a pull just then).
     static void setBeforeRecordsCheckForTesting(std::function<void()> hook);
@@ -163,15 +164,16 @@ private:
     std::optional<ChangeOutcome> refusalForAPull(SaveContext &ctx, const std::string &stickRoot) const;
     // The undo's own note is not on the stick (#591): nothing is put back.
     ChangeOutcome refusalWithoutNote(SaveContext &ctx) const;
-    // onlyWhileNoted(): refuses when the note does not name the records, or
-    // does not read; nullopt when the undo may go on.
-    std::optional<ChangeOutcome> refusalUnlessNoted(SaveContext &ctx) const;
+    // lookAtNote(): refuses over another save's note, or one that does not
+    // read; nullopt when the undo may go on, with m_note as it was found.
+    std::optional<ChangeOutcome> refusalOverNote(SaveContext &ctx);
     std::string stickRootOfBackups() const;
     bool m_keepWrittenTimes = false;
     bool m_cutOffMode = false;
     CutOffWrites m_writes;
     bool m_undoCutOff = false;
-    bool m_onlyWhileNoted = false;
+    bool m_lookAtNote = false;
+    infrastructure::backup::NoteNames m_note = infrastructure::backup::NoteNames::Ours;
     UndoAsked m_allowedOver;
     // Path keys of what could not be copied before the restores, damaged:
     // never passed as proven.

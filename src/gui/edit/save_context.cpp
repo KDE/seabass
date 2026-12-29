@@ -547,9 +547,13 @@ bool SaveContext::noteSaveInProgress()
         auto note = infrastructure::backup::readInterruptedSaveNote(backupDir);
         if (note.unreadable) {
             m_replacedUnreadableNote = true;
-            log().record("the note of an earlier unfinished save in " + backupDir
-                         + " cannot be read and is replaced; that save is not offered for undo any more, its backup "
-                           "stays there");
+            // One put back or undone is most likely the note's own save.
+            log().record(m_undoRecords.empty()
+                             ? "the note of an earlier unfinished save in " + backupDir
+                                   + " cannot be read and is replaced; that save is not offered for undo any more, its "
+                                     "backup stays there"
+                             : "the note of an unfinished save in " + backupDir
+                                   + " cannot be read and is written anew, for the save that is being put back");
         }
         m_noteBefore = std::move(note.ids);
     }

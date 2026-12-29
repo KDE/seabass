@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <sstream>
 #include <string>
 #include <system_error>
@@ -15,6 +16,7 @@
 
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/unreadable_for_testing.hpp"
 
 namespace seabass::infrastructure::backup
 {
@@ -68,6 +70,9 @@ inline InterruptedSaveNote readInterruptedSaveNote(const std::string &backupDir)
     }
     const InterruptedSaveNote unreadable{true, false, {}};
     const InterruptedSaveNote readFailed{true, true, {}};
+    if (unreadableForTesting(pathToUtf8(path))) {
+        return readFailed;
+    }
     if (type != std::filesystem::file_type::regular) {
         return type == std::filesystem::file_type::none ? readFailed : unreadable;
     }
@@ -100,6 +105,41 @@ inline InterruptedSaveNote readInterruptedSaveNote(const std::string &backupDir)
         note.ids.push_back(line);
     }
     return note;
+}
+
+// Whose the note is, for a session that has the records of a save that did
+// not finish. The pull that cut the save off can take the note too, damage
+// it, or leave an older version of it, which names fewer of them (#542). So
+// only a note naming another save alone tells that the stick was saved to
+// since: a save names its own records and no others. Without one, only the
+// files can tell.
+enum class NoteNames
+{
+    Ours,         // one of `ours` at least; an undo of them cut off names its copy too
+    Another,      // none of `ours`, and a record that is on the stick
+    Gone,         // no note
+    Damaged,      // something is there, but no note any more
+    NotReadable,  // an I/O error: it may read later
+};
+
+inline NoteNames whatTheNoteNames(const std::string &backupDir, const std::set<std::string> &ours)
+{
+    const InterruptedSaveNote note = readInterruptedSaveNote(backupDir);
+    if (note.unreadable) {
+        return note.readFailed ? NoteNames::NotReadable : NoteNames::Damaged;
+    }
+    if (note.ids.empty()) {
+        return NoteNames::Gone;
+    }
+    if (std::any_of(note.ids.begin(), note.ids.end(), [&ours](const std::string &id) { return ours.contains(id); })) {
+        return NoteNames::Ours;
+    }
+    // Text that is no record's name is what is left of a note, not a save.
+    const bool another = std::any_of(note.ids.begin(), note.ids.end(), [&backupDir](const std::string &id) {
+        std::error_code ec;
+        return !id.starts_with('.') && std::filesystem::is_directory(pathFromUtf8(backupDir) / pathFromUtf8(id), ec);
+    });
+    return another ? NoteNames::Another : NoteNames::Damaged;
 }
 
 // The ids of a note that reads; none for one that does not.
