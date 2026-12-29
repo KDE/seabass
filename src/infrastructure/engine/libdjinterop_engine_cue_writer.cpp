@@ -2970,9 +2970,11 @@ application::EngineGridAndCues LibdjinteropEngineCueWriter::gridAndCuesOf(const 
 }
 
 LetPlayerAnalyseResult LibdjinteropEngineCueWriter::letPlayerAnalyseAgain(const std::string &trackSourceId,
-                                                                         const std::string &keepKey, bool previewOnly)
+                                                                         const std::string &keepKey,
+                                                                         const LetPlayerAnalyseOptions &options)
 {
     using Outcome = LetPlayerAnalyseResult::Outcome;
+    using Kept = EngineAnalysisFacts::Kept;
     LetPlayerAnalyseResult result;
     auto track = database().track_by_id(std::stoll(trackSourceId));
     if (!track) {
@@ -2996,7 +2998,7 @@ LetPlayerAnalyseResult LibdjinteropEngineCueWriter::letPlayerAnalyseAgain(const 
         if (found.status == application::KeptEngineAnalysisLookup::Status::Damaged && !found.unread
             && !found.foreign) {
             result.clearedDamagedEntry = true;
-            if (!previewOnly) {
+            if (!options.previewOnly) {
                 m_keptStore->drop(keepKey);
             }
         }
@@ -3006,16 +3008,83 @@ LetPlayerAnalyseResult LibdjinteropEngineCueWriter::letPlayerAnalyseAgain(const 
         dropDamaged();
         return result;
     }
-    result.outcome = Outcome::Marked;
-    if (previewOnly) {
+    const std::optional<BeatDataBlob> existing = decoded<BeatDataBlob>(now.columns.beatData);
+    const RowFlags flags = flagsOf(now.columns, existing, [&] { return overviewFileThere(now, id); });
+    // The DJ's own grid (#633), by the rule a copy goes by.
+    result.gridLocked = flags.locked;
+    if (existing && existing->adjusted_beat_grid != existing->default_beat_grid) {
+        const std::string grid = gridFingerprint(*existing);
+        result.gridMoved = options.ownGridFingerprint != grid && options.rekordboxGridFingerprint != grid;
+    }
+    if (result.gridSetOnPlayer() && !options.includeEditedGrids) {
+        result.outcome = Outcome::GridSetOnPlayer;
+        result.reason = result.gridLocked ? "its beat grid is locked on the player" : "its beat grid was moved on the player";
+        return result;
+    }
+    const auto cannotKeep = [&](const std::string &why) {
+        result.outcome = Outcome::CannotKeep;
+        result.reason = why;
+        return result;
+    };
+    if (m_keptStore && keepKey.empty() && !flags.analysedNothingStored) {
+        return cannotKeep("its file is not on this stick, so there is nothing to keep its analysis by");
+    }
+    // As markForDeviceAnalysis() leaves the row; the overview file stays.
+    const auto apply = [](EngineAnalysisColumns &after) {
+        after.isAnalyzed = EngineSqlValue::ofInteger(0);
+        after.trackData = {};
+        after.overviewWaveFormData = {};
+        after.beatData = {};
+    };
+    // Why the row's analysis is not kept, or nothing once it is.
+    const auto keepFirst = [&](bool previewOnly) -> std::optional<std::string> {
+        if (flags.analysedNothingStored) {
+            return std::nullopt;
+        }
+        try {
+            const Kept kept = engineAnalysisFacts(trackSourceId, keepKey).kept;
+            // Beat data that does not decode is no new analysis of the
+            // player's: it never takes a whole kept original's place.
+            const bool keepsOriginal = flags.unreadable && kept == Kept::Kept;
+            const KeepFacts facts{!keepsOriginal, true, options.ownGridFingerprint};
+            switch (keepBeforeWrite(id, keepKey, facts, now, apply, previewOnly)) {
+            case Keep::Kept:
+                result.keptEngineAnalysis = true;
+                return std::nullopt;
+            case Keep::Nothing:
+                return std::nullopt;
+            case Keep::Refused:
+                break;
+            }
+            return kept == Kept::Unread ? "what was kept of its analysis before cannot be read now"
+                : kept == Kept::Foreign ? "what was kept of its analysis before is in a form this Seabass does not read"
+                                        : "the beat grid moved on the player does not fit the analysis kept before";
+        } catch (const std::exception &e) {
+            return std::string(e.what());
+        }
+    };
+    if (options.previewOnly) {
+        dropDamaged();
+        // A damaged entry is cleared before anything is kept: it is not in
+        // the way.
+        if (!result.clearedDamagedEntry) {
+            if (const auto why = keepFirst(true)) {
+                return cannotKeep(*why);
+            }
+        }
+        result.outcome = Outcome::Marked;
         return result;
     }
     beforeWrite();
+    dropDamaged();
+    if (const auto why = keepFirst(false)) {
+        return cannotKeep(*why);
+    }
     std::string error;
     if (markForDeviceAnalysis(databaseFile(), {id}, &error) != 1) {
         throw std::runtime_error("could not mark the track for the player's analysis: " + error);
     }
-    dropDamaged();
+    result.outcome = Outcome::Marked;
     return result;
 }
 

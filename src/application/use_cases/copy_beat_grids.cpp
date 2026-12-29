@@ -583,11 +583,14 @@ EngineAnalysisRestoreCounts restoreEngineAnalysis(const BeatGridCopyPlan &plan, 
     return counts;
 }
 
-LetPlayerAnalyseCounts letPlayerAnalyseAgain(const BeatGridCopyPlan &plan, AnalysisWriter &writer, bool previewOnly,
-                                             const CancellationToken &cancel, ProgressReporter &progress)
+LetPlayerAnalyseCounts letPlayerAnalyseAgain(const BeatGridCopyPlan &plan, AnalysisWriter &writer,
+                                             const std::map<std::string, std::string> &ledger,
+                                             const LetPlayerAnalyseOptions &options, const CancellationToken &cancel,
+                                             ProgressReporter &progress)
 {
     using Outcome = LetPlayerAnalyseResult::Outcome;
     LetPlayerAnalyseCounts counts;
+    const bool previewOnly = options.previewOnly;
     progress.start(previewOnly ? "Checking tracks" : "Marking tracks for analysis", plan.items.size());
     std::size_t done = 0;
     for (const BeatGridCopyItem &item : plan.items) {
@@ -597,9 +600,15 @@ LetPlayerAnalyseCounts letPlayerAnalyseAgain(const BeatGridCopyPlan &plan, Analy
             break;
         }
         try {
-            const LetPlayerAnalyseResult r = writer.letPlayerAnalyseAgain(item.engineTrackId, item.ledgerKey, previewOnly);
+            LetPlayerAnalyseOptions mark = options;
+            mark.ownGridFingerprint.reset();
+            if (const auto own = ledger.find(item.ledgerKey); !item.ledgerKey.empty() && own != ledger.end()) {
+                mark.ownGridFingerprint = own->second;
+            }
+            const LetPlayerAnalyseResult r = writer.letPlayerAnalyseAgain(item.engineTrackId, item.ledgerKey, mark);
             switch (r.outcome) {
             case Outcome::Marked:
+                counts.editedIncluded += r.gridSetOnPlayer() ? 1 : 0;
                 ++(previewOnly ? counts.wouldMark : counts.marked);
                 if (!previewOnly && !item.ledgerKey.empty()) {
                     counts.ledgerKeysToDrop.push_back(item.ledgerKey);
@@ -607,6 +616,14 @@ LetPlayerAnalyseCounts letPlayerAnalyseAgain(const BeatGridCopyPlan &plan, Analy
                 break;
             case Outcome::NotAnalysed:
                 ++counts.notAnalysed;
+                break;
+            case Outcome::GridSetOnPlayer:
+                ++counts.gridSetOnPlayer;
+                counts.refusals.push_back({item, r.reason});
+                break;
+            case Outcome::CannotKeep:
+                ++counts.cannotKeep;
+                counts.refusals.push_back({item, r.reason});
                 break;
             case Outcome::UnsupportedSchema:
                 ++counts.unsupportedLibrary;

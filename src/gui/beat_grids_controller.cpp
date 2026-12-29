@@ -298,6 +298,15 @@ bool BeatGridTrackState::canRestoreAnyway() const
         && (restore->outcome == Outcome::CuesOffBeat || restore->outcome == Outcome::CuesNotCompared);
 }
 
+bool BeatGridTrackState::canLetPlayerAnalyse() const
+{
+    // Marked, or a kept entry that cannot be read cleared.
+    using Outcome = application::LetPlayerAnalyseResult::Outcome;
+    return !failed
+        && (letPlayer.outcome == Outcome::Marked
+            || (letPlayer.outcome == Outcome::NotAnalysed && letPlayer.clearedDamagedEntry));
+}
+
 bool BeatGridTrackState::wouldWrite() const
 {
     return !failed
@@ -714,6 +723,14 @@ QString runPreviewBatch(const PreviewInput &in, const std::function<void(Preview
                                                              application::CuesToMeasure::rowsNow());
             }
             restoreNs += step.nsecsElapsed();
+            state.letPlayerOptions.ownGridFingerprint = state.options.ownGridFingerprint;
+            if (state.result.grid.outcome == Outcome::AlreadySame && !state.result.grid.gridFingerprint.empty()) {
+                state.letPlayerOptions.rekordboxGridFingerprint = state.result.grid.gridFingerprint;
+            }
+            application::LetPlayerAnalyseOptions ask = state.letPlayerOptions;
+            ask.includeEditedGrids = true;
+            ask.previewOnly = true;
+            state.letPlayer = writer.letPlayerAnalyseAgain(item.engineTrackId, item.ledgerKey, ask);
         } catch (const std::exception &e) {
             state.failed = true;
             state.failure = userFacingReadError(QString::fromStdString(e.what()));
@@ -1692,7 +1709,16 @@ bool BeatGridsController::canRestore() const
 
 bool BeatGridsController::canLetPlayerAnalyse() const
 {
-    return canStageAnything() && m_summary.analysed > 0;
+    return canStageAnything() && (m_summary.analysed > 0 || includeEditedGrids());
+}
+
+void BeatGridsController::setIncludeEditedGrids(bool on)
+{
+    if (!m_stagedIds.isEmpty() || on == includeEditedGrids() || (on && m_summary.edited.isEmpty())) {
+        return;
+    }
+    m_includedEdited = on ? m_summary.edited : QSet<QString>();
+    recount();
 }
 
 QString BeatGridsController::notInEngineText() const
@@ -2417,8 +2443,14 @@ void BeatGridsController::recount()
             s.kept += t.facts.kept == application::EngineAnalysisFacts::Kept::Kept ? 1 : 0;
             s.restorable += t.canRestore() ? 1 : 0;
             // What "Let the Player Analyse Again" acts on: an analysed row,
-            // or one whose kept entry cannot be read, which it clears.
-            s.analysed += t.facts.rowAnalysed || t.facts.kept == application::EngineAnalysisFacts::Kept::Damaged ? 1 : 0;
+            // or one whose kept entry cannot be read, which it clears. A
+            // grid locked or moved on the player is asked about first.
+            if (t.letPlayerAnalyseNeedsAnswer()) {
+                s.edited.insert(id);
+            } else {
+                s.analysed += t.canLetPlayerAnalyse() ? 1 : 0;
+            }
+            s.cannotKeepFirst += t.letPlayer.outcome == application::LetPlayerAnalyseResult::Outcome::CannotKeep ? 1 : 0;
         }
         if (t.wouldWrite()) {
             ++s.rows;
@@ -2499,6 +2531,32 @@ void BeatGridsController::recount()
                 + QStringLiteral(" can be put back, the rest changed on the player since.");
         }
     }
+    // An answer is for the tracks it was given for (#633): once all are
+    // checked and they are others, it is asked again.
+    if (s.pending == 0 && m_includedEdited != s.edited) {
+        m_includedEdited.clear();
+    }
+    const auto say = [&s](const QString &sentence) {
+        s.engineAnalysisText += (s.engineAnalysisText.isEmpty() ? QString() : QStringLiteral(" ")) + sentence;
+    };
+    if (const int edited = static_cast<int>(s.edited.size()); edited > 0) {
+        const QString have = plural(edited, QStringLiteral("One ticked track has"), QStringLiteral("ticked tracks have"))
+            + QStringLiteral(" a beat grid locked or moved on the player");
+        if (m_includedEdited == s.edited) {
+            say(have + QStringLiteral(". Let the Player Analyse Again includes ")
+                + (edited == 1 ? QStringLiteral("it") : QStringLiteral("them"))
+                + QStringLiteral(", and the analysis there now is kept on the stick first."));
+        } else {
+            say(have + QStringLiteral(". Let the Player Analyse Again leaves ")
+                + (edited == 1 ? QStringLiteral("it alone, unless you include it below.")
+                               : QStringLiteral("them alone, unless you include them below.")));
+        }
+    }
+    if (s.cannotKeepFirst > 0) {
+        say(plural(s.cannotKeepFirst, QStringLiteral("One ticked track"), QStringLiteral("ticked tracks"))
+            + QStringLiteral(" cannot be left for the player to analyse again, because the analysis there now cannot be "
+                             "kept on the stick first. Check the stick in Library Health, then try again."));
+    }
     m_summary = std::move(s);
     emit summaryChanged();
 }
@@ -2541,6 +2599,7 @@ void BeatGridsController::takeBackOwnRest()
     QString action;
     std::shared_ptr<AnalysisSaveTally> tally;
     QSet<QString> tracks;
+    QSet<QString> included;
     std::optional<application::AnalysisImportOptions> copyOptions;
     for (const std::shared_ptr<PendingChange> &change : m_session->pendingChanges()) {
         QString kind;
@@ -2555,6 +2614,9 @@ void BeatGridsController::takeBackOwnRest()
                                                                           : QStringLiteral("letPlayerAnalyse");
             item = &engine->item();
             itsTally = &engine->tally();
+            if (engine->includesEditedGrid() && !item->rekordboxTrackId.empty()) {
+                included.insert(QString::fromStdString(item->rekordboxTrackId));
+            }
         } else {
             continue;  // another page's change (Sync after Rekordbox Export copies analysis too)
         }
@@ -2585,6 +2647,8 @@ void BeatGridsController::takeBackOwnRest()
     m_stagedIds = ids;
     m_stagedAction = action;
     m_tally = tally;
+    // The locked and moved grids that rest was told to include (#633).
+    m_includedEdited = included;
     // A copy's options, as it was staged: the boxes and the summary say
     // what that rest writes, not the page's defaults. Only on this page:
     // no preference holds them. Restore and Let the Player Analyse Again
@@ -2825,8 +2889,7 @@ void BeatGridsController::stageEngineAnalysisChanges(bool restore, const QString
         const BeatGridTrackState &t = state->second;
         if (anyway ? !t.canRestoreAnyway()
             : restore ? !t.canRestore()
-                      : (t.failed
-                       || !(t.facts.rowAnalysed || t.facts.kept == application::EngineAnalysisFacts::Kept::Damaged))) {
+                      : (!t.canLetPlayerAnalyse() || (t.letPlayerAnalyseNeedsAnswer() && !includeEditedGrids()))) {
             continue;
         }
         chosen.emplace_back(&m_library->plan.items[static_cast<size_t>(m_library->tracks[at->second].item)], &t);
@@ -2850,6 +2913,13 @@ void BeatGridsController::stageEngineAnalysisChanges(bool restore, const QString
         const bool counted = anyway && state->restore
                              && state->restore->outcome == application::EngineAnalysisRestoreResult::Outcome::CuesOffBeat;
         change->setOverCues(anyway, counted ? state->restore->cuesOffBeat : std::numeric_limits<int>::max());
+        if (!restore) {
+            // Included only where the page said so: a grid locked or moved
+            // after this leaves its track alone at the save.
+            application::LetPlayerAnalyseOptions options = state->letPlayerOptions;
+            options.includeEditedGrids = state->letPlayerAnalyseNeedsAnswer();
+            change->setLetPlayerAnalyse(std::move(options));
+        }
         changes.push_back(std::move(change));
         ids << CopyAnalysisChange::idFor(item->engineTrackId);
     }

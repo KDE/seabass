@@ -40,6 +40,7 @@ using application::RekordboxAnalysis;
 using application::EngineAnalysisFacts;
 using application::EngineAnalysisRestoreOptions;
 using application::EngineAnalysisRestoreResult;
+using application::LetPlayerAnalyseOptions;
 using application::LetPlayerAnalyseResult;
 
 // Throws UnknownEngineRateError, naming the track `title`, when a cue was
@@ -301,7 +302,7 @@ public:
                                                       const EngineAnalysisRestoreOptions &options,
                                                       const application::CuesToMeasure &cues) override;
     LetPlayerAnalyseResult letPlayerAnalyseAgain(const std::string &trackSourceId, const std::string &keepKey,
-                                                 bool previewOnly = false) override;
+                                                 const LetPlayerAnalyseOptions &options = {}) override;
 
     // Puts an analysis Metadata Backup kept (#149) on the row: the
     // overview file at the row's own place first, then the columns in one

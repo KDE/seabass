@@ -499,7 +499,9 @@ from day one.
   row the player analysed changes, its own analysis is kept on the stick
   (`Seabass/engine-analysis/`) and "Restore Engine's Analysis" puts it
   back byte for byte; "Let the Player Analyse Again" hands a row back to
-  the player. A grid locked or moved on the player is never replaced by a
+  the player, its analysis kept the same way first, and leaves a grid
+  locked or moved on the player alone unless the box under it includes
+  those. A grid locked or moved on the player is never replaced by a
   sync. A row the player has not analysed yet (a created one included)
   is completed all or nothing, so only with both parts. Measured: the
   conversion was calibrated on 192 tracks of one library against what a

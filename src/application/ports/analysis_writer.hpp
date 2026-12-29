@@ -281,6 +281,20 @@ struct EngineAnalysisRestoreResult
     std::string overviewFileRelativePath;
 };
 
+struct LetPlayerAnalyseOptions
+{
+    // Also a row whose beat grid is locked, or was moved on the player
+    // (#633). Only on the person's own word: such a grid is their work.
+    bool includeEditedGrids = false;
+    bool previewOnly = false;
+    // The ledger's fingerprint of the grid Seabass last wrote to the row:
+    // that grid is no edit of the DJ's (as AnalysisImportOptions').
+    std::optional<std::string> ownGridFingerprint;
+    // The row's grid as a check found it to be rekordbox's already
+    // (AlreadySame): no edit either, though the ledger does not know it.
+    std::optional<std::string> rekordboxGridFingerprint;
+};
+
 struct LetPlayerAnalyseResult
 {
     enum class Outcome {
@@ -289,8 +303,24 @@ struct LetPlayerAnalyseResult
         // The row is not analysed: nothing to do.
         NotAnalysed,
         UnsupportedSchema,
+        // The beat grid is locked or was moved on the player, and such rows
+        // were not asked for: left alone.
+        GridSetOnPlayer,
+        // The analysis the row has now could not be kept on the stick
+        // first: left alone, `reason` says why.
+        CannotKeep,
     };
     Outcome outcome = Outcome::NotAnalysed;
+    // GridSetOnPlayer and CannotKeep: why, as a clause in plain words.
+    std::string reason;
+    // The grid of an analysed row, as this call read it, whatever the
+    // outcome: locked (a lock that cannot be read counts as one), or moved
+    // on the player.
+    bool gridLocked = false;
+    bool gridMoved = false;
+    bool gridSetOnPlayer() const { return gridLocked || gridMoved; }
+    // The analysis the row had was kept for this. Never in a preview.
+    bool keptEngineAnalysis = false;
     // What was kept of the row before could not be read and was cleared
     // (in a preview: would be), whatever the outcome: on a row whose flag
     // is down, the only thing done.
@@ -332,10 +362,13 @@ public:
                                                               const CuesToMeasure &cues) = 0;
 
     // The row marked for the player's analysis (markForDeviceAnalysis),
-    // keeping what is kept of it. A damaged kept entry, which can never be
-    // put back, is dropped. The ledger line is the caller's.
+    // the analysis it has kept first as a copy keeps it; what cannot be
+    // kept is not cleared. A row whose grid is locked or was moved on the
+    // player only with options.includeEditedGrids. Its cue points, loops
+    // and main cue stay. A damaged kept entry, which can never be put back,
+    // is dropped. The ledger line is the caller's.
     virtual LetPlayerAnalyseResult letPlayerAnalyseAgain(const std::string &engineTrackId, const std::string &keepKey,
-                                                         bool previewOnly) = 0;
+                                                         const LetPlayerAnalyseOptions &options) = 0;
 
     virtual EngineAnalysisFacts engineAnalysisFacts(const std::string &engineTrackId, const std::string &keepKey) = 0;
 };

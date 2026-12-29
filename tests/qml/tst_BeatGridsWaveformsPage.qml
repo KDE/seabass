@@ -1576,6 +1576,80 @@ TestCase {
         compare(o.c.restorableCount, 3, "and it can still be put back");
     }
 
+    // #633: beat grids locked on the player are left out and counted; the
+    // box under the actions includes them by their number, and only for the
+    // tracks it was ticked for. Their analysis is kept first.
+    function test_letThePlayerAnalyseAgainLeavesLockedGrids() {
+        const stick = t73();
+        compare(stickFixture.lockAnalysedEngineBeatGrids(stick), 5);
+        const o = openOn(stick);
+        clickPlaylistBox(o.page, "T73 Folder/T73 New");
+        waitSettled(o.c);
+        const button = findChild(o.page, "letPlayerAnalyseButton");
+        const box = findChild(o.page, "includeEditedCheckBox");
+        const label = findChild(o.page, "engineAnalysisLabel");
+        compare(o.c.editedTickedCount, 3);
+        compare(o.c.analysedTickedCount, 0);
+        compare(button.enabled, false, "nothing but locked grids: nothing to do unasked");
+        compare(box.visible, true);
+        compare(box.checked, false, "off by default");
+        compare(box.text, "Also Analyse Again 3 Tracks with Locked (Hand-Edited) Beat Grids");
+        compare(label.text, "3 ticked tracks have a beat grid locked or moved on the player. Let the Player Analyse "
+                + "Again leaves them alone, unless you include them below.");
+        verify(waitForPolish(o.page.Window.window));
+        compare(box.mapToItem(o.page, 0, 0).x, Theme.pageMargin, "on the page's left line");
+        clickOn(box);
+        compare(o.c.includeEditedGrids, true);
+        compare(button.enabled, true);
+        verify(label.text.indexOf("the analysis there now is kept on the stick first") > 0, label.text);
+
+        // More locked tracks ticked: the answer was for three.
+        clickPlaylistBox(o.page, "T73 Renamed");
+        waitSettled(o.c);
+        verify(o.c.editedTickedCount > 3, "more of them: " + o.c.editedTickedCount);
+        compare(o.c.includeEditedGrids, false, "asked again for another number");
+        clickPlaylistBox(o.page, "T73 Renamed");
+        waitSettled(o.c);
+        compare(o.c.editedTickedCount, 3);
+        compare(box.checked, false);
+        clickOn(box);
+
+        clickOn(button);
+        compare(o.c.stagedCount, 3);
+        compare(box.enabled, false, "staged: the choice waits");
+        compare(box.checked, true, "and says what is staged");
+        const session = EditSessionRegistry.sessionFor(o.libraryId);
+        const saved = finished(session, () => session.save(), "marking");
+        compare(saved.error, "", JSON.stringify(saved));
+        compare(saved.written, 3);
+        compare(stickFixture.engineAnalysisRows(stick).analysed, 2, "B04 and B11 only");
+        compare(stickFixture.keptEngineAnalyses(stick), 3, "each analysis kept first");
+        waitSettled(o.c, "worked out again");
+        compare(o.c.restorableCount, 3, "and can be put back");
+        compare(box.visible, false, "none left to include");
+    }
+
+    // #633: locked in a player between staging and saving. The save reads
+    // the rows again, leaves them alone and names them.
+    function test_aGridLockedAfterStagingIsLeftAlone() {
+        const stick = t73();
+        const o = openOn(stick);
+        clickPlaylistBox(o.page, "T73 Folder/T73 New");
+        waitSettled(o.c);
+        compare(o.c.editedTickedCount, 0);
+        compare(findChild(o.page, "includeEditedCheckBox").visible, false, "no such grid, no box");
+        clickOn(findChild(o.page, "letPlayerAnalyseButton"));
+        compare(o.c.stagedCount, 3);
+        compare(stickFixture.lockAnalysedEngineBeatGrids(stick), 5);
+        const session = EditSessionRegistry.sessionFor(o.libraryId);
+        const saved = finished(session, () => session.save(), "marking");
+        compare(saved.error, "", JSON.stringify(saved));
+        compare(saved.skipped, 3, JSON.stringify(saved));
+        verify(JSON.stringify(saved).indexOf("its beat grid is locked on the player") > 0, JSON.stringify(saved));
+        compare(stickFixture.engineAnalysisRows(stick).analysed, 5, "every analysis is still there");
+        compare(stickFixture.keptEngineAnalyses(stick), 0);
+    }
+
     // A rekordbox track with no Engine row: the row says so, and the page
     // asks for the libraries to be synced first, with a link to Sync.
     function test_tracksNotInTheEngineLibrary() {

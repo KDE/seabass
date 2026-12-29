@@ -201,13 +201,26 @@ public:
         }
         return result;
     }
-    LetPlayerAnalyseResult letPlayerAnalyseAgain(const std::string &id, const std::string &, bool) override
+    std::map<std::string, LetPlayerAnalyseOptions> markCalls;
+    LetPlayerAnalyseResult letPlayerAnalyseAgain(const std::string &id, const std::string &,
+                                                 const LetPlayerAnalyseOptions &options) override
     {
+        markCalls[id] = options;
         if (const auto t = throwing.find(id); t != throwing.end()) {
             throw std::runtime_error(t->second);
         }
         LetPlayerAnalyseResult result;
         result.outcome = markAnswers.contains(id) ? markAnswers.at(id) : LetPlayerAnalyseResult::Outcome::NotAnalysed;
+        if (result.outcome == LetPlayerAnalyseResult::Outcome::GridSetOnPlayer) {
+            result.gridLocked = true;
+            result.reason = "locked";
+            if (options.includeEditedGrids) {
+                result.outcome = LetPlayerAnalyseResult::Outcome::Marked;
+                result.reason.clear();
+            }
+        } else if (result.outcome == LetPlayerAnalyseResult::Outcome::CannotKeep) {
+            result.reason = "not kept";
+        }
         return result;
     }
     EngineAnalysisFacts engineAnalysisFacts(const std::string &, const std::string &) override { return {}; }
@@ -810,12 +823,28 @@ int main()
               "a preview restores nothing and drops nothing");
         check(writer.restoreCalls.back().second.previewOnly, "the preview asked the writer for one");
 
-        writer.markAnswers = {{"1", M::Marked}, {"2", M::Marked}, {"3", M::UnsupportedSchema}};
-        const LetPlayerAnalyseCounts marked = letPlayerAnalyseAgain(plan, writer, false);
-        check(marked.marked == 2 && marked.unsupportedLibrary == 1 && marked.notAnalysed == 4 && marked.failed == 1
+        writer.markAnswers = {{"1", M::Marked}, {"2", M::Marked}, {"3", M::UnsupportedSchema},
+                              {"4", M::GridSetOnPlayer}, {"5", M::CannotKeep}};
+        const std::map<std::string, std::string> ledger{{"k2", "grid of 2"}};
+        const LetPlayerAnalyseCounts marked = letPlayerAnalyseAgain(plan, writer, ledger, {});
+        check(marked.marked == 2 && marked.unsupportedLibrary == 1 && marked.notAnalysed == 2 && marked.failed == 1
+                  && marked.gridSetOnPlayer == 1 && marked.cannotKeep == 1 && marked.editedIncluded == 0
                   && marked.total() == 8,
               "every mark outcome in its bucket");
+        check(marked.refusals.size() == 2 && marked.refusals[0].item.engineTrackId == "4"
+                  && marked.refusals[0].message == "locked" && marked.refusals[1].message == "not kept",
+              "the rows left alone, each with its reason (#633)");
+        check(writer.markCalls["2"].ownGridFingerprint == "grid of 2" && !writer.markCalls["1"].ownGridFingerprint
+                  && !writer.markCalls["4"].includeEditedGrids,
+              "the ledger's grid goes to its own row; locked grids are not asked for");
         check(marked.ledgerKeysToDrop == std::vector<std::string>{"k1", "k2"}, "the marked rows' ledger lines");
+        LetPlayerAnalyseOptions include;
+        include.includeEditedGrids = true;
+        include.previewOnly = true;
+        const LetPlayerAnalyseCounts included = letPlayerAnalyseAgain(plan, writer, ledger, include);
+        check(included.wouldMark == 3 && included.editedIncluded == 1 && included.gridSetOnPlayer == 0
+                  && included.total() == 8 && included.ledgerKeysToDrop.empty(),
+              "asked for, the locked grid is marked too, and counted");
         std::cout << "case 10 (restore and let the player analyse, counted) done\n";
     }
 

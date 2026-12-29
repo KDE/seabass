@@ -30,8 +30,11 @@ import "common/SaveSummary.js" as SaveSummary
 // The way back, as two secondary actions under it: the player's own
 // analysis of a row is kept on the stick before a copy replaces it, and
 // "Restore Engine's Analysis" puts it back; "Let the Player Analyse Again"
-// has the player analyse the ticked rows anew. Each stages one change per
-// track into the same session. A track row says when its analysis is kept.
+// has the player analyse the ticked rows anew, their analysis kept first.
+// It leaves out beat grids locked or moved on the player, unless the box
+// under it, which gives their number, includes them. Each stages one change
+// per track into the same session. A track row says when its analysis is
+// kept.
 //
 // Experimental (docs/experimental-features.md): its card is behind the
 // setting, and the page says so under its title.
@@ -774,9 +777,39 @@ Page {
                                 && !editHost.blockedByOtherPage
                             ToolTip.visible: hovered
                             ToolTip.text: "Stage marking every ticked track the player has analysed so that it "
-                                + "analyses it anew when it is next loaded; Save writes it"
+                                + "analyses it anew when it is next loaded; Save writes it. The analysis there now is "
+                                + "kept on the stick first"
                             onClicked: root.controller.stageLetPlayerAnalyse()
                         }
+                    }
+                }
+                // A beat grid locked or moved on the player is the DJ's own
+                // (#633): the player is only asked to analyse those tracks
+                // again with this ticked, for the number it gives.
+                SeabassCheckBox {
+                    objectName: "includeEditedCheckBox"
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: implicitWidth
+                    leftPadding: 0
+                    visible: root.usable && root.controller.editedTickedCount > 0
+                    text: root.controller.editedTickedCount === 1
+                        ? "Also Analyse Again One Track with a Locked (Hand-Edited) Beat Grid"
+                        : "Also Analyse Again " + root.controller.editedTickedCount
+                          + " Tracks with Locked (Hand-Edited) Beat Grids"
+                    checked: root.controller.includeEditedGrids
+                    enabled: root.ticksEnabled
+                    ToolTip.visible: includeEditedHover.hovered
+                    ToolTip.delay: 400
+                    ToolTip.text: root.staged ? "Unstage to change what the player analyses again"
+                        : "Let the Player Analyse Again also takes tracks whose beat grid the DJ locked or moved on the "
+                          + "player. Their analysis is kept on the stick first and can be put back until the player has "
+                          + "analysed them. Off, they stay as they are"
+                    onToggled: {
+                        root.controller.includeEditedGrids = checked;
+                        checked = Qt.binding(() => root.controller.includeEditedGrids);
+                    }
+                    HoverHandler {
+                        id: includeEditedHover
                     }
                 }
             }

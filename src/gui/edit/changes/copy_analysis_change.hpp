@@ -521,8 +521,11 @@ struct SyncAnalysisStaging
 //   the track's ledger line taken out. A row changed on the player since
 //   Seabass wrote it is left alone (a skip).
 // - LetPlayerAnalyse: the row marked for the player's analysis
-//   (markForDeviceAnalysis), the kept entry left so it can still be put
-//   back, the ledger line taken out after the commit.
+//   (markForDeviceAnalysis), the analysis it has kept first so it can still
+//   be put back, the ledger line taken out after the commit. The row is
+//   read again here: one whose grid is locked or was moved on the player,
+//   and was not included, or whose analysis cannot be kept, is left alone
+//   and named in the summary (#633).
 //
 // One change per track, in the same save and protection as
 // CopyAnalysisChange: every stick file is backed up (or noted absent)
@@ -553,6 +556,11 @@ public:
         m_overCuesUpTo = upTo;
     }
     bool overCues() const { return m_overCues; }
+    // LetPlayerAnalyse: what the page's check knew of the row's grid (whose
+    // it is), and whether the person included it although it is locked or
+    // was moved on the player. Set only for a row they were told of.
+    void setLetPlayerAnalyse(application::LetPlayerAnalyseOptions options) { m_letPlayer = std::move(options); }
+    bool includesEditedGrid() const { return m_letPlayer.includeEditedGrids; }
 
     QString id() const override;
     QString description() const override;
@@ -580,6 +588,7 @@ private:
     std::shared_ptr<AnalysisSaveTally> m_tally;
     bool m_overCues = false;
     int m_overCuesUpTo = 0;
+    application::LetPlayerAnalyseOptions m_letPlayer;
 };
 
 }  // namespace seabass::gui

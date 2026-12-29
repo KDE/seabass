@@ -229,8 +229,17 @@ struct BeatGridTrackState
     // overview file it would put back or take away).
     application::EngineAnalysisFacts facts;
     std::optional<application::EngineAnalysisRestoreResult> restore;
+    // What Let the Player Analyse Again would do with the row, asked with
+    // locked and moved grids included, so that it also says whether the
+    // row's is one (#633); and the options it was asked with.
+    application::LetPlayerAnalyseResult letPlayer;
+    application::LetPlayerAnalyseOptions letPlayerOptions;
 
     bool wouldWrite() const;
+    // Let the Player Analyse Again has something to do on the row, and
+    // whether that is over a grid locked or moved on the player.
+    bool canLetPlayerAnalyse() const;
+    bool letPlayerAnalyseNeedsAnswer() const { return canLetPlayerAnalyse() && letPlayer.gridSetOnPlayer(); }
     bool canRestore() const;
     // Kept, and the restore leaves it only for the cue points set on
     // today's grid (#453): the row's "Restore the grid anyway" can take it.
@@ -333,6 +342,12 @@ class BeatGridsController : public QObject
     Q_PROPERTY(QString engineAnalysisText READ engineAnalysisText NOTIFY summaryChanged)
     Q_PROPERTY(bool canRestore READ canRestore NOTIFY summaryChanged)
     Q_PROPERTY(bool canLetPlayerAnalyse READ canLetPlayerAnalyse NOTIFY summaryChanged)
+    // Of the ticked tracks, those the player can be asked to analyse again
+    // whose beat grid is locked or was moved on the player (#633): left out
+    // unless includeEditedGrids, which is the answer for exactly the tracks
+    // counted when it was given. Other ones ticked, it is asked anew.
+    Q_PROPERTY(int editedTickedCount READ editedTickedCount NOTIFY summaryChanged)
+    Q_PROPERTY(bool includeEditedGrids READ includeEditedGrids WRITE setIncludeEditedGrids NOTIFY summaryChanged)
     // rekordbox tracks of the list shown with no Engine row, and the
     // sentence that says so ("" for none), with a link ("sync") to Sync
     // after Rekordbox Export.
@@ -417,6 +432,9 @@ public:
     QString engineAnalysisText() const { return m_summary.engineAnalysisText; }
     bool canRestore() const;
     bool canLetPlayerAnalyse() const;
+    int editedTickedCount() const { return static_cast<int>(m_summary.edited.size()); }
+    bool includeEditedGrids() const { return !m_summary.edited.isEmpty() && m_includedEdited == m_summary.edited; }
+    void setIncludeEditedGrids(bool on);
     int notInEngineShown() const { return m_notInEngineShown; }
     QString notInEngineText() const;
     int stagedCount() const { return static_cast<int>(m_stagedIds.size()); }
@@ -555,7 +573,9 @@ public:
     // edit session, which Save writes. Refused unless canStage.
     Q_INVOKABLE void stage();
     // One change per ticked track whose kept analysis can be put back, or
-    // per ticked track with an analysed row, into the same session.
+    // per ticked track with an analysed row (one with a grid locked or
+    // moved on the player only with includeEditedGrids), into the same
+    // session.
     // Refused unless canRestore / canLetPlayerAnalyse.
     Q_INVOKABLE void stageRestore();
     Q_INVOKABLE void stageLetPlayerAnalyse();
@@ -673,7 +693,11 @@ private:
         int playersWaveforms = 0;
         int kept = 0;
         int restorable = 0;
+        // What Let the Player Analyse Again stages unasked, the rows that
+        // need includeEditedGrids, and those whose analysis cannot be kept.
         int analysed = 0;
+        QSet<QString> edited;
+        int cannotKeepFirst = 0;
         QString engineAnalysisText;
         QVariantList groups;
         QString text;
@@ -743,6 +767,8 @@ private:
     BeatGridTrackListModel m_tracks;
     application::AnalysisCopyOptions m_options;
     QSet<QString> m_ticked;
+    // The tracks includeEditedGrids was answered for.
+    QSet<QString> m_includedEdited;
     int m_tickRevision = 0;
     // Bumped when the options change or a save lands: a state worked out
     // before belongs to another generation and is dropped on arrival.

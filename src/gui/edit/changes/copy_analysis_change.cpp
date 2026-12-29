@@ -1523,8 +1523,8 @@ std::vector<BackupTarget> EngineAnalysisChange::filesToBackup(SaveContext &) con
     if (!m_overviewFile.empty()) {
         targets.push_back({overviewFileIn(m_enginePath.toStdString(), m_overviewFile), Label, true});
     }
-    // A restore takes the kept entry away; Undo puts it back. (Letting the
-    // player analyse leaves it, unless it is damaged.)
+    // A restore takes the kept entry away; Undo puts it back. Letting the
+    // player analyse makes one where none was, and Undo takes it away.
     if (const std::string kept = keptFileOf(m_stickRoot, m_item); !kept.empty()) {
         targets.push_back({kept, Label, true});
     }
@@ -1569,11 +1569,28 @@ ChangeOutcome EngineAnalysisChange::apply(SaveContext &ctx)
         }
     } else {
         using Outcome = application::LetPlayerAnalyseResult::Outcome;
-        const auto result = writer.letPlayerAnalyseAgain(m_item.engineTrackId, m_item.ledgerKey, false);
+        application::LetPlayerAnalyseOptions options = m_letPlayer;
+        options.previewOnly = false;
+        const auto result = writer.letPlayerAnalyseAgain(m_item.engineTrackId, m_item.ledgerKey, options);
         // A row whose flag is down: clearing what could not be read of it
         // is the work, and it is done.
-        done = result.outcome == Outcome::Marked || result.clearedDamagedEntry;
-        why = result.outcome == Outcome::NotAnalysed ? "the row is not analysed" : "the Engine library is too old";
+        done = result.outcome == Outcome::Marked
+            || (result.outcome == Outcome::NotAnalysed && result.clearedDamagedEntry);
+        why = !result.reason.empty()                   ? result.reason
+            : result.outcome == Outcome::NotAnalysed ? "the row is not analysed"
+                                                      : "the Engine library is too old";
+        // Found only now (#633), the stick may have been in a player since
+        // the page looked: the track by name, not only in the log.
+        if (result.outcome == Outcome::GridSetOnPlayer) {
+            ctx.addSummaryNote(QStringLiteral("%1 was left alone: %2, which was not so when it was staged. To have the "
+                                              "player analyse it all the same, include it on the Beat Grids & Waveforms "
+                                              "page.")
+                                   .arg(subject(), QString::fromStdString(result.reason)));
+        } else if (result.outcome == Outcome::CannotKeep) {
+            ctx.addSummaryNote(QStringLiteral("%1 was left alone, because the analysis it has could not be put back "
+                                              "later: %2. Check the stick in Library Health, then try again.")
+                                   .arg(subject(), QString::fromStdString(result.reason)));
+        }
     }
     const std::string what = m_kind == Kind::Restore ? "restored Engine's analysis of" : "marked for the player's analysis";
     if (!done) {

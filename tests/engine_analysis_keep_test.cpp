@@ -47,7 +47,8 @@
 // 14. An overview file that cannot be looked at is not taken for absent:
 //    a copy and a restore fail naming it, the row and the entry left alone.
 // 15. A kept entry that cannot be read now is not a damaged one to clear:
-//    Let the Player Analyse Again marks the row and leaves the file.
+//    Let the Player Analyse Again leaves the row alone, as what it has now
+//    cannot be kept, and leaves the file.
 // 16. (#453, plan test 2b) Restore Engine's Analysis puts the player's grid
 //    P back only where no cue point set on today's grid C would end up off
 //    its beat: a cue on today's beat (up to 20 ms beside it) objects when P
@@ -58,6 +59,13 @@
 //    stays, the preview says the same. The new outcome, "Restore the grid
 //    anyway" and the cues to measure are in SEABASS_HAS_RESTORE_OVER_CUES
 //    blocks (restore_over_cues_453.hpp).
+// 17. (#633) Let the Player Analyse Again: an analysed row with nothing kept
+//    is kept first, byte for byte, and its cue points, loop and main cue
+//    stay; a grid locked or moved on the player is left alone, in a preview
+//    as in the write, unless asked for, and then kept first and put back
+//    whole; a grid Seabass wrote or that is rekordbox's is no such grid; one
+//    locked between the preview and the write is left; no keep, no mark; a
+//    grid the DJ moved on Seabass's copy goes into the kept original.
 //
 // usage: engine_analysis_keep_test <tests/fixtures>
 
@@ -425,10 +433,13 @@ int main(int argc, char **argv)
         StickKeptEngineAnalysisStore store(stick.root);
         auto writer = writerFor(stick, store);
         const EngineAnalysisColumns before = snapshot(stick, 13);
-        writer.importAnalysis("13", first, keyed("k13"));
-        check(writer.letPlayerAnalyseAgain("13", "k13", true).outcome == LetPlayerAnalyseResult::Outcome::Marked,
+        LetPlayerAnalyseOptions ours;  // as the ledger says
+        ours.ownGridFingerprint = writer.importAnalysis("13", first, keyed("k13")).grid.gridFingerprint;
+        LetPlayerAnalyseOptions look = ours;
+        look.previewOnly = true;
+        check(writer.letPlayerAnalyseAgain("13", "k13", look).outcome == LetPlayerAnalyseResult::Outcome::Marked,
               "a preview says it would mark");
-        check(writer.letPlayerAnalyseAgain("13", "k13", false).outcome == LetPlayerAnalyseResult::Outcome::Marked,
+        check(writer.letPlayerAnalyseAgain("13", "k13", ours).outcome == LetPlayerAnalyseResult::Outcome::Marked,
               "marked");
         const auto waiting = snapshot(stick, 13);
         check(waiting.isAnalyzed.integer == 0 && waiting.trackData.isNull() && waiting.overviewWaveFormData.isNull()
@@ -436,7 +447,7 @@ int main(int argc, char **argv)
               "the row waits for the player's analysis");
         const auto facts = writer.engineAnalysisFacts("13", "k13");
         check(!facts.rowAnalysed && facts.kept == EngineAnalysisFacts::Kept::Kept, "not analysed, the analysis kept");
-        check(writer.letPlayerAnalyseAgain("13", "k13", false).outcome == LetPlayerAnalyseResult::Outcome::NotAnalysed,
+        check(writer.letPlayerAnalyseAgain("13", "k13", ours).outcome == LetPlayerAnalyseResult::Outcome::NotAnalysed,
               "marking it again does nothing");
         check(writer.restoreEngineAnalysis("13", "k13", {}, application::CuesToMeasure::rowsNow()).outcome == Restore::Restored, "restored from waiting");
         // Seabass's overview file goes; the player had none.
@@ -1136,7 +1147,7 @@ int main(int argc, char **argv)
         check(refused.waveform == Waveform::CannotKeepEngines && !refused.completedRow,
               "12f. and the write: waveform " + std::to_string(int(refused.waveform)));
         check(snapshot(stick, 15) == before, "12f. the row as it was");
-        const auto cleared = writer.letPlayerAnalyseAgain("15", "k15", false);
+        const auto cleared = writer.letPlayerAnalyseAgain("15", "k15");
         check(cleared.outcome == application::LetPlayerAnalyseResult::Outcome::NotAnalysed
                   && cleared.clearedDamagedEntry,
               "12f. Let the Player Analyse Again clears the damaged entry of a row whose flag is down");
@@ -1516,9 +1527,11 @@ int main(int argc, char **argv)
         const fs::path file = infrastructure::local::keptEngineAnalysisFile(stick.root, "k13");
         fs::create_directories(file.parent_path());
         if (testing::makeUnlookable(file)) {
-            const auto r = writer.letPlayerAnalyseAgain("13", "k13", false);
-            check(r.outcome == LetPlayerAnalyseResult::Outcome::Marked && !r.clearedDamagedEntry,
-                  "15. the row is marked, nothing called cleared");
+            const EngineAnalysisColumns before = snapshot(stick, 13);
+            const auto r = writer.letPlayerAnalyseAgain("13", "k13");
+            check(r.outcome == LetPlayerAnalyseResult::Outcome::CannotKeep && !r.reason.empty() && !r.clearedDamagedEntry
+                      && snapshot(stick, 13) == before,
+                  "15. the row is left alone and said, nothing called cleared: " + r.reason);
             check(fs::is_symlink(file), "15. what is under the entry's name is left");
         }
     }
@@ -1550,8 +1563,14 @@ int main(int argc, char **argv)
                       == (what == "unlookable" ? EngineAnalysisFacts::Kept::Unread : EngineAnalysisFacts::Kept::Foreign),
                   tag + "kept, not called damaged");
             for (const bool preview : {true, false}) {
-                check(!writer.letPlayerAnalyseAgain("15", "k15", preview).clearedDamagedEntry,
-                      tag + "nothing cleared" + (preview ? " (preview)" : ""));
+                LetPlayerAnalyseOptions options;
+                options.previewOnly = preview;
+                const auto r = writer.letPlayerAnalyseAgain("15", "k15", options);
+                check(!r.clearedDamagedEntry, tag + "nothing cleared" + (preview ? " (preview)" : ""));
+                check(r.outcome
+                          == (analysed ? LetPlayerAnalyseResult::Outcome::CannotKeep
+                                       : LetPlayerAnalyseResult::Outcome::NotAnalysed),
+                      tag + "an analysed row is left alone" + (preview ? " (preview)" : ""));
             }
             check(fs::exists(fs::symlink_status(file)), tag + "the file is still there");
         }
@@ -1676,6 +1695,182 @@ int main(int argc, char **argv)
         static_assert(RestoresWithCuesToMeasure<LibdjinteropEngineCueWriter>, "and takes them");
 #endif
         std::cout << "case 16 (#453: the player's grid back only where no cue point set on today's grid moves off its beat) done\n";
+    }
+
+    // 17. (#633) Let the Player Analyse Again keeps what the row has first,
+    //     and leaves the DJ's own grids alone.
+    {
+        using Mark = LetPlayerAnalyseResult::Outcome;
+        const auto blobOf = [](const EngineAnalysisColumns &row) {
+            const auto *start = reinterpret_cast<const std::byte *>(row.beatData.bytes.data());
+            return djinterop::engine::v3::beat_data_blob::from_blob(
+                std::vector<std::byte>(start, start + row.beatData.bytes.size()));
+        };
+        const auto moveGrid = [&](const Stick &stick) {
+            EngineAnalysisColumns moved = snapshot(stick, 13);
+            auto beat = blobOf(moved);
+            for (auto &marker : beat.adjusted_beat_grid) {
+                marker.sample_offset += 4000.0;
+            }
+            const auto encoded = beat.to_blob();
+            moved.beatData = application::EngineSqlValue::ofBlob(
+                std::string(reinterpret_cast<const char *>(encoded.data()), encoded.size()));
+            std::string error;
+            check(writeEngineAnalysisColumns(stick.mdb, 13, moved, &error), "17. the DJ's move: " + error);
+        };
+        const auto lockGrid = [](const Stick &stick) {
+            exec(stick.mdb, "UPDATE Track SET isBeatGridLocked = 1 WHERE id = 13");
+        };
+        const auto waits = [](const EngineAnalysisColumns &row) {
+            return row.isAnalyzed.integer == 0 && row.trackData.isNull() && row.overviewWaveFormData.isNull()
+                && row.beatData.isNull();
+        };
+        LetPlayerAnalyseOptions look;
+        look.previewOnly = true;
+        LetPlayerAnalyseOptions include;
+        include.includeEditedGrids = true;
+
+        // a. A row the player analysed, nothing kept of it: kept first, the
+        //    cue columns (pads, loop, main cue) byte for byte.
+        {
+            const Stick stick = freshStick("let-player-keeps");
+            StickKeptEngineAnalysisStore store(stick.root);
+            auto writer = writerFor(stick, store);
+            domain::CuePoint pad;
+            pad.kind = domain::CuePoint::Kind::Hot;
+            pad.hotCueNumber = 1;
+            pad.positionMs = 1000.0;
+            domain::CuePoint loop = pad;
+            loop.hotCueNumber = 2;
+            loop.positionMs = 2000.0;
+            loop.isLoop = true;
+            loop.loopEndMs = 4000.0;
+            domain::CuePoint mainCue;
+            mainCue.kind = domain::CuePoint::Kind::Memory;
+            mainCue.positionMs = 3000.0;
+            writer.writeHotCues("13", {pad, loop, mainCue});
+            const EngineAnalysisColumns before = snapshot(stick, 13);
+            const std::string cues = cueColumns(stick.mdb, 13);
+            check(writer.letPlayerAnalyseAgain("13", "k13", look).outcome == Mark::Marked && snapshot(stick, 13) == before
+                      && store.find("k13").status == Status::None,
+                  "17a. a preview changes and keeps nothing");
+            const auto r = writer.letPlayerAnalyseAgain("13", "k13");
+            check(r.outcome == Mark::Marked && r.keptEngineAnalysis && !r.gridSetOnPlayer(), "17a. marked, and kept: " + r.reason);
+            check(waits(snapshot(stick, 13)), "17a. the row waits for the player's analysis");
+            const auto kept = store.find("k13");
+            check(kept.status == Status::Found && kept.entry.original == before, "17a. the kept analysis is the row's");
+            check(cueColumns(stick.mdb, 13) == cues, "17a. the pads, the loop and the main cue stay");
+            check(writer.restoreEngineAnalysis("13", "k13", {}, application::CuesToMeasure::rowsNow()).outcome
+                          == Restore::Restored
+                      && snapshot(stick, 13) == before,
+                  "17a. and can be put back whole");
+        }
+
+        // b. Locked, and moved: left alone unless asked for.
+        for (const bool lock : {true, false}) {
+            const std::string tag = lock ? "17b (locked). " : "17b (moved). ";
+            const Stick stick = freshStick(lock ? "let-player-locked" : "let-player-moved");
+            StickKeptEngineAnalysisStore store(stick.root);
+            auto writer = writerFor(stick, store);
+            lock ? lockGrid(stick) : moveGrid(stick);
+            const EngineAnalysisColumns before = snapshot(stick, 13);
+            for (const LetPlayerAnalyseOptions &options : {look, LetPlayerAnalyseOptions{}}) {
+                const auto r = writer.letPlayerAnalyseAgain("13", "k13", options);
+                check(r.outcome == Mark::GridSetOnPlayer && r.gridLocked == lock && r.gridMoved == !lock
+                          && r.reason.find(lock ? "locked" : "moved") != std::string::npos,
+                      tag + "left alone, saying why: " + r.reason);
+                check(snapshot(stick, 13) == before && store.find("k13").status == Status::None, tag + "nothing written");
+            }
+            const auto r = writer.letPlayerAnalyseAgain("13", "k13", include);
+            check(r.outcome == Mark::Marked && r.keptEngineAnalysis && r.gridSetOnPlayer(), tag + "asked for: marked, kept");
+            check(waits(snapshot(stick, 13)) && store.find("k13").entry.original == before, tag + "the DJ's grid is kept");
+            check(writer.restoreEngineAnalysis("13", "k13", {}, application::CuesToMeasure::notChecked("test")).outcome
+                          == Restore::Restored
+                      && snapshot(stick, 13) == before,
+                  tag + "and comes back, lock and all");
+        }
+
+        // c. A grid that is Seabass's (the ledger), or rekordbox's already.
+        for (const bool ledger : {true, false}) {
+            const Stick stick = freshStick(ledger ? "let-player-ledger" : "let-player-same");
+            StickKeptEngineAnalysisStore store(stick.root);
+            auto writer = writerFor(stick, store);
+            const std::string grid = writer.importAnalysis("13", first, keyed("k13")).grid.gridFingerprint;
+            check(writer.letPlayerAnalyseAgain("13", "k13", look).outcome == Mark::GridSetOnPlayer,
+                  "17c. unknown, it is taken for the DJ's");
+            LetPlayerAnalyseOptions known;
+            (ledger ? known.ownGridFingerprint : known.rekordboxGridFingerprint) = grid;
+            const auto r = writer.letPlayerAnalyseAgain("13", "k13", known);
+            check(r.outcome == Mark::Marked && !r.gridSetOnPlayer(), "17c. known, it is no edit");
+        }
+
+        // d. In a player between the check and the save.
+        {
+            const Stick stick = freshStick("let-player-locked-since");
+            StickKeptEngineAnalysisStore store(stick.root);
+            auto writer = writerFor(stick, store);
+            check(writer.letPlayerAnalyseAgain("13", "k13", look).outcome == Mark::Marked, "17d. free at the check");
+            lockGrid(stick);
+            const EngineAnalysisColumns before = snapshot(stick, 13);
+            check(writer.letPlayerAnalyseAgain("13", "k13").outcome == Mark::GridSetOnPlayer && snapshot(stick, 13) == before,
+                  "17d. locked since: left alone");
+        }
+
+        // e. No keep, no mark: the store refuses, or there is no key.
+        {
+            const Stick stick = freshStick("let-player-keep-fails");
+            StickKeptEngineAnalysisStore store(stick.root);
+            auto writer = writerFor(stick, store);
+            const EngineAnalysisColumns before = snapshot(stick, 13);
+            store.setBeforeChange([](const std::string &) { throw std::runtime_error("the stick refused"); });
+            const auto refused = writer.letPlayerAnalyseAgain("13", "k13");
+            check(refused.outcome == Mark::CannotKeep && refused.reason.find("the stick refused") != std::string::npos
+                      && snapshot(stick, 13) == before,
+                  "17e. the store refuses: left alone, saying so: " + refused.reason);
+            store.setBeforeChange({});
+            const auto noKey = writer.letPlayerAnalyseAgain("13", "");
+            check(noKey.outcome == Mark::CannotKeep && !noKey.reason.empty() && snapshot(stick, 13) == before,
+                  "17e. no key: left alone, saying so: " + noKey.reason);
+        }
+
+        // f. The DJ moved the grid Seabass copied: the kept original, the
+        //    player's analysis, takes the DJ's grid.
+        {
+            const Stick stick = freshStick("let-player-moved-copy");
+            StickKeptEngineAnalysisStore store(stick.root);
+            auto writer = writerFor(stick, store);
+            const EngineAnalysisColumns player = snapshot(stick, 13);
+            LetPlayerAnalyseOptions options = include;
+            options.ownGridFingerprint = writer.importAnalysis("13", first, keyed("k13")).grid.gridFingerprint;
+            moveGrid(stick);
+            const auto dj = blobOf(snapshot(stick, 13));
+            const auto r = writer.letPlayerAnalyseAgain("13", "k13", options);
+            const auto kept = store.find("k13");
+            check(r.outcome == Mark::Marked && r.gridMoved && r.keptEngineAnalysis && kept.status == Status::Found,
+                  "17f. marked, the DJ's grid kept: " + r.reason);
+            if (kept.status == Status::Found) {
+                check(blobOf(kept.entry.original).adjusted_beat_grid == dj.adjusted_beat_grid
+                          && kept.entry.original.trackData == player.trackData,
+                      "17f. beside the player's own analysis");
+            }
+        }
+
+        // g. A damaged entry is cleared, and what the row has now is kept.
+        {
+            const Stick stick = freshStick("let-player-damaged-kept");
+            StickKeptEngineAnalysisStore store(stick.root);
+            auto writer = writerFor(stick, store);
+            const fs::path file = infrastructure::local::keptEngineAnalysisFile(stick.root, "k13");
+            fs::create_directories(file.parent_path());
+            std::ofstream(file, std::ios::binary) << "seabass-engine-analysis\t3\ndamaged";
+            const EngineAnalysisColumns before = snapshot(stick, 13);
+            check(writer.letPlayerAnalyseAgain("13", "k13", look).outcome == Mark::Marked, "17g. a preview would mark");
+            const auto r = writer.letPlayerAnalyseAgain("13", "k13");
+            check(r.outcome == Mark::Marked && r.clearedDamagedEntry && r.keptEngineAnalysis, "17g. cleared, then kept");
+            const auto kept = store.find("k13");
+            check(kept.status == Status::Found && kept.entry.original == before, "17g. the row's analysis in its place");
+        }
+        std::cout << "case 17 (#633: Let the Player Analyse Again keeps first, and leaves the DJ's grids) done\n";
     }
 
     if (failures > 0) {

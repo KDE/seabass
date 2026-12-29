@@ -417,25 +417,42 @@ EngineAnalysisRestoreCounts restoreEngineAnalysis(const BeatGridCopyPlan &plan, 
                                                   ProgressReporter &progress = NullProgressReporter::instance());
 
 // Let the Player Analyse Again: each item's row marked for the player's
-// analysis (AnalysisWriter::letPlayerAnalyseAgain()); the analysis kept on
-// the stick stays, so it can still be put back, and the ledger line goes.
-// Counted and run as restoreEngineAnalysis() (progress: "Marking tracks
-// for analysis", "Checking tracks" for a preview).
+// analysis (AnalysisWriter::letPlayerAnalyseAgain()); the analysis it has
+// is kept on the stick first, so it can still be put back, and the ledger
+// line goes. A row whose grid is locked or was moved on the player is left
+// alone unless options.includeEditedGrids; `ledger` tells such a grid from
+// one Seabass wrote, as in a copy (options.ownGridFingerprint is taken from
+// it). Counted and run as restoreEngineAnalysis() (progress: "Marking
+// tracks for analysis", "Checking tracks" for a preview).
 struct LetPlayerAnalyseCounts
 {
     int marked = 0;
     int wouldMark = 0;
     int notAnalysed = 0;
+    // Left alone (#633): the grid locked or moved on the player, or the
+    // analysis not to be kept first.
+    int gridSetOnPlayer = 0;
+    int cannotKeep = 0;
     int unsupportedLibrary = 0;
     int failed = 0;
     int notReached = 0;
     bool cancelled = false;
+    // Of marked and wouldMark, the rows whose grid is locked or was moved.
+    int editedIncluded = 0;
     std::vector<BeatGridCopyFailure> failures;
+    // The rows left alone, each with its reason.
+    std::vector<BeatGridCopyFailure> refusals;
     std::vector<std::string> ledgerKeysToDrop;
 
-    int total() const { return marked + wouldMark + notAnalysed + unsupportedLibrary + failed + notReached; }
+    int total() const
+    {
+        return marked + wouldMark + notAnalysed + gridSetOnPlayer + cannotKeep + unsupportedLibrary + failed
+            + notReached;
+    }
 };
-LetPlayerAnalyseCounts letPlayerAnalyseAgain(const BeatGridCopyPlan &plan, AnalysisWriter &writer, bool previewOnly,
+LetPlayerAnalyseCounts letPlayerAnalyseAgain(const BeatGridCopyPlan &plan, AnalysisWriter &writer,
+                                             const std::map<std::string, std::string> &ledger,
+                                             const LetPlayerAnalyseOptions &options,
                                              const CancellationToken &cancel = CancellationToken::none(),
                                              ProgressReporter &progress = NullProgressReporter::instance());
 

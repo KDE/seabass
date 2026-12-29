@@ -952,6 +952,51 @@ void letPlayerAnalyseFails()
     putBack(stick, before, runCli(stick, {"copy-beatgrids", "--auto", "--let-player-analyse"}));
 }
 
+// #633: a beat grid locked on the player is left alone and counted, and only
+// --overwrite-engine-edits includes it; each analysis is kept first.
+void letPlayerAnalyseLocked()
+{
+    Stick stick;
+    stick.bothLibraries();
+    stick.engineSql("UPDATE Track SET isBeatGridLocked = 1 WHERE id = 25;");
+    const auto analysed = [&](const std::string &where) {
+        sqlite3 *db = nullptr;
+        sqlite3_stmt *stmt = nullptr;
+        int n = -1;
+        if (sqlite3_open_v2(stick.mdb.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK
+            && sqlite3_prepare_v2(db, ("SELECT count(*) FROM Track WHERE isAnalyzed = 1 AND " + where).c_str(), -1, &stmt,
+                                  nullptr)
+                == SQLITE_OK
+            && sqlite3_step(stmt) == SQLITE_ROW) {
+            n = sqlite3_column_int(stmt, 0);
+        }
+        sqlite3_finalize(stmt);
+        sqlite3_close(db);
+        return n;
+    };
+    const auto kept = [&] {
+        int n = 0;
+        for (const auto &[file, bytes] : stick.contents()) {
+            n += file.find("Seabass/engine-analysis/") != std::string::npos ? 1 : 0;
+        }
+        return n;
+    };
+    const int before = analysed("1 = 1");
+    const Run run = runCli(stick, {"copy-beatgrids", "--auto", "--let-player-analyse"});
+    const int marked = before - analysed("1 = 1");
+    check(run.exitCode == 0 && marked > 0, "the other tracks are marked");
+    check(analysed("id = 25") == 1, "the locked one is left alone");
+    check(run.said.find("left alone, beat grid locked or moved on the player: 1") != std::string::npos
+              && run.said.find("its beat grid is locked on the player") != std::string::npos
+              && run.said.find("give --overwrite-engine-edits") != std::string::npos,
+          "counted, with why and what to do");
+    check(kept() == marked, "every marked track's analysis is kept: " + std::to_string(kept()) + " of " + std::to_string(marked));
+    const Run included = runCli(stick, {"copy-beatgrids", "--auto", "--let-player-analyse", "--overwrite-engine-edits"});
+    check(included.exitCode == 0 && analysed("id = 25") == 0, "asked for, it is marked too");
+    check(included.said.find("beat grid locked or moved on the player, included: 1") != std::string::npos, "and counted");
+    check(kept() == marked + 1, "its analysis kept first");
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -984,6 +1029,7 @@ int main(int argc, char **argv)
         {"copy_grids_row_fails", copyGridsRowFails},
         {"copy_grids_no_room", copyGridsNoRoom},
         {"let_player_analyse_fails", letPlayerAnalyseFails},
+        {"let_player_analyse_locked", letPlayerAnalyseLocked},
     };
     const char *ignored = std::getenv("SEABASS_IGNORE_REMOVABLE_MEDIA");
     if (ignored == nullptr || std::string(ignored) != "1") {
