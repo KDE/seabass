@@ -3855,8 +3855,9 @@ QString LibraryEditSession::notTheStickReason()
         return {};
     }
     const QString root = stickRoot();
-    return QStringLiteral("The stick at %1 is not %2 any more: another stick is there now. Nothing was written. "
-                          "Discard these changes and open the stick that is there from the stick list.")
+    return QStringLiteral("The stick at %1 is not %2 any more: another stick is there now. Nothing was written, "
+                          "and your changes are kept. Put %2 back in, in the same card reader or adapter, and save "
+                          "again. Or discard these changes and open the stick that is there from the stick list.")
         .arg(QDir::toNativeSeparators(root), m_stickLabel.isEmpty() ? QStringLiteral("the one these changes were made on") : "USB Stick " + m_stickLabel);
 }
 

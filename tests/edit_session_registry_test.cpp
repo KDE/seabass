@@ -3643,6 +3643,9 @@ int main(int argc, char **argv)
         assert(registry.sessionFor(id) == nullptr);
         assert(session->notTheStickReason().contains(QStringLiteral("another stick is there now"))
                && "what was staged for the one is not saved onto its copy");
+        assert(session->notTheStickReason().contains(QStringLiteral("your changes are kept"))
+               && session->notTheStickReason().contains(QStringLiteral("the same card reader or adapter"))
+               && session->pendingCount() == 1 && "a card in another reader comes to this too: nothing is lost");
         *probed = stick("");
         assert(!registry.anotherStickAt(pioneer) && session->notTheStickReason().isEmpty() && "no serial says nothing");
         *probed = {};
