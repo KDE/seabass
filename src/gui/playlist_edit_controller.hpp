@@ -307,6 +307,8 @@ public:
     // The staged add into `playlist` is half of a move: keepOutOfPlaylist()
     // also keeps the track where it was.
     Q_INVOKABLE bool isMovedInto(const QString &playlist, const QString &filePath) const;
+    // How many of these are.
+    Q_INVOKABLE int movesAmong(const QString &playlist, const QVariantList &tracks) const;
     Q_INVOKABLE bool isAdditionStaged(const QString &playlist, const QString &filePath) const;
     // The file to `toIndex` (from 0) in `playlist`'s order as Browse shows
     // it, in every library on the stick that has the playlist. Moving it
@@ -789,6 +791,8 @@ private:
     static std::vector<std::string> filesOf(const PlaylistTracks &tracks);
     // The ids of the staged adds of these files into `playlist`, by file.
     std::map<QString, QString> addsStagedInto(const QString &playlist, const PlaylistTracks &tracks) const;
+    // The removals that belong to these: each half of a move.
+    std::vector<std::pair<QString, QString>> movedOutForAll(const std::map<QString, QString> &adds) const;  // id, file
     // These taken back in one step with the removals that belong to them.
     // How many of them were moves.
     std::size_t takeBackAdds(const std::map<QString, QString> &adds);

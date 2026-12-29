@@ -496,12 +496,12 @@ void TrackListModel::setSelectionScope(const QString &scope)
         return;
     }
     m_selectionScope = scope;
+    m_rangeStartId.clear();
     if (m_selected.empty() && m_currentId.empty()) {
         return;
     }
     const Selection before = std::exchange(m_selected, {});
     m_currentId.clear();
-    m_rangeStartId.clear();
     repaintSelection(before);
     emit selectionChanged();
 }

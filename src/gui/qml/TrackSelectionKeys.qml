@@ -21,6 +21,8 @@ Item {
     // Escape is somebody else's now (an import it stops, a drag): it is
     // left alone, and goes on to the items the list is in.
     property bool escapeWanted: false
+    // Rows are being dragged: Delete does nothing until they are let go.
+    property bool dragging: false
     // The list is being read again: until that is over it holds the rows of
     // the read before, another library's perhaps. No key does anything.
     property bool busy: false
@@ -184,7 +186,8 @@ Item {
             return;
         }
         if (event.key === Qt.Key_Delete || (root.backspaceDeletes && event.key === Qt.Key_Backspace)) {
-            if ((event.modifiers & Qt.ShiftModifier) !== 0 || root.tracks.selectedCount === 0 || root.typing()) {
+            if ((event.modifiers & Qt.ShiftModifier) !== 0 || root.tracks.selectedCount === 0 || root.dragging
+                    || root.typing()) {
                 return;
             }
             // Held down it counts once.

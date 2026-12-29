@@ -53,9 +53,16 @@ Rectangle {
     // title and playlistNames; empty for one track. Set by takeAlong().
     property var tracks: []
     readonly property bool several: card.tracks.length > 1
+    // Which of the selected tracks do not come along, and why, in a
+    // sentence; "" when all do. Set by the page with takeAlong().
+    property string leftOut: ""
+    // Whether a file is staged to leave a playlist: a drop adds it again,
+    // as "Add to" does. The page's to answer.
+    property var leavesPlaylist: (playlist, filePath) => false
     // The dragged tracks `playlist` does not have: those a drop adds.
     function missingFrom(playlist) {
-        return (card.several ? card.tracks : [card]).filter(track => (track.playlistNames ?? []).indexOf(playlist) < 0);
+        return (card.several ? card.tracks : [card]).filter(track => (track.playlistNames ?? []).indexOf(playlist) < 0
+            || (card.several && card.leavesPlaylist(playlist, track.filePath)));
     }
     // The playlists that have every one of them.
     function playlistsOfAll() {
@@ -138,6 +145,7 @@ Rectangle {
         internal.phase = "idle";
         card.armedFrom = from;
         card.tracks = [];
+        card.leftOut = "";
         card.sourceId = track.sourceId || "";
         card.filePath = track.filePath || "";
         card.title = track.title || "";
@@ -502,6 +510,18 @@ Rectangle {
                 ? qsTr("All %1 are already in \"%2\"").arg(card.tracks.length).arg(card.targetPlaylist)
                 : qsTr("%1 of %2 are already in \"%3\" and stay as they are")
                     .arg(card.tracks.length - card.missingInTarget).arg(card.tracks.length).arg(card.targetPlaylist)
+            Layout.alignment: Qt.AlignRight
+        }
+
+        Label {
+            textFormat: Text.PlainText
+            objectName: "dragLeftOutLabel"
+            visible: card.leftOut.length > 0
+            text: card.leftOut
+            wrapMode: Text.WordWrap
+            color: Theme.textMuted
+            font.pointSize: Theme.fontSmall
+            Layout.preferredWidth: Math.min(implicitWidth, Theme.scaled(320))
             Layout.alignment: Qt.AlignRight
         }
 

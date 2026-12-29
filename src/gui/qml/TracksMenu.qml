@@ -36,7 +36,12 @@ Menu {
         const waiting = new Set((root.page.stagedImport.rows ?? []).map(row => row.changeId));
         return root.tracks.filter(track => (track.importChangeId ?? "").length > 0 && waiting.has(track.importChangeId));
     }
-    readonly property var removable: root.page.removableTracks(root.tracks)
+    readonly property var removable: root.tracks.length > 0 && root.edits.pendingRevision >= 0
+        ? root.page.removableTracks(root.tracks) : []
+    // Staged to leave the playlist shown: with none left to remove, the
+    // way back for them.
+    readonly property var leaving: root.tracks.length > 0 && root.edits.pendingRevision >= 0
+        ? root.page.leavingTracks(root.tracks) : []
     // In the playlist shown only because they are staged to be added.
     readonly property bool onlyStaged: root.removable.length > 0
         && root.removable.every(track => track.pendingAddition === true)
@@ -60,14 +65,30 @@ Menu {
         return some.length === root.tracks.length ? qsTr("%1 Tracks").arg(some.length)
                                                   : qsTr("%1 of %2 Tracks").arg(some.length).arg(root.tracks.length);
     }
+    // What is staged into and out of each playlist, a Set of files each.
+    // Read once for all the entries below, and only while the menu has
+    // tracks: the entries live as long as the page, and each read is of
+    // everything that is staged.
+    readonly property var stagedIn: root.tracks.length > 0 ? root.filesOf(root.page.pendingAdditions) : new Map()
+    readonly property var stagedOut: root.tracks.length > 0 ? root.filesOf(root.edits.pendingRemovals) : new Map()
+    function filesOf(byPlaylist) {
+        const files = new Map();
+        for (const playlist of Object.keys(byPlaylist ?? {})) {
+            files.set(playlist, new Set(byPlaylist[playlist]));
+        }
+        return files;
+    }
     // Those staged into the playlist, and those neither staged nor known to
     // be in it (trackMenu.holds() has the rule). Counted from the staged
     // edits, never asked track by track.
     function placesIn(playlist) {
-        const added = new Set(root.page.pendingAdditions[playlist] ?? []);
-        const out = new Set((root.edits.pendingRemovals ?? {})[playlist] ?? []);
         const staged = [];
         const left = [];
+        if (root.addable.length === 0) {
+            return {staged: staged, left: left};
+        }
+        const added = root.stagedIn.get(playlist) ?? new Set();
+        const out = root.stagedOut.get(playlist) ?? new Set();
         for (const track of root.addable) {
             if (added.has(track.filePath)) {
                 staged.push(track);
@@ -83,8 +104,16 @@ Menu {
         if (places.left.length > 0) {
             root.page.addTracksToPlaylist(playlist, places.left, "");
         } else if (places.staged.length > 0) {
-            root.edits.keepTracksOutOfPlaylist(playlist, places.staged);
+            root.edits.keepTracksOutOfPlaylist(playlist, root.page.asGiven(places.staged));
         }
+    }
+    // What taking the staged adds of `tracks` back is called: all of them
+    // moves, they stay where they are, as trackMenu.takeBackText() has it.
+    function takeBackText(playlist, tracks) {
+        const moves = root.edits.pendingRevision >= 0 && ("movesAmong" in root.edits)
+            && root.edits.movesAmong(playlist, root.page.asGiven(tracks)) === tracks.length;
+        return (moves ? qsTr("Don't Move %1 to \"%2\"") : qsTr("Don't Add %1 to \"%2\""))
+            .arg(root.countText(tracks)).arg(playlist);
     }
 
     component NotForSeveral: MenuItem {
@@ -139,12 +168,20 @@ Menu {
     }
     MenuItem {
         objectName: "tracksRemoveItem"
-        visible: root.removable.length > 0
+        readonly property bool keeps: root.removable.length === 0 && root.leaving.length > 0
+        visible: root.removable.length > 0 || keeps
         enabled: !root.page.copyingToStick
         height: visible ? implicitHeight : 0
-        text: (root.onlyStaged ? qsTr("Don't Add %1 to \"%2\"") : qsTr("Remove %1 from \"%2\""))
-            .arg(root.countText(root.removable)).arg(root.playlist)
-        onTriggered: root.page.removeTracks(root.removable)
+        text: keeps ? qsTr("Keep %1 in \"%2\"").arg(root.countText(root.leaving)).arg(root.playlist)
+            : root.onlyStaged ? root.takeBackText(root.playlist, root.removable)
+            : qsTr("Remove %1 from \"%2\"").arg(root.countText(root.removable)).arg(root.playlist)
+        onTriggered: {
+            if (keeps) {
+                root.edits.keepTracksInPlaylist(root.playlist, root.page.asGiven(root.leaving));
+            } else {
+                root.page.removeTracks(root.playlist, root.removable);
+            }
+        }
     }
     MenuItem {
         objectName: "tracksKeepPositionItem"
@@ -152,11 +189,7 @@ Menu {
         enabled: !root.page.copyingToStick
         height: visible ? implicitHeight : 0
         text: qsTr("Keep %1 at Their Places in \"%2\"").arg(root.countText(root.moved)).arg(root.playlist)
-        onTriggered: {
-            for (const file of root.moved.map(track => track.filePath)) {
-                root.edits.keepPositionInPlaylist(root.playlist, file);
-            }
-        }
+        onTriggered: root.edits.keepPositionsInPlaylist(root.playlist, root.page.asGiven(root.moved))
     }
     NotForSeveral {
         objectName: "tracksDeleteItem"
@@ -176,7 +209,7 @@ Menu {
         visible: root.lastAdd.length > 0 && root.addable.length > 0
         enabled: !root.page.copyingToStick && (takesBack || places.left.length > 0)
         height: visible ? implicitHeight : 0
-        text: takesBack ? qsTr("Don't Add %1 to \"%2\"").arg(root.countText(places.staged)).arg(root.lastAdd)
+        text: takesBack ? root.takeBackText(root.lastAdd, places.staged)
             : places.left.length === 0 ? qsTr("Add to \"%1\" (all in it already)").arg(root.lastAdd)
             : qsTr("Add %1 to \"%2\"").arg(root.countText(places.left)).arg(root.lastAdd)
         onTriggered: root.toggleAdd(root.lastAdd)

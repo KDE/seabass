@@ -3237,16 +3237,34 @@ std::size_t PlaylistEditController::takeBackAdds(const std::map<QString, QString
         ids << id;
     }
     std::set<QString> moved;
+    for (const auto &[id, file] : movedOutForAll(adds)) {
+        ids << id;
+        moved.insert(file);
+    }
+    takeBackStaged(ids);
+    return moved.size();
+}
+
+std::vector<std::pair<QString, QString>> PlaylistEditController::movedOutForAll(const std::map<QString, QString> &adds) const
+{
+    std::vector<std::pair<QString, QString>> removals;
     for (const auto &[id, request] : m_requests) {
         const auto add = request.moveTo.isEmpty() ? adds.end() : adds.find(request.file);
         if (add != adds.end() && m_staged.count(id) > 0
             && add->second == AddToPlaylistChange::idFor(request.moveTo.toStdString(), request.file.toStdString())) {
-            ids << id;
-            moved.insert(request.file);
+            removals.emplace_back(id, request.file);
         }
     }
-    takeBackStaged(ids);
-    return moved.size();
+    return removals;
+}
+
+int PlaylistEditController::movesAmong(const QString &playlist, const QVariantList &tracks) const
+{
+    std::set<QString> moved;
+    for (const auto &[id, file] : movedOutForAll(addsStagedInto(playlist, tracksOf(tracks)))) {
+        moved.insert(file);
+    }
+    return static_cast<int>(moved.size());
 }
 
 void PlaylistEditController::takeBackStaged(const QStringList &ids)

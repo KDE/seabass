@@ -693,23 +693,61 @@ Page {
         }
         return why.length > 0;
     }
-    // Those of the tracks that can be taken out of the playlist shown: the
-    // rule of trackMenu.canRemove.
+    // Those of the tracks that can be taken out of the playlist shown, and
+    // those that leave it already: trackMenu.canRemove and trackMenu.staged,
+    // for several.
     function removableTracks(tracks) {
+        return root.takenFromShown(tracks).filter(track => !root.leavesShown(track));
+    }
+    function leavingTracks(tracks) {
+        return root.takenFromShown(tracks).filter(track => root.leavesShown(track));
+    }
+    function leavesShown(track) {
+        return root.playlistEditController.isRemovalStaged(root.shownPlaylist, track.filePath) === true
+            && (track.pendingAddition !== true || root.leavesPlaylist(root.shownPlaylist, track.filePath));
+    }
+    function takenFromShown(tracks) {
         return root.shownPlaylist.length === 0 ? [] : tracks.filter(track => track.filePath.length > 0
             && (track.importChangeId ?? "").length === 0 && track.awaitingRead !== true && track.recording !== true
             && (track.playlistNames ?? []).indexOf(root.shownPlaylist) >= 0);
     }
-    // Out of the playlist shown. Tracks that are in it only because they are
-    // staged to be added have that taken back.
-    function removeTracks(tracks) {
+    // Out of `playlist`. Tracks that are in it only because they are staged
+    // to be added have that taken back.
+    function removeTracks(playlist, tracks) {
         const given = root.asGiven(tracks);
         if (tracks.every(track => track.pendingAddition === true)) {
-            root.playlistEditController.keepTracksOutOfPlaylist(root.shownPlaylist, given);
+            root.playlistEditController.keepTracksOutOfPlaylist(playlist, given);
         } else {
-            root.playlistEditController.removeTracksFromPlaylist(root.rekordboxPath, root.enginePath, root.shownPlaylist,
-                                                                 given, root.playlistTitles(root.shownPlaylist));
+            root.playlistEditController.removeTracksFromPlaylist(root.rekordboxPath, root.enginePath, playlist,
+                                                                 given, root.playlistTitles(playlist));
         }
+    }
+    // Those of `tracks` that are not in `some`.
+    function without(tracks, some) {
+        const ids = new Set(some.map(track => track.sourceId));
+        return tracks.filter(track => !ids.has(track.sourceId));
+    }
+    // What is left out of an action on the selected tracks: how many, and
+    // why, in one sentence. "" when it is none.
+    function leftOutText(tracks, left) {
+        if (left.length === 0) {
+            return "";
+        }
+        const counts = new Map();
+        for (const track of left) {
+            const why = track.recording === true ? qsTr("%1 only recorded on a player, not in the library")
+                : (track.streamingSource ?? "").length > 0 || track.filePath.length === 0 ? qsTr("%1 with no file on the stick")
+                : track.awaitingRead === true ? qsTr("%1 waiting to be read from the stick")
+                : track.pendingImport === true ? qsTr("%1 waiting to be imported")
+                : (track.importChangeId ?? "").length > 0 ? qsTr("%1 put there by the import that waits for Save")
+                : track.unreadable === true ? qsTr("%1 waiting to be read from the stick")
+                : root.shownPlaylist.length > 0 && root.leavesShown(track) ? qsTr("%1 leaving the playlist already")
+                : qsTr("%1 not in the playlist");
+            counts.set(why, (counts.get(why) ?? 0) + 1);
+        }
+        const whys = Array.from(counts).map(([why, count]) => why.arg(count)).join(", ");
+        return left.length === 1 ? qsTr("1 of the %1 selected tracks stays as it is: %2.").arg(tracks.length).arg(whys)
+            : qsTr("%1 of the %2 selected tracks stay as they are: %3.").arg(left.length).arg(tracks.length).arg(whys);
     }
     readonly property var sidebarFixedRows: [{kind: "all", name: "All tracks"}]
         .concat(root.ownRecordingsListed
@@ -3126,21 +3164,35 @@ Page {
             root.deleteFromStickByKey(tracks);
             return;
         }
+        const playlist = root.shownPlaylist;
         const removable = root.removableTracks(tracks);
         if (removable.length === 0) {
-            playlistEditMessage.show(
-                qsTr("Seabass cannot take these tracks out of \"%1\": they still wait to be imported or to be read "
-                     + "from the stick again, or have no file on it. Open their menu to see what can be done with them.")
-                    .arg(root.shownPlaylist), false, qsTr("Nothing removed"));
+            const why = tracks.every(track => track.recording === true)
+                ? (tracks.length === 1
+                   ? qsTr("This is a recording, not a track of the library. Its menu has what can be done with it.")
+                   : qsTr("These are recordings, not tracks of the library. The menu of each has what can be done with it."))
+                : root.leavingTracks(tracks).length === tracks.length
+                ? (tracks.length === 1
+                   ? qsTr("This track is taken out of \"%1\" when you Save. To keep it, choose \"Keep\" in its menu.")
+                   : qsTr("These tracks are taken out of \"%1\" when you Save. To keep them, choose \"Keep\" in their menu."))
+                    .arg(playlist)
+                : qsTr("Seabass cannot take these tracks out of \"%1\": they still wait to be imported or to be read "
+                       + "from the stick again, or have no file on it. Open their menu to see what can be done with them.")
+                    .arg(playlist);
+            playlistEditMessage.show(why, false, qsTr("Nothing removed"));
             return;
         }
         const action = root.appSettingsController.deleteKeyAction ?? "ask";
         if (action === "remove") {
-            root.removeTracks(removable);
+            root.removeTracks(playlist, removable);
+            const leftOut = root.leftOutText(tracks, root.without(tracks, removable));
+            if (leftOut.length > 0) {
+                savedToast.show(leftOut);
+            }
         } else if (action === "delete" && tracks.length === 1) {
             root.deleteFromStickByKey(tracks);
         } else {
-            deleteKeyDialog.ask(tracks, removable);
+            deleteKeyDialog.ask(playlist, tracks, removable);
         }
     }
     function deleteFromStickByKey(tracks) {
@@ -3186,10 +3238,15 @@ Page {
     MessageDialog {
         id: deleteKeyDialog
         objectName: "deleteKeyDialog"
+        // The one it asks about, whatever is shown by the answer.
+        property string playlist: ""
         property var tracks: []
         property var removable: []
+        property string leftOut: ""
         readonly property bool one: tracks.length === 1
-        function ask(tracks, removable) {
+        function ask(playlist, tracks, removable) {
+            deleteKeyDialog.playlist = playlist;
+            deleteKeyDialog.leftOut = root.leftOutText(tracks, root.without(tracks, removable));
             deleteKeyDialog.tracks = tracks;
             deleteKeyDialog.removable = removable;
             deleteKeyDialog.dontAskChecked = false;
@@ -3202,13 +3259,14 @@ Page {
         }
         severity: SeabassDialog.Question
         title: qsTr("Remove or delete?")
-        headline: one ? qsTr("Take this track out of \"%1\", or delete it from the stick?").arg(root.shownPlaylist)
+        headline: one ? qsTr("Take this track out of \"%1\", or delete it from the stick?").arg(playlist)
             : removable.length === tracks.length
-            ? qsTr("Take %1 tracks out of \"%2\"?").arg(tracks.length).arg(root.shownPlaylist)
+            ? qsTr("Take %1 tracks out of \"%2\"?").arg(tracks.length).arg(playlist)
             : qsTr("Take %1 of the %2 selected tracks out of \"%3\"?").arg(removable.length).arg(tracks.length)
-                .arg(root.shownPlaylist)
-        detailText: (one ? qsTr("Out of the playlist, it stays on the stick.")
-                         : qsTr("Out of the playlist, they stay on the stick. Deleting from the stick works for one "
+                .arg(playlist)
+        detailText: (leftOut.length > 0 ? leftOut + " " : "")
+            + (one ? qsTr("Out of the playlist, it stays on the stick.")
+                   : qsTr("Out of the playlist, they stay on the stick. Deleting from the stick works for one "
                                 + "track at a time for now."))
             + " " + qsTr("Nothing changes until you Save. The answer can be changed in Preferences.")
         acceptText: qsTr("Remove from playlist")
@@ -3220,7 +3278,7 @@ Page {
         dontAskVisible: true
         onAccepted: {
             deleteKeyDialog.remember("remove");
-            root.removeTracks(deleteKeyDialog.removable);
+            root.removeTracks(deleteKeyDialog.playlist, deleteKeyDialog.removable);
         }
         onAlternateRequested: {
             deleteKeyDialog.remember("delete");
@@ -4567,16 +4625,27 @@ Page {
     }
     function dropStagedRows(changeIds) {
         const ids = new Set();
+        // Its rows by change id, read once: the property is a copy.
+        const rows = new Map();
+        for (const row of root.stagedImport.rows ?? []) {
+            for (const id of (row.changeIds ?? []).concat([row.changeId])) {
+                rows.set(id, row);
+            }
+        }
         for (const changeId of changeIds) {
-            const staged = root.stagedRowOf(changeId);
+            const staged = rows.get(changeId);
             for (const id of staged && staged.existing === true && (staged.changeIds ?? []).length > 0
                     ? staged.changeIds : [changeId]) {
                 ids.add(id);
             }
         }
         root.takenBackNotes = [];
-        for (const id of ids) {
-            root.trackImportController.dropStagedTrack(id);
+        if ("dropStagedTracks" in root.trackImportController) {
+            root.trackImportController.dropStagedTracks(Array.from(ids));
+        } else {
+            for (const id of ids) {
+                root.trackImportController.dropStagedTrack(id);
+            }
         }
         const notes = root.takenBackNotes;
         root.takenBackNotes = null;
@@ -4705,7 +4774,9 @@ Page {
     function takeSelectedAlong(row) {
         root.selectForAction(row);
         if (scanController.tracks.selectedCount > 1) {
-            trackDrag.takeAlong(scanController.tracks.selectedTracks());
+            const tracks = scanController.tracks.selectedTracks();
+            trackDrag.takeAlong(tracks);
+            trackDrag.leftOut = root.leftOutText(tracks, tracks.filter(track => !trackDrag.canDrag(track)));
         }
     }
     function openRowMenu(row) {
@@ -4756,6 +4827,7 @@ Page {
         list: trackListView
         tracks: scanController.tracks
         escapeWanted: root.importCancellableByEscape || root.dragging
+        dragging: root.dragging
         busy: scanController.busy
         onFollowRequested: root.followSelection()
         onDeleteRequested: root.deleteSelected()
@@ -5630,7 +5702,8 @@ Page {
         SequentialAnimation {
             id: dropNoteFade
             PropertyAction { target: dropNote; property: "opacity"; value: 1 }
-            PauseAnimation { duration: root.dropNoteHold }
+            // Of more than a line, long enough to read.
+            PauseAnimation { duration: root.dropNoteHold + 60 * Math.max(0, dropNote.text.length - 60) }
             NumberAnimation { target: dropNote; property: "opacity"; to: 0; duration: 4 * Theme.shortTransitionDuration }
         }
     }
@@ -9281,6 +9354,8 @@ Page {
             : dropGap.gapIndex < 0 && root.springOpened.length > 0
             ? qsTr("Opened \"%1\": drop it where it goes").arg(root.springOpened) : ""
         dimmed: dropGap.gapIndex >= 0
+        leavesPlaylist: (playlist, filePath) => root.playlistEditController.isRemovalStaged(playlist, filePath) === true
+            && root.leavesPlaylist(playlist, filePath)
         // Staged like an "Add to" from the row menu; Save writes it. Let go
         // at a place in the list, the add carries that place.
         onAddChosen: playlist => root.addDraggedTrack(playlist)
@@ -9290,17 +9365,24 @@ Page {
         onChosenAtDrop: (moved, playlist) => {
             // Of several the number staged by this drop: not one that waited
             // to be added before.
+            const missing = trackDrag.missingFrom(playlist);
             const files = !trackDrag.several ? [trackDrag.filePath]
-                : trackDrag.missingFrom(playlist).map(track => track.filePath)
+                : missing.map(track => track.filePath)
                     .filter(file => root.playlistEditController.isAdditionStaged(playlist, file) !== true);
             const title = trackDrag.title;
-            const text = trackDrag.several
+            const already = trackDrag.several ? trackDrag.tracks.length - missing.length : 0;
+            const rest = [already === 0 ? ""
+                          : already === 1 ? qsTr("1 is in it already and stays where it is.")
+                          : qsTr("%1 are in it already and stay where they are.").arg(already),
+                          trackDrag.leftOut].filter(sentence => sentence.length > 0);
+            const main = trackDrag.several
                 ? count => (count === 1 ? (moved ? qsTr("1 track moved to \"%1\"") : qsTr("1 track added to \"%1\""))
                                         : (moved ? qsTr("%1 tracks moved to \"%2\"") : qsTr("%1 tracks added to \"%2\""))
                                             .arg(count)).arg(playlist)
                 : () => (moved ? qsTr("\"%1\" moved to \"%2\"") : qsTr("\"%1\" added to \"%2\"")).arg(title).arg(playlist);
             root.awaitedDropNote = {
-                text: text, playlist: playlist, files: files, moveFrom: moved ? trackDrag.moveFrom : "",
+                text: count => [main(count)].concat(rest).join("\n"),
+                playlist: playlist, files: files, moveFrom: moved ? trackDrag.moveFrom : "",
                 at: trackDrag.mapToItem(root, trackDrag.Drag.hotSpot.x, trackDrag.Drag.hotSpot.y)};
             dropNoteWait.restart();
         }

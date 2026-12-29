@@ -169,10 +169,13 @@ public:
     // "F♯m"). Either way the badge's color still comes from the same
     // underlying Camelot wheel position (see Theme.colorForKey()), only
     // the printed label changes.
-    QString deleteKeyAction() const { return m_deleteKeyAction; }
-    void setDeleteKeyAction(const QString &value);
     QString keyNotation() const { return m_keyNotation; }
     void setKeyNotation(const QString &value);
+
+    // What the Delete key does with Browse's selected tracks while a
+    // playlist is shown: "ask" (default), "remove" or "delete".
+    QString deleteKeyAction() const { return m_deleteKeyAction; }
+    void setDeleteKeyAction(const QString &value);
 
     // Two lengths this close are the same recording. Whole seconds
     // because that is the precision the difference has any meaning at:
