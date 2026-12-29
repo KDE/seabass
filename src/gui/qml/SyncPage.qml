@@ -900,7 +900,8 @@ Page {
                 elsewhere === 1 ? "1 ticked track is not in this list. Save writes it too."
                     : elsewhere > 1 ? elsewhere + " ticked tracks are not in this list. Save writes them too." : "",
                 unanswered === 1 ? "1 conflict still needs your answer."
-                    : unanswered > 1 ? unanswered + " conflicts still need your answer." : ""
+                    : unanswered > 1 ? unanswered + " conflicts still need your answer." : "",
+                syncController.untickedText
             ].filter(t => t.length > 0).join(" ")
             color: Theme.warnText
             wrapMode: Text.WordWrap
@@ -1156,8 +1157,10 @@ Page {
                 // Both would write this track's cues.
                 readonly property bool cuesMoving: syncController.cueOffsetStagedCount > 0 && !needsDecision
                     && syncController.cuesBeingMoved(planIndex)
-                selectionHeld: cuesMoving
-                selectTooltip: cuesMoving ? "This track's cues are being moved. Unstage that first."
+                selectionHeld: cuesMoving || syncController.busy || syncController.writing
+                selectTooltip: syncController.writing ? "A save is running. Tick or untick tracks when it is done."
+                    : syncController.busy ? "The list is being read. Tick tracks when that is done."
+                    : cuesMoving ? "This track's cues are being moved. Save or unstage that first."
                     : staged ? stagedDescription + "\n\nNot on the stick yet: press Save."
                     : "Sync this track: Save writes it"
                 onSelectionToggled: (checked) => syncController.setIncluded(row.planIndex, checked)

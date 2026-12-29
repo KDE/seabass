@@ -245,6 +245,28 @@ void StagedCueEditController::unstageRows(const std::vector<int> &indices)
     emit stagedChanged();
 }
 
+void StagedCueEditController::unstageKeys(const QStringList &keys)
+{
+    if (m_session && m_session->writing()) {
+        return;
+    }
+    QStringList ids;
+    for (const QString &key : keys) {
+        if (const auto it = m_stagedByKey.find(key); it != m_stagedByKey.end()) {
+            ids << it->second.changeId;
+            m_stagedByKey.erase(it);
+        }
+    }
+    if (ids.isEmpty()) {
+        return;
+    }
+    if (m_session) {
+        m_session->unstageAll(ids);
+    }
+    clearStagedStatusIfNothingStaged();
+    emit stagedChanged();
+}
+
 void StagedCueEditController::undoLastOperation()
 {
     if (busy() || !m_session) {

@@ -43,6 +43,7 @@ struct SyncRowAnalysis
     // SyncAnalysisChange).
     std::optional<double> untouchedMainCueMs;
     bool any() const { return grid || waveform; }
+    bool operator==(const SyncRowAnalysis &) const = default;
 };
 
 // What the preview found a cue row's Engine copy would get of rekordbox's

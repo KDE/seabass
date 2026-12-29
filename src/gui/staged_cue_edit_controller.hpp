@@ -198,6 +198,9 @@ protected:
     bool stageChanges(std::vector<RowChange> rows);
     // unstage() for many rows at once; one with nothing staged is passed by.
     void unstageRows(const std::vector<int> &indices);
+    // The same by row key, for changes no row carries any more. The model is
+    // not told.
+    void unstageKeys(const QStringList &keys);
 
     // -1 when no row currently carries that key -- a rescan may have
     // dropped it while its change was still staged.

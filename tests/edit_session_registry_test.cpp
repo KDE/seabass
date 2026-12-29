@@ -1319,6 +1319,39 @@ int main(int argc, char **argv)
         std::cout << "case 17b (#290: a session without a verdict still checks the page's scan id) OK\n";
     }
 
+    // Case 17c (#548): a session that learns which stick it is with the first
+    // edit does so for one edit and for many at once.
+    for (const bool many : {false, true}) {
+        const auto probed = std::make_shared<QString>(QStringLiteral("weak:w"));
+        EditSessionRegistry::setStickIdentityProbeForTesting([probed](const QString &) {
+            return EditSessionRegistry::ProbedIdentity{probed->section(QLatin1Char(':'), 1),
+                                                       probed->startsWith(QStringLiteral("strong:"))};
+        });
+        const fs::path mount = scratch / "learns-548";
+        fs::remove_all(mount);
+        fs::create_directories(mount / "PIONEER");
+        EditSessionRegistry registry(lockStoreIn(locks));
+        const QString id = QStringLiteral("lib-learns-548");
+        LibraryEditSession *session = registry.openSession(id, QStringLiteral("L"), seabass::gui::pathToQString(mount / "PIONEER"));
+        *probed = QStringLiteral("strong:A");
+        if (many) {
+            std::vector<std::unique_ptr<seabass::gui::PendingChange>> batch;
+            batch.push_back(std::make_unique<NoopChange>(QStringLiteral("test:one")));
+            batch.push_back(std::make_unique<NoopChange>(QStringLiteral("test:two")));
+            assert(session->stageAll(std::move(batch)));
+        } else {
+            assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:one"))));
+        }
+        assert(session->notTheStickReason().isEmpty());
+        *probed = QStringLiteral("strong:B");
+        assert(session->notTheStickReason().contains(QStringLiteral("another stick is there now")));
+        session->discard();
+        registry.closeSession(id);
+        fs::remove_all(mount);
+        EditSessionRegistry::setStickIdentityProbeForTesting({});
+    }
+    std::cout << "case 17c (the first edit tells which stick it is, one or many) OK\n";
+
     // Case 18 (#155): a change left alone is a skip, counted in "skipped"
     // as every skip is, and counted again in "leftAlone", so the summary
     // dialog says the changed-after-the-scan reason only for the others.

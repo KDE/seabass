@@ -8,12 +8,14 @@
 #include <QObject>
 #include <QPointer>
 #include <QQmlEngine>
+#include <QSet>
 #include <QStringList>
 #include <QVariantList>
 #include <QVariantMap>
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -189,6 +191,9 @@ class SyncController : public StagedCueEditController
     // "... could not be checked." when it failed as a whole; empty when
     // every track was checked. Never shown as "nothing to sync".
     Q_PROPERTY(QString analysisUncheckedText READ analysisUncheckedText NOTIFY analysisChanged)
+    // The last read took ticks out, because their rows no longer say what was
+    // ticked; until the next tick or read.
+    Q_PROPERTY(QString untickedText READ untickedText NOTIFY untickedTextChanged)
     // The tracks left alone because their cues could not be read, or "".
     Q_PROPERTY(QString unreadCuesText READ unreadCuesText NOTIFY analysisChanged)
     // "Cues a few milliseconds off" (#121): matched tracks whose
@@ -231,6 +236,7 @@ public:
     // The two counts from every plan a scan made (actionable or not).
     void notePadCounts(const std::vector<domain::SyncPlan> &everyPlan);
     QString analysisUncheckedText() const;
+    QString untickedText() const { return m_untickedText; }
     QString unreadCuesText() const { return m_unreadCuesText; }
     CueOffsetListModel *cueOffsetsModel() { return &m_cueOffsets; }
     int cueOffsetKnownCount() const { return m_cueOffsets.knownUnstagedCount(); }
@@ -316,6 +322,7 @@ public:
     Q_INVOKABLE void setPadCountsForTesting(int pairTracks, int loopsLeftOutTracks);
 
 signals:
+    void untickedTextChanged();
     void analysisChanged();
     void listChanged();
     void cuesLeftOutNoticed(const QVariantList &tracks);
@@ -344,11 +351,25 @@ private:
     // a SyncAnalysisChange of its own, counted as one track of the save;
     // null, saying why, where there is nothing to copy.
     std::unique_ptr<PendingChange> analysisChangeFor(int index, const SyncAnalysisStaging &staging, int itemCountHint);
-    // The list read again: ticks what is staged.
-    void markStagedRows();
+    // What a row said when it was ticked, which is what its change writes.
+    struct TickedRow
+    {
+        domain::SyncPlan plan;
+        SyncRowAnalysis analysis;
+        std::string analysisDigest;
+        bool analysisOnly = false;
+        QString playlist;  // the one listed then; empty for all tracks
+    };
+    bool saysWhatWasTicked(int index, const TickedRow &ticked) const;
+    // The list read again: ticks the rows that still say what they said when
+    // they were ticked. A change whose row says something else is taken out,
+    // and that is said; `alreadyUnticked` are counted with it.
+    void markStagedRows(int alreadyUnticked = 0);
+    void setUntickedText(const QString &text);
     // The list read again asks what was answered and is still to be saved:
-    // the answer stays, where the cues it chose between are the same.
-    void keepAnswersGiven();
+    // the answer stays, where the cues it chose between are the same. Returns
+    // how many are asked again.
+    int keepAnswersGiven();
     // A decision's plan, appended and staged; the decision leaves the list
     // once it is staged (resolveConflict, keepBoth).
     void stageDecision(int conflictIndex, domain::SyncPlan plan);
@@ -369,8 +390,10 @@ private:
     void rereadImportState();
     void onCueOffsetChangeApplied(const QString &changeId);
     void onSaveFinished(const QVariantMap &summary);
-    // A move of cues a few milliseconds off is staged for either track.
-    bool cueOffsetStagedFor(const domain::SyncMatch &pair) const;
+    // The tracks with a move of cues a few milliseconds off staged.
+    QSet<QString> tracksBeingMoved() const;
+    // Whether either track of the pair is one of them.
+    static bool touches(const QSet<QString> &tracks, const domain::SyncMatch &pair);
     // A sync is staged whose pair shares a track with the finding's.
     bool syncStagedFor(const domain::CueOffsetFinding &finding);
 
@@ -396,6 +419,12 @@ private:
     // The tracks of the last cuesLeftOutNoticed(), for "not again for these".
     QStringList m_lastLeftOutKeys;
     bool m_leftOutNoticed = false;
+    // By the key the row's change is staged under. One whose change is gone
+    // stays until the next read.
+    std::map<QString, TickedRow> m_ticked;
+    // The tracks of those staged, for syncStagedFor(); empty: to be made.
+    std::optional<QSet<QString>> m_tickedTracks;
+    QString m_untickedText;
     // The decisions answered, by the key their change is staged under.
     std::map<QString, domain::SyncPlan> m_answers;
     // Gained cues per staged change id, moved into m_syncedCueCount when

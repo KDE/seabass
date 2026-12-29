@@ -928,6 +928,23 @@ SyncTaskResult runAnalyzeTask(QString rekordboxPath, QString enginePath, QString
 // DIR is laid out like tests/fixtures/anonymized_library plus a Contents
 // folder of audio at the paths its catalogs name (the fixture alone has
 // none). It prints each stretch's seconds and its share of the bar.
+namespace
+{
+QString trackKeyOf(const domain::Track &track)
+{
+    return QString::fromStdString(track.format + ":" + track.sourceId);
+}
+
+// What a save would write is the same, names and colours with it.
+bool sameCuesToWrite(const std::vector<domain::CuePoint> &then, const std::vector<domain::CuePoint> &now)
+{
+    return domain::sameCuesAsRead(then, now, 1.0, true)
+        && std::equal(then.begin(), then.end(), now.begin(), now.end(), [](const auto &a, const auto &b) {
+               return a.comment == b.comment && a.color == b.color;
+           });
+}
+}  // namespace
+
 const application::StretchWeights &SyncController::scanWeights()
 {
     static const application::StretchWeights weights{
@@ -945,6 +962,7 @@ SyncController::SyncController(QObject *parent) : StagedCueEditController(parent
     // a row leaving once its change is saved. The model announces all of
     // them, so none of those paths can forget to.
     connect(&m_model, &SyncPlanListModel::countsChanged, this, &SyncController::listChanged);
+    connect(this, &SyncController::stagedChanged, this, [this] { m_tickedTracks.reset(); });
     connect(this, &StagedCueEditController::stagedChanged, this, &SyncController::listChanged);
 }
 
@@ -986,6 +1004,7 @@ void SyncController::startAnalysis(const QString &rekordboxPath, const QString &
     attachSession();
     setErrorMessage({});
     setStatusMessage({});
+    setUntickedText({});
     setScanProgress(0, 0);
     const QString catalog = rekordboxPath.isEmpty() ? enginePath : rekordboxPath;
     auto reporter = makeReporter();
@@ -1041,9 +1060,11 @@ void SyncController::onAnalyzeFinished(SyncTaskResult &&result)
     emit cueOffsetsChanged();
     // Nothing is ticked by opening the page: a tick is a change to save
     // (#548). What was ticked before this read stays so, listed or not.
-    keepAnswersGiven();
-    markStagedRows();
     m_playlistRefusal = result.playlistRefusal;
+    const int asked = keepAnswersGiven();
+    markStagedRows(asked);
+    // What was said since the read began was about waiting for it.
+    setErrorMessage({});
     if (!result.playlistRefusal.isEmpty()) {
         setErrorMessage(result.playlistRefusal);
     }
@@ -1060,17 +1081,22 @@ void SyncController::setIncluded(int planIndex, bool included)
     if (planIndex < 0 || planIndex >= m_model.planCount() || m_model.isStaged(planIndex) == included) {
         return;
     }
+    if (writing()) {
+        setErrorMessage(session()->writeRefusalText());
+        return;
+    }
     if (!included) {
         unstage(planIndex);
         return;
     }
     if (busy()) {
+        setErrorMessage(QStringLiteral("The list is being read. Tick tracks when that is done."));
         return;
     }
     if (cuesBeingMoved(planIndex)) {
         // Both would write this pair's cues, each from what it read: the
         // second would undo the first.
-        setErrorMessage(QStringLiteral("\"%1\" has cues staged to move a few milliseconds. Save that first, then "
+        setErrorMessage(QStringLiteral("\"%1\" has cues staged to move a few milliseconds. Save or unstage that first, then "
                                        "sync it.")
                             .arg(QString::fromStdString(m_model.plans()[static_cast<size_t>(planIndex)].match.trackA.title)));
         return;
@@ -1081,14 +1107,25 @@ void SyncController::setIncluded(int planIndex, bool included)
 void SyncController::setAllIncluded(bool included)
 {
     std::vector<int> rows;
+    const QSet<QString> moving = included ? tracksBeingMoved() : QSet<QString>();
+    QSet<QString> onto;
     for (int i = 0; i < m_model.planCount(); ++i) {
         if (!m_model.isPlanVisible(i) || m_model.isStaged(i) == included) {
             continue;
         }
         if (included
             && (m_model.changedSinceChosen(i) || m_model.plans()[static_cast<size_t>(i)].direction == SyncPlan::Direction::None
-                || cuesBeingMoved(i))) {
+                || touches(moving, m_model.plans()[static_cast<size_t>(i)].match))) {
             continue;
+        }
+        // Two rows onto one track (copies of a file) are one change: the
+        // first of them, unless one is ticked already.
+        if (included) {
+            const QString key = m_model.planKeyAt(i);
+            if (m_stagedByKey.count(key) > 0 || onto.contains(key)) {
+                continue;
+            }
+            onto.insert(key);
         }
         rows.push_back(i);
     }
@@ -1102,7 +1139,7 @@ void SyncController::setAllIncluded(bool included)
 bool SyncController::cuesBeingMoved(int planIndex) const
 {
     return planIndex >= 0 && planIndex < m_model.planCount()
-        && cueOffsetStagedFor(m_model.plans()[static_cast<size_t>(planIndex)].match);
+        && touches(tracksBeingMoved(), m_model.plans()[static_cast<size_t>(planIndex)].match);
 }
 
 bool SyncController::stageRows(const std::vector<int> &indices, bool answered)
@@ -1144,20 +1181,104 @@ bool SyncController::stageRows(const std::vector<int> &indices, bool answered)
     if (!stageChanges(std::move(changes))) {
         return false;
     }
+    std::map<QString, int> tickedRow;
+    for (const int index : indices) {
+        const QString key = m_model.planKeyAt(index);
+        tickedRow[key] = index;
+        m_ticked[key] = {m_model.plans()[static_cast<size_t>(index)], m_model.analysis(index), m_model.analysisDigest(index),
+                         m_model.isAnalysisOnly(index), m_currentPlaylistName};
+    }
+    m_tickedTracks.reset();
+    // Another row onto the same track: its change was replaced by this one.
+    for (int i = 0; i < m_model.planCount(); ++i) {
+        if (!m_model.isStaged(i)) {
+            continue;
+        }
+        if (const auto ticked = tickedRow.find(m_model.planKeyAt(i)); ticked != tickedRow.end() && ticked->second != i) {
+            m_model.setStaged(i, false, {});
+        }
+    }
+    setUntickedText({});
     noticeCuesLeftOut(indices);
     return true;
 }
 
-void SyncController::markStagedRows()
+bool SyncController::saysWhatWasTicked(int index, const TickedRow &ticked) const
 {
-    std::vector<std::pair<int, QString>> marks;
+    const SyncPlan &now = m_model.plans()[static_cast<size_t>(index)];
+    const SyncPlan &then = ticked.plan;
+    return now.direction == then.direction && m_model.isAnalysisOnly(index) == ticked.analysisOnly
+        && m_model.analysis(index) == ticked.analysis && m_model.analysisDigest(index) == ticked.analysisDigest
+        && trackKeyOf(now.match.trackA) == trackKeyOf(then.match.trackA)
+        && trackKeyOf(now.match.trackB) == trackKeyOf(then.match.trackB)
+        && domain::sameCuesAsRead(then.match.trackA.cues, now.match.trackA.cues, 1.0, true)
+        && domain::sameCuesAsRead(then.match.trackB.cues, now.match.trackB.cues, 1.0, true)
+        && sameCuesToWrite(then.cuesToApply, now.cuesToApply);
+}
+
+void SyncController::markStagedRows(int alreadyUnticked)
+{
+    std::erase_if(m_ticked, [this](const auto &ticked) { return m_stagedByKey.count(ticked.first) == 0; });
+    // While a save writes them, nothing is taken out: the list is looked at
+    // again once it has ended (onSaveFinished()).
+    const bool judged = !writing();
+    std::map<QString, std::vector<int>> rowsOnto;
+    QSet<QString> listed;
     for (int i = 0; i < m_model.planCount(); ++i) {
-        if (const auto staged = m_stagedByKey.find(m_model.planKeyAt(i)); staged != m_stagedByKey.end()) {
-            marks.emplace_back(i, staged->second.description);
-        }
+        const domain::SyncMatch &match = m_model.plans()[static_cast<size_t>(i)].match;
+        rowsOnto[m_model.planKeyAt(i)].push_back(i);
+        listed << trackKeyOf(match.trackA) << trackKeyOf(match.trackB);
     }
+    for (const auto &conflict : m_model.conflicts()) {
+        listed << trackKeyOf(conflict.sourceA) << trackKeyOf(conflict.sourceB) << trackKeyOf(conflict.target);
+    }
+    std::vector<std::pair<int, QString>> marks;
+    QStringList changed;
+    for (const auto &[key, staged] : m_stagedByKey) {
+        const auto ticked = m_ticked.find(key);
+        if (ticked == m_ticked.end()) {
+            continue;
+        }
+        const std::vector<int> &rows = rowsOnto[key];
+        const auto same = std::find_if(rows.begin(), rows.end(),
+                                       [&, &was = ticked->second](int row) { return saysWhatWasTicked(row, was); });
+        if (same != rows.end()) {
+            marks.emplace_back(*same, staged.description);
+        } else if (!judged) {
+            if (!rows.empty()) {
+                marks.emplace_back(rows.front(), staged.description);
+            }
+        } else if (touches(listed, ticked->second.plan.match)
+                   || (m_playlistRefusal.isEmpty()
+                       && (m_currentPlaylistName.isEmpty() || m_currentPlaylistName == ticked->second.playlist))) {
+            changed << key;
+        }
+        // Otherwise this read was of another playlist, and says nothing of it.
+    }
+    m_model.clearStaged();
     if (!marks.empty()) {
         m_model.setStagedRows(marks, true);
+    }
+    for (const QString &key : changed) {
+        m_answers.erase(key);
+    }
+    unstageKeys(changed);
+    const auto count = changed.size() + alreadyUnticked;
+    if (count == 1) {
+        setUntickedText(QStringLiteral("What would be synced for 1 track changed since you ticked it, so it is no longer "
+                                       "ticked. Look at it again."));
+    } else if (count > 1) {
+        setUntickedText(QStringLiteral("What would be synced for %1 tracks changed since you ticked them, so they are no "
+                                       "longer ticked. Look at them again.")
+                            .arg(count));
+    }
+}
+
+void SyncController::setUntickedText(const QString &text)
+{
+    if (m_untickedText != text) {
+        m_untickedText = text;
+        emit untickedTextChanged();
     }
 }
 
@@ -1501,11 +1622,6 @@ void SyncController::onImportSessionChangesDiscarded()
 namespace
 {
 
-QString trackKeyOf(const domain::Track &track)
-{
-    return QString::fromStdString(track.format + ":" + track.sourceId);
-}
-
 }  // namespace
 
 // A change that reached the stick: a repair's own row goes once all of
@@ -1578,6 +1694,8 @@ void SyncController::onSaveFinished(const QVariantMap &summary)
     if ((summary.value(QStringLiteral("written")).toInt() > 0 || summary.value(QStringLiteral("skipped")).toInt() > 0)
         && (!m_rekordboxPath.isEmpty() || !m_enginePath.isEmpty())) {
         startAnalysis(m_rekordboxPath, m_enginePath, m_currentPlaylistName, true);
+    } else if (!busy()) {
+        markStagedRows();  // a list read while it wrote was not judged
     }
 }
 
@@ -1673,39 +1791,31 @@ void SyncController::unstageCueOffset(int row)
 // its target, or its source (whose cues it copies as they were read).
 bool SyncController::syncStagedFor(const domain::CueOffsetFinding &finding)
 {
-    const QString rekordboxKey = trackKeyOf(finding.rekordbox);
-    const QString engineKey = trackKeyOf(finding.engine);
-    for (const auto &[targetKey, info] : m_stagedByKey) {
-        (void)info;
-        if (targetKey == rekordboxKey || targetKey == engineKey) {
-            return true;
-        }
-        const int index = indexOfStagedKey(targetKey);
-        if (index < 0) {
-            continue;
-        }
-        const auto &match = m_model.plans()[static_cast<size_t>(index)].match;
-        for (const QString &key : {trackKeyOf(match.trackA), trackKeyOf(match.trackB)}) {
-            if (key == rekordboxKey || key == engineKey) {
-                return true;
+    // Kept between the calls: "stage all known" asks for every move.
+    if (!m_tickedTracks) {
+        m_tickedTracks.emplace();
+        for (const auto &[key, ticked] : m_ticked) {
+            if (m_stagedByKey.count(key) > 0) {
+                *m_tickedTracks << trackKeyOf(ticked.plan.match.trackA) << trackKeyOf(ticked.plan.match.trackB);
             }
         }
     }
-    return false;
+    return m_tickedTracks->contains(trackKeyOf(finding.rekordbox)) || m_tickedTracks->contains(trackKeyOf(finding.engine));
 }
 
-bool SyncController::cueOffsetStagedFor(const domain::SyncMatch &pair) const
+QSet<QString> SyncController::tracksBeingMoved() const
 {
+    QSet<QString> tracks;
     for (const auto &[key, ids] : m_cueOffsetChangeIds) {
         (void)ids;
-        for (const domain::Track *track : {&pair.trackA, &pair.trackB}) {
-            const QString trackKey = trackKeyOf(*track);
-            if (key.section(QLatin1Char('|'), 0, 0) == trackKey || key.section(QLatin1Char('|'), 1, 1) == trackKey) {
-                return true;
-            }
-        }
+        tracks << key.section(QLatin1Char('|'), 0, 0) << key.section(QLatin1Char('|'), 1, 1);
     }
-    return false;
+    return tracks;
+}
+
+bool SyncController::touches(const QSet<QString> &tracks, const domain::SyncMatch &pair)
+{
+    return !tracks.isEmpty() && (tracks.contains(trackKeyOf(pair.trackA)) || tracks.contains(trackKeyOf(pair.trackB)));
 }
 
 int SyncController::stageKnownCueOffsets()
@@ -1802,7 +1912,7 @@ void SyncController::stageDecision(int conflictIndex, domain::SyncPlan plan)
     // goes again and the choice stays to be made.
     const int index = m_model.planCount() - 1;
     if (cuesBeingMoved(index)) {
-        setErrorMessage(QStringLiteral("\"%1\" has cues staged to move a few milliseconds. Save that first, then "
+        setErrorMessage(QStringLiteral("\"%1\" has cues staged to move a few milliseconds. Save or unstage that first, then "
                                        "sync it.")
                             .arg(QString::fromStdString(plan.match.trackA.title)));
         m_model.removePlanAt(index);
@@ -1816,8 +1926,9 @@ void SyncController::stageDecision(int conflictIndex, domain::SyncPlan plan)
     m_model.removeConflictAt(conflictIndex);
 }
 
-void SyncController::keepAnswersGiven()
+int SyncController::keepAnswersGiven()
 {
+    int askedAgain = 0;
     std::erase_if(m_answers, [this](const auto &answer) { return m_stagedByKey.count(answer.first) == 0; });
     for (int i = m_model.conflictCount() - 1; i >= 0 && !m_answers.empty(); --i) {
         const domain::CrossSourceSyncConflict conflict = m_model.conflicts()[static_cast<size_t>(i)];
@@ -1842,16 +1953,20 @@ void SyncController::keepAnswersGiven()
             }
             return true;
         }();
-        m_model.addPlan(answer->second);
         if (same) {
+            m_model.addPlan(answer->second);
             m_model.removeConflictAt(i);
             continue;
         }
+        if (writing()) {
+            continue;  // being saved: the list is read again after it
+        }
         // Cues have changed since: the question is a new one.
+        unstageKeys({answer->first});
         m_answers.erase(answer);
-        unstage(m_model.planCount() - 1);
-        m_model.removePlanAt(m_model.planCount() - 1);
+        ++askedAgain;
     }
+    return askedAgain;
 }
 
 // The base wires the session's state and staged-change signals; the only

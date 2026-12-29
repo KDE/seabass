@@ -704,6 +704,12 @@ TestCase {
         tryCompare(controller, "busy", false, 300000);
         const list = listOf(page);
         verify(!readyRow(list).selectionHeld);
+        // Greyed while the list is read, too.
+        page.analyzeInScope();
+        compare(controller.busy, true);
+        verify(readyRow(list).selectionHeld);
+        tryCompare(controller, "busy", false, 300000);
+        verify(!readyRow(list).selectionHeld);
         verify(controller.stageKnownCueOffsets() > 0);
         let at = -1;
         for (let r = 0; r < list.count && at < 0; ++r) {

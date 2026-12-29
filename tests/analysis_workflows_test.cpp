@@ -1067,6 +1067,7 @@ void ticksCase(const fs::path &fixture)
     print("changed since");
     assert(conflictsOf(file).size() == 1 && plansOf(file).empty());
     assert(page.stagedCount() == 1 && session->pendingCount() == 1);
+    assert(page.untickedText().contains(QStringLiteral("1 track changed")));
 
     // Unticked, the answer writes nothing and is asked again next time. An
     // answer stands with the switches for the analysis turned since the list
@@ -1111,6 +1112,115 @@ void ticksCase(const fs::path &fixture)
         sameCues(others[i], rowsOf(stick, never)[i], 0.0, never + " not ticked, " + Libraries[i]);
     }
     std::cout << "ticks OK\n";
+}
+
+// #548: what is ticked is what Save writes, also once the list was read
+// again and a row says something else than it did.
+void tickedThenChangedCase(const fs::path &fixture)
+{
+    const std::string file = SyncFile;
+    const std::string other = Files[0];
+    const Stick stick = freshStick(fixture, "analysis_workflows_ticked_then_changed", {file, other});
+    const std::vector<CuePoint> full = rowsOf(stick, other)[2].cues;
+    const auto writeEngine = [&](const std::string &name, const std::vector<CuePoint> &cues) {
+        infrastructure::engine::LibdjinteropEngineCueWriter(pathToUtf8(stick.engine())).writeHotCues(rowsOf(stick, name)[2].sourceId, cues);
+        invalidate(stick);
+    };
+    writeEngine(file, {});
+    writeEngine(other, {});
+    LibraryEditSession *session = sessionOf(stick);
+    SyncController page;
+    const auto analyze = [&](const QString &playlist = {}) {
+        page.analyze(stick.pioneerPath(), stick.enginePath(), playlist);
+        waitFor("Sync's analysis", [&] { return !page.busy(); });
+    };
+    const auto nameOf = [](const Track &track) { return pathToUtf8(pathFromUtf8(track.filePath).filename()); };
+    const auto rowOf = [&](const std::string &name) {
+        int found = -1;
+        for (int i = 0; i < page.planCount(); ++i) {
+            if (nameOf(page.plansModel()->plans()[static_cast<std::size_t>(i)].match.trackA) == name) {
+                assert(found < 0 && "one row a track");
+                found = i;
+            }
+        }
+        return found;
+    };
+    const auto ticked = [&](const std::string &name) {
+        const int row = rowOf(name);
+        return row >= 0 && page.plansModel()->isStaged(row);
+    };
+    analyze();
+    page.setIncluded(rowOf(file), true);
+    page.setIncluded(rowOf(other), true);
+    assert(session->pendingCount() == 2);
+
+    // Nothing changed: both stay, and nothing is said.
+    invalidate(stick);
+    analyze();
+    for (const char *list : {"Seabass test A", "no such list"}) {
+        analyze(QString::fromLatin1(list));
+        assert(rowOf(file) < 0 && rowOf(other) < 0);
+        assert(session->pendingCount() == 2 && page.untickedText().isEmpty() && "a read of another list says nothing of them");
+    }
+    analyze();
+    assert(session->pendingCount() == 2 && ticked(file) && ticked(other) && page.untickedText().isEmpty());
+
+    // The cues of one change, and it is a question now: its tick is gone,
+    // and what is answered is the one change for it.
+    writeEngine(other, full);
+    movePad(stick, other, 2, 1, 700.0);
+    // Read in another list than it was ticked in, one that has it.
+    analyze(QStringLiteral("probe50"));
+    // The stick has a question of its own beside it.
+    const auto question = [&] {
+        for (int i = 0; i < page.conflictCount(); ++i) {
+            if (nameOf(page.plansModel()->conflicts()[static_cast<std::size_t>(i)].sourceA) == other) {
+                return i;
+            }
+        }
+        return -1;
+    };
+    assert(question() >= 0 && rowOf(other) < 0);
+    assert(session->pendingCount() == 1 && ticked(file) && page.selectedElsewhereCount() == 0);
+    assert(page.untickedText().contains(QStringLiteral("1 track changed")));
+    page.resolveConflict(question(), false);
+    assert(session->pendingCount() == 2 && page.stagedCount() == 2 && page.untickedText().isEmpty());
+
+    // The analysis is to be copied too: the row says so, the change does not.
+    analyze();
+    assert(session->pendingCount() == 2 && ticked(file) && ticked(other) && page.untickedText().isEmpty());
+    const int before = rowOf(file);
+    assert(!page.plansModel()->analysis(before).any());
+    seabass::application::SyncAnalysisPolicy::setExperimentalEnabled(true);
+    seabass::application::SyncAnalysisPolicy::set(true, true);
+    analyze();
+    assert(rowOf(file) >= 0 && page.plansModel()->analysis(rowOf(file)).any() && "precondition: the row says more now");
+    assert(!ticked(file) && ticked(other) && session->pendingCount() == 1 && !page.untickedText().isEmpty());
+    page.setIncluded(rowOf(file), true);
+    assert(session->pendingCount() == 2 && page.untickedText().isEmpty());
+    analyze();
+    assert(ticked(file) && session->pendingCount() == 2 && "the row says what was ticked");
+    seabass::application::SyncAnalysisPolicy::set(false, false);
+    seabass::application::SyncAnalysisPolicy::setExperimentalEnabled(false);
+
+    // While a read runs a tick waits, and says why; the read takes that back.
+    page.setAllIncluded(false);
+    invalidate(stick);
+    page.analyze(stick.pioneerPath(), stick.enginePath());
+    assert(page.busy());
+    page.setIncluded(rowOf(file), true);
+    assert(session->pendingCount() == 0 && page.errorMessage().contains(QStringLiteral("being read")));
+    waitFor("the read", [&] { return !page.busy(); });
+    assert(page.errorMessage().isEmpty());
+
+    // In step meanwhile, by other hands: nothing is left to write.
+    page.setIncluded(rowOf(file), true);
+    assert(session->pendingCount() == 1);
+    writeEngine(file, std::vector<CuePoint>(page.plansModel()->plans()[static_cast<std::size_t>(rowOf(file))].cuesToApply));
+    analyze();
+    assert(rowOf(file) < 0 && session->pendingCount() == 0 && !page.untickedText().isEmpty());
+    session->discard();
+    std::cout << "ticked, then changed OK\n";
 }
 
 void gridsCase(const fs::path &fixture)
@@ -1800,6 +1910,7 @@ int main(int argc, char **argv)
         plainSyncCase(fixture);
     } else if (scope == "ticks") {
         ticksCase(fixture);
+        tickedThenChangedCase(fixture);
     } else if (scope == "grids") {
         gridsCase(fixture);
     } else if (scope == "grids-again") {
