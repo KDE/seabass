@@ -1421,7 +1421,7 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
     std::string pendingPath;
     if (!catalogPath.isEmpty()) {
         const std::string stickRoot = infrastructure::paths::stickRootForCatalogPath(catalogPath.toStdString());
-        pendingPath = pathToUtf8(infrastructure::paths::stickPendingDeletions(stickRoot));
+        pendingPath = pathToUtf8(infrastructure::paths::stickPendingDeletions(pathFromUtf8(stickRoot)));
         ctx.protectForThisChange(pendingPath);
     }
 
