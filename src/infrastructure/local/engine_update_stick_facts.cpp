@@ -7,20 +7,52 @@
 #include <stdexcept>
 #include <vector>
 
+#include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/engine/engine_tag_tree.hpp"
 #include "infrastructure/local/deleted_tracks_record.hpp"
 #include "infrastructure/local/playlist_tracks_children_file.hpp"
+#include "infrastructure/local/recorded_my_tags.hpp"
 #include "infrastructure/local/rekordbox_baseline_file.hpp"
 #include "infrastructure/local/rekordbox_baseline_more_file.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 
 namespace seabass::infrastructure::local
 {
+
+namespace
+{
+
+// rekordbox's My Tags as Engine's playlists hold them, and how to read those
+// in OneLibrary (#369).
+void readEngineTags(application::EngineTagFacts &tags, const std::string &pioneerRoot, const std::string &engineLibraryPath)
+{
+    {
+        const StickDatabaseRead read = StickDatabaseRead::engine(engineLibraryPath);
+        std::string error;
+        tags.lists = engine::engineTagLists(engineLibraryPath, read.rootUtf8(), &error).lists;
+        if (!error.empty()) {
+            tags.cannot = "Seabass's list of the playlists in Engine that hold your My Tags could not be read (" + error
+                + "), so the My Tags are left as they are. Update Seabass if a newer one was used with this stick. "
+                  "Otherwise open this page again; if it says the same, move the file Seabass/engine-my-tags.tsv off the "
+                  "stick, and the My Tags get a new folder";
+        }
+        tags.members = engine::engineTagMembers(tags.lists, read.rootUtf8());
+    }
+    if (onelibrary::OneLibraryCueWriter::existsFor(pioneerRoot)) {
+        tags.readOneLibrary = [pioneerRoot] {
+            return onelibrary::OneLibraryReader(pioneerRoot, ReadFor::Reading).readTracks();
+        };
+    }
+}
+
+}  // namespace
 
 application::EngineUpdateStickFacts readEngineUpdateStickFacts(const std::string &pioneerRoot,
                                                                const std::string &engineLibraryPath)
@@ -65,6 +97,7 @@ application::EngineUpdateStickFacts readEngineUpdateStickFacts(const std::string
         const RecordedGenres genres = recordedGenres(more);
         facts.genresRecorded = genres.recorded;
         facts.recordedGenres = genres.byTrack;
+        facts.tags.recorded = recordedMyTags(more);
         // Free lines: they count whatever the record is.
         facts.deletedTracks = deletedTracks(more);
         if (more.companion == BaselineMoreReading::File::Damaged) {
@@ -109,6 +142,7 @@ application::EngineUpdateStickFacts readEngineUpdateStickFacts(const std::string
             return files;
         };
     }
+    readEngineTags(facts.tags, pioneerRoot, engineLibraryPath);
     facts.fileExists = application::fileExistsUnder(facts.stickRoot);
     return facts;
 }

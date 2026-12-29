@@ -48,6 +48,7 @@
 #include "cli/undoable_write.hpp"
 #include "domain/cue_list_count.hpp"
 #include "domain/cross_source_sync_conflict.hpp"
+#include "domain/engine_tag_planning.hpp"
 #include "domain/engine_update_planning.hpp"
 #include "domain/fuzzy_matcher.hpp"
 #include "domain/track_queries.hpp"
@@ -1646,6 +1647,7 @@ std::string describeEngineUpdateEdit(const seabass::domain::EngineUpdateEdit &ed
             return std::string("rekordbox's ") + (e.part == AnalysisEdit::Part::Grid ? "beat grid" : "waveform")
                 + " onto " + catalogDisplayName("engine") + " for " + trackLine(e.rekordbox, root);
         }
+        std::string operator()(const TagEdit &e) const { return "\"" + tagShown(e.tag) + "\": " + tagEditSummary(e); }
     };
     return std::visit(Describe{stickRoot}, edit);
 }
@@ -1775,6 +1777,9 @@ int runSyncAfterExportCommand(const std::optional<std::string> &rekordboxPathArg
         printEngineUpdateRows(proposal.playlistsToRename, stickRoot);
         printEngineUpdateRows(proposal.playlistsToDelete, stickRoot);
     }
+    if (section("My Tags", proposal.tags.size())) {
+        printEngineUpdateRows(proposal.tags, stickRoot);
+    }
     if (section("Tracks to add to " + engineName, proposal.tracksToAdd.size())) {
         printEngineUpdateRows(proposal.tracksToAdd, stickRoot);
     }
@@ -1798,6 +1803,7 @@ int runSyncAfterExportCommand(const std::optional<std::string> &rekordboxPathArg
     tally(proposal.playlistsToCreate);
     tally(proposal.playlistsToRename);
     tally(proposal.playlistsToDelete);
+    tally(proposal.tags);
     tally(proposal.tracksToAdd);
     tally(proposal.tracksToRemove);
     tally(proposal.membership);

@@ -15,6 +15,8 @@
 #include <tuple>
 #include <utility>
 
+#include "domain/engine_tag_planning.hpp"
+#include "domain/engine_update_planning.hpp"
 #include "domain/rekordbox_baseline.hpp"
 #include "gui/edit/rekordbox_baseline_ledger.hpp"
 #include "gui/local_file_url.hpp"
@@ -175,6 +177,9 @@ std::string playlistOfChoice(const std::vector<EngineUpdateEdit> &choice)
         }
         if (const auto *member = std::get_if<MembershipEdit>(&edit)) {
             return member->playlistPath;
+        }
+        if (const auto *tag = std::get_if<domain::TagEdit>(&edit)) {
+            return domain::tagShown(tag->tag);
         }
     }
     return {};
@@ -778,6 +783,13 @@ RekordboxExportSyncListModel::Row RekordboxExportSyncListModel::rowForEdit(const
             track(e.rekordbox, &e.engine);
             row.detail = cueMoveSummary(e);
         }
+        void operator()(const domain::TagEdit &e)
+        {
+            row.section = Section::Playlists;
+            row.kind = QStringLiteral("myTag");
+            row.title = q(domain::tagShown(e.tag));
+            row.detail = q(domain::tagEditSummary(e));
+        }
     };
     std::visit(Fill{row, root}, edit);
     return row;
@@ -878,6 +890,9 @@ void RekordboxExportSyncListModel::setProposal(const domain::EngineUpdateProposa
         appendEdit(e);
     }
     for (const auto &e : proposal.playlistsToDelete) {
+        appendEdit(e);
+    }
+    for (const auto &e : proposal.tags) {
         appendEdit(e);
     }
     for (const auto &e : proposal.tracksToAdd) {
@@ -1218,10 +1233,16 @@ void RekordboxExportSyncListModel::tickWhatWaitsFor(const std::vector<std::strin
         })) {
         return;  // as in setKeysIncluded(): one answer of thousands
     }
-    // Whether what a row needs is there or may be ticked with it.
+    // Whether what a row needs is there or may be ticked with it. One already
+    // being asked about says yes: two My Tags that swap names need each other
+    // (#369), and it is what else they need that decides.
+    std::set<std::string> asking;
     const std::function<bool(const std::string &)> mayBring = [&](const std::string &needed) {
+        if (!asking.insert(needed).second) {
+            return true;
+        }
         const auto &rows = rowsOf(needed);
-        return std::all_of(rows.begin(), rows.end(), [&](std::size_t at) {
+        const bool may = std::all_of(rows.begin(), rows.end(), [&](std::size_t at) {
             const Row &row = visited(at);
             const auto &needs = row.header.dependsOn;
             // Nobody decided it: a place brings its track, and no playlist.
@@ -1229,6 +1250,8 @@ void RekordboxExportSyncListModel::tickWhatWaitsFor(const std::vector<std::strin
                 && !(row.edit && std::holds_alternative<TrackToAdd>(*row.edit));
             return row.included || (!undecided && comesBack(row) && std::all_of(needs.begin(), needs.end(), mayBring));
         });
+        asking.erase(needed);
+        return may;
     };
     // What comes back brings what waited for it in turn: a folder its
     // playlists, a playlist its places.
@@ -2345,6 +2368,17 @@ QStringList RekordboxExportSyncListModel::editLines(const EngineUpdateEdit &edit
         lines << QStringLiteral("Engine's own analysis is kept on the stick first, and can be restored in Beat "
                                 "Grids & Waveforms");
         lines << QStringLiteral("File: ") + pathOnStick(e->engine, m_stickRoot);
+    } else if (const auto *e = std::get_if<domain::TagEdit>(&edit)) {
+        lines << QStringLiteral("In Engine, in the folder My Tags: ") + q(domain::tagEditSummary(*e));
+        for (const auto &member : e->add) {
+            lines << QStringLiteral("Puts in ") + q(member.title);
+        }
+        for (const auto &member : e->remove) {
+            lines << QStringLiteral("Takes out ") + q(member.title);
+        }
+        if (e->deletes) {
+            lines << QStringLiteral("The tracks stay in the library");
+        }
     }
     return lines;
 }
@@ -2613,6 +2647,7 @@ QVariantMap RekordboxExportSyncListModel::summaryCounts() const
     int playlistsCreated = 0;
     int playlistsRemoved = 0;
     int playlistsRenamed = 0;
+    int myTags = 0;
     int membershipRemoves = 0;
     int ratingsAndComments = 0;
     int cueTracks = 0;
@@ -2633,6 +2668,8 @@ QVariantMap RekordboxExportSyncListModel::summaryCounts() const
                 ++playlistsRemoved;
             } else if (row.kind == QLatin1String("renamePlaylist")) {
                 ++playlistsRenamed;
+            } else if (row.kind == QLatin1String("myTag")) {
+                ++myTags;
             }
             break;
         case Section::Membership:
@@ -2666,6 +2703,7 @@ QVariantMap RekordboxExportSyncListModel::summaryCounts() const
     counts.insert(QStringLiteral("playlistsCreated"), playlistsCreated);
     counts.insert(QStringLiteral("playlistsRemoved"), playlistsRemoved);
     counts.insert(QStringLiteral("playlistsRenamed"), playlistsRenamed);
+    counts.insert(QStringLiteral("myTags"), myTags);
     counts.insert(QStringLiteral("ratingsAndComments"), ratingsAndComments);
     counts.insert(QStringLiteral("cueTracks"), cueTracks);
     counts.insert(QStringLiteral("backOntoRekordbox"), backOntoRekordbox);
@@ -2696,6 +2734,7 @@ QVariantMap RekordboxExportSyncListModel::legendTexts(const QVariantMap &counts)
     texts.insert(QStringLiteral("newPlaylists"), clause("playlistsCreated", playlist, playlists, QStringLiteral("created")));
     texts.insert(QStringLiteral("changed"),
                  join({clause("tracksMoved", track, tracks, QStringLiteral("moved between playlists")),
+                       clause("myTags", QStringLiteral("My Tag"), QStringLiteral("My Tags"), QStringLiteral("changed")),
                        clause("ratingsAndComments", QStringLiteral("rating, comment or genre"),
                               QStringLiteral("ratings, comments and genres"), QStringLiteral("changed")),
                        clause("cueTracks", QStringLiteral("track's cues"), QStringLiteral("tracks' cues"),
@@ -2731,6 +2770,8 @@ QVariantMap RekordboxExportSyncListModel::categoryCounts() const
                 ++newPlaylists;
             } else if (row.kind.startsWith(QLatin1String("delete"))) {
                 ++removed;
+            } else if (row.kind == QLatin1String("myTag")) {
+                ++changed;
             } else {
                 ++other;
             }

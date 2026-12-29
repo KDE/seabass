@@ -50,6 +50,11 @@ std::vector<std::int64_t> withoutTagLists(const std::string &engineLibraryPath, 
 std::vector<domain::EngineTagList> engineTagListsNow(const domain::EngineTagMarks &marks, const std::string &databaseRoot,
                                                      std::string *libraryUuid);
 
+// The tracks (Track.id) in each of `lists`, in no order. `databaseRoot` as in
+// engineTagLists(). Throws when they do not read.
+std::map<std::int64_t, std::set<std::int64_t>> engineTagMembers(const std::vector<domain::EngineTagList> &lists,
+                                                                const std::string &databaseRoot);
+
 struct EngineTagTreeWritten
 {
     // Every playlist of the tree after the edits, for the marks.

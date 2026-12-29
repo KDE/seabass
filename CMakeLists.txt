@@ -597,6 +597,7 @@ add_library(seabass_core STATIC
     src/domain/duplicate_cue_shift.cpp
     src/domain/my_tags.cpp
     src/domain/engine_tag_tree.cpp
+    src/domain/engine_tag_planning.cpp
     src/domain/filesystem_compatibility.cpp
     src/domain/fuzzy_matcher.cpp
     src/domain/clustered_cue.cpp
@@ -808,6 +809,7 @@ add_library(seabass_core STATIC
     src/infrastructure/stick_layout.cpp
     src/application/use_cases/unreferenced_tracks.cpp
     src/application/use_cases/plan_engine_update.cpp
+    src/application/use_cases/plan_engine_tags.cpp
     src/application/use_cases/stick_track_keys.cpp
     src/application/use_cases/copy_beat_grids.cpp
     src/application/use_cases/carry_cues_to_new_grid.cpp
@@ -892,6 +894,7 @@ add_library(seabass_core_testing STATIC
     src/application/use_cases/restore_stick_backup.cpp
     src/application/use_cases/restore_library_stamps.cpp
     src/application/use_cases/plan_engine_update.cpp
+    src/application/use_cases/plan_engine_tags.cpp
     src/application/use_cases/stick_track_keys.cpp
     src/application/use_cases/collapse_catalog_rows.cpp
     src/application/use_cases/copy_beat_grids.cpp
@@ -905,6 +908,7 @@ add_library(seabass_core_testing STATIC
     src/domain/duplicate_cue_shift.cpp
     src/domain/my_tags.cpp
     src/domain/engine_tag_tree.cpp
+    src/domain/engine_tag_planning.cpp
     src/domain/clustered_cue.cpp
     src/domain/junk_cue.cpp
     src/domain/local_restore.cpp
@@ -1703,6 +1707,8 @@ if(SEABASS_GUI AND Qt6_FOUND)
         src/gui/edit/rekordbox_baseline_ledger.cpp
         src/gui/edit/genres_after_commit.hpp
         src/gui/edit/genres_after_commit.cpp
+        src/gui/edit/engine_tag_staging.hpp
+        src/gui/edit/engine_tag_staging.cpp
         src/gui/edit/staged_edits_store.hpp
         src/gui/edit/staged_edits_store.cpp
         src/gui/edit/unfinished_restores.hpp
@@ -3151,6 +3157,13 @@ target_link_libraries(engine_tag_tree_test PRIVATE seabass_core SQLite::SQLite3)
 add_test(NAME engine_tag_tree_test COMMAND engine_tag_tree_test
     ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
 set_tests_properties(engine_tag_tree_test PROPERTIES LABELS "integration")
+
+# What Sync plans for them, by hand-made input and from the three exports.
+add_executable(engine_tag_planning_test tests/engine_tag_planning_test.cpp)
+target_include_directories(engine_tag_planning_test PRIVATE src)
+target_link_libraries(engine_tag_planning_test PRIVATE seabass_core_testing)
+add_test(NAME engine_tag_planning_test COMMAND engine_tag_planning_test
+    ${CMAKE_SOURCE_DIR}/tests/fixtures/mytags)
 
 # The Linux formatter only builds into seabass_core on Linux, but the value
 # this pins is one a second operating system has to agree with -- that is the
@@ -7706,6 +7719,14 @@ endif()
     add_test(NAME engine_tag_tree_change_test COMMAND engine_tag_tree_change_test
         ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
     set_tests_properties(engine_tag_tree_change_test PROPERTIES LABELS "integration"
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
+
+    add_executable(engine_tag_staging_test tests/engine_tag_staging_test.cpp)
+    target_include_directories(engine_tag_staging_test PRIVATE src tests)
+    target_link_libraries(engine_tag_staging_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop SQLite::SQLite3)
+    add_test(NAME engine_tag_staging_test COMMAND engine_tag_staging_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+    set_tests_properties(engine_tag_staging_test PROPERTIES LABELS "integration"
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 
     # A save's own reads of the library it writes see what it wrote, with

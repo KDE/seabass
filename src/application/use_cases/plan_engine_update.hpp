@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "application/use_cases/plan_engine_tags.hpp"
 #include "application/use_cases/stick_track_keys.hpp"
 #include "domain/engine_update_planning.hpp"
 #include "domain/playlist_tracks_child.hpp"
@@ -99,6 +100,8 @@ struct EngineUpdateStickFacts
     std::set<std::string> oneLibraryUnreadKeys;
     std::set<std::string> notToldKeys;
     bool twinRowsSettled = false;
+    // The My Tags (#369).
+    EngineTagFacts tags;
 };
 
 // domain::foldTracksChildren over `rekordbox` and the facts' playlists and

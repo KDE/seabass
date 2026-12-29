@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -16,6 +17,7 @@
 #include <vector>
 
 #include "domain/playlist_tracks_child.hpp"
+#include "domain/recorded_my_tags.hpp"
 #include "domain/rekordbox_baseline.hpp"
 #include "domain/sync_planning.hpp"
 #include "domain/track.hpp"
@@ -515,9 +517,35 @@ struct CueGridMoveEdit
 
 std::string cueGridMoveItemKey(const std::string &pathKey);
 
+// One of rekordbox's My Tags, or a category of them, as a playlist or folder
+// in Engine (#369, domain/engine_tag_planning.hpp): one row a tag, however
+// many tracks come and go.
+struct TagMember
+{
+    std::string filePath;  // Engine's row's file, or rekordbox's where Engine has none yet
+    std::string title;
+    std::string pathKey;
+    bool newInEngine = false;  // only with the track's own add
+    std::int64_t place = 0;    // in rekordbox's collection
+};
+struct TagEdit
+{
+    EngineUpdateItemHeader header;
+    // A category's folder, renamed, with every tag in it; `tag` has no name.
+    bool category = false;
+    MyTagName tag;  // as rekordbox has it now, or had it when `deletes`
+    std::optional<MyTagName> renamedFrom;  // its name in Engine
+    bool make = false;     // Engine has no playlist for it yet
+    bool deletes = false;  // rekordbox no longer has it
+    int tracksInEngine = 0;  // of one to delete
+    std::vector<TagMember> add;
+    std::vector<TagMember> remove;
+};
+struct TagPlanInput;
+
 // Any one write of the proposal, for a conflict's choices.
 using EngineUpdateEdit = std::variant<TrackToAdd, TrackToRemove, PlaylistCreate, PlaylistRename, PlaylistDelete,
-                                      MembershipEdit, MetadataEdit, CueEdit, AnalysisEdit, CueGridMoveEdit>;
+                                      MembershipEdit, MetadataEdit, CueEdit, AnalysisEdit, CueGridMoveEdit, TagEdit>;
 
 // Something the planner cannot decide. Each choice is what staging it
 // writes; an empty choice writes nothing (Engine keeps what it has).
@@ -585,6 +613,9 @@ struct EngineUpdateProposal
     // Restores, Engine's cues over rekordbox's 0:00 ones and its empty
     // pads, and the fallback's writes onto rekordbox.
     std::vector<CueEdit> cuesToRekordbox;
+    // rekordbox's My Tags (#369), after the tracks to add and before the
+    // playlists to create.
+    std::vector<TagEdit> tags;
 
     std::vector<EngineUpdateConflict> conflicts;
     std::vector<EngineOwnItem> engineOwnKept;
@@ -764,6 +795,8 @@ struct EngineUpdateInput
     // domain::CatalogDamage::tracksUncounted).
     bool rekordboxTracksUncounted = false;
     bool rekordboxTracksMissing() const { return rekordboxTracksLeftOut > 0 || rekordboxTracksUncounted; }
+    // The My Tags of both sides (#369); null on a stick that has none.
+    std::shared_ptr<const TagPlanInput> tags;
 };
 
 // #361: Engine's playlist that holds tracks and playlists at once is a

@@ -1,0 +1,644 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// What Sync after Rekordbox Export plans for rekordbox's My Tags (#369,
+// domain/engine_tag_planning.hpp):
+//
+//  1. a first Sync: one row a tag, however many tracks; the second plans nothing
+//  2. a tag put on and taken off in rekordbox
+//  3. put in and taken out on the player: kept and listed, with no row
+//  4. renamed, moved, swapped; a category renamed; one of a swap alone
+//  5. deleted: ticked only while each of its tracks is a recorded one
+//  6. a save cut off: asked, never ticked, and what is left reads as the player's
+//  7. a tag the player no longer has: asked
+//  8. tags that did not read, a vocabulary the two files do not agree on
+//  9. declined, and changed since
+// 10. what the ticked rows write
+// 11. what is recorded of a difference that stays
+// 12. the three real exports, through application::engineTagInput()
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "application/use_cases/plan_engine_tags.hpp"
+#include "application/use_cases/plan_engine_update.hpp"
+#include "domain/engine_tag_planning.hpp"
+#include "domain/engine_tag_tree.hpp"
+#include "domain/engine_update_planning.hpp"
+#include "domain/my_tags.hpp"
+#include "domain/recorded_my_tags.hpp"
+#include "domain/rekordbox_baseline.hpp"
+#include "domain/track.hpp"
+#include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/onelibrary/onelibrary_reader.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "scratch_path.hpp"
+
+using namespace seabass;
+using namespace seabass::domain;
+namespace fs = std::filesystem;
+
+namespace
+{
+
+void require(bool ok, const std::string &what)
+{
+    if (!ok) {
+        std::cerr << "FAIL: " << what << "\n";
+        std::exit(1);
+    }
+}
+
+const MyTagName House{"Genre", "House"};
+const MyTagName Techno{"Genre", "Techno"};
+const MyTagName Peak{"Mood", "Peak"};
+using Names = std::set<MyTagName>;
+
+// A stick: rekordbox's tags by id, and what each side and the record have.
+struct Stick
+{
+    std::map<std::uint32_t, std::string> categories = {{1, "Genre"}, {2, "Mood"}};
+    std::map<std::uint32_t, std::pair<std::uint32_t, std::string>> tags = {
+        {10, {1, "House"}}, {11, {1, "Techno"}}, {20, {2, "Peak"}}};
+    std::map<std::string, std::set<std::uint32_t>> rekordbox;  // by path
+    std::set<std::string> unread;
+    std::set<std::string> notInEngine;
+    std::map<MyTagName, std::set<std::string>> engine;  // the marked playlists, by the names there
+    std::set<std::string> engineCategories;             // more than those need
+    RecordedMyTags recorded;
+    std::map<std::string, std::string> declined;
+    bool sameInOneLibrary = true;
+
+    static std::int64_t idOf(const std::string &path) { return 100 + path.back(); }
+
+    std::shared_ptr<MyTagVocabulary> vocabulary() const
+    {
+        auto out = std::make_shared<MyTagVocabulary>();
+        for (const auto &[id, name] : categories) {
+            out->categories.push_back({id, name});
+        }
+        for (const auto &[id, tag] : tags) {
+            out->tags.push_back({id, tag.first, categories.at(tag.first), tag.second});
+        }
+        return out;
+    }
+
+    TagPlanInput input() const
+    {
+        TagPlanInput in;
+        const auto now = vocabulary();
+        in.exportExt = now;
+        auto other = std::make_shared<MyTagVocabulary>(*now);
+        if (!sameInOneLibrary) {
+            other->tags.pop_back();
+        }
+        in.oneLibrary = other;
+        std::int64_t place = 0;
+        for (const auto &[path, ids] : rekordbox) {
+            TagPlanInput::File file;
+            file.path = path;
+            file.pathKey = path;
+            file.filePath = "/stick/" + path;
+            file.title = "Title of " + path;
+            file.place = ++place;
+            if (!notInEngine.contains(path)) {
+                file.engineId = idOf(path);
+                file.engineFile = file.filePath;
+            }
+            file.tags.state = unread.contains(path) ? MyTags::State::Unread : MyTags::State::Read;
+            file.tags.vocabulary = now;
+            for (const std::uint32_t id : ids) {
+                file.tags.tags.push_back(*now->find(id));
+            }
+            in.files.push_back(std::move(file));
+        }
+        if (!engine.empty() || !engineCategories.empty()) {
+            using Role = EngineTagList::Role;
+            in.lists.push_back({Role::Root, 1, 0, "My Tags", {}});
+            std::map<std::string, std::int64_t> folder;
+            std::int64_t next = 2;
+            const auto category = [&](const std::string &name) {
+                if (!folder.contains(name)) {
+                    folder[name] = next;
+                    in.lists.push_back({Role::Category, next++, 1, name, {name, {}}});
+                }
+                return folder[name];
+            };
+            for (const auto &name : engineCategories) {
+                category(name);
+            }
+            for (const auto &[tag, paths] : engine) {
+                const std::int64_t parent = category(tag.category);
+                in.lists.push_back({Role::Tag, next, parent, tag.name, tag});
+                auto &members = in.members[next++];
+                for (const auto &path : paths) {
+                    members.insert(idOf(path));
+                }
+            }
+        }
+        in.recorded = recorded;
+        in.declined = declined;
+        return in;
+    }
+
+    EngineUpdateProposal plan() const
+    {
+        EngineUpdateProposal proposal;
+        planEngineTags(input(), proposal);
+        return proposal;
+    }
+
+    // Both sides as they are, recorded as a Sync does.
+    void record()
+    {
+        const TagsToRecord now = tagsToRecordAfter(input());
+        recorded.recorded = true;
+        recorded.interrupted = false;
+        recorded.tagsOf = now.agreed;
+        if (now.vocabulary) {
+            recorded.vocabulary = *now.vocabulary;
+        }
+    }
+
+    // As EngineTagTreeChange has it done, by hand.
+    void write(const TagTreeWork &work)
+    {
+        std::map<MyTagName, std::set<std::string>> next;
+        const auto listed = [](const auto &list, const auto &value) { return std::find(list.begin(), list.end(), value) != list.end(); };
+        for (const auto &[tag, paths] : engine) {
+            if (listed(work.tree.deletedTags, tag)) {
+                continue;
+            }
+            MyTagName name = tag;
+            for (const auto &[from, to] : work.tree.renamedCategories) {
+                if (tag.category == from) {
+                    name.category = to;
+                }
+            }
+            for (const auto &[from, to] : work.tree.renamedTags) {
+                if (tag == from) {
+                    name = to;
+                }
+            }
+            require(next.emplace(name, paths).second, "no two playlists of one name");
+        }
+        for (const auto &tag : work.tree.tags) {
+            next[tag];
+        }
+        for (const auto &[tag, member] : work.add) {
+            require(next.contains(tag), "a track goes into a playlist that is there");
+            next[tag].insert(member.pathKey);
+        }
+        for (const auto &[tag, member] : work.remove) {
+            next.at(tag).erase(member.pathKey);
+        }
+        engine = next;
+    }
+
+    std::optional<TagTreeWork> work(const EngineUpdateProposal &proposal, bool answers = false) const
+    {
+        std::vector<const TagEdit *> ticked;
+        for (const auto &edit : proposal.tags) {
+            ticked.push_back(&edit);
+        }
+        for (const auto &conflict : proposal.conflicts) {
+            for (const auto &edit : conflict.rekordboxChoice) {
+                if (answers) {
+                    ticked.push_back(&std::get<TagEdit>(edit));
+                }
+            }
+        }
+        return tagTreeWork(input(), ticked, {}, false);
+    }
+
+    // Every row ticked, and every question answered with rekordbox's side.
+    void sync()
+    {
+        const auto proposal = plan();
+        if (const auto todo = work(proposal, true)) {
+            write(*todo);
+        }
+        record();
+    }
+};
+
+// Three tracks; a and b House, b Techno too; synced once.
+Stick synced()
+{
+    Stick stick;
+    stick.rekordbox = {{"a", {10}}, {"b", {10, 11}}, {"c", {}}};
+    stick.sync();
+    return stick;
+}
+
+bool nothing(const EngineUpdateProposal &proposal)
+{
+    return proposal.empty() && proposal.engineOwnKept.empty() && proposal.declinedBefore == 0;
+}
+
+void firstSync()
+{
+    Stick stick;
+    stick.rekordbox = {{"a", {10}}, {"b", {10, 11}}, {"c", {}}};
+    const auto proposal = stick.plan();
+    require(proposal.tags.size() == 2 && proposal.conflicts.empty() && proposal.engineOwnKept.empty(),
+            "1: a row for each tag that has a track");
+    const TagEdit &house = proposal.tags.front();
+    require(house.tag == House && house.make && house.add.size() == 2 && house.header.checkedByDefault, "1: House, ticked");
+    require(tagShown(house.tag) == "My Tags/Genre/House" && tagEditSummary(house) == "new playlist, 2 tracks added",
+            "1: as shown: " + tagEditSummary(house));
+    require(isTagItemKey(house.header.key) && !parseItemKey(house.header.key), "1: a key the record keeps no value for");
+    stick.sync();
+    require(stick.engine == std::map<MyTagName, std::set<std::string>>{{House, {"a", "b"}}, {Techno, {"b"}}}, "1: in Engine");
+    require(stick.recorded.tagsOf == std::map<std::string, Names>{{"a", {House}}, {"b", {House, Techno}}, {"c", {}}},
+            "1: recorded");
+    require(nothing(stick.plan()), "1: and then nothing");
+}
+
+void changedInRekordbox()
+{
+    Stick stick = synced();
+    stick.rekordbox = {{"a", {}}, {"b", {10}}, {"c", {10, 20}}};
+    const auto proposal = stick.plan();
+    require(proposal.tags.size() == 3 && proposal.conflicts.empty() && proposal.engineOwnKept.empty(), "2: three rows");
+    require(proposal.tags[0].tag == House && tagEditSummary(proposal.tags[0]) == "1 track added, 1 track taken out", "2: House");
+    require(proposal.tags[1].tag == Techno && tagEditSummary(proposal.tags[1]) == "1 track taken out", "2: Techno");
+    stick.sync();
+    require(stick.engine == std::map<MyTagName, std::set<std::string>>{{House, {"b", "c"}}, {Techno, {}}, {Peak, {"c"}}},
+            "2: a playlist without tracks stays");
+    require(nothing(stick.plan()), "2: and then nothing");
+}
+
+void changedOnThePlayer()
+{
+    Stick stick = synced();
+    stick.engine[House] = {"a", "c"};  // c put in, b taken out
+    for (int round = 0; round < 2; ++round) {
+        const auto proposal = stick.plan();
+        require(proposal.empty() && proposal.engineOwnKept.size() == 1, "3: listed, nothing to write");
+        const EngineOwnItem &own = proposal.engineOwnKept.front();
+        require(own.playlistPath == "My Tags/Genre/House" && own.trackCount == 2
+                    && own.header.reasonText.find("1 track put in, 1 track taken out") != std::string::npos,
+                "3: one row: " + own.header.reasonText);
+        stick.sync();
+        require(stick.engine[House] == std::set<std::string>{"a", "c"}, "3: kept");
+    }
+    // rekordbox comes to say the same: agreed from then on.
+    stick.rekordbox = {{"a", {10}}, {"b", {11}}, {"c", {10}}};
+    require(nothing(stick.plan()), "3: the same on both sides");
+    // A track rekordbox does not have.
+    stick.engine[House].insert("z");
+    require(stick.plan().engineOwnKept.size() == 1 && stick.plan().empty(), "3: a track of Engine's own");
+    // One rekordbox deleted leaves with its own row.
+    Stick deleted = synced();
+    deleted.rekordbox.erase("a");
+    TagPlanInput in = deleted.input();
+    in.removedFromRekordbox[Stick::idOf("a")] = {House};
+    EngineUpdateProposal proposal;
+    planEngineTags(in, proposal);
+    require(nothing(proposal), "3: a track rekordbox deleted is not the player's");
+}
+
+void renamed()
+{
+    Stick stick = synced();
+    stick.tags[10].second = "Deep House";
+    auto proposal = stick.plan();
+    require(proposal.tags.size() == 1 && tagEditSummary(proposal.tags[0]) == "renamed from \"House\"", "4: a rename alone");
+    // Left out: offered again, never as another tag.
+    Stick left = stick;
+    left.record();
+    require(left.plan().tags.size() == 1 && left.plan().tags[0].renamedFrom == House && left.plan().engineOwnKept.empty(),
+            "4: left out, offered again");
+    stick.sync();
+    require(stick.engine.contains({"Genre", "Deep House"}) && !stick.engine.contains(House) && nothing(stick.plan()),
+            "4: renamed");
+
+    stick = synced();
+    stick.tags[10].first = 2;
+    require(tagEditSummary(stick.plan().tags.at(0)) == "renamed from \"Genre/House\"", "4: moved to another category");
+    stick.sync();
+    require(stick.engine.contains({"Mood", "House"}) && nothing(stick.plan()), "4: moved");
+
+    stick = synced();
+    std::swap(stick.tags[10].second, stick.tags[11].second);
+    proposal = stick.plan();
+    require(proposal.tags.size() == 2 && proposal.tags[0].header.dependsOn == std::vector<std::string>{proposal.tags[1].header.key}
+                && proposal.tags[1].header.dependsOn == std::vector<std::string>{proposal.tags[0].header.key},
+            "4: a swap needs both");
+    require(!tagTreeWork(stick.input(), {&proposal.tags[0]}, {}, false), "4: one of a swap alone writes nothing");
+    stick.sync();
+    require(stick.engine[Techno] == std::set<std::string>{"a", "b"} && stick.engine[House] == std::set<std::string>{"b"}
+                && nothing(stick.plan()),
+            "4: swapped");
+
+    stick = synced();
+    stick.categories[1] = "Style";
+    stick.rekordbox["c"] = {10};
+    proposal = stick.plan();
+    require(proposal.tags.size() == 2 && proposal.tags[0].category && tagEditSummary(proposal.tags[0]) == "renamed from \"Genre\""
+                && proposal.tags[1].header.dependsOn == std::vector<std::string>{proposal.tags[0].header.key}
+                && !proposal.tags[1].renamedFrom,
+            "4: a category is one row, and its tags' rows need it");
+    const auto alone = tagTreeWork(stick.input(), {&proposal.tags[1]}, {}, false);
+    require(alone && alone->add.size() == 1 && alone->add[0].first == House, "4: without it, by the name Engine has");
+    stick.sync();
+    require(stick.engine[(MyTagName{"Style", "House"})] == std::set<std::string>{"a", "b", "c"} && nothing(stick.plan()),
+            "4: the category renamed");
+}
+
+void deleted()
+{
+    Stick stick = synced();
+    stick.tags.erase(10);
+    stick.rekordbox = {{"a", {}}, {"b", {11}}, {"c", {}}};
+    auto proposal = stick.plan();
+    require(proposal.tags.size() == 1 && proposal.tags[0].deletes && proposal.tags[0].tag == House && proposal.conflicts.empty(),
+            "5: its tracks are the recorded ones: ticked");
+    require(tagEditSummary(proposal.tags[0]) == "playlist deleted, with 2 tracks in it", "5: as shown");
+    Stick more = stick;
+    more.engine[House].insert("c");
+    proposal = more.plan();
+    require(proposal.tags.empty() && proposal.conflicts.size() == 1 && !proposal.conflicts[0].header.checkedByDefault
+                && proposal.conflicts[0].rekordboxChoice.size() == 1 && proposal.conflicts[0].engineChoice.empty(),
+            "5: one put in on the player: asked");
+    more.record();  // kept in Engine
+    require(more.plan().conflicts.size() == 1, "5: and asked again, not deleted unasked");
+    stick.sync();
+    require(!stick.engine.contains(House) && nothing(stick.plan()), "5: deleted");
+
+    // Another tag takes the name: the old playlist goes first.
+    stick = synced();
+    stick.tags = {{11, {1, "House"}}, {20, {2, "Peak"}}};
+    stick.rekordbox = {{"a", {11}}, {"b", {11}}, {"c", {}}};
+    proposal = stick.plan();
+    require(proposal.tags.size() == 2 && proposal.tags[0].header.dependsOn == std::vector<std::string>{deletedTagItemKey(House)}
+                && proposal.tags[0].add.size() == 1 && proposal.engineOwnKept.empty(),
+            "5: needs the other's deletion, and a track that had that one is new to this one");
+    stick.sync();
+    require(stick.engine == std::map<MyTagName, std::set<std::string>>{{House, {"a", "b"}}} && nothing(stick.plan()), "5: took its name");
+
+    // The last tag of a category takes the folder along.
+    stick = synced();
+    stick.tags = {{20, {2, "Peak"}}};
+    stick.categories = {{2, "Mood"}};
+    stick.rekordbox = {{"a", {}}, {"b", {}}, {"c", {}}};
+    const auto work = stick.work(stick.plan());
+    require(work && work->tree.deletedTags.size() == 2 && work->tree.deletedCategories == std::vector<std::string>{"Genre"}
+                && work->tree.categories.empty(),
+            "5: the empty category goes too");
+}
+
+void cutOff()
+{
+    Stick stick = synced();
+    stick.recorded.interrupted = true;
+    require(nothing(stick.plan()), "6: nothing differs, nothing to ask");
+    stick.engine[House] = {"a", "c"};
+    stick.rekordbox["a"] = {10, 11};
+    const auto proposal = stick.plan();
+    require(proposal.tags.empty() && proposal.conflicts.size() == 2 && proposal.engineOwnKept.empty(), "6: a question a tag");
+    require(tagEditSummary(std::get<TagEdit>(proposal.conflicts[0].rekordboxChoice[0])) == "1 track added, 1 track taken out",
+            "6: with everything that differs");
+    stick.record();
+    const auto next = stick.plan();
+    require(next.empty() && next.engineOwnKept.size() == 2, "6: left as it is, it is the player's from then on");
+}
+
+void lostOnThePlayer()
+{
+    Stick stick = synced();
+    stick.engine.erase(House);
+    const auto proposal = stick.plan();
+    require(proposal.tags.empty() && proposal.conflicts.size() == 1
+                && std::get<TagEdit>(proposal.conflicts[0].rekordboxChoice[0]).make,
+            "7: asked whether to make it again");
+    stick.declined[proposal.conflicts[0].header.key] = proposal.conflicts[0].header.rekordboxState;
+    stick.record();
+    require(stick.plan().empty() && stick.plan().declinedBefore == 1, "7: and not again once left out");
+    stick.engine.clear();
+    stick.declined.clear();
+    require(stick.plan().tags.size() == 2 && stick.plan().conflicts.empty(), "7: with no tree at all, as at first");
+}
+
+void notRead()
+{
+    Stick stick = synced();
+    stick.unread = {"a"};
+    stick.rekordbox["a"] = {11};
+    require(nothing(stick.plan()), "8: nothing for a track whose tags did not read");
+    require(!tagsToRecordAfter(stick.input()).agreed.contains("a"), "8: nor recorded");
+
+    stick = synced();
+    stick.sameInOneLibrary = false;
+    stick.tags.erase(10);
+    stick.rekordbox = {{"a", {}}, {"b", {11}}, {"c", {}}};
+    const auto proposal = stick.plan();
+    require(std::none_of(proposal.tags.begin(), proposal.tags.end(), [](const TagEdit &e) { return e.deletes || e.renamedFrom; })
+                && !tagsToRecordAfter(stick.input()).vocabulary,
+            "8: nothing is renamed or deleted on names the two files do not agree on");
+
+    TagPlanInput in = stick.input();
+    in.cannot = "The marks did not read";
+    EngineUpdateProposal refused;
+    planEngineTags(in, refused);
+    require(refused.tags.empty() && refused.conflicts.size() == 1 && refused.conflicts[0].rekordboxChoice.empty()
+                && refused.conflicts[0].header.reasonText == in.cannot,
+            "8: said, and nothing planned");
+}
+
+void declinedBefore()
+{
+    Stick stick = synced();
+    stick.rekordbox["c"] = {10};
+    const auto proposal = stick.plan();
+    stick.declined[proposal.tags.at(0).header.key] = proposal.tags[0].header.rekordboxState;
+    stick.record();
+    require(stick.plan().empty() && stick.plan().declinedBefore == 1
+                && stick.plan().declinedSuppressed == std::vector<std::string>{tagItemKey(House)},
+            "9: left out");
+    stick.rekordbox["b"] = {11};
+    require(stick.plan().tags.size() == 1, "9: offered again once the tag changed");
+}
+
+void written()
+{
+    Stick stick;
+    stick.rekordbox = {{"a", {10}}, {"b", {11}}};
+    stick.notInEngine = {"a"};
+    const auto proposal = stick.plan();
+    std::vector<const TagEdit *> all;
+    for (const auto &edit : proposal.tags) {
+        all.push_back(&edit);
+    }
+    auto work = tagTreeWork(stick.input(), all, {}, false);
+    require(work && work->add.size() == 1 && work->tree.tags == std::vector<MyTagName>{Techno},
+            "10: a track that stays out is left out, and its tag gets no empty playlist");
+    work = tagTreeWork(stick.input(), all, {"a"}, false);
+    require(work && work->add.size() == 2 && work->tree.tags.size() == 2, "10: one that comes is put in");
+    require(!tagTreeWork(stick.input(), {}, {}, true), "10: nothing ticked, no tree: nothing");
+
+    stick = synced();
+    TagPlanInput in = stick.input();
+    in.rekordboxTopTitles = {"My Tags"};
+    require(!tagTreeWork(in, {}, {}, false), "10: no playlist to make: the folder keeps its name");
+    work = tagTreeWork(in, {}, {}, true);
+    require(work && work->tree.categories == std::vector<std::string>{"Genre"} && work->add.empty(),
+            "10: gives way to rekordbox's own playlist of that name");
+}
+
+void recordedOfWhatStays()
+{
+    Stick stick = synced();
+    stick.engine[House] = {"a"};     // b taken out on the player
+    stick.rekordbox["c"] = {10};     // put on in rekordbox, not ticked
+    stick.engine[Techno] = {"a", "b"};  // a put in on the player
+    stick.record();
+    require(stick.recorded.tagsOf == std::map<std::string, Names>{{"a", {House}}, {"b", {House, Techno}}, {"c", {}}},
+            "11: what was agreed before, tag by tag");
+    const auto proposal = stick.plan();
+    require(proposal.tags.size() == 1 && proposal.tags[0].add.size() == 1 && proposal.engineOwnKept.size() == 2,
+            "11: each still told for what it is");
+}
+
+void realExports(const fs::path &fixture)
+{
+    const auto readExport = [&](int number) {
+        const fs::path stick = seabass::testing::scratchRoot() / ("tag-planning-" + std::to_string(number));
+        fs::remove_all(stick);
+        fs::create_directories(stick);
+        fs::copy(fixture / ("export" + std::to_string(number)) / "PIONEER", stick / "PIONEER", fs::copy_options::recursive);
+        return stick;
+    };
+    const auto inputOf = [&](const fs::path &stick, application::EngineUpdateStickFacts &facts, std::vector<Track> engine) {
+        const std::string pioneer = pathToUtf8(stick / "PIONEER");
+        facts.stickRoot = pathToUtf8(stick);
+        facts.tags.readOneLibrary = [pioneer] {
+            return infrastructure::onelibrary::OneLibraryReader(pioneer, infrastructure::ReadFor::Writing).readTracks();
+        };
+        auto rekordbox = infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readTracks();
+        application::settleEngineUpdateTrackKeys(rekordbox, engine, facts);
+        return application::engineTagInput(rekordbox, engine, facts);
+    };
+    const MyTagName eighteen{"Ca01x", "Ta18x"};
+    const MyTagName fifteen{"Ca01x", "Tag 015"};
+    const MyTagName nine{"Ca04xxx", "Ta09x"};
+    const MyTagName nineNow{"Ca04xxx", "Tag 009"};
+
+    application::EngineUpdateStickFacts first;
+    const auto one = inputOf(readExport(1), first, {});
+    require(one && one->files.size() == 3 && TagNames(*one).known() && TagNames(*one).tags().size() == 27, "12: export 1 reads");
+    EngineUpdateProposal proposal;
+    planEngineTags(*one, proposal);
+    std::map<MyTagName, std::size_t> adds;
+    for (const auto &edit : proposal.tags) {
+        adds[edit.tag] = edit.add.size();
+        require(edit.make && edit.add.front().newInEngine, "12: all of it new");
+    }
+    require(adds == std::map<MyTagName, std::size_t>{{eighteen, 2}, {fifteen, 1}, {nine, 1}} && proposal.conflicts.empty(),
+            "12: three tags of 27 have tracks");
+
+    // Synced, then export 3: track 2 gets tag 9, which is renamed, and 3 has
+    // none any more.
+    const fs::path third = readExport(3);
+    std::vector<Track> engine;
+    application::EngineUpdateStickFacts facts;
+    facts.baseline.emplace();
+    std::int64_t id = 0;
+    std::map<std::string, std::int64_t> idOf;
+    for (const auto &file : one->files) {
+        Track row;
+        row.format = "engine";
+        row.sourceId = std::to_string(++id);
+        row.filePath = pathToUtf8(third / pathFromUtf8(file.path));
+        engine.push_back(row);
+        idOf[file.path] = id;
+        BaselineTrack recorded;
+        recorded.stickRelativePath = file.path;
+        facts.baseline->tracks.push_back(recorded);
+    }
+    TagPlanInput after = *one;
+    for (auto &file : after.files) {
+        file.engineId = idOf.at(file.path);
+    }
+    using Role = EngineTagList::Role;
+    after.lists = {{Role::Root, 1, 0, "My Tags", {}},
+                   {Role::Category, 2, 1, "Ca01x", {"Ca01x", {}}},
+                   {Role::Category, 3, 1, "Ca04xxx", {"Ca04xxx", {}}},
+                   {Role::Tag, 4, 2, "Ta18x", eighteen},
+                   {Role::Tag, 5, 2, "Tag 015", fifteen},
+                   {Role::Tag, 6, 3, "Ta09x", nine}};
+    for (const auto &file : after.files) {
+        for (const auto &tag : file.tags.tags) {
+            for (const auto &list : after.lists) {
+                if (list.role == Role::Tag && list.tag == MyTagName{tag.category, tag.name}) {
+                    after.members[list.id].insert(file.engineId);
+                }
+            }
+        }
+    }
+    const TagsToRecord record = tagsToRecordAfter(after);
+    require(record.agreed.size() == 3 && record.vocabulary && record.vocabulary->size() == 31, "12: recorded whole");
+    facts.tags.recorded = {true, false, record.agreed, *record.vocabulary};
+    facts.tags.lists = after.lists;
+    facts.tags.members = after.members;
+    const auto now = inputOf(third, facts, engine);
+    require(now && now->files.size() == 3
+                && std::all_of(now->files.begin(), now->files.end(), [](const auto &file) { return file.engineId != 0; }),
+            "12: each file with its row");
+    proposal = {};
+    planEngineTags(*now, proposal);
+    require(proposal.conflicts.empty() && proposal.engineOwnKept.empty() && proposal.tags.size() == 2, "12: two rows");
+    for (const auto &edit : proposal.tags) {
+        if (edit.tag == nineNow) {
+            require(edit.renamedFrom == nine && edit.add.size() == 1 && edit.remove.empty(), "12: renamed, and on one more");
+        } else {
+            require(edit.tag == fifteen && edit.add.empty() && edit.remove.size() == 1, "12: off the third track");
+        }
+    }
+
+    // No tag anywhere and nothing recorded: nothing to plan, or to read.
+    std::vector<Track> plain(1);
+    plain[0].filePath = pathToUtf8(third / "Contents" / "x.mp3");
+    plain[0].myTags.state = MyTags::State::Read;
+    application::EngineUpdateStickFacts none;
+    none.stickRoot = pathToUtf8(third);
+    none.tags.readOneLibrary = []() -> std::vector<Track> { require(false, "12: OneLibrary read for nothing"); return {}; };
+    require(!application::engineTagInput(plain, {}, none), "12: a stick without tags");
+}
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    if (argc < 2) {
+        std::cerr << "usage: engine_tag_planning_test <tests/fixtures/mytags>\n";
+        return 2;
+    }
+    firstSync();
+    changedInRekordbox();
+    changedOnThePlayer();
+    renamed();
+    deleted();
+    cutOff();
+    lostOnThePlayer();
+    notRead();
+    declinedBefore();
+    written();
+    recordedOfWhatStays();
+    realExports(pathFromUtf8(argv[1]));
+    std::cout << "engine_tag_planning_test: ok\n";
+    return 0;
+}

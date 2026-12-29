@@ -153,7 +153,7 @@ public:
     {
         Section section = Section::Playlists;
         // createPlaylist, createFolder, renamePlaylist, deletePlaylist,
-        // deleteFolder, addTrack, removeTrack, addMember, removeMember,
+        // deleteFolder, myTag, addTrack, removeTrack, addMember, removeMember,
         // rating, comment, cues, conflict, kept, notAdded.
         QString kind;
         // The planner's; an answer's rows carry the conflict's key (but

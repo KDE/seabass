@@ -36,44 +36,64 @@ struct Library
     std::vector<EngineListRow> rows;
 };
 
-// The Playlist rows of the m.db under `databaseRoot`, opened as it is and
-// read-only.
-Library readLibrary(const std::string &databaseRoot)
+using DatabaseHandle = std::unique_ptr<sqlite3, decltype(&sqlite3_close)>;
+
+// The m.db under a databaseRoot, opened as it is and read-only.
+class LibraryRead
 {
-    const std::string file = pathToUtf8(pathFromUtf8(databaseRoot) / "Database2" / "m.db");
-    sqlite3 *handle = nullptr;
-    const int opened = sqlite3_open_v2(file.c_str(), &handle, SQLITE_OPEN_READONLY, nullptr);
-    const std::unique_ptr<sqlite3, decltype(&sqlite3_close)> db(handle, &sqlite3_close);
-    const auto fail = [&]() -> std::runtime_error {
-        return std::runtime_error("engine: could not read the playlists in " + file + ": "
-                                  + (db ? sqlite3_errmsg(db.get()) : "out of memory"));
-    };
-    if (opened != SQLITE_OK) {
-        throw fail();
+public:
+    explicit LibraryRead(const std::string &databaseRoot)
+        : m_file(pathToUtf8(pathFromUtf8(databaseRoot) / "Database2" / "m.db"))
+    {
+        sqlite3 *handle = nullptr;
+        const int opened = sqlite3_open_v2(m_file.c_str(), &handle, SQLITE_OPEN_READONLY, nullptr);
+        m_db.reset(handle);
+        if (opened != SQLITE_OK) {
+            throw failure();
+        }
+        sqlite3_busy_timeout(m_db.get(), 5000);
     }
-    sqlite3_busy_timeout(db.get(), 5000);
-    const auto each = [&](const char *sql, const auto &row) {
+
+    template<typename Row>
+    void each(const char *sql, const Row &row) const
+    {
         sqlite3_stmt *prepared = nullptr;
-        const int ready = sqlite3_prepare_v2(db.get(), sql, -1, &prepared, nullptr);
+        const int ready = sqlite3_prepare_v2(m_db.get(), sql, -1, &prepared, nullptr);
         const std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> stmt(prepared, &sqlite3_finalize);
         if (ready != SQLITE_OK) {
-            throw fail();
+            throw failure();
         }
         int step = SQLITE_ROW;
         while ((step = sqlite3_step(stmt.get())) == SQLITE_ROW) {
             row(stmt.get());
         }
         if (step != SQLITE_DONE) {
-            throw fail();
+            throw failure();
         }
-    };
+    }
+
+private:
+    std::runtime_error failure() const
+    {
+        return std::runtime_error("engine: could not read the playlists in " + m_file + ": "
+                                  + (m_db ? sqlite3_errmsg(m_db.get()) : "out of memory"));
+    }
+
+    std::string m_file;
+    DatabaseHandle m_db{nullptr, &sqlite3_close};
+};
+
+// Its uuid and its Playlist rows.
+Library readLibrary(const std::string &databaseRoot)
+{
+    const LibraryRead read(databaseRoot);
     const auto text = [](sqlite3_stmt *stmt, int column) {
         const auto *t = reinterpret_cast<const char *>(sqlite3_column_text(stmt, column));
         return std::string(t ? t : "");
     };
     Library library;
-    each("SELECT uuid FROM Information LIMIT 1;", [&](sqlite3_stmt *stmt) { library.uuid = text(stmt, 0); });
-    each("SELECT id, parentListId, title FROM Playlist;", [&](sqlite3_stmt *stmt) {
+    read.each("SELECT uuid FROM Information LIMIT 1;", [&](sqlite3_stmt *stmt) { library.uuid = text(stmt, 0); });
+    read.each("SELECT id, parentListId, title FROM Playlist;", [&](sqlite3_stmt *stmt) {
         library.rows.push_back({sqlite3_column_int64(stmt, 0), sqlite3_column_int64(stmt, 1), text(stmt, 2)});
     });
     return library;
@@ -476,6 +496,25 @@ std::vector<EngineTagList> engineTagListsNow(const domain::EngineTagMarks &marks
         *libraryUuid = library.uuid;
     }
     return domain::tagListsThatCount(marks, library.uuid, library.rows);
+}
+
+std::map<std::int64_t, std::set<std::int64_t>> engineTagMembers(const std::vector<EngineTagList> &lists,
+                                                                const std::string &databaseRoot)
+{
+    std::map<std::int64_t, std::set<std::int64_t>> out;
+    for (const EngineTagList &list : lists) {
+        if (list.role == EngineTagList::Role::Tag) {
+            out[list.id];
+        }
+    }
+    if (!out.empty()) {
+        LibraryRead(databaseRoot).each("SELECT listId, trackId FROM PlaylistEntity;", [&](sqlite3_stmt *stmt) {
+            if (const auto list = out.find(sqlite3_column_int64(stmt, 0)); list != out.end()) {
+                list->second.insert(sqlite3_column_int64(stmt, 1));
+            }
+        });
+    }
+    return out;
 }
 
 EngineTagTreeWritten writeEngineTagTree(const std::string &databaseRoot, std::vector<EngineTagList> lists,

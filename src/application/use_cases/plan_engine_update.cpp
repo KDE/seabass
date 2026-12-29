@@ -346,6 +346,7 @@ domain::EngineUpdateInput buildEngineUpdateInput(std::vector<domain::Track> reko
         }
     }
     in.deletionNotes = facts.deletionNotes;
+    in.tags = engineTagInput(rekordbox, engine, facts);
     in.rekordbox = std::move(rekordbox);
     in.engine = std::move(engine);
     in.rekordboxPlaylists = std::move(facts.rekordboxPlaylists);

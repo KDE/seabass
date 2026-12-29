@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -31,6 +32,7 @@
 #include "application/use_cases/plan_engine_update.hpp"
 #include "application/use_cases/summarize_engine_update.hpp"
 #include "domain/cue_tolerance.hpp"
+#include "domain/engine_tag_planning.hpp"
 #include "domain/engine_update_planning.hpp"
 #include "domain/metadata_restore.hpp"
 #include "domain/rekordbox_baseline.hpp"
@@ -41,11 +43,13 @@
 #include "gui/edit/changes/copy_analysis_change.hpp"
 #include "gui/edit/changes/engine_membership_change.hpp"
 #include "gui/edit/changes/engine_playlist_changes.hpp"
+#include "gui/edit/changes/engine_tag_tree_change.hpp"
 #include "gui/edit/changes/owned_change.hpp"
 #include "gui/edit/changes/record_rekordbox_baseline_change.hpp"
 #include "gui/edit/changes/remove_engine_track_change.hpp"
 #include "gui/edit/changes/restore_metadata_change.hpp"
 #include "gui/edit/changes/sync_plan_change.hpp"
+#include "gui/edit/engine_tag_staging.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/pending_change.hpp"
 #include "gui/edit/rekordbox_baseline_ledger.hpp"
@@ -130,6 +134,8 @@ struct RekordboxExportSyncAnalysis
     // Engine's playlists as read, by path, to the keys of the paired
     // tracks in them: who brought an entry (#559, settleItemOrigins).
     std::map<std::string, std::set<std::string>> engineMembers;
+    // The My Tags of both sides (#369), as planned; null without any.
+    std::shared_ptr<const domain::TagPlanInput> tags;
     // The grids and waveforms the save's rider leaves to an answer (#136),
     // by rekordbox track id: the ones the record says were answered with
     // Engine's side, unchanged since (not asked), and the ones asked again
@@ -1064,6 +1070,7 @@ RekordboxExportSyncAnalysis runAnalysis(const QString &rekordboxPath, const QStr
             return baselineStickRelativePath(root, filePath);
         };
         input.pathKeyOf = result.pathKeyOf;
+        result.tags = input.tags;
         input.rekordboxTracksLeftOut = rekordboxRead.damage.tracksLeftOut;
         input.rekordboxTracksUncounted = rekordboxRead.damage.tracksUncounted;
         result.rekordboxTracksLeftOut = rekordboxRead.damage.tracksLeftOut;
@@ -1245,7 +1252,8 @@ RecordPlan recordPlanOf(const std::vector<Row> &rows, const RekordboxExportSyncA
                 // The one question about the genres nothing recorded,
                 // track by track (each its own key and both its genres), so
                 // a genre changed later brings back that track alone.
-                if (domain::isGenreItemKey(conflict->header.key)) {
+                // A My Tag's (#369) likewise.
+                if (domain::isGenreItemKey(conflict->header.key) || domain::isTagItemKey(conflict->header.key)) {
                     if (emptyAnswer && !answeredByARow.count(row.uid)) {
                         if (conflict->header.key == domain::UnrecordedGenresItemKey) {
                             for (const auto &edit : conflict->rekordboxChoice) {
@@ -2384,7 +2392,7 @@ void RekordboxExportSyncController::stageNow()
 
     // The ticked rows by what they are, in the model's order.
     std::vector<std::size_t> creates, adds, renames, members, metadataToEngine, cuesToEngine, deletes, removals,
-        restoresMetadata, restoresCues, analysisAnswers, cueMoves;
+        restoresMetadata, restoresCues, analysisAnswers, cueMoves, tags;
     for (std::size_t i = 0; i < rows.size(); ++i) {
         const Row &row = rows[i];
         if (!RekordboxExportSyncListModel::writable(row.section) || !row.included || !row.edit) {
@@ -2411,6 +2419,8 @@ void RekordboxExportSyncController::stageNow()
             analysisAnswers.push_back(i);
         } else if (std::holds_alternative<domain::CueGridMoveEdit>(edit)) {
             cueMoves.push_back(i);
+        } else if (std::holds_alternative<domain::TagEdit>(edit)) {
+            tags.push_back(i);
         }
     }
     // Parents first for creates, deepest first for deletes, whatever order
@@ -2433,6 +2443,37 @@ void RekordboxExportSyncController::stageNow()
     const QString rekordboxPath = m_rekordboxPath;
     const QString enginePath = m_enginePath;
     std::vector<Planned> planned;
+
+    const auto probe = metadataProbe();
+    const auto stageAdds = [&] {
+        for (std::size_t i : adds) {
+            const auto e = std::get<TrackToAdd>(*rows[i].edit);
+            planned.push_back({{i}, true, [enginePath, e, probe](int hint) -> std::unique_ptr<PendingChange> {
+                                   return std::make_unique<AddEngineTrackChange>(enginePath, e.rekordbox, probe, hint);
+                               }});
+        }
+    };
+    // The My Tags (#369) before every playlist: their folder gives up the name
+    // "My Tags" to one of rekordbox's. And after the tracks they hold, which
+    // then go first of all.
+    std::optional<EngineTagTreeChange::Edits> tagEdits;
+    if (analysis.tags) {
+        std::vector<const domain::TagEdit *> ticked;
+        for (std::size_t i : tags) {
+            ticked.push_back(&std::get<domain::TagEdit>(*rows[i].edit));
+        }
+        std::set<std::string> adding;
+        for (std::size_t i : adds) {
+            adding.insert(std::get<TrackToAdd>(*rows[i].edit).pathKey);
+        }
+        tagEdits = engineTagEdits(*analysis.tags, ticked, adding, !creates.empty() || !renames.empty());
+    }
+    if (tagEdits) {
+        stageAdds();
+        planned.push_back({tags, true, [enginePath, edits = *tagEdits](int hint) -> std::unique_ptr<PendingChange> {
+                               return std::make_unique<EngineTagTreeChange>(enginePath, edits, hint);
+                           }});
+    }
 
     // The plan's staging order: create playlists, add tracks, renames,
     // memberships, metadata, cues to Engine, playlist deletes, track
@@ -2548,12 +2589,8 @@ void RekordboxExportSyncController::stageNow()
     for (std::size_t i : creates) {
         stageCreate(i);
     }
-    const auto probe = metadataProbe();
-    for (std::size_t i : adds) {
-        const auto e = std::get<TrackToAdd>(*rows[i].edit);
-        planned.push_back({{i}, true, [enginePath, e, probe](int hint) -> std::unique_ptr<PendingChange> {
-                               return std::make_unique<AddEngineTrackChange>(enginePath, e.rekordbox, probe, hint);
-                           }});
+    if (!tagEdits) {
+        stageAdds();
     }
     for (std::size_t i : renames) {
         stageRenameOnce(i);
@@ -3047,6 +3084,9 @@ void RekordboxExportSyncController::stageNow()
     if (!analysisLeftOut.empty()) {
         recordChange = std::make_unique<AnalysisOffNoteChange>(std::move(recordChange), std::move(analysisLeftOut),
                                                                gridsOff, waveformsOff);
+    }
+    if (analysis.tags && analysis.tags->cannot.empty()) {
+        recordChange = recordingEngineTags(std::move(recordChange), analysis.tags, enginePath);
     }
     changes.push_back(std::move(recordChange));
 

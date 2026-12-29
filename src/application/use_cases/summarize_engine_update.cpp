@@ -52,7 +52,8 @@ bool hasLibraryRow(const domain::EngineUpdateProposal &p, bool (*counts)(const d
         return std::any_of(rows.begin(), rows.end(), [counts](const auto &row) { return counts(row.header); });
     };
     return libraryConflict || any(p.playlistsToCreate) || any(p.tracksToAdd) || any(p.playlistsToRename) || any(p.membership)
-        || any(p.metadataToEngine) || any(p.playlistsToDelete) || any(p.tracksToRemove) || any(p.restoresToRekordbox);
+        || any(p.metadataToEngine) || any(p.playlistsToDelete) || any(p.tracksToRemove) || any(p.restoresToRekordbox)
+        || any(p.tags);
 }
 
 }  // namespace

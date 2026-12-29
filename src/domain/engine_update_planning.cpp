@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "domain/engine_update_planning.hpp"
+#include "domain/engine_tag_planning.hpp"
 #include "domain/unread_cues.hpp"
 
 #include <algorithm>
@@ -6235,7 +6236,7 @@ bool EngineUpdateProposal::empty() const
 {
     return playlistsToCreate.empty() && tracksToAdd.empty() && playlistsToRename.empty() && membership.empty()
         && metadataToEngine.empty() && cuesToEngine.empty() && playlistsToDelete.empty() && tracksToRemove.empty()
-        && restoresToRekordbox.empty() && cuesToRekordbox.empty() && conflicts.empty();
+        && restoresToRekordbox.empty() && cuesToRekordbox.empty() && tags.empty() && conflicts.empty();
 }
 
 bool EngineUpdateProposal::onlyCues() const
@@ -6248,7 +6249,7 @@ bool EngineUpdateProposal::onlyCues() const
     });
     return cueConflictsOnly && playlistsToCreate.empty() && tracksToAdd.empty() && playlistsToRename.empty()
         && membership.empty() && metadataToEngine.empty() && playlistsToDelete.empty() && tracksToRemove.empty()
-        && restoresToRekordbox.empty();
+        && restoresToRekordbox.empty() && tags.empty();
 }
 
 namespace
@@ -6507,7 +6508,11 @@ RekordboxBaseline offeringAgain(RekordboxBaseline record, const std::vector<std:
 
 EngineUpdateProposal EngineUpdatePlanner::plan(const EngineUpdateInput &input)
 {
-    return Planner(input).run();
+    EngineUpdateProposal proposal = Planner(input).run();
+    if (input.tags) {
+        planEngineTags(*input.tags, proposal);
+    }
+    return proposal;
 }
 
 std::string cueGridMoveItemKey(const std::string &pathKey)

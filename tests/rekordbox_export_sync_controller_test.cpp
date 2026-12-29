@@ -152,6 +152,7 @@
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "application/path_key.hpp"
+#include "domain/engine_tag_planning.hpp"
 #include "domain/rekordbox_baseline.hpp"
 #include "infrastructure/local/engine_update_stick_facts.hpp"
 #include "application/ports/beat_grid_writer.hpp"
@@ -2449,6 +2450,45 @@ void testWaitingAnswers()
     assert(!ticked("playlist:3") && ticked("playlist:4") && "F/H stays out");
     std::cout << "case 15 (#128: an answer waiting on an open conflict says so; switching an answer keeps what the "
                  "DJ unticked out) OK\n";
+}
+
+// #369: a My Tag is one row, in the list and in the counts; two that swap
+// names need each other and their category's row, and go and come back with it.
+void testMyTagRows()
+{
+    namespace d = seabass::domain;
+    d::EngineUpdateProposal proposal;
+    d::TagEdit category;
+    category.category = true;
+    category.tag = {"Style", {}};
+    category.renamedFrom = d::MyTagName{"Genre", {}};
+    category.header.key = "tags:Genre";
+    category.header.checkedByDefault = true;
+    proposal.tags.push_back(category);
+    for (const auto &[name, other] : std::vector<std::pair<std::string, std::string>>{{"House", "Techno"}, {"Techno", "House"}}) {
+        d::TagEdit edit;
+        edit.tag = {"Style", name};
+        edit.renamedFrom = d::MyTagName{"Genre", other};
+        edit.header.key = d::tagItemKey(edit.tag);
+        edit.header.dependsOn = {"tags:Genre", d::tagItemKey({"Style", other})};
+        edit.header.checkedByDefault = true;
+        edit.add.resize(name == "House" ? 12 : 0);
+        proposal.tags.push_back(edit);
+    }
+    RekordboxExportSyncListModel model;
+    model.setProposal(proposal, "/stick");
+    assert(model.rows().size() == 3 && model.checkedCount() == 3);
+    assert(model.rows()[1].title == QLatin1String("My Tags/Style/House"));
+    assert(model.rows()[1].detail.endsWith(QLatin1String("12 tracks added")));
+    assert(model.summaryCounts().value(QStringLiteral("myTags")).toInt() == 3);
+    model.setIncluded(1, false);
+    assert(!model.rows()[2].included && "neither of a swap without the other");
+    model.setIncluded(1, true);
+    assert(model.checkedCount() == 3);
+    model.setIncluded(0, false);
+    assert(model.checkedCount() == 0);
+    model.setIncluded(0, true);
+    assert(model.checkedCount() == 3 && "they come back with what they waited for");
 }
 
 // Tracks offered unticked, two of them in a new playlist in a new folder and
@@ -6290,6 +6330,7 @@ std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::pa
     std::vector<std::pair<std::string, std::function<void()>>> cases{
         {"testOrderAndDetails", [&] { testOrderAndDetails(); }},
         {"testWaitingAnswers", [&] { testWaitingAnswers(); }},
+        {"testMyTagRows", [&] { testMyTagRows(); }},
         {"testPlacesFollowTheirTrack", [&] { testPlacesFollowTheirTrack(); }},
         {"testNothingTickedAtOpening", [&] { testNothingTickedAtOpening(); }},
         {"testTickIsStaging", [&] { testTickIsStaging(fixture); }},
@@ -6413,6 +6454,7 @@ int main(int argc, char **argv)
         if (which == "waiting") {
             testWaitingAnswers();
             testPlacesFollowTheirTrack();
+            testMyTagRows();
             return 0;
         }
         if (which == "opening") {
