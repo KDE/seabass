@@ -199,7 +199,7 @@ void leaveLog(const testing::EngineChangeStick &stick, const fs::path &scratch, 
               && sqlite3_exec(handle,
                               more ? "PRAGMA wal_autocheckpoint=0; UPDATE Track SET rating = 60 WHERE id = 6;"
                                    : "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; "
-                                     "UPDATE Track SET timeLastPlayed = 1 WHERE id = 1;",
+                                     "UPDATE Track SET timeLastPlayed = coalesce(timeLastPlayed, 0) + 1 WHERE id = 1;",
                               nullptr, nullptr, nullptr)
                   == SQLITE_OK,
           "a player writes");
