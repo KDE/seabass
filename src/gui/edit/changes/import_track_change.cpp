@@ -602,6 +602,9 @@ std::string ImportRehearsal::place(int toIndex)
         if (!order) {
             return "export.pdb's playlist does not hold each of the tracks once";
         }
+        // The save may have written the entries to the stick by then, and
+        // needs room for all of them again.
+        m_rows->writer.requireRoomForPlaylist(*m_rows->playlist);
         (void)m_rows->writer.reorderPlaylist(*m_rows->playlist, *order);
     } catch (const std::exception &e) {
         return e.what();

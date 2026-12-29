@@ -217,6 +217,72 @@ std::string exportPdbOf(const fs::path &pioneer)
     return testing::fileBytes(pioneer / "rekordbox" / "export.pdb");
 }
 
+// Whether `saved`, one save of several changes to `original`, differs from
+// `each`, the same changes saved one by one, in the playlist entries alone,
+// and those pages add up: a changed count, or a page of another table, the
+// reader would not notice. Says on stderr what is wrong.
+bool onlyEntriesDiffer(const std::string &saved, const std::string &each, const std::string &original)
+{
+    const auto number = [](const std::string &b, size_t at, int bytes) {
+        std::uint32_t v = 0;
+        for (int i = bytes - 1; i >= 0; --i) {
+            v = v << 8 | static_cast<unsigned char>(b[at + static_cast<size_t>(i)]);
+        }
+        return v;
+    };
+    const size_t lenPage = number(saved, 4, 4);
+    const auto isEntries = [&](const std::string &b, size_t base) {
+        return base > 0 && base + lenPage <= b.size() && number(b, base + 8, 4) == 8;
+    };
+    // The header page, but for the next unused page and the entries' table.
+    const auto header = [&](std::string page) {
+        std::fill_n(page.begin() + 12, 4, '\0');
+        for (std::uint32_t t = 0; t < number(page, 8, 4); ++t) {
+            if (number(page, 28 + 16 * t, 4) == 8) {
+                std::fill_n(page.begin() + 28 + 16 * static_cast<std::ptrdiff_t>(t), 16, '\0');
+            }
+        }
+        return page;
+    };
+    // How many rows more a data page says it has than are present: not none
+    // on every page the fixture came with.
+    const auto countedTooMany = [&](const std::string &b, size_t base) {
+        const std::uint32_t word = number(b, base + 24, 4);
+        int present = 0;
+        for (std::uint32_t r = 0; r < (word & 0x1FFF); ++r) {
+            present += static_cast<int>(number(b, base + lenPage - (r / 16) * 0x24 - 4, 2) >> (r % 16) & 1);
+        }
+        return static_cast<int>(word >> 13 & 0x7FF) - present;
+    };
+    bool fine = header(saved.substr(0, lenPage)) == header(each.substr(0, lenPage));
+    if (!fine) {
+        std::cerr << "    the header page differs\n";
+    }
+    int entriesPages = 0;
+    for (size_t base = lenPage; base + lenPage <= std::max(saved.size(), each.size()); base += lenPage) {
+        if (!isEntries(saved, base) && !isEntries(each, base)
+            && (base + lenPage > saved.size() || base + lenPage > each.size()
+                    ? std::max(saved, each, [](const auto &a, const auto &b) { return a.size() < b.size(); })
+                              .compare(base, lenPage, std::string(lenPage, '\0')) != 0
+                    : saved.compare(base, lenPage, each, base, lenPage) != 0)) {
+            std::cerr << "    page " << base / lenPage << ", not of the playlist entries, differs\n";
+            fine = false;
+        }
+        if (!isEntries(saved, base) || (static_cast<unsigned char>(saved[base + 27]) & 0x40) != 0) {
+            continue;
+        }
+        ++entriesPages;
+        const std::uint32_t offsets = number(saved, base + 24, 4) & 0x1FFF;
+        const std::uint32_t taken = number(saved, base + 30, 2) + (offsets + 15) / 16 * 4 + offsets * 2;
+        if (countedTooMany(saved, base) != (isEntries(original, base) ? countedTooMany(original, base) : 0)
+            || number(saved, base + 28, 2) + taken != lenPage - 40) {
+            std::cerr << "    page " << base / lenPage << " of the playlist entries does not add up\n";
+            fine = false;
+        }
+    }
+    return fine && entriesPages > 0;
+}
+
 // A stick holding the fixture's rekordbox library and nothing else.
 fs::path rekordboxStick(const fs::path &fixture, const std::string &name)
 {
@@ -941,6 +1007,7 @@ int main(int argc, char **argv)
             bool readSame = false;
             bool again = false;
             bool noLarger = false;
+            bool onlyEntries = false;
         };
         std::vector<Found> found;
         int k = 0;
@@ -975,10 +1042,12 @@ int main(int argc, char **argv)
             const bool readSame = playlistsRead(one / "PIONEER") == playlistsRead(all / "PIONEER");
             std::cerr << "  " << name << ": the same bytes " << same << ", but for the sequence numbers " << sameBut
                       << ", read the same " << readSame << "\n";
-            found.push_back({same, sameBut, readSame, writtenAgain.contains(name), allBytes.size() <= eachBytes.size()});
+            found.push_back({same, sameBut, readSame, writtenAgain.contains(name), allBytes.size() <= eachBytes.size(),
+                             onlyEntriesDiffer(allBytes, eachBytes, exportPdbOf(probe / "PIONEER"))});
         }
         for (const Found &f : found) {
             assert(f.readSame && "the reader reads the same playlists from both");
+            assert(f.onlyEntries && "no page of another table differs, and the entries' pages add up");
             if (f.again) {
                 assert(f.noLarger && "one save leaves no larger a file than one for each change");
                 continue;
@@ -1167,6 +1236,7 @@ int main(int argc, char **argv)
                 std::make_shared<AddToPlaylistChange>(p, e, "Q One", s.file(A10), QStringLiteral("a10"), All, 1),
             };
         };
+        const std::string pdbAtFirst = exportPdbOf(held.pioneer);
         const Changes all = changesFor(held, &ranHeld);
         const auto before = infrastructure::WorkCounters::instance().snapshot();
         const SaveLoopResult saved = save(all, held.pioneerQ(), held.libraryQ());
@@ -1202,6 +1272,8 @@ int main(int argc, char **argv)
         assert(playlistInThree(each, "Q One") == expected);
         assert(playlistsRead(held.pioneer) == playlistsRead(each.pioneer) && "export.pdb reads as after the changes saved one by one");
         assert(exportPdbOf(held.pioneer).size() <= exportPdbOf(each.pioneer).size());
+        assert(onlyEntriesDiffer(exportPdbOf(held.pioneer), exportPdbOf(each.pioneer), pdbAtFirst)
+               && "no page of another table differs, and the entries' pages add up");
         bool rated = false;
         for (const auto &t : infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(held.pioneer)).readAll()) {
             rated = rated || (t.filePath == held.file(A01) && t.rating.value_or(0) == 4);

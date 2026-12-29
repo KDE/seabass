@@ -803,6 +803,10 @@ public:
     // removePlaylistEntries() says. Returns false, writing nothing, when
     // the order is already that.
     bool reorderPlaylist(uint32_t playlistId, const std::vector<uint32_t> &trackIds);
+    // Throws PdbPageFull where playlistId could not be written anew, also
+    // when this writer would not have to: a save may write its rows to the
+    // stick between two edits, and the next one then needs the room.
+    void requireRoomForPlaylist(uint32_t playlistId) const;
     // playlistId's track ids in its order (entry_index), as many times as
     // the playlist lists each: the order reorderPlaylist() is handed back.
     std::vector<uint32_t> playlistTrackIds(uint32_t playlistId) const;
@@ -961,6 +965,8 @@ private:
         uint32_t row = 0;
         auto operator<=>(const RowAt &) const = default;
     };
+    // The one whose present bit is `bit` of the flags at `presentFlagsOffset`.
+    RowAt rowAt(uint32_t pageIndex, size_t presentFlagsOffset, uint16_t bit) const;
     // Places one row of `tableType`, built by `rowAt` from the number it
     // will have on its page (which artist, album and track rows repeat
     // inside themselves), and says where it went.
@@ -971,7 +977,10 @@ private:
 
     // The rows appendRowsToPage() wrote since the last commit(), by table
     // type, less those deleted again: what commit() makes sure its table's
-    // page chain reaches.
+    // page chain reaches. They are on no stick yet, so
+    // rewritePlaylistEntries() writes over them: none may stay in here
+    // after a commit() that landed, and no row the file came with may be put
+    // in.
     std::map<uint32_t, std::set<RowAt>> m_rowsAdded;
     // Why the tables rows were added to do not read back, or empty when
     // they do (commit()).

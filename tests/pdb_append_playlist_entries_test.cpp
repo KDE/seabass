@@ -506,6 +506,9 @@ int main(int argc, char **argv)
             const Counters c = countersOf(after, page);
             assert(c.rowOffsets == 253 && "252 rows for the first removal, one for the track added again");
             assert(c.rows == 153 && order.size() == 153 && freeRuleHolds(after, page));
+            // The last edit wrote over 153 rows and deleted the one left
+            // over, the page's last: that is the page's last transaction.
+            assert(c.txCount == 1 && c.txIndex == 252);
             // The rows left are the page's first, numbered from 1.
             for (uint32_t i = 0; i < c.rows; ++i) {
                 const size_t row = LenPage * page + 40 + i * 12;
@@ -562,8 +565,80 @@ int main(int argc, char **argv)
             std::reverse(order.begin(), order.end());
             assert(writer.reorderPlaylist(playlist, order));
             assert(writer.playlistTrackIds(playlist) == order);
+            // Where the save may land between two edits, the room is asked for.
+            refused = false;
+            try {
+                writer.requireRoomForPlaylist(playlist);
+            } catch (const PdbPageFull &) {
+                refused = true;
+            }
+            assert(refused);
             std::cout << "case 10 (no room: refused before a byte changed; none needed after the first) OK\n";
         }
+    }
+
+    // 11. A playlist over two pages, both this writer's, the second emptied
+    //     by a removal: the table ends at a page without rows, and the next
+    //     entry goes onto it. The pages rows were deleted from are listed on
+    //     the table's index page, each once.
+    {
+        writeFile(pdb, original);
+        std::vector<uint32_t> many;
+        for (uint32_t id = 10000; id < 10400; ++id) {
+            many.push_back(id);
+        }
+        {
+            PdbRowWriter fill(seabass::pathToUtf8(pdb));
+            assert(fill.appendPlaylistEntries(4, many) == 400);
+            assert(fill.commit());
+        }
+        const std::string filled = readFile(pdb);
+        PdbRowWriter writer(seabass::pathToUtf8(pdb));
+        std::vector<uint32_t> order = writer.playlistTrackIds(4);
+        assert(order.size() == 408);
+        const auto takeOut = [&](size_t count) {
+            const std::set<uint32_t> out(order.end() - static_cast<std::ptrdiff_t>(count), order.end());
+            assert(writer.removePlaylistEntries(4, out) == count);
+            order.resize(order.size() - count);
+            writer.endEdit();
+            assert(writer.playlistTrackIds(4) == order);
+        };
+        takeOut(1);
+        const auto entriesTable = [](const std::string &b) {
+            size_t entry = 0;
+            for (uint32_t t = 0; t < u32(b, 8); ++t) {
+                entry = u32(b, 28 + 16 * t) == 8 ? 28 + 16 * t : entry;
+            }
+            assert(entry != 0);
+            return entry;
+        };
+        const std::string &buffer = writer.bufferForTesting();
+        const uint32_t second = u32(buffer, entriesTable(buffer) + 12);
+        assert(countersOf(buffer, second).rows == 123 && "284 rows on the first new page, 123 on the second");
+        const uint32_t started = u32(buffer, 12) - u32(filled, 12);
+        assert(started == 2);
+        takeOut(130);
+        Counters c = countersOf(buffer, second);
+        assert(c.rows == 0 && c.rowOffsets == 123 && freeRuleHolds(buffer, second));
+        assert(c.txCount == 123 && c.txIndex == 0 && "the page's last transaction: all its rows deleted");
+        assert(writer.appendPlaylistEntries(4, {many.back()}) == 1);
+        order.push_back(many.back());
+        assert(writer.commit());
+
+        const std::string after = readFile(pdb);
+        assert(u32(after, 12) - u32(filled, 12) == started && "no further page");
+        c = countersOf(after, second);
+        assert(c.rows == 1 && c.rowOffsets == 124 && c.txCount == 1 && c.txIndex == 123 && freeRuleHolds(after, second));
+        assert(PdbRowWriter(seabass::pathToUtf8(pdb)).playlistTrackIds(4) == order);
+        const size_t index = LenPage * u32(after, entriesTable(after) + 8);
+        const uint16_t listed = u16(after, index + 38);
+        assert(listed == u16(after, index + 56));
+        std::multiset<uint32_t> pages;
+        for (uint16_t i = 0; i < listed; ++i) {
+            pages.insert(u32(after, index + 60 + 4u * i) >> 3);
+        }
+        assert(pages.count(second) == 1 && std::set<uint32_t>(pages.begin(), pages.end()).size() == pages.size());
+        std::cout << "case 11 (a last page emptied in place takes the next entry; listed once on the index page) OK\n";
     }
 
     fs::remove_all(dir);

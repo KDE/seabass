@@ -2556,6 +2556,14 @@ size_t PdbRowWriter::reassignPlaylistMemberships(uint32_t oldTrackId, uint32_t n
     return affected;
 }
 
+PdbRowWriter::RowAt PdbRowWriter::rowAt(uint32_t pageIndex, size_t presentFlagsOffset, uint16_t bit) const
+{
+    // The row's index: its group (counted from the page end, 0x24 bytes
+    // each, flags 4 bytes before the group's base) times sixteen plus bit.
+    const size_t pageEnd = static_cast<size_t>(readU32LE(m_buffer, HeaderLenPageOffset)) * (static_cast<size_t>(pageIndex) + 1);
+    return {pageIndex, static_cast<uint32_t>((pageEnd - (presentFlagsOffset + 4)) / RowGroupSizeBytes) * 16 + bit};
+}
+
 void PdbRowWriter::deleteRowAt(uint32_t pageIndex, size_t presentFlagsOffset, uint16_t bit)
 {
     const size_t lenPage = readU32LE(m_buffer, HeaderLenPageOffset);
@@ -2579,14 +2587,11 @@ void PdbRowWriter::deleteRowAt(uint32_t pageIndex, size_t presentFlagsOffset, ui
     }
     word |= 0x10u << 24;
     writeU32LE(m_buffer, base + 24, word);
-    // The row's index: its group (counted from the page end, 0x24 bytes
-    // each, flags 4 bytes before the group's base) times sixteen plus bit.
-    const size_t groupBase = presentFlagsOffset + 4;
-    const uint32_t group = static_cast<uint32_t>((base + lenPage - groupBase) / 0x24);
-    m_deletedRowsByPage[pageIndex].insert(group * 16 + bit);
+    const RowAt at = rowAt(pageIndex, presentFlagsOffset, bit);
+    m_deletedRowsByPage[pageIndex].insert(at.row);
     // A row this writer added and now deleted is not one commit() looks for.
     if (const auto added = m_rowsAdded.find(readU32LE(m_buffer, base + 8)); added != m_rowsAdded.end()) {
-        added->second.erase({pageIndex, group * 16 + bit});
+        added->second.erase(at);
     }
 }
 
@@ -5059,6 +5064,12 @@ bool PdbRowWriter::reorderPlaylist(uint32_t playlistId, const std::vector<uint32
     return true;
 }
 
+void PdbRowWriter::requireRoomForPlaylist(uint32_t playlistId) const
+{
+    const std::vector<std::string> rows(playlistEntriesOf(m_buffer, playlistId).size(), playlistEntryRowBytes(0, 0, playlistId));
+    (void)placeRows(PlaylistEntriesTableType, rows);
+}
+
 std::vector<uint32_t> PdbRowWriter::playlistTrackIds(uint32_t playlistId) const
 {
     std::vector<uint32_t> ids;
@@ -5070,6 +5081,10 @@ std::vector<uint32_t> PdbRowWriter::playlistTrackIds(uint32_t playlistId) const
 
 void PdbRowWriter::rewritePlaylistEntries(uint32_t playlistId, const std::vector<uint32_t> &trackIds)
 {
+    // undo() has no page kept from before a row is deleted or changed here.
+    if (m_undo) {
+        throw std::logic_error("export.pdb: a playlist cannot be written anew inside an edit that can be undone");
+    }
     const auto old = playlistEntriesOf(m_buffer, playlistId);
     std::vector<std::string> rows;
     for (size_t i = 0; i < trackIds.size(); ++i) {
@@ -5079,16 +5094,12 @@ void PdbRowWriter::rewritePlaylistEntries(uint32_t playlistId, const std::vector
     // writer's own and on no stick yet, so they take the new list and those
     // left over go. A playlist changed a hundred times in one save is then
     // written anew once, not a hundred times with the rows before left as
-    // gaps. Not inside an edit that can be undone, which would have to put
-    // deleted rows back.
+    // gaps.
     const auto added = m_rowsAdded.find(PlaylistEntriesTableType);
-    const size_t lenPage = readU32LE(m_buffer, HeaderLenPageOffset);
     const auto addedHere = [&](const PlaylistEntryRow &e) {
-        const size_t pageEnd = lenPage * (static_cast<size_t>(e.row.pageIndex) + 1);
-        const auto group = static_cast<uint32_t>((pageEnd - (e.row.presentFlagsOffset + 4)) / RowGroupSizeBytes);
-        return added->second.contains({e.row.pageIndex, group * 16 + e.row.rowIndexBit});
+        return added->second.contains(rowAt(e.row.pageIndex, e.row.presentFlagsOffset, e.row.rowIndexBit));
     };
-    if (!m_undo && added != m_rowsAdded.end() && rows.size() <= old.size() && std::all_of(old.begin(), old.end(), addedHere)) {
+    if (added != m_rowsAdded.end() && rows.size() <= old.size() && std::all_of(old.begin(), old.end(), addedHere)) {
         for (size_t i = 0; i < rows.size(); ++i) {
             std::copy(rows[i].begin(), rows[i].end(), m_buffer.begin() + static_cast<std::ptrdiff_t>(old[i].row.rowBodyOffset));
             markEdited(old[i].row.pageIndex);
