@@ -2959,7 +2959,7 @@ int main()
                     en("e3", "Music/X.mp3"), en("e4", "Music/C.mp3", {{"Old", 2}}),
                     en("e5", "Music/D.mp3", {{"Old", 3}})};
         w.rekordboxPlaylists = {{"New", false, 3}};
-        w.enginePlaylists = {{"Old", false, 4}};
+        w.enginePlaylists = {{"Old", false, 1}};
         w.importKey = {{"e1", 1}, {"e2", 1}, {"e3", 1}, {"e4", 1}, {"e5", 1}};
         const std::vector<std::string> before = engineOrder(w, "Old");
         const auto all = std::vector<std::string>{"music/a.mp3", "music/b.mp3", "music/x.mp3", "music/c.mp3",
