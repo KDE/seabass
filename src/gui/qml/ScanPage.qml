@@ -6264,6 +6264,15 @@ Page {
     // its menu, by a double click or Enter, closed by its own button, the same arrow or
     // the same menu entry. Sits between the track list and the Matching panel.
     property bool trackPanelOpen: false
+    // Beside an open panel in a narrow window the playlists and the details
+    // start less wide, so that the panel's right end is not off the page (#616).
+    readonly property real matchingLeastWidth: root.matchingPanelOpen && root.matchingPopup === null ? 420 : 0
+    readonly property real playlistsStartWidth: {
+        const panels = (root.trackPanelOpen ? 360 : 0) + root.matchingLeastWidth;
+        return panels > 0 ? Math.max(160, Math.min(240, root.width - panels - 120)) : 240;
+    }
+    readonly property real detailsStartWidth: Math.max(360, Math.min(460,
+        root.width - (root.playlistSidebarOpen ? root.playlistsStartWidth : 0) - root.matchingLeastWidth - 120))
 
     // This page's list is the player's queue: next, previous and what
     // plays when a track ends are the rows of the list as it is sorted
@@ -7412,7 +7421,7 @@ Page {
             id: playlistSidebar
             objectName: "playlistSidebar"
             visible: root.playlistSidebarOpen
-            SplitView.preferredWidth: 240
+            SplitView.preferredWidth: root.playlistsStartWidth
             SplitView.minimumWidth: 160
             padding: 0
             // The open import panel is wider than this pane, over the
@@ -9758,7 +9767,7 @@ Page {
             id: trackDetailPanel
             objectName: "trackDetailPanel"
             visible: root.trackPanelOpen
-            SplitView.preferredWidth: 460
+            SplitView.preferredWidth: root.detailsStartWidth
             SplitView.minimumWidth: 360
             addCueController: addCueController
             playbackController: root.playbackController

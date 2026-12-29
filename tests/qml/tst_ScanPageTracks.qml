@@ -7,6 +7,7 @@ import QtQuick
 import QtQuick.Controls
 import QtTest
 import SeabassGui
+import "NarrowWindow.js" as NarrowWindow
 
 // Browse Library's header, against the real controllers the page builds
 // itself. No stick: nothing is scanned.
@@ -2749,5 +2750,30 @@ TestCase {
         compare(badge.repairer, page.trackImportController, "wired to the page's own import controller");
         tryVerify(() => badge.visible, 60000, "the badge shows on the page's row once its check lands");
         compare(badge.damageState, "damaged");
+    }
+
+    // #616: a panel opened beside the playlists has its Close button inside the
+    // page at the window's least width.
+    function test_anOpenPanelFitsTheLeastWidth_data() {
+        const rows = [];
+        for (const window of NarrowWindow.mainWindows()) {
+            rows.push(Object.assign({}, window, {tag: "details, " + window.tag, details: true}));
+            rows.push(Object.assign({}, window, {tag: "matching, " + window.tag, details: false}));
+        }
+        return rows;
+    }
+    function test_anOpenPanelFitsTheLeastWidth(data) {
+        const t = makeDragPage();
+        NarrowWindow.show(testCase, t.page, SystemFontMetrics, data);
+        if (data.details) {
+            findChild(t.page, "trackDetailPanel").showFor(t.controller.tracks.trackAt(1));
+            t.page.trackPanelOpen = true;
+        } else {
+            t.page.toggleAnchor(trackRow(t, 0));
+        }
+        waitForRendering(t.page);
+        compare(NarrowWindow.settledProblems(testCase, t.page,
+                    ["playlistSidebar", data.details ? "closeTrackPanelButton" : "matchingCloseButton"], 0), "");
+        verify(t.list.width >= 40, "and there is some of the list left: " + t.list.width);
     }
 }
