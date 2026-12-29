@@ -16,12 +16,14 @@
 
 #include <algorithm>
 #include <map>
+#include <optional>
 #include <set>
 #include <system_error>
 #include <utility>
 
 #include "gui/edit/changes/restore_backups_change.hpp"
 #include "gui/edit/edit_session_registry.hpp"
+#include "gui/background_reads.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/qt_progress_reporter.hpp"
@@ -640,6 +642,13 @@ void LibraryEditSession::save()
         }
         try {
             const QString &any = rekordboxPath.isEmpty() ? enginePath : rekordboxPath;
+            std::optional<BackgroundReads::Pause> noOtherRead;
+            try {
+                noOtherRead.emplace(stickRoot, cancel);
+            } catch (const application::OperationCancelled &) {
+                result.cancelled = true;  // while it waited: nothing was written
+                return result;
+            }
             std::vector<std::unique_ptr<infrastructure::backup::StickWriteLock>> locks;
             try {
                 locks = infrastructure::backup::acquireStickLocks(

@@ -176,7 +176,17 @@ void EditSessionRegistry::setMediaController(QObject *controller)
         connect(m_mediaController, &MediaController::stickGone, this, &EditSessionRegistry::onStickGone);
         // A landed save may have levelled the player's import record with
         // export.pdb: the stick card's "Sync Needed" badge is asked again.
-        connect(this, &EditSessionRegistry::saveFinished, m_mediaController, &MediaController::refreshSyncNeeded);
+        // Not after a save that was refused: it says that nothing was
+        // written, and reading m.db folds in a log a player left beside it.
+        connect(this, &EditSessionRegistry::saveFinished, m_mediaController.data(),
+                [media = m_mediaController.data()](const QString &, const QVariantMap &summary) {
+                    const bool nothingWritten = !summary.value(QStringLiteral("error")).toString().isEmpty()
+                        && summary.value(QStringLiteral("written")).toInt() == 0
+                        && !summary.value(QStringLiteral("undo")).toBool();
+                    if (!nothingWritten) {
+                        media->refreshSyncNeeded();
+                    }
+                });
     }
     emit mediaControllerChanged();
 }

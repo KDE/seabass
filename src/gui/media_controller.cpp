@@ -24,6 +24,7 @@
 #include "application/use_cases/plan_engine_update.hpp"
 #include "application/use_cases/summarize_engine_update.hpp"
 #include "gui/async_request.hpp"
+#include "gui/background_reads.hpp"
 #include "infrastructure/local/rekordbox_baseline_file.hpp"
 #include "application/stick_presence_diff.hpp"
 #include "application/use_cases/open_stick_backup.hpp"
@@ -372,6 +373,19 @@ MediaController::MediaController(QObject *parent) : QObject(parent)
 
     m_stampTimer.setInterval(CatalogStampIntervalMs);
     connect(&m_stampTimer, &QTimer::timeout, this, &MediaController::checkCatalogStamps);
+    // The badge read a write to the stick stopped (#639).
+    BackgroundReads::instance().onReadAgain(this, [this](const std::string &stickRoot) {
+        QMetaObject::invokeMethod(
+            this,
+            [this, stickRoot]() {
+                for (const application::DetectedStick &stick : m_model.sticks()) {
+                    if (application::samePath(stick.mountPoint, stickRoot)) {
+                        requestEngineUpdate(stick, true);
+                    }
+                }
+            },
+            Qt::QueuedConnection);
+    });
 
     loadOpenedFolder();
     detect();
@@ -389,6 +403,7 @@ MediaController::MediaController(QObject *parent) : QObject(parent)
 
 MediaController::~MediaController()
 {
+    BackgroundReads::instance().forget(this);
     if (m_monitor) {
         m_monitor->stop();
     }
@@ -571,7 +586,8 @@ void MediaController::requestEngineUpdate(const application::DetectedStick &stic
     const std::string enginePath = qtPathFromUtf8(*stick.enginePath).toStdString();
     const QString key = qtPathFromUtf8(stick.mountPoint);
     const std::string mountPoint = stick.mountPoint;
-    auto work = [rekordboxPath, enginePath](application::CancellationToken cancel) {
+    auto work = [rekordboxPath, enginePath, mountPoint, owner = this](application::CancellationToken cancel) {
+        const BackgroundReads::Read noPageAsked(mountPoint, cancel, owner);
         return readEngineUpdate(rekordboxPath, enginePath, cancel);
     };
     AsyncRequest<EngineUpdateReading>::Ending ending{

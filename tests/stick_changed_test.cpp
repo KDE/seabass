@@ -14,7 +14,10 @@
 
 #include <QCoreApplication>
 #include <QSignalSpy>
+#include <QTest>
+#include <QTimer>
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -22,8 +25,10 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -37,6 +42,7 @@
 #include "gui/media_controller.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/running_reads.hpp"
+#include "gui/stick_events.hpp"
 #include "gui/stick_read_marks.hpp"
 #include "rekordbox_baseline_fixture.hpp"
 #include "scratch_path.hpp"
@@ -170,6 +176,63 @@ private:
     QString m_owner;
 };
 
+// A read of m.db that stays open, at a moment the test picks: until it is
+// stopped, or, one that does not listen, until the test lets it go.
+class HeldRead
+{
+public:
+    void arm(const std::string &db, bool listens)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_db = db;
+        m_listens = listens;
+        m_armed = true;
+        m_released = m_stopped = false;
+    }
+    void read(const application::CancellationToken &cancel)
+    {
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            ++m_times;
+            if (!m_armed) {
+                return;
+            }
+            m_armed = false;
+        }
+        sqlite3 *handle = nullptr;
+        const bool open = sqlite3_open_v2(m_db.c_str(), &handle, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK
+            && sqlite3_exec(handle, "BEGIN; SELECT count(*) FROM Track;", nullptr, nullptr, nullptr) == SQLITE_OK;
+        m_on = open;
+        // Without the wait in the save nobody stops it: the save ends
+        // first, with its error, and the test lets it go.
+        while (open && !m_released && !(m_listens && cancel.cancelled())) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        m_stopped = cancel.cancelled();
+        if (m_stopped) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));  // it ends when it can
+        }
+        sqlite3_close(handle);
+        m_on = false;
+        cancel.throwIfCancelled();
+    }
+    bool waitUntilOn() { return QTest::qWaitFor([this] { return m_on.load(); }, 60000); }
+    void release() { m_released = true; }
+    bool on() const { return m_on; }
+    bool wasStopped() const { return m_stopped; }
+    int times() const { return m_times; }
+
+private:
+    std::mutex m_mutex;
+    std::string m_db;
+    bool m_armed = false;
+    std::atomic<bool> m_listens{true};
+    std::atomic<bool> m_released{false};
+    std::atomic<bool> m_stopped{false};
+    std::atomic<bool> m_on{false};
+    std::atomic<int> m_times{0};
+};
+
 struct Case
 {
     std::string name;
@@ -266,6 +329,9 @@ int main(int argc, char **argv)
                 check(error.contains(one.what) && error.contains(QStringLiteral("Nothing was written")),
                       "not saved: " + error.toStdString());
                 check(saved.value(QStringLiteral("stickChanged")).toBool(), "the summary leaves it to the window");
+                // Nor does a read that the refusal set off: one of m.db
+                // folds in the log beside it.
+                check(gui::RunningReads::instance().waitForAll(std::chrono::minutes(5)), "nothing reads the stick");
                 check(everyFile(stick) == before, "nothing was written");
                 check(session->dirty() && !session->writing(), "still staged");
                 check(registry->changedStick().value(QStringLiteral("libraryId")).toString() == id, "told again");
@@ -282,6 +348,105 @@ int main(int argc, char **argv)
             registry->closeSession(id);
             media.closeFolder(root);
         }
+    }
+
+    // A read nobody asked for, the stick list's badge or the cache's reading
+    // ahead, has m.db open when the write begins (#639): the write stops it
+    // and waits for it, and it is asked for again afterwards. One that does
+    // not listen is waited for until Cancel, or until the stick is pulled.
+    {
+        HeldRead held;
+        LibraryCatalogCache cache(
+            [&held](LibraryCatalogCache::Detail stage, const std::string &format, const std::string &path,
+                    std::vector<domain::Track> &tracks, LibraryCatalogCache::StageNotes &notes,
+                    application::ProgressReporter &progress, application::CancellationToken cancel) {
+                if (format == "engine") {
+                    held.read(cancel);
+                }
+                LibraryCatalogCache::realStageForTesting()(stage, format, path, tracks, notes, progress, cancel);
+            },
+            LibraryCatalogCache::realMtimeForTesting());
+        LibraryCatalogCache::setInstanceForTesting(&cache);
+        const auto quiet = [&cache] {
+            cache.waitUntilPrefetchIdle();
+            check(gui::RunningReads::instance().waitForAll(std::chrono::minutes(5)), "nothing reads the stick");
+        };
+        for (const std::string how : {"save", "undo", "cancel", "pull"}) {
+            std::cout << "== a read is on, " << how << "\n";
+            const auto stick = testing::makeEngineChangeStick(pathFromUtf8(argv[1]), "stick_changed_held_" + how);
+            const QString root = gui::pathToQString(stick.root);
+            check(media.openFolder(root).isEmpty(), "the folder is listed");
+            const QString id = media.libraryIdForMountPoint(root);
+            LibraryEditSession *session =
+                registry->openSession(id, QStringLiteral("GIG"), stick.pioneerPath(), stick.enginePath());
+            readAll(stick);
+            check(session->stage(testing::syncOntoEngine(stick)), "a change is staged");
+            const bool undo = how == "undo";
+            if (undo) {
+                const QString error = errorOf(session, [&] { session->save(); });
+                check(error.isEmpty(), "saved " + error.toStdString());
+                quiet();
+            }
+            const auto before = everyFile(stick);
+            // Read anew: what the cache holds needs no file.
+            cache.invalidateEveryCatalogOn(testing::stickRootOf(stick));
+            const bool listens = how == "save" || undo;
+            held.arm(stick.db, listens);
+            if (undo) {
+                cache.prefetch("engine", stick.engineUtf8());
+            } else {
+                media.refreshSyncNeeded();
+            }
+            check(held.waitUntilOn(), "precondition: m.db is open for a read");
+            const int asked = held.times();
+
+            QVariantMap summary;
+            if (listens) {
+                summary = summaryOf(session, [&] { undo ? session->undoLastSave() : session->save(); });
+                check(!held.on(), "the read was over by the end");
+                check(held.wasStopped(), "stopped by the write");
+            } else {
+                summary = summaryOf(session, [&] {
+                    session->save();
+                    QTimer::singleShot(500, session, [session, how, root, &held] {
+                        check(session->writing() && held.on(), "the save waits for the read");
+                        if (how == "cancel") {
+                            session->cancelWrite();
+                        } else {
+                            gui::StickEvents::instance().announceStickGone(root);
+                        }
+                    });
+                });
+                check(held.on(), "precondition: the read is still on");
+                check(everyFile(stick) == before, "nothing was written");
+            }
+            const QString error = summary.value(QStringLiteral("error")).toString();
+            if (how == "save") {
+                check(error.isEmpty() && !session->dirty(), "saved " + error.toStdString());
+                check(everyFile(stick) != before, "and it wrote");
+            } else if (undo) {
+                check(error.isEmpty(), "undone " + error.toStdString());
+                check(everyFile(stick) != before, "and it wrote");
+            } else if (how == "cancel") {
+                check(error.isEmpty() && summary.value(QStringLiteral("cancelled")).toBool(), "cancelled " + error.toStdString());
+                check(session->dirty() && !session->writing(), "still staged");
+            } else {
+                check(error.contains(QStringLiteral("taken out before anything was written")), "not saved: " + error.toStdString());
+                check(session->dirty() && !session->writing(), "still staged");
+            }
+            held.release();
+            if (how == "cancel") {
+                check(QTest::qWaitFor([&] { return held.times() > asked; }, 60000), "the badge is asked for again");
+            }
+            quiet();
+            registry->dropChangedStick();
+            session->discard();
+            registry->closeSession(id);
+            media.closeFolder(root);
+        }
+        QCoreApplication::processEvents();
+        quiet();
+        LibraryCatalogCache::setInstanceForTesting(nullptr);
     }
 
     // What Seabass wrote itself is nobody else's: a second save without

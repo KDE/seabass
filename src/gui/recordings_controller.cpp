@@ -19,6 +19,7 @@
 #include "gui/sleep_inhibitor.hpp"
 #include "gui/stick_path.hpp"
 #include "infrastructure/audio/duration_fill.hpp"
+#include "gui/background_reads.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
 #include "infrastructure/logging/file_operation_log.hpp"
@@ -159,6 +160,7 @@ RecordingsRunResult runTask(QString stickRootQt, std::vector<std::string> paths,
     RecordingsRunResult result;
     try {
         const fs::path stickRoot = pathFromQString(stickRootQt);
+        const BackgroundReads::Pause noOtherRead(pathToUtf8(stickRoot));
         // The lock every other writer on this stick takes (stick_locks.hpp):
         // a sync or a save from another Seabass instance must contend with
         // this, even though none of them touches these folders, because

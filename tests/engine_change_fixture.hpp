@@ -96,6 +96,7 @@ inline std::vector<std::vector<std::string>> sqlRows(const std::string &file, co
     const int opened = sqlite3_open_v2(file.c_str(), &handle, SQLITE_OPEN_READONLY, nullptr);
     assert(opened == SQLITE_OK);
     (void)opened;
+    sqlite3_busy_timeout(handle, 5000);
     sqlite3_stmt *stmt = nullptr;
     const int prepared = sqlite3_prepare_v2(handle, sql.c_str(), -1, &stmt, nullptr);
     if (prepared != SQLITE_OK) {
@@ -147,6 +148,7 @@ inline bool sqlExec(const std::string &file, const std::string &sql)
         sqlite3_close(handle);
         return false;
     }
+    sqlite3_busy_timeout(handle, 5000);  // Seabass may be reading it
     char *message = nullptr;
     const bool ok = sqlite3_exec(handle, sql.c_str(), nullptr, nullptr, &message) == SQLITE_OK;
     if (!ok) {

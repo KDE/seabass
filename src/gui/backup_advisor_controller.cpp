@@ -13,6 +13,7 @@
 #include <set>
 #include <utility>
 
+#include "gui/background_reads.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/library_fingerprint_reader.hpp"
 #include "gui/future_result.hpp"
@@ -22,6 +23,7 @@
 #include "infrastructure/stick_backup/stick_tree_walker.hpp"
 #include "infrastructure/system/stick_hardware_info.hpp"
 #include "gui/qt_path.hpp"
+#include "application/path_key.hpp"
 
 namespace seabass::gui
 {
@@ -89,13 +91,30 @@ BackupAdvisorController::BackupAdvisorController(QObject *parent)
           return readLibraryFingerprint(rekordboxPath, enginePath, pass, std::move(cancel));
       })
 {
+    // A step a write to the stick stopped (#639).
+    BackgroundReads::instance().onReadAgain(this, [this](const std::string &stickRoot) {
+        QMetaObject::invokeMethod(
+            this,
+            [this, stickRoot]() {
+                const QList<Request> known = m_known.values();
+                for (const Request &request : known) {
+                    if (application::samePath(request.mountPoint.toStdString(), stickRoot)) {
+                        assess(request.stickLabel, request.mountPoint, request.rekordboxPath, request.enginePath);
+                    }
+                }
+            },
+            Qt::QueuedConnection);
+    });
 }
 
 // m_step cancels the running step and gives it a bounded moment to stop
 // (docs/async-requests.md): a step stuck where no token reaches it (a
 // hardware query, a backup folder on a slow disk) no longer holds the
 // window up.
-BackupAdvisorController::~BackupAdvisorController() = default;
+BackupAdvisorController::~BackupAdvisorController()
+{
+    BackgroundReads::instance().forget(this);
+}
 
 void BackupAdvisorController::setBackupDirectory(const QString &directory)
 {
@@ -211,7 +230,17 @@ void BackupAdvisorController::startNext()
     m_queue.erase(m_queue.begin());
     m_running = request.mountPoint;
     m_runningStep = request.step;
-    const FingerprintReader readFingerprint = m_readFingerprint;
+    // One the write stopped ends as failed, not as a stick without a
+    // fingerprint: it is asked for again.
+    const FingerprintReader readFingerprint =
+        [read = m_readFingerprint, root = request.mountPoint.toStdString(), owner = this](
+            const QString &rekordboxPath, const QString &enginePath, FingerprintPass pass,
+            application::CancellationToken cancel) {
+            const BackgroundReads::Read noPageAsked(root, cancel, owner);
+            auto fingerprint = read(rekordboxPath, enginePath, pass, cancel);
+            cancel.throwIfCancelled();
+            return fingerprint;
+        };
     if (request.step == Step::Cues) {
         // The catalog cache's prefetch, started by the first step, is
         // reading the cues already: this waits for that pass rather than
@@ -254,11 +283,6 @@ void BackupAdvisorController::startNext()
             // pages want.
             facts.fingerprint =
                 readFingerprint(request.rekordboxPath, request.enginePath, FingerprintPass::Tracks, cancel);
-            if (cancel.cancelled()) {
-                // Forgotten while it read: the result is discarded, and a
-                // prefetch now would only read a stick that is gone.
-                return result;
-            }
             for (const auto &[format, path] :
                  {std::pair{"rekordbox", request.rekordboxPath}, std::pair{"engine", request.enginePath}}) {
                 if (!path.isEmpty()) {

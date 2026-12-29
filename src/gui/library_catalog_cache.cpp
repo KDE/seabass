@@ -4,6 +4,7 @@
 
 #include "gui/library_catalog_cache.hpp"
 
+#include "gui/background_reads.hpp"
 #include "gui/running_reads.hpp"
 
 #include <algorithm>
@@ -948,6 +949,10 @@ void LibraryCatalogCache::prefetchLoop()
         lock.unlock();
 
         try {
+            // Dropped while the stick is written to: what it would have
+            // read is out of date by then.
+            const BackgroundReads::Read noPageAsked(infrastructure::paths::normalStickRootForCatalogPath(job.path), cancel,
+                                                    this);
             const StickReadMarks::NotForAPage aheadOfAnyPage;
             tracksFor(job.format, job.path, Detail::Full, application::NullProgressReporter::instance(), cancel);
         } catch (...) {

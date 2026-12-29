@@ -7,6 +7,8 @@
 #include <QObject>
 #include <QString>
 
+#include "gui/background_reads.hpp"
+
 namespace seabass::gui
 {
 
@@ -23,7 +25,11 @@ class StickEvents : public QObject
 public:
     static StickEvents &instance();
 
-    void announceStickGone(const QString &mountPoint) { emit stickGone(mountPoint); }
+    void announceStickGone(const QString &mountPoint)
+    {
+        BackgroundReads::instance().stickGone(mountPoint.toStdString());
+        emit stickGone(mountPoint);
+    }
     // A write rewrote what is on a stick after the page that made it had
     // gone, so nobody was left to ask for a re-detect. MediaController
     // listens.

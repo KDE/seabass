@@ -50,6 +50,7 @@
 #include "gui/write_guard.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/backup/interrupted_save.hpp"
+#include "gui/background_reads.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
 #include "infrastructure/cleanup/pending_deletion_applier.hpp"
@@ -676,6 +677,7 @@ PendingDeletionApplyResult runDeletePendingTask(QString format, QString path,
     }
     try {
         fs::path stickRoot = pathFromQString(path).parent_path();
+        const BackgroundReads::Pause noOtherRead(pathToUtf8(stickRoot));
         // The same lock file every other writer takes (stick_locks.hpp),
         // not a spelling of its own: a CLI sync or a save from another
         // Seabass instance must contend with this deletion.
@@ -900,6 +902,7 @@ StaleBackupsPruneResult runPruneStaleBackupsTask(QString path, std::set<std::str
     try {
         const std::string stickRoot = infrastructure::paths::stickRootForCatalogPath(path.toStdString());
         const std::string backupDir = infrastructure::backup::backupDirForStickRoot(stickRoot);
+        const BackgroundReads::Pause noOtherRead(stickRoot);
         // The same lock every other writer takes: a save from another
         // Seabass makes and reads records in this folder.
         infrastructure::backup::StickWriteLock lock(
