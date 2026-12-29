@@ -147,6 +147,7 @@ EngineLibraryCreatorController::~EngineLibraryCreatorController()
         const QString stickRoot = stickRootOf(m_rekordboxPath);
         finishWriteDetached(m_watcher.future(), m_writeHold.handOver(), [stickRoot] {
             LibraryCatalogCache::instance().invalidateEveryCatalogOn(stickRoot.toStdString());
+            StickReadMarks::instance().forgetEngine(stickRoot.toStdString());
             StickEvents::instance().announceStickContentsChanged(stickRoot);
         });
     }

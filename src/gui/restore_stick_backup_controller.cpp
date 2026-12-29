@@ -153,6 +153,7 @@ RestoreStickBackupController::~RestoreStickBackupController()
     QString thrown;
     const std::shared_ptr<RestoreResult> result = takeResult(m_restoreWatcher, &thrown);
     LibraryCatalogCache::instance().invalidateEveryCatalogOn(m_restoreTarget.toStdString());
+    StickReadMarks::instance().forget(m_restoreTarget.toStdString());
     // As onRestoreFinished(): anything that wrote a byte counts. A restore
     // that threw may have, so it counts too.
     if (!result || !thrown.isEmpty()
@@ -609,6 +610,7 @@ void RestoreStickBackupController::onRestoreFinished()
     // A restore replaces the catalogs wholesale, so nothing that read them
     // before may be trusted afterwards.
     LibraryCatalogCache::instance().invalidateEveryCatalogOn(m_restoreTarget.toStdString());
+    StickReadMarks::instance().forget(m_restoreTarget.toStdString());
     m_writeHold.release();
     m_restoring = false;
     if (!thrown.isEmpty()) {

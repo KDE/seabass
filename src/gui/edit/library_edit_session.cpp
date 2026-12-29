@@ -22,6 +22,7 @@
 #include "gui/edit/changes/restore_backups_change.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/library_catalog_cache.hpp"
+#include "gui/qt_path.hpp"
 #include "gui/qt_progress_reporter.hpp"
 #include "gui/write_guard.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
@@ -73,9 +74,7 @@ LibraryEditSession::LibraryEditSession(EditSessionRegistry *registry, QString li
 // the mount point: the same folder SaveContext writes its records to.
 std::string LibraryEditSession::stickBackupDir() const
 {
-    const QString &catalog = m_rekordboxPath.isEmpty() ? m_enginePath : m_rekordboxPath;
-    const std::string root = catalog.isEmpty() ? m_mountPoint.toStdString()
-                                               : infrastructure::backup::stickRootForCatalogPath(catalog.toStdString());
+    const std::string root = stickRootOnDisk();
     return root.empty() ? std::string() : infrastructure::backup::backupDirForStickRoot(root);
 }
 
@@ -95,6 +94,23 @@ void LibraryEditSession::noteStick()
 bool LibraryEditSession::anotherStickThere() const
 {
     return m_stick.isAnotherThan(m_registry->stickIdentityAt(stickRoot()));
+}
+
+std::string LibraryEditSession::stickRootOnDisk() const
+{
+    const QString &catalog = m_rekordboxPath.isEmpty() ? m_enginePath : m_rekordboxPath;
+    return catalog.isEmpty() ? m_mountPoint.toStdString()
+                             : infrastructure::backup::stickRootForCatalogPath(catalog.toStdString());
+}
+
+void LibraryEditSession::noteStagedFrom()
+{
+    const auto read = StickReadMarks::instance().of(stickRootOnDisk());
+    // Thousands of files, and a page may stage a thousand changes.
+    if (read != m_stagedFromRead) {
+        m_stagedFrom.insert(read->begin(), read->end());
+        m_stagedFromRead = read;
+    }
 }
 
 void LibraryEditSession::adoptInterruptedSave()
@@ -337,6 +353,11 @@ bool LibraryEditSession::stage(std::unique_ptr<PendingChange> change)
         return false;
     }
     noteStick();
+    if (m_changes.empty()) {
+        m_stagedFrom.clear();
+        m_stagedFromRead.reset();
+    }
+    noteStagedFrom();
     m_editorOwner = owner;
     const QString id = change->id();
     bool wasDirty = dirty();
@@ -383,6 +404,11 @@ bool LibraryEditSession::stageAll(std::vector<std::unique_ptr<PendingChange>> ch
         return false;
     }
     noteStick();
+    if (m_changes.empty()) {
+        m_stagedFrom.clear();
+        m_stagedFromRead.reset();
+    }
+    noteStagedFrom();
     m_editorOwner = owner;
     const bool wasDirty = dirty();
     // By id, so replacing an already-staged one stays what it was in
@@ -530,8 +556,12 @@ void LibraryEditSession::save()
     QString enginePath = m_enginePath;
     application::CancellationToken cancel = m_writeCancel;
 
+    noteStagedFrom();  // and what was read since the last change
+    const std::string stickRoot = stickRootOnDisk();
+    const ReadMarks readFrom = m_stagedFrom;
     const std::vector<UndoableBackup> undone = undoing ? m_lastBackups : std::vector<UndoableBackup>();
-    m_watcher.setFuture(QtConcurrent::run([changes, rekordboxPath, enginePath, cancel, bridge, undone]() {
+    m_watcher.setFuture(QtConcurrent::run([changes, rekordboxPath, enginePath, cancel, bridge, undone, stickRoot, readFrom,
+                                           undoing]() {
         SaveLoopResult result;
         QString refusal = refuseIfDjSoftwareRunning();
         if (!refusal.isEmpty()) {
@@ -556,9 +586,26 @@ void LibraryEditSession::save()
                     "stick can go on refusing until then.");
                 return result;
             }
+            // Under the lock and before the first byte: a player the stick
+            // was in, or rekordbox, may have written since the page read
+            // it, and these changes were made for what it showed (#627).
+            // An undo has its own check, and puts back whole files.
+            const StickChange changed = changeSince(readFrom, pathFromUtf8(stickRoot));
+            if (changed.any() && !undoing) {
+                result.changedBefore = changed;
+                result.error = QStringLiteral("Not saved: %1. Nothing was written. Open the page again, and it reads the "
+                                              "stick as it is now.")
+                                   .arg(EditSessionRegistry::describe(changed));
+                return result;
+            }
             auto status = [bridge](const QString &text) { bridge->warn(text.toStdString()); };
             SaveContext ctx(cancel, *bridge, status, rekordboxPath, enginePath);
             result = runSaveLoop(changes, ctx);
+            // Ours, not somebody else's. After an undo over newer work the
+            // old marks stand: the pages still show what they read.
+            if (!changed.any() && !readFrom.empty()) {
+                result.readAs = marksNow(readFrom, pathFromUtf8(stickRoot));
+            }
             // While the stick is still held, so that nobody else's write is
             // taken for this save's.
             try {
@@ -637,6 +684,18 @@ void LibraryEditSession::onSaveFinished()
         }
     }
 
+    if (result.readAs && anyDatabaseThere(*result.readAs)) {
+        StickReadMarks::instance().saved(stickRootOnDisk(), *result.readAs);
+        m_stagedFrom = std::move(*result.readAs);
+        m_registry->stickSavedTo(m_libraryId);
+    } else if (result.readAs && !result.backups.empty()) {
+        // The stick went during the save: what differs when it is back is
+        // the save's own half, and Undo Last Save is the way out.
+        StickReadMarks::instance().forget(stickRootOnDisk());
+        m_stagedFrom.clear();
+        m_registry->stickSavedTo(m_libraryId);
+    }
+
     bool undoRan = applied.count(QStringLiteral("undo:last-save")) > 0;
     // A save that finished -- an undo included -- takes the stick's note of
     // a save in progress with it; one that did not leaves it, so a session
@@ -702,6 +761,9 @@ void LibraryEditSession::onSaveFinished()
         // The save failed and went back whole: nothing on the stick
         // changed, and every change is still pending.
         {"rolledBack", result.rolledBack},
+        // Not saved because something else wrote to the stick: the window
+        // has a dialog for it, and the page shows no summary.
+        {"stickChanged", result.changedBefore.any()},
     };
 
     setWriting(false);
@@ -713,6 +775,9 @@ void LibraryEditSession::onSaveFinished()
     m_registry->sessionStateChanged();
     emit saveFinished(m_lastSummary);
     releaseLockIfUnneeded();
+    if (result.changedBefore.any()) {
+        m_registry->reportChangedStick(m_libraryId, pathToQString(pathFromUtf8(stickRootOnDisk())), result.changedBefore);
+    }
 }
 
 void LibraryEditSession::discard()

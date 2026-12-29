@@ -17,11 +17,13 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "domain/track.hpp"
+#include "gui/stick_read_marks.hpp"
 
 namespace seabass::gui
 {
@@ -46,7 +48,7 @@ namespace seabass::gui
 // a redundant one.
 //
 // Freshness is checked by comparing the catalog's own database file's
-// mtime against what was cached and, for an entry that holds cues read
+// mtime (and a log's beside it, CatalogStamp) against what was cached and, for an entry that holds cues read
 // from analysis files (rekordbox and OneLibrary), the state of those
 // files: a player that stores a pad writes the track's ANLZ .DAT/.EXT and
 // leaves both catalog files alone. A write elsewhere (Sync's apply(),
@@ -131,8 +133,19 @@ public:
     using ScanFn = std::function<std::vector<domain::Track>(const std::string &format, const std::string &path,
                                                               application::ProgressReporter &progress,
                                                               application::CancellationToken cancel)>;
-    using MtimeFn =
-        std::function<std::chrono::system_clock::time_point(const std::string &format, const std::string &path)>;
+    // A catalog file's state: its time, and the size and time of a
+    // write-ahead log or journal beside it that holds anything, as a
+    // player can leave its last writes there and the file as it was.
+    struct CatalogStamp
+    {
+        CatalogStamp() = default;
+        // Implicit: a test's catalog is only a time.
+        CatalogStamp(std::chrono::system_clock::time_point time) : mtime(time) {}
+        std::chrono::system_clock::time_point mtime;
+        std::vector<std::pair<std::uintmax_t, std::filesystem::file_time_type>> logs;
+        bool operator==(const CatalogStamp &) const = default;
+    };
+    using MtimeFn = std::function<CatalogStamp(const std::string &format, const std::string &path)>;
 
     // One shared, process-wide instance -- controllers are QML-instantiated
     // (e.g. `SyncController { id: syncController }`), so there's no single
@@ -320,7 +333,10 @@ private:
         // Holds everything up to and including `stage`.
         std::vector<domain::Track> tracks;
         StageNotes notes;
-        std::chrono::system_clock::time_point mtime;
+        CatalogStamp mtime;
+        // The files these tracks were read from, as they were for it:
+        // published with every read handed out (StickReadMarks, #627).
+        std::shared_ptr<const ReadMarks> marks;
         // The analysis files the cue pass read (each row's .DAT and .EXT),
         // and their state just before it read them. Null until the entry
         // holds cues from analysis files; Engine never has them.
@@ -347,7 +363,7 @@ private:
     // `mtime` and nothing invalidated the key since (`generation`).
     struct RememberedCount
     {
-        std::chrono::system_clock::time_point mtime;
+        CatalogStamp mtime;
         std::uint64_t generation = 0;
         std::optional<size_t> rows;
     };

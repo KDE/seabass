@@ -141,6 +141,17 @@ label plus size only counts as weak and the dialog says so). A stick
 pulled mid-write fails the save at the next I/O error; the summary says
 "k of N, then: <error>", and the session stays dirty.
 
+A stick that comes back may have been in a player. Every read of the
+catalog cache leaves marks of the files it read (`gui/stick_read_marks.hpp`:
+size, time, a database's first bytes; also of its log and of the analysis
+files with the cues), in memory only. The registry compares them when the
+stick is back, and a save compares them again under the stick's lock before
+its first byte. When they differ nothing is written, and
+`StickChangedDialog` closes that stick's pages; staged changes are dropped
+by its button only. It waits for a running write. Times count as equal
+within two seconds, "differs" is all that is asked (some players have no
+clock), and Seabass's own saves renew the marks.
+
 ## Two instances
 
 - A second window sees READ ONLY on every library-manipulating card of

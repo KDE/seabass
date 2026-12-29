@@ -5,14 +5,20 @@
 #include "infrastructure/local/browsed_backup_root.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 
+#include <QFutureWatcher>
 #include <QUuid>
+#include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
+#include <exception>
 #include <filesystem>
+#include <optional>
 
 #include "application/path_key.hpp"
+#include "gui/library_catalog_cache.hpp"
 #include "gui/media_controller.hpp"
 #include "gui/qt_path.hpp"
+#include "gui/running_reads.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "infrastructure/media/media_factory.hpp"
 #include "infrastructure/system/process_liveness.hpp"
@@ -165,6 +171,7 @@ void EditSessionRegistry::setMediaController(QObject *controller)
         m_mediaController->setEjectGuard([this](const QString &id, const QString &label) { return ejectRefusal(id, label); });
         connect(m_mediaController, &MediaController::stickRemoved, this, &EditSessionRegistry::onStickRemoved);
         connect(m_mediaController, &MediaController::stickReturned, this, &EditSessionRegistry::onStickReturned);
+        connect(m_mediaController, &MediaController::stickGone, this, &EditSessionRegistry::onStickGone);
         // A landed save may have levelled the player's import record with
         // export.pdb: the stick card's "Sync Needed" badge is asked again.
         connect(this, &EditSessionRegistry::saveFinished, m_mediaController, &MediaController::refreshSyncNeeded);
@@ -215,6 +222,7 @@ LibraryEditSession *EditSessionRegistry::openSession(const QString &libraryId, c
     LibraryEditSession *session = ensureSession(libraryId, stickLabel);
     session->setLibraryPaths(rekordboxPath, enginePath);
     session->addRef();
+    StickReadMarks::instance().setPages(session->stickRootOnDisk(), session->refs());
     return session;
 }
 
@@ -225,6 +233,7 @@ void EditSessionRegistry::closeSession(const QString &libraryId)
         return;
     }
     session->release();
+    StickReadMarks::instance().setPages(session->stickRootOnDisk(), session->refs());
     dropIfIdle(session);
 }
 
@@ -236,6 +245,9 @@ void EditSessionRegistry::dropIfIdle(LibraryEditSession *session)
     // holding the lock stays (the stick-removed flow relies on that).
     if (session->refs() == 0 && !session->dirty() && !session->writing() && !session->lockHeld()
         && session != m_stickRemovedSession) {
+        // Nothing shows this library any more: the next page's reads say
+        // what it is compared with.
+        StickReadMarks::instance().forget(session->stickRootOnDisk());
         m_sessions.erase(libraryId);
         session->deleteLater();
         emit sessionsChanged();
@@ -604,8 +616,146 @@ void EditSessionRegistry::onStickRemoved(const QString &libraryId, const QString
     }
 }
 
+// Before stickRemoved(), with the stick still in the list: another one may
+// be at this place next, and must not be measured against this one's files.
+void EditSessionRegistry::onStickGone(const QString &stickRoot)
+{
+    const std::string root = stickRoot.toStdString();
+    const auto marks = StickReadMarks::instance().of(root);
+    const QString libraryId = m_mediaController ? m_mediaController->libraryIdForMountPoint(stickRoot) : QString();
+    StickReadMarks::instance().forget(root);
+    if (libraryId.isEmpty() || marks->empty()) {
+        return;
+    }
+    ++m_comparison[libraryId];
+    m_away[libraryId] = marks;
+}
+
+void EditSessionRegistry::compareReturnedStick(const QString &libraryId)
+{
+    const auto away = m_away.find(libraryId);
+    const auto stick = m_mediaController ? m_mediaController->stickForLibraryId(libraryId) : std::nullopt;
+    if (away == m_away.end() || !stick || !stick->mounted) {
+        return;
+    }
+    const std::shared_ptr<const ReadMarks> marks = away->second;
+    m_away.erase(away);
+    const std::string root = stick->mountPoint;
+    // At once, for a change staged before the answer is there.
+    StickReadMarks::instance().putBack(root, *marks);
+    const int comparison = ++m_comparison[libraryId];
+    // In the background: thousands of files on a stick just plugged in.
+    auto *watcher = new QFutureWatcher<StickChange>(this);
+    connect(watcher, &QFutureWatcher<StickChange>::finished, this, [this, watcher, libraryId, root, comparison] {
+        watcher->deleteLater();
+        const StickChange change = watcher->result();
+        if (change.any() && m_comparison[libraryId] == comparison) {
+            reportChangedStick(libraryId, QString::fromStdString(root), change);
+        }
+    });
+    watcher->setFuture(QtConcurrent::run([marks, root] {
+        StickChange change;
+        if (RunningReads::instance().enterUnlessEnding()) {
+            try {
+                change = changeSince(*marks, pathFromUtf8(root));
+            } catch (const std::exception &e) {
+                // Not told now: a save compares again.
+                qWarning("Could not compare the stick with what was read from it: %s", e.what());
+            }
+            RunningReads::instance().leave();
+        }
+        return change;
+    }));
+}
+
+void EditSessionRegistry::stickSavedTo(const QString &libraryId)
+{
+    ++m_comparison[libraryId];
+    m_away.erase(libraryId);
+}
+
+void EditSessionRegistry::reportChangedStick(const QString &libraryId, const QString &stickRoot, const StickChange &change)
+{
+    const auto known = std::find_if(m_changedSticks.begin(), m_changedSticks.end(),
+                                    [&](const ChangedStick &changed) { return changed.libraryId == libraryId; });
+    if (known != m_changedSticks.end()) {
+        *known = {libraryId, stickRoot, change};
+    } else {
+        m_changedSticks.push_back({libraryId, stickRoot, change});
+    }
+    emit changedStickChanged();
+}
+
+QVariantMap EditSessionRegistry::changedStick() const
+{
+    if (m_changedSticks.empty()) {
+        return {};
+    }
+    const ChangedStick &changed = m_changedSticks.front();
+    const LibraryEditSession *session = findSession(changed.libraryId);
+    QString label = session ? session->stickLabel() : QString();
+    if (label.isEmpty() && m_mediaController) {
+        if (const auto stick = m_mediaController->stickForLibraryId(changed.libraryId)) {
+            label = QString::fromStdString(stick->label);
+        }
+    }
+    return {{QStringLiteral("libraryId"), changed.libraryId},
+            {QStringLiteral("label"), label},
+            {QStringLiteral("what"), describe(changed.change)},
+            {QStringLiteral("pending"), session ? session->pendingCount() : 0}};
+}
+
+void EditSessionRegistry::dropChangedStick()
+{
+    if (m_changedSticks.empty()) {
+        return;
+    }
+    const ChangedStick changed = m_changedSticks.front();
+    m_changedSticks.erase(m_changedSticks.begin());
+    if (LibraryEditSession *session = findSession(changed.libraryId)) {
+        session->discard();
+    }
+    LibraryCatalogCache::instance().invalidateEveryCatalogOn(changed.stickRoot.toStdString());
+    StickReadMarks::instance().forget(changed.stickRoot.toStdString());
+    emit changedStickChanged();
+}
+
+void EditSessionRegistry::keepChangedStick()
+{
+    if (m_changedSticks.empty()) {
+        return;
+    }
+    m_changedSticks.erase(m_changedSticks.begin());
+    emit changedStickChanged();
+}
+
+QString EditSessionRegistry::describe(const StickChange &change)
+{
+    QStringList parts;
+    if (change.rekordbox) {
+        parts << QStringLiteral("the rekordbox library");
+    }
+    if (change.oneLibrary) {
+        parts << QStringLiteral("OneLibrary");
+    }
+    if (change.engine) {
+        parts << QStringLiteral("the Engine DJ library");
+    }
+    if (change.analysedTracks > 0) {
+        parts << (change.analysedTracks == 1 ? QStringLiteral("the cue points or beat grid of 1 track")
+                                             : QStringLiteral("the cue points or beat grids of %1 tracks")
+                                                   .arg(change.analysedTracks));
+    }
+    const bool one = parts.size() == 1 && change.analysedTracks == 0;
+    const QString last = parts.isEmpty() ? QString() : parts.takeLast();
+    const QString all = parts.isEmpty() ? last : parts.join(QStringLiteral(", ")) + QStringLiteral(" and ") + last;
+    return all + (one ? QStringLiteral(" has") : QStringLiteral(" have"))
+        + QStringLiteral(" changed on the stick since Seabass read it");
+}
+
 void EditSessionRegistry::onStickReturned(const QString &libraryId, const QString &identityStrength)
 {
+    compareReturnedStick(libraryId);
     LibraryEditSession *session = findSession(libraryId);
     if (!session) {
         return;

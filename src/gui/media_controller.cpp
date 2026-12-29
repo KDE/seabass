@@ -494,6 +494,7 @@ EngineUpdateReading MediaController::readEngineUpdate(const std::string &rekordb
     std::vector<domain::Track> rekordbox;
     std::vector<domain::Track> engine;
     try {
+        const StickReadMarks::NotForAPage forTheStickList;
         LibraryCatalogCache &cache = LibraryCatalogCache::instance();
         rekordbox = cache.stagedTracksFor("rekordbox", rekordboxPath, LibraryCatalogCache::Detail::Tracks,
                                           application::NullProgressReporter::instance(), cancel)

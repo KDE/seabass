@@ -30,6 +30,7 @@ std::optional<domain::LibraryFingerprint> readLibraryFingerprint(const QString &
             continue;
         }
         try {
+            const StickReadMarks::NotForAPage forTheAdvisor;
             // The stage comes with the tracks, from one look at the entry:
             // asked for separately, a cue pass committing in between made
             // a list without cues claim its cues were known.

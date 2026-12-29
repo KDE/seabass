@@ -66,6 +66,16 @@ TestCase {
     Component { id: locked; LockedLibraryDialog {} }
     Component { id: writing; WriteProgressDialog { session: fakeSession } }
     Component { id: removed; StickRemovedDialog { session: fakeSession } }
+    Component {
+        id: stickChanged
+        StickChangedDialog {
+            registry: null
+            pages: null
+            changed: ({libraryId: "EB9F-F032", label: "A3", pending: 12,
+                       what: "the rekordbox library, OneLibrary, the Engine DJ library and the cue points or beat grids of "
+                           + "1161 tracks have changed on the stick since Seabass read it"})
+        }
+    }
     Component { id: held; EjectHeldDialog { mediaController: fakeMedia } }
     Component { id: running; DjSoftwareRunningDialog { guard: fakeGuard } }
 
@@ -110,6 +120,7 @@ TestCase {
              say: d => d.openFor("EB9F-F032", {hostname: "studio", pid: 4242, startedAtUtc: "2026-09-06T10:00:00Z"})},
             {tag: "WriteProgressDialog", component: writing, say: d => {}},
             {tag: "StickRemovedDialog", component: removed, say: d => {}},
+            {tag: "StickChangedDialog", component: stickChanged, say: d => {}},
             {tag: "EjectHeldDialog", component: held, say: d => {}},
             {tag: "DjSoftwareRunningDialog", component: running, say: d => {}},
         ];

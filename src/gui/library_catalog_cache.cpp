@@ -78,9 +78,19 @@ private:
 
 namespace fs = std::filesystem;
 
-std::chrono::system_clock::time_point realMtime(const std::string &format, const std::string &path)
+LibraryCatalogCache::CatalogStamp realMtime(const std::string &format, const std::string &path)
 {
-    return infrastructure::toSystemClock(fs::last_write_time(LibraryCatalogCache::catalogFile(format, path)));
+    const fs::path file = LibraryCatalogCache::catalogFile(format, path);
+    LibraryCatalogCache::CatalogStamp stamp(infrastructure::toSystemClock(fs::last_write_time(file)));
+    if (file.extension() == ".db") {
+        for (const char *suffix : {"-wal", "-journal"}) {
+            fs::path log = file;
+            log += suffix;
+            const ReadMark mark = readMarkOf(log, false);
+            stamp.logs.emplace_back(mark.size, mark.written);
+        }
+    }
+    return stamp;
 }
 
 // The analysis files a cue pass over `tracks` reads: each row's .DAT and
@@ -121,10 +131,23 @@ std::shared_ptr<const std::vector<std::string>> analysisFilesOf(const std::strin
 // the track folder's), so the directories cannot stand in for the files.
 // About 2300 stats on the 1161-track fixture: 10 ms warm, possibly
 // seconds cold on a slow stick, hence the token, looked at every hundred
-// files. Nothing when it was set before the end.
+// files. Nothing when it was set before the end. `marks`, when given, gets
+// each file's mark under its path below the stick's root, `pioneer` being
+// the folder the files' paths begin with.
 std::optional<std::uint64_t> analysisStateOf(const std::vector<std::string> &files,
-                                             const application::CancellationToken &cancel)
+                                             const application::CancellationToken &cancel,
+                                             const std::string &pioneer = {}, ReadMarks *marks = nullptr)
 {
+    // Spelled as analysisFilesOf() spells them.
+    const std::string folder = pathToUtf8(pathFromUtf8(pioneer));
+    const auto note = [&](const std::string &file, const ReadMark &mark) {
+        if (marks && file.starts_with(folder)) {
+            const size_t name = file.find_first_not_of("/\\", folder.size());
+            if (name != std::string::npos) {
+                marks->insert_or_assign("PIONEER/" + file.substr(name), mark);
+            }
+        }
+    };
     std::uint64_t state = 1469598103934665603ULL;
     const auto fold = [&state](std::uint64_t value) {
         state ^= value + 0x9e3779b97f4a7c15ULL + (state << 6) + (state >> 2);
@@ -138,9 +161,11 @@ std::optional<std::uint64_t> analysisStateOf(const std::vector<std::string> &fil
         const auto written = fs::last_write_time(pathFromUtf8(file), ec);
         if (ec) {
             fold(0);
+            note(file, {});
             continue;
         }
         const auto size = fs::file_size(pathFromUtf8(file), ec);
+        note(file, {!ec, ec ? 0 : size, written, {}});
         fold(static_cast<std::uint64_t>(written.time_since_epoch().count()));
         fold(ec ? 0 : static_cast<std::uint64_t>(size));
     }
@@ -492,7 +517,7 @@ std::optional<size_t> LibraryCatalogCache::countTracks(const std::string &format
                                                        application::CancellationToken cancel)
 {
     const std::string key = keyFor(format, path);
-    std::optional<std::chrono::system_clock::time_point> mtime;
+    std::optional<CatalogStamp> mtime;
     try {
         mtime = m_mtimeFn(format, path);
     } catch (const std::exception &) {
@@ -528,7 +553,7 @@ std::optional<size_t> LibraryCatalogCache::plannedUnits(const std::string &forma
 {
     const int wanted = stageNumber(detail);
     const std::string key = keyFor(format, path);
-    std::chrono::system_clock::time_point currentMtime;
+    CatalogStamp currentMtime;
     try {
         currentMtime = m_mtimeFn(format, path);
     } catch (const std::exception &) {
@@ -639,6 +664,7 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksFor(const std
     const int wanted = stageNumber(detail);
     const std::string key = keyFor(format, path);
     const auto currentMtime = m_mtimeFn(format, path);
+    const std::string stickRoot = infrastructure::paths::normalStickRootForCatalogPath(path);
     // Taken once, so every pass this call runs reads under the settings
     // the entry is stamped with: handed to each pass (StageNotes).
     const bool correctMp3CueTiming = domain::MatchingPolicy::correctMp3CueTiming();
@@ -698,6 +724,9 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksFor(const std
             }
         }
         if (fresh && entry.stage >= wanted) {
+            if (entry.marks) {
+                StickReadMarks::instance().publish(stickRoot, *entry.marks);
+            }
             // The stage with the tracks, under this one lock.
             return {entry.tracks,
                     cuesVouchedFor ? detailOf(entry.stage) : std::min(detailOf(entry.stage), Detail::Tracks)};
@@ -710,6 +739,7 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksFor(const std
                 entry.notes = {};
                 entry.stage = 0;
                 entry.mtime = currentMtime;
+                entry.marks = nullptr;
                 entry.readSettings = readSettings;
                 entry.analysisFiles = nullptr;
                 entry.analysisState = 0;
@@ -773,6 +803,7 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksFor(const std
     // momentarily stale, answer; only the cache skips it.
     std::vector<domain::Track> work = m_entries[key].tracks;
     StageNotes notes = m_entries[key].notes;
+    std::shared_ptr<const ReadMarks> marks = m_entries[key].marks;
     int have = m_entries[key].stage;
     const std::uint64_t generationAtStart = m_generation[key];
     bool committing = true;
@@ -799,10 +830,12 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksFor(const std
             if (detailOf(next) == Detail::Cues) {
                 analysisFiles = analysisFilesOf(format, path, work);
                 if (analysisFiles) {
-                    const auto state = analysisStateOf(*analysisFiles, cancel);
+                    ReadMarks withAnalysis = marks ? *marks : ReadMarks();
+                    const auto state = analysisStateOf(*analysisFiles, cancel, path, &withAnalysis);
                     if (!state) {
                         throw application::OperationCancelled();
                     }
+                    marks = std::make_shared<const ReadMarks>(std::move(withAnalysis));
                     analysisState = *state;
                 }
                 analysisTakenAt = m_nowFn();
@@ -813,6 +846,11 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksFor(const std
                 m_stageFn(detailOf(next), format, path, work, notes, recording, cancel);
             } else {
                 m_stageFn(detailOf(next), format, path, work, notes, progress, cancel);
+            }
+            // After the pass that opens the catalog, not before: reading
+            // m.db folds a log a player left into it.
+            if (detailOf(next) == Detail::Tracks) {
+                marks = std::make_shared<const ReadMarks>(databaseMarks(format, pathFromUtf8(stickRoot)));
             }
         } catch (...) {
             error = std::current_exception();
@@ -832,6 +870,7 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksFor(const std
                     entry.notes = notes;
                     entry.stage = next;
                     entry.mtime = currentMtime;
+                    entry.marks = marks;
                     entry.readSettings = readSettings;
                     if (detailOf(next) == Detail::Cues) {
                         entry.analysisFiles = analysisFiles;
@@ -852,6 +891,10 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksFor(const std
             std::rethrow_exception(error);
         }
         have = next;
+    }
+    // Not for a read something wrote under: the marks of that write stand.
+    if (committing && marks && anyDatabaseThere(*marks)) {
+        StickReadMarks::instance().publish(stickRoot, *marks);
     }
     return {std::move(work), detailOf(have)};
 }
@@ -900,6 +943,7 @@ void LibraryCatalogCache::prefetchLoop()
         lock.unlock();
 
         try {
+            const StickReadMarks::NotForAPage aheadOfAnyPage;
             tracksFor(job.format, job.path, Detail::Full, application::NullProgressReporter::instance(), cancel);
         } catch (...) {
             // A pulled stick, a cancel, a catalog that does not parse:

@@ -19,6 +19,7 @@
 #include "infrastructure/backup/stick_space.hpp"
 #include "gui/edit/pending_change.hpp"
 #include "gui/edit/save_loop.hpp"
+#include "gui/stick_read_marks.hpp"
 #include "gui/undo_tracking.hpp"
 
 namespace seabass::gui
@@ -181,6 +182,9 @@ public:
     Q_INVOKABLE void undoLastSave(bool overNewerWork = false);
 
     // Registry plumbing.
+    // The stick's root, from the catalog paths once known, else from the
+    // mount point.
+    std::string stickRootOnDisk() const;
     void addRef() { ++m_refs; }
     // Whether the stick at this session's place is another one than its
     // changes are for (#626). Asked by every save, Undo Last Save too.
@@ -240,6 +244,11 @@ private:
     // The files of m_lastBackups as that save left them. Empty for a save
     // an earlier session made: what it left is not known then.
     FileMarks m_lastLeftAs;
+    // The stick's files as they were read for the staged changes; a file
+    // keeps the mark it had at the first change that knew it (#627).
+    ReadMarks m_stagedFrom;
+    std::shared_ptr<const ReadMarks> m_stagedFromRead;  // what went into it last
+    void noteStagedFrom();
     // m_lastBackups belong to a save that did not finish; see
     // adoptInterruptedSave() and undoLastSave().
     bool m_interruptedSave = false;

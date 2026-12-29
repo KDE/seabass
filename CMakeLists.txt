@@ -1124,6 +1124,7 @@ if(SEABASS_GUI AND Qt6_FOUND)
     add_library(seabass_edit STATIC
         src/gui/library_catalog_cache.hpp
         src/gui/library_catalog_cache.cpp
+        src/gui/stick_read_marks.hpp
         src/gui/onelibrary_cue_writer_adapter.hpp
         src/gui/edit/pending_change.hpp
         src/gui/edit/save_context.hpp
@@ -3712,6 +3713,18 @@ if(TARGET seabass_edit)
     add_test(NAME undo_real_databases_test COMMAND undo_real_databases_test
         ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
     set_tests_properties(undo_real_databases_test PROPERTIES LABELS "integration" TIMEOUT 900
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+
+    # #627: a stick that was in a player with changes staged for it. The
+    # save writes nothing and says what changed; a stick only pulled, or
+    # saved to by Seabass itself, raises no question.
+    add_executable(stick_changed_test tests/stick_changed_test.cpp)
+    target_include_directories(stick_changed_test PRIVATE src tests)
+    target_link_libraries(stick_changed_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core
+        Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Test)
+    add_test(NAME stick_changed_test COMMAND stick_changed_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+    set_tests_properties(stick_changed_test PROPERTIES LABELS "integration" TIMEOUT 900
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
 
     # #476: a stick backup restored over a younger Sync after Rekordbox

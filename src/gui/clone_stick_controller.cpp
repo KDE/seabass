@@ -151,6 +151,7 @@ CloneStickController::~CloneStickController()
     QString thrown;
     const std::shared_ptr<RunResult> result = takeResult(m_runWatcher, &thrown);
     LibraryCatalogCache::instance().invalidateEveryCatalogOn(m_targetRoot.toStdString());
+    StickReadMarks::instance().forget(m_targetRoot.toStdString());
     // As onRunFinished(): the target changed only once the restore half
     // began. A run that threw may have begun it, so it counts.
     if (!result || !thrown.isEmpty() || result->outcome.restoreStarted) {
@@ -457,6 +458,7 @@ void CloneStickController::onRunFinished()
     std::shared_ptr<RunResult> result = takeResult(m_runWatcher, &thrown);
     // The target stick's catalogs were replaced wholesale.
     LibraryCatalogCache::instance().invalidateEveryCatalogOn(m_targetRoot.toStdString());
+    StickReadMarks::instance().forget(m_targetRoot.toStdString());
     m_writeHold.release();
     m_cloning = false;
     emit busyChanged();

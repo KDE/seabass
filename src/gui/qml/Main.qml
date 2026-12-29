@@ -412,6 +412,13 @@ ApplicationWindow {
         onAccepted: stackView.pop(null)
     }
 
+    // The stick is there, but a player or rekordbox wrote to it since the
+    // pages read it (#627).
+    StickChangedDialog {
+        pages: stackView
+        stickAwayExpected: window.currentPageExpectsStickAway()
+    }
+
     // Pushes the resolved Material colors + the theme toggle into the
     // Theme singleton. A pure-QML singleton has no place in the visual
     // tree of its own, so it can't read the Material attached properties

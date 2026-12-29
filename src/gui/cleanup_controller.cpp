@@ -695,6 +695,7 @@ PendingDeletionApplyResult runDeletePendingTask(QString format, QString path,
         const auto readUnits = plannedUnitsForAllStickCatalogs(path.toStdString(), cancel);
         application::PhasedProgress progress(*reporter, "Deleting files",
                                              readUnits ? *readUnits + selected.size() : 0);
+        const StickReadMarks::NotForAPage forThisDeletion;
         auto stickCatalogs = readAllStickCatalogs(path.toStdString(), progress, cancel);
         if (!stickCatalogs.failed.empty()) {
             const auto unlookable = stickCatalogs.whyUnlookable.find(stickCatalogs.failed.front());

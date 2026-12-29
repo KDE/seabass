@@ -10,10 +10,12 @@
 #include <QStringList>
 
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "gui/edit/pending_change.hpp"
 #include "gui/edit/save_context.hpp"
+#include "gui/stick_read_marks.hpp"
 #include "gui/undo_tracking.hpp"
 
 namespace seabass::gui
@@ -46,6 +48,11 @@ struct SaveLoopResult
     std::vector<UndoableBackup> backups;
     // How the files an undo would replace were left; filled by the session.
     FileMarks leftAs;
+    // What else wrote to the stick since its pages were read (#627):
+    // then nothing was saved. Filled by the session, as is readAs, the
+    // read files' marks as this save left them.
+    StickChange changedBefore;
+    std::optional<ReadMarks> readAs;
     // Bytes freed by releasing old automatic backups after this save,
     // which only happens when the stick was below its headroom. Worth
     // surfacing because the user's undo history just got shorter -- but

@@ -497,6 +497,13 @@ Item {
             if (host.registry && host.registry.quitAfterSave === true) {
                 return;
             }
+            // Nothing was written, as something else changed the stick: the
+            // window's StickChangedDialog says so and asks (#627).
+            if (summary && summary.stickChanged === true) {
+                internal.pendingLeave = null;
+                internal.leaveAfterSave = false;
+                return;
+            }
             if (host.quietCleanSaves && internal.landedWhole(summary)) {
                 internal.afterSummary();
                 return;

@@ -1404,6 +1404,36 @@ int main(int argc, char **argv)
         std::cout << "case 7b (one entry per catalog, whatever the spelling) OK\n";
     }
 
+    // Case 7c (#627): a write that is only in the database's log is a
+    // change of the catalog; an empty log left beside it is none.
+    {
+        const auto stick = seabass::testing::scratchRoot() / "catalog_cache_log_alone";
+        std::filesystem::remove_all(stick);
+        const auto database = stick / "Engine Library" / "Database2" / "m.db";
+        std::filesystem::create_directories(database.parent_path());
+        std::ofstream(database, std::ios::binary) << "a database";
+        const auto log = seabass::pathFromUtf8(seabass::pathToUtf8(database) + "-wal");
+        const std::string engine = seabass::pathToUtf8(stick / "Engine Library");
+        int scans = 0;
+        LibraryCatalogCache cache(
+            [&](const std::string &, const std::string &, seabass::application::ProgressReporter &, CancellationToken) {
+                ++scans;
+                return std::vector<seabass::domain::Track>{};
+            },
+            LibraryCatalogCache::realMtimeForTesting());
+        cache.tracksFor("engine", engine);
+        std::ofstream(log, std::ios::binary).close();
+        cache.tracksFor("engine", engine);
+        assert(scans == 1);
+        std::ofstream(log, std::ios::binary) << "what the player wrote last";
+        cache.tracksFor("engine", engine);
+        assert(scans == 2);
+        cache.tracksFor("engine", engine);
+        assert(scans == 2);
+        std::filesystem::remove_all(stick);
+        std::cout << "case 7c (a change in the log alone is read, an empty log is none) OK\n";
+    }
+
     stagedCases();
     rememberedCountCases();
     if (argc > 1) {
