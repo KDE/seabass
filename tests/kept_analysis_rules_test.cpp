@@ -103,7 +103,8 @@
 //     players look in (#551): the kept original is not written, and goes
 //     back at the new place, also with the old files still there, as a
 //     save cut off leaves them. Undo of the move: it goes back at the old
-//     one. A file there that names another track: refused.
+//     one. A file there that names another track: refused. So is one whose
+//     name differs from the kept one's in capitals alone, of the same size.
 //
 // KEPT_RULES_CASE=<n>[,<n>...] runs those cases alone, after the import of
 // their playlists only. ctest runs the cases in several entries
@@ -2589,6 +2590,28 @@ int main(int argc, char **argv)
                 "28: a file there that names another track is not the one kept");
         writeBytes(newDat, moved);
         invalidate();
+        // Kept of a file of almost the same name and of this one's size:
+        // the two share one kept original.
+        {
+            auto entry = keptOf(key).entry;
+            entry.stickPath = "/Contents/UnknownArtist/kept_analysis_rules_computer/F One.wav";
+            rekeep(entry);
+            const std::string othersKept = bytesOf(keptFile(key));
+            const QVariantMap staged = restore(QStringLiteral("Folder"));
+            const QVariantList alone = staged.value("leftAlone").toList();
+            require(staged.value("staged").toInt() == 0 && alone.size() == 1
+                        && alone[0].toMap().value("why").toString().contains(QStringLiteral("its rows name other analysis files (")),
+                    "28: the original of a file of almost the same name is not put back");
+            analyseAgainStaged(QStringLiteral("Folder"), "28: Analyse again beside a file of almost the same name");
+            const QString notes = savedClean("28: Analyse again beside a file of almost the same name").value("notes").toString();
+            require(notes.contains(QStringLiteral("its rows name other analysis files than the ones Seabass kept its original from")),
+                    "28: Analyse again leaves it alone: " + notes.toStdString());
+            require(bytesOf(newDat) == moved && bytesOf(keptFile(key)) == othersKept, "28: and nothing of either is written");
+            entry.stickPath = place;
+            rekeep(entry);
+            invalidate();
+        }
+        require(bytesOf(keptFile(key)) == keptBytes, "28: kept of this file again");
         analyseAgainStaged(QStringLiteral("Folder"), "28: Analyse again after the move");
         const QString again = savedClean("28: Analyse again after the move").value("notes").toString();
         require(!again.contains(QStringLiteral("not analysed again")) && bytesOf(keptFile(key)) == keptBytes,

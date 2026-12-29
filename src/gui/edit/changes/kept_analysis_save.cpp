@@ -70,6 +70,11 @@ std::string keptRekordboxRecordFileOf(const std::string &stickRoot, const std::s
 bool keptFollowsItsTrack(infrastructure::local::KeptRekordboxAnalysis &kept, const std::vector<std::string> &rowDats,
                          const std::string &stickPath, const std::string &stickRoot)
 {
+    // Two files of almost the same name share one kept original (#479): it
+    // is the one's it was kept of.
+    if (kept.stickPath != stickPath) {
+        return false;
+    }
     const auto key = [](const std::string &path) { return application::normalizedPathKey(path); };
     std::map<std::string, std::string> notKept;  // by key, as a row spells it
     for (const std::string &dat : rowDats) {

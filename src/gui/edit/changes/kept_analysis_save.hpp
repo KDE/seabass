@@ -40,9 +40,10 @@ std::string keptRekordboxRecordFileOf(const std::string &stickRoot, const std::s
 // the place they had: it is not written then, so an undo or a save cut
 // off leaves nothing of it to mend. Here `kept` is given the place the
 // track's rows name (`rowDats`, those of all its rows), in memory, where
-// that is certain: one kept file no row names, one file named that was not
-// kept, in the folder of the track's path `stickPath` ("/Contents/...") and
-// naming that track itself. Otherwise false, and `kept` as it was. The
+// that is certain: kept of the file at `stickPath` ("/Contents/...", as the
+// track is spelled), one kept file no row names, one file named that was
+// not kept, in the folder of that path and naming that track itself.
+// Otherwise false, and `kept` as it was. The
 // kept bytes stay as they are.
 bool keptFollowsItsTrack(infrastructure::local::KeptRekordboxAnalysis &kept, const std::vector<std::string> &rowDats,
                          const std::string &stickPath, const std::string &stickRoot);

@@ -116,7 +116,8 @@ KeptOriginalView rekordboxOriginal(const fs::path &root, const std::string &pion
         view.why = "the row's analysis file cannot be read";
         return view;
     }
-    keptFollowsItsTrack(found.entry, {*rowsFile}, "/" + application::stickRelativePathOf(filePath, pathToUtf8(root)),
+    keptFollowsItsTrack(found.entry, {*rowsFile},
+                        infrastructure::paths::spellingBelowStickRoot(pathToUtf8(root), filePath).value_or(std::string()),
                         pathToUtf8(root));
     const auto set = std::find_if(found.entry.files.begin(), found.entry.files.end(), [&](const auto &one) {
         return one.dat.has_value() && application::normalizedPathKey(one.datPath) == application::normalizedPathKey(*rowsFile);
