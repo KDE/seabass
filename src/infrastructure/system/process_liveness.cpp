@@ -4,10 +4,14 @@
 
 #include "infrastructure/system/process_liveness.hpp"
 
+#include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 #include <string>
 #include <vector>
+
+#include "infrastructure/paths/utf8_path.hpp"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -251,10 +255,13 @@ bool isProcessAlive(std::int64_t pid, std::uint64_t /*startId*/)
 std::string hostName()
 {
 #if defined(_WIN32)
-    char name[MAX_COMPUTERNAME_LENGTH + 1] = {};
-    DWORD size = sizeof(name);
-    if (::GetComputerNameA(name, &size)) {
-        return name;
+    // The wide call: the A one answers in the ANSI code page, which is not
+    // UTF-8 in every program, and two names for one computer make each
+    // take the other's lock for another machine's (#614).
+    wchar_t name[256] = {};
+    DWORD size = static_cast<DWORD>(std::size(name));
+    if (::GetComputerNameW(name, &size)) {
+        return pathToUtf8(std::filesystem::path(name));
     }
     return "windows";
 #else
