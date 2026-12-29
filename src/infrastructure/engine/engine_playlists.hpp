@@ -254,8 +254,9 @@ std::vector<domain::EnginePlaylistInfo> listEnginePlaylists(const std::string &e
 // The same playlists, in the order the player shows them: folders before
 // what they hold, siblings by the Playlist table's nextListId chain, and a
 // chain that is broken or loops loses and repeats none (the rest follows,
-// by id). Marked folders read as folders here too. Throws when the
-// library cannot be opened.
+// by id). Marked folders read as folders here too. All of one moment.
+// Throws when the library cannot be opened, is being written for as long as
+// this waits, or its playlists do not all read: never a part of them (#647).
 std::vector<domain::EnginePlaylistInfo> listEnginePlaylistsInPlayerOrder(const std::string &engineLibraryPath);
 
 // Every text value in m.db that names a place under "/PIONEER/": a rekordbox

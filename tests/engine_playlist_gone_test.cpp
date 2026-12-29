@@ -29,6 +29,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <memory>
@@ -441,6 +442,35 @@ void testUnread(const fs::path &folder, engine_schema schema, const std::string 
     check(listedPaths(library.root).size() == 6, name + ": their names read");
 }
 
+// The playlists themselves do not read: the first page of their table is not
+// one SQLite knows. An error, not a library with fewer of them or none (#647).
+void testNamesUnread(const fs::path &folder, engine_schema schema, const std::string &name)
+{
+    const Library library = makeLibrary(folder, schema);
+    const auto inPlayerOrder = [&] {
+        std::vector<std::string> paths;
+        for (const domain::EnginePlaylistInfo &info : engine::listEnginePlaylistsInPlayerOrder(library.root)) {
+            paths.push_back(info.path);
+        }
+        return paths;
+    };
+    check(inPlayerOrder() == listedPaths(library.root), name + ": in the player's order the library is whole");
+    const std::int64_t pageSize = number(library.file, "PRAGMA page_size");
+    const std::int64_t page = number(library.file, "SELECT rootpage FROM sqlite_master WHERE type = 'table' AND name = 'Playlist'");
+    check(pageSize > 0 && page > 1, name + ": the playlists have a page of their own");
+    {
+        std::fstream db(pathFromUtf8(library.file), std::ios::in | std::ios::out | std::ios::binary);
+        db.seekp((page - 1) * pageSize);
+        db << std::string(static_cast<std::size_t>(pageSize), '\xff');
+        db.close();
+        check(!db.fail(), name + ": the page is written over");
+    }
+    std::size_t listed = 0;
+    const std::string error = errorOf([&] { listed = inPlayerOrder().size(); });
+    check(error.find("could not read the playlists") != std::string::npos,
+          name + ": playlists that do not read are an error, not " + std::to_string(listed) + " of them: " + error);
+}
+
 void testDelete(const fs::path &folder, engine_schema schema, const std::string &name)
 {
     const auto treeOfTheWriter = [](const std::string &sql) {
@@ -587,6 +617,7 @@ void testLocks(const fs::path &folder)
     stays("memberships", [&] { (void)membershipsOf(library.root); });
     stays("full read", [&] { (void)membershipsOfFullRead(library.root); });
     stays("listing", [&] { (void)listedPaths(library.root); });
+    stays("listing in the player's order", [&] { (void)engine::listEnginePlaylistsInPlayerOrder(library.root); });
 
     {
         std::thread release;
@@ -650,6 +681,7 @@ int main()
          {std::tuple{djinterop::engine::latest_v2_schema, "Engine 2.x", "2"}, std::tuple{djinterop::engine::latest_v3_schema, "Engine 3.x", "3"}}) {
         testOddRows(scratch / "odd" / folder, schema, name);
         testUnread(scratch / "unread" / folder, schema, name);
+        testNamesUnread(scratch / "names unread" / folder, schema, name);
         testDelete(scratch / "delete" / folder, schema, name);
     }
     testTrackGoes(scratch / "track");

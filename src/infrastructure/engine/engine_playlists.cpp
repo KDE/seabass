@@ -844,25 +844,27 @@ struct EnginePlaylistRawRow
 };
 
 // Every Playlist row of the one open `db`, as stored. An Engine 1.x
-// library has (id, title) only, every playlist at the top level.
+// library has (id, title) only, every playlist at the top level. Throws
+// when they do not all read: a part would be taken for all of them (#647).
 std::vector<EnginePlaylistRawRow> readEnginePlaylistRows(sqlite3 *db, bool flat)
 {
     std::vector<EnginePlaylistRawRow> rows;
-    if (db == nullptr) {
-        return rows;
-    }
     sqlite3_stmt *stmt = nullptr;
-    if (sqlite3_prepare_v2(db,
-                           flat ? "SELECT id, 0, 0, title FROM Playlist;"
-                                : "SELECT id, parentListId, nextListId, title FROM Playlist;",
-                           -1, &stmt, nullptr)
-        == SQLITE_OK) {
-        while (sqlite3_step(stmt) == SQLITE_ROW) {
+    int step = sqlite3_prepare_v2(db,
+                                  flat ? "SELECT id, 0, 0, title FROM Playlist;"
+                                       : "SELECT id, parentListId, nextListId, title FROM Playlist;",
+                                  -1, &stmt, nullptr);
+    if (step == SQLITE_OK) {
+        while ((step = sqlite3_step(stmt)) == SQLITE_ROW) {
             const auto *title = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 3));
             rows.push_back({sqlite3_column_int64(stmt, 0), sqlite3_column_int64(stmt, 1),
                             sqlite3_column_int64(stmt, 2), title ? title : ""});
         }
-        sqlite3_finalize(stmt);
+    }
+    const std::string why = step == SQLITE_DONE ? std::string() : sqlite3_errmsg(db);
+    sqlite3_finalize(stmt);
+    if (step != SQLITE_DONE) {
+        throw std::runtime_error("engine: could not read the playlists: " + why);
     }
     return rows;
 }
@@ -934,11 +936,19 @@ std::vector<domain::EnginePlaylistInfo> listEnginePlaylistsInPlayerOrder(const s
     // The same open as listEnginePlaylists, so an unreadable library
     // fails the same way.
     const StickDatabaseRead read = StickDatabaseRead::engine(engineLibraryPath);
-    [[maybe_unused]] auto db = openEngineForReading(read);
-    // One read-only open of m.db for the rows and the marks alike.
-    bool flat = false;
-    sqlite3 *raw = openEngineDbReadOnly(read, flat);
-    const std::vector<EnginePlaylistRawRow> rows = readEnginePlaylistRows(raw, flat);
+    (void)openEngineForReading(read);
+    // The rows and the marks of one moment. Not playlistTreeOf(), which
+    // refuses a 1.x library.
+    const std::string stickRoot = paths::stickRootForCatalogPath(engineLibraryPath);
+    std::vector<EnginePlaylistRawRow> rows;
+    // A folder Seabass made reads as a folder through its mark, until a
+    // child or a track arrives (#360). The read never writes.
+    std::set<std::int64_t> marked;
+    const EnginePlaylistTree tree =
+        readEnginePlaylistTree(read, PlaylistMembers::LeaveOut, [&](sqlite3 *db, const EnginePlaylistTree &now) {
+            rows = readEnginePlaylistRows(db, now.flat);
+            marked = markedFolderIds(db, now.flat, stickRoot, now.libraryUuid);
+        });
 
     std::vector<domain::EngineChainRow> chain;
     chain.reserve(rows.size());
@@ -976,13 +986,8 @@ std::vector<domain::EnginePlaylistInfo> listEnginePlaylistsInPlayerOrder(const s
         out.push_back(domain::EnginePlaylistInfo{spelled, hasChildren.count(row.id) > 0, 1, titles, row.id});
         out.back().hasChildren = hasChildren.count(row.id) > 0;
     }
-    // A folder Seabass made reads as a folder through its mark, until a
-    // child or a track arrives (#360). The read never writes.
-    const std::string stickRoot = paths::stickRootForCatalogPath(engineLibraryPath);
-    const std::string uuid = libraryUuidOf(raw);
-    const std::set<std::int64_t> marked = markedFolderIds(raw, flat, stickRoot, uuid);
-    sqlite3_close(raw);
-    const std::set<std::int64_t> tagLists = engineTagLists(engineLibraryPath, read.rootUtf8()).hidden;
+    const std::set<std::int64_t> tagLists =
+        tree.flat ? std::set<std::int64_t>() : engineTagListsAmong(engineLibraryPath, tree.libraryUuid, tree.listRows()).hidden;
     for (auto &info : out) {
         info.myTags = tagLists.contains(info.id);
         if (!info.hasChildren && marked.count(info.id) > 0) {
