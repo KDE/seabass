@@ -85,6 +85,19 @@ public:
         return stamp;
     }
 
+    // The same for a file that is no library: where its time is well ahead of
+    // the clock, any write from here on gives it another one, and it is not
+    // read. One that is damaged could not be (#585).
+    static ContentStamp byTimeAhead(const std::filesystem::path &file, StickDatabaseStamp::File is)
+    {
+        if (!is.looked || !is.present || !timeIsWellAhead(is.modified) || !mayTrustTimeOf(pathToUtf8(file))) {
+            return of(file, std::move(is));
+        }
+        ContentStamp stamp;
+        stamp.stamp = std::move(is);
+        return stamp;
+    }
+
     // As it was at `earlier`, its stamp from before the logs beside it were
     // looked at, where it was written since: that write is asked about as any
     // later one then, and not taken for how it was. As it is now otherwise.

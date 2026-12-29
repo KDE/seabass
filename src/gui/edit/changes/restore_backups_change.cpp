@@ -1244,9 +1244,15 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
         std::error_code ec;
         return !std::filesystem::exists(pathFromUtf8(folder), ec);
     }, timeTells);
+    QElapsedTimer sinceSaid;
+    sinceSaid.start();
     for (const std::string &file : filesNamedBy(m_backups, false)) {
         if (ctx.cancel().cancelled()) {
             return cancelledWhileChecking(ctx, m_keepWrittenTimes);
+        }
+        if (sinceSaid.elapsed() >= 1000) {
+            ctx.status(QStringLiteral("Checking that nothing changed on the stick since that save"));
+            sinceSaid.restart();
         }
         if (!infrastructure::isLibraryFile(file) && !file.ends_with("-shm")) {
             libraries.look(file);

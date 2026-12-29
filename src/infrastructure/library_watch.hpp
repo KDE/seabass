@@ -66,7 +66,7 @@ public:
         Library now{main, {}};
         if (!isLibraryFile(main)) {
             const auto path = pathFromUtf8(main);
-            now.files[0] = ContentStamp::of(path, stampOf(main, 0));
+            now.files[0] = ContentStamp::byTimeAhead(path, stampOf(main, 0));
             now.files[0].goByTimesAhead(m_timeTells, path);
             now.held[0] = now.files[0].wasHeld() || heldWithNoSharing(main, 0, now.files[0].stamp);
             noteWritten(now, written);
