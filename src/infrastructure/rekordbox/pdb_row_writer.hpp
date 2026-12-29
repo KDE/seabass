@@ -499,8 +499,10 @@ public:
     // the numbering stays contiguous. The deleted rows' pages are listed
     // on the table's index page (see commit()). Needs room for the
     // survivors like appendPlaylistEntries(), and throws PdbPageFull
-    // without changing anything when there is none. Returns how many
-    // entries went (0 when none of the tracks was in the playlist,
+    // without changing anything when there is none. A playlist this writer
+    // has written anew since its last commit() keeps those rows: they are
+    // changed where they are, and no room is needed (#599). Returns how
+    // many entries went (0 when none of the tracks was in the playlist,
     // nothing written).
     size_t removePlaylistEntries(uint32_t playlistId, const std::set<uint32_t> &trackIds);
 
@@ -797,8 +799,9 @@ public:
     // Puts playlistId's entries in the order of trackIds, which must hold
     // exactly the tracks it has (std::invalid_argument otherwise): the
     // entries are deleted and added again, entry_index 1 on, as rekordbox
-    // did moving a05 to the top of Q1. Returns false, writing nothing,
-    // when the order is already that.
+    // did moving a05 to the top of Q1, or changed where they are as
+    // removePlaylistEntries() says. Returns false, writing nothing, when
+    // the order is already that.
     bool reorderPlaylist(uint32_t playlistId, const std::vector<uint32_t> &trackIds);
     // playlistId's track ids in its order (entry_index), as many times as
     // the playlist lists each: the order reorderPlaylist() is handed back.

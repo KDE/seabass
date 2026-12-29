@@ -5075,6 +5075,30 @@ void PdbRowWriter::rewritePlaylistEntries(uint32_t playlistId, const std::vector
     for (size_t i = 0; i < trackIds.size(); ++i) {
         rows.push_back(playlistEntryRowBytes(static_cast<uint32_t>(i + 1), trackIds[i], playlistId));
     }
+    // Written anew since the last commit already (#599): the rows are this
+    // writer's own and on no stick yet, so they take the new list and those
+    // left over go. A playlist changed a hundred times in one save is then
+    // written anew once, not a hundred times with the rows before left as
+    // gaps. Not inside an edit that can be undone, which would have to put
+    // deleted rows back.
+    const auto added = m_rowsAdded.find(PlaylistEntriesTableType);
+    const size_t lenPage = readU32LE(m_buffer, HeaderLenPageOffset);
+    const auto addedHere = [&](const PlaylistEntryRow &e) {
+        const size_t pageEnd = lenPage * (static_cast<size_t>(e.row.pageIndex) + 1);
+        const auto group = static_cast<uint32_t>((pageEnd - (e.row.presentFlagsOffset + 4)) / RowGroupSizeBytes);
+        return added->second.contains({e.row.pageIndex, group * 16 + e.row.rowIndexBit});
+    };
+    if (!m_undo && added != m_rowsAdded.end() && rows.size() <= old.size() && std::all_of(old.begin(), old.end(), addedHere)) {
+        for (size_t i = 0; i < rows.size(); ++i) {
+            std::copy(rows[i].begin(), rows[i].end(), m_buffer.begin() + static_cast<std::ptrdiff_t>(old[i].row.rowBodyOffset));
+            markEdited(old[i].row.pageIndex);
+        }
+        for (size_t i = rows.size(); i < old.size(); ++i) {
+            deleteRowAt(old[i].row.pageIndex, old[i].row.presentFlagsOffset, old[i].row.rowIndexBit);
+        }
+        dropIndex(PlaylistEntriesTableType);
+        return;
+    }
     const auto placement = placeRows(PlaylistEntriesTableType, rows);
     for (const auto &e : old) {
         deleteRowAt(e.row.pageIndex, e.row.presentFlagsOffset, e.row.rowIndexBit);
