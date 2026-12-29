@@ -669,6 +669,28 @@ int main(int argc, char **argv)
         check(done().count(files[4]) == 2, "a file is downloaded for a waveform nobody has asked for");
         check(most == 1, "two files are decoded at once");
 
+        // A copy or a restore begins to replace what is on the next one's
+        // stick (#623): its file is let go of, the one after it is prepared,
+        // and the track playing from elsewhere plays on.
+        fs::create_directories(scratch / "copied onto");
+        seabass::test_fixture::folder_music::writePlayableWav(scratch / "copied onto" / "ahead a.wav");
+        seabass::test_fixture::folder_music::writePlayableWav(scratch / "ahead b.wav");
+        const QString replaced = at("copied onto/ahead a.wav");
+        const QString beside = at("ahead b.wav");
+        const int cutBefore = cut();
+        hold(replaced);
+        fill(queue, {clicked, replaced, beside});
+        check(waitUntil([&] { return done().last() == replaced; }), "the next one is not in hand: " + names());
+        player.setReadRefusedPlaces({at("copied onto")});
+        check(waitUntil([&] { return cut() == cutBefore + 1; }), "the next one's file stays open while it is replaced");
+        hold({});
+        check(waitUntil([&] { return done().last() == beside; }), "the one after it is not prepared: " + names());
+        waitUntil([] { return false; }, 500);
+        check(done().count(replaced) == 1, "a file is read while it is replaced: " + names());
+        check(player.hasTrack() && player.currentSourceId() == clicked, "the track playing from elsewhere was stopped");
+        player.setReadRefusedPlaces({});
+        check(waitUntil([&] { return done().count(replaced) == 2; }), "it is not prepared once its stick is read again");
+
         // Stopped, nothing is prepared any more.
         const qsizetype before = done().size();
         player.stop();

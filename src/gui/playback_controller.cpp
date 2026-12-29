@@ -738,7 +738,7 @@ void PlaybackController::prepareNextWaveforms()
     for (int row = playableRowFrom(currentQueueRow(), +1); row >= 0 && wanted.size() < WaveformsAhead;
          row = playableRowFrom(row, +1)) {
         const QString path = queueValue(row, "filePath").toString();
-        if (!m_unplayable.contains(path)) {
+        if (!m_unplayable.contains(path) && readRefusedPlaceOf(m_readRefusedPlaces, path, {}).isEmpty()) {
             wanted.append(path);
         }
     }
@@ -2369,6 +2369,16 @@ void PlaybackController::setReadRefusedPlaces(const QStringList &places)
     }
     const QStringList before = std::exchange(m_readRefusedPlaces, places);
     emit readRefusedPlacesChanged();
+    // The waveform of a track that comes next holds its file open too
+    // (#623). Not kept as one that failed: it is made once the place is
+    // read again.
+    if (!m_preparing.isEmpty() && !readRefusedPlaceOf(places, m_preparing, {}).isEmpty()) {
+        m_folderWaveform.cancel();
+        m_preparing.clear();
+    }
+    if (!m_waveformWantedFor.isEmpty()) {
+        m_prepareSoon.start();
+    }
     if (!m_hasTrack) {
         return;
     }
