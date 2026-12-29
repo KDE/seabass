@@ -144,7 +144,10 @@ public:
     // - Nothing else touches a file while its choice is open. Every other
     //   plan naming that file, in any format, is held back too, so staging
     //   cannot write to a track before the DJ has decided about it. They
-    //   come back on the analysis after the choice is saved.
+    //   come back on the analysis after the choice is saved. A track held
+    //   out over its loops (SyncPlan::Reason::LoopsHeldOut) has nothing to
+    //   answer, so its reason says that the other catalog's cues wait too,
+    //   if any do (#539).
     //
     // "The file" is both sides of a plan, compared through `fileKey`, never
     // one side's raw path. Each reader spells a path its own way (rekordbox

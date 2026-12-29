@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
+#include <string>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -205,9 +207,45 @@ std::vector<CrossSourceSyncConflict> CrossSourceConflictDetector::takeHotCueChoi
         return choice;
     };
 
+    // What a held-out track keeps waiting (#539), by its group: every other
+    // plan of the file with something to write or to ask. Another one held
+    // out over the same loops is nothing more to tell.
+    std::map<std::string, std::vector<const SyncPlan *>> waitingBehind;
+    for (const auto &plan : plans) {
+        if (plan.reason == SyncPlan::Reason::LoopsHeldOut
+            || (!plan.needsChoice && plan.direction == SyncPlan::Direction::None)) {
+            continue;
+        }
+        std::set<std::string> groups;
+        for (const std::string &key : keysOf(plan)) {
+            if (parent.count(key) != 0) {
+                groups.insert(root(key));
+            }
+        }
+        for (const std::string &group : groups) {
+            waitingBehind[group].push_back(&plan);
+        }
+    }
+
     std::vector<CrossSourceSyncConflict> choices;
     for (const auto &[group, plan] : choiceByGroup) {
         choices.push_back(toConflict(*plan));
+        const auto waiting = waitingBehind.find(group);
+        if (plan->reason != SyncPlan::Reason::LoopsHeldOut || waiting == waitingBehind.end()) {
+            continue;
+        }
+        std::string other;
+        for (const SyncPlan *behind : waiting->second) {
+            for (const Track *track : {&behind->match.trackA, &behind->match.trackB}) {
+                if (!involves(*plan, track->format)) {
+                    other = catalogDisplayName(track->format);
+                }
+            }
+        }
+        std::string &text = choices.back().reasonText;
+        text += (text.empty() ? "" : text.back() == '.' || text.back() == '?' ? " " : ". ")
+            + std::string("Meanwhile the whole track waits: its ")
+            + (other.empty() ? "other cues are" : "cues in " + other + " are") + " not synced either.";
     }
     for (const auto *plan : choicesWithoutFile) {
         choices.push_back(toConflict(*plan));

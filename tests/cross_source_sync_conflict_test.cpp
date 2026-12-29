@@ -407,6 +407,67 @@ int main()
         }
         std::cout << "case hot-cue-choice-joined-groups (choices with different keys meet through a shared path) OK\n";
 
+        // #539: rekordbox and Engine held out over a loop. Nothing can be
+        // answered there, so the row says that what the file's other pair
+        // would write or ask waits too; and only where something does.
+        {
+            const std::string path = "/media/A/Contents/song.mp3";
+            const auto rb = track("rekordbox", "r1", path);
+            const auto en = track("engine", "e1", path);
+            const auto ol = track("onelibrary", "o1", path);
+            const std::string why = "Engine DJ has the same loop on pads 1 and 4. Delete one of them in Browse Library, then Sync again";
+            const auto heldOut = [&](const seabass::domain::Track &a, const seabass::domain::Track &b) {
+                SyncPlan p = choiceBetween(a, b);
+                p.direction = SyncPlan::Direction::None;
+                p.cuesIfAWins.clear();
+                p.cuesIfBWins.clear();
+                p.offersA = p.offersB = false;
+                p.reason = SyncPlan::Reason::LoopsHeldOut;
+                p.reasonText = why;
+                return p;
+            };
+            SyncPlan inStep = plainBetween(en, ol);
+            inStep.direction = SyncPlan::Direction::None;
+            const auto isOf = [](const std::string &name) {
+                return ". Meanwhile the whole track waits: its cues in " + name + " are not synced either.";
+            };
+            struct Case
+            {
+                std::string what;
+                std::vector<SyncPlan> plans;
+                std::string expected;
+            };
+            const std::vector<Case> cases{
+                {"nothing waits", {heldOut(rb, en)}, why},
+                {"the other pair is in step", {heldOut(rb, en), inStep}, why},
+                {"the other pair is held out too", {heldOut(rb, en), heldOut(en, ol)}, why},
+                {"a question waits", {choiceBetween(en, ol), heldOut(rb, en)}, why + isOf("OneLibrary")},
+                {"a write waits", {heldOut(rb, en), plainBetween(rb, ol)}, why + isOf("OneLibrary")},
+                {"rekordbox waits", {plainBetween(rb, en), heldOut(en, ol)}, why + isOf("rekordbox")},
+                {"another file does not", {heldOut(rb, en), plainBetween(track("engine", "e2", "/media/A/Contents/b.mp3"),
+                                                                         track("onelibrary", "o2", "/media/A/Contents/b.mp3"))},
+                 why},
+            };
+            for (Case one : cases) {
+                const auto choices = seabass::domain::CrossSourceConflictDetector::takeHotCueChoices(
+                    one.plans, seabass::application::normalizedPathKey);
+                if (choices.size() != 1 || choices[0].reasonText != one.expected || choices[0].offersA || choices[0].offersB) {
+                    std::cerr << "FAILED held out, " << one.what << ": expected \"" << one.expected << "\", got \""
+                              << (choices.empty() ? std::string() : choices[0].reasonText) << "\"\n";
+                    return 1;
+                }
+            }
+            // A question that can be answered says nothing of it.
+            std::vector<SyncPlan> asked = {choiceBetween(rb, en), choiceBetween(en, ol)};
+            const auto choices = seabass::domain::CrossSourceConflictDetector::takeHotCueChoices(
+                asked, seabass::application::normalizedPathKey);
+            if (choices.size() != 1 || !choices[0].reasonText.empty()) {
+                std::cerr << "FAILED: a question says that something waits\n";
+                return 1;
+            }
+        }
+        std::cout << "case held-out-track-waits (the row says that the other catalog's cues wait too) OK\n";
+
         // Streaming tracks have no file of their own, and their paths can all
         // be the Engine Library folder. Two rekordbox tracks title-matched to
         // two different streaming tracks are two cards, and a plan for a
