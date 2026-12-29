@@ -16,11 +16,13 @@
 #include <QString>
 
 #include <cassert>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -306,6 +308,46 @@ int main()
                == std::vector<std::string>{ctx.backupIdOf(next)});
         std::cout << "case 5 (a note that cannot be written stops the save, and is logged) OK\n";
     }
+
+    // Case 5b: the note is refused once, as when a virus scanner has the file
+    // open for a moment: the save goes on. A full stick is not tried again.
+    for (const bool full : {false, true}) {
+        const fs::path stick = freshStick(scratch, full ? "no-note-full" : "no-note-once");
+        const fs::path rb = stick / "PIONEER" / "rekordbox";
+        const fs::path note = seabass::infrastructure::backup::interruptedSaveNote(seabass::pathToUtf8(backupsOf(stick)));
+        fs::create_directories(note / "in the way");
+        const std::string refused = "could not note the save in progress in";
+        // Asked for the room after the first refusal.
+        seabass::infrastructure::backup::setFreeBytesMeterForTesting([&](const fs::path &) -> std::optional<std::uint64_t> {
+            if (stickLog(stick).find(refused) == std::string::npos) {
+                return std::uint64_t{1} << 34;
+            }
+            if (full) {
+                return 0;
+            }
+            fs::remove_all(note);
+            return std::uint64_t{1} << 34;
+        });
+        SaveContext ctx(CancellationToken(), noProgress, {}, seabass::gui::pathToQString(stick / "PIONEER"), QString());
+        const std::string file = seabass::pathToUtf8(rb / "export.pdb");
+        std::string said;
+        try {
+            ctx.backupOnce(file, "Cues");
+        } catch (const std::exception &e) {
+            said = e.what();
+        }
+        seabass::infrastructure::backup::setFreeBytesMeterForTesting({});
+        const std::string log = stickLog(stick);
+        const bool once = log.find(refused) != std::string::npos && log.find(refused) == log.rfind(refused);
+        const bool noted = seabass::infrastructure::backup::interruptedSaveRecords(seabass::pathToUtf8(backupsOf(stick)))
+            == std::vector<std::string>{ctx.backupIdOf(file)};
+        if (!once || said.empty() == full || (!full && !noted)) {
+            std::cerr << "FAILED: case 5b, " << (full ? "full" : "refused once") << ": refused once " << once << ", noted " << noted
+                      << ", said: " << said << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 5b (a note refused once is written on the next try, not on a full stick) OK\n";
 
     // Case 6: releasing space when the stick is tight takes an earlier
     // save's automatic record and spares this save's; a stick that could

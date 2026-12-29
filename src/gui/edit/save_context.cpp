@@ -23,11 +23,13 @@
 #include "infrastructure/backup/stick_space.hpp"
 
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <map>
 #include <optional>
 #include <set>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 #include <filesystem>
@@ -93,6 +95,12 @@ application::OperationLog &SaveContext::log()
     return *m_log;
 }
 
+namespace
+{
+// The note is some lines of text: less than this free is a full stick.
+constexpr std::uint64_t RoomForNote = 4096;
+}  // namespace
+
 // Before the first catalog file is written, the stick says which records
 // this save made, so a save that never finishes can still be undone by a
 // session opened later; see infrastructure/backup/interrupted_save.hpp.
@@ -133,9 +141,24 @@ bool SaveContext::noteSaveInProgress()
 
 void SaveContext::noteBeforeWriting()
 {
-    if (!noteSaveInProgress()) {
-        throw std::runtime_error(NoteNotWritten);
+    if (noteSaveInProgress()) {
+        return;
     }
+    // A virus scanner or an indexer on Windows holds a file it has just seen
+    // written for a moment, and the note is written again and again. A full
+    // stick stays full.
+    for (const int pause : {50, 100, 200, 300, 350}) {
+        const auto free = infrastructure::backup::freeBytesIfKnown(pathFromUtf8(stickRoot()));
+        if (free && *free < RoomForNote) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(pause));
+        if (noteSaveInProgress()) {
+            log().record("the save in progress is noted now, after another try");
+            return;
+        }
+    }
+    throw std::runtime_error(NoteNotWritten);
 }
 
 application::BackupStore &SaveContext::backupStore()

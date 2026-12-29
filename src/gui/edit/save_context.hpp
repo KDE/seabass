@@ -122,7 +122,8 @@ public:
     // the note could not be written.
     bool noteSaveInProgress();
     // The same before anything the records are of is written: throws
-    // NoteNotWritten when the note could not be. A save cut off without it
+    // NoteNotWritten when the note could not be, tried for about a second
+    // unless the stick is full. A save cut off without it
     // would leave a stick half written, and Undo Last Save not offered for
     // it once Seabass starts again (#589).
     void noteBeforeWriting();
