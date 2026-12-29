@@ -284,6 +284,7 @@ set(SEABASS_GUI_QML_FILES
     qml/CueFallbackNotice.qml
     qml/TrackWaveformCard.qml
     qml/PlaylistPickerCombo.qml
+    qml/WrappingRow.qml
     qml/PlayerTrackRing.qml
     qml/PlaylistRowDelegate.qml
     qml/PlaylistThumbnail.qml

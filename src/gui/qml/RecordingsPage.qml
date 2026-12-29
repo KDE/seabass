@@ -105,6 +105,9 @@ Page {
         }
     }
 
+    // What the rows of controls have to fit in (#616).
+    readonly property real columnWidth: root.width - 2 * Theme.pageMargin
+
     readonly property string totalLine: {
         if (!root.controller.listed) return "";
         let line = Theme.humanBytes(root.controller.totalBytes) + " in "
@@ -311,40 +314,68 @@ Page {
             Layout.fillWidth: true
         }
 
-        RowLayout {
+        // The actions beside the total, below it where both don't fit.
+        GridLayout {
+            id: summaryRow
+            objectName: "summaryRow"
+            readonly property bool fits: root.columnWidth >= totalLabel.implicitWidth + columnSpacing + actions.oneLineWidth
             Layout.fillWidth: true
-            spacing: Theme.rowSpacing
+            columns: fits ? 2 : 1
+            columnSpacing: Theme.rowSpacing
+            rowSpacing: Theme.tightSpacing
             Label {
+                id: totalLabel
                 textFormat: Text.PlainText
                 objectName: "totalLabel"
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
                 text: root.totalLine
                 font.bold: true
             }
-            Item { Layout.fillWidth: true }
-            Label {
-                textFormat: Text.PlainText
-                objectName: "selectedLabel"
-                visible: root.recordingCount > 0
-                text: root.selectedCount + " selected (" + Theme.humanBytes(root.controller.selectedBytes) + ")"
-                color: Theme.textMuted
-            }
-            Button {
-                objectName: "selectAllButton"
-                text: "Select All"
-                enabled: !root.controller.busy && root.recordingCount > 0
-                onClicked: root.controller.setAllIncluded(true)
-            }
-            Button {
-                objectName: "selectNoneButton"
-                text: "Deselect All"
-                enabled: !root.controller.busy && root.recordingCount > 0
-                onClicked: root.controller.setAllIncluded(false)
-            }
-            Button {
-                objectName: "deleteButton"
-                text: "Delete Selected Recordings"
-                enabled: !root.controller.busy && root.selectedCount > 0 && !root.keepWorking
-                onClicked: confirmDeleteDialog.openWithNotes()
+            WrappingRow {
+                id: actions
+                Layout.fillWidth: !summaryRow.fits
+                Layout.preferredWidth: oneLineWidth
+                // Here, as a button that is off has no hover of its own.
+                HoverHandler { id: actionsHover }
+                Label {
+                    textFormat: Text.PlainText
+                    objectName: "selectedLabel"
+                    height: actions.lineHeight
+                    verticalAlignment: Text.AlignVCenter
+                    visible: root.recordingCount > 0
+                    text: root.selectedCount + " selected (" + Theme.humanBytes(root.controller.selectedBytes) + ")"
+                    color: Theme.textMuted
+                }
+                Button {
+                    objectName: "selectAllButton"
+                    height: actions.lineHeight
+                    text: "Select All"
+                    enabled: !root.controller.busy && root.recordingCount > 0
+                    onClicked: root.controller.setAllIncluded(true)
+                }
+                Button {
+                    objectName: "selectNoneButton"
+                    height: actions.lineHeight
+                    text: "Deselect All"
+                    enabled: !root.controller.busy && root.recordingCount > 0
+                    onClicked: root.controller.setAllIncluded(false)
+                }
+                Button {
+                    id: deleteButton
+                    objectName: "deleteButton"
+                    // Its words are long: in a large font and a very narrow
+                    // window it may have to give way.
+                    width: Math.min(implicitWidth, actions.width)
+                    height: actions.lineHeight
+                    text: "Delete Selected Recordings"
+                    enabled: !root.controller.busy && root.selectedCount > 0 && !root.keepWorking
+                    ToolTip.visible: deleteButton.width < deleteButton.implicitWidth && actionsHover.hovered
+                        && deleteButton.contains(deleteButton.mapFromItem(actions, actionsHover.point.position))
+                    ToolTip.delay: 400
+                    ToolTip.text: deleteButton.text
+                    onClicked: confirmDeleteDialog.openWithNotes()
+                }
             }
         }
 

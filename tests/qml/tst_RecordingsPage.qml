@@ -8,6 +8,7 @@ import QtTest
 import SeabassGui
 import "TabWalk.js" as TabWalk
 import "Breadcrumb.js" as Breadcrumb
+import "NarrowWindow.js" as NarrowWindow
 
 // Clean Up Recordings: the page, with a QtObject standing in for
 // RecordingsController (same properties, signals and calls). Its card
@@ -383,6 +384,36 @@ TestCase {
         compare(crumb.middle, "");
         compare(crumb.title, "Clean Up Recordings");
         saveScreenshot(page, "recordings-page");
+    }
+
+    // #616: in a narrow window the actions go below the total and onto more
+    // lines, all of them inside the page.
+    function cleanup() {
+        SystemFontMetrics.generalPointSizeOverride = 0;
+    }
+    function test_controlsFitANarrowWindow_data() {
+        return NarrowWindow.windows();
+    }
+    function test_controlsFitANarrowWindow(data) {
+        const page = makePage(addRecordings);
+        page.controller.setAllIncluded(true);
+        // The stack sizes its page.
+        page.StackView.view.width = data.width;
+        NarrowWindow.show(testCase, page, SystemFontMetrics, data);
+        compare(NarrowWindow.settledProblems(testCase, page,
+                    ["introLabel", "totalLabel", "selectedLabel", "selectAllButton", "selectNoneButton", "deleteButton"],
+                    Theme.pageMargin), "");
+        if (data.width < 620) {
+            compare(findChild(page, "summaryRow").fits, false, "the actions are below the total");
+        }
+        if (!findChild(page, "summaryRow").fits) {
+            for (const name of ["totalLabel", "selectedLabel"]) {
+                compare(findChild(page, name).mapToItem(page, 0, 0).x, Theme.pageMargin, name + " is on the left line");
+            }
+        }
+        if (data.width < 620) {
+            saveScreenshot(page, "recordings-page-narrow-" + data.width + (data.points > 0 ? "-large" : ""));
+        }
     }
 
     // Nothing is ticked until the DJ ticks it, and Delete waits for that.
