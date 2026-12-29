@@ -196,6 +196,10 @@ inline ReadMarks marksNow(const ReadMarks &of, const std::filesystem::path &stic
 // changed since, and m.db alone may not show it. Folding a log in leaves
 // the size and the first bytes as they were, and the time may be within
 // the two seconds sameMark() allows.
+//
+// Kept for as long as Seabass runs, when the marks of a stick are forgotten
+// too: a page whose stick is out still has its own. A fold says nothing
+// against marks made after it (ReadMark::at).
 class LogsFoldedIn
 {
 public:

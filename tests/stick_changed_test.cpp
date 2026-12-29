@@ -519,6 +519,37 @@ int main(int argc, char **argv)
         media.closeFolder(root);
     }
 
+    // Whoever read after the log was folded in has read all of it: the same
+    // page again, a page opened later, and one whose stick was out since.
+    for (const std::string who : {"same_page", "new_page", "out_and_back"}) {
+        std::cout << "== read after a player's log was folded in, " << who << "\n";
+        const auto stick = listed("stick_changed_log_after_" + who);
+        const fs::path log = pathFromUtf8(stick.db + "-wal");
+        const QString root = gui::pathToQString(stick.root);
+        const QString id = media.libraryIdForMountPoint(root);
+        LibraryEditSession *session =
+            registry->openSession(id, QStringLiteral("GIG"), stick.pioneerPath(), stick.enginePath());
+        readAll(stick);
+        leaveLog(stick, scratch);
+        look(stick);
+        check(!fs::exists(log), "precondition: it is folded in");
+        if (who == "new_page") {
+            registry->closeSession(id);
+            session = registry->openSession(id, QStringLiteral("GIG"), stick.pioneerPath(), stick.enginePath());
+        }
+        readAll(stick);
+        check(session->stage(testing::syncOntoEngine(stick)), "a change is staged");
+        if (who == "out_and_back") {
+            QSignalSpy told(registry, &EditSessionRegistry::changedStickChanged);
+            trip(media, registry, stick, [] {});
+            check(!told.wait(3000) && registry->changedStick().isEmpty(), "nothing to say when it is back");
+        }
+        const QString error = errorOf(session, [&] { session->save(); });
+        check(error.isEmpty() && !session->dirty(), "saved " + error.toStdString());
+        registry->closeSession(id);
+        media.closeFolder(root);
+    }
+
     // The log a save of Seabass's own leaves, as another connection was
     // open, and then a look folds in: the next save goes through.
     {
