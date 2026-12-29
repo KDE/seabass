@@ -339,9 +339,11 @@ HealthCheckPage {
                     // could not create it (#61, before Browse could, #62)
                     // and came back after every save; following a library
                     // now creates it, and Delete Playlist removes it.
-                    RowLayout {
+                    // Onto more lines where one has no room for them (#616).
+                    WrappingRow {
+                        id: answers
                         visible: playlistRow.conflict.length === 0
-                        spacing: Theme.rowSpacing
+                        Layout.fillWidth: true
                         Repeater {
                             model: playlistRow.modelData.references
                             delegate: Button {
@@ -366,6 +368,7 @@ HealthCheckPage {
                                 required property var modelData
                                 objectName: "place_" + modelData.format
                                 visible: playlistRow.modelData.staged.length === 0
+                                width: Math.min(implicitWidth, answers.width)
                                 text: modelData.folder.length > 0 ? "Move to \"" + modelData.folder + "\"" : "Move to the Top Level"
                                 enabled: !consistencyController?.busy && !consistencyController?.writing
                                     && !consistencyController?.stickReadOnly
@@ -374,7 +377,7 @@ HealthCheckPage {
                                     + (modelData.libraries.length === 1 ? " has it." : " have it.")
                                 HoverHandler { id: placeHover }
                                 ToolTip.visible: placeHover.hovered
-                                ToolTip.text: tip
+                                ToolTip.text: width < implicitWidth ? text + "\n" + tip : tip
                                 onClicked: consistencyController?.alignPlaylist(playlistRow.modelData.name, modelData.format)
                             }
                         }
@@ -400,6 +403,10 @@ HealthCheckPage {
                             textFormat: Text.PlainText
                             objectName: "stagedPlaylistNote"
                             visible: playlistRow.modelData.staged.length > 0
+                            width: Math.min(implicitWidth, answers.width)
+                            height: Math.max(implicitHeight, unstageButton.implicitHeight)
+                            verticalAlignment: Text.AlignVCenter
+                            wrapMode: Text.WordWrap
                             color: Theme.warnText
                             text: playlistRow.modelData.staged === "delete"
                                 ? "staged: deleting from " + root.spokenList(root.librariesHaving(playlistRow.modelData))
@@ -414,6 +421,7 @@ HealthCheckPage {
                                     .map((r) => r.library).join("") + ", not saved yet"
                         }
                         Button {
+                            id: unstageButton
                             objectName: "unstagePlaylistButton"
                             visible: playlistRow.modelData.staged.length > 0
                             text: "Unstage"

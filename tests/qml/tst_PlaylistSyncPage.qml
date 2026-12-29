@@ -6,6 +6,7 @@ import QtQuick
 import QtTest
 import SeabassGui
 import "Breadcrumb.js" as Breadcrumb
+import "NarrowWindow.js" as NarrowWindow
 
 // Library Health's "Cue Lists" page (#55, #60), driven by a stand-in
 // controller.
@@ -468,5 +469,40 @@ TestCase {
         compare(controller.unresolvedFixStaged, false);
         controller.unresolvedPlaylistEntryCount = 0;
         verify(!summary.visible, "none: nothing said");
+    }
+
+    function cleanup() {
+        SystemFontMetrics.generalPointSizeOverride = 0;
+    }
+
+    // #616: a row's answers go onto more lines where one has no room for them.
+    function test_theAnswersFitTheLeastWidth_data() {
+        return NarrowWindow.mainWindows();
+    }
+    function test_theAnswersFitTheLeastWidth(data) {
+        const controller = createTemporaryObject(controllerComponent, testCase);
+        const libraries = ["rekordbox", "OneLibrary", "Engine DJ"];
+        const row = {name: "Minimal", missingSomewhere: false, staged: "", conflict: "",
+                     sides: libraries.map((name) => ({format: name.toLowerCase(), library: name, hasPlaylist: true, members: 83,
+                                                      lacking: [], extra: [], notInEveryLibrary: 0})),
+                     references: libraries.map((name) => ({format: name.toLowerCase(), library: name, adds: 1, removes: 0,
+                                                           swaps: 0, leftOut: 0}))};
+        const moved = {name: "Crate", missingSomewhere: false, conflict: "", sides: [], references: [], tracksDiffer: false,
+                       staged: "engine",
+                       places: [{format: "engine", libraries: libraries, titles: ["Crate"], moves: ["OneLibrary", "rekordbox"],
+                                 folder: ""},
+                                {format: "onelibrary", libraries: ["OneLibrary"], titles: ["A", "Crate"], moves: ["Engine DJ"],
+                                 folder: "A folder with a name of some length, as DJs have them"}]};
+        const open = Object.assign({}, moved, {name: "Other", staged: ""});
+        controller.playlistDifferences = [row, moved, open];
+        const page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
+        NarrowWindow.show(testCase, page, SystemFontMetrics, data);
+        const rows = findChild(page, "playlistDifferences");
+        compare(rows.count, 3);
+        const shown = [["match_rekordbox", "match_onelibrary", "match_engine dj", "deletePlaylistButton"],
+                       ["stagedPlaylistNote", "unstagePlaylistButton"], ["place_engine", "place_onelibrary"]];
+        for (let i = 0; i < shown.length; ++i) {
+            compare(NarrowWindow.settledProblems(testCase, rows.itemAt(i), shown[i], 0), "", "row " + i);
+        }
     }
 }
