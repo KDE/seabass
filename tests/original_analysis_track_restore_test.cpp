@@ -149,6 +149,7 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <optional>
@@ -1342,7 +1343,16 @@ int main(int argc, char **argv)
         const QString id = RestoreAnalysisChange::idFor("/Contents/UnknownArtist/original_analysis_track_restore_computer/t one.wav");
         require(restorer.cueReview().size() == 1, "8: t one's cues are asked about");
         require(restorer.setMoveCuesBack(id, true), "8: the switch is set");
+        std::shared_ptr<PendingChange> restoring;
+        for (const auto &change : session->pendingChanges()) {
+            restoring = change->id() == id ? change : restoring;
+        }
         require(saveNow().value("error").toString().isEmpty(), "8: saved");
+        // What the record is told (#586): each cue, and where it was.
+        const auto told = restoring ? restoring->rekordboxWrites() : std::vector<seabass::gui::RekordboxWrite>();
+        require(told.size() == 1 && told[0].cuesMoved && told[0].cues && told[0].cuesBefore && !told[0].cues->empty()
+                    && told[0].cues->size() == told[0].cuesBefore->size() && !told[0].engineMoved.empty(),
+                "8: the write says that it moved the cues, in Engine too");
         invalidate();
         require(std::abs(hotCueOf(pdbRow("t one.wav")) - onBeat) < 1.0
                     && std::abs(hotCueOf(oneLibraryRow("t one.wav")) - onBeat) < 1.0

@@ -13,6 +13,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "domain/track.hpp"
@@ -468,6 +469,11 @@ struct SeabassWrite
     // had it, where that already differed from the record, is not the
     // write's: the record keeps its own value and mark of it.
     std::optional<std::vector<CuePoint>> cuesBefore;
+    // The write moved the track's cues with its grid (Analyse Again, Restore
+    // Analysis, #586): cues[i] is cuesBefore[i] at its new place. Engine's
+    // cues of the file moved in the same change, from and to.
+    bool cuesMoved = false;
+    std::vector<std::pair<CuePoint, CuePoint>> engineMoved;
 };
 
 // The origin ledger: each written track's cues become the written set,

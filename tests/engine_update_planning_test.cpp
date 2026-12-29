@@ -1391,6 +1391,85 @@ void testSeabassReplacedCuesRound3()
     std::cout << "cues Seabass replaced, review round 3 (#560) OK\n";
 }
 
+// #586: Analyse Again or Restore Analysis moves every cue of a track, also
+// one rekordbox changed since the record and nobody decided about: that one
+// is still offered.
+void testMovedCuesStayUndecided()
+{
+    const std::string A = "music/a.mp3";
+    constexpr double By = 40.0;  // every cue, with the grid
+    const auto movedBy = [](std::vector<CuePoint> cues) {
+        for (CuePoint &cue : cues) {
+            cue.positionMs += By;
+        }
+        return cues;
+    };
+    // `rekordbox` exported over `both`, then the cues moved in each library.
+    const auto after = [&](const std::vector<CuePoint> &both, const std::vector<CuePoint> &rekordbox,
+                           RekordboxBaseline &record) {
+        SeabassWrite move;
+        move.pathKey = A;
+        move.cuesBefore = rekordbox;
+        move.cues = movedBy(rekordbox);
+        move.cuesMoved = true;
+        for (const CuePoint &cue : both) {
+            move.engineMoved.emplace_back(cue, movedBy({cue}).front());
+        }
+        assert(recordSeabassWrites(record, {move}, {}).empty());
+        return plan(cuePair(movedBy(rekordbox), movedBy(both)), record);
+    };
+    int failed = 0;
+    const auto expect = [&failed](bool ok, const std::string &what) {
+        if (!ok) {
+            std::cerr << "FAIL #586: " << what << "\n";
+            ++failed;
+        }
+    };
+    const auto offered = [](const EngineUpdateProposal &p) {
+        return p.cuesToEngine.size() == 1 && p.cuesToRekordbox.empty() && p.conflicts.empty();
+    };
+    const std::vector<CuePoint> both{hot(1, 5000), hot(2, 10000), hot(3, 30000)};
+    {
+        RekordboxBaseline record = baselineOf(cuePair(both, both));
+        setOrigin(record, ValueOrigin::Rekordbox);
+        expect(offered(after(both, {hot(1, 5000), hot(2, 12000), hot(3, 30000)}, record)), "a pad moved in rekordbox");
+    }
+    {
+        RekordboxBaseline record = baselineOf(cuePair(both, both));
+        setOrigin(record, ValueOrigin::Rekordbox);
+        expect(offered(after(both, {hot(1, 5000), hot(2, 10000), hot(3, 30000), hot(4, 50000)}, record)),
+               "a pad set in rekordbox");
+    }
+    {
+        RekordboxBaseline record = baselineOf(cuePair(both, both));
+        setOrigin(record, ValueOrigin::Rekordbox);
+        expect(offered(after(both, {hot(1, 5000), hot(3, 30000)}, record)), "a pad cleared in rekordbox");
+    }
+    {
+        RekordboxBaseline record = baselineOf(cuePair(both, both));
+        setOrigin(record, ValueOrigin::Rekordbox);
+        const auto p = after(both, both, record);
+        expect(p.cuesToEngine.empty() && p.cuesToRekordbox.empty() && p.conflicts.empty(), "nothing changed: nothing offered");
+    }
+    // Seabass had moved pad 2, and the export brought rekordbox's back.
+    {
+        RekordboxBaseline record = baselineOf(cuePair(both, both));
+        setOrigin(record, ValueOrigin::Rekordbox);
+        const std::vector<CuePoint> edited{hot(1, 5000), hot(2, 20000), hot(3, 30000)};
+        SeabassWrite edit;
+        edit.pathKey = A;
+        edit.cuesBefore = both;
+        edit.cues = edited;
+        assert(recordSeabassWrites(record, {edit}, {}).empty());
+        const auto p = after(edited, both, record);
+        expect(p.cuesToEngine.empty() && p.conflicts.empty() && p.cuesToRekordbox.size() == 1
+                   && p.cuesToRekordbox[0].header.reason == EngineUpdateReason::ExportBroughtBack,
+               "a pad the export brought back");
+    }
+    assert(failed == 0);
+    std::cout << "a cue rekordbox changed is still offered after its track's grid moved (#586) OK\n";
+}
+
 // A file moved on the stick, then an export from a collection that still
 // has the old path: rekordbox lists a file the stick lacks, and Engine's
 // row at the new path pairs with nothing. Without both a title and an
@@ -9300,6 +9379,7 @@ int main()
     testSeabassAdditionsReview();
     testSeabassReplacedCues();
     testSeabassReplacedCuesRound3();
+    testMovedCuesStayUndecided();
     testUntaggedMovedTrackRemoval();
     testLeftOpenWithoutARecord();
 
