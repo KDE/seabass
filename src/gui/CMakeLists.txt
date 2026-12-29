@@ -324,6 +324,8 @@ set(SEABASS_GUI_SOURCES
     game_controller.cpp
     scan_controller.hpp
     scan_controller.cpp
+    track_views.hpp
+    track_views.cpp
     listen_passes.hpp
     listen_passes.cpp
     mix_fit_controller.hpp

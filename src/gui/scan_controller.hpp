@@ -29,6 +29,7 @@
 #include "gui/async_request.hpp"
 #include "gui/mix_fit_controller.hpp"
 #include "gui/recordings_controller.hpp"
+#include "gui/track_views.hpp"
 
 namespace seabass::gui
 {
@@ -282,6 +283,9 @@ struct ScanTaskResult
     // Only on the Tracks result: Engine rows' cover art borrowed from
     // the sibling rekordbox catalog, by sourceId.
     std::shared_ptr<const FallbackArtwork> fallbackArtwork;
+    // Only on the Tracks result: "Artists" and "Albums" of these tracks. The
+    // later results change none of the tags they are made of.
+    TrackViews views;
     // Only on the Tracks result: a Cues result follows.
     bool cuesPending = false;
     // Only on the Tracks result: every playlist the catalog holds, by
@@ -408,6 +412,12 @@ class ScanController : public QObject
     // the list's rows serve them (TrackListModel::artworkFor). "" for a
     // playlist with no covers, whose row draws its neutral tile.
     Q_PROPERTY(QVariantMap playlistThumbnails READ playlistThumbnails NOTIFY playlistNamesChanged)
+    // The lists made of the tracks' tags (#554, TrackViews): "Artists" and
+    // "Albums", folders of views that the sidebar lists by key (viewsListed(),
+    // viewRow()) and that list their tracks read only (showView()). Moves on
+    // when a scan finds other names or tracks in them, not when it finds the
+    // same: a save of a rating or a genre changes none of them.
+    Q_PROPERTY(int viewsRevision READ viewsRevision NOTIFY viewsChanged)
     Q_PROPERTY(int totalTrackCount READ totalTrackCount NOTIFY playlistNamesChanged)
     // True between the two publications of a rekordbox scan: the list is
     // there, its cue counts are not yet. Sorting by cues meanwhile sorts
@@ -495,6 +505,7 @@ public:
     QVariantList playlistTreeRows() const { return m_playlistTreeRows; }
     QStringList collapsedPlaylistFolders() const { return m_collapsedPlaylistFolders; }
     QVariantMap playlistThumbnails() const { return m_playlistThumbnails; }
+    int viewsRevision() const { return m_viewsRevision; }
     int totalTrackCount() const { return static_cast<int>(m_allTracks.size()); }
     bool cuesPending() const { return m_cuesPending; }
     int importNewTrackCount() const { return m_importNewShown; }
@@ -556,6 +567,22 @@ public:
     // which is how a folder is selected before its tracks are asked for.
     // filterByPlaylist() and showRecordings() leave it.
     Q_INVOKABLE void showFolderTracks(const QStringList &playlists);
+    // The keys of the views' rows the sidebar lists: with no filter all but
+    // those inside a folder `open` does not name, with one the views whose
+    // name holds it and the folders above them (TrackViews::listed()). Keys
+    // alone, as there may be thousands: a row asks for its own with viewRow().
+    Q_INVOKABLE QStringList viewsListed(const QStringList &open, const QString &filter) const
+    {
+        return m_views.listed(open, filter);
+    }
+    // One of them: {name, depth, folder, count, thumbnail}; count is of the
+    // tracks, or of the names in a folder. {} for a key there is no more.
+    Q_INVOKABLE QVariantMap viewRow(const QString &key) const;
+    // The tracks of a view, read only as a folder's: no staged edit shows in
+    // it. In its own order ("playlist"), album by album and file by file. An
+    // unknown key, or a folder's, lists nothing. filterByPlaylist(),
+    // showFolderTracks(), showRecordings() and a new scan leave it.
+    Q_INVOKABLE void showView(const QString &key);
     // What playlistSummary() says of all the tracks of `playlists` (each
     // once), and `playlistCount`, the number of playlists, and
     // `playlistCovers`, [{name, artwork}] one per playlist in order: the
@@ -835,6 +862,7 @@ signals:
     void errorMessageChanged();
     void playlistNamesChanged();
     void collapsedPlaylistFoldersChanged();
+    void viewsChanged();
     void scanCancelled();
     void cuesPendingChanged();
     // Each time the list is published: once for Engine and OneLibrary,
@@ -989,6 +1017,10 @@ private:
     static QString scannedPlaylistName(const QVariantMap &aliases, const QString &shown);
     QString scannedPlaylistName(const QString &shown) const { return scannedPlaylistName(m_playlistAliases, shown); }
     QString m_currentPlaylistFilter;
+    TrackViews m_views;
+    int m_viewsRevision = 0;
+    // showView(): the list is this view's; empty for none.
+    QString m_shownView;
     // showFolderTracks(): the list is a folder's, of these playlists.
     bool m_folderMode = false;
     QStringList m_folderPlaylists;

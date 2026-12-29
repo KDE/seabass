@@ -5059,6 +5059,15 @@ if(TARGET seabass_edit)
     target_include_directories(playlist_thumbnail_test PRIVATE src)
     target_link_libraries(playlist_thumbnail_test PRIVATE seabass_core Qt6::Core Qt6::Gui Qt6::Quick)
     add_test(NAME playlist_thumbnail_test COMMAND playlist_thumbnail_test)
+    # Browse's Artists and Albums, made of the tracks' tags: which tracks are
+    # one artist or one album, their order, the filter, and 30,000 tracks.
+    add_executable(track_views_test
+        src/gui/track_views.cpp
+        tests/track_views_test.cpp
+    )
+    target_include_directories(track_views_test PRIVATE src)
+    target_link_libraries(track_views_test PRIVATE seabass_core Qt6::Core)
+    add_test(NAME track_views_test COMMAND track_views_test)
     # And what it buys, against a real stick's covers, read-only: reads,
     # decoding, and the cache's next run and memory, timed apart.
     add_executable(cover_cache_timing src/gui/cover_cache.cpp tools/cover_cache_timing.cpp)

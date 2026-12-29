@@ -807,6 +807,7 @@ ScanTaskResult runScanTask(LibraryCatalogCache *catalogCache, QString format, QS
             tracksResult.playlistReadError =
                 QStringLiteral("export.pdb has a damaged playlist entry. Export your library from rekordbox again");
         }
+        tracksResult.views = makeTrackViews(tracksResult.tracks);
         tracksResult.cuesPending = cuesOutsideCatalog;
         tracksResult.generation = generation;
         emit relay->tracksRead(std::make_shared<ScanTaskResult>(std::move(tracksResult)));
@@ -1283,7 +1284,14 @@ void ScanController::publishTracks(ScanTaskResult &result)
     m_currentPlaylistFilter.clear();
     m_folderMode = false;
     m_folderPlaylists.clear();
+    m_shownView.clear();
     setShowRecordings(false);
+    // Before the names too: the page picks its view again in that signal.
+    if (!(m_views == result.views)) {
+        m_views = std::move(result.views);
+        ++m_viewsRevision;
+        emit viewsChanged();
+    }
     setPlaylistsRead(result.playlistReadError);
     m_tracksLeftOut = result.damage.tracksLeftOut;
     m_tracksUncounted = result.damage.tracksUncounted;
@@ -1545,6 +1553,7 @@ void ScanController::showRecordings()
 {
     m_folderMode = false;
     m_folderPlaylists.clear();
+    m_shownView.clear();
     m_currentPlaylistFilter = m_recordingsPlaylist;
     setShowRecordings(true);
     applyFilters();
@@ -1714,6 +1723,7 @@ void ScanController::filterByPlaylist(const QString &playlistName)
     setShowRecordings(false);
     m_folderMode = false;
     m_folderPlaylists.clear();
+    m_shownView.clear();
     m_currentPlaylistFilter = playlistName;
     applyFilters();
 }
@@ -1723,6 +1733,41 @@ void ScanController::showFolderTracks(const QStringList &playlists)
     setShowRecordings(false);
     m_folderMode = true;
     m_folderPlaylists = playlists;
+    m_shownView.clear();
+    m_currentPlaylistFilter.clear();
+    applyFilters();
+}
+
+QVariantMap ScanController::viewRow(const QString &key) const
+{
+    const TrackView *view = m_views.find(key);
+    if (view == nullptr) {
+        return {};
+    }
+    // The covers of its first tracks, as a playlist's thumbnail has them; not
+    // of every track of "Various Artists", for each row that scrolls by.
+    constexpr std::size_t MostAsked = 24;
+    QStringList covers;
+    for (std::size_t i = 0; i < std::min(view->tracks.size(), MostAsked); ++i) {
+        if (const domain::Track *track = trackWithSourceId(view->tracks[i])) {
+            covers << m_model.artworkFor(*track);
+        }
+    }
+    const QString cover = PlaylistThumbnailProvider::idForCovers(covers);
+    return {{QStringLiteral("name"), view->name},
+            {QStringLiteral("depth"), view->depth},
+            {QStringLiteral("folder"), view->folder},
+            {QStringLiteral("count"), view->count},
+            {QStringLiteral("thumbnail"),
+             cover.isEmpty() ? QString() : QStringLiteral("image://playlist-thumb/") + cover}};
+}
+
+void ScanController::showView(const QString &key)
+{
+    setShowRecordings(false);
+    m_folderMode = false;
+    m_folderPlaylists.clear();
+    m_shownView = key;
     m_currentPlaylistFilter.clear();
     applyFilters();
 }
@@ -2203,7 +2248,12 @@ void ScanController::applyFilters(bool inPlace)
     // own; nothing staged in a library is theirs.
     std::unordered_map<std::string, TrackListModel::RecordingInfo> recordingRows;
     std::vector<domain::Track> recordingTracks;
-    std::vector<domain::Track> result = m_allTracks;
+    const bool viewShown = !m_shownView.isEmpty() && !m_showRecordings;
+    // A view takes its own few below, not a copy of the library first.
+    std::vector<domain::Track> result;
+    if (!viewShown) {
+        result = m_allTracks;
+    }
     if (m_showRecordings) {
         // Without a playlist to show them with, the recordings alone.
         if (m_currentPlaylistFilter.isEmpty()) {
@@ -2312,7 +2362,17 @@ void ScanController::applyFilters(bool inPlace)
 
     const bool folderShown = m_folderMode && !m_showRecordings;
     std::unordered_map<std::string, QString> folderNames;
-    if (folderShown) {
+    if (viewShown) {
+        // Read only, as a folder's list: nothing staged shows in it.
+        if (const TrackView *view = m_views.find(m_shownView)) {
+            result.reserve(view->tracks.size());
+            for (const std::string &sourceId : view->tracks) {
+                if (const domain::Track *track = trackWithSourceId(sourceId)) {
+                    result.push_back(*track);
+                }
+            }
+        }
+    } else if (folderShown) {
         // A folder's tracks, read only: nothing staged shows in it, and
         // nothing is listed until a folder is asked for its tracks.
         result.clear();
