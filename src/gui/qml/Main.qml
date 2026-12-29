@@ -16,6 +16,9 @@ ApplicationWindow {
     id: window
     width: 1100
     height: 720
+    // The pages' controls fit from here on (#616); 640 is less than half of a
+    // 1366 px screen. Never wider than the screen.
+    minimumWidth: Math.min(Theme.scaled(640), Screen.width, Screen.desktopAvailableWidth)
     visible: true
     title: "Seabass"
 

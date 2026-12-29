@@ -118,9 +118,13 @@ TestCase {
         compare(host.title, "The backup stopped when the USB Stick was pulled out. It is back, so it runs again.");
     }
 
-    // A narrow window: the card is held inside it, 20 px from both sides.
+    // A narrow window, as a tiling window manager may force it: the card is
+    // held inside it, 20 px from both sides.
     function test_aNarrowWindow() {
-        const win = makeWindow(380, 600);
+        const win = makeWindow(1100, 600);
+        win.minimumWidth = 0;
+        win.width = 380;
+        tryCompare(win.contentItem, "width", 380, 3000);
         const host = findChild(win, "toastHost");
         win.sayDone("USB Stick WHALESHARK is back. Your staged changes are still there.", {kind: "info"});
         tryCompare(host.cardItem, "opacity", 1, 3000);

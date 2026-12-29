@@ -5,7 +5,14 @@
 // Whether a page's controls fit a narrow window (#616).
 .pragma library
 
-// The main window sets no minimum width; 340 is as narrow as #615 goes.
+// Pages in the main window at its least width (Main.qml's minimumWidth), at that
+// of the larger font, and wider.
+function mainWindows() {
+    return [{tag: "880", width: 880, points: 0}, {tag: "640", width: 640, points: 0},
+            {tag: "896, larger font", width: 896, points: 14}];
+}
+
+// 340 is as narrow as #615 goes: a tiling window manager may force it.
 function windows() {
     return [{tag: "880", width: 880, points: 0}, {tag: "620", width: 620, points: 0},
             {tag: "460", width: 460, points: 0}, {tag: "340", width: 340, points: 0},
