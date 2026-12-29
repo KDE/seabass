@@ -704,6 +704,13 @@ TestCase {
         panel.addCueEnabled = true;
         panel.pendingPositionMs = 192000;
         NarrowWindow.show(testCase, panel, SystemFontMetrics, data);
+        const cover = findChild(panel, "trackArtwork");
+        compare(NarrowWindow.settledProblems(testCase, panel, ["trackFacts", "trackKeyBadge", "trackArtwork", "addCueButton"], 0), "",
+                "the track");
+        verify(cover.width >= 48 && cover.width === cover.height, "the cover stays square: " + cover.width + " x " + cover.height);
+        if (data.tag === "usual") {
+            compare(cover.width, 154);
+        }
         compare(NarrowWindow.settledProblems(testCase, panel, ["addCueTitle", "addCueKind", "addCueSlot"], 0), "", "a cue");
         panel.pendingLoopEndMs = 200000;
         compare(NarrowWindow.settledProblems(testCase, panel, ["addCueTitle", "addCueSlot"], 0), "", "a loop");

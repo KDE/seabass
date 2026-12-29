@@ -620,10 +620,12 @@ Pane {
         // sat in a row with the facts alone, so its top edge lined up
         // with "Length" rather than with the track's own title.
         RowLayout {
+            id: trackRow
             Layout.fillWidth: true
             spacing: 12
 
             ColumnLayout {
+                id: trackNames
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignTop
                 spacing: 10
@@ -839,6 +841,7 @@ Pane {
             // fact a DJ picks the next track by, and a label next to the
             // artwork is found at a glance.
             KeyBadge {
+                id: trackKeyBadge
                 objectName: "trackKeyBadge"
                 visible: panel.trackKey.length > 0
                 Layout.alignment: Qt.AlignTop | Qt.AlignRight
@@ -851,8 +854,12 @@ Pane {
                 objectName: "trackArtwork"
                 // 1.6x the original 96: big enough to recognise a sleeve
                 // at a glance, which is what artwork is for here.
-                Layout.preferredWidth: 154
-                Layout.preferredHeight: 154
+                // Less in a narrow pane: a row wider than the pane took
+                // everything in it over the edge (#616).
+                readonly property real side: Math.max(48, Math.min(154, trackRow.parent.width - trackNames.Layout.minimumWidth
+                    - trackRow.spacing - (trackKeyBadge.visible ? trackKeyBadge.implicitWidth + trackRow.spacing : 0)))
+                Layout.preferredWidth: side
+                Layout.preferredHeight: side
                 Layout.alignment: Qt.AlignTop | Qt.AlignRight
                 // The ring above carries the cover while it is showing.
                 // Shown only once a cover has loaded: art the catalog
