@@ -2359,13 +2359,15 @@ if(SEABASS_GUI AND Qt6_FOUND)
         # (the *Requests files), a list open in < 3 s, a summary within the
         # second, a stopped scan under its bound (tst_ScanLifetime), a
         # controller torn down in under half the listing's time, a track
-        # shown in < 50 ms (tst_ArtistTracks).
+        # shown in < 50 ms (tst_ArtistTracks), a search among 30,000 tracks'
+        # My Tags (tst_MyTagViews).
         set(_seabass_qml_timing_files
             tst_ArtistTracks
             tst_BackupAdvisorRequests
             tst_MetadataBackupRequests
             tst_MetadataRestorePage
             tst_MetadataRestoreRequests
+            tst_MyTagViews
             tst_PlaylistSummary
             tst_RestoreStickBackupPage
             tst_ScanLifetime
@@ -5068,6 +5070,14 @@ if(TARGET seabass_edit)
     target_include_directories(track_views_test PRIVATE src)
     target_link_libraries(track_views_test PRIVATE seabass_core Qt6::Core)
     add_test(NAME track_views_test COMMAND track_views_test)
+    # And "My Tags" of real exports, read by both of rekordbox's readers.
+    add_executable(my_tag_views_test
+        src/gui/track_views.cpp
+        tests/my_tag_views_test.cpp
+    )
+    target_include_directories(my_tag_views_test PRIVATE src tests)
+    target_link_libraries(my_tag_views_test PRIVATE seabass_core Qt6::Core)
+    add_test(NAME my_tag_views_test COMMAND my_tag_views_test ${CMAKE_SOURCE_DIR}/tests/fixtures/mytags)
     # And what it buys, against a real stick's covers, read-only: reads,
     # decoding, and the cache's next run and memory, timed apart.
     add_executable(cover_cache_timing src/gui/cover_cache.cpp tools/cover_cache_timing.cpp)

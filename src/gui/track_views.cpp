@@ -82,12 +82,13 @@ void TrackViews::openFolder(const QString &id, const QString &name, const QStrin
     m_rows.push_back(std::move(row));
 }
 
-void TrackViews::addView(const QString &id, const QString &name, std::vector<std::string> tracks)
+void TrackViews::addView(const QString &id, const QString &name, std::vector<std::string> tracks, bool combines)
 {
     TrackView row;
     row.key = keyFor(id);
     row.name = name;
     row.depth = static_cast<int>(m_open.size());
+    row.combines = combines;
     row.count = static_cast<int>(tracks.size());
     row.end = m_rows.size() + 1;
     row.folded = plainText(name.toStdString());
@@ -127,6 +128,15 @@ QString TrackViews::current(const QString &key) const
     if (m_byKey.contains(key)) {
         return key;
     }
+    if (const QStringList parts = partsOf(key); parts.size() > 1) {
+        QStringList left;
+        for (const QString &part : parts) {
+            if (const TrackView *view = find(part); view != nullptr && view->combines) {
+                left << part;
+            }
+        }
+        return left.join(And);
+    }
     const QString name = key.left(key.lastIndexOf(Below));
     // Up to a folder: the name itself is gone.
     if (name.isEmpty() || m_byKey.contains(name)) {
@@ -142,6 +152,56 @@ QString TrackViews::current(const QString &key) const
         }
     }
     return found;
+}
+
+QStringList TrackViews::partsOf(const QString &key)
+{
+    return key.contains(QString(And) + Mark) ? key.split(And) : key.isEmpty() ? QStringList() : QStringList{key};
+}
+
+std::optional<TrackView> TrackViews::shown(const QString &key) const
+{
+    // An artist's name may hold any character: whole first, then as several.
+    if (const TrackView *view = find(key)) {
+        return *view;
+    }
+    const QStringList parts = partsOf(key);
+    if (parts.size() < 2) {
+        return std::nullopt;
+    }
+    std::vector<const TrackView *> views;
+    for (const QString &part : parts) {
+        const TrackView *view = find(part);
+        if (view == nullptr || !view->combines) {
+            return std::nullopt;
+        }
+        views.push_back(view);
+    }
+    TrackView all = *views.front();
+    for (std::size_t i = 1; i < views.size(); ++i) {
+        const std::unordered_set<std::string_view> have(views[i]->tracks.begin(), views[i]->tracks.end());
+        std::erase_if(all.tracks, [&have](const std::string &id) { return !have.contains(id); });
+        all.name += QStringLiteral(" + ") + views[i]->name;
+    }
+    all.key = key;
+    all.count = static_cast<int>(all.tracks.size());
+    return all;
+}
+
+QString TrackViews::with(const QString &shown, const QString &key) const
+{
+    const auto combines = [this](const QString &one) {
+        const TrackView *view = find(one);
+        return view != nullptr && view->combines;
+    };
+    QStringList parts = partsOf(shown);
+    if (!combines(key) || !std::all_of(parts.cbegin(), parts.cend(), combines)) {
+        return key;
+    }
+    if (parts.removeAll(key) == 0) {
+        parts << key;
+    }
+    return parts.join(And);
 }
 
 QStringList TrackViews::listed(const QStringList &open, const QString &filter) const
@@ -535,7 +595,35 @@ std::unordered_map<std::string, std::vector<std::size_t>> byName(std::size_t cou
     return named;
 }
 
+constexpr QChar IdEnd{0x1d};
+
+// The id of a category or a tag among its siblings; the characters that part
+// a key are not taken from a name.
+QString myTagId(std::uint32_t id, const std::string &name)
+{
+    QString clean = QString::fromStdString(name);
+    for (QChar &c : clean) {
+        if (c.unicode() < 0x20) {
+            c = QLatin1Char(' ');
+        }
+    }
+    return QString::number(id) + IdEnd + clean;
+}
+
+const QString MyTagsId = QStringLiteral("mytags");
+
 }  // namespace
+
+QString myTagsKey()
+{
+    return QString(TrackViews::Mark) + MyTagsId;
+}
+
+QString myTagKey(const domain::MyTag &tag)
+{
+    return myTagsKey() + TrackViews::Below + myTagId(tag.categoryId, tag.category) + TrackViews::Below
+        + myTagId(tag.id, tag.name);
+}
 
 TrackViews makeTrackViews(const std::vector<domain::Track> &tracks)
 {
@@ -638,6 +726,36 @@ TrackViews makeTrackViews(const std::vector<domain::Track> &tracks)
     };
     addAll(QStringLiteral("artists"), QStringLiteral("Artists"), artists, withoutArtist, QStringLiteral("No Artist"));
     addAll(QStringLiteral("albums"), QStringLiteral("Albums"), albums, withoutAlbum, QStringLiteral("No Album"));
+
+    // One vocabulary for all the tracks of a library.
+    const auto carries = std::find_if(tracks.begin(), tracks.end(),
+                                      [](const domain::Track &track) { return track.myTags.vocabulary != nullptr; });
+    if (carries == tracks.end() || carries->myTags.vocabulary->tags.empty()) {
+        return views;
+    }
+    const domain::MyTagVocabulary &vocabulary = *carries->myTags.vocabulary;
+    std::unordered_map<std::uint32_t, std::vector<std::size_t>> having;
+    for (std::size_t i = 0; i < tracks.size(); ++i) {
+        for (const domain::MyTag &tag : tracks[i].myTags.tags) {
+            having[tag.id].push_back(i);
+        }
+    }
+    views.openFolder(MyTagsId, QStringLiteral("My Tags"),
+                     QCoreApplication::translate("TrackViews",
+                                                 "This list is made from the tags given in rekordbox, so it cannot be "
+                                                 "changed here. The tracks themselves can, and they can be dragged onto "
+                                                 "a playlist."),
+                     QCoreApplication::translate("TrackViews", "album by album, in the order of the files"));
+    for (const auto &category : vocabulary.categories) {
+        views.openFolder(myTagId(category.id, category.name), QString::fromStdString(category.name));
+        for (const domain::MyTag &tag : vocabulary.tags) {
+            if (tag.categoryId == category.id) {
+                views.addView(myTagId(tag.id, tag.name), QString::fromStdString(tag.name), idsInOrder(having[tag.id]), true);
+            }
+        }
+        views.closeFolder();
+    }
+    views.closeFolder(static_cast<int>(vocabulary.tags.size()));
     return views;
 }
 

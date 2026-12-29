@@ -9,13 +9,18 @@
 #include <algorithm>
 #include <chrono>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "gui/track_views.hpp"
 
+using seabass::domain::MyTag;
+using seabass::domain::MyTags;
+using seabass::domain::MyTagVocabulary;
 using seabass::domain::Track;
 using seabass::gui::makeTrackViews;
+using seabass::gui::myTagKey;
 using seabass::gui::TrackView;
 using seabass::gui::TrackViews;
 
@@ -288,6 +293,7 @@ void listing()
     same(names(views, views.listed({}, "even")), "Albums|Even", "a folder without a match is left out");
     same(names(views, views.listed({top[0]}, "zzz")), "", "nothing matches");
     same(names(views, views.listed({}, "albums")), "", "the names are searched, not the entries");
+    check(!views.find(views.listed(top, {})[1])->combines, "an artist is shown alone");
     check(views.find("Even") == nullptr && views.find({}) == nullptr, "a playlist's name is no view's key");
     check(top[0].startsWith(TrackViews::Mark), "a key tells itself from a playlist's path");
 
@@ -340,6 +346,110 @@ void theSameAlbumLater()
     check(unnamed.current({}).isEmpty(), "nor is nothing");
     const TrackViews two = makeTrackViews({track("1", "Ann", "Mix", "/m/a/1.mp3", "DJ Two"), track("2", "Bob", "Mix", "/m/b/2.mp3", "DJ Three")});
     check(two.current(key).isEmpty(), "two of the name are neither");
+}
+
+std::shared_ptr<const MyTagVocabulary> vocabulary(std::vector<MyTagVocabulary::Category> categories, std::vector<MyTag> tags)
+{
+    auto made = std::make_shared<MyTagVocabulary>();
+    made->categories = std::move(categories);
+    made->tags = std::move(tags);
+    return made;
+}
+
+Track tagged(Track t, const std::shared_ptr<const MyTagVocabulary> &from, const std::vector<std::size_t> &places)
+{
+    t.myTags.state = MyTags::State::Read;
+    t.myTags.vocabulary = from;
+    for (const std::size_t at : places) {
+        t.myTags.tags.push_back(from->tags[at]);
+    }
+    return t;
+}
+
+// "My Tags" (#369): in rekordbox's order, the unused among them; several
+// together are the tracks that have all.
+void myTags()
+{
+    const auto known = vocabulary({{2, "Mood"}, {1, "Genre"}, {3, "Empty"}},
+                                  {{9, 2, "Mood", "Peak"}, {7, 1, "Genre", "Zulu"}, {8, 1, "Genre", "Alpha"},
+                                   {5, 1, "Genre", "Peak"}});
+    std::vector<Track> tracks = {tagged(track("1", "Zed", "B", "/m/B/1.mp3"), known, {0, 1}),
+                                 tagged(track("2", "Ann", "A", "/m/A/1.mp3"), known, {0, 1, 2}),
+                                 tagged(track("3", "Ann", "A", "/m/A/2.mp3"), known, {})};
+    const TrackViews views = makeTrackViews(tracks);
+    const QString top = seabass::gui::myTagsKey();
+    same(names(views, views.listed({}, {})), "Artists|Albums|My Tags", "beside the others");
+    check(views.find(top) != nullptr && views.find(top)->count == 4, "counts the tags");
+    QStringList open{top};
+    for (const QString &key : views.listed(open, {})) {
+        open << key;
+    }
+    open.removeAll(views.all().front().key);
+    open.removeAll(views.listed({}, {})[1]);
+    same(names(views, views.listed(open, {})), "Artists|Albums|My Tags|Mood|Peak|Genre|Zulu|Alpha|Peak|Empty",
+         "in rekordbox's order, not the alphabet's");
+    const QString moodPeak = myTagKey(known->tags[0]);
+    const QString zulu = myTagKey(known->tags[1]);
+    const QString alpha = myTagKey(known->tags[2]);
+    const QString genrePeak = myTagKey(known->tags[3]);
+    const auto ids = [&views](const QString &key) {
+        const auto view = views.shown(key);
+        std::string text = view ? std::to_string(view->count) + ":" : "none";
+        for (const std::string &id : view ? view->tracks : std::vector<std::string>()) {
+            text += " " + id;
+        }
+        return text;
+    };
+    same(ids(zulu), "2: 2 1", "a tag's tracks, album by album");
+    same(ids(genrePeak), "0:", "one no track has is there, with 0");
+    same(ids(moodPeak), "2: 2 1", "a name in two categories is two tags");
+
+    const QString both = views.with(zulu, alpha);
+    same(ids(both), "1: 2", "two tags: the tracks with both");
+    same(views.shown(both)->name.toStdString(), "Zulu + Alpha", "named");
+    same(ids(views.with(both, genrePeak)), "0:", "three, and no track has them all");
+    check(views.with(both, zulu) == alpha && views.with(alpha, alpha).isEmpty(), "taken out again, the last too");
+    check(views.with({}, zulu) == zulu, "added to nothing");
+    const QString artist = views.listed({views.all().front().key}, {})[1];
+    check(views.with(artist, zulu) == zulu && views.with(zulu, artist) == artist, "an artist and a tag do not go together");
+    check(!views.shown(zulu + TrackViews::And + artist) && !views.shown(both + TrackViews::And + TrackViews::Mark)
+              && !views.shown({}),
+          "a key of what cannot be combined, or is not there, lists nothing");
+    same(names(views, views.listed({}, "zul")), "My Tags|Genre|Zulu", "the filter finds a tag");
+
+    check(!views.shown(both)->readOnlyText.isEmpty() && !views.find(zulu)->orderName.isEmpty()
+              && views.find(zulu)->readOnlyText != views.all().front().readOnlyText,
+          "in words of its own");
+
+    // Read again: the tags chosen stay, but for one that is gone.
+    const QString three = views.with(both, genrePeak);
+    check(views.current(three) == three, "all of them while they are there");
+    const auto fewer = vocabulary({{2, "Mood"}, {1, "Genre"}}, {{9, 2, "Mood", "Peak"}, {7, 1, "Genre", "Zulu"}, {5, 1, "Genre", "Peak"}});
+    const TrackViews later = makeTrackViews({tagged(track("1", "Zed", "B"), fewer, {0, 1})});
+    check(later.current(three) == later.with(zulu, genrePeak), "one tag deleted: the others stay");
+    check(later.current(both) == zulu && later.current(alpha).isEmpty(), "one is left, or none");
+    check(makeTrackViews({track("1", "Zed", "B")}).current(both).isEmpty(), "none in Engine");
+
+    // An artist's name may hold what parts the keys of several.
+    const std::string odd = "A\x1e\x01" "B";
+    const TrackViews named = makeTrackViews({track("1", odd, "")});
+    const QString oddKey = named.listed({named.all().front().key}, {})[1];
+    check(named.shown(oddKey) && named.shown(oddKey)->count == 1 && named.current(oddKey) == oddKey, "and is listed");
+
+    // Another library of the stick that gives the id to another tag.
+    const auto other = vocabulary({{1, "Genre"}}, {{7, 1, "Genre", "House"}});
+    check(makeTrackViews({tagged(track("1", "", ""), other, {0})}).find(zulu) == nullptr, "an id alone is not the tag");
+
+    // Not carried, not read, and no tag in the list.
+    check(makeTrackViews({track("1", "Ann", "A")}).find(top) == nullptr, "none in Engine");
+    Track unread = track("1", "Ann", "A");
+    unread.myTags.state = MyTags::State::Unread;
+    check(makeTrackViews({unread}).find(top) == nullptr, "none where they were not read");
+    check(makeTrackViews({tagged(track("1", "Ann", "A"), vocabulary({{1, "Genre"}}, {}), {})}).find(top) == nullptr,
+          "none where rekordbox lists none");
+
+    tracks[2] = tagged(track("3", "Ann", "A", "/m/A/2.mp3"), known, {2});
+    check(!(makeTrackViews(tracks) == views), "another after a tag");
 }
 
 // A save that changes a rating, a genre, a comment or the cues leaves the
@@ -404,6 +514,51 @@ void large()
     check(listed < 1.0 || listed < big, "listing them costs less than making them");
 }
 
+// 30,000 tracks with five My Tags each, of forty.
+void largeWithMyTags()
+{
+    std::vector<MyTagVocabulary::Category> categories;
+    std::vector<MyTag> tags;
+    for (std::uint32_t c = 1; c <= 4; ++c) {
+        categories.push_back({c, "Category " + std::to_string(c)});
+        for (std::uint32_t t = 0; t < 10; ++t) {
+            tags.push_back({c * 100 + t, c, categories.back().name, "Tag " + std::to_string(c * 100 + t)});
+        }
+    }
+    const auto known = vocabulary(categories, tags);
+    std::vector<Track> tracks = library(30000, 8000);
+    TrackViews views;
+    const double without = seconds(tracks, views);
+    for (std::size_t i = 0; i < tracks.size(); ++i) {
+        std::vector<std::size_t> places;
+        for (std::size_t n = 0; n < 5; ++n) {
+            places.push_back(n * 8 + i % 8);
+        }
+        tracks[i] = tagged(std::move(tracks[i]), known, places);
+    }
+    const double with = seconds(tracks, views);
+    std::size_t listed = 0;
+    for (const TrackView &row : views.all()) {
+        listed += row.combines ? row.tracks.size() : 0;
+    }
+    check(listed == 150000, "each track under its five tags");
+
+    // On the GUI thread, for each tag clicked.
+    QString shown;
+    for (std::size_t n = 0; n < 5; ++n) {
+        shown = views.with(shown, myTagKey(known->tags[n * 8]));
+    }
+    const auto start = std::chrono::steady_clock::now();
+    const auto all = views.shown(shown);
+    const double combined = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    check(all && all->count == 3750, "those with all five");
+    std::cout << "30,000 tracks without My Tags " << without * 1000 << " ms, with five each " << with * 1000
+              << " ms; five tags together " << combined * 1000 << " ms\n";
+    // A slow machine alone is no failure.
+    check(with < 1.5 || with < 10 * without, "the tags take no more than their share");
+    check(combined < 0.2 || combined < without, "five tags together take less than making the lists");
+}
+
 }  // namespace
 
 int main()
@@ -414,8 +569,10 @@ int main()
     order();
     listing();
     theSameAlbumLater();
+    myTags();
     unchanged();
     large();
+    largeWithMyTags();
     if (failures == 0) {
         std::cout << "all OK\n";
     }

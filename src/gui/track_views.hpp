@@ -9,6 +9,7 @@
 #include <QStringList>
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,9 @@ struct TrackView
     QString name;
     int depth = 0;
     bool folder = false;
+    // Can be shown together with others like it: the tracks in all of them
+    // (TrackViews::with()). A My Tag is one, an artist is not.
+    bool combines = false;
     // The tracks of a view, the views of a folder.
     int count = 0;
     // The row after the last one inside it.
@@ -50,6 +54,8 @@ class TrackViews
 public:
     static constexpr QChar Mark{0x01};
     static constexpr QChar Below{0x1f};
+    // Between the keys of views shown together, which make one key.
+    static constexpr QChar And{0x1e};
 
     // Built from the top: a folder takes what is added until closeFolder().
     // `id` is the row's own among its siblings, without a Below in it unless
@@ -57,7 +63,7 @@ public:
     // texts are those of all the lists in it; empty: the folder's above it.
     void openFolder(const QString &id, const QString &name, const QString &readOnlyText = {},
                     const QString &orderName = {});
-    void addView(const QString &id, const QString &name, std::vector<std::string> tracks);
+    void addView(const QString &id, const QString &name, std::vector<std::string> tracks, bool combines = false);
     void closeFolder();
     // `counted` in place of the number of views in the folder just closed.
     void closeFolder(int counted);
@@ -66,8 +72,19 @@ public:
     const TrackView *find(const QString &key) const;
     // `key`, or where it is gone the one row left that differs from it only
     // in what told rows of one name apart: an album's artist is known to one
-    // library and not to another. Empty for none.
+    // library and not to another. Of several views, those that are left. Empty
+    // for none.
     QString current(const QString &key) const;
+    // The keys that make up `key` where it is of several views, else itself.
+    static QStringList partsOf(const QString &key);
+    // What `key` lists: a view, or for several the tracks in all of them, in
+    // the order each has them. None when one of them is not there, or cannot
+    // be combined.
+    std::optional<TrackView> shown(const QString &key) const;
+    // The key of `shown` and `key` together, or of `shown` without `key` where
+    // it is one of them ("" when nothing is left). `key` alone where the two
+    // cannot be combined.
+    QString with(const QString &shown, const QString &key) const;
     // The keys of the rows to list. With no filter: those not inside a folder
     // that `open` does not name. With one: every view whose name holds it, case
     // and accents aside, and the folders above those.
@@ -83,7 +100,8 @@ private:
     QHash<QString, std::size_t> m_byKey;
 };
 
-// "Artists" and "Albums" of a library; empty for one without tracks.
+// "Artists", "Albums" and "My Tags" of a library; empty for one without
+// tracks.
 //
 // Names that differ only in case, in how an accent is stored or in blanks
 // around them are one, spelled as most tracks have it. Sorted without regard
@@ -99,8 +117,18 @@ private:
 // they stay together: an album in pieces is harder to make sense of than two
 // that share a row. Albums that share a name say whose they are.
 //
+// "My Tags" (#369) is there where the library carries rekordbox's tags and
+// their list was read: a folder for each category and a view for each tag, in
+// rekordbox's own order, those no track has among them.
+//
 // Takes no lock and touches nothing else: made on the thread that read them.
 inline constexpr std::size_t SongsToStandApart = 3;
 TrackViews makeTrackViews(const std::vector<domain::Track> &tracks);
+
+// The keys of "My Tags" and of a tag in it. A tag's holds its and its
+// category's id and name: another library of the stick may give the id to
+// another tag, which is then not taken for this one.
+QString myTagsKey();
+QString myTagKey(const domain::MyTag &tag);
 
 }  // namespace seabass::gui
