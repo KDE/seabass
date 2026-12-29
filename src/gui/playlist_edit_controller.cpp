@@ -334,7 +334,7 @@ QString engineUnreadText(const std::string &why, const QString &consequence, con
 }
 QString engineUnreadForTracks(const std::string &why)
 {
-    return engineUnreadText(why, QStringLiteral("playlists of Engine DJ's are not named here"),
+    return engineUnreadText(why, QStringLiteral("Engine DJ's playlists are not named here"),
                             QStringLiteral("It is safer to cancel."));
 }
 
