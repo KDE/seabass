@@ -121,7 +121,8 @@ int main(int argc, char **argv)
 
     const std::string mount = seabass::pathToUtf8(scratch / "STICK");
     fs::create_directories(scratch / "STICK");
-    MediaController controller;
+    auto firstWindow = std::make_unique<MediaController>();
+    MediaController &controller = *firstWindow;
     const auto listed = [&] { return controller.sticksModel()->sticks().size(); };
     assert(listed() == 0);
 
@@ -374,6 +375,9 @@ int main(int argc, char **argv)
     }
 
     // ---- 11. one drive of two does not answer --------------------------------
+    // The app has one window. A second one would list the late drives too, and
+    // tell of them through StickEvents, which all share.
+    firstWindow.reset();
     {
         namespace media = seabass::infrastructure::media;
         using Model = seabass::gui::DetectedStickListModel;
