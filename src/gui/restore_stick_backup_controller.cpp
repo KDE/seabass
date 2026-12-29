@@ -158,7 +158,8 @@ RestoreStickBackupController::~RestoreStickBackupController()
     // As onRestoreFinished(): anything that wrote a byte counts. A restore
     // that threw may have, so it counts too.
     if (!result || !thrown.isEmpty()
-        || result->summary.status != RestoreSummary::Status::Failed || result->summary.filesWritten > 0) {
+        || (result->summary.status != RestoreSummary::Status::Failed && !result->summary.stickUntouched)
+        || result->summary.filesWritten > 0) {
         StickEvents::instance().announceStickContentsChanged(m_restoreTarget);
     }
 }
@@ -739,7 +740,9 @@ void RestoreStickBackupController::applySummary(const RestoreSummary &s)
     // Anything that wrote a byte counts, including a cancelled run: a
     // stick left half restored is exactly the state Home must not keep
     // describing with its old numbers.
-    if (s.status != RestoreSummary::Status::Failed || s.filesWritten > 0) {
+    // Not one stopped at a drive that does not answer: the stick list asks
+    // every drive on the window's own thread.
+    if ((s.status != RestoreSummary::Status::Failed && !s.stickUntouched) || s.filesWritten > 0) {
         emit stickContentsChanged(m_restoreTarget);
     }
 }

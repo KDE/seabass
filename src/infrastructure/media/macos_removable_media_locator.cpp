@@ -18,6 +18,21 @@ using application::DetectedStick;
 
 std::vector<DetectedStick> MacRemovableMediaLocator::detect()
 {
+    return list(true);
+}
+
+application::StickIdentity MacRemovableMediaLocator::identityAt(const std::string &mountPoint)
+{
+    return identityIn(list(false), mountPoint);
+}
+
+std::vector<DetectedStick> MacRemovableMediaLocator::onDisk(const std::string &wholeDiskPath)
+{
+    return ofDisk(list(false), wholeDiskPath);
+}
+
+std::vector<DetectedStick> MacRemovableMediaLocator::list(bool lookInside)
+{
     const auto all = describeAllDisks();
 
     std::map<std::string, const MacDiskDescription *> stickDisks;
@@ -82,7 +97,9 @@ std::vector<DetectedStick> MacRemovableMediaLocator::detect()
         if (!entry->mountPoint.empty()) {
             stick.mounted = true;
             stick.mountPoint = entry->mountPoint;
-            scanMountedRoot(entry->mountPoint, stick);
+            if (lookInside) {
+                scanMountedRoot(entry->mountPoint, stick);
+            }
         }
 
         sticks.push_back(std::move(stick));

@@ -4,6 +4,8 @@
 
 #include "application/use_cases/restore_stick_backup.hpp"
 
+#include "application/target_look.hpp"
+
 #include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/fs_remove.hpp"
@@ -1532,31 +1534,6 @@ void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &p
 }
 }  // namespace
 
-namespace
-{
-// What is at the target's place at a look before the first write or before the
-// extras go. A target that went is not another stick: asked for its number it
-// tells none, and one that comes at that very moment is not looked at.
-enum class TargetLook {
-    TheOnePicked,
-    Gone,
-    Another,
-};
-
-TargetLook lookAtTarget(const RestoreOptions &options, std::string &refusal)
-{
-    if (!options.targetRefusal) {
-        return TargetLook::TheOnePicked;
-    }
-    refusal = options.targetRefusal();
-    std::error_code ec;
-    if (!fs::is_directory(longPathSafe(options.targetRoot), ec)) {
-        return TargetLook::Gone;
-    }
-    return refusal.empty() ? TargetLook::TheOnePicked : TargetLook::Another;
-}
-}  // namespace
-
 RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, ProgressReporter &reporter)
 {
     RestoreSummary summary;
@@ -1717,8 +1694,18 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
         return summary;
     }
     std::string refusal;
-    const TargetLook beforeWriting = lookAtTarget(options, refusal);
-    if (beforeWriting == TargetLook::Another) {
+    const TargetToLookAt asPicked{options.targetRefusal, options.targetRoot, options.cancel};
+    const TargetLook beforeWriting = lookAtTarget(asPicked, refusal);
+    if (beforeWriting == TargetLook::Cancelled) {
+        summary.status = RestoreSummary::Status::Cancelled;
+        summary.stickUntouched = true;
+        summary.message = "cancelled; nothing was changed";
+        return summary;
+    }
+    if (beforeWriting == TargetLook::Silent) {
+        refusal = targetIsSilent(options.targetLabel) + "Nothing was written to it. " + WhatToDoWithASilentTarget;
+    }
+    if (beforeWriting == TargetLook::Another || beforeWriting == TargetLook::Silent) {
         summary.notTheTarget = true;
         summary.message = refusal;
         return summary;
@@ -2132,7 +2119,20 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     } else if (options.exact && !extras.empty()) {
         // The writing took a while: these are the files of the stick that was
         // there before it.
-        const TargetLook beforeRemoving = lookAtTarget(options, refusal);
+        const TargetLook beforeRemoving = lookAtTarget(asPicked, refusal);
+        if (beforeRemoving == TargetLook::Cancelled) {
+            reporter.finish();
+            summary.status = RestoreSummary::Status::Cancelled;
+            summary.message = "cancelled; the files of the backup were restored, and files that are not in it were left in place";
+            return summary;
+        }
+        if (beforeRemoving == TargetLook::Silent) {
+            reporter.finish();
+            summary.status = RestoreSummary::Status::Failed;
+            summary.message = targetIsSilent(options.targetLabel)
+                + "Nothing was removed from it, and what was written may not be complete. " + WhatToDoWithASilentTarget;
+            return summary;
+        }
         if (beforeRemoving == TargetLook::Gone) {
             reporter.finish();
             summary.status = RestoreSummary::Status::Failed;

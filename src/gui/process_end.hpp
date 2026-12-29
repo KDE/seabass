@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "application/bounded_look.hpp"
 #include "gui/async_request.hpp"
 #include "gui/detached_completion.hpp"
 
@@ -40,7 +41,9 @@ inline int endProcess(int result, std::chrono::milliseconds readBound = std::chr
         qWarning("Seabass is still finishing a write to a stick; it will quit when the write is done.");
     }
     settleDetachedWrites();
-    if (!AsyncWorkers::instance().waitForAll(readBound)) {
+    // Nor under a look a write left behind at a drive that does not answer
+    // (#637): it had its time already.
+    if (!AsyncWorkers::instance().waitForAll(readBound) || application::looksRunning.load() > 0) {
         std::fflush(nullptr);
         std::_Exit(result);
     }

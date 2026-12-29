@@ -4,6 +4,8 @@
 
 #include "application/use_cases/clone_stick.hpp"
 
+#include "application/target_look.hpp"
+
 #include <memory>
 #include <system_error>
 #include <utility>
@@ -159,16 +161,26 @@ CloneStickOutcome CloneStick::execute(const CloneStickOptions &options, Progress
         return outcome;
     }
 
-    if (options.targetRefusal) {
-        if (const std::string refusal = options.targetRefusal(); !refusal.empty()) {
-            outcome.status = CloneStickOutcome::Status::Refused;
-            // Gone, which no other stick can be told from by its number.
-            std::error_code ec;
-            outcome.message = fs::is_directory(options.targetRoot, ec)
-                ? refusal
-                : "The target went before anything was written to it. Reconnect it and start again.";
-            return outcome;
-        }
+    std::string notTheOne;
+    switch (lookAtTarget({options.targetRefusal, options.targetRoot, options.cancel}, notTheOne)) {
+    case TargetLook::TheOnePicked:
+        break;
+    case TargetLook::Another:
+        outcome.status = CloneStickOutcome::Status::Refused;
+        outcome.message = notTheOne;
+        return outcome;
+    case TargetLook::Gone:
+        outcome.status = CloneStickOutcome::Status::Refused;
+        outcome.message = "The target went before anything was written to it. Reconnect it and start again.";
+        return outcome;
+    case TargetLook::Silent:
+        outcome.status = CloneStickOutcome::Status::Refused;
+        outcome.message = targetIsSilent(options.targetLabel) + "Nothing was written to it. " + WhatToDoWithASilentTarget;
+        return outcome;
+    case TargetLook::Cancelled:
+        outcome.status = CloneStickOutcome::Status::Cancelled;
+        outcome.message = "Stopped after the backup step. The target was not touched.";
+        return outcome;
     }
 
     outcome.restoreStarted = true;
@@ -179,6 +191,7 @@ CloneStickOutcome CloneStick::execute(const CloneStickOptions &options, Progress
         outcome.status = CloneStickOutcome::Status::Refused;
         return outcome;
     }
+    outcome.restoreStarted = !outcome.restore.stickUntouched;
     switch (outcome.restore.status) {
     case RestoreSummary::Status::Restored: outcome.status = CloneStickOutcome::Status::Cloned; break;
     case RestoreSummary::Status::RestoredWithProblems: outcome.status = CloneStickOutcome::Status::ClonedWithProblems; break;

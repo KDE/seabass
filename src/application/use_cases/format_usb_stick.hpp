@@ -4,7 +4,9 @@
 
 #pragma once
 
+#include <exception>
 #include <string>
+#include <vector>
 
 #include "application/ports/progress_reporter.hpp"
 #include "application/ports/removable_media_locator.hpp"
@@ -24,7 +26,7 @@ namespace seabass::application
 // findings while designing this feature (see the approved plan):
 //
 // 1. Never format a path a caller merely typed or remembered -- re-runs
-//    RemovableMediaLocator::detect() and only proceeds if wholeDiskPath
+//    RemovableMediaLocator::onDisk() and only proceeds if wholeDiskPath
 //    is still present in the fresh result, the same "never trust a
 //    stale/merely-typed path" discipline PdbRowWriter already established
 //    for file writes. Present is not enough, though: a device node is
@@ -55,7 +57,9 @@ public:
     bool execute(const std::string &wholeDiskPath, const StickIdentity &chosen, domain::UsbFilesystem fs,
                  const std::string &volumeLabel, std::string &errorMessage, ProgressReporter &progress)
     {
-        auto disks = m_locator.detect();
+        // Only this one: another drive that does not answer holds nothing up
+        // (#637). A look that throws, here, ends it with nothing touched.
+        const std::vector<DetectedStick> disks = m_locator.onDisk(wholeDiskPath);
 
         // One disk, one entry per PARTITION: every locator here reports a
         // stick with two filesystems twice, both carrying the same
@@ -160,7 +164,13 @@ public:
         // machine where mounting simply is not going to work costs a
         // test three seconds rather than a minute.
         for (int attempt = 0; attempt < 6; ++attempt) {
-            for (const auto &disk : m_locator.detect()) {
+            std::vector<DetectedStick> made;
+            try {
+                made = m_locator.onDisk(wholeDiskPath);
+            } catch (const std::exception &) {
+                return true;
+            }
+            for (const auto &disk : made) {
                 if (disk.wholeDiskPath != wholeDiskPath || disk.devicePath.empty()) {
                     continue;
                 }

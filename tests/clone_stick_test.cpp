@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include <atomic>
 #include <fstream>
 #include <utility>
 #include <chrono>
@@ -10,15 +11,18 @@
 #include <filesystem>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
 
+#include "application/bounded_look.hpp"
 #include "application/use_cases/clone_stick.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "infrastructure/stick_backup/backup_manifest.hpp"
 #include "stick_fixture.hpp"
 
+#include "hang_limit.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass::application;
@@ -524,6 +528,55 @@ int main()
         assert(outcome.restoreStarted == (goneAt > 1));
         std::cout << "case 5d (the target gone at look " << goneAt << ": said, nothing counted as removed) OK\n";
     }
+
+    // ---- The target does not answer at one of the looks (#637): said, and nothing is written or removed after it ----
+    for (const bool stopped : {false, true}) {
+        for (const int silentAt : {1, 2, 3}) {
+            Fixture f("silent-at-" + std::to_string(silentAt) + (stopped ? "-stopped" : ""));
+            writeFile(f.target / "not-in-the-source.txt", "keep me", 1'700'000'100);
+            f.options.exact = true;
+            f.options.targetLabel = "TARGET";
+            // Held by value: the look that hangs outlives the copy.
+            struct Looks
+            {
+                std::atomic<int> asked{0};
+                std::atomic<bool> letGo{false};
+                std::atomic<bool> over{false};
+            };
+            const auto looks = std::make_shared<Looks>();
+            f.options.targetRefusal = [looks, silentAt, stopped, cancel = f.options.cancel]() mutable -> std::string {
+                if (++looks->asked == silentAt) {
+                    if (stopped) {
+                        cancel.cancel();
+                    }
+                    seabass::tests::holdUntil("the look at the silent target", [&] { return looks->letGo.load(); });
+                    looks->over = true;
+                }
+                return "";
+            };
+            // Stopped by the user, the limit has no part in it.
+            driveAnswersWithinMs = stopped ? seabass::tests::HangLimitMs : 1000;
+            CloneStickOutcome outcome = CloneStick::execute(f.options);
+            assert(!looks->over && "the copy ended while the drive still hung");
+            assert(looks->asked == silentAt);
+            assert(fs::exists(f.target / "not-in-the-source.txt"));
+            assert(fs::exists(f.target / "Contents") == (silentAt == 3));
+            assert(outcome.restore.extrasRemoved == 0);
+            if (stopped) {
+                assert(outcome.status == CloneStickOutcome::Status::Cancelled);
+            } else {
+                assert(outcome.status == (silentAt == 3 ? CloneStickOutcome::Status::RestoreFailed : CloneStickOutcome::Status::Refused));
+                assert(outcome.restoreStarted == (silentAt == 3));
+                assert(outcome.message.find("USB stick TARGET doesn't answer.") == 0);
+                assert(outcome.message.find("Try again in a moment. If it still doesn't answer and nothing is being copied to it, unplug it") != std::string::npos);
+                assert(outcome.message.find(silentAt == 3 ? "Nothing was removed" : "Nothing was written") != std::string::npos);
+            }
+            looks->letGo = true;
+            seabass::tests::holdUntil("the look that was left behind ends", [&] { return looks->over.load(); });
+            std::cout << "case 5e (the target silent at look " << silentAt << (stopped ? ", stopped" : "") << ") OK\n";
+        }
+    }
+    driveAnswersWithinMs = 30000;
 
     // ---- Target is not a directory: preview says so ----
     {

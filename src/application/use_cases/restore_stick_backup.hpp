@@ -83,7 +83,8 @@ struct RestoreOptions
     bool exact = false;
     // Why the stick at targetRoot is not, or can't be told to be, the one that
     // was picked (#626); empty: it is. Asked right before the first write, and
-    // again before an exact restore removes anything.
+    // again before an exact restore removes anything. On a thread that is left
+    // behind when no answer comes (lookWithin()): it holds what it uses.
     std::function<std::string()> targetRefusal;
     // Exact only. Set: what the person confirmed the removal of
     // (RestorePreview::extrasSeen). When the target holds a file that is not
@@ -209,8 +210,11 @@ struct RestoreSummary
     };
     Status status = Status::Failed;
     std::string message;
-    // Failed with nothing written: `message` is what targetRefusal said.
+    // Failed with nothing written: `message` is what targetRefusal said, or
+    // that the target did not answer.
     bool notTheTarget = false;
+    // Cancelled while the target did not answer, before the first write.
+    bool stickUntouched = false;
     std::size_t filesWritten = 0;
     std::size_t filesUnchanged = 0;
     // Files this restore deliberately did not write because their

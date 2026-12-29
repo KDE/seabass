@@ -14,6 +14,7 @@
 #include <functional>
 #include <memory>
 
+#include "application/ports/cancellation_token.hpp"
 #include "application/ports/removable_media_monitor.hpp"
 #include "application/stick_identity.hpp"
 #include "gui/qt_progress_reporter.hpp"
@@ -27,6 +28,7 @@ namespace seabass::gui
 struct FormatUsbTaskResult
 {
     QString errorMessage;  // empty on success
+    bool driveSilent = false;  // it did not answer, and may still not
 };
 
 // Wraps application::FormatUsbStick for QML. `disks` is a plain
@@ -113,6 +115,7 @@ private:
     void setDisks(QVariantList disks);
 
     QFutureWatcher<FormatUsbTaskResult> m_watcher;
+    application::CancellationToken m_pageGone;
     std::unique_ptr<application::RemovableMediaMonitor> m_monitor;
     QTimer m_debounceTimer;
     QVariantList m_disks;

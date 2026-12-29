@@ -2,11 +2,17 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include <atomic>
 #include <cassert>
 #include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
+#include "application/bounded_locator.hpp"
 #include "application/use_cases/format_usb_stick.hpp"
+#include "hang_limit.hpp"
 
 using namespace seabass::application;
 using namespace seabass::domain;
@@ -439,6 +445,64 @@ int main()
         assert(formatter.formatCalled);
         std::cout << "case 13 (two indistinguishable blank sticks: the check cannot help, and says so) OK\n";
     }
+
+    // The drive does not answer (#637). Before anything is erased that ends
+    // it, by the limit or as soon as the page goes; after it, the format that
+    // worked is no failure for that.
+    for (const bool stopped : {false, true}) {
+        for (const int silentFrom : {1, 2}) {
+            // Shared: the look that hangs outlives the format.
+            class SilentLocator : public FakeLocator
+            {
+            public:
+                std::atomic<int> looks{0};
+                std::atomic<bool> letGo{false};
+                std::atomic<bool> over{false};
+                int from = 0;
+                CancellationToken stopAtTheHang = CancellationToken::none();
+                bool stops = false;
+                std::vector<DetectedStick> onDisk(const std::string &wholeDiskPath) override
+                {
+                    if (++looks >= from) {
+                        if (stops) {
+                            stopAtTheHang.cancel();
+                        }
+                        seabass::tests::holdUntil("the drive that does not answer", [this] { return letGo.load(); });
+                        over = true;
+                    }
+                    return FakeLocator::onDisk(wholeDiskPath);
+                }
+            };
+            const auto drives = std::make_shared<SilentLocator>();
+            CancellationToken pageGone;
+            drives->from = silentFrom;
+            drives->stops = stopped;
+            drives->stopAtTheHang = pageGone;
+            drives->disks = {makeKnownDisk("/dev/sdb", 32ULL * 1024 * 1024 * 1024, "MY-SET", "1234ABCD")};
+            const StickIdentity chosen = drives->disks.front().identity;
+            driveAnswersWithinMs = stopped ? seabass::tests::HangLimitMs : 500;
+            BoundedLocator locator(drives, pageGone);
+            FakeMounter mounter;
+            FakeFormatter formatter;
+            FormatUsbStick useCase(locator, mounter, formatter);
+            std::string error;
+            bool ok = false;
+            bool threw = false;
+            try {
+                ok = useCase.execute("/dev/sdb", chosen, UsbFilesystem::ExFat, "LABEL", error, NullProgressReporter::instance());
+            } catch (const std::runtime_error &) {
+                threw = true;
+            }
+            assert(!drives->over && "it ended while the drive still hung");
+            assert(threw == (silentFrom == 1));
+            assert(formatter.formatCalled == (silentFrom == 2));
+            assert(ok == (silentFrom == 2));
+            drives->letGo = true;
+            seabass::tests::holdUntil("the look that was left behind ends", [&] { return drives->over.load(); });
+        }
+    }
+    driveAnswersWithinMs = 30000;
+    std::cout << "case no answer before and after the format OK\n";
 
     std::cout << "All format_usb_stick tests passed.\n";
     return 0;

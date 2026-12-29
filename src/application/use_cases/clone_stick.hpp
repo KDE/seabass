@@ -49,7 +49,8 @@ struct CloneStickOptions
     bool exact = false;
     // Asked once more after the backup step, which can take long, and before
     // anything is written to the target (#626): why it may not be, for one
-    // that is not the stick that was picked any more. Empty: go on.
+    // that is not the stick that was picked any more. Empty: go on. Holds what
+    // it uses, see RestoreOptions.
     std::function<std::string()> targetRefusal;
     // Exact only. Set: what the person confirmed the removal of
     // (CloneStickPreview::extras). The backup half can take an hour, and

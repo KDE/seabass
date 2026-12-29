@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "application/path_key.hpp"
 #include "application/stick_identity.hpp"
 
 namespace seabass::application
@@ -92,7 +93,34 @@ class RemovableMediaLocator
 {
 public:
     virtual ~RemovableMediaLocator() = default;
+    // Asks every drive, and looks into each that is mounted: it blocks for as
+    // long as any one of them does not answer.
     virtual std::vector<DetectedStick> detect() = 0;
+    // For a task that has picked its drive, which no other drive may hold up
+    // (#637): who is mounted at that place, and the entries of that one disk,
+    // as detect() has them but without what is on them. Every real locator
+    // answers these without a look at another drive.
+    virtual StickIdentity identityAt(const std::string &mountPoint) { return identityIn(detect(), mountPoint); }
+    virtual std::vector<DetectedStick> onDisk(const std::string &wholeDiskPath) { return ofDisk(detect(), wholeDiskPath); }
+
+protected:
+    static StickIdentity identityIn(const std::vector<DetectedStick> &sticks, const std::string &mountPoint)
+    {
+        // The exact spelling first, as in MediaController::lastKnownIdentity().
+        for (const bool exact : {true, false}) {
+            for (const DetectedStick &stick : sticks) {
+                if (stick.mounted && (exact ? stick.mountPoint == mountPoint : samePath(stick.mountPoint, mountPoint))) {
+                    return stick.identity;
+                }
+            }
+        }
+        return {};
+    }
+    static std::vector<DetectedStick> ofDisk(std::vector<DetectedStick> sticks, const std::string &wholeDiskPath)
+    {
+        std::erase_if(sticks, [&](const DetectedStick &stick) { return stick.wholeDiskPath != wholeDiskPath; });
+        return sticks;
+    }
 };
 
 }  // namespace seabass::application

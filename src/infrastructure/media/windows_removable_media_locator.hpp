@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <string>
 #include <vector>
 
 #include "application/ports/removable_media_locator.hpp"
@@ -22,6 +23,8 @@ class WindowsRemovableMediaLocator : public application::RemovableMediaLocator
 {
 public:
     std::vector<application::DetectedStick> detect() override;
+    application::StickIdentity identityAt(const std::string &mountPoint) override;
+    std::vector<application::DetectedStick> onDisk(const std::string &wholeDiskPath) override;
 };
 
 }  // namespace seabass::infrastructure::media

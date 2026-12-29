@@ -10,6 +10,7 @@
 
 #include <QtConcurrent/QtConcurrentRun>
 
+#include "application/bounded_locator.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "application/use_cases/format_usb_stick.hpp"
 #include "domain/usb_filesystem.hpp"
@@ -67,7 +68,8 @@ QVariantMap diskToVariant(const DetectedStick &disk)
 // same as every other write controller in this codebase constructs its
 // own use case dependencies per task.
 FormatUsbTaskResult runFormatTask(QString wholeDiskPath, application::StickIdentity chosen, QString filesystem,
-                                    QString volumeLabel, std::shared_ptr<QtProgressReporter> reporter)
+                                    QString volumeLabel, std::shared_ptr<QtProgressReporter> reporter,
+                                    application::CancellationToken pageGone)
 {
     FormatUsbTaskResult result;
     QString refusal = refuseIfDjSoftwareRunning();
@@ -76,10 +78,10 @@ FormatUsbTaskResult runFormatTask(QString wholeDiskPath, application::StickIdent
         return result;
     }
     try {
-        auto locator = infrastructure::media::createRemovableMediaLocator();
+        application::BoundedLocator locator(infrastructure::media::createRemovableMediaLocator(), pageGone);
         auto mounter = infrastructure::media::createRemovableMediaMounter();
         auto formatter = infrastructure::media::createUsbFormatter();
-        application::FormatUsbStick useCase(*locator, *mounter, *formatter);
+        application::FormatUsbStick useCase(locator, *mounter, *formatter);
 
         std::string errorMessage;
         bool ok = useCase.execute(wholeDiskPath.toStdString(), chosen, filesystemFromString(filesystem),
@@ -88,6 +90,7 @@ FormatUsbTaskResult runFormatTask(QString wholeDiskPath, application::StickIdent
             result.errorMessage = QString::fromStdString(errorMessage);
         }
     } catch (const std::exception &e) {
+        result.driveSilent = true;
         result.errorMessage = QString::fromStdString(e.what());
     }
     return result;
@@ -149,14 +152,15 @@ FormatUsbController::~FormatUsbController()
     // writing to the drive being formatted.
     //
     // Only awaited, not cancelled. Every sibling controller
-    // (StickBackup, CloneStick) cancels first and then awaits, and this
-    // one has no cancellation token on purpose: a partition rewrite
-    // interrupted halfway is the thing a format exists to avoid
-    // producing. So the wait is the whole of it, and it is the reason
+    // (StickBackup, CloneStick) cancels first and then awaits, and here
+    // the token stops nothing but a look at a drive that does not answer
+    // (#637), on purpose: a partition rewrite interrupted halfway is the
+    // thing a format exists to avoid producing. So the wait is the whole of it, and it is the reason
     // closing this page during a format does not return instantly.
     //
     // awaitQuietly() rather than waitForFinished(): the latter rethrows
     // a stored exception, and a destructor is noexcept.
+    m_pageGone.cancel();
     awaitQuietly(m_watcher);
 }
 
@@ -283,8 +287,9 @@ void FormatUsbController::format(const QString &wholeDiskPath, const QString &fi
     auto keepAwake = SleepInhibitor::hold(QStringLiteral("Formatting a USB stick"));
     auto overridden = formatTaskOverride();
     m_watcher.setFuture(
-        QtConcurrent::run([keepAwake, wholeDiskPath, chosen, filesystem, volumeLabel, reporter, overridden]() {
-            return overridden ? overridden() : runFormatTask(wholeDiskPath, chosen, filesystem, volumeLabel, reporter);
+        QtConcurrent::run([keepAwake, wholeDiskPath, chosen, filesystem, volumeLabel, reporter, overridden,
+                           pageGone = m_pageGone]() {
+            return overridden ? overridden() : runFormatTask(wholeDiskPath, chosen, filesystem, volumeLabel, reporter, pageGone);
         }));
 }
 
@@ -303,8 +308,11 @@ void FormatUsbController::onFormatFinished()
         emit actionFeedback(result.errorMessage, true);
         // A drive that came or went during the format was not listed
         // (refresh() waits while busy), and the message may ask to pick the
-        // drive again (#630).
-        refresh();
+        // drive again (#630). Not after a drive that did not answer: the
+        // list asks every drive on the window's own thread.
+        if (!result.driveSilent) {
+            refresh();
+        }
         return;
     }
     EditSessionRegistry::instance()->driveFormatted(m_formattingDrive);
