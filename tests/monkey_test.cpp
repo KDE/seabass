@@ -9,7 +9,9 @@
 // made with Seabass's own writers (a rating or comment; on the player a
 // playlist created, renamed, deleted, reordered, a track added or taken
 // out; in rekordbox a playlist renamed and exported again), a new
-// session, and a look that ticks nothing. Every catalog is read before and after each step, and the
+// session, a look that ticks nothing, and clicks on the page as the app
+// runs it (nothing ticked at opening, every choice staged at once). Every
+// catalog is read before and after each step, and the
 // rules below are checked against what the step was allowed to touch.
 //
 // Rules:
@@ -22,6 +24,7 @@
 //   5  every catalog reads, every membership names a listed playlist,
 //      no Engine entry points to a missing track.
 //   6  a playlist step that saved did what it promised.
+//   7  after every click on the page, what is staged is what is ticked.
 //
 // On a failure the steps are shrunk (ddmin, each try on a fresh stick)
 // and printed as a SEABASS_MONKEY_REPLAY line.
@@ -47,6 +50,7 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <map>
@@ -111,10 +115,12 @@ const QString StickLabel = QStringLiteral("MONKEY");
 
 // Steps ---------------------------------------------------------------
 
-enum class Kind { Add, Remove, Move, Rename, Create, Delete, Sync, Player, Rekordbox, Session, Look, PlayerList, RekordboxList };
-constexpr int KindCount = 13;
+enum class Kind { Add, Remove, Move, Rename, Create, Delete, Sync, Player, Rekordbox, Session, Look, PlayerList, RekordboxList, Clicks };
+constexpr int KindCount = 14;
+// Those a seed draws from: Clicks come beside them, so a seed walks as before.
+constexpr int DrawnKinds = 13;
 const char *const KindNames[KindCount] = {"add",  "remove", "move",      "rename",  "create", "delete",     "sync",
-                                          "player", "rekordbox", "session", "look", "playerlist", "rekordboxlist"};
+                                          "player", "rekordbox", "session", "look", "playerlist", "rekordboxlist", "clicks"};
 
 bool isOutside(Kind kind)
 {
@@ -214,7 +220,7 @@ std::vector<Step> generateSteps(std::uint64_t seed, int count)
     std::vector<Step> steps;
     while (static_cast<int>(steps.size()) < count) {
         Step step;
-        step.kind = static_cast<Kind>(rng() % KindCount);
+        step.kind = static_cast<Kind>(rng() % DrawnKinds);
         step.a = static_cast<std::uint32_t>(rng() % 10000);
         step.b = static_cast<std::uint32_t>(rng() % 10000);
         step.c = static_cast<std::uint32_t>(rng() % 1000);
@@ -226,7 +232,19 @@ std::vector<Step> generateSteps(std::uint64_t seed, int count)
             steps.push_back(sync);
         }
     }
-    return steps;
+    // Clicks after every sixth, from a stream of their own.
+    std::mt19937_64 clicks(seed + 1000003);
+    std::vector<Step> all;
+    for (std::size_t i = 0; i < steps.size(); ++i) {
+        all.push_back(steps[i]);
+        if (i % 6 == 5) {
+            Step step;
+            step.kind = Kind::Clicks;
+            step.a = static_cast<std::uint32_t>(clicks() % 10000);
+            all.push_back(step);
+        }
+    }
+    return all;
 }
 
 // Snapshots -----------------------------------------------------------
@@ -1043,6 +1061,9 @@ private:
         case Kind::Look:
             failure = lookStep(did);
             break;
+        case Kind::Clicks:
+            failure = clicksStep(step, did);
+            break;
         }
         if (failure) {
             return failure;
@@ -1779,6 +1800,216 @@ private:
         return checkLook(look, "a fresh look", {});
     }
 
+    // What the page counts, marks and has staged, against each other. Empty
+    // when they agree.
+    std::string stagedAgainstTicked(RekordboxExportSyncController &page) const
+    {
+        const QStringList waiting = m_session->pendingDescriptions();
+        int all = 0;
+        for (const Row &row : page.rows()->rows()) {
+            if (row.staged != ticked(row)) {
+                return row.header.key + (row.staged ? " is staged and not ticked" : " is ticked and not staged");
+            }
+            if (row.staged && !waiting.contains(row.stagedDescription)) {
+                return row.header.key + " is staged as '" + row.stagedDescription.toStdString()
+                    + "', which no waiting change says";
+            }
+            all += ticked(row) ? 1 : 0;
+        }
+        if (page.checkedCount() != all || page.stagedCount() != all) {
+            return std::to_string(all) + " rows are ticked, " + std::to_string(page.checkedCount()) + " counted, "
+                + std::to_string(page.stagedCount()) + " staged";
+        }
+        if (page.canStage() != m_session->dirty()) {
+            return page.canStage() ? "something is chosen and nothing waits" : "nothing is chosen and something waits";
+        }
+        return {};
+    }
+
+    // Clicks on the page as the app runs it. What waits when the step ends is
+    // discarded, and a save among them is undone, so the stick is as it was.
+    std::optional<Failure> clicksStep(const Step &step, bool *did)
+    {
+        if (m_session->dirty()) {
+            m_note = "something waits already";
+            return std::nullopt;
+        }
+        RekordboxExportSyncController::setStageByHandForTesting(false);
+        std::optional<Failure> failure = clicks(step, did);
+        if (!failure && !waitIdle()) {
+            failure = fail(0, "the stick did not settle after the clicks");
+        }
+        RekordboxExportSyncController::setStageByHandForTesting(true);
+        if (failure) {
+            return failure;
+        }
+        // The step's own page, as the other steps know it.
+        if (auto unread = analyze(*m_controller, "after the clicks")) {
+            return unread;
+        }
+        return checkLook(*m_controller, "after the clicks", {});
+    }
+
+    std::optional<Failure> clicks(const Step &step, bool *did)
+    {
+        std::mt19937_64 rng(step.a);
+        auto page = std::make_unique<RekordboxExportSyncController>();
+        if (auto failure = analyze(*page, "clicked page's")) {
+            return failure;
+        }
+        if (page->proposalEmpty()) {
+            m_note = "nothing to click";
+            return std::nullopt;
+        }
+        std::string done;
+        const auto wrong = [&](const std::string &detail) { return fail(7, "after" + done + ": " + detail); };
+        const auto pick = [&](const std::function<bool(const Row &)> &fits) {
+            std::vector<int> at;
+            const auto &rows = page->rows()->rows();
+            for (std::size_t i = 0; i < rows.size(); ++i) {
+                if (fits(rows[i])) {
+                    at.push_back(static_cast<int>(i));
+                }
+            }
+            return at.empty() ? -1 : at[static_cast<std::size_t>(rng() % at.size())];
+        };
+        const auto idle = [&] {
+            return seabass::tests::waitUntil([&] { return !page->busy() && !m_session->writing(); }, WaitMs)
+                && waitIdle();
+        };
+        const auto answerable = [](const Row &row) {
+            return row.section == Section::Conflicts && row.conflict && !row.conflict->rekordboxChoice.empty();
+        };
+        // Selected before the page was opened again: the first choice replaces it.
+        bool fromBefore = false;
+        bool saved = false;
+        for (int click = 0; click < 14; ++click) {
+            const auto what = rng() % 11;
+            bool chose = true;
+            if (what <= 2) {
+                const int row = pick([](const Row &r) { return RekordboxExportSyncListModel::writable(r.section); });
+                if (row < 0) {
+                    continue;
+                }
+                const bool on = !page->rows()->rows()[static_cast<std::size_t>(row)].included;
+                done += std::string(on ? " tick " : " untick ")
+                    + page->rows()->rows()[static_cast<std::size_t>(row)].header.key;
+                page->setIncluded(row, on);
+            } else if (what == 3) {
+                const int row = pick(answerable);
+                if (row < 0) {
+                    continue;
+                }
+                const bool rekordboxSide = rng() % 2 == 0;
+                done += std::string(rekordboxSide ? " rekordbox's side of " : " Engine's side of ")
+                    + page->rows()->rows()[static_cast<std::size_t>(row)].header.key;
+                page->resolveConflict(row, rekordboxSide);
+            } else if (what == 4) {
+                const int row = pick([](const Row &r) {
+                    return r.section == Section::Conflicts && !r.resolvedSide.isEmpty();
+                });
+                if (row < 0) {
+                    continue;
+                }
+                done += " no answer to " + page->rows()->rows()[static_cast<std::size_t>(row)].header.key;
+                page->clearConflictResolution(row);
+            } else if (what == 5) {
+                const int row = pick([](const Row &r) { return RekordboxExportSyncListModel::canKeepOut(r); });
+                if (row < 0) {
+                    continue;
+                }
+                const bool out = !page->rows()->rows()[static_cast<std::size_t>(row)].keptOut;
+                done += std::string(out ? " leave out " : " offer again ")
+                    + page->rows()->rows()[static_cast<std::size_t>(row)].header.key;
+                page->setKeptOut(row, out);
+            } else if (what == 6) {
+                done += " all the safe ones";
+                page->includeSafe();
+            } else if (what == 7) {
+                done += " none";
+                page->selectNone();
+            } else if (what == 8) {
+                done += " show them";
+                page->showKeptOut();
+                chose = false;
+            } else if (what == 9) {
+                done += " open again";
+                page.reset();
+                page = std::make_unique<RekordboxExportSyncController>();
+                if (auto failure = analyze(*page, "page opened again's")) {
+                    return failure;
+                }
+                fromBefore = m_session->dirty();
+                chose = false;
+            } else {
+                // One save a step, and back: a save takes its time.
+                if (saved || !m_session->dirty()) {
+                    continue;
+                }
+                saved = true;
+                fromBefore = false;
+                done += " save";
+                QVariantMap summary;
+                if (auto failure = saveSession(&summary)) {
+                    return failure;
+                }
+                if (!idle()) {
+                    return fail(0, "the page did not settle after its save");
+                }
+                const QString error = summary.value(QStringLiteral("error")).toString();
+                if (error.isEmpty()) {
+                    if (page->checkedCount() != 0 || m_session->dirty()) {
+                        return wrong("the save landed and something is still ticked or waiting");
+                    }
+                    if (!m_session->canUndo()) {
+                        return wrong("the save landed and cannot be undone");
+                    }
+                    done += " undo";
+                    QSignalSpy undone(m_session, &LibraryEditSession::saveFinished);
+                    page->undoLastOperation();
+                    if (!seabass::tests::waitUntil([&] { return !undone.isEmpty(); }, WaitMs)) {
+                        return fail(0, "the undo did not finish");
+                    }
+                    const QString refused = undone.first().at(0).toMap().value(QStringLiteral("error")).toString();
+                    if (!refused.isEmpty()) {
+                        return wrong("the undo said: " + refused.toStdString());
+                    }
+                } else {
+                    done += " (which said: " + error.toStdString() + ")";
+                }
+                chose = false;
+            }
+            if (!idle()) {
+                return fail(0, "the page did not settle after" + done);
+            }
+            if (!page->errorMessage().isEmpty() && chose) {
+                return wrong("refused: " + page->errorMessage().toStdString());
+            }
+            fromBefore = fromBefore && !chose;
+            if (fromBefore) {
+                if (page->checkedCount() != 0 || !m_session->dirty() || page->statusMessage().isEmpty()) {
+                    return wrong("what was selected before no longer waits, or the page does not say so");
+                }
+                continue;
+            }
+            // Staged once the event loop comes round, and not changed after.
+            seabass::tests::waitUntil([&] { return stagedAgainstTicked(*page).empty(); }, 5000);
+            QCoreApplication::processEvents();
+            if (const std::string differs = stagedAgainstTicked(*page); !differs.empty()) {
+                return wrong(differs);
+            }
+            *did = *did || m_session->dirty();
+        }
+        m_note = "clicked" + done;
+        if (m_session->dirty()) {
+            m_session->discard();
+        }
+        if (page->checkedCount() != 0 || page->stagedCount() != 0) {
+            return wrong("discarded, and something is still ticked");
+        }
+        return std::nullopt;
+    }
+
     // Rules ---------------------------------------------------------------
 
     // Rule 3. A row Sync proposes was there after the setup, or is about
@@ -1894,6 +2125,7 @@ private:
                 break;
             case Kind::Session:
             case Kind::Look:
+            case Kind::Clicks:  // what they save is undone again
                 allowed = false;
                 break;
             }

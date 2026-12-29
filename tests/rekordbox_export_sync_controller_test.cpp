@@ -5823,6 +5823,58 @@ void testNothingTickedAtOpening()
     unsure.header.reasonText = "Look before you take it out";
     unsure.pathKey = "unsure";
     proposal.tracksToRemove.push_back(unsure);
+    // Cues, by what the write leaves in Engine and not by the reason, which is
+    // one for all the changes of a track.
+    const auto pad = [](int number, double ms) {
+        return seabass::domain::CuePoint{seabass::domain::CuePoint::Kind::Hot, number, ms, "", ""};
+    };
+    const seabass::domain::CuePoint cuePoint{seabass::domain::CuePoint::Kind::Memory, 0, 500.0, "", ""};
+    const auto cues = [&](const std::string &key, std::vector<seabass::domain::CuePoint> has,
+                          std::vector<seabass::domain::CuePoint> gets) {
+        d::CueEdit edit;
+        edit.header = header(key);
+        edit.header.reason = d::EngineUpdateReason::RekordboxChanged;
+        edit.pathKey = key;
+        edit.plan.direction = d::SyncPlan::Direction::ToB;
+        edit.plan.positionToleranceMs = 50.0;
+        edit.plan.match.trackB.cues = std::move(has);
+        edit.plan.cuesToApply = std::move(gets);
+        proposal.cuesToEngine.push_back(edit);
+    };
+    auto loop = pad(1, 8000);
+    loop.isLoop = true;
+    loop.loopEndMs = 9000;
+    cues("cue:moved", {pad(1, 1000), cuePoint}, {pad(1, 2000), pad(2, 3000), cuePoint});
+    cues("cue:cleared", {pad(1, 1000), pad(2, 3000)}, {pad(1, 2000)});
+    cues("cue:point", {pad(1, 1000), cuePoint}, {pad(1, 1000), pad(2, 3000)});
+    cues("cue:loop", {pad(1, 1000), loop}, {pad(1, 1000), pad(2, 3000)});
+    // A rating, a comment and a genre, set and emptied.
+    const auto words = [&](const std::string &key, d::MetadataEdit::Field field, bool empties) {
+        d::MetadataEdit edit;
+        edit.header = header(key);
+        edit.header.reason = d::EngineUpdateReason::RekordboxChanged;
+        edit.field = field;
+        edit.pathKey = key;
+        edit.engine.rating = 4;
+        edit.engine.comment = "Peak time";
+        edit.engine.genre = "Techno";
+        if (!empties) {
+            edit.rating = 3;
+            edit.comment = "Opener";
+            edit.genre = "House";
+        }
+        proposal.metadataToEngine.push_back(edit);
+    };
+    const Keys emptied{"rating:gone", "comment:gone", "genre:gone"};
+    words("rating:set", d::MetadataEdit::Field::Rating, false);
+    words("rating:gone", d::MetadataEdit::Field::Rating, true);
+    words("comment:set", d::MetadataEdit::Field::Comment, false);
+    words("comment:gone", d::MetadataEdit::Field::Comment, true);
+    words("genre:set", d::MetadataEdit::Field::Genre, false);
+    words("genre:gone", d::MetadataEdit::Field::Genre, true);
+    const Keys safe{"playlist:7", "track:a",    "member:7:a",  "member:8:a", "member:8:b",
+                    "cue:moved",  "rating:set", "comment:set", "genre:set"};
+    const int all = static_cast<int>(safe.size());
 
     RekordboxExportSyncListModel model;
     const auto fresh = [&] { model.setProposal(proposal, "/stick"); };
@@ -5850,12 +5902,18 @@ void testNothingTickedAtOpening()
     assert(ticked().empty() && model.checkedCount() == 0);
     std::cout << "  safe " << counted("safe") << ", left " << counted("left") << ", removals " << counted("removals")
               << ", orders " << counted("orders") << "\n";
-    assert(counted("safe") == 5 && counted("left") == 5);
-    assert(counted("removals") == 3 && counted("orders") == 1);
+    // A place, two tracks, three cue rows, and a rating, comment and genre.
+    assert(counted("removals") == 9 && counted("orders") == 1);
+    assert(counted("safe") == all && counted("left") == all);
 
-    const Keys safe{"playlist:7", "track:a", "member:7:a", "member:8:a", "member:8:b"};
-    assert(model.includeSafe() && ticked() == safe);
-    assert(counted("safe") == 5 && counted("left") == 0);
+    assert(model.includeSafe());
+    for (const std::string &key : ticked()) {
+        if (!safe.count(key)) {
+            std::cerr << "FAIL: \"All the safe ones\" ticked " << key << "\n";
+        }
+    }
+    assert(ticked() == safe);
+    assert(counted("safe") == all && counted("left") == 0);
     assert(!model.includeSafe() && "nothing more to tick");
     assert(model.rows()[static_cast<std::size_t>(rowAt("track:unsure"))].header.reasonText == "Look before you take it out");
     assert(model.selectNone() && ticked().empty() && !model.selectNone());
@@ -5864,9 +5922,13 @@ void testNothingTickedAtOpening()
     model.setIncluded(rowAt("track:gone"), true);
     model.setIncluded(rowAt(d::orderItemKey(8)), true);
     assert(model.includeSafe());
-    Keys all = safe;
-    all.insert({"track:gone", d::orderItemKey(8)});
-    assert(ticked() == all);
+    Keys more = safe;
+    more.insert({"track:gone", d::orderItemKey(8)});
+    for (const std::string &key : emptied) {
+        model.setIncluded(rowAt(key), true);
+        more.insert(key);
+    }
+    assert(ticked() == more);
 
     // A new playlist comes with what is in it. A track comes with its places
     // in the playlists Engine has, and makes no new playlist.
@@ -5882,12 +5944,12 @@ void testNothingTickedAtOpening()
     fresh();
     model.setIncluded(rowAt("member:8:b"), true);
     model.setIncluded(rowAt("member:8:b"), false);
-    assert(ticked().empty() && counted("left") == 5);
+    assert(ticked().empty() && counted("left") == all);
 
     // Left out, it is no longer one of them, and offered again it is.
-    assert(model.setKeptOut(rowAt("member:8:b"), true) && counted("safe") == 4);
+    assert(model.setKeptOut(rowAt("member:8:b"), true) && counted("safe") == all - 1);
     assert(model.includeSafe() && !ticked().count("member:8:b"));
-    assert(model.setKeptOut(rowAt("member:8:b"), false) && counted("safe") == 5 && counted("left") == 1);
+    assert(model.setKeptOut(rowAt("member:8:b"), false) && counted("safe") == all && counted("left") == 1);
 
     // Chosen again in the next list: the same rows, and nothing beside them.
     fresh();
@@ -5941,6 +6003,23 @@ public:
     QStringList formatsTouched() const override { return {}; }
     seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
     {
+        return seabass::gui::ChangeOutcome::success();
+    }
+};
+
+// This page's, writes nothing and stops the save: nothing after it is
+// written.
+class StopsFirst final : public PendingChange
+{
+public:
+    QString id() const override { return QStringLiteral("rekordbox-export-sync:test-stops-first"); }
+    QString description() const override { return QStringLiteral("stops the save"); }
+    QString unit() const override { return QStringLiteral("changes"); }
+    QString owner() const override { return QStringLiteral("rekordbox-export-sync"); }
+    QStringList formatsTouched() const override { return {}; }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &ctx) override
+    {
+        const_cast<seabass::application::CancellationToken &>(ctx.cancel()).cancel();
         return seabass::gui::ChangeOutcome::success();
     }
 };
@@ -6024,6 +6103,47 @@ void testTickIsStaging(const fs::path &fixture)
     session->unstageAll({QStringLiteral("another-page:edit")});
     staged.clear();
 
+    // A save cancelled before anything was written: a place in the new
+    // playlist is ticked again, and the playlist only with it.
+    {
+        const int create = firstRow(controller, Section::Playlists, QStringLiteral("createPlaylist"));
+        assert(create >= 0);
+        const std::string list = rowsOf(controller)[static_cast<std::size_t>(create)].header.key;
+        const std::vector<int> places = rowsDependingOn(controller, list);
+        assert(!places.empty());
+        const std::string placed = rowsOf(controller)[static_cast<std::size_t>(places.front())].header.key;
+        controller.setIncluded(places.front(), true);
+        settle();
+        assert(included(controller, create) && "brought along");
+        const int before = controller.checkedCount();
+        std::vector<std::unique_ptr<PendingChange>> changes;
+        changes.push_back(std::make_unique<StopsFirst>());
+        for (const auto &change : session->pendingChanges()) {
+            changes.push_back(std::make_unique<Forwarded>(change, false));
+        }
+        assert(session->replaceAll(QStringLiteral("rekordbox-export-sync"), std::move(changes)));
+        const QVariantMap stoppedAt = saveAndWait(
+            session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
+        assert(stoppedAt.value("cancelled").toBool());
+        assert(seabass::tests::waitUntil([&] { return controller.stagedCount() == before; }));
+        assert(controller.checkedCount() == before && session->dirty());
+        int place = -1;
+        for (std::size_t i = 0; i < rowsOf(controller).size(); ++i) {
+            if (rowsOf(controller)[i].header.key == placed) {
+                place = static_cast<int>(i);
+            }
+        }
+        assert(place >= 0 && included(controller, place));
+        controller.setIncluded(place, false);
+        if (controller.checkedCount() != 0) {
+            std::cerr << "FAIL: " << controller.checkedCount() << " row(s) nobody chose stay ticked\n";
+        }
+        assert(controller.checkedCount() == 0 && "no empty playlist, no track nobody chose");
+        assert(seabass::tests::waitUntil([&] { return !session->dirty(); }));
+        QTest::qWait(20);
+        staged.clear();
+    }
+
     // A save cancelled after the first of two: the second is still ticked,
     // and staged, in the list read afterwards.
     int second = -1;
@@ -6102,6 +6222,66 @@ void testTickIsStaging(const fs::path &fixture)
     // Discarded: the ticks go with it.
     session->discard();
     assert(controller.checkedCount() == 0 && controller.stagedCount() == 0 && !session->dirty());
+
+    // Left with something selected, and opened again: said while it waits,
+    // and no longer once it is saved or discarded. "Show Them" is no choice
+    // and leaves it waiting.
+    {
+        const auto idle = [&](RekordboxExportSyncController &page) {
+            waitUntilIdle(controller);
+            waitUntilIdle(page);
+        };
+        const auto said = [](const RekordboxExportSyncController &page) {
+            return page.statusMessage().contains(QStringLiteral("still waiting to be saved"));
+        };
+        const auto leaveWithACue = [&] {
+            RekordboxExportSyncController page;
+            analyze(page, stick);
+            const int row = firstRow(page, Section::CuesToEngine);
+            assert(row >= 0);
+            page.setIncluded(row, true);
+            assert(seabass::tests::waitUntil([&] { return page.stagedCount() == 1; }));
+        };
+        {
+            RekordboxExportSyncController page;
+            analyze(page, stick);
+            int row = -1;
+            for (std::size_t i = 0; i < rowsOf(page).size(); ++i) {
+                if (rowsOf(page)[i].section == Section::Membership
+                    && RekordboxExportSyncListModel::canKeepOut(rowsOf(page)[i])) {
+                    row = static_cast<int>(i);
+                }
+            }
+            assert(row >= 0);
+            page.setKeptOut(row, true);
+            assert(seabass::tests::waitUntil([&] { return session->dirty(); }));
+            saveAndWait(session, page, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
+            idle(page);
+            assert(page.keptOutCount() == 1 && !session->dirty());
+        }
+        for (const bool saves : {true, false}) {
+            leaveWithACue();
+            assert(session->dirty());
+            const QStringList waiting = session->pendingIds();
+            RekordboxExportSyncController page;
+            analyze(page, stick);
+            assert(said(page) && page.checkedCount() == 0);
+            page.showKeptOut();
+            waitUntilIdle(page);
+            QTest::qWait(50);
+            assert(page.keptOutShown() && session->pendingIds() == waiting && "to look replaces nothing");
+            assert(said(page));
+            if (saves) {
+                const QVariantMap written = saveAndWait(
+                    session, page, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
+                assert(written.value("error").toString().isEmpty() && written.value("written").toInt() == 1);
+                idle(page);
+            } else {
+                session->discard();
+            }
+            assert(!session->dirty() && !said(page) && "nothing waits any more");
+        }
+    }
     std::cout << "case 27 (#570: a tick is the staging, a save writes what is ticked and offers the rest again) OK\n";
 }
 
