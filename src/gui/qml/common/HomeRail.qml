@@ -606,6 +606,7 @@ FocusScope {
 
         Accessible.role: Accessible.Button
         Accessible.name: entry.text
+        Accessible.description: entry.tip
         Accessible.onPressAction: entry.activated()
 
         Rectangle {

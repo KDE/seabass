@@ -376,6 +376,24 @@ TestCase {
         compare(page.mediaController.opened[2], testCase.folder + "/inside", "a folder dropped alone opens as one");
     }
 
+    // The song playing is in this folder too: looking here does not make it
+    // this folder's, so closing it does not stop the song (#553).
+    function test_lookingIntoAFolderDoesNotTakeOverWhatPlays() {
+        const inside = makePage(testCase.folder + "/inside");
+        tryVerify(() => inside.controller.listed && !inside.controller.readingTags, 10000);
+        const started = createTemporaryObject(spyComponent, testCase, {target: inside, signalName: "playsFrom"});
+        rowFor(inside, "charlie.wav").play();
+        compare(started.count, 1);
+        const page = makePage(testCase.folder);
+        const from = createTemporaryObject(spyComponent, testCase, {target: page, signalName: "playsFrom"});
+        tryVerify(() => page.controller.listed && !page.controller.readingTags, 10000);
+        tryCompare(page, "followed", true, 5000, "its list goes on from the song");
+        compare(from.count, 0);
+        rowFor(page, "alpha.wav").play();
+        compare(from.count, 1);
+        compare(from.signalArguments[0][0], "musicFolder:" + testCase.folder);
+    }
+
     // Dropped files play at once, in the order they were dropped; a folder
     // opens and waits.
     function test_droppedFilesPlay() {

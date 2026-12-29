@@ -5551,7 +5551,7 @@ if(TARGET seabass_edit)
     set_tests_properties(playlist_diff_controller_test PROPERTIES LABELS "integration"
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
 
-    # Play Music From a Folder (#458): the list, its tags, search and sort.
+    # Open Music Folder (#458): the list, its tags, search and sort.
     add_executable(folder_player_controller_test
         src/gui/folder_player_controller.cpp
         tests/folder_player_controller_test.cpp
@@ -10125,7 +10125,7 @@ if(TARGET seabass_audio_qt AND SEABASS_TESTS)
     set_tests_properties(playback_folder_check_test PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 1200 LABELS "integration")
 
-    # Play Music From a Folder (#458) leaves the folder as it was, read and
+    # Open Music Folder (#458) leaves the folder as it was, read and
     # played on the real player.
     add_executable(folder_player_unchanged_test tests/folder_player_unchanged_test.cpp
         src/gui/folder_player_controller.cpp src/infrastructure/cleanup/audio_file_walk.cpp

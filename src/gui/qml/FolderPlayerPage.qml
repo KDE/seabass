@@ -34,7 +34,8 @@ Page {
     // What this page lists, by its key there.
     readonly property string entryKey: root.controller.dropped ? HomeModel.droppedKey()
         : HomeModel.folderKey(root.controller.folderPath)
-    // What plays from now on was started here.
+    // What plays from now on was started here. A song already playing that is
+    // in this list too stays the one's it was started from.
     signal playsFrom(string key)
     signal closeRequested(string key)
     // The window's, for what it has to say about a stick (#553).
@@ -129,7 +130,6 @@ Page {
     function offerQueue() {
         root.playbackController.setQueue(root.controller.tracks, root.playerFormat, "");
         root.followed = true;
-        root.playsFrom(root.entryKey);
     }
     function keepList() {
         root.followed = false;
@@ -173,6 +173,7 @@ Page {
     }
     function playTrack(sourceId, filePath, title, artist, artworkPath) {
         root.offerQueue();
+        root.playsFrom(root.entryKey);
         root.playbackController.load(root.playerFormat, "", sourceId, filePath, title, artist, artworkPath, [], "");
     }
 
@@ -251,6 +252,7 @@ Page {
             const row = trackList.itemAtIndex(0);
             if (row) {
                 root.offerQueue();
+                root.playsFrom(root.entryKey);
                 root.playbackController.loadOrNext(root.playerFormat, "", row.sourceId, row.filePath, row.title,
                                                    row.artist, row.artworkPath);
             }
