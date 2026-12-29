@@ -5,7 +5,10 @@
 #include "gui/edit/track_delete_plan.hpp"
 
 #include <algorithm>
+#include <map>
 #include <optional>
+#include <set>
+#include <utility>
 #include <vector>
 
 #include "application/path_key.hpp"
@@ -20,74 +23,127 @@ namespace seabass::gui
 
 TrackDeletePlan planTrackDelete(const QString &rekordboxPath, const QString &enginePath, const QString &filePath)
 {
-    TrackDeletePlan plan;
-    plan.entry.filePath = filePath.toStdString();
+    return std::move(planTrackDeletes(rekordboxPath, enginePath, {filePath}).front());
+}
 
+std::vector<TrackDeletePlan> planTrackDeletes(const QString &rekordboxPath, const QString &enginePath,
+                                              const QStringList &filePaths)
+{
     const std::string libraryPath = (rekordboxPath.isEmpty() ? enginePath : rekordboxPath).toStdString();
     const StickCatalogRead stick = readAllStickCatalogTracks(libraryPath, application::CancellationToken::none());
+    QStringList unreadable;
     for (const std::string &failed : stick.failed) {
-        plan.unreadable << QString::fromStdString(failed);
+        unreadable << QString::fromStdString(failed);
     }
-    const std::string key = application::normalizedPathKey(plan.entry.filePath);
+    using Rows = std::vector<const domain::Track *>;
     struct Library
     {
         const char *format;
         const std::optional<std::vector<domain::Track>> &tracks;
-        std::vector<const domain::Track *> rows;  // those of the key
+        std::map<std::string, Rows> rows;  // those of each key asked about
     };
     Library libraries[] = {{"rekordbox", stick.catalogs.rekordbox, {}},
                            {"onelibrary", stick.catalogs.oneLibrary, {}},
                            {"engine", stick.catalogs.engine, {}}};
-    std::vector<std::vector<std::string>> spellings;  // of each library
+    std::vector<std::string> keys;
+    keys.reserve(filePaths.size());
+    for (const QString &filePath : filePaths) {
+        keys.push_back(application::normalizedPathKey(filePath.toStdString()));
+    }
+    const std::set<std::string> asked(keys.begin(), keys.end());
     for (Library &library : libraries) {
         if (!library.tracks) {
             continue;
         }
-        std::vector<std::string> &own = spellings.emplace_back();
         for (const domain::Track &row : *library.tracks) {
-            if (!row.filePath.empty() && application::normalizedPathKey(row.filePath) == key) {
-                library.rows.push_back(&row);
-                own.push_back(row.filePath);
-            }
-        }
-    }
-    const auto others = application::spellingsOfOtherFiles(plan.entry.filePath, spellings, {}, &plan.twoFiles,
-                                                           &plan.cannotOpen);
-    plan.fileUnsure = !others;
-    plan.entry.otherFiles = others.value_or(std::vector<std::string>());
-    for (const Library &library : libraries) {
-        if (!library.tracks) {
-            continue;
-        }
-        bool has = false;
-        for (const domain::Track *track : library.rows) {
-            const domain::Track &row = *track;
-            if (std::find(plan.entry.otherFiles.begin(), plan.entry.otherFiles.end(), row.filePath) != plan.entry.otherFiles.end()) {
+            if (row.filePath.empty()) {
                 continue;
             }
-            has = true;
-            if (plan.entry.title.empty()) {
-                plan.entry.title = row.title;
-                plan.entry.artist = row.artist;
+            if (std::string key = application::normalizedPathKey(row.filePath); asked.count(key) > 0) {
+                library.rows[std::move(key)].push_back(&row);
             }
-            plan.bytes = std::max(plan.bytes, row.fileSizeBytes);
-            plan.streaming = plan.streaming || !row.streamingSource.empty();
-            for (const auto &membership : row.playlists) {
-                plan.playlists.insert(membership.name);
-            }
-            plan.entry.rows.push_back(row);
         }
-        if (has) {
-            plan.having << QString::fromLatin1(library.format);
-            continue;
-        }
-        domain::Track row;
-        row.format = library.format;
-        row.filePath = plan.entry.filePath;
-        plan.entry.rows.push_back(std::move(row));
-        plan.entry.standIns.push_back(library.format);
     }
-    return plan;
+    infrastructure::NameListings namesListed;
+    infrastructure::paths::FolderNames folders;
+    std::vector<TrackDeletePlan> plans;
+    plans.reserve(keys.size());
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+        TrackDeletePlan &plan = plans.emplace_back();
+        plan.entry.filePath = filePaths[static_cast<qsizetype>(i)].toStdString();
+        plan.unreadable = unreadable;
+        std::vector<std::vector<std::string>> spellings;  // of each library
+        for (const Library &library : libraries) {
+            if (!library.tracks) {
+                continue;
+            }
+            std::vector<std::string> &own = spellings.emplace_back();
+            if (const auto rows = library.rows.find(keys[i]); rows != library.rows.end()) {
+                for (const domain::Track *row : rows->second) {
+                    own.push_back(row->filePath);
+                }
+            }
+        }
+        const auto others = application::spellingsOfOtherFiles(plan.entry.filePath, spellings, {}, &plan.twoFiles,
+                                                               &plan.cannotOpen, &namesListed, &folders);
+        plan.fileUnsure = !others;
+        plan.entry.otherFiles = others.value_or(std::vector<std::string>());
+        for (const Library &library : libraries) {
+            if (!library.tracks) {
+                continue;
+            }
+            const auto rows = library.rows.find(keys[i]);
+            bool has = false;
+            for (const domain::Track *track : rows == library.rows.end() ? Rows() : rows->second) {
+                const domain::Track &row = *track;
+                if (std::find(plan.entry.otherFiles.begin(), plan.entry.otherFiles.end(), row.filePath)
+                    != plan.entry.otherFiles.end()) {
+                    continue;
+                }
+                has = true;
+                if (plan.entry.title.empty()) {
+                    plan.entry.title = row.title;
+                    plan.entry.artist = row.artist;
+                }
+                plan.bytes = std::max(plan.bytes, row.fileSizeBytes);
+                plan.streaming = plan.streaming || !row.streamingSource.empty();
+                for (const auto &membership : row.playlists) {
+                    plan.playlists.insert(membership.name);
+                }
+                plan.entry.rows.push_back(row);
+            }
+            if (has) {
+                plan.having << QString::fromLatin1(library.format);
+                continue;
+            }
+            domain::Track row;
+            row.format = library.format;
+            row.filePath = plan.entry.filePath;
+            plan.entry.rows.push_back(std::move(row));
+            plan.entry.standIns.push_back(library.format);
+        }
+    }
+    return plans;
+}
+
+QString trackDeleteReason(const TrackDeletePlan &plan)
+{
+    if (!plan.unreadable.isEmpty()) {
+        return QStringLiteral("a library on the stick could not be read");
+    }
+    if (plan.having.isEmpty()) {
+        return QStringLiteral("no library on the stick lists it");
+    }
+    if (plan.streaming) {
+        return QStringLiteral("a streaming track, with no file on this stick");
+    }
+    if (plan.fileUnsure && plan.cannotOpen) {
+        return QStringLiteral("this computer cannot open its file");
+    }
+    if (plan.fileUnsure) {
+        return QStringLiteral("the stick may have another file of almost the same name");
+    }
+    return {};
 }
 
 bool trackDeleteUnsure(const TrackDeletePlan &plan)

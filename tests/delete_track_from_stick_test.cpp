@@ -616,6 +616,28 @@ int main(int argc, char **argv)
     }
     std::cout << "case 1 (a track in two playlists out of all three libraries, and back) OK\n";
 
+    // 1b. Several in one save, as Browse stages them (#564): each gone, the
+    //     others as they were, and one Undo Last Save brings all back.
+    {
+        const Stick stick = freshStick(fixture, "several");
+        const TrackDeletePlan first = choose(stick, stick.files[1]);
+        const TrackDeletePlan second = choose(stick, stick.files[2]);
+        const Bytes before = databases(stick);
+        const SaveLoopResult result = save(stick, {deleteOne(stick, first), deleteOne(stick, second)});
+        requireLanded(result, "two tracks");
+        require(having(stick, 1).isEmpty() && having(stick, 2).isEmpty(), "both are gone");
+        require(having(stick, 0) == AllLibraries && having(stick, 3) == AllLibraries, "the other two stay");
+        requirePlaylist(stick, Alpha, {0, 3}, "two tracks");
+        requirePlaylist(stick, Beta, {3, 0}, "two tracks");
+        require(onPendingDeletions(stick, stick.files[1]) && onPendingDeletions(stick, stick.files[2]),
+                "both files are listed for Free Up Space");
+        const SaveLoopResult undone = testing::undoSave(result, stick.at.pioneerPath(), stick.at.enginePath());
+        require(undone.error.isEmpty(), "the undo of two: " + undone.error.toStdString());
+        requireSameBytes(databases(stick), before, "two undone");
+        requirePlaylist(stick, Alpha, {0, 1, 2, 3}, "two undone");
+    }
+    std::cout << "case 1b (two tracks in one save, and back) OK\n";
+
     // 2. In one or two libraries only: gone from those, the others untouched.
     {
         Stick stick = freshStick(fixture, "some");

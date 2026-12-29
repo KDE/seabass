@@ -230,7 +230,18 @@ public:
                                      const QString &title);
     Q_INVOKABLE bool deleteTrack(const QString &rekordboxPath, const QString &enginePath, const QString &filePath,
                                  const QString &title, const QStringList &playlistsNamed);
+    // The same for several, with one look at the stick for all: `tracks`
+    // are maps of filePath and title, and for deleteTracks also `named`, of
+    // the plan's tracks. planDeleteTracks says what goes and what is left
+    // out with deleteTracksPlanned (`asked` comes back in it), and is
+    // refused where none can go. deleteTracks stages a delete for each, to
+    // be kept or saved as by deleteTrack, or none: one that cannot go by
+    // then refuses them all.
+    Q_INVOKABLE bool planDeleteTracks(const QString &rekordboxPath, const QString &enginePath,
+                                      const QVariantList &tracks, const QVariantMap &asked = {});
+    Q_INVOKABLE bool deleteTracks(const QString &rekordboxPath, const QString &enginePath, const QVariantList &tracks);
     Q_INVOKABLE void keepTrack(const QString &filePath);
+    Q_INVOKABLE void keepTracks(const QVariantList &tracks);
     // Staged by deleteTrack, not with a playlist's tracks.
     Q_INVOKABLE bool isTrackChosenForDelete(const QString &filePath) const;
     // `titles`, here and for addToPlaylist and moveInPlaylist: the
@@ -580,6 +591,12 @@ signals:
     // this batch is saved), named (for deleteTrack, not to show),
     // megabytes (rounded up; 0 when no size is known).
     void deleteTrackPlanned(const QVariantMap &plan);
+    // What planDeleteTracks found: tracks (each filePath, title and named),
+    // leftOut (each title and why, in a few words), libraries, playlists and
+    // megabytes of all that go together, sizesUnknown (how many of them no
+    // library knows the size of), twins (how many of the files Free Up Space
+    // keeps for now), doubles (how many rows named a file counted already).
+    void deleteTracksPlanned(const QVariantMap &plan);
     // What planFolderDelete found: path (titles joined by "/"), name,
     // titles, playlists (how many go with it), subfolders and contents
     // (what it holds, folderEntries(): for deleteFolder, not to show).
@@ -939,7 +956,7 @@ private:
         std::vector<std::string> folderTitles;  // not empty: read what this folder holds instead
         std::vector<std::string> byTitles;  // not empty: find the node of these titles instead
         std::function<void(const QString &)> refused;  // the lookup ended without `then` (see lookUp)
-        QString trackToDelete;  // not empty: read what deleting this file comes to instead
+        QStringList tracksToDelete;  // not empty: read what deleting these files comes to instead
     };
     std::deque<Lookup> m_lookups;
     int m_lookupsStarted = 0;
@@ -1039,6 +1056,34 @@ private:
     // hands `then` the rest.
     bool lookUpTrackDelete(const QString &rekordboxPath, const QString &enginePath, const QString &filePath,
                            const QString &title, std::function<void(const TrackDeletePlan &)> then);
+    // Reads it for several, one plan for each, and refuses nothing.
+    void lookUpTrackDeletes(const QString &rekordboxPath, const QString &enginePath, const PlaylistTracks &tracks,
+                            std::function<void(const std::vector<TrackDeletePlan> &)> then);
+    // A track to stage the delete of, with the playlists the user was told.
+    struct TrackToDelete
+    {
+        PlaylistTrack track;
+        QStringList named;
+    };
+    bool requestTrackDeletes(const QString &rekordboxPath, const QString &enginePath,
+                             const std::vector<TrackToDelete> &asked);
+    // A change for each, all staged or none.
+    void stageTrackDeletes(const QString &rekordboxPath, const QString &enginePath,
+                           const std::vector<TrackToDelete> &going, const std::vector<const TrackDeletePlan *> &plans);
+    // The staged adds by the path key of their file.
+    struct Edit;
+    using AddsByKey = std::multimap<std::string, const Edit *>;
+    AddsByKey stagedAddsByKey() const;
+    // The playlists the track is in: as the stick names them, for
+    // deleteTrack(), and as Browse lists them once this batch is saved.
+    struct PlaylistsLeft
+    {
+        QStringList named;
+        QStringList shown;
+    };
+    PlaylistsLeft playlistsLeft(const TrackDeletePlan &plan, const QString &filePath, const AddsByKey &adds) const;
+    // The names the question about a delete gives these libraries.
+    static QString trackDeleteLibraryName(const QString &library);
     // Why the file cannot be staged to go now, by what else is staged, or "".
     QString trackDeleteBlocked(const QString &filePath, const QString &title) const;
     // Why a file staged to go takes no edit in a playlist, or "".

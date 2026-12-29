@@ -15,6 +15,11 @@
 #include "domain/tracks_in_no_playlist.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 
+namespace seabass::infrastructure
+{
+struct NameListings;  // infrastructure/paths/twin_names.hpp
+}
+
 namespace seabass::application
 {
 
@@ -47,11 +52,14 @@ domain::PlaylistTracksDeletion playlistTracksDeletion(const std::vector<domain::
 // library's own, for mayBeTwoFiles(). The stick is asked only when one is
 // spelled another way than `path`. nullopt also where a Mac cannot tell a
 // file from another by its name (`twoFiles`) or cannot open it (`cannotOpen`,
-// #477).
+// #477). Asked for several files at once, `listed` and `folders` list each
+// folder once for all of them; not to be kept past a write.
 std::optional<std::vector<std::string>> spellingsOfOtherFiles(const std::string &path,
                                                               const std::vector<std::vector<std::string>> &spellings,
                                                               const SameFile &same = {}, bool *twoFiles = nullptr,
-                                                              bool *cannotOpen = nullptr);
+                                                              bool *cannotOpen = nullptr,
+                                                              infrastructure::NameListings *listed = nullptr,
+                                                              infrastructure::paths::FolderNames *folders = nullptr);
 
 // Whether `paths`, rows of ONE library under one normalizedPathKey, may name
 // two files although at most one is there: two of them write an accent in

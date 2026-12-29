@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <set>
 #include <string>
+#include <vector>
 
 #include "gui/edit/changes/delete_tracks_change.hpp"
 
@@ -39,9 +40,15 @@ struct TrackDeletePlan
 
 // From the catalogs as Browse has them. Not for the GUI thread.
 TrackDeletePlan planTrackDelete(const QString &rekordboxPath, const QString &enginePath, const QString &filePath);
+// The same for several, one for each file in their order, with one look at
+// the stick.
+std::vector<TrackDeletePlan> planTrackDeletes(const QString &rekordboxPath, const QString &enginePath,
+                                              const QStringList &filePaths);
 
 // Why the track is not deleted, or "".
 QString trackDeleteRefusal(const TrackDeletePlan &plan, const QString &title);
+// The same in a few words, for a track left out of several: "" where it goes.
+QString trackDeleteReason(const TrackDeletePlan &plan);
 // That refusal is for want of knowing which file is meant, and every library
 // was read: a decision to leave the track, not something that went wrong.
 bool trackDeleteUnsure(const TrackDeletePlan &plan);

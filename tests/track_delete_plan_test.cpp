@@ -22,6 +22,7 @@
 #include "application/ports/cancellation_token.hpp"
 #include "gui/edit/track_delete_plan.hpp"
 #include "gui/library_catalog_cache.hpp"
+#include "gui/qt_path.hpp"
 #include "gui/stick_catalogs.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -239,6 +240,47 @@ int main(int argc, char **argv)
         requireRefusal(plan, closed ? QStringLiteral("this Mac cannot open it") : QStringLiteral("Rename or remove one of them"), true);
     }
     std::cout << "case 5b (a name a Mac cannot open, or takes for another's) OK\n";
+
+    // Several at once: for each what it comes to by itself, the two files of
+    // almost one name and those in doubt too.
+    {
+        QStringList files{QString::fromStdString(file), pathToQString(stick.root / "Contents" / "not there.mp3")};
+        for (const char *stem : {"chosen", "missing", "shared", "unlisted"}) {
+            for (const char *accent : {"\xC3\xA9", "e\xCC\x81"}) {
+                files << pathToQString(stick.root / pathFromUtf8("Contents/Twins/" + std::string(stem) + accent + ".mp3"));
+            }
+        }
+        LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.root));
+        const std::vector<TrackDeletePlan> plans = planTrackDeletes(stick.pioneerPath(), stick.enginePath(), files);
+        require(plans.size() == static_cast<std::size_t>(files.size()), "a plan for each");
+        int going = 0;
+        for (std::size_t i = 0; i < plans.size(); ++i) {
+            const QString &one = files[static_cast<qsizetype>(i)];
+            const std::string what = one.toStdString();
+            const TrackDeletePlan alone = reader.plan(what);
+            const TrackDeletePlan &plan = plans[i];
+            const auto paths = [](const TrackDeletePlan &of) {
+                std::vector<std::string> all;
+                for (const domain::Track &row : of.entry.rows) {
+                    all.push_back(row.format + " " + row.filePath);
+                }
+                return all;
+            };
+            require(plan.entry.filePath == what, what + ": in the order asked");
+            require(plan.having == alone.having && plan.playlists == alone.playlists && plan.bytes == alone.bytes
+                        && plan.entry.title == alone.entry.title && plan.entry.standIns == alone.entry.standIns
+                        && plan.entry.otherFiles == alone.entry.otherFiles && paths(plan) == paths(alone),
+                    what + ": the rows as by itself");
+            require(trackDeleteRefusal(plan, one) == trackDeleteRefusal(alone, one)
+                        && trackDeleteUnsure(plan) == trackDeleteUnsure(alone),
+                    what + ": refused as by itself");
+            require(trackDeleteReason(plan).isEmpty() == trackDeleteRefusal(plan, one).isEmpty(),
+                    what + ": a short reason where it is refused, and only there");
+            going += trackDeleteReason(plan).isEmpty() ? 1 : 0;
+        }
+        require(going >= 1 && going < static_cast<int>(plans.size()), "some go, some do not: " + std::to_string(going));
+    }
+    std::cout << "case 5c (several at once) OK\n";
 
     // A library that cannot be read: named, and nothing goes.
     {

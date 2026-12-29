@@ -45,12 +45,16 @@
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
+#include "gui/edit/track_delete_plan.hpp"
+#include "gui/library_catalog_cache.hpp"
 #include "gui/playlist_edit_controller.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
+#include "infrastructure/paths/twin_names.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "nothing_else_running.hpp"
@@ -178,13 +182,16 @@ void checkHolds(const Stick &stick, const std::string &path, const std::string &
     }
     {
         infrastructure::onelibrary::OneLibraryCueWriter w(stick.pioneer.toStdString());
+        std::map<std::int64_t, std::string> nameOf;  // of those it still lists
+        for (const auto &[name, relative] : Files) {
+            try {
+                nameOf[w.contentIdsForFile(stick.file(name)).front()] = name;
+            } catch (const infrastructure::onelibrary::OneLibraryRowMissing &) {
+            }
+        }
         Names held;
         for (const auto &[content, sequence] : w.playlistContent(path)) {
-            for (const auto &[name, relative] : Files) {
-                if (name != "gone" && w.contentIdsForFile(stick.file(name)).front() == content) {
-                    held.push_back(name);
-                }
-            }
+            held.push_back(nameOf.count(content) > 0 ? nameOf.at(content) : "a row that is gone");
         }
         check(held == rekordbox, what + ": OneLibrary's " + path + " holds " + joined(held));
     }
@@ -1019,6 +1026,57 @@ std::string randomSteps(const Stick &stick, unsigned seed, int steps, bool saved
     }
     sessionOf(stick)->discard();
     return {};
+}
+
+QStringList deleted(const Stick &stick, const Names &names)
+{
+    QStringList ids;
+    for (const std::string &name : names) {
+        ids << DeleteTracksChange::idForTrack(stick.file(name));
+    }
+    return ids;
+}
+
+void makeFile(const std::string &file)
+{
+    fs::create_directories(pathFromUtf8(file).parent_path());
+    std::ofstream(pathFromUtf8(file), std::ios::binary) << "not really audio";
+}
+
+// The libraries with a row for the track.
+QStringList listedIn(const Stick &stick, const std::string &name)
+{
+    LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.root));
+    return planTrackDelete(stick.pioneer, stick.engine, QString::fromStdString(stick.file(name))).having;
+}
+
+// What planDeleteTracks() says, with nothing staged by it.
+QVariantMap planOf(const Stick &stick, PlaylistEditController &edits, const QVariantList &tracks, const std::string &what)
+{
+    QSignalSpy planned(&edits, &PlaylistEditController::deleteTracksPlanned);
+    const QStringList before = sessionOf(stick)->pendingIds();
+    const int looks = edits.lookupsStarted();
+    waitStaged(edits, edits.planDeleteTracks(stick.pioneer, stick.engine, tracks, {{QStringLiteral("mark"), 7}}),
+               what + ": asked");
+    check(edits.lookupsStarted() == looks + 1, what + ": one look at the stick");
+    check(planned.count() == 1, what + ": one question");
+    check(sessionOf(stick)->pendingIds() == before, what + ": nothing staged by asking");
+    const QVariantMap plan = planned.first().at(0).toMap();
+    check(plan.value(QStringLiteral("asked")).toMap().value(QStringLiteral("mark")).toInt() == 7, what + ": what was asked comes back");
+    return plan;
+}
+
+// The titles of the plan's tracks, or its left out ones with why.
+std::string titlesIn(const QVariantMap &plan, const QString &list)
+{
+    std::string all;
+    for (const QVariant &entry : plan.value(list).toList()) {
+        const QVariantMap track = entry.toMap();
+        const QString why = track.value(QStringLiteral("why")).toString();
+        all += (all.empty() ? "" : "; ") + track.value(QStringLiteral("title")).toString().toStdString()
+               + (why.isEmpty() ? "" : ": " + why.toStdString());
+    }
+    return all;
 }
 
 std::string bytesOf(const fs::path &file)
@@ -2413,6 +2471,288 @@ int main(int argc, char **argv)
         measure("places kept", few, many, placesKept, 1500, 1);
     }
     std::cout << "case 13 (a large batch staged again) OK" << std::endl;
+
+    const Names allOfQ1{"a01", "a02", "a03", "a04", "a05"};
+    // 14. Several deleted from the stick: asked once with all of it, one
+    //     delete staged for each, any of them kept, the rest saved.
+    {
+        const Stick stick = makeStick(pdbFixtures, olFixture);
+        PlaylistEditController edits;
+        const QVariantMap plan = planOf(stick, edits, stick.tracks({"a02", "b01", "a04"}), "14");
+        check(titlesIn(plan, QStringLiteral("tracks")) == "Tone a02; Tone b01; Tone a04",
+              "14: these go: " + titlesIn(plan, QStringLiteral("tracks")));
+        check(plan.value(QStringLiteral("leftOut")).toList().isEmpty() && plan.value(QStringLiteral("doubles")).toInt() == 0
+                  && plan.value(QStringLiteral("twins")).toInt() == 0,
+              "14: none left out");
+        check(plan.value(QStringLiteral("libraries")).toStringList()
+                  == QStringList({QStringLiteral("DeviceLibrary"), QStringLiteral("OneLibrary"), QStringLiteral("Engine DJ")}),
+              "14: out of " + plan.value(QStringLiteral("libraries")).toStringList().join(QLatin1Char(' ')).toStdString());
+        check(plan.value(QStringLiteral("playlists")).toStringList() == QStringList({q1, inFolder}),
+              "14: each playlist once: " + plan.value(QStringLiteral("playlists")).toStringList().join(QLatin1Char(' ')).toStdString());
+
+        const QVariantList going = plan.value(QStringLiteral("tracks")).toList();
+        QSignalSpy changed(&edits, &PlaylistEditController::pendingChanged);
+        const int looks = edits.lookupsStarted();
+        waitStaged(edits, edits.deleteTracks(stick.pioneer, stick.engine, going), "14: delete");
+        check(edits.lookupsStarted() == looks + 1 && changed.count() == 1, "14: one look, and the page is told once");
+        checkPending(stick, deleted(stick, {"a02", "b01", "a04"}), "14: one for each");
+        for (const char *name : {"a02", "b01", "a04"}) {
+            check(edits.isTrackChosenForDelete(QString::fromStdString(stick.file(name))), std::string("14: chosen: ") + name);
+        }
+        check(!edits.isTrackChosenForDelete(QString::fromStdString(stick.file("a01"))), "14: no other");
+        edits.keepTracks(stick.tracks({"a02", "b01", "a01"}));
+        check(changed.count() == 2, "14: kept, and the page is told once");
+        checkPending(stick, deleted(stick, {"a04"}), "14: two kept");
+        waitStaged(edits, edits.deleteTracks(stick.pioneer, stick.engine, {going.at(1)}), "14: one of them again");
+        checkPending(stick, deleted(stick, {"a04", "b01"}), "14: two go");
+        save(stick, "14");
+        checkHolds(stick, "Q1", "Q1", {"a01", "a02", "a03", "a05"}, {"a01", "a02", "a03", "a05"}, "14");
+        checkHolds(stick, inFolder.toStdString(), "F1A", {"c01"}, {"c01"}, "14");
+        for (const char *name : {"a01", "a02", "a03", "a05", "c01"}) {
+            check(listedIn(stick, name) == everyLibrary, std::string("14: stays in every library: ") + name);
+        }
+        check(listedIn(stick, "a04").isEmpty() && listedIn(stick, "b01").isEmpty(), "14: out of every library");
+    }
+    std::cout << "case 14 (several deleted from the stick) OK" << std::endl;
+
+    // 15. What cannot go is left out of the question, said why; asked for
+    //     all the same, none is staged.
+    {
+        const Stick stick = makeStick(pdbFixtures, olFixture);
+        PlaylistEditController edits;
+        const QString leftOut = QStringLiteral("leftOut");
+        const QString tracks = QStringLiteral("tracks");
+        QVariantMap plan = planOf(stick, edits, stick.tracks({"gone", "a01"}), "15");
+        check(titlesIn(plan, tracks) == "Tone a01"
+                  && titlesIn(plan, leftOut) == "Tone gone: no library on the stick lists it",
+              "15: one is left out: " + titlesIn(plan, leftOut));
+        check(edits.deleteTracks(stick.pioneer, stick.engine, stick.tracks({"a01", "gone"})), "15: asked for with it");
+        wait(edits, "15");
+        checkPending(stick, {}, "15: none is staged");
+        check(edits.errorMessage().contains(QStringLiteral("no library on the stick lists it"))
+                  && edits.errorMessage().contains(QStringLiteral("So none of the 2 tracks is deleted.")),
+              "15: said: " + edits.errorMessage().toStdString());
+
+        // One the stick may have another file of, by what a Mac answers.
+        const fs::path doubted = pathFromUtf8(stick.file("a02")).filename();
+        makeFile(stick.file("a02"));
+        infrastructure::doubtAboutNameForTesting = [doubted](const fs::path &asked) {
+            return asked.filename() == doubted ? infrastructure::nameTroubleCode(infrastructure::NameTrouble::Twins)
+                                               : std::error_code();
+        };
+        plan = planOf(stick, edits, stick.tracks({"a01", "a02", "a03"}), "15, a doubt");
+        check(titlesIn(plan, tracks) == "Tone a01; Tone a03"
+                  && titlesIn(plan, leftOut) == "Tone a02: the stick may have another file of almost the same name",
+              "15: the one in doubt is left out: " + titlesIn(plan, leftOut));
+        check(edits.deleteTracks(stick.pioneer, stick.engine, stick.tracks({"a01", "a02", "a03"})), "15: asked for with it");
+        wait(edits, "15, a doubt");
+        checkPending(stick, {}, "15: in doubt, none is staged");
+        QSignalSpy planned(&edits, &PlaylistEditController::deleteTracksPlanned);
+        check(edits.planDeleteTracks(stick.pioneer, stick.engine, stick.tracks({"a02", "gone"})), "15: none can go");
+        wait(edits, "15, none");
+        check(planned.isEmpty() && edits.errorMessage().contains(QStringLiteral("So none of the 2 tracks is deleted.")),
+              "15: nothing to ask: " + edits.errorMessage().toStdString());
+        infrastructure::doubtAboutNameForTesting = nullptr;
+
+        // Chosen already.
+        waitStaged(edits, edits.deleteTracks(stick.pioneer, stick.engine, stick.tracks({"a01"})), "15: one");
+        plan = planOf(stick, edits, stick.tracks({"a01", "a02"}), "15, one chosen");
+        check(titlesIn(plan, tracks) == "Tone a02" && titlesIn(plan, leftOut) == "Tone a01: to be deleted already",
+              "15: chosen already: " + titlesIn(plan, leftOut));
+        check(!edits.deleteTracks(stick.pioneer, stick.engine, stick.tracks({"a01", "a02"}))
+                  && edits.errorMessage().contains(QStringLiteral("So none of the 2 tracks is deleted.")),
+              "15: refused: " + edits.errorMessage().toStdString());
+        checkPending(stick, deleted(stick, {"a01"}), "15: only the first");
+        save(stick, "15");
+        checkHolds(stick, "Q1", "Q1", {"a02", "a03", "a04", "a05"}, {"a02", "a03", "a04", "a05"}, "15");
+    }
+    std::cout << "case 15 (what cannot be deleted is left out, or none is) OK" << std::endl;
+
+    // 16. Tracks staged to be moved and to be added: the question names the
+    //     playlists of the batch, and they are gone after it all the same.
+    {
+        const Stick stick = makeStick(pdbFixtures, olFixture);
+        PlaylistEditController edits;
+        waitStaged(edits,
+                   edits.addTracksToPlaylist(stick.pioneer, stick.engine, inFolder, stick.tracks({"a03", "a04"}), q1,
+                                             inFolderTitles, q1Titles),
+                   "16: move");
+        const QVariantMap moved = planOf(stick, edits, stick.tracks({"a03", "a04"}), "16");
+        check(moved.value(QStringLiteral("playlists")).toStringList() == QStringList{inFolder},
+              "16: where they move to: " + moved.value(QStringLiteral("playlists")).toStringList().join(QLatin1Char(' ')).toStdString());
+        waitStaged(edits, edits.deleteTracks(stick.pioneer, stick.engine, moved.value(QStringLiteral("tracks")).toList()),
+                   "16: delete");
+        checkPending(stick,
+                     added(stick, "F1/F1A", {"a03", "a04"}) + removed(stick, "Q1", {"a03", "a04"})
+                         + deleted(stick, {"a03", "a04"}),
+                     "16: staged beside the move");
+        save(stick, "16");
+        checkHolds(stick, "Q1", "Q1", {"a01", "a02", "a05"}, {"a01", "a02", "a05"}, "16");
+        checkHolds(stick, inFolder.toStdString(), "F1A", {"b01", "c01"}, {"b01", "c01"}, "16");
+        check(listedIn(stick, "a03").isEmpty() && listedIn(stick, "a04").isEmpty(), "16: out of every library");
+    }
+    std::cout << "case 16 (deleted while staged to be moved) OK" << std::endl;
+
+    // 17. The same song under two paths: only the file chosen goes. The
+    //     same file chosen twice goes once.
+    {
+        const Stick stick = makeStick(pdbFixtures, olFixture);
+        const auto plant = [&](const std::string &relative) {
+            auto db = djinterop::engine::load_database(stick.engine.toStdString());
+            djinterop::track_snapshot s;
+            s.relative_path = "../Contents/" + relative;
+            s.title = "The Same Song";
+            auto track = db.create_track(s);
+            db.root_playlist_by_name("Q1")->add_track_back(track);
+            return track.id();
+        };
+        const std::int64_t first = plant("Album/song.mp3");
+        const std::int64_t second = plant("Best Of/song.mp3");
+        makeFile(pathToUtf8(stick.root / "Contents" / "Album" / "song.mp3"));
+        makeFile(pathToUtf8(stick.root / "Contents" / "Best Of" / "song.mp3"));
+        const auto row = [&](const std::string &relative) {
+            return QVariantMap{{QStringLiteral("filePath"), QString::fromStdString(pathToUtf8(stick.root / "Contents" / relative))},
+                               {QStringLiteral("title"), QStringLiteral("The Same Song")}};
+        };
+        const auto left = [&](std::int64_t id) {
+            return rowsInEngine(stick, "SELECT count(*) FROM Track WHERE id = " + std::to_string(id)) == "1\n"
+                && rowsInEngine(stick, "SELECT count(*) FROM PlaylistEntity WHERE trackId = " + std::to_string(id)) == "1\n";
+        };
+        check(left(first) && left(second), "17: both are there");
+        PlaylistEditController edits;
+        const QVariantMap plan =
+            planOf(stick, edits, {row("Album/song.mp3"), row("Album/SONG.mp3"), stick.tracks({"a01"}).front()}, "17");
+        check(titlesIn(plan, QStringLiteral("tracks")) == "The Same Song; Tone a01"
+                  && plan.value(QStringLiteral("doubles")).toInt() == 1,
+              "17: one file, counted once: " + titlesIn(plan, QStringLiteral("tracks")));
+        waitStaged(edits, edits.deleteTracks(stick.pioneer, stick.engine, plan.value(QStringLiteral("tracks")).toList()),
+                   "17: delete");
+        check(sessionOf(stick)->pendingCount() == 2, "17: two staged");
+        save(stick, "17");
+        check(!left(first), "17: the one chosen is gone");
+        check(left(second), "17: the other path of the song stays, in its playlist");
+        check(listedIn(stick, "a01").isEmpty(), "17: and a01 is gone");
+        checkHolds(stick, "Q1", "Q1", {"a02", "a03", "a04", "a05"}, {"a02", "a03", "a04", "a05"}, "17");
+    }
+    std::cout << "case 17 (the same song under two paths) OK" << std::endl;
+
+    // 18. Kept over a crash: one look for all of them, and one that is gone
+    //     by then is refused by itself.
+    for (const bool gone : {false, true}) {
+        const std::string what = gone ? "18, one gone since" : "18";
+        const Stick stick = makeStick(pdbFixtures, olFixture);
+        {
+            PlaylistEditController edits;
+            waitStaged(edits, edits.deleteTracks(stick.pioneer, stick.engine, stick.tracks({"a01", "b01", "a05"})),
+                       what + ": delete");
+        }
+        sessionOf(stick)->discard();
+        if (gone) {
+            const TrackDeletePlan plan =
+                planTrackDelete(stick.pioneer, stick.engine, QString::fromStdString(stick.file("b01")));
+            const application::CancellationToken token;
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, stick.engine);
+            const std::shared_ptr<PendingChange> change =
+                DeleteTracksChange::forTrack(stick.pioneer, stick.engine, plan.entry, plan.playlists);
+            const SaveLoopResult result = runSaveLoop({change}, ctx);
+            check(result.error.isEmpty() && listedIn(stick, "b01").isEmpty(), what + ": b01 is gone");
+        }
+        PlaylistEditController edits;
+        QSignalSpy kept(&edits, &PlaylistEditController::leftOverEditsKept);
+        check(edits.keepLeftOverEdits(stick.pioneer, stick.engine), what + ": kept again");
+        check(QTest::qWaitFor([&]() { return kept.count() > 0; }, 120000), what + ": it ends");
+        check(edits.lookupsStarted() == 1, what + ": one look for three deletes");
+        check(kept.first().at(0).toInt() == (gone ? 2 : 3) && kept.first().at(2).toStringList().size() == (gone ? 1 : 0),
+              what + ": how many are kept");
+        checkPending(stick, deleted(stick, gone ? Names{"a01", "a05"} : Names{"a01", "b01", "a05"}), what + ": staged");
+        sessionOf(stick)->discard();
+    }
+    std::cout << "case 18 (deletes kept over a crash) OK" << std::endl;
+
+    // 19. A save cancelled after the first: that one is gone whole, the
+    //     others are untouched and still wait, and the next save has them.
+    {
+        const Stick stick = makeStick(pdbFixtures, olFixture);
+        PlaylistEditController edits;
+        waitStaged(edits, edits.deleteTracks(stick.pioneer, stick.engine, stick.tracks({"a01", "a03", "a05"})), "19: delete");
+        LibraryEditSession *session = sessionOf(stick);
+        const auto saveNow = [&](bool cancel) {
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            if (cancel) {
+                setChangeAppliedHookForTesting([](const QString &, SaveContext &ctx) {
+                    application::CancellationToken press = ctx.cancel();
+                    press.cancel();
+                });
+            }
+            session->save();
+            check(QTest::qWaitFor([&]() { return finished.count() > 0; }, 120000), "19: the save ends");
+            setChangeAppliedHookForTesting({});
+            const QString error = finished.first().at(0).toMap().value(QStringLiteral("error")).toString();
+            check(error.isEmpty(), "19: " + error.toStdString());
+        };
+        saveNow(true);
+        checkPending(stick, deleted(stick, {"a03", "a05"}), "19: two still wait");
+        check(edits.isTrackChosenForDelete(QString::fromStdString(stick.file("a03"))), "19: and are shown to go");
+        check(listedIn(stick, "a01").isEmpty(), "19: the first is out of every library");
+        check(listedIn(stick, "a03") == everyLibrary && listedIn(stick, "a05") == everyLibrary, "19: the others in all");
+        checkHolds(stick, "Q1", "Q1", {"a02", "a03", "a04", "a05"}, {"a02", "a03", "a04", "a05"}, "19");
+        saveNow(false);
+        checkPending(stick, {}, "19: nothing waits");
+        checkHolds(stick, "Q1", "Q1", {"a02", "a04"}, {"a02", "a04"}, "19, saved again");
+    }
+    std::cout << "case 19 (a save cancelled between deletes) OK" << std::endl;
+
+    // 20. 500 tracks: the question, and then the staging, take one read of
+    //     the libraries and no more than two seconds beside it.
+    {
+        const Stick stick = makeLargeStick(2000);
+        auto *registry = EditSessionRegistry::instance();
+        LibraryEditSession *session = registry->sessionFor(registry->libraryIdForPath(stick.engine));
+        PlaylistEditController edits;
+        const auto cold = [&]() {
+            LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.root));
+        };
+        const auto timed = [&](const std::function<bool()> &ask, const std::string &what) {
+            QElapsedTimer clock;
+            clock.start();
+            waitStaged(edits, ask(), what);
+            return clock.elapsed();
+        };
+        const QVariantList tracks = largeTracks(stick, 500);
+        QSignalSpy planned(&edits, &PlaylistEditController::deleteTracksPlanned);
+        cold();
+        const qint64 one = timed([&]() { return edits.planDeleteTracks({}, stick.engine, {tracks.front()}); }, "20: one");
+        cold();
+        const qint64 asking = timed([&]() { return edits.planDeleteTracks({}, stick.engine, tracks); }, "20: 500 asked");
+        check(planned.count() == 2, "20: two questions");
+        const QVariantList going = planned.last().at(0).toMap().value(QStringLiteral("tracks")).toList();
+        check(going.size() == 500, "20: all of them can go");
+        cold();
+        const qint64 staging = timed([&]() { return edits.deleteTracks({}, stick.engine, going); }, "20: 500 staged");
+        check(session->pendingCount() == 500, "20: all of them staged");
+        QElapsedTimer clock;
+        clock.start();
+        edits.keepTracks(tracks.mid(100));
+        const qint64 keeping = clock.elapsed();
+        check(session->pendingCount() == 100, "20: 400 kept");
+        std::cout << "case 20: the question for 1 in " << one << " ms, for 500 in " << asking << " ms, staged in " << staging
+                  << " ms, 400 kept in " << keeping << " ms" << std::endl;
+        check(asking < one + 2000, "20: the question takes more than two seconds beside the read");
+        check(staging < one + 2000, "20: the staging takes more than two seconds beside the read");
+        check(keeping < 2000, "20: keeping 400 takes more than two seconds");
+        // How long Save takes for 100 is printed, for whoever reads this.
+        clock.start();
+        {
+            const application::CancellationToken token;
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, stick.engine);
+            const SaveLoopResult result = runSaveLoop(session->pendingChanges(), ctx);
+            check(result.error.isEmpty() && result.skippedIds.isEmpty(), "20: the save: " + result.error.toStdString());
+        }
+        session->discard();
+        std::cout << "case 20: 100 of 2000 tracks deleted at Save in " << clock.elapsed() << " ms" << std::endl;
+        check(rowsInEngine(stick, "SELECT count(*) FROM Track") == "1900\n", "20: 100 are gone, no other");
+    }
+    std::cout << "case 20 (500 tracks) OK" << std::endl;
 
     std::cout << "playlist_edit_batch_test OK, " << seedsRun << std::endl;
     return 0;

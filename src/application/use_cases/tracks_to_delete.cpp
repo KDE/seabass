@@ -222,7 +222,8 @@ bool mayBeTwoFiles(const std::vector<std::string> &paths, const SameFile &same, 
 std::optional<std::vector<std::string>> spellingsOfOtherFiles(const std::string &path,
                                                               const std::vector<std::vector<std::string>> &spellings,
                                                               const SameFile &same, bool *twoFiles,
-                                                              bool *cannotOpen)
+                                                              bool *cannotOpen, infrastructure::NameListings *listed,
+                                                              infrastructure::paths::FolderNames *foldersSeen)
 {
     std::vector<std::string> distinct{path};
     for (const std::vector<std::string> &library : spellings) {
@@ -232,9 +233,9 @@ std::optional<std::vector<std::string>> spellingsOfOtherFiles(const std::string 
             }
         }
     }
-    infrastructure::NameListings namesListed;
+    infrastructure::NameListings ownListings;
     for (const std::string &spelling : distinct) {
-        if (const std::error_code trouble = infrastructure::nameTroubleAt(spelling, &namesListed)) {
+        if (const std::error_code trouble = infrastructure::nameTroubleAt(spelling, listed ? listed : &ownListings)) {
             const bool closed = infrastructure::cannotOpenByName(trouble);
             if (twoFiles) {
                 *twoFiles = trouble == infrastructure::nameTroubleCode(infrastructure::NameTrouble::Twins);
@@ -249,7 +250,8 @@ std::optional<std::vector<std::string>> spellingsOfOtherFiles(const std::string 
     if (distinct.size() < 2) {
         return others;
     }
-    infrastructure::paths::FolderNames folders;
+    infrastructure::paths::FolderNames ownFolders;
+    infrastructure::paths::FolderNames &folders = foldersSeen ? *foldersSeen : ownFolders;
     const std::vector<SpelledFile> told = tellApartToDelete(distinct, same, folders);
     if (anyUnsure(told) || anyMayBeTwoFiles(spellings, distinct, told, same, folders)) {
         if (twoFiles) {

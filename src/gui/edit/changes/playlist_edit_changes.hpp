@@ -139,9 +139,9 @@ struct PlaylistWhereabouts
     // folder holds (folderContents), `onStick` and `unreadable` copied
     // from it; null from playlistWhereabouts() itself.
     std::shared_ptr<const FolderContents> folder;
-    // Set by the asker that read it (the delete of one track); nothing
-    // else here is then.
-    std::shared_ptr<const TrackDeletePlan> trackDelete;
+    // Set by the asker that read them (the delete of tracks), one for each
+    // file asked about; nothing else here is then.
+    std::shared_ptr<const std::vector<TrackDeletePlan>> trackDeletes;
     // Asked by titles (playlistWhereaboutsByTitles): the libraries where
     // two playlists at the level of those titles (the node's siblings, it
     // among them, whether it is there yet or not) share a title, with the
