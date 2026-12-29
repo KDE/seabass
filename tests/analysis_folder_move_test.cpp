@@ -66,6 +66,7 @@
 
 // After the OneLibrary headers: it brings sqlite3.h.
 #include "engine_change_fixture.hpp"
+#include "few_songs_fixture.hpp"
 #include "onelibrary_sql_apart.hpp"
 
 namespace fs = std::filesystem;
@@ -338,12 +339,16 @@ int main(int argc, char **argv)
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
     const fs::path fixture = pathFromUtf8(argv[1]);
     testing::sandboxSeabassHome(testing::scratchRoot() / "analysis_folder_home");
+    // For the cases about one or two songs. A stick's room, the pages of
+    // export.pdb, a check of the whole library and two songs in one folder
+    // (6, 7, 9 and 11) have the whole of it.
+    const fs::path few = testing::fewSongsFixture(fixture);
 
     // 1. The two setters: a row of each library pointed at another
     //    analysis path, read back by the readers that know nothing of the
     //    writers; export.pdb refuses a path of another length.
     if (runs(1)) {
-        const auto stick = testing::makeEngineChangeStick(fixture, "analysis_folder_1");
+        const auto stick = testing::makeEngineChangeStick(few, "analysis_folder_1");
         const Track track = misplaced(stick, 1).front();
         const std::string moved = infrastructure::rekordbox::anlzFolderFor(track.path) + "/ANLZ0000.DAT";
         assert(moved.size() == track.dat.size());
@@ -371,7 +376,7 @@ int main(int argc, char **argv)
     //    libraries name the new files; the old files gone. Undo puts all
     //    of it back byte for byte, the new files taken away.
     if (runs(2)) {
-        const auto stick = testing::makeEngineChangeStick(fixture, "analysis_folder_2");
+        const auto stick = testing::makeEngineChangeStick(few, "analysis_folder_2");
         const std::vector<Track> tracks = misplaced(stick, 2);
         std::map<std::string, std::map<std::string, std::string>> before;
         for (const Track &track : tracks) {
@@ -425,7 +430,7 @@ int main(int argc, char **argv)
     //    The first track moves, its rows name the new files, the second
     //    row and the old files are as they were.
     if (runs(3)) {
-        const auto stick = testing::makeEngineChangeStick(fixture, "analysis_folder_3");
+        const auto stick = testing::makeEngineChangeStick(few, "analysis_folder_3");
         const std::vector<Track> tracks = misplaced(stick, 2);
         {
             infrastructure::rekordbox::PdbRowWriter pdb(pathToUtf8(stick.pioneer / "rekordbox" / "export.pdb"));
@@ -448,7 +453,7 @@ int main(int argc, char **argv)
     //    c. with the same cues: replaced without asking.
     if (runs(4)) {
         for (const char variant : {'a', 'b', 'c'}) {
-            const auto stick = testing::makeEngineChangeStick(fixture, std::string("analysis_folder_4") + variant);
+            const auto stick = testing::makeEngineChangeStick(few, std::string("analysis_folder_4") + variant);
             const Track track = misplaced(stick, 1).front();
             const std::string at = freePlaceOf(stick, track);
             const domain::CuePoint extra = freeHotCue(track);
@@ -492,7 +497,7 @@ int main(int argc, char **argv)
     //    takes a pad of the track's: left, nothing moves.
     if (runs(5)) {
         for (const bool clash : {false, true}) {
-            const auto stick = testing::makeEngineChangeStick(fixture, clash ? "analysis_folder_5b" : "analysis_folder_5a");
+            const auto stick = testing::makeEngineChangeStick(few, clash ? "analysis_folder_5b" : "analysis_folder_5a");
             const Track track = misplaced(stick, 1).front();
             const std::string at = freePlaceOf(stick, track);
             domain::CuePoint theirs = freeHotCue(track);
@@ -649,7 +654,7 @@ int main(int argc, char **argv)
     //    The three places are all among the points: the new files, the
     //    rows, and the old files' removal after the commit.
     if (runs(8)) {
-        const auto clean = testing::makeEngineChangeStick(fixture, "analysis_folder_8clean");
+        const auto clean = testing::makeEngineChangeStick(few, "analysis_folder_8clean");
         const std::vector<Track> tracks = misplaced(clean, 2);
         const Files before = snapshot(clean.pioneer);
         const std::string cleanPrefix = pathToUtf8(clean.root);
@@ -695,7 +700,7 @@ int main(int argc, char **argv)
         for (const int mode : {0, 1, 2}) {
             const bool folderGone = mode != 0;
             for (std::size_t pullAt = 0; pullAt <= (mode == 2 ? 5 : steps + 1); ++pullAt) {
-                const auto stick = testing::makeEngineChangeStick(fixture, "analysis_folder_8");
+                const auto stick = testing::makeEngineChangeStick(few, "analysis_folder_8");
                 const fs::path away = fs::path(stick.root) += ".gone";
                 const std::string prefix = pathToUtf8(stick.root);
                 std::size_t seen = 0;
@@ -1074,7 +1079,7 @@ int main(int argc, char **argv)
                 const std::string label = std::string(repair ? "a repair's merged cue" : "a cue removed")
                     + (moveFirst ? ", the move staged first" : ", the move staged second");
                 const auto stick = testing::makeEngineChangeStick(
-                    fixture, "analysis_folder_12" + std::string(moveFirst ? "m" : "c") + (repair ? "r" : "j"));
+                    few, "analysis_folder_12" + std::string(moveFirst ? "m" : "c") + (repair ? "r" : "j"));
                 const std::vector<Track> tracks = misplaced(stick, 2);
                 const Track &track = tracks[0];
                 const domain::Track row = rowOf(stick, track.pdbId);
@@ -1161,7 +1166,7 @@ int main(int argc, char **argv)
     // 15. A write of the save the stick did not take (#542, #551 review
     //     S5): the rows may name either set, so the old files stay.
     if (runs(15)) {
-        const auto stick = testing::makeEngineChangeStick(fixture, "analysis_folder_15");
+        const auto stick = testing::makeEngineChangeStick(few, "analysis_folder_15");
         const std::vector<Track> tracks = misplaced(stick, 1);
         const std::string prefix = pathToUtf8(stick.root);
         bool pdbWritten = false;
@@ -1204,7 +1209,7 @@ int main(int argc, char **argv)
     //     aside afterwards. The other program's rows may name the old
     //     files, so they stay.
     if (runs(16)) {
-        const auto stick = testing::makeEngineChangeStick(fixture, "analysis_folder_16");
+        const auto stick = testing::makeEngineChangeStick(few, "analysis_folder_16");
         const std::vector<Track> tracks = misplaced(stick, 1);
         const fs::path pdb = stick.pioneer / "rekordbox" / "export.pdb";
         const fs::path library = pathFromUtf8(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(stick.pioneer)));
@@ -1296,7 +1301,7 @@ int main(int argc, char **argv)
     //     to it, and writes exportLibrary.db while Seabass waits (#551
     //     review, S15): the file waited for may go, the rest of the set stays.
     if (runs(18)) {
-        const auto stick = testing::makeEngineChangeStick(fixture, "analysis_folder_18");
+        const auto stick = testing::makeEngineChangeStick(few, "analysis_folder_18");
         const std::vector<Track> tracks = misplaced(stick, 1);
         const fs::path library = pathFromUtf8(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(stick.pioneer)));
         const fs::path oldDat = onStick(stick.root, tracks[0].dat);
@@ -1382,7 +1387,7 @@ int main(int argc, char **argv)
     //     later one, which closes the save's index (#551 review, S11); a
     //     change rolled back takes its own away, in both libraries.
     if (runs(17)) {
-        const auto stick = testing::makeEngineChangeStick(fixture, "analysis_folder_17");
+        const auto stick = testing::makeEngineChangeStick(few, "analysis_folder_17");
         const std::vector<Track> tracks = misplaced(stick, 2);
         const QString pioneer = QString::fromStdString(pathToUtf8(stick.pioneer));
         const std::string pdbFile = pathToUtf8(stick.pioneer / "rekordbox" / "export.pdb");
@@ -1457,7 +1462,7 @@ int main(int argc, char **argv)
     if (runs(13)) {
         for (const bool empty : {true, false}) {
             const std::string label = empty ? "an empty .EXT" : "an .EXT without a path";
-            const auto stick = testing::makeEngineChangeStick(fixture, std::string("analysis_folder_13") + (empty ? "e" : "p"));
+            const auto stick = testing::makeEngineChangeStick(few, std::string("analysis_folder_13") + (empty ? "e" : "p"));
             const std::vector<Track> tracks = misplaced(stick, 2);
             const fs::path ext = onStick(stick.root, sibling(tracks[0].dat, "EXT"));
             if (!fs::exists(ext)) {
@@ -1506,7 +1511,7 @@ int main(int argc, char **argv)
                 : variant == 'x'                     ? "a .2EX only the copy has"
                 : variant == 'c'                     ? "a hot cue 30 ms away (#551 review, M4)"
                                                      : "a hot cue 30 ms away in the .DAT's own list only (#551 review, S14)";
-            const auto stick = testing::makeEngineChangeStick(fixture, std::string("analysis_folder_14") + variant);
+            const auto stick = testing::makeEngineChangeStick(few, std::string("analysis_folder_14") + variant);
             const Track track = misplaced(stick, 1).front();
             const std::string at = freePlaceOf(stick, track);
             const domain::CuePoint pad = freeHotCue(track);
