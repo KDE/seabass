@@ -351,6 +351,253 @@ int main()
     }
     std::cout << "case 13 (offline streaming rows leave an export) OK\n";
 
+    // A cover linked by path rather than kept: Engine's rekordbox import
+    // writes "image://fileart//<path>" into AlbumArt.hash, a player as
+    // /media/<stick label>/PIONEER/Artwork/..., a computer as wherever it
+    // had the stick or the music. The label names the stick and a
+    // computer's path names its user and folders, so neither may leave in
+    // an export; the part under PIONEER/ is rekordbox's own numbering and
+    // stays, so a link still reads as a link to an artwork file.
+    {
+        const fs::path linkSource = root / "link-source" / "Engine Library";
+        const fs::path linkDest = root / "link-dest" / "Engine Library";
+        fs::create_directories(linkSource.parent_path());
+        {
+            auto db = djinterop::engine::create_database(seabass::pathToUtf8(linkSource));
+            djinterop::track_snapshot snapshot;
+            snapshot.title = "Linked";
+            snapshot.relative_path = "../Contents/linked.mp3";
+            db.create_track(snapshot);
+        }
+        sqlite3 *handle = nullptr;
+        assert(sqlite3_open(seabass::pathToUtf8(linkSource / "Database2" / "m.db").c_str(), &handle) == SQLITE_OK);
+        const std::string onPlayer = "image://fileart//media/REALSTICKLABEL/PIONEER/Artwork/00002/a27_m.jpg";
+        const std::string onComputer = "image://fileart//home/realusername/Music/Real Artist Folder/cover.jpg";
+        sqlite3_stmt *insert = nullptr;
+        assert(sqlite3_prepare_v2(handle, "INSERT INTO AlbumArt (id, hash, albumArt) VALUES (?, ?, NULL);", -1, &insert,
+                                  nullptr)
+               == SQLITE_OK);
+        int id = 20;
+        for (const std::string *link : {&onPlayer, &onComputer}) {
+            sqlite3_bind_int(insert, 1, id++);
+            sqlite3_bind_blob(insert, 2, link->data(), static_cast<int>(link->size()), SQLITE_TRANSIENT);
+            assert(sqlite3_step(insert) == SQLITE_DONE);
+            sqlite3_reset(insert);
+        }
+        sqlite3_finalize(insert);
+        sqlite3_close(handle);
+
+        const auto linked = anonymizeEngineLibrary(seabass::pathToUtf8(linkSource), seabass::pathToUtf8(linkDest));
+        assert(linked.errorMessage.empty());
+
+        const fs::path exported = linkDest / "Database2" / "m.db";
+        assert(sqlite3_open(seabass::pathToUtf8(exported).c_str(), &handle) == SQLITE_OK);
+        sqlite3_stmt *stmt = nullptr;
+        assert(sqlite3_prepare_v2(handle, "SELECT typeof(hash), CAST(hash AS TEXT) FROM AlbumArt WHERE id = ?;", -1,
+                                  &stmt, nullptr)
+               == SQLITE_OK);
+        const auto hashOf = [&](int rowId) {
+            sqlite3_bind_int(stmt, 1, rowId);
+            assert(sqlite3_step(stmt) == SQLITE_ROW);
+            assert(std::string(reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0))) == "blob");
+            const std::string hash(reinterpret_cast<const char *>(sqlite3_column_text(stmt, 1)));
+            sqlite3_reset(stmt);
+            return hash;
+        };
+        assert(hashOf(20) == "image://fileart//media/STICK/PIONEER/Artwork/00002/a27_m.jpg");
+        const std::string computer = hashOf(21);
+        assert(computer.rfind("image://fileart//Contents/", 0) == 0);
+        assert(computer.size() > std::string("image://fileart//Contents/").size());
+        sqlite3_finalize(stmt);
+        sqlite3_close(handle);
+
+        std::ifstream in(exported, std::ios::binary);
+        const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        for (const char *gone : {"REALSTICKLABEL", "realusername", "Real Artist Folder"}) {
+            assert(bytes.find(gone) == std::string::npos);
+        }
+    }
+    std::cout << "case 14 (artwork links lose the stick label and the computer's path) OK\n";
+
+    // A streaming track's link names the recording on the service as
+    // surely as its title does: "streaming://TIDAL/Track/<the service's
+    // id>". The service and the shape stay, so it still reads as a
+    // streaming track; the id does not. Its OfflineStreamingMetadata row
+    // (schema 3.0.3), with the service's product id and a licence token,
+    // goes whole.
+    {
+        const fs::path streamSource = root / "stream-source" / "Engine Library";
+        const fs::path streamDest = root / "stream-dest" / "Engine Library";
+        fs::create_directories(streamSource.parent_path());
+        int64_t streamId = 0;
+        {
+            auto db = djinterop::engine::create_database(seabass::pathToUtf8(streamSource),
+                                                         djinterop::engine::engine_schema::schema_3_0_3);
+            djinterop::track_snapshot snapshot;
+            snapshot.title = "Streamed";
+            snapshot.relative_path = "../Contents/streamed.mp4";
+            streamId = db.create_track(snapshot).id();
+        }
+        sqlite3 *handle = nullptr;
+        assert(sqlite3_open(seabass::pathToUtf8(streamSource / "Database2" / "m.db").c_str(), &handle) == SQLITE_OK);
+        assert(sqlite3_exec(handle,
+                            ("UPDATE Track SET streamingSource = 'TIDAL', uri = 'streaming://TIDAL/Track/918273645' "
+                             "WHERE id = " + std::to_string(streamId) + ";").c_str(),
+                            nullptr, nullptr, nullptr)
+               == SQLITE_OK);
+        assert(sqlite3_exec(handle,
+                            ("INSERT INTO OfflineStreamingMetadata (trackId, productId, licenseSecurityToken) "
+                             "VALUES (" + std::to_string(streamId) + ", '918273645', 'REALLICENCETOKEN');").c_str(),
+                            nullptr, nullptr, nullptr)
+               == SQLITE_OK);
+        sqlite3_close(handle);
+
+        const auto streamed = anonymizeEngineLibrary(seabass::pathToUtf8(streamSource), seabass::pathToUtf8(streamDest));
+        assert(streamed.errorMessage.empty());
+
+        const fs::path exported = streamDest / "Database2" / "m.db";
+        assert(sqlite3_open(seabass::pathToUtf8(exported).c_str(), &handle) == SQLITE_OK);
+        sqlite3_stmt *stmt = nullptr;
+        assert(sqlite3_prepare_v2(handle, "SELECT uri, streamingSource FROM Track WHERE id = ?;", -1, &stmt, nullptr)
+               == SQLITE_OK);
+        sqlite3_bind_int64(stmt, 1, streamId);
+        assert(sqlite3_step(stmt) == SQLITE_ROW);
+        assert(std::string(reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0)))
+               == "streaming://TIDAL/Track/" + std::to_string(streamId));
+        assert(std::string(reinterpret_cast<const char *>(sqlite3_column_text(stmt, 1))) == "TIDAL");
+        sqlite3_finalize(stmt);
+        stmt = nullptr;
+        assert(sqlite3_prepare_v2(handle, "SELECT count(*) FROM OfflineStreamingMetadata;", -1, &stmt, nullptr)
+               == SQLITE_OK);
+        assert(sqlite3_step(stmt) == SQLITE_ROW);
+        assert(sqlite3_column_int(stmt, 0) == 0);
+        sqlite3_finalize(stmt);
+        sqlite3_close(handle);
+        std::ifstream in(exported, std::ios::binary);
+        const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        assert(bytes.find("918273645") == std::string::npos);
+        assert(bytes.find("REALLICENCETOKEN") == std::string::npos);
+    }
+    std::cout << "case 15 (a streaming link loses the service's id for the recording) OK\n";
+
+    // Every text nobody said may stay (#598): composer and remixer,
+    // Smartlists with their rules, and a column and a table no Engine has
+    // yet. One word each, which the byte sweep never takes for prose. And
+    // the id of the library, alike in every export of it, wherever it
+    // stands.
+    {
+        const fs::path textSource = root / "text-source" / "Engine Library";
+        const fs::path textDest = root / "text-dest" / "Engine Library";
+        fs::create_directories(textSource.parent_path());
+        {
+            auto db = djinterop::engine::create_database(seabass::pathToUtf8(textSource));
+            djinterop::track_snapshot snapshot;
+            snapshot.title = "Own";
+            snapshot.relative_path = "../Contents/own.mp3";
+            auto own = db.create_track(snapshot);
+            snapshot.title = "Other";
+            snapshot.relative_path = "../Contents/other.mp3";
+            auto other = db.create_track(snapshot);
+            auto list = db.create_root_playlist("Both");
+            list.add_track_back(own);
+            list.add_track_back(other);
+        }
+        const auto run = [](sqlite3 *handle, const std::string &sql) {
+            char *error = nullptr;
+            const bool ok = sqlite3_exec(handle, sql.c_str(), nullptr, nullptr, &error) == SQLITE_OK;
+            if (!ok) {
+                std::cerr << sql << ": " << (error != nullptr ? error : "") << "\n";
+            }
+            sqlite3_free(error);
+            assert(ok);
+        };
+        const auto textOf = [](sqlite3 *handle, const std::string &sql) {
+            sqlite3_stmt *stmt = nullptr;
+            assert(sqlite3_prepare_v2(handle, sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK);
+            assert(sqlite3_step(stmt) == SQLITE_ROW);
+            const auto *text = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0));
+            const std::string value(text != nullptr ? text : "(null)");
+            sqlite3_finalize(stmt);
+            return value;
+        };
+        const std::string otherLibrary = "3f2b8a11-90aa-4c1e-8d5f-0c55aa7e1234";
+        sqlite3 *handle = nullptr;
+        assert(sqlite3_open(seabass::pathToUtf8(textSource / "Database2" / "m.db").c_str(), &handle) == SQLITE_OK);
+        const std::string library = textOf(handle, "SELECT uuid FROM Information;");
+        assert(library.size() == 36);
+        run(handle, "UPDATE Track SET composer = 'Composerword', remixer = 'Remixerword', year = 1999;");
+        run(handle, "UPDATE Track SET originDatabaseUuid = '" + otherLibrary + "' WHERE path LIKE '%other%';");
+        run(handle, "UPDATE PlaylistEntity SET databaseUuid = '" + otherLibrary
+                        + "' WHERE trackId = (SELECT id FROM Track WHERE path LIKE '%other%');");
+        run(handle, "CREATE TABLE IF NOT EXISTS Smartlist (listUuid TEXT NOT NULL PRIMARY KEY, title TEXT, "
+                    "parentPlaylistPath TEXT, nextPlaylistPath TEXT, nextListUuid TEXT, rules TEXT, lastEditTime DATETIME);");
+        run(handle, "INSERT INTO Smartlist (listUuid, title, parentPlaylistPath, nextPlaylistPath, nextListUuid, rules) VALUES "
+                    "('one', 'Smarttitleword', 'Parentword;', 'Nextword;', '', '{\"r\":\"Ruleword\"}'), "
+                    "('two', 'Smartsecondword', '', '', '', '');");
+        run(handle, "ALTER TABLE Track ADD COLUMN mood TEXT;");
+        run(handle, "UPDATE Track SET mood = 'Moodword';");
+        run(handle, "ALTER TABLE Track ADD COLUMN moodBytes INTEGER;");
+        run(handle, "UPDATE Track SET moodBytes = CAST('Bytesword' AS BLOB);");
+        run(handle, "CREATE TABLE TrackNote (id INTEGER PRIMARY KEY, note TEXT NOT NULL);");
+        run(handle, "INSERT INTO TrackNote (note) VALUES ('Noteword'), ('Notesecondword');");
+        sqlite3_close(handle);
+        for (const std::string &id : {library, otherLibrary}) {
+            const fs::path rgb = textSource / "Database2" / "OverviewData" / id / "1.rgb";
+            fs::create_directories(rgb.parent_path());
+            std::ofstream(rgb, std::ios::binary) << std::string(64, '\x7f');
+        }
+
+        const auto texts = anonymizeEngineLibrary(seabass::pathToUtf8(textSource), seabass::pathToUtf8(textDest));
+        if (!texts.errorMessage.empty()) {
+            std::cerr << texts.errorMessage << "\n";
+        }
+        assert(texts.errorMessage.empty());
+
+        const fs::path exported = textDest / "Database2" / "m.db";
+        {
+            std::ifstream in(exported, std::ios::binary);
+            const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            bool clean = true;
+            for (const std::string &word :
+                 {std::string("Composerword"), std::string("Remixerword"), std::string("Smarttitleword"),
+                  std::string("Smartsecondword"), std::string("Parentword"), std::string("Nextword"),
+                  std::string("Ruleword"), std::string("Moodword"), std::string("Bytesword"), std::string("Noteword"),
+                  std::string("Notesecondword"), library, otherLibrary}) {
+                if (bytes.find(word) != std::string::npos) {
+                    std::cerr << "LEAK: " << word << " is still in the exported m.db\n";
+                    clean = false;
+                }
+            }
+            assert(clean);
+        }
+        assert(sqlite3_open(seabass::pathToUtf8(exported).c_str(), &handle) == SQLITE_OK);
+        assert(textOf(handle, "SELECT count(*) FROM Track WHERE year = 1999;") == "2" && "a number stays");
+        // Two libraries stay two, and every entry finds its track.
+        assert(textOf(handle, "SELECT count(DISTINCT originDatabaseUuid) FROM Track;") == "2");
+        assert(textOf(handle, "SELECT count(*) FROM Track t JOIN Information i ON i.uuid = t.originDatabaseUuid;") == "1");
+        assert(textOf(handle, "SELECT count(*) FROM PlaylistEntity e JOIN Track t ON t.originDatabaseUuid = e.databaseUuid "
+                              "AND t.id = e.trackId;")
+               == "2");
+        const std::string renamed = textOf(handle, "SELECT uuid FROM Information;");
+        const std::string renamedOther = textOf(handle, "SELECT originDatabaseUuid FROM Track WHERE originDatabaseUuid NOT IN "
+                                                        "(SELECT uuid FROM Information);");
+        sqlite3_close(handle);
+        // The overview files are found by that id.
+        const fs::path overviews = textDest / "Database2" / "OverviewData";
+        assert(fs::exists(overviews / renamed / "1.rgb"));
+        assert(fs::exists(overviews / renamedOther / "1.rgb"));
+        assert(!fs::exists(overviews / library) && !fs::exists(overviews / otherLibrary));
+
+        // An export of the export says the same.
+        const fs::path againDest = root / "text-again" / "Engine Library";
+        const auto again = anonymizeEngineLibrary(seabass::pathToUtf8(textDest), seabass::pathToUtf8(againDest));
+        assert(again.errorMessage.empty());
+        assert(sqlite3_open(seabass::pathToUtf8(againDest / "Database2" / "m.db").c_str(), &handle) == SQLITE_OK);
+        assert(textOf(handle, "SELECT uuid FROM Information;") == renamed);
+        sqlite3_close(handle);
+    }
+    std::cout << "case 16 (a text nobody said may stay is taken out, and the library's id with it) OK\n";
+
     std::cout << "all cases passed\n";
     return 0;
 }

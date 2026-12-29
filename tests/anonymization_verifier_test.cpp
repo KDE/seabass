@@ -32,15 +32,21 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <string>
 #include <vector>
 
 #include "infrastructure/anonymization_byte_sweep.hpp"
 #include "infrastructure/anonymization_verifier.hpp"
+#include "infrastructure/onelibrary/onelibrary_key.hpp"
+#include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
+
+// Last: it defines SQLITE_OK and its like, which sqlcipher_dyn.hpp declares.
+#include <sqlite3.h>
 
 #include "scratch_path.hpp"
 
@@ -58,6 +64,15 @@ const std::vector<std::string> knownDirtyFixtureFiles = {
     "rekordbox/rekordbox/export.pdb",
 };
 
+// And the two databases of that export have texts and ids today's
+// anonymizer takes out (#598): the library's own id, the names of the
+// overview folders after it, tags, comments and an ISRC.
+const std::vector<std::string> knownKeptTexts = {
+    "engine/Database2/m.db still holds what",
+    "engine/Database2/OverviewData still holds what",
+    "rekordbox/rekordbox/exportLibrary.db still holds what",
+};
+
 // Problems other than the known baseline, which are the ones a case is
 // actually asserting something about.
 std::vector<std::string> beyondKnownBaseline(const std::vector<std::string> &problems)
@@ -67,7 +82,9 @@ std::vector<std::string> beyondKnownBaseline(const std::vector<std::string> &pro
         const bool known = p.find("still has readable text in its raw bytes") != std::string::npos
             && std::any_of(knownDirtyFixtureFiles.begin(), knownDirtyFixtureFiles.end(),
                            [&p](const std::string &f) { return p.rfind(f, 0) == 0; });
-        if (!known) {
+        const bool knownText = std::any_of(knownKeptTexts.begin(), knownKeptTexts.end(),
+                                           [&p](const std::string &start) { return p.rfind(start, 0) == 0; });
+        if (!known && !knownText) {
             rest.push_back(p);
         }
     }
@@ -231,6 +248,63 @@ int main(int argc, char **argv)
         assert(mentions(v.problems, "hm.db"));
         fs::remove(stray);
         std::cout << "case 3d (a file with no anonymizer inside Database2 is refused) OK\n";
+    }
+
+    // One word where no name is expected (#598): the readers do not look
+    // there, the byte sweep takes one word for no prose, and OneLibrary is
+    // encrypted besides. The column is named, what is in it is not.
+    {
+        const fs::path engineDb = copy / "engine" / "Database2" / "m.db";
+        const fs::path oneLibrary = copy / "rekordbox" / "rekordbox" / "exportLibrary.db";
+        const auto problemsWith = [&](const fs::path &file, const std::function<void()> &plant) {
+            const fs::path pristine = root / "database.pristine";
+            fs::copy_file(file, pristine, fs::copy_options::overwrite_existing);
+            plant();
+            const auto v = infrastructure::verifyAnonymizedExport(pathToUtf8(copy));
+            fs::copy_file(pristine, file, fs::copy_options::overwrite_existing);
+            for (const char *side : {"-wal", "-shm"}) {
+                std::error_code sideEc;
+                fs::remove(pathFromUtf8(pathToUtf8(file) + side), sideEc);
+            }
+            assert(!v.ok);
+            assert(!mentions(v.problems, "Plantedword") && "the report does not repeat the name");
+            return v.problems;
+        };
+        const auto inEngine = [&](const std::string &sql) {
+            return problemsWith(engineDb, [&] {
+                sqlite3 *handle = nullptr;
+                assert(sqlite3_open(pathToUtf8(engineDb).c_str(), &handle) == SQLITE_OK);
+                const int done = sqlite3_exec(handle, sql.c_str(), nullptr, nullptr, nullptr);
+                assert(done == SQLITE_OK);
+                static_cast<void>(done);
+                sqlite3_close(handle);
+            });
+        };
+        const auto inOneLibrary = [&](const std::string &sql) {
+            return problemsWith(oneLibrary, [&] {
+                infrastructure::onelibrary::SqlCipherLibrary lib;
+                infrastructure::onelibrary::SqlCipherDb db(lib, pathToUtf8(oneLibrary), /*readOnly=*/false);
+                db.exec("PRAGMA key = '" + infrastructure::onelibrary::deriveOneLibraryKey() + "';");
+                db.exec(sql);
+            });
+        };
+        assert(mentions(inEngine("UPDATE Track SET composer = 'Plantedword' WHERE id = (SELECT max(id) FROM Track);"),
+                        "Track.composer"));
+        assert(mentions(inEngine("UPDATE Track SET album = 'Plantedword' WHERE id = (SELECT max(id) FROM Track);"),
+                        "Track.album"));
+        assert(mentions(inEngine("CREATE TABLE NewInEngine (word BLOB); INSERT INTO NewInEngine VALUES ('Plantedword');"),
+                        "NewInEngine.word"));
+        assert(mentions(inOneLibrary("UPDATE artist SET nameForSearch = 'Plantedword' "
+                                     "WHERE artist_id = (SELECT max(artist_id) FROM artist)"),
+                        "artist.nameForSearch"));
+        assert(mentions(inOneLibrary("UPDATE property SET deviceName = 'Plantedword'"), "property.deviceName"));
+        assert(mentions(inOneLibrary("ALTER TABLE genre ADD COLUMN newWord varchar DEFAULT 'Plantedword'"), "genre.newWord"));
+        const auto unread = problemsWith(oneLibrary, [&] {
+            std::ofstream(oneLibrary, std::ios::binary | std::ios::trunc) << std::string(8192, '\x01');
+        });
+        assert(mentions(unread, "exportLibrary.db could not be looked through"));
+        assert(!mentions(unread, pathToUtf8(root)) && "nor the folder it is in");
+        std::cout << "case 3i (a text in a column that may hold none is refused, the column named) OK\n";
     }
 
     // Content: a real title and a real filename on a track the verifier
