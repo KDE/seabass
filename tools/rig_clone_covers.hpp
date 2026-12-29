@@ -229,10 +229,13 @@ inline bool isStoredCover(const Value &hash, const Value &image, const std::file
 
 // The check above for the database at `row.path` on the stick at `root`
 // called `label`. Prints one line for it and returns whether it holds.
+// `archiveContent`: the content the backup's description has for it, empty
+// where that is not known (#530).
 inline bool checkLabelProofEngineDatabase(const infrastructure::stick_backup::BackupManifest &manifest,
                                           const infrastructure::stick_backup::ManifestRow &row,
                                           const infrastructure::stick_backup::Zip64Reader &reader,
-                                          const std::filesystem::path &root, const std::string &label)
+                                          const std::filesystem::path &root, const std::string &label,
+                                          const std::string &archiveContent)
 {
     using namespace clone_covers_detail;
     namespace fs = std::filesystem;
@@ -251,7 +254,8 @@ inline bool checkLabelProofEngineDatabase(const infrastructure::stick_backup::Ba
     }
     // The app's own judgement first: what the stick list and the restore
     // planner go by.
-    if (!sb::holdsBackupDatabase(sb::vouchedRestoredDatabases(root, label), row.path, row.extra, live->toHex())) {
+    if (!sb::holdsBackupDatabase(sb::vouchedRestoredDatabases(root, label), row.path, row.extra, live->toHex(),
+                                 archiveContent)) {
         return fail("the target's record of the clone does not vouch for it (the stick list reads it as changed)");
     }
 

@@ -320,6 +320,9 @@ int main(int argc, char **argv)
                   << "\n";
         pass = pass && nothingLeft;
 
+        const application::StickBackupDescription described =
+            application::RestoreStickBackup::describe(options.backup.archivePath);
+
         std::cout << "catalog files against the archive's checksums:\n";
         std::size_t mismatches = 0;
         const std::string engineDatabase =
@@ -335,7 +338,9 @@ int main(int argc, char **argv)
                     || infrastructure::engine::sameStickLabel(options.targetLabel, manifest.stickLabel)) {
                     return std::nullopt;
                 }
-                return rig::checkLabelProofEngineDatabase(manifest, row, reader, target, options.targetLabel);
+                const auto content = described.databaseContents.find(row.path);
+                return rig::checkLabelProofEngineDatabase(manifest, row, reader, target, options.targetLabel,
+                                                          content == described.databaseContents.end() ? std::string() : content->second);
             });
         std::cout << "catalogs: " << checked << " checked, " << mismatches << " differ\n";
         pass = pass && checked > 0 && mismatches == 0;
@@ -343,8 +348,6 @@ int main(int argc, char **argv)
         // What the stick list says about the target against this archive:
         // the same inputs, read the same way, as rig_advise and the app.
         std::cout << "the target as the stick list reads it:\n";
-        const application::StickBackupDescription described =
-            application::RestoreStickBackup::describe(options.backup.archivePath);
         application::StickBackupAdviceInput input;
         input.hasLibrary = true;
         input.stickLabel = options.targetLabel;
