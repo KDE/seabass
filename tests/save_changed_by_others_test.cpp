@@ -51,6 +51,7 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/file_holders.hpp"
+#include "infrastructure/own_checkpoint.hpp"
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/sqlite_hold_shared.hpp"
@@ -710,6 +711,62 @@ int main()
             check(read(stick.db) == theirs, what + ": and leaves it as it is until then");
         }
     }
+    }
+
+    // 2b. Whose pages differ from the save's copy, as its own log tells: SQLite
+    //     checkpoints that log into m.db by itself (#543).
+    {
+        using infrastructure::PagesFrom;
+        const auto named = [](PagesFrom from) {
+            return std::string(from == PagesFrom::OurLog ? "ours" : from == PagesFrom::Elsewhere ? "theirs" : "both or unsure");
+        };
+        const fs::path dir = testing::scratchRoot() / "seabass_changed_by_others_pages";
+        fs::remove_all(dir);
+        const fs::path db = newEngineLibrary(dir / "Engine Library", "wal");
+        const fs::path wal = pathFromUtf8(pathToUtf8(db) + "-wal");
+        const fs::path copy = dir / "copy.db";
+        fs::copy_file(db, copy);
+        const auto is = [&](PagesFrom expected, const std::string &what) {
+            const PagesFrom from = infrastructure::whereChangedPagesAreFrom(db, copy);
+            check(from == expected, "changed pages, " + what + ": " + named(from));
+        };
+        const auto flipLastByte = [&] {
+            std::string bytes = read(db);
+            bytes.back() = static_cast<char>(bytes.back() ^ 0x55);
+            writeInPlace(db, bytes);
+        };
+        is(PagesFrom::BothOrUnsure, "with no log to tell by");
+        sqlite3 *ours = open(db);
+        const auto run = [&](const char *sql) {
+            const bool done = sqlite3_exec(ours, sql, nullptr, nullptr, nullptr) == SQLITE_OK;
+            check(done, std::string("changed pages: ") + sql + ": " + sqlite3_errmsg(ours));
+        };
+        run("UPDATE Track SET title = 'ours' WHERE id = 1;");
+        check(read(db) == read(copy), "changed pages: our write is only in the log");
+        is(PagesFrom::OurLog, "none differs");
+        flipLastByte();
+        is(PagesFrom::Elsewhere, "one written by another program");
+        flipLastByte();
+        run("PRAGMA wal_checkpoint(PASSIVE);");
+        check(read(db) != read(copy), "changed pages: our checkpoint wrote m.db");
+        is(PagesFrom::OurLog, "our own checkpoint");
+        flipLastByte();
+        is(PagesFrom::BothOrUnsure, "our own checkpoint and another program's write");
+        flipLastByte();
+        {
+            // Its end belongs to neither.
+            const std::string bytes = read(db);
+            fs::resize_file(db, bytes.size() - 100);
+            is(PagesFrom::BothOrUnsure, "a length that is no number of pages");
+            writeInPlace(db, bytes);
+        }
+        // The log is started over: what it held before is in m.db alone.
+        run("UPDATE Track SET artist = 'ours' WHERE id = 1;");
+        is(PagesFrom::BothOrUnsure, "a log started over since");
+        check(fs::file_size(wal) > 0, "changed pages: with something in it");
+        sqlite3_close(ours);
+        std::error_code ec;
+        fs::remove_all(dir, ec);
     }
 
     const QString maybeOlder = logStays(QStringLiteral("the Engine library")) + QLatin1Char(' ') + undoToBeSafe;

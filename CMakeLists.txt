@@ -736,6 +736,7 @@ add_library(seabass_core STATIC
     src/infrastructure/sqlite_settle_copy.cpp
     src/infrastructure/sqlite_hold_shared.cpp
     src/infrastructure/settle_for_put_back.cpp
+    src/infrastructure/own_checkpoint.cpp
     src/infrastructure/utc_timestamp.cpp
     src/infrastructure/anonymization_byte_sweep.cpp
     src/infrastructure/anonymization_text_columns.cpp
@@ -1035,6 +1036,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/sqlite_settle_copy.cpp
     src/infrastructure/sqlite_hold_shared.cpp
     src/infrastructure/settle_for_put_back.cpp
+    src/infrastructure/own_checkpoint.cpp
     src/infrastructure/engine/engine_analysis_state.cpp
     src/infrastructure/onelibrary/onelibrary_cue_writer.cpp
     # The read copies it makes are named after their process
