@@ -2670,36 +2670,28 @@ int main(int argc, char **argv)
     }
     std::cout << "case 18 (deletes kept over a crash) OK" << std::endl;
 
-    // 19. A save cancelled after the first: that one is gone whole, the
-    //     others are untouched and still wait, and the next save has them.
+    // 19. A save cancelled once the first is deleted: they are one write of
+    //     each library, so all three are gone and none waits.
     {
         const Stick stick = makeStick(pdbFixtures, olFixture);
         PlaylistEditController edits;
         waitStaged(edits, edits.deleteTracks(stick.pioneer, stick.engine, stick.tracks({"a01", "a03", "a05"})), "19: delete");
         LibraryEditSession *session = sessionOf(stick);
-        const auto saveNow = [&](bool cancel) {
-            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
-            if (cancel) {
-                setChangeAppliedHookForTesting([](const QString &, SaveContext &ctx) {
-                    application::CancellationToken press = ctx.cancel();
-                    press.cancel();
-                });
-            }
-            session->save();
-            check(QTest::qWaitFor([&]() { return finished.count() > 0; }, 120000), "19: the save ends");
-            setChangeAppliedHookForTesting({});
-            const QString error = finished.first().at(0).toMap().value(QStringLiteral("error")).toString();
-            check(error.isEmpty(), "19: " + error.toStdString());
-        };
-        saveNow(true);
-        checkPending(stick, deleted(stick, {"a03", "a05"}), "19: two still wait");
-        check(edits.isTrackChosenForDelete(QString::fromStdString(stick.file("a03"))), "19: and are shown to go");
-        check(listedIn(stick, "a01").isEmpty(), "19: the first is out of every library");
-        check(listedIn(stick, "a03") == everyLibrary && listedIn(stick, "a05") == everyLibrary, "19: the others in all");
-        checkHolds(stick, "Q1", "Q1", {"a02", "a03", "a04", "a05"}, {"a02", "a03", "a04", "a05"}, "19");
-        saveNow(false);
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        setChangeAppliedHookForTesting([](const QString &, SaveContext &ctx) {
+            application::CancellationToken press = ctx.cancel();
+            press.cancel();
+        });
+        session->save();
+        check(QTest::qWaitFor([&]() { return finished.count() > 0; }, 120000), "19: the save ends");
+        setChangeAppliedHookForTesting({});
+        const QString error = finished.first().at(0).toMap().value(QStringLiteral("error")).toString();
+        check(error.isEmpty(), "19: " + error.toStdString());
         checkPending(stick, {}, "19: nothing waits");
-        checkHolds(stick, "Q1", "Q1", {"a02", "a04"}, {"a02", "a04"}, "19, saved again");
+        for (const char *name : {"a01", "a03", "a05"}) {
+            check(listedIn(stick, name).isEmpty(), std::string("19: out of every library: ") + name);
+        }
+        checkHolds(stick, "Q1", "Q1", {"a02", "a04"}, {"a02", "a04"}, "19");
     }
     std::cout << "case 19 (a save cancelled between deletes) OK" << std::endl;
 

@@ -19,6 +19,8 @@
 #include <QVariantMap>
 
 #include <algorithm>
+#include <atomic>
+#include <cerrno>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -43,15 +45,19 @@
 #include "gui/cleanup_controller.hpp"
 #include "gui/edit/changes/delete_tracks_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
+#include "gui/edit/changes/restore_backups_change.hpp"
 #include "gui/edit/changes/track_field_edit_change.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/rekordbox_baseline_ledger.hpp"
 #include "gui/edit/save_context.hpp"
+#include "gui/edit/save_loop.hpp"
 #include "gui/edit/track_delete_plan.hpp"
 #include "gui/library_catalog_cache.hpp"
+#include "infrastructure/backup/interrupted_save.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/cleanup/unused_files_scan.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/fs_remove.hpp"
@@ -68,6 +74,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "infrastructure/work_counters.hpp"
 #include "engine_change_fixture.hpp"
 #include "nothing_else_running.hpp"
 #include "progress_wait.hpp"
@@ -313,6 +320,14 @@ void requirePlaylist(const Stick &stick, const std::string &name, const std::vec
     if (libraries.contains(QStringLiteral("engine"))) {
         requireSame(testing::rootPlaylistTracks(stick.at.db, name), engine, what + ": " + name + " in Engine");
     }
+}
+
+// `path` is on the stick, and not one of Seabass's backups there.
+bool isStickFile(const Stick &stick, const std::string &path)
+{
+    const std::string root = pathToGenericUtf8(stick.at.root) + "/";
+    const std::string file = pathToGenericUtf8(pathFromUtf8(path));
+    return file.rfind(root, 0) == 0 && file.rfind(root + "Seabass/backups/", 0) != 0;
 }
 
 // Which libraries still have a row of track `t`.
@@ -1540,6 +1555,7 @@ int main(int argc, char **argv)
         std::set<QString> ids;
         std::size_t playlists = 0;
         std::size_t rowsGoing = 0;
+        std::set<std::uint32_t> pdbIds;
         for (const TrackDeletePlan &plan : planTrackDeletes(stick.at.pioneerPath(), stick.at.enginePath(), files)) {
             if (changes.size() == 300) {
                 break;
@@ -1551,26 +1567,285 @@ int main(int argc, char **argv)
                 if (ids.insert(change->id()).second) {
                     changes.push_back(change);
                     playlists += plan.playlists.size();
-                    rowsGoing += static_cast<std::size_t>(
-                        std::count_if(plan.entry.rows.begin(), plan.entry.rows.end(),
-                                      [](const domain::Track &row) { return row.format == "rekordbox"; }));
+                    for (const domain::Track &row : plan.entry.rows) {
+                        if (row.format == "rekordbox") {
+                            ++rowsGoing;
+                            pdbIds.insert(static_cast<std::uint32_t>(std::stoul(row.sourceId)));
+                        }
+                    }
                 }
             }
         }
         require(changes.size() == 300, "300: that many tracks are in both of the player's libraries, not " + std::to_string(changes.size()));
         const std::size_t rowsBefore = PdbRowWriter(stick.pdbFile).trackFilePaths().size();
         const auto bytesBefore = fs::file_size(pathFromUtf8(stick.pdbFile));
+        // Each playlist that loses any is written again once, on pages of
+        // its own at worst; one holds more than 200 entries.
+        std::size_t newPages = 0;
+        {
+            const PdbRowWriter rows(stick.pdbFile);
+            for (const auto &node : rows.playlistTree()) {
+                const auto held = rows.playlistTrackIds(node.id);
+                if (std::any_of(held.begin(), held.end(), [&](std::uint32_t id) { return pdbIds.count(id) > 0; })) {
+                    newPages += 1 + held.size() / 200;
+                }
+            }
+        }
+        const Bytes before = databases(stick);
+        infrastructure::WorkCounters::instance().reset();
         QElapsedTimer clock;
         clock.start();
         const SaveLoopResult result = save(stick, changes);
         const qint64 took = clock.elapsed();
+        const auto commits = infrastructure::WorkCounters::instance().snapshot().pdbWriterCommits;
         requireLanded(result, "300");
         std::cout << "case 23: 300 of " << rowsBefore << " tracks, with " << playlists << " playlist memberships, deleted at Save in " << took
                   << " ms; export.pdb " << bytesBefore << " bytes, now " << fs::file_size(pathFromUtf8(stick.pdbFile)) << std::endl;
         require(PdbRowWriter(stick.pdbFile).trackFilePaths().size() == rowsBefore - rowsGoing, "300: that many rows are gone from export.pdb");
         requirePlaylist(stick, Beta, {3, 1, 0}, "300: a playlist of others");
+        require(commits == 1, "300: export.pdb is written once, not " + std::to_string(commits) + " times");
+        require(fs::file_size(pathFromUtf8(stick.pdbFile)) <= bytesBefore + newPages * 4096,
+                "300: export.pdb grows by one copy of each playlist at most (" + std::to_string(newPages) + " pages)");
+        const SaveLoopResult undone = testing::undoSave(result, stick.at.pioneerPath(), stick.at.enginePath());
+        require(undone.error.isEmpty(), "300: the undo: " + undone.error.toStdString());
+        requireSameBytes(databases(stick), before, "300, undone");
     }
     std::cout << "case 23 (300 tracks in one save) OK\n";
+
+    // 24. One of three cannot go: it alone stays, in its playlists, and is
+    //     named; the other two go. The first of the save as well, which is
+    //     the one the others go with.
+    for (const std::size_t stays : {std::size_t{1}, std::size_t{3}}) {
+        const std::string what = "track " + std::to_string(stays) + " of three stays";
+        Stick stick = freshStick(fixture, "one_stays");
+        std::vector<std::shared_ptr<PendingChange>> changes;
+        for (const std::size_t t : {1, 2, 3}) {
+            changes.push_back(deleteOne(stick, choose(stick, stick.files[t])));
+        }
+        const Bytes before = databases(stick);
+        infrastructure::doubtAboutNameForTesting = [&](const fs::path &path) {
+            return pathToUtf8(path) == stick.files[stays] ? infrastructure::nameTroubleCode(infrastructure::NameTrouble::Twins)
+                                                          : std::error_code();
+        };
+        const SaveLoopResult result = save(stick, changes);
+        infrastructure::doubtAboutNameForTesting = nullptr;
+        require(result.error.isEmpty(), what + ": " + result.error.toStdString());
+        require(result.appliedIds.size() == 3 && result.skippedIds == QStringList{changes[stays - 1]->id()}, what + ": it alone is a skip");
+        const QString notes = result.notes.join(QLatin1Char('\n'));
+        require(notes.contains(QStringLiteral("\"Title d%1.mp3\" was not deleted: ").arg(stays)), what + ": named: " + notes.toStdString());
+        for (const std::size_t t : {1, 2, 3}) {
+            require(having(stick, t) == (t == stays ? AllLibraries : QStringList()), what + ": the rows of track " + std::to_string(t));
+            require(onPendingDeletions(stick, stick.files[t]) == (t != stays), what + ": the file of track " + std::to_string(t));
+        }
+        requirePlaylist(stick, Alpha, {0, stays}, what);
+        requirePlaylist(stick, Beta, stays == 1 ? std::vector<std::size_t>{1, 0} : std::vector<std::size_t>{3, 0}, what);
+        const SaveLoopResult undone = testing::undoSave(result, stick.at.pioneerPath(), stick.at.enginePath());
+        require(undone.error.isEmpty(), what + ": the undo: " + undone.error.toStdString());
+        requireSameBytes(databases(stick), before, what + ", undone");
+    }
+    std::cout << "case 24 (one of three left alone and named, the others deleted) OK\n";
+
+    // 25. Engine's cues of one of them do not read: no reason to keep it,
+    //     nor the other. And one track chosen twice is deleted once.
+    {
+        Stick stick = freshStick(fixture, "damaged_cues");
+        const auto first = deleteOne(stick, choose(stick, stick.files[1]));
+        const TrackDeletePlan second = choose(stick, stick.files[2]);
+        const std::string row = "FROM PerformanceData WHERE trackId = " + std::to_string(stick.engine[1]);
+        require(testing::sqlScalar(stick.at.db, "SELECT count(*) " + row) == 1, "precondition: Engine has a place for its cues");
+        sql(stick, "UPDATE PerformanceData SET quickCues = x'0000001078' WHERE trackId = " + std::to_string(stick.engine[1]));
+        requireLanded(save(stick, {first, deleteOne(stick, second), deleteOne(stick, second)}), "damaged cues");
+        require(having(stick, 1).isEmpty() && having(stick, 2).isEmpty(), "damaged cues: both are gone");
+        require(testing::sqlScalar(stick.at.db, "SELECT count(*) " + row) == 0, "damaged cues: they went too");
+        requirePlaylist(stick, Alpha, {0, 3}, "damaged cues");
+        requirePlaylist(stick, Beta, {3, 0}, "damaged cues");
+    }
+    std::cout << "case 25 (a damaged Engine row of one, and one chosen twice) OK\n";
+
+    // 26. Cancel keeps all of them or none: pressed once the first is
+    //     deleted all three are, pressed as they are looked up none is.
+    for (const bool looking : {false, true}) {
+        const std::string what = looking ? "cancelled while they are looked up" : "cancelled after the first";
+        Stick stick = freshStick(fixture, "cancelled");
+        std::vector<std::shared_ptr<PendingChange>> changes;
+        for (const std::size_t t : {1, 2, 3}) {
+            changes.push_back(deleteOne(stick, choose(stick, stick.files[t])));
+        }
+        const Bytes before = databases(stick);
+        application::CancellationToken token;
+        bool asked = false;
+        if (looking) {
+            infrastructure::doubtAboutNameForTesting = [&](const fs::path &path) {
+                if (pathToUtf8(path) == stick.files[2]) {
+                    asked = true;
+                    token.cancel();
+                }
+                return std::error_code();
+            };
+        } else {
+            setChangeAppliedHookForTesting([&](const QString &, SaveContext &) {
+                asked = true;
+                token.cancel();
+            });
+        }
+        SaveLoopResult result;
+        {
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, stick.at.pioneerPath(), stick.at.enginePath());
+            result = runSaveLoop(changes, ctx);
+        }
+        infrastructure::doubtAboutNameForTesting = nullptr;
+        setChangeAppliedHookForTesting({});
+        require(asked, what + ": precondition: the cancel was pressed");
+        require(result.error.isEmpty(), what + ": " + result.error.toStdString());
+        require(result.cancelled, what + ": the save says it was cancelled");
+        require(result.appliedIds.size() == (looking ? 0 : 3), what + ": " + std::to_string(result.appliedIds.size()) + " landed");
+        for (const std::size_t t : {1, 2, 3}) {
+            require(having(stick, t) == (looking ? AllLibraries : QStringList()), what + ": the rows of track " + std::to_string(t));
+            require(onPendingDeletions(stick, stick.files[t]) != looking, what + ": the file of track " + std::to_string(t));
+        }
+        requirePlaylist(stick, Alpha, looking ? std::vector<std::size_t>{0, 1, 2, 3} : std::vector<std::size_t>{0}, what);
+        require(!looking || databases(stick).pdb == before.pdb, what + ": export.pdb is as it was");
+    }
+    std::cout << "case 26 (a cancel keeps all of them or none) OK\n";
+
+    // 27. The stick pulled at every durable step of a save of two deletes:
+    //     every write from there on fails, or the stick's folder is gone.
+    //     Then either both are deleted everywhere, or the records noted on
+    //     the stick bring back every byte.
+    {
+        const Stick stick = freshStick(fixture, "pulled");
+        const std::vector<TrackDeletePlan> plans{choose(stick, stick.files[1]), choose(stick, stick.files[2])};
+        const fs::path asMade = fs::path(stick.at.root) += ".as-made";
+        const fs::path away = fs::path(stick.at.root) += ".away";
+        fs::remove_all(asMade);
+        fs::remove_all(away);
+        fs::copy(stick.at.root, asMade, fs::copy_options::recursive);
+        const Bytes before = databases(stick);
+        const auto again = [&] {
+            fs::remove_all(stick.at.root);
+            fs::copy(asMade, stick.at.root, fs::copy_options::recursive);
+            LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.at.root));
+        };
+        const std::string root = pathToGenericUtf8(stick.at.root) + "/";
+        const auto onStick = [&](const std::string &path) { return pathToGenericUtf8(pathFromUtf8(path)).rfind(root, 0) == 0; };
+        const auto saveBoth = [&] { return save(stick, {deleteOne(stick, plans[0]), deleteOne(stick, plans[1])}); };
+        std::size_t steps = 0;
+        infrastructure::setDurableStepFailureForTests([&](const std::string &path, infrastructure::DurableStep) {
+            steps += onStick(path) ? 1 : 0;
+            return 0;
+        });
+        requireLanded(saveBoth(), "with no pull");
+        require(steps >= 4, "precondition: the save has durable steps on the stick, not " + std::to_string(steps));
+        for (const bool folderGone : {false, true}) {
+#if defined(_WIN32)
+            // Windows does not rename a folder with a file open in it.
+            if (folderGone) {
+                continue;
+            }
+#endif
+            std::size_t cutOff = 0;
+            for (std::size_t pullAt = 0; pullAt <= steps; ++pullAt) {
+                const std::string what = std::string(folderGone ? "the folder gone" : "no write") + " from step " + std::to_string(pullAt);
+                again();
+                std::size_t seen = 0;
+                bool taken = false;
+                infrastructure::setDurableStepFailureForTests([&](const std::string &path, infrastructure::DurableStep) {
+                    if (!onStick(path) || seen++ < pullAt) {
+                        return 0;
+                    }
+                    if (folderGone && !taken) {
+                        taken = true;
+                        fs::rename(stick.at.root, away);
+                    }
+                    return EIO;
+                });
+                const SaveLoopResult result = saveBoth();
+                infrastructure::setDurableStepFailureForTests({});
+                if (taken) {
+                    require(!fs::exists(stick.at.root), what + ": the save makes nothing where the stick was");
+                    fs::rename(away, stick.at.root);
+                }
+                LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.at.root));
+                if (result.error.isEmpty()) {
+                    require(having(stick, 1).isEmpty() && having(stick, 2).isEmpty(), what + ": saved, so both are gone everywhere");
+                    requirePlaylist(stick, Alpha, {0, 3}, what);
+                    continue;
+                }
+                ++cutOff;
+                const std::string backupDir = pathToUtf8(stick.at.root / "Seabass" / "backups");
+                std::vector<UndoableBackup> noted;
+                for (const std::string &id : infrastructure::backup::interruptedSaveRecords(backupDir)) {
+                    noted.push_back({QString::fromStdString(backupDir), QString::fromStdString(id), {}, {}});
+                }
+                if (!noted.empty()) {
+                    const SaveLoopResult undone = save(stick, {std::make_shared<RestoreBackupsChange>(noted)});
+                    require(undone.error.isEmpty(), what + ": the undo: " + undone.error.toStdString());
+                }
+                requireSameBytes(databases(stick), before, what + (noted.empty() ? ", nothing noted" : ", undone"));
+                require(!onPendingDeletions(stick, stick.files[1]) && !onPendingDeletions(stick, stick.files[2]),
+                        what + ": no file is listed");
+            }
+            require(cutOff > 0, "precondition: a pull cut the save off");
+            std::cout << "case 27: " << cutOff << " of " << steps + 1 << " pulls cut the save off, "
+                      << (folderGone ? "the folder gone" : "no write going through") << "\n";
+        }
+        fs::remove_all(asMade);
+    }
+    std::cout << "case 27 (pulled at every durable step) OK\n";
+
+    // 28. Pulled in the middle of the two deletes, the stick back, Carry On:
+    //     both are deleted, and Undo Last Save goes back to before both
+    //     saves. As export.pdb is written, with OneLibrary done, and as the
+    //     files are listed, with all three done.
+    EditSessionRegistry::setStickIdentityProbeForTesting(
+        [](const QString &) { return EditSessionRegistry::ProbedIdentity{QStringLiteral("uuid-delete"), true}; });
+    LibraryEditSession::setCarryOnCheckForTesting([](const std::string &, const std::string &) { return std::vector<std::string>(); });
+    for (const std::string &cutAt : {std::string("export.pdb"), std::string("pending-deletions")}) {
+        const std::string what = "carried on from " + cutAt;
+        Stick stick = freshStick(fixture, "carry_on");
+        const std::vector<TrackDeletePlan> plans{choose(stick, stick.files[1]), choose(stick, stick.files[2])};
+        const Bytes before = databases(stick);
+        EditSessionRegistry registry(std::make_unique<infrastructure::local::FileLibraryEditLockStore>(
+            testing::scratchRoot() / "delete_track_from_stick_locks"));
+        LibraryEditSession *session = registry.openSession(QStringLiteral("carry-on-") + QString::fromStdString(cutAt), QStringLiteral("S"),
+                                                           stick.at.pioneerPath(), stick.at.enginePath());
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        const auto errorOf = [&](const std::function<void()> &run) {
+            run();
+            require(tests::waitUntil([&] { return !finished.isEmpty(); }), what + ": it ends");
+            return finished.takeFirst().at(0).toMap().value(QStringLiteral("error")).toString();
+        };
+        for (const TrackDeletePlan &plan : plans) {
+            require(session->stage(DeleteTracksChange::forTrack(stick.at.pioneerPath(), stick.at.enginePath(), plan.entry, plan.playlists)),
+                    what + ": staged");
+        }
+        std::atomic<bool> pulled{false};
+        infrastructure::setDurableStepFailureForTests([&](const std::string &path, infrastructure::DurableStep) {
+            if (!pulled && isStickFile(stick, path) && path.find(cutAt) != std::string::npos) {
+                pulled = true;
+            }
+            return pulled ? EIO : 0;
+        });
+        const QString cut = errorOf([&] { session->save(); });
+        infrastructure::setDurableStepFailureForTests({});
+        session->setStickPresent(false, QStringLiteral("hardware"));
+        require(pulled && !cut.isEmpty(), what + ": precondition: the pull cut the save off");
+        require(session->interruptedSave() && session->pendingCount() == 2, what + ": both still wait, with a save to carry on");
+        session->setStickPresent(true, QStringLiteral("hardware"));
+        const QString carried = errorOf([&] {
+            session->confirmCarryOn();
+            session->save();
+        });
+        require(carried.isEmpty(), what + ": " + carried.toStdString());
+        require(having(stick, 1).isEmpty() && having(stick, 2).isEmpty() && session->pendingCount() == 0, what + ": both are gone");
+        requirePlaylist(stick, Alpha, {0, 3}, what);
+        requirePlaylist(stick, Beta, {3, 0}, what);
+        require(onPendingDeletions(stick, stick.files[1]) && onPendingDeletions(stick, stick.files[2]), what + ": both files are listed");
+        const QString undone = errorOf([&] { session->undoLastSave(); });
+        require(undone.isEmpty(), what + ": the undo: " + undone.toStdString());
+        requireSameBytes(databases(stick), before, what + ", undone");
+    }
+    std::cout << "case 28 (Carry On after a pull between the libraries) OK\n";
 
     std::cout << "delete_track_from_stick_test: all cases passed\n";
     return 0;

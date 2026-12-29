@@ -34,6 +34,7 @@ TestCase {
             property int writeCurrent: 0
             property int writeTotal: 0
             property bool cancelRequested: false
+            property int deletesTogether: 0
             property bool stickPresent: true
             property string stickIdentityStrength: "hardware"
             property var calls: []
@@ -333,6 +334,29 @@ TestCase {
         session.waitingToPutBack = false;
         compare(warning.text, usual);
         compare(cancel.enabled, true);
+        session.writing = false;
+        tryCompare(dialog, "opened", false);
+    }
+
+    // Several tracks deleted by the save go in one go: said from the start,
+    // before a Cancel (#564).
+    function test_writeProgressDialogSaysWhatCancelDoesToDeletes_data() {
+        return [{tag: "none", count: 0, said: false}, {tag: "one", count: 1, said: false}, {tag: "several", count: 300, said: true}];
+    }
+    function test_writeProgressDialogSaysWhatCancelDoesToDeletes(row) {
+        const session = createTemporaryObject(sessionComponent, testCase, {deletesTogether: row.count});
+        const dialog = createTemporaryObject(writeProgressComponent, testCase, {session: session});
+        session.writing = true;
+        tryCompare(dialog, "opened", true);
+        const label = findByObjectName(dialog, "deletesTogetherLabel");
+        compare(label.visible, row.said);
+        if (row.said) {
+            compare(label.text, "The 300 tracks are deleted in one go. Cancel before that keeps all of them; once it has begun, "
+                + "all of them are deleted, and Undo Last Save brings them back.");
+            const warning = findByObjectName(dialog, "stickWarning");
+            tryVerify(() => warning.mapToItem(null, 0, 0).y >= label.mapToItem(null, 0, label.height).y, 5000,
+                      "above the warning, not under it");
+        }
         session.writing = false;
         tryCompare(dialog, "opened", false);
     }

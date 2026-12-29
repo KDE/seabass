@@ -466,7 +466,8 @@ TestCase {
 
     // What the question about several says.
     function test_theQuestionAboutSeveral_data() {
-        const end = "If rekordbox still has the tracks, its next export can bring them back. Nothing changes until you Save.";
+        const end = "If rekordbox still has the tracks, its next export can bring them back. Nothing changes until you Save. "
+            + "Then they are deleted in one go: Cancel keeps all of them or none, and Undo Last Save brings all of them back.";
         return [
             {tag: "all", plan: {}, headline: "Delete 3 tracks from this stick?",
              detail: "They are taken out of DeviceLibrary and Engine DJ and out of the playlist \"P\". "
