@@ -604,6 +604,51 @@ void testNameAfterAPlayersVisit()
     }
 }
 
+// What rekordbox changes in the playlist waits while its name is asked about,
+// which the question says, and comes after either answer.
+void testTracksWaitForTheName()
+{
+    const std::string key = "playlist:12";
+    const auto says = [](const EngineUpdateProposal &p) {
+        return p.conflicts.size() == 1 && p.conflicts[0].header.reasonText.find("once you have answered") != std::string::npos;
+    };
+    const Lists renamed = with(Old, 12, 0, "New");
+    RekordboxBaseline record = read(Old, 10);
+    save(record, Old, renamed, 10);
+    Engine engine = engineOf(renamed);
+    sync(record, renamed, engine, 15);
+    expect(!says(planOf(Old, engine, record, 20)), "nothing waits: not said");
+    Lists changed = Old;
+    changed[0].members = {"a.mp3", "d.mp3"};
+    const auto open = sync(record, changed, engine, 20);
+    expectNameAsked(open, 12, "New", "Old", "with other tracks");
+    expect(says(open) && engine == engineOf(renamed), "the question says that they wait");
+    for (const bool given : {false, true}) {
+        const std::string what = given ? "given: " : "kept: ";
+        RekordboxBaseline one = record;
+        Engine its = engine;
+        const std::set<std::string> answer{key};
+        const std::set<std::string> none;
+        sync(one, changed, its, 21, given ? none : answer, given ? answer : none);
+        const std::string name = given ? "Old" : "New";
+        expect(its.contains(name) && its[name].members == Old[0].members, what + "the name first");
+        const auto rest = sync(one, changed, its, 22);
+        expect(rest.conflicts.empty() && rest.membership.size() == 2 && its[name].members == changed[0].members,
+               what + "then what rekordbox changed in it");
+        expect(planOf(changed, its, one, 23).empty(), what + "and nothing is left");
+    }
+
+    // In a folder that is asked about, the same.
+    record = read(Old, 10);
+    save(record, Old, with(Old, 20, 0, "Crate"), 10);
+    engine = engineOf(with(Old, 20, 0, "Crate"));
+    sync(record, with(Old, 20, 0, "Crate"), engine, 15);
+    expect(!says(planOf(Old, engine, record, 20)), "a folder: nothing waits");
+    Lists inside = Old;
+    inside[2].members = {"c.mp3", "d.mp3"};
+    expect(says(planOf(inside, engine, record, 20)), "a folder: a playlist in it waits");
+}
+
 // rekordbox gave the id to another playlist, with a track of the renamed one:
 // whether it is the same comes before its name, as an answer about the name
 // alone would have the other's tracks put into the one kept.
@@ -1233,6 +1278,7 @@ int main()
     testRenamedBackInEngine();
     testRenamedBeforeTheSync();
     testNameAfterAPlayersVisit();
+    testTracksWaitForTheName();
     testReusedIdAfterAPlayersVisit();
     testFolderAfterAPlayersVisit();
     testRenamedAgainAfterAPlayersVisit();

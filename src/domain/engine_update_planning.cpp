@@ -1881,6 +1881,24 @@ private:
         return held > 0 && kept * 2 < held;
     }
 
+    // Whether rekordbox has other tracks, or another order, than the record in
+    // `r` or in a playlist somewhere below it.
+    bool changedInside(const BaselinePlaylist &r) const
+    {
+        return std::any_of(now.playlists.begin(), now.playlists.end(), [&](const BaselinePlaylist &playlist) {
+            const BaselinePlaylist *at = &playlist;
+            std::set<std::uint32_t> seen;
+            while (at && at->id != r.id && seen.insert(at->id).second) {
+                at = at->parentId != 0 ? now.findPlaylist(at->parentId) : nullptr;
+            }
+            if (!at || at->id != r.id) {
+                return false;
+            }
+            const BaselinePlaylist *recorded = base ? base->findPlaylist(playlist.id) : nullptr;
+            return !recorded || recorded->members != playlist.members;
+        });
+    }
+
     // What membersUnsure counts, for the texts too, so their numbers are
     // the decision's: of the tracks rekordbox's `b` held (the record's
     // members and the ones the DJ declined for it), how many `r` keeps,
@@ -3006,6 +3024,9 @@ private:
                     if (other || nameOfBefore) {
                         const std::string what = r.folder ? "folder" : "playlist";
                         const std::string from = rename.fromPath;
+                        const std::string waits = changedInside(r)
+                            ? ". What else rekordbox changed in it is offered once you have answered and saved"
+                            : "";
                         EngineUpdateConflict conflict;
                         conflict.header = makeHeader(
                             key, false, true, EngineUpdateReason::BothChanged,
@@ -3018,9 +3039,10 @@ private:
                                 ? "You " + std::string(recordedLeaf(*b) == ownLeaf(r) ? "moved" : "renamed") + " this " + what
                                     + " in Seabass to " + quoted(b->path) + ", and rekordbox has it as " + quoted(r.path)
                                     + " now. Seabass cannot tell whether that is its earlier name or a change made there"
+                                    + waits
                                   : "You " + std::string(recordedLeaf(*b) == ownLeaf(r) ? "moved" : "renamed") + " this "
                                     + what + " in Seabass to " + quoted(b->path) + "; rekordbox still has it as "
-                                    + quoted(r.path) + ". Change it in rekordbox too, and this is not asked again",
+                                    + quoted(r.path) + ". Change it in rekordbox too, and this is not asked again" + waits,
                             state, parentDeps);
                         conflict.rekordboxSide = "Rename " + quoted(from) + " to " + quoted(r.path) + " in "
                             + engineName;
