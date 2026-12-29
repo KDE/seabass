@@ -194,6 +194,21 @@ FocusScope {
         interactive: contentHeight > height + 1
         clip: interactive
         boundsBehavior: Flickable.StopAtBounds
+        // A stick comes or goes right after a turn of the wheel, before the
+        // rail has moved: Flickable drops that turn but stays `moving` for
+        // good, with its scroll bar shown, and the next click only ends that
+        // (#601). A rail that has moved comes to rest by itself.
+        property real movingFrom: 0
+        onMovingChanged: {
+            if (view.moving) {
+                view.movingFrom = view.contentY;
+            }
+        }
+        onContentHeightChanged: {
+            if (view.moving && view.contentY === view.movingFrom) {
+                view.cancelFlick();
+            }
+        }
         ScrollBar.vertical: ScrollBar {
             policy: view.interactive ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
         }
