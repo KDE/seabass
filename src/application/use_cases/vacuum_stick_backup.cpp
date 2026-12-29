@@ -224,11 +224,11 @@ VacuumOutcome VacuumStickBackup::execute(const VacuumStickBackupOptions &options
         outcome.bytesAfter = report.archiveBytes;
         return outcome;
     }
-    std::string replaceError;
-    if (!replaceArchive(tempPath, options.archivePath, replaceError)) {
+    // Said with the outcome when the drive did not confirm it: replaced all
+    // the same, there is no old one to go back to (#576).
+    if (replaceArchive(tempPath, options.archivePath, outcome.message) == ArchiveReplaced::No) {
         fs::remove(tempPath, ec);
         (void) infrastructure::removeTreeBestEffort(workDir, workParent);
-        outcome.message = replaceError;
         return outcome;
     }
     (void) infrastructure::removeTreeBestEffort(workDir, workParent);

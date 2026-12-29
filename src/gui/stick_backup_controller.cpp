@@ -11,6 +11,7 @@
 #include "application/find_stick_archive.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "application/use_cases/archive_refusal.hpp"
+#include "application/use_cases/archive_rewrite.hpp"
 #include "application/use_cases/manage_stick_backups.hpp"
 #include "gui/stick_backup_paths.hpp"
 #include "gui/future_result.hpp"
@@ -1473,7 +1474,7 @@ void StickBackupController::onRunFinished()
             || st == BackupOutcomeStatus::Discarded
             || (st == BackupOutcomeStatus::KeptPartial && result->activity == QStringLiteral("keep"));
     } else if (clean && result->activity == QStringLiteral("compact")) {
-        clean = result->compaction.status == CompactionOutcome::Status::Compacted
+        clean = (result->compaction.status == CompactionOutcome::Status::Compacted && result->compaction.message.empty())
             || result->compaction.status == CompactionOutcome::Status::NothingToReclaim;
     }
     m_writeHold.release(clean);
@@ -1589,8 +1590,9 @@ void StickBackupController::onRunFinished()
         switch (c.status) {
         case CompactionOutcome::Status::Compacted:
             setStatusMessage(QStringLiteral("Compacted: reclaimed %1 MiB.")
-                                 .arg(QString::number(static_cast<double>(c.bytesBefore - c.bytesAfter) / (1024.0 * 1024.0), 'f', 1)));
-            emit actionFeedback(m_statusMessage, false);
+                                 .arg(QString::number(static_cast<double>(c.bytesBefore - c.bytesAfter) / (1024.0 * 1024.0), 'f', 1))
+                             + (c.message.empty() ? QString() : QLatin1Char(' ') + QString::fromStdString(c.message)));
+            emit actionFeedback(m_statusMessage, !c.message.empty());
             break;
         case CompactionOutcome::Status::NothingToReclaim:
             setStatusMessage(QStringLiteral("Nothing to reclaim."));
@@ -1808,9 +1810,14 @@ bool StickBackupController::renameArchiveTo(const QString &target)
     // And the list of damaged files a kept first backup still has to have read again.
     fs::rename(pathFromQString(m_archivePath + QStringLiteral(".damaged")),
                 pathFromQString(target + QStringLiteral(".damaged")), journalEc);
-    // The one copy of the stick, perhaps on a FAT drive (#542).
-    infrastructure::fsyncDirectoriesContaining({pathToUtf8(to), pathToUtf8(from)});
+    // The one copy of the stick, perhaps on a FAT drive (#542). Renamed it is
+    // either way: a flush that failed is told, not a rename that failed (#576).
+    const std::string notSure = application::flushNewName(to, {to, from});
     m_archivePath = target;
+    if (!notSure.empty()) {
+        setStatusMessage(QString::fromStdString(notSure));
+        emit actionFeedback(m_statusMessage, true);
+    }
     emit configuredChanged();
     return true;
 }

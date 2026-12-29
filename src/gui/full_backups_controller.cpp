@@ -339,13 +339,13 @@ void FullBackupsController::onVacuumFinished()
     } else if (result.status == application::VacuumOutcome::Status::Vacuumed) {
         // A -wal folded into the main file can leave the archive the same
         // size or bigger; that is nothing reclaimed, not a negative number.
-        if (result.reclaimedBytes == 0) {
-            setMessages({}, QStringLiteral("Vacuumed %1. Nothing reclaimed.").arg(QFileInfo(path).fileName()));
-        } else {
-            setMessages({}, QStringLiteral("Vacuumed %1. %2 reclaimed.")
-                                   .arg(QFileInfo(path).fileName())
-                                   .arg(humanBytes(result.reclaimedBytes)));
+        QString said = result.reclaimedBytes == 0
+            ? QStringLiteral("Vacuumed %1. Nothing reclaimed.").arg(QFileInfo(path).fileName())
+            : QStringLiteral("Vacuumed %1. %2 reclaimed.").arg(QFileInfo(path).fileName(), humanBytes(result.reclaimedBytes));
+        if (!result.message.empty()) {
+            said += QLatin1Char(' ') + QString::fromStdString(result.message);
         }
+        setMessages({}, said);
         emit backupVacuumed(canonical(path));
     } else if (result.status == application::VacuumOutcome::Status::NothingToReclaim) {
         setMessages({}, QStringLiteral("Nothing to reclaim in %1.").arg(QFileInfo(path).fileName()));

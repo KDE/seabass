@@ -52,7 +52,7 @@ struct VacuumOutcome
         Failed,
     };
     Status status = Status::Failed;
-    std::string message;
+    std::string message;  // with Vacuumed: the drive did not confirm it, and what to do (#576)
     std::uint64_t bytesBefore = 0;
     std::uint64_t bytesAfter = 0;
     std::uint64_t reclaimedBytes = 0;

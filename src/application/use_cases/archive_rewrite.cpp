@@ -5,10 +5,12 @@
 #include "application/use_cases/archive_rewrite.hpp"
 
 #include <chrono>
+#include <set>
 #include <system_error>
 #include <thread>
 
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
 #include "infrastructure/stick_backup/archive_recovery.hpp"
@@ -118,17 +120,57 @@ ManifestOpen checkBackupManifest(const infrastructure::stick_backup::Zip64Reader
     return ManifestOpen::Unreadable;
 }
 
-bool replaceArchive(const fs::path &tempPath, const fs::path &archivePath, std::string &error)
+namespace
 {
+
+// The filesystem has no such flush: nothing failed, and nobody can tell more.
+bool hasNoFlush(const std::error_code &why)
+{
+    return why == std::errc::invalid_argument || why == std::errc::not_supported
+        || why == std::errc::operation_not_supported || why == std::errc::function_not_supported;
+}
+
+}  // namespace
+
+std::string flushNewName(const fs::path &archivePath, const std::vector<fs::path> &renamed)
+{
+    // Each folder asked for itself: one that has no flush must not hide
+    // another whose flush failed.
+    std::set<fs::path> asked;
+    bool failed = false;
+    for (const fs::path &file : renamed) {
+        if (!asked.insert(file.parent_path()).second) {
+            continue;
+        }
+        std::error_code why;
+        failed = (!infrastructure::fsyncDirectoryContaining(seabass::pathToUtf8(file), &why) && !hasNoFlush(why)) || failed;
+    }
+    if (!failed) {
+        return {};
+    }
+    if (infrastructure::lookAt(archivePath).isFile()) {
+        return "The backup is there, but its drive did not confirm that everything reached it. Eject the drive before you "
+               "unplug it. If it is unplugged without that, check the backup (Verify Backup on its page).";
+    }
+    return "The drive with the backup was gone before it confirmed that everything reached it. Plug it in again and check "
+           "the backup (Verify Backup on its page).";
+}
+
+ArchiveReplaced replaceArchive(const fs::path &tempPath, const fs::path &archivePath, std::string &message)
+{
+    const auto placed = [&] {
+        message = flushNewName(archivePath, {archivePath});
+        return message.empty() ? ArchiveReplaced::Yes : ArchiveReplaced::NotSure;
+    };
 #if defined(_WIN32)
     for (int attempt = 0; attempt < 5; ++attempt) {
         if (MoveFileExW(tempPath.c_str(), archivePath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-            return true;
+            return placed();
         }
         DWORD code = GetLastError();
         if (code != ERROR_SHARING_VIOLATION && code != ERROR_ACCESS_DENIED) {
-            error = "could not replace the archive (error " + std::to_string(code) + ")";
-            return false;
+            message = "could not replace the archive (error " + std::to_string(code) + ")";
+            return ArchiveReplaced::No;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(200 * (attempt + 1)));
     }
@@ -139,20 +181,19 @@ bool replaceArchive(const fs::path &tempPath, const fs::path &archivePath, std::
     // there, and the thing they can actually do -- close the backup they
     // are looking at -- goes unsaid. Explorer's preview pane is real too,
     // so it stays in the sentence, second.
-    error = "could not replace the archive: something still has it open. That is usually "
+    message = "could not replace the archive: something still has it open. That is usually "
             "Seabass itself (a backup you are browsing, or a scan of it that has not "
             "finished), so close it here and try again. Windows Explorer's preview pane "
             "can hold it too.";
-    return false;
+    return ArchiveReplaced::No;
 #else
     std::error_code ec;
     fs::rename(tempPath, archivePath, ec);
     if (ec) {
-        error = "could not replace the archive: " + ec.message();
-        return false;
+        message = "could not replace the archive: " + ec.message();
+        return ArchiveReplaced::No;
     }
-    infrastructure::fsyncDirectoryContaining(seabass::pathToUtf8(archivePath));
-    return true;
+    return placed();
 #endif
 }
 

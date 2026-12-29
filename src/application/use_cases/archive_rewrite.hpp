@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "infrastructure/stick_backup/backup_manifest.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
@@ -53,9 +54,25 @@ enum class ManifestOpen
 ManifestOpen checkBackupManifest(const infrastructure::stick_backup::Zip64Reader &reader, std::size_t manifestIndex,
                                  infrastructure::stick_backup::BackupManifest &manifest, std::string &error);
 
+// What became of the archive in replaceArchive().
+enum class ArchiveReplaced
+{
+    No,         // the old one stands, the new copy is still at its temporary path
+    Yes,
+    NotSure     // replaced, and the drive did not confirm it (#576): not a failure
+};
+
 // Replace `archivePath` with `tempPath`. POSIX rename is atomic and just
 // needs the directory flushed afterwards; on Windows a scanner or
-// Explorer may hold the old file briefly, hence the retries.
-bool replaceArchive(const std::filesystem::path &tempPath, const std::filesystem::path &archivePath, std::string &error);
+// Explorer may hold the old file briefly, hence the retries. `message` says
+// why not for No, and what to do for NotSure.
+ArchiveReplaced replaceArchive(const std::filesystem::path &tempPath, const std::filesystem::path &archivePath,
+                               std::string &message);
+
+// Flushes the folders of `renamed`, the old and new names of a backup's files
+// just renamed. Empty when the drive took it, or cannot be asked to at all (some
+// network folders); otherwise what to tell the person about the backup, which
+// is at `archivePath` now (#576).
+std::string flushNewName(const std::filesystem::path &archivePath, const std::vector<std::filesystem::path> &renamed);
 
 }  // namespace seabass::application

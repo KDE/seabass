@@ -158,10 +158,10 @@ CompactionOutcome CompactStickBackup::execute(const CompactStickBackupOptions &o
         outcome.bytesAfter = report.fileSize;
         return outcome;
     }
-    std::string replaceError;
-    if (!replaceArchive(tempPath, options.archivePath, replaceError)) {
+    // Said with the outcome when the drive did not confirm it: replaced all
+    // the same, there is no old one to go back to (#576).
+    if (replaceArchive(tempPath, options.archivePath, outcome.message) == ArchiveReplaced::No) {
         fs::remove(tempPath, ec);
-        outcome.message = replaceError;
         return outcome;
     }
     outcome.status = CompactionOutcome::Status::Compacted;
