@@ -331,6 +331,7 @@ TestCase {
                                           named: ["Peak"], megabytes: 12})
             property var tracksChosen: []
             signal deleteTrackPlanned(var plan)
+            function preparesDeleteQuestion() { return false; }
             function planDeleteTrack(rekordboxPath, enginePath, filePath, title) {
                 calls.push(["planTrack", rekordboxPath, enginePath, filePath, title]);
                 deleteTrackPlanned(Object.assign({filePath: filePath, title: title}, nextTrackPlan));

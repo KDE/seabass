@@ -74,6 +74,7 @@ TestCase {
             function moveInPlaylist() { calls.push("reorder"); return true; }
             function removeFromPlaylist() { calls.push("remove"); return true; }
             function removeTracksFromPlaylist() { calls.push("remove"); return true; }
+            function preparesDeleteQuestion() { return false; }
             function planDeleteTrack(rekordboxPath, enginePath, filePath, title) {
                 calls.push("plan");
                 deleteTrackPlanned({filePath: filePath, title: title, libraries: ["rekordbox"], playlists: [],

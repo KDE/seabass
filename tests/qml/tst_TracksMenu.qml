@@ -64,6 +64,7 @@ TestCase {
                 calls.push("keep places " + tracks.length + " " + playlist + ": " + files(tracks));
             }
             function movesAmong(playlist, tracks) { return Math.min(moves, tracks.length); }
+            function preparesDeleteQuestion() { return false; }
             function planDeleteTrack() { calls.push("delete"); }
             // The files staged to be deleted, and those that go with a playlist.
             property var chosen: []
