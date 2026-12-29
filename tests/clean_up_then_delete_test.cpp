@@ -46,6 +46,7 @@
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
@@ -60,6 +61,7 @@
 #include "progress_wait.hpp"
 #include "scratch_path.hpp"
 #include "unlookable.hpp"
+#include "unread_engine_playlists_fixture.hpp"
 #include "wal_left_behind.hpp"
 
 // Last: its macros clash with sqlcipher_dyn.hpp's constants, as in qml_test_main.cpp.
@@ -1812,6 +1814,99 @@ void changedGroupMarked(const fs::path &scratch)
     std::cout << what << " is listed again, marked and not ticked OK\n";
 }
 
+// #647: the songs in Engine's playlists do not read. Which copy is in more
+// playlists decides between two alike, so no group with a copy in Engine is
+// offered, by the scan or by hand, and the page says why.
+void enginePlaylistsUnreadHeld(const fs::path &scratch)
+{
+    namespace infra = seabass::infrastructure;
+    const std::string what = "a group whose Engine playlists do not read";
+    const fs::path stick = fs::canonical(scratch) / "STICK-playlists-unread";
+    stickWithOneTrack(stick);
+    const std::vector<Pair> pairs = addDuplicates(stick);
+    const QString pioneer = pathToQString(stick / "PIONEER");
+    const std::string engine = pathToUtf8(stick / "Engine Library");
+    // Every added copy in a playlist only Engine has.
+    const std::int64_t list = infra::engine::createEnginePlaylist(engine, std::vector<std::string>{"Only in Engine"});
+    int added = 0;
+    infra::engine::LibdjinteropEngineReader rows(engine);
+    for (const auto &track : seabass::application::ScanLibrary(rows).execute()) {
+        if (track.filePath.find("second copy") != std::string::npos) {
+            infra::engine::insertIntoEnginePlaylistById(engine, list, std::stoll(track.sourceId), std::nullopt);
+            ++added;
+        }
+    }
+    if (added != 3) {
+        fail(what + ": expected three added copies in Engine, got " + std::to_string(added));
+    }
+    const auto scan = [&](const QString &playlist) {
+        auto controller = std::make_unique<CleanupController>();
+        controller->scan(QStringLiteral("rekordbox"), pioneer, playlist);
+        waitIdle(*controller);
+        if (!controller->errorMessage().isEmpty()) {
+            fail(what + ": the scan: " + controller->errorMessage().toStdString());
+        }
+        return controller;
+    };
+    QString first;
+    QString second;
+    {
+        const auto whole = scan({});
+        const auto &plans = whole->plansModel()->plans();
+        if (plans.size() != pairs.size()) {
+            fail(what + ": with the playlists read " + std::to_string(plans.size()) + " groups are offered: "
+                 + whole->audioComparisonNote().toStdString());
+        }
+        first = QString::fromStdString(seabass::domain::rowIdIn(plans.front().survivor, "rekordbox"));
+        second = QString::fromStdString(seabass::domain::rowIdIn(plans.front().toRemove.front(), "rekordbox"));
+    }
+
+    const fs::path mdb = stick / "Engine Library" / "Database2" / "m.db";
+    // A new date, as a library read before is not read again without one.
+    const auto touch = [&mdb](int seconds) {
+        fs::last_write_time(mdb, fs::last_write_time(mdb) + std::chrono::seconds(seconds));
+    };
+    seabass::testing::UnreadEnginePlaylists damage(pathToUtf8(mdb));
+    touch(10);
+    {
+        const auto held = scan({});
+        const QString note = held->audioComparisonNote();
+        if (!held->plansModel()->plans().empty() || held->groupsLeftOut() != static_cast<int>(pairs.size())
+            || !note.contains(QStringLiteral("3 groups of copies are not offered"))
+            || !note.contains(QStringLiteral("playlists of this stick's Engine Library could not be read"))) {
+            fail(what + ": " + std::to_string(held->plansModel()->plans().size()) + " groups offered, "
+                 + std::to_string(held->groupsLeftOut()) + " left out: " + note.toStdString());
+        }
+    }
+    CleanupController byHand;
+    byHand.planManualMerge(QStringLiteral("rekordbox"), pioneer, first, second);
+    waitIdle(byHand);
+    if (!byHand.plansModel()->plans().empty()
+        || !byHand.errorMessage().contains(QStringLiteral("both were left as they are"))
+        || !byHand.errorMessage().contains(QStringLiteral("Engine Library could not be read"))) {
+        fail(what + ": picked by hand, " + std::to_string(byHand.plansModel()->plans().size()) + " planned: "
+             + byHand.errorMessage().toStdString());
+    }
+    std::cout << what << ": not offered, nor planned by hand OK\n";
+    // Narrowed to the playlist only Engine has, nothing is found to hold: said
+    // all the same.
+    {
+        const auto narrowed = scan(QStringLiteral("Only in Engine"));
+        if (!narrowed->plansModel()->plans().empty()
+            || !narrowed->audioComparisonNote().contains(QStringLiteral("missing from this list"))) {
+            fail(what + ": narrowed to its playlist: " + narrowed->audioComparisonNote().toStdString());
+        }
+    }
+    // Read again with no new date: the unread one was not kept.
+    damage.putBack();
+    const auto again = scan({});
+    if (again->plansModel()->plans().size() != pairs.size()) {
+        fail(what + ": the playlists read again, and " + std::to_string(again->plansModel()->plans().size())
+             + " groups are offered: " + again->audioComparisonNote().toStdString());
+    }
+    std::cout << what << ": offered once they read OK\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -2124,5 +2219,6 @@ int main(int argc, char **argv)
     strandingGroupIsTold(scratch);
     deadKeptRowInPlusRefused(scratch);
     changedGroupMarked(scratch);
+    enginePlaylistsUnreadHeld(scratch);
     return EXIT_SUCCESS;
 }

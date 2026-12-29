@@ -925,6 +925,15 @@ QString shownOnStick(const QString &catalogPath, const std::string &file)
     return QString::fromStdString(onStick).mid(onStick.starts_with('/') ? 1 : 0);
 }
 
+// Whether Engine lists the file: with its playlists unread, how many of them
+// it is in is not known then (#647).
+bool listedByEngine(const domain::Track &t)
+{
+    return t.format == "engine"
+        || std::any_of(t.catalogRows.begin(), t.catalogRows.end(),
+                       [](const domain::CatalogRowRef &row) { return row.format == "engine"; });
+}
+
 CleanupTaskResult runRescanTask(QString format, QString path, QString playlistName, QString searchQuery,
                                  std::shared_ptr<QtProgressReporter> reporter,
                                 application::CancellationToken cancel)
@@ -984,6 +993,7 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
             // Whether or not anything could be grouped: an unread library
             // may hold copies the list then lacks.
             result.catalogsUnread = stickCatalogs.failed;
+            result.enginePlaylistsUnread = stickCatalogs.enginePlaylistsUnread;
         }
         // Of the whole library, before a playlist or a search narrows it
         // (#438).
@@ -1129,6 +1139,15 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
                                   << QString::fromStdString(spelled->artist) << "): the libraries spell"
                                   << QString::fromStdString(spelled->filePath) << "in different ways";
                 continue;
+            }
+            // Nor one with a copy in Engine when its playlists did not read
+            // (#647): of two alike, the one in more playlists is kept.
+            if (!result.enginePlaylistsUnread.empty()) {
+                const auto inEngine = std::find_if(group.tracks.begin(), group.tracks.end(), listedByEngine);
+                if (inEngine != group.tracks.end()) {
+                    result.playlistsHeld.push_back(*inEngine);
+                    continue;
+                }
             }
             auto plan = domain::DuplicateCleanupPlanner::plan(group);
             if (plan.toRemove.empty()) {
@@ -1329,6 +1348,13 @@ CleanupTaskResult runManualMergeTask(QString format, QString path, QString sourc
             result.errorMessage = "The library entries on this stick spell a file name of these tracks in different "
                                   "ways, and Seabass cannot tell that every spelling leads to the same file. They were "
                                   "left as they are.";
+            return result;
+        }
+
+        if (!stickCatalogs.enginePlaylistsUnread.empty() && (listedByEngine(*trackA) || listedByEngine(*trackB))) {
+            result.errorMessage = enginePlaylistsUnreadMessage(
+                stickCatalogs.enginePlaylistsUnread,
+                QStringLiteral("which of these tracks is in more of them is not known and both were left as they are"));
             return result;
         }
 
@@ -1852,6 +1878,21 @@ void CleanupController::onRescanFinished(CleanupTaskResult &&result)
         }
         m_audioComparisonNote += spellingHeldText(result.spellingHeld);
     }
+    // Narrowed to a playlist, copies that only Engine has in it are not found
+    // at all, so it is said with no group held too.
+    if (!result.playlistsHeld.empty() || (!result.enginePlaylistsUnread.empty() && !m_playlistName.isEmpty())) {
+        if (!m_audioComparisonNote.isEmpty()) {
+            m_audioComparisonNote += QLatin1Char(' ');
+        }
+        if (!result.playlistsHeld.empty()) {
+            m_audioComparisonNote += groupsNotOfferedText(result.playlistsHeld) + QStringLiteral(". ");
+        }
+        m_audioComparisonNote += enginePlaylistsUnreadMessage(
+            result.enginePlaylistsUnread,
+            result.playlistsHeld.empty()
+                ? QStringLiteral("copies that only Engine has in this playlist are missing from this list")
+                : QStringLiteral("which copy is in more of them, and is the one to keep, is not known"));
+    }
     if (!result.missingHeld.empty()) {
         if (!m_audioComparisonNote.isEmpty()) {
             m_audioComparisonNote += QLatin1Char(' ');
@@ -1891,7 +1932,8 @@ void CleanupController::onRescanFinished(CleanupTaskResult &&result)
                               QString::fromStdString(onStick).mid(onStick.starts_with('/') ? 1 : 0));
     }
     m_groupsLeftOut = static_cast<int>(result.unreadCues.size() + result.unreadPaths.size()
-                                       + result.spellingHeld.size() + result.missingHeld.size()
+                                       + result.spellingHeld.size() + result.playlistsHeld.size()
+                                       + result.missingHeld.size()
                                        + result.unreadableKeptHeld.size() + result.nameHeld.size() + result.keptRowHeld.size()
                                        + result.strandingHeld.size());
     m_model.setPlans(std::move(result.plans));

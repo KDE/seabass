@@ -329,6 +329,10 @@ struct CleanupTaskResult
     // Of each group held back for how its file name is spelled, the row that
     // showed it (#434).
     std::vector<domain::Track> spellingHeld;
+    // Of each group held back because the songs in Engine's playlists did not
+    // read (#647), a copy Engine lists; and why they did not read.
+    std::vector<domain::Track> playlistsHeld;
+    std::string enginePlaylistsUnread;
     // Of each group held back for the copy it would keep, that copy: its file
     // is not there, or could not be read (keptCopyFile(), #434).
     // With #438, a missing file of the kept copy is planned around where it
