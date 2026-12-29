@@ -1313,7 +1313,8 @@ void keptFileGoneBeforeSave(const fs::path &scratch, bool byHand)
 }
 
 // #438: every file the libraries on the stick name is planted, so that a
-// missing file is one of a few, not most of the library.
+// missing file is one of a few, not most of the library. Small ones: they
+// hold no length to find, and each scan searches all of every file for it.
 void plantEveryListedFile(const fs::path &stick)
 {
     seabass::infrastructure::rekordbox::KaitaiRekordboxReader rekordbox(pathToUtf8(stick / "PIONEER"));
@@ -1324,7 +1325,7 @@ void plantEveryListedFile(const fs::path &stick)
             const fs::path file = pathFromUtf8(track.filePath);
             if (!track.filePath.empty() && !fs::exists(file)) {
                 fs::create_directories(file.parent_path());
-                plant(file, 4000000);
+                plant(file, 1000);
             }
         }
     }
