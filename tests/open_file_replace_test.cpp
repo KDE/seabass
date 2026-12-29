@@ -1319,6 +1319,35 @@ int main()
             }
         }
     }
+    // The undo's watch over a song (#585): whether it is open is asked before
+    // the look at its time, so what was written as it was let go of shows.
+    for (const When when : {When::AfterALook, When::BeforeAQuestion}) {
+        const Stick stick("let_go_between_song");
+        const fs::path song = stick.root / "Contents" / "Song.mp3";
+        fs::create_directories(song.parent_path());
+        write(song, "as it was");
+        LetsGoBetween other(song, when, 1, "theirs !!");
+        infrastructure::LibraryWatch watch([] { return false; });
+        watch.look(pathToUtf8(song));
+        other.open();
+        std::string why;
+        const auto may = watch.mayReplace(pathToUtf8(song), why);
+        check(other.letGo() && read(song) == "theirs !!" && may != infrastructure::MayReplace::Yes,
+              at(when, 1) + ", the undo's watch over a song: not replaced");
+    }
+    {
+        // A library is never opened shared with nobody for it: Engine DJ
+        // could open it read-only in that instant (#520).
+        const Stick stick("watched_library");
+        fs::last_write_time(stick.db, fs::file_time_type::clock::now() - 1h);
+        const std::uint64_t before = infrastructure::opensWithoutSharing();
+        infrastructure::LibraryWatch watch([] { return false; });
+        watch.look(pathToUtf8(stick.db));
+        std::string why;
+        const auto may = watch.mayReplace(pathToUtf8(stick.db), why);
+        check(may == infrastructure::MayReplace::Yes && infrastructure::opensWithoutSharing() == before,
+              "the undo's watch over a library: asked without an open shared with nobody " + why);
+    }
     {
         // A write that waits and has only the size and time to go by: a
         // library file, and one that is none.
