@@ -763,6 +763,19 @@ TestCase {
         compare(page.controller.lastRestore, null, "nothing is restored onto a drive nobody looked at");
     }
 
+    // What the dialog says is held as it opens, before it is answered.
+    function test_confirmationHoldsWhatItSays() {
+        const page = makePage([makeDisk({hasDjLibrary: true})]);
+        let held = 0;
+        page.controller.confirming = function() { held += 1; };
+        const dialog = findChild(page, "confirmDialog");
+        dialog.open();
+        tryVerify(function() { return dialog.visible; });
+        compare(held, 1);
+        compare(findChild(page, "confirmField").text, "", "the dialog's own start still runs");
+        dialog.close();
+    }
+
     // Files came onto the drive after the number was confirmed: the dialog
     // comes back by itself, says so, and needs the name typed again (#631).
     function test_confirmAgainOpensTheDialogAndSaysWhy() {

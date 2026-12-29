@@ -170,6 +170,10 @@ public:
     // (same size and time as in the backup), not only after read errors
     // on this stick (#407).
     Q_INVOKABLE void restore(const QString &targetRoot, bool exact, bool checkEveryFile = false);
+    // The confirmation opens: what it says of the drive now is what the next
+    // restore() goes by, whatever is at that place, or counted there, by the
+    // time it is answered (#631).
+    Q_INVOKABLE void confirming();
     // Why a restore of the chosen backup onto `targetRoot` may not start
     // now because a Clone or an Update copies from a stick it touches
     // (#342): the stick restored to, the stick the backup lies on, or the
@@ -325,6 +329,14 @@ private:
     // What an exact restore would remove from that drive, as the preview
     // counted it: what the person confirms (#631).
     application::RestoreExtras m_previewExtras;
+    // Both, as the open confirmation says them (confirming()).
+    struct Confirmed
+    {
+        QString identifier;
+        application::StickIdentity target;
+        application::RestoreExtras extras;
+    };
+    std::optional<Confirmed> m_confirmed;
     // The drive the next preview is followed by confirmAgain() for.
     QString m_confirmAgainFor;
     DirectWriteHold m_writeHold;

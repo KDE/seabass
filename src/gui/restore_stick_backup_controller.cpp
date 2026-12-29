@@ -723,11 +723,20 @@ QString RestoreStickBackupController::copyRefusal(const QString &targetRoot) con
                                : registry->copyRunningRefusal(archiveId, QString(), QStringLiteral("restoreBackupOf"));
 }
 
+void RestoreStickBackupController::confirming()
+{
+    m_confirmed = Confirmed{m_analyzedTargetIdentifier, m_analyzedTarget, m_previewExtras};
+}
+
 void RestoreStickBackupController::restore(const QString &targetRoot, bool exact, bool checkEveryFile)
 {
     m_confirmAgainFor.clear();
     const bool carryOnRun = m_carryOnAsked;
     m_carryOnAsked = false;
+    // Without a confirmation (a Carry On): as the drive was looked at last.
+    const Confirmed asSeen{m_analyzedTargetIdentifier, m_analyzedTarget, m_previewExtras};
+    const std::optional<Confirmed> inDialog = std::exchange(m_confirmed, std::nullopt);
+    const Confirmed confirmed = inDialog && !carryOnRun ? *inDialog : asSeen;
     // A Carry On refused before it began wrote nothing: the offer is back,
     // and the user can press it again (#232).
     const auto keepCarryOnOffer = [this, carryOnRun] {
@@ -765,7 +774,7 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     {
         const QString identifierNow = QString::fromStdString(
             infrastructure::system::readStickHardwareInfo(targetRoot.toStdString(), std::string()).stickIdentifier);
-        const bool sameDrive = targetRoot == m_analyzedTargetRoot && identifierNow == m_analyzedTargetIdentifier;
+        const bool sameDrive = targetRoot == m_analyzedTargetRoot && identifierNow == confirmed.identifier;
         if (!sameDrive) {
             keepCarryOnOffer();
             emit targetChangedSinceAnalysis(targetRoot);
@@ -797,13 +806,13 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
                                           // still a Carry On, and the look for
                                           // changes made meanwhile runs again.
                                           [this, targetRoot, exact, checkEveryFile, carryOnRun,
-                                           confirmed = m_previewExtras] {
+                                           confirmed] {
                                               if (carryOnRun) {
                                                   carryOn();
                                               } else {
                                                   // What was confirmed, also when the
                                                   // drive was looked at again since (#631).
-                                                  m_previewExtras = confirmed;
+                                                  m_confirmed = confirmed;
                                                   restore(targetRoot, exact, checkEveryFile);
                                               }
                                           },
@@ -889,7 +898,7 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
         options.removableExtras = std::set<std::string>(atStop.begin(), atStop.end());
         options.removableExtraStamps = m_extraStampsAtStop;
     } else if (exact) {
-        options.confirmedExtras = m_previewExtras;
+        options.confirmedExtras = confirmed.extras;
     }
     // The check reads the target the restore has just written, which every
     // other reader keeps off until the restore is done (#342).
@@ -914,7 +923,7 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     // The writing takes a while, and so does the comparing before it: asked
     // on the worker, of the system itself. Of a drive that is gone the
     // restore itself says so (lookAtTarget()).
-    options.targetRefusal = [picked = m_analyzedTarget,
+    options.targetRefusal = [picked = confirmed.target,
                              targetRoot, label = QString::fromStdString(options.targetLabel)] {
         return targetRefusal(picked, EditSessionRegistry::freshStickIdentityAt(targetRoot), label, TargetPickedIn::DriveList)
             .toStdString();
