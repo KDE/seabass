@@ -1384,10 +1384,14 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverOtherLibraries(Sav
             if (m_keepWrittenTimes) {
                 return ChangeOutcome::failure(
                     QStringLiteral("it would first %1, and %2 there uses %3 too. That library was not part of "
-                                   "that save, so it could be left without %4. Nothing was changed. To keep the stick as it "
-                                   "is now, discard your changes")
+                                   "that save, so it could be left without %4. Nothing was changed. ")
                         .arg(what, library.name, one ? QStringLiteral("it") : QStringLiteral("them"),
-                             one ? QStringLiteral("its file") : QStringLiteral("their files")));
+                             one ? QStringLiteral("its file") : QStringLiteral("their files"))
+                    + (!listedMoved.empty() && noteUnread
+                           ? QStringLiteral("Seabass could not read its note of which libraries knew that place before the save, so "
+                                            "this may be one of them. Close any other program that uses the stick, then press Carry "
+                                            "On again. If that does not help, discard your changes: the stick then stays as it is now")
+                           : QStringLiteral("To keep the stick as it is now, discard your changes")));
             }
             QString next;
             if (!listed.empty()) {

@@ -2003,6 +2003,14 @@ int main(int argc, char **argv)
             const bool noteRefused = told("the note can't be read", unread, unread.undoOtherLibrary && stays()
                 && unread.error.contains(QStringLiteral("could not read its note")));
             assert(noteRefused);
+            const auto putBack = std::make_shared<RestoreBackupsChange>(backups);
+            putBack->keepWrittenTimes();
+            const SaveLoopResult carryOn = save({putBack}, pathToQString(f.pioneer), {});
+            const bool carryOnRefused = told("the note can't be read, Carry On", carryOn, carryOn.undoOtherLibrary && stays()
+                && carryOn.error.contains(QStringLiteral("could not read its note"))
+                && carryOn.error.contains(QStringLiteral("then press Carry On again"))
+                && carryOn.error.contains(QStringLiteral("discard your changes")));
+            assert(carryOnRefused);
         }
         const SaveLoopResult reads = undo(backups);
         const bool readsGoes = told("the note reads again", reads, reads.error.isEmpty() && went());
