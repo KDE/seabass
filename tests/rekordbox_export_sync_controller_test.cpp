@@ -6301,7 +6301,31 @@ void testMyTagsSaved(const fs::path &fixture)
     assert(included(controller, rowOf(renamed)) && "the rename comes along");
     controller.setIncluded(rowOf(renamed), false);
     assert(controller.checkedCount() == 0 && "and takes the new one with it");
+
+    // The rename left out: the new one says what it waits for, and there is
+    // nothing to tick until that is shown again.
+    controller.setKeptOut(rowOf(renamed), true);
+    assert(seabass::tests::waitUntil([&] { return sessionOf(stick)->dirty(); }));
+    saveAndWait(sessionOf(stick), controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
+    assert(controller.errorMessage().isEmpty() && controller.keptOutCount() == 2);
+    assert(rowOf(renamed) < 0 && rowOf(ticked) < 0);
+    const int waiting = rowOf(d::waitingTagItemKey(ticked));
+    assert(waiting >= 0);
+    {
+        const auto &row = rowsOf(controller)[static_cast<std::size_t>(waiting)];
+        assert(row.section == Section::Conflicts && !row.included && row.title == "My Tags/Ca01x/Ta18x");
+        assert(row.header.reasonText
+               == "Waits for the change of name of \"Ta18x\" to \"Deep1\", which you left out. Show it again to add this My Tag");
+    }
+    controller.setIncluded(waiting, true);
+    controller.resolveConflict(waiting, true);
+    QTest::qWait(50);
+    assert(controller.checkedCount() == 0 && controller.stagedCount() == 0 && !sessionOf(stick)->dirty());
+    controller.showKeptOut();
+    waitUntilIdle(controller);
+    assert(rowOf(d::waitingTagItemKey(ticked)) < 0 && rowOf(ticked) >= 0 && rowOf(renamed) >= 0);
     controller.setIncluded(rowOf(ticked), true);
+    assert(included(controller, rowOf(renamed)) && "shown again it comes along");
     saveTicked(2);
     const auto tracksIn = [&](const std::string &title) {
         return testing::sqlScalar(stick.db, "SELECT count(*) FROM PlaylistEntity WHERE listId IN (SELECT id FROM Playlist "

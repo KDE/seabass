@@ -18,6 +18,7 @@
 //  7. a tag the player no longer has: asked; the whole folder: one question
 //  8. tags that did not read, a vocabulary the two files do not agree on
 //  9. declined, and changed since
+//  9b. what needs one that is left out waits, and says for what
 // 10. what the ticked rows write
 // 11. what is recorded of a difference that stays
 // 12. the three real exports, through application::engineTagInput()
@@ -798,6 +799,82 @@ void declinedBefore()
     require(stick.plan().declinedBefore == 1 && stick.plan().keptOut.empty(), "9: an answer");
 }
 
+// What needs the name of a row left out says so, and has nothing to tick.
+void waitsForOneLeftOut()
+{
+    const auto leaveOut = [](Stick &stick, const std::string &key) {
+        const auto proposal = stick.plan();
+        for (const TagEdit &edit : proposal.tags) {
+            if (edit.header.key == key) {
+                stick.declined[key] = edit.header.rekordboxState;
+            }
+        }
+        for (const auto &question : proposal.conflicts) {
+            if (question.header.key == key) {
+                stick.declined[key] = question.header.rekordboxState;
+            }
+        }
+        require(stick.declined.contains(key), "9b: it is there to be left out: " + key);
+        stick.record();
+    };
+    const auto waits = [](const Stick &stick, const std::vector<std::pair<MyTagName, std::string>> &rows, const std::string &what) {
+        const auto proposal = stick.plan();
+        require(proposal.tags.empty() && proposal.conflicts.size() == rows.size() && proposal.declinedBefore == 1, "9b: " + what);
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            const auto &row = proposal.conflicts[i];
+            require(row.pathKey == tagShown(rows[i].first) && row.header.reasonText == rows[i].second
+                        && row.rekordboxChoice.empty() && row.engineChoice.empty() && isTagItemKey(row.header.key),
+                    "9b: " + what + ": " + row.pathKey + ": " + row.header.reasonText);
+        }
+    };
+    const MyTagName deep{"Genre", "Deep"};
+    Stick stick = synced();
+    stick.tags[10].second = "Deep";
+    stick.tags[30] = {1, "House"};
+    stick.rekordbox["c"] = {30};
+    leaveOut(stick, tagItemKey(deep));
+    waits(stick, {{House, "Waits for the change of name of \"House\" to \"Deep\", which you left out. Show it again to add this My Tag"}},
+          "a new one under the old name");
+    stick.record();
+    require(stick.plan().conflicts.size() == 1, "9b: and still after another save");
+    stick.declined.clear();
+    require(stick.plan().tags.size() == 2 && stick.plan().conflicts.empty(), "9b: shown again: two rows to tick");
+
+    // A chain: what waits holds up the next.
+    stick = synced();
+    stick.tags[10].second = "Techno";
+    stick.tags[11].second = "Trance";
+    stick.tags[30] = {1, "House"};
+    stick.rekordbox["c"] = {30};
+    leaveOut(stick, tagItemKey({"Genre", "Trance"}));
+    const std::string trance = "Waits for the change of name of \"Techno\" to \"Trance\", which you left out. Show it again to ";
+    waits(stick, {{Techno, trance + "change this one too"}, {House, trance + "add this My Tag"}}, "a chain");
+
+    // A category; what goes along with it only is there to tick.
+    stick = synced();
+    stick.categories = {{1, "Style"}, {2, "Mood"}, {3, "Genre"}};
+    stick.tags[30] = {3, "Trance"};
+    stick.rekordbox["c"] = {30};
+    leaveOut(stick, tagCategoryItemKey("Genre"));
+    waits(stick, {{{"Genre", "Trance"},
+                   "Waits for the change of name of the category \"Genre\" to \"Style\", which you left out. Show it again to add this My Tag"}},
+          "a new category");
+    stick.rekordbox["c"] = {10};
+    require(stick.plan().tags.size() == 1 && stick.plan().conflicts.empty() && stick.work(stick.plan()),
+            "9b: a tag in it goes in under Engine's name");
+
+    // A question answered with Engine's side is not shown again.
+    stick = synced();
+    stick.engine[House].insert("c");
+    stick.tags.erase(10);
+    stick.tags[11].second = "House";
+    stick.rekordbox = {{"a", {}}, {"b", {11}}, {"c", {}}};
+    leaveOut(stick, deletedTagItemKey(House));
+    waits(stick, {{House, "Waits for the deletion of \"House\", which you decided against. To have this in Engine, give this My Tag "
+                          "another name in rekordbox"}},
+          "a playlist kept");
+}
+
 void written()
 {
     Stick stick;
@@ -973,6 +1050,7 @@ int main(int argc, char **argv)
     lostOnThePlayer();
     notRead();
     declinedBefore();
+    waitsForOneLeftOut();
     written();
     recordedOfWhatStays();
     realExports(pathFromUtf8(argv[1]));

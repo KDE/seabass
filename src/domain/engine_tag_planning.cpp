@@ -154,9 +154,14 @@ std::string tagCategoryItemKey(const std::string &categoryInEngine)
     return "tags:" + categoryInEngine;
 }
 
+std::string waitingTagItemKey(const std::string &key)
+{
+    return "tag-waits:" + key;
+}
+
 bool isTagItemKey(const std::string &key)
 {
-    return key.starts_with("tag:") || key.starts_with("tags:") || key.starts_with("tag-deleted:")
+    return key.starts_with("tag:") || key.starts_with("tags:") || key.starts_with("tag-deleted:") || key.starts_with("tag-waits:")
         || key == TagFolderItemKey;
 }
 
@@ -395,6 +400,7 @@ public:
             offer(std::move(m_folder), true, m_noTagsLeft ? "Delete them from Engine" : "Make it again in Engine",
                   m_noTagsLeft ? "Keep them in Engine" : "Leave it out");
         }
+        holdWhatWaits();
         if (unread > 0) {
             EngineOwnItem own;
             own.header.key = "tag-kept:unread";
@@ -482,6 +488,7 @@ private:
             edit.header.reasonText = "rekordbox renamed this My Tag category";
             if (m_lists.categories.contains(now)) {
                 edit.header.dependsOn.push_back(tagCategoryItemKey(now));
+                m_needsName[edit.header.key].push_back(tagCategoryItemKey(now));
             }
             offer(std::move(edit), m_input.recorded.interrupted, "Rename it in Engine", "Keep Engine's name");
         }
@@ -510,6 +517,7 @@ private:
         }
         if (edit.make || edit.renamedFrom) {
             const auto need = [&](std::string key) {
+                m_needsName[edit.header.key].push_back(key);
                 auto &needs = edit.header.dependsOn;
                 if (std::find(needs.begin(), needs.end(), key) == needs.end()) {
                     needs.push_back(std::move(key));
@@ -523,7 +531,7 @@ private:
                 }
             }
             // Nor into a folder that is another category's.
-            if (!alongWithIt && m_categoryRows.contains(tag.category)) {
+            if (m_categoryRows.contains(tag.category)) {
                 need(tagCategoryItemKey(tag.category));
             }
         }
@@ -658,6 +666,7 @@ private:
             if (!ask) {
                 m_proposal.keptOut.push_back(edit.header.key);
             }
+            m_leftOut.emplace(edit.header.key, LeftOut{whatItDoes(edit), edit.category, !ask});
             return;
         }
         edit.header.checkedByDefault = true;
@@ -675,6 +684,88 @@ private:
         m_proposal.conflicts.push_back(std::move(question));
     }
 
+    // A change of name or a deletion, as the row that waits for it names it.
+    static std::string whatItDoes(const TagEdit &edit)
+    {
+        const auto quoted = [](const std::string &name) { return "\"" + name + "\""; };
+        if (edit.deletes) {
+            return "the deletion of " + quoted(edit.tag.name);
+        }
+        if (!edit.renamedFrom) {
+            return "the change to " + quoted(edit.tag.name);
+        }
+        const MyTagName &was = *edit.renamedFrom;
+        if (edit.category) {
+            return "the change of name of the category " + quoted(was.category) + " to " + quoted(edit.tag.category);
+        }
+        return was.category == edit.tag.category
+            ? "the change of name of " + quoted(was.name) + " to " + quoted(edit.tag.name)
+            : "the move of " + quoted(was.category + "/" + was.name) + " to " + quoted(edit.tag.category + "/" + edit.tag.name);
+    }
+
+    // A row whose name is still another's, by a row left out, would do nothing
+    // when ticked: it says what it waits for instead, with nothing to tick.
+    void holdWhatWaits()
+    {
+        std::map<std::string, LeftOut> waits = m_leftOut;
+        const auto held = [&](const TagEdit &edit) -> std::optional<EngineUpdateConflict> {
+            const auto needs = m_needsName.find(edit.header.key);
+            if (needs == m_needsName.end()) {
+                return std::nullopt;
+            }
+            for (const std::string &key : needs->second) {
+                const auto found = waits.find(key);
+                if (found == waits.end()) {
+                    continue;
+                }
+                const LeftOut cause = found->second;
+                waits.emplace(edit.header.key, cause);
+                EngineUpdateConflict refusal;
+                refusal.header.key = waitingTagItemKey(edit.header.key);
+                refusal.header.conflict = true;
+                refusal.header.reason = edit.header.reason;
+                refusal.header.rekordboxState = edit.header.rekordboxState;
+                refusal.header.reasonText = "Waits for " + cause.what
+                    + (cause.canBeShown
+                           ? std::string(", which you left out. Show it again to ") + (edit.make ? "add this My Tag" : "change this one too")
+                           : ", which you decided against. To have this in Engine, give "
+                               + std::string(edit.category ? "this category" : cause.category ? "the category of this My Tag" : "this My Tag")
+                               + " another name in rekordbox");
+                refusal.pathKey = tagShown(edit.tag);
+                return refusal;
+            }
+            return std::nullopt;
+        };
+        // One that waits holds up what needs its name in turn.
+        for (bool again = !waits.empty(); again;) {
+            again = false;
+            for (auto edit = m_proposal.tags.begin(); edit != m_proposal.tags.end();) {
+                if (auto refusal = held(*edit)) {
+                    m_proposal.conflicts.push_back(std::move(*refusal));
+                    edit = m_proposal.tags.erase(edit);
+                    again = true;
+                } else {
+                    ++edit;
+                }
+            }
+            for (EngineUpdateConflict &question : m_proposal.conflicts) {
+                const auto *edit = question.rekordboxChoice.empty() ? nullptr : std::get_if<TagEdit>(&question.rekordboxChoice.front());
+                if (auto refusal = edit != nullptr ? held(*edit) : std::nullopt) {
+                    question = std::move(*refusal);
+                    again = true;
+                }
+            }
+        }
+    }
+
+    // A row not offered, for the DJ said no to it.
+    struct LeftOut
+    {
+        std::string what;
+        bool category = false;
+        bool canBeShown = false;  // "Leave Out"; a question's answer is not shown again
+    };
+
     const TagPlanInput &m_input;
     EngineUpdateProposal &m_proposal;
     const std::map<std::string, std::string> &m_declined;
@@ -684,6 +775,9 @@ private:
     std::set<std::int64_t> m_files;  // Engine's rows of rekordbox's tracks
     std::map<MyTagName, Row> m_rows;
     std::map<std::string, std::string> m_categoryRows;  // renamed as a whole, old name to new
+    // By a row's key: the rows that free the name or the folder it takes.
+    std::map<std::string, std::vector<std::string>> m_needsName;
+    std::map<std::string, LeftOut> m_leftOut;  // by the row's key
     bool m_folderLost = false;  // the record has tags, Engine no tag's playlist
     bool m_noTagsLeft = false;  // the other way round: rekordbox has no tag at all
     TagEdit m_folder;

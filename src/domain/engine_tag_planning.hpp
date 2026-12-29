@@ -134,6 +134,10 @@ std::string tagItemKey(const MyTagName &tag);
 std::string tagCategoryItemKey(const std::string &categoryInEngine);
 std::string deletedTagItemKey(const MyTagName &tag);
 inline constexpr const char *TagFolderItemKey = "tag-folder:";
+// The row that stands for the one of `key` while what it needs is left out: a
+// refusal. Not under `key`, or what only goes along with that row would wait
+// as well.
+std::string waitingTagItemKey(const std::string &key);
 bool isTagItemKey(const std::string &key);
 
 // "My Tags/Genre/House", where Engine shows it, and what a row does there:
