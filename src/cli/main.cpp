@@ -2910,7 +2910,8 @@ static void requireNoNewFailures(const std::vector<seabass::application::BeatGri
 // there noted absent) before the first byte changes. The ledger lines of
 // the tracks whose analysis is the player's again are taken out.
 int runEngineAnalysisWayBack(const seabass::application::BeatGridCopyPlan &plan, const std::string &stickRoot,
-                             const std::string &enginePath, bool restore, bool dryRun, bool autoMode, bool force,
+                             const std::string &enginePath, const seabass::infrastructure::paths::FolderIdentity &engineAtRead,
+                             bool restore, bool dryRun, bool autoMode, bool force,
                              bool overwrite, const seabass::infrastructure::local::BeatGridLedger &ledger,
                              const std::string &ledgerError)
 {
@@ -3048,7 +3049,6 @@ int runEngineAnalysisWayBack(const seabass::application::BeatGridCopyPlan &plan,
         Console::info("nothing would be changed: no changes made.");
         return previewFailed > 0 ? 1 : 0;
     }
-    const auto libraryAtPrompt = libraryAtRead(enginePath);
     if (!autoMode
         && !Console::confirm(std::string(restore ? "\nPut Engine's analysis back for the "
                                                  : "\nMark for the player's analysis the ")
@@ -3082,7 +3082,7 @@ int runEngineAnalysisWayBack(const seabass::application::BeatGridCopyPlan &plan,
         backupStore.holdRootAsGiven();  // the root the user named on the command line (#308)
         log.holdRootAsGiven();
         const auto rootHeld = seabass::infrastructure::paths::folderIdentityOf(root);
-        requireLibraryFolderThere(enginePath, libraryAtPrompt);
+        requireLibraryFolderThere(enginePath, engineAtRead);
         auto stickLocks = seabass::infrastructure::backup::acquireStickLocks(
             {seabass::infrastructure::backup::backupDirForCatalogPath(enginePath)});
         // Should the run's backup record turn out to end in a torn append
@@ -3198,6 +3198,8 @@ int runCopyBeatGridsCommand(const std::optional<std::string> &rekordboxPathArg,
     std::vector<Track> rekordboxTracks;
     std::vector<Track> engineTracks;
     const std::string engineDbFile = seabass::pathToUtf8(seabass::pathFromUtf8(enginePath) / "Database2" / "m.db");
+    // Before the reading: a stick exchanged while it is read is another one, too (#626).
+    const auto engineAtRead = libraryAtRead(enginePath);
     try {
         rekordboxTracks = scanPath(std::make_unique<seabass::infrastructure::rekordbox::KaitaiRekordboxReader>(rekordboxPath),
                                    rekordboxPath);
@@ -3283,7 +3285,7 @@ int runCopyBeatGridsCommand(const std::optional<std::string> &rekordboxPathArg,
         return 0;
     }
     if (analysisArgs.restoreEngineAnalysis || analysisArgs.letPlayerAnalyse) {
-        return runEngineAnalysisWayBack(plan, stickRoot, enginePath, analysisArgs.restoreEngineAnalysis, dryRun, autoMode,
+        return runEngineAnalysisWayBack(plan, stickRoot, enginePath, engineAtRead, analysisArgs.restoreEngineAnalysis, dryRun, autoMode,
                                         force, overwriteEngineEdits, ledger, ledgerError);
     }
     Console::info("");
@@ -3531,7 +3533,6 @@ int runCopyBeatGridsCommand(const std::optional<std::string> &rekordboxPathArg,
         return preview.grids.failed > 0 ? 1 : 0;
     }
 
-    const auto libraryAtPrompt = libraryAtRead(enginePath);
     const bool apply = autoMode
                        || Console::confirm(std::string(waveforms ? "\nCopy rekordbox's analysis to the "
                                                                  : "\nCopy rekordbox's beat grid to the ")
@@ -3554,7 +3555,7 @@ int runCopyBeatGridsCommand(const std::optional<std::string> &rekordboxPathArg,
         backupStore.holdRootAsGiven();  // the root the user named on the command line (#308)
         log.holdRootAsGiven();
         const auto rootHeld = seabass::infrastructure::paths::folderIdentityOf(seabass::pathFromUtf8(stickRoot));
-        requireLibraryFolderThere(enginePath, libraryAtPrompt);
+        requireLibraryFolderThere(enginePath, engineAtRead);
         auto stickLocks = seabass::infrastructure::backup::acquireStickLocks(
             {seabass::infrastructure::backup::backupDirForCatalogPath(enginePath)});
         // Should the run's backup record turn out to end in a torn append
