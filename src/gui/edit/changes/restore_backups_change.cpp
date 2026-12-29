@@ -1515,8 +1515,9 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
                 // By what it is; the paths are in the log.
                 ctx.log().record("undo: stopped at backup " + at.toStdString() + ": " + store.lastRestoreError());
                 return ChangeOutcome::failure((m_keepWrittenTimes ? QString() : QStringLiteral("Undo Last Save stopped: "))
-                                              + QStringLiteral("%1 could not be put back: %2.%3%4")
+                                              + QStringLiteral("%1 could not be %2: %3.%4%5")
                                                   .arg(namedOnStick({unwritten->file}, root),
+                                                       unwritten->toRemove ? QStringLiteral("removed") : QStringLiteral("put back"),
                                                        QString::fromStdString(unwritten->why), keptNothing,
                                                        m_keepWrittenTimes ? QString()
                                                            : unwritten->couldNotLook ? QString(TryAgainSoon)

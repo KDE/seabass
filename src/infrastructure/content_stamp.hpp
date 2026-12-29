@@ -37,9 +37,9 @@ namespace seabass::infrastructure
 // the same content is the same.
 //
 // Left open: a write in the same step while the question's own read runs, if
-// the step isn't over by its end, or between that and the replace; and one
-// by a program that had the file open with no sharing at the first look,
-// where only size and time tell.
+// the step isn't over by its end, or between that and the replace or the
+// removal; and one by a program that had the file open with no sharing at the
+// first look, where only size and time tell.
 //
 // Held is taken for Same by the callers that only note what a file held
 // (SaveContext's sinceNoted() and its wait watch): the replace itself still

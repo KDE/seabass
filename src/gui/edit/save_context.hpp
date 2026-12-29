@@ -1256,7 +1256,8 @@ private:
     // Whether noteOnlyWhereFree() noted `path`.
     bool isOnlyWhereFree(const std::string &path) const;
     // Before every try of putBack()'s to remove `path`, which this save
-    // created. Changed where another program did, or, with `anothers` set,
+    // created, if it is only where free or its library has a scratch copy:
+    // of any other file this can't tell. Changed where another program did, or, with `anothers` set,
     // where a file in such a place is not this save's.
     infrastructure::MayReplace mayRemoveOwn(const std::string &path, bool &anothers);
     bool m_everyWriteIsTold = false;

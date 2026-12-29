@@ -371,7 +371,7 @@ infrastructure::MayReplace SaveContext::mayRemoveOwn(const std::string &path, bo
 {
     using infrastructure::MayReplace;
     if (!isOnlyWhereFree(path)) {
-        return mayReplace(path);
+        return mayReplace(path);  // by the scratch copy
     }
     // Who has it open is asked before the look: on FAT and exFAT under
     // Windows its time moves only as that program lets go (#577).
@@ -3491,8 +3491,14 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
                     std::string failure;
                     bool anothers = false;
                     // Asked before every try: another program may write the
-                    // file while Seabass waits for it (#577).
-                    if (!infrastructure::removeWhileOpen(it->original, failure, [&] { return mayRemoveOwn(it->original, anothers); })) {
+                    // file while Seabass waits for it (#577). With nothing
+                    // here to ask by, its size and time say it.
+                    std::function<infrastructure::MayReplace()> mayRemove;
+                    if (isOnlyWhereFree(it->original)
+                        || m_scratchSources.contains(application::normalizedPathKey(databaseOf(it->original)))) {
+                        mayRemove = [&] { return mayRemoveOwn(it->original, anothers); };
+                    }
+                    if (!infrastructure::removeWhileOpen(it->original, failure, mayRemove)) {
                         if (anothers) {
                             m_leftInPlace[application::normalizedPathKey(it->original)] = it->original;
                             if (hasStick()) {

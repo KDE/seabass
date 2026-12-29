@@ -31,9 +31,10 @@ inline bool isLibraryFile(std::string_view file)
 // take minutes, and another program may save meanwhile (#500). A library is
 // its file and the two logs beside it, asked about together.
 //
-// Left open: a write between the answer and the replace. For a database
-// settleForPutBack() has looked before it asks here, and looks from there
-// on: what stays open there is said in it.
+// Left open: a write between the answer and the replace or the removal, by a
+// program that opens, writes and closes the file within those milliseconds. For
+// a database settleForPutBack() has looked before it asks here, and looks from
+// there on: what stays open there is said in it.
 class LibraryWatch
 {
 public:

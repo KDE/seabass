@@ -202,6 +202,8 @@ public:
         bool couldNotLook = false;
         // Another program had it open to the end of the wait.
         bool heldOpen = false;
+        // It was to be removed: the save had created it.
+        bool toRemove = false;
     };
     const std::optional<Unwritten> &lastRestoreUnwritten() const { return m_lastRestoreUnwritten; }
     // The file a save moved that made the last restore() fail, as it is in both

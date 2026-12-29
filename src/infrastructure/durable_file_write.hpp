@@ -153,8 +153,10 @@ bool retryWhileOpen(const std::string &path, const std::function<bool()> &attemp
 // Removes `path` through removeEntry(), and again as retryWhileOpen() does. A
 // file another program wrote during the wait stays (lastReplaceFoundFileChanged()):
 // `mayRemove` says so if given, asked before every try as a replace asks its
-// `mayReplace`; without it the size and time do. `failure` stays empty where
-// no try was made: lastReplaceNote() and whyNotWritten() say why then.
+// `mayReplace`; without it the size and time do. A program that opens, writes
+// and closes it within the milliseconds between that and the removal is not
+// seen. `failure` stays empty where no try was made: lastReplaceNote() and
+// whyNotWritten() say why then.
 bool removeWhileOpen(const std::string &path, std::string &failure, const std::function<MayReplace()> &mayRemove = {});
 
 // `attempt` (to read `path`) at once, and only when that fails through

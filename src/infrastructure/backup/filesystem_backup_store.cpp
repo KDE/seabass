@@ -2447,6 +2447,11 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id, bool onlyCha
         if (!libraryAsLastSeen(target, removeFailure)
             || (watched && !infrastructure::removeWhileOpen(pathToUtf8(target), removeFailure, asLastSeen))) {
             m_lastRestoreUnwritten = unwritten(target, dir);
+            m_lastRestoreUnwritten->toRemove = true;
+            if (recordStillThere(dir) && !notWrittenForWantOfALook() && !lastReplaceFoundFileOpen() && !removeFailure.empty()) {
+                // Tried, and refused by the stick: nothing was to be written.
+                m_lastRestoreUnwritten->why = removeFailure;
+            }
             m_lastRestoreError = "could not remove " + pathToUtf8(target) + lastReplaceNote() + ", which the backed-up save created"
                                  + (removeFailure.empty() ? std::string() : ": " + removeFailure);
             restored = false;

@@ -1422,6 +1422,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             if (const QString left = ctx.onlyLeftToOthers(); !left.isEmpty()) {
                 // An undo stopped by that has said it just now.
                 result.error += result.error.contains(left + QStringLiteral(" could not be put back: another program changed it"))
+                        || result.error.contains(left + QStringLiteral(" could not be removed: another program changed it"))
                     ? QStringLiteral("; Seabass left that as it is now. ")
                     : QStringLiteral("; another program changed %1 while Seabass waited, so Seabass left that as it is now. ")
                           .arg(left);
