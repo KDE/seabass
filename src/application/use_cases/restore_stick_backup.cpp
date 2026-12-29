@@ -1671,6 +1671,7 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     // Only what the person was asked about is removed (#631): with more on the
     // target by now, it is for them to say so again. Before anything is
     // written, so that a no leaves the target as it was.
+    std::size_t notConfirmed = 0;
     if (options.exact && options.confirmedExtras) {
         dropSetsFromExtras(extras, setsKept);
         // The old log of a database this run writes goes with the old
@@ -1679,11 +1680,8 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
         std::vector<std::string> unseen = takeUnconfirmed(options.targetRoot, extras, *options.confirmedExtras);
         if (options.keepUnconfirmedExtras) {
             summary.extrasKept = std::move(unseen);
-        } else if (!unseen.empty()) {
-            summary.extrasNotConfirmed = unseen.size();
-            summary.message = "files that are not in the backup were added to the drive, or changed on it, after they "
-                              "were counted; nothing was changed. Look at the new number and restore again";
-            return summary;
+        } else {
+            notConfirmed = unseen.size();
         }
     }
     // Nothing is written before this, the record's removal included: a
@@ -1713,6 +1711,14 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     // The mount point can stay as an empty folder.
     if (beforeWriting == TargetLook::Gone || targetGone()) {
         summary.message = "The drive went before anything was written. Reconnect it and restore again.";
+        return summary;
+    }
+    // Asked again only about the stick that was confirmed: after the look, so
+    // that files of another one are never called new files of this one (#631).
+    if (notConfirmed > 0) {
+        summary.extrasNotConfirmed = notConfirmed;
+        summary.message = "files that are not in the backup were added to the drive, or changed on it, after they "
+                          "were counted; nothing was changed. Look at the new number and restore again";
         return summary;
     }
     removeRecordTheBackupLacks(options.targetRoot, plan, setsHeldOnTarget, summary);

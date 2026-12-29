@@ -201,6 +201,13 @@ private:
     std::optional<Confirmed> m_confirmed;
     // The drive the next preview is followed by confirmAgain() for.
     QString m_confirmAgainFor;
+    // What the last restore() was confirmed for, and its drive's label.
+    Confirmed m_restoreConfirmed;
+    QString m_restoreLabel;
+    // The next preview of m_restoreTarget is compared with m_restoreConfirmed
+    // and never takes that place: a stick put there since is not the one that
+    // was confirmed (#631).
+    bool m_keepFirstConfirmed = false;
     DirectWriteHold m_writeHold;
     bool m_mounting = false;
     QString m_phase;

@@ -220,6 +220,13 @@ int main()
         assert(summary.filesWritten == 0 && summary.extrasRemoved == 0);
         assert(snapshot(other) == before);
 
+        // With another stick in its place there is nothing to ask again about.
+        restore.targetRefusal = [] { return std::string("Another stick is there."); };
+        summary = RestoreStickBackup::execute(restore);
+        assert(summary.notTheTarget && summary.extrasNotConfirmed == 0 && summary.message == "Another stick is there.");
+        assert(snapshot(other) == before);
+        restore.targetRefusal = {};
+
         // A counted file with another time is another file.
         fs::remove(other / "new.txt");
         writeFile(other / "old.txt", "counted", 1'700'000'300);
