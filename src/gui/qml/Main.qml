@@ -296,6 +296,24 @@ ApplicationWindow {
         return "";
     }
 
+    // Tells the registry which sticks the open pages read, every page in the
+    // stack: going back shows the rows of the one underneath (#626).
+    function noteOpenPages() {
+        const pages = [];
+        for (let i = 0; i < stackView.depth; ++i) {
+            const page = stackView.get(i, StackView.DontLoad);
+            if (!page) {
+                continue;
+            }
+            for (const path of [page.rekordboxPath, page.enginePath, page.pioneerRoot, page.sourceRekordboxPath]) {
+                if (typeof path === "string" && path.length > 0) {
+                    pages.push({page: page, path: path, label: mediaCtrl.stickLabelForPath(path)});
+                }
+            }
+        }
+        EditSessionRegistry.setOpenPages(pages);
+    }
+
     // A page that is itself the reason the stick went away: the
     // filesystem repair unmounts, checks and remounts it, so the row
     // disappears for a few seconds by design. "USB stick removed" is the
@@ -321,11 +339,19 @@ ApplicationWindow {
             return;
         }
         var path = window.currentPageStickPath();
-        if (path.length === 0 || mediaCtrl.pathIsPresent(path)) {
+        // Something is there, but not the stick a page was opened for: the
+        // notice stays, or comes up if nobody saw the first one go (#626).
+        const swapped = EditSessionRegistry.swappedStick();
+        const anotherStick = swapped.label !== undefined;
+        if (!anotherStick && (path.length === 0 || mediaCtrl.pathIsPresent(path))) {
             // Also the way out: plugging the stick back in closes this
             // by itself, rather than leaving a stale warning to dismiss.
             stickGoneDialog.close();
             return;
+        }
+        stickGoneDialog.anotherStick = anotherStick;
+        if (anotherStick) {
+            window.stickGoneLabel = swapped.label;
         }
         if (!stickGoneDialog.opened) {
             stickGoneDialog.open();
@@ -335,12 +361,13 @@ ApplicationWindow {
     Connections {
         target: mediaCtrl.sticks
         function onCountsChanged() {
+            window.noteOpenPages();
             // The label has to be read while the stick is still listed,
             // so it is captured on every change rather than looked up
-            // after the row has gone.
+            // after the row has gone. Not another stick's.
             var path = window.currentPageStickPath();
             var label = mediaCtrl.stickLabelForPath(path);
-            if (label.length > 0) {
+            if (label.length > 0 && !EditSessionRegistry.anotherStickAt(path)) {
                 window.stickGoneLabel = label;
             }
             window.checkCurrentPageStick();
@@ -348,7 +375,9 @@ ApplicationWindow {
     }
     Connections {
         target: stackView
+        function onDepthChanged() { window.noteOpenPages(); }
         function onCurrentItemChanged() {
+            window.noteOpenPages();
             var path = window.currentPageStickPath();
             var label = mediaCtrl.stickLabelForPath(path);
             if (label.length > 0) {
@@ -363,12 +392,20 @@ ApplicationWindow {
         objectName: "stickGoneDialog"
         severity: SeabassDialog.Warning
         closePolicy: Popup.NoAutoClose
-        title: "USB stick removed"
+        // Another stick is where this page's was (#626): what the page shows
+        // is not on it, and the only way on is the stick list.
+        property bool anotherStick: false
+        title: stickGoneDialog.anotherStick ? "Another USB stick" : "USB stick removed"
         headline: (window.stickGoneLabel.length > 0
                     ? "USB stick " + window.stickGoneLabel : "The USB stick")
-            + " this page is reading has been removed."
-        detailText: "Nothing was being written, so nothing is damaged. Plug the stick back in to carry "
-            + "on, or go back to the stick list."
+            + (stickGoneDialog.anotherStick
+               ? " this page is reading has been removed, and another stick is in its place."
+               : " this page is reading has been removed.")
+        detailText: stickGoneDialog.anotherStick
+            ? "What this page shows is not on the stick that is there now, so nothing can be changed from here. Go "
+                + "back to the stick list and open that stick from there. Or plug the first one back in to carry on."
+            : "Nothing was being written, so nothing is damaged. Plug the stick back in to carry "
+                + "on, or go back to the stick list."
         acceptText: "Back to the stick list"
         showReject: false
         onAccepted: stackView.pop(null)

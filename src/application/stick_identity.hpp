@@ -136,6 +136,29 @@ struct StickIdentity
         return label == other.label && capacityBytes == other.capacityBytes;
     }
 
+    // Whether it has a number to be told apart by: a volume number, a USB
+    // serial, or a folder's path.
+    bool hasNumber() const
+    {
+        return !explicitLibraryId.empty() || !filesystemUuid.empty() || !hardwareSerial.empty();
+    }
+
+    // Whether the numbers of the two say that they are two sticks. Not the
+    // opposite of isSameStick(): a number only one of them has, a label or
+    // a size says nothing here, and neither does a folder, whose id is its
+    // path. A stick without any number is a known limit (#626).
+    bool isAnotherThan(const StickIdentity &other) const
+    {
+        if (!explicitLibraryId.empty() || !other.explicitLibraryId.empty()) {
+            return false;
+        }
+        if (!filesystemUuid.empty() && !other.filesystemUuid.empty()) {
+            return filesystemUuid != other.filesystemUuid;
+        }
+        return filesystemUuid.empty() && other.filesystemUuid.empty() && !hardwareSerial.empty()
+            && !other.hardwareSerial.empty() && hardwareSerial != other.hardwareSerial;
+    }
+
     // A library id as a safe file name: letters, digits, '-', '_' and '.'
     // survive; everything else becomes '_'. Never empty for a non-empty
     // input.

@@ -7,8 +7,10 @@
 
 #include <QUuid>
 
+#include <algorithm>
 #include <filesystem>
 
+#include "application/path_key.hpp"
 #include "gui/media_controller.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
@@ -23,6 +25,12 @@ namespace fs = std::filesystem;
 namespace
 {
 constexpr int HeartbeatIntervalMs = 15000;
+
+EditSessionRegistry::StickIdentityProbe &stickIdentityProbe()
+{
+    static EditSessionRegistry::StickIdentityProbe probe;
+    return probe;
+}
 }
 
 EditSessionRegistry *EditSessionRegistry::instance()
@@ -308,6 +316,73 @@ QString EditSessionRegistry::libraryIdForPath(const QString &anyLibraryPath)
     std::string label = pathToUtf8(pathFromQString(mountPoint).filename());
     auto info = infrastructure::system::readStickHardwareInfo(mountPoint.toStdString(), label);
     return QString::fromStdString(info.stickIdentifier);
+}
+
+void EditSessionRegistry::setStickIdentityProbeForTesting(StickIdentityProbe probe)
+{
+    stickIdentityProbe() = std::move(probe);
+}
+
+application::StickIdentity EditSessionRegistry::stickIdentityAt(const QString &stickRoot) const
+{
+    if (stickRoot.isEmpty()) {
+        return {};
+    }
+    if (const auto &probe = stickIdentityProbe()) {
+        return probe(stickRoot);
+    }
+    if (!m_mediaController) {
+        return {};
+    }
+    return m_mediaController->lastKnownIdentity(stickRoot.toStdString()).value_or(application::StickIdentity{});
+}
+
+void EditSessionRegistry::setOpenPages(const QVariantList &pages)
+{
+    std::vector<PageStick> now;
+    for (const QVariant &listed : pages) {
+        const QVariantMap entry = listed.toMap();
+        auto *page = entry.value(QStringLiteral("page")).value<QObject *>();
+        const QString root = mountPointForPath(entry.value(QStringLiteral("path")).toString());
+        if (!page || root.isEmpty()) {
+            continue;
+        }
+        const auto isThis = [&](const PageStick &noted) { return noted.page == page && noted.root == root; };
+        if (std::any_of(now.begin(), now.end(), isThis)) {
+            continue;  // the other half of the same stick
+        }
+        const auto noted = std::find_if(m_pageSticks.begin(), m_pageSticks.end(), isThis);
+        // Without a number there is nothing to hold it to: asked again.
+        if (noted != m_pageSticks.end() && noted->stick.hasNumber()) {
+            now.push_back(*noted);
+            continue;
+        }
+        now.push_back({page, root, entry.value(QStringLiteral("label")).toString(), stickIdentityAt(root)});
+    }
+    m_pageSticks = std::move(now);
+}
+
+bool EditSessionRegistry::swapped(const PageStick &opened) const
+{
+    return opened.page && opened.stick.isAnotherThan(stickIdentityAt(opened.root));
+}
+
+bool EditSessionRegistry::anotherStickAt(const QString &anyLibraryPath) const
+{
+    const std::string root = mountPointForPath(anyLibraryPath).toStdString();
+    return !root.empty() && std::any_of(m_pageSticks.begin(), m_pageSticks.end(), [&](const PageStick &opened) {
+        return application::samePath(opened.root.toStdString(), root) && swapped(opened);
+    });
+}
+
+QVariantMap EditSessionRegistry::swappedStick() const
+{
+    for (const PageStick &opened : m_pageSticks) {
+        if (swapped(opened)) {
+            return {{QStringLiteral("label"), opened.label}};
+        }
+    }
+    return {};
 }
 
 bool EditSessionRegistry::isLockedByOther(const QString &libraryId)

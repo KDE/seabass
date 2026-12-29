@@ -13,12 +13,15 @@
 #include <QTimer>
 #include <QVariantMap>
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "application/ports/library_edit_lock_store.hpp"
+#include "application/stick_identity.hpp"
 #include "gui/edit/library_edit_session.hpp"
 
 namespace seabass::gui
@@ -90,6 +93,27 @@ public:
     // a stick that has since been pulled.
     Q_INVOKABLE QString libraryIdForPath(const QString &anyLibraryPath);
     Q_INVOKABLE QString mountPointForPath(const QString &anyLibraryPath) const;
+
+    // All that is known of the stick at `stickRoot`, from the list; empty
+    // for one that is not on it.
+    application::StickIdentity stickIdentityAt(const QString &stickRoot) const;
+    // The sticks the pages open in the window read (#626), the pages under
+    // the one in front too: `pages` lists {page, path, label}, one for each
+    // library a page names. What stick is at a page's place is noted the
+    // first time the page is listed there, and kept while the page is open:
+    // its rows are that stick's, whatever is plugged in there later.
+    Q_INVOKABLE void setOpenPages(const QVariantList &pages);
+    // Whether an open page at this library's place was opened for another
+    // stick than the one there now. False where the two cannot be told
+    // apart: a stick without any number is a known limit.
+    Q_INVOKABLE bool anotherStickAt(const QString &anyLibraryPath) const;
+    // The first open page's stick that has another in its place now:
+    // {label}, as it was when the page opened. Empty when there is none.
+    Q_INVOKABLE QVariantMap swappedStick() const;
+    using StickIdentityProbe = std::function<application::StickIdentity(const QString &stickRoot)>;
+    // Tests: stands in for the stick at a path, which in a test is a
+    // folder on the developer's disk. Empty restores the real one.
+    static void setStickIdentityProbeForTesting(StickIdentityProbe probe);
 
     Q_INVOKABLE bool isLockedByOther(const QString &libraryId);
     Q_INVOKABLE QVariantMap lockHolder(const QString &libraryId);
@@ -183,6 +207,16 @@ private:
     QStringList m_lockedByOther;
     QPointer<MediaController> m_mediaController;
     QPointer<LibraryEditSession> m_stickRemovedSession;
+    // See setOpenPages().
+    struct PageStick
+    {
+        QPointer<QObject> page;
+        QString root;
+        QString label;
+        application::StickIdentity stick;
+    };
+    bool swapped(const PageStick &opened) const;
+    std::vector<PageStick> m_pageSticks;
     QTimer m_heartbeat;
     bool m_quitAfterSave = false;
 };
