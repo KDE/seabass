@@ -7463,7 +7463,7 @@ endif()
         target_link_libraries(moved_tag_links_test PRIVATE ${CMAKE_DL_LIBS})
     endif()
     foreach(_case bytes chain strict only both two untagged damaged undo cancelled failed repair commit changed
-            removed order delete several kept back mixed unread)
+            removed order delete several firstgone kept back mixed unread)
         add_test(NAME moved_tag_links_${_case} COMMAND moved_tag_links_test ${_case})
         set_tests_properties(moved_tag_links_${_case} PROPERTIES LABELS "integration"
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")

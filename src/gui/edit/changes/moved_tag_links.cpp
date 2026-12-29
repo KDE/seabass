@@ -45,6 +45,8 @@ struct TagLinkMoves
     infrastructure::hashing::Sha256Digest asRead{};
     std::set<std::uint32_t> tagged;
     TagLinkSteps landed;
+    // Of the rows the change running now deleted.
+    TagLinkSteps deleting;
     bool backedUp = false;
 };
 
@@ -60,14 +62,10 @@ void sayNotMoved(SaveContext &ctx, const TagLinkSteps &steps, const QString &why
 {
     const auto deleted = std::count_if(steps.begin(), steps.end(), [](const auto &step) { return !step.second; });
     if (deleted > 0) {
-        ctx.addSummaryNote((deleted == 1 ? QStringLiteral("The My Tags of a deleted track could not be taken out of "
-                                                          "exportExt.pdb, a file some players read them from: %1. The "
-                                                          "track is deleted all the same. The next export from rekordbox "
-                                                          "writes that file anew.")
-                                         : QStringLiteral("The My Tags of the deleted tracks could not be taken out of "
-                                                          "exportExt.pdb, a file some players read them from: %1. The "
-                                                          "tracks are deleted all the same. The next export from "
-                                                          "rekordbox writes that file anew."))
+        // Nobody knows whether they had any when the file does not read.
+        ctx.addSummaryNote(QStringLiteral("Any My Tags of what you deleted are still in exportExt.pdb, a file some players "
+                                          "read them from: %1. The deleting itself worked, and the next export from "
+                                          "rekordbox writes that file anew.")
                                .arg(why));
     }
     if (deleted == static_cast<std::ptrdiff_t>(steps.size())) {
@@ -147,6 +145,17 @@ TagLinkMoves &movesFor(SaveContext &ctx, const std::string &pioneerRoot)
                 moves->unusable = *e.what() ? e.what() : "it does not read";
             }
         }
+        // Rows are gone whenever their change was not rolled back, also when
+        // it counts as skipped: Browse's deletes all run in the first one,
+        // whose own track may have been gone before.
+        ctx.onChangeEnd([&ctx, key](bool landed) {
+            if (auto *save = ctx.sharedForWholeSaveIfPresent<TagLinkMoves>(key)) {
+                if (landed) {
+                    save->landed.insert(save->landed.end(), save->deleting.begin(), save->deleting.end());
+                }
+                save->deleting.clear();
+            }
+        });
         // After every library is on the stick, OneLibrary's scratch copy too:
         // one that did not get there sends the save back, and this then
         // writes nothing.
@@ -174,22 +183,12 @@ bool isTagged(const TagLinkMoves &moves, const std::string &id)
     return row && moves.tagged.contains(*row);
 }
 
-// The steps of the change running now: in the file at the end of the save, if
-// the change is done by then.
-void takeAtTheEnd(SaveContext &ctx, TagLinkMoves &moves, TagLinkSteps steps, const std::string &label)
+void backUpIfTagged(SaveContext &ctx, TagLinkMoves &moves, const TagLinkSteps &steps, const std::string &label)
 {
-    if (steps.empty()) {
-        return;
-    }
     if (std::any_of(steps.begin(), steps.end(), [&](const auto &step) { return moves.tagged.contains(step.first); })) {
         ctx.backupOnce(moves.file, label);
         moves.backedUp = true;
     }
-    ctx.onThisChangeEnd([&moves, steps = std::move(steps)](bool done) {
-        if (done) {
-            moves.landed.insert(moves.landed.end(), steps.begin(), steps.end());
-        }
-    });
 }
 
 }  // namespace
@@ -220,7 +219,15 @@ void moveTagLinksAtTheEnd(SaveContext &ctx, const std::string &pioneerRoot,
             steps.emplace_back(*from, *to);
         }
     }
-    takeAtTheEnd(ctx, moves, std::move(steps), label);
+    if (steps.empty()) {
+        return;
+    }
+    backUpIfTagged(ctx, moves, steps, label);
+    ctx.onThisChangeEnd([&moves, steps = std::move(steps)](bool done) {
+        if (done) {
+            moves.landed.insert(moves.landed.end(), steps.begin(), steps.end());
+        }
+    });
 }
 
 void removeTagLinksAtTheEnd(SaveContext &ctx, const std::string &pioneerRoot, const std::set<std::uint32_t> &removedIds,
@@ -234,7 +241,8 @@ void removeTagLinksAtTheEnd(SaveContext &ctx, const std::string &pioneerRoot, co
     for (const std::uint32_t id : removedIds) {
         steps.emplace_back(id, std::nullopt);
     }
-    takeAtTheEnd(ctx, moves, std::move(steps), label);
+    backUpIfTagged(ctx, moves, steps, label);
+    moves.deleting.insert(moves.deleting.end(), steps.begin(), steps.end());
 }
 
 }  // namespace seabass::gui

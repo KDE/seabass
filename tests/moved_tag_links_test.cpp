@@ -32,6 +32,7 @@
 //             before it goes over it
 //   delete    Delete from Stick, with Undo Last Save
 //   several   two tracks at once, one of them with two rows; the third's stay
+//   firstgone two tracks at once, the first of them gone before the save
 //   kept      a delete that leaves the track alone (it is in a playlist)
 //   back      a later change fails: the deleted track's tags are back
 //   mixed     Clean Up and a delete in one save, of the kept copy as well
@@ -73,6 +74,7 @@
 #include "gui/edit/save_loop.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/export_ext_tags.hpp"
@@ -697,6 +699,28 @@ void severalCase()
     check(nothingLeftBehind(stick), "exportExt.pdb has nothing left of any of the three rows");
 }
 
+void firstGoneCase()
+{
+    // All are deleted by the first one's change, which has nothing to do for
+    // its own track.
+    const Stick stick = freshStick("first_gone");
+    const auto changes = deleted(stick, {"3", "2"});
+    PdbRowWriter rows(pathToUtf8(stick.pioneer() / "rekordbox" / "export.pdb"));
+    check(rows.removeTracks({3}) == Ids{3} && rows.commit(), "track 3 goes from export.pdb before the save");
+    {
+        infrastructure::onelibrary::OneLibraryCueWriter plus(pathToUtf8(stick.pioneer()));
+        plus.removeTracksByContentIds({3});
+    }
+    PdbRowWriter tags(pathToUtf8(stick.ext()), PdbRowWriter::Format::ExportExt);
+    check(tags.moveTagLinks({{3, std::nullopt}}) == 1 && tags.commit(), "its tag goes too");
+    checkTags(stick, {{"1", {kEight, kNine}}, {"2", {kEight}}}, "two tracks are left before the save");
+    const SaveLoopResult result = save(stick, changes);
+    check(result.error.isEmpty() && result.skippedIds == QStringList{changes.front()->id()}, "only the first is skipped");
+    check(!saysTagsStayed(result), "the save has nothing to say of the tags");
+    checkTags(stick, {{"1", {kEight, kNine}}}, "the other track has its tags");
+    check(nothingLeftBehind(stick), "exportExt.pdb has nothing left of the deleted track");
+}
+
 void keptCase()
 {
     const Stick stick = freshStick("kept");
@@ -768,7 +792,7 @@ void unreadCase()
     const SaveLoopResult result = save(stick, deleted(stick, {"3"}));
     check(result.error.isEmpty() && result.appliedIds.size() == 1, "the track is deleted");
     check(bytesOf(stick.ext()) == before, "exportExt.pdb is byte for byte as it was");
-    check(saysTagsStayed(result) && result.notes.join(QString()).contains(QLatin1String("a deleted track")),
+    check(saysTagsStayed(result) && result.notes.join(QString()).contains(QLatin1String("what you deleted")),
           "the save says so, once");
 
     // Both kinds, and another export of the file comes.
@@ -781,7 +805,7 @@ void unreadCase()
     check(found.error.isEmpty() && found.appliedIds.size() == 2, "both changes are in");
     check(bytesOf(other.ext()) == bytesOf(export3), "exportExt.pdb is byte for byte the other export's");
     const QString notes = found.notes.join(QString());
-    check(notes.contains(QLatin1String("a deleted track")) && notes.contains(QLatin1String("the ones that were kept")),
+    check(notes.contains(QLatin1String("what you deleted")) && notes.contains(QLatin1String("the ones that were kept")),
           "the save says it of the deleted track and of the removed copy");
 }
 
@@ -806,7 +830,7 @@ int main(int argc, char **argv)
         {"cancelled", cancelledCase}, {"failed", failedCase},     {"repair", repairCase},
         {"commit", commitCase},     {"changed", changedCase},
         {"removed", removedCase},   {"order", orderCase},         {"delete", deleteCase},
-        {"several", severalCase},   {"kept", keptCase},           {"back", backCase},
+        {"several", severalCase},   {"kept", keptCase},           {"firstgone", firstGoneCase}, {"back", backCase},
         {"mixed", mixedCase},       {"unread", unreadCase},
     };
     const auto found = cases.find(which);
