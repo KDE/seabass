@@ -54,6 +54,7 @@ TestCase {
             property string currentFile: ""
             property string errorMessage: ""
             property string statusMessage: ""
+            property string waitingText: ""
             signal actionFeedback(string message, bool isError, string title)
             property var knownBackups: []
             property bool listingBackups: false
@@ -154,6 +155,7 @@ TestCase {
             currentFile: "",
             errorMessage: "",
             statusMessage: "",
+            waitingText: "",
             knownBackups: [],
             listingBackups: false,
             analyzeCalls: [],
