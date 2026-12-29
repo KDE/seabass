@@ -26,19 +26,24 @@
 #include <cassert>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <vector>
 
+#include "application/use_cases/backup_stick.hpp"
 #include "domain/library_fingerprint.hpp"
 #include "domain/track.hpp"
 #include "gui/backup_advisor_controller.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/library_fingerprint_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/stick_backup/stick_tree_walker.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -50,10 +55,10 @@ using seabass::gui::FingerprintPass;
 namespace
 {
 
-LibraryFingerprint someLibrary(bool cuesKnown)
+LibraryFingerprint someLibrary(bool cuesKnown, int trackCount = 20)
 {
     std::vector<seabass::domain::Track> tracks;
-    for (int i = 0; i < 20; ++i) {
+    for (int i = 0; i < trackCount; ++i) {
         seabass::domain::Track track;
         track.title = "Title " + std::to_string(i);
         track.artist = "Artist";
@@ -269,6 +274,49 @@ void engineOnlyStickNeedsNoCuesStep(const fs::path &root, const fs::path &fixtur
     std::cout << "an Engine-only stick is fingerprinted from its catalog alone, no Cues step OK\n";
 }
 
+// Backed up, then changed by a player without a clock, which dates what it
+// writes to 1 January 2017: no update from the backup is offered (#657).
+void aPlayerWithoutAClock(const fs::path &root)
+{
+    const fs::path mount = root / "no_clock";
+    const fs::path database = mount / "PIONEER" / "rekordbox" / "export.pdb";
+    const auto write = [&database](char content) {
+        fs::create_directories(database.parent_path());
+        std::ofstream(database, std::ios::binary) << std::string(4096, content);
+    };
+    write('a');
+    seabass::application::BackupStickOptions options;
+    options.stickRoot = mount;
+    options.archivePath = root / "no_clock_backups" / "GIG.zip";
+    options.stickLabel = "GIG";
+    options.stickIdentifier = "uuid-GIG";
+    options.readLibraryFingerprint = [] { return someLibrary(true).serialize(); };
+    fs::create_directories(options.archivePath.parent_path());
+    assert(seabass::application::BackupStick::execute(options).status
+           == seabass::application::BackupOutcomeStatus::Complete);
+
+    const QString mountPoint = QString::fromStdString(seabass::pathToUtf8(mount));
+    const auto advisedAt = [&](std::int64_t at) {
+        write('b');
+        fs::last_write_time(database, seabass::infrastructure::stick_backup::fromUnixSeconds(at));
+        BackupAdvisorController controller;
+        controller.setFingerprintReaderForTesting([](const QString &, const QString &, FingerprintPass pass, CancellationToken) {
+            return std::optional(someLibrary(pass == FingerprintPass::Cues, 19));
+        });
+        controller.setBackupDirectory(QString::fromStdString(seabass::pathToUtf8(options.archivePath.parent_path())));
+        controller.assess(QStringLiteral("GIG"), mountPoint, QString::fromStdString(seabass::pathToUtf8(mount / "PIONEER")),
+                          QString());
+        waitUntilIdle(controller);
+        const QVariantMap advice = controller.advice().value(mountPoint).toMap();
+        return advice.value("state").toString() + QStringLiteral(" ")
+            + advice.value("updateSource").toMap().value("kind").toString();
+    };
+    assert(advisedAt(1'483'272'000) == QStringLiteral("outdated none"));
+    // With a date that can be right, the older one of the two is offered it.
+    assert(advisedAt(1'500'000'000) == QStringLiteral("behind-backup disk-backup"));
+    std::cout << "a player without a clock: nothing is offered OK\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -286,6 +334,7 @@ int main(int argc, char **argv)
     forgetWhileFactsQueuedOrRunning(root);
     forgetCancelsTheCuesStep(root);
     engineOnlyStickNeedsNoCuesStep(root, seabass::pathFromUtf8(argv[1]));
+    aPlayerWithoutAClock(root);
 
     seabass::gui::LibraryCatalogCache::instance().waitUntilPrefetchIdle();
     fs::remove_all(root);

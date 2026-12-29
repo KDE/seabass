@@ -30,6 +30,21 @@ bool newerThan(std::int64_t a, std::int64_t b)
     return a > 0 && b > 0 && a > b + MtimeToleranceSeconds;
 }
 
+// The same between a backup and a stick, which were read at different times:
+// FAT keeps local time, so with the change to summer time, or on a trip, a
+// file nobody touched reads whole hours or quarters of one earlier or later.
+// Such a difference says nothing.
+bool newerThanReadBefore(std::int64_t a, std::int64_t b)
+{
+    constexpr std::int64_t QuarterHourSeconds = 15 * 60;
+    constexpr std::int64_t LargestShiftSeconds = 14 * 60 * 60;
+    const std::int64_t apart = a - b;
+    const std::int64_t rest = apart % QuarterHourSeconds;
+    const bool mayBeShift = apart <= LargestShiftSeconds + MtimeToleranceSeconds
+        && (rest <= MtimeToleranceSeconds || QuarterHourSeconds - rest <= MtimeToleranceSeconds);
+    return newerThan(a, b) && !mayBeShift;
+}
+
 // One that was cancelled and kept, or lacks files, was written last without
 // holding the newest library: never up to date, and never newer than a stick.
 bool isComplete(const StickBackupDescription &backup)
@@ -302,7 +317,7 @@ StickBackupAdvice adviseDiskBackup(const StickBackupAdviceInput &input, const St
         advice.state = StickBackupAdvice::State::Outdated;
         advice.detail = "The last backup of this library is not complete.";
     } else if (isComplete(*candidate.backup) && newerThan(candidate.backup->createdAtUnix, input.catalogModifiedAtUnix)
-               && newerThan(candidate.backup->libraryChangedAtUnix, input.catalogModifiedAtUnix)) {
+               && newerThanReadBefore(candidate.backup->libraryChangedAtUnix, input.catalogModifiedAtUnix)) {
         // Made later is not enough: a cue set on a player may leave the dates
         // of the databases as they were, and then the stick has the newer one.
         advice.state = StickBackupAdvice::State::BehindBackup;
@@ -361,8 +376,12 @@ void adviseUpdate(const StickBackupAdviceInput &input, const StickBackupDescript
         }
     }
     const bool diskIsNewer = advice.state == StickBackupAdvice::State::BehindBackup && matched != nullptr;
+    // Of the library in it: a backup made last may hold the older one.
+    const std::int64_t matchedAt = matched == nullptr ? 0
+        : matched->libraryChangedAtUnix != 0          ? matched->libraryChangedAtUnix
+                                                      : matched->createdAtUnix;
 
-    if (newestPeer != nullptr && (!diskIsNewer || newestPeer->catalogModifiedAtUnix >= matched->createdAtUnix)) {
+    if (newestPeer != nullptr && (!diskIsNewer || newestPeer->catalogModifiedAtUnix >= matchedAt)) {
         advice.updateSource = peerSource(*newestPeer, fitsOn(capacityBytes, newestPeer->usedBytes));
         // Diverged: the disk backup is the common ancestor, and both
         // copies moved away from it. The date of one that is not complete
@@ -370,8 +389,8 @@ void adviseUpdate(const StickBackupAdviceInput &input, const StickBackupDescript
         if (matched != nullptr && !holdsThisLibrary(input, *matched)
             && !backupMatchesCopy(newestPeer->databaseFingerprints, newestPeer->fingerprint, *matched)
             && (!isComplete(*matched)
-                || (newerThan(input.catalogModifiedAtUnix, matched->createdAtUnix)
-                    && newerThan(newestPeer->catalogModifiedAtUnix, matched->createdAtUnix)))) {
+                || (newerThan(input.catalogModifiedAtUnix, matchedAt)
+                    && newerThan(newestPeer->catalogModifiedAtUnix, matchedAt)))) {
             advice.diverged = true;
         }
         advice.updateSource.detail =

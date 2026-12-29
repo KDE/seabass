@@ -134,6 +134,34 @@ void theNewestWorkIsNotWrittenOver()
     input.backups.clear();
     input.peers = second;
     assert(adviseStickBackup(input).updateSource.kind == Kind::Stick);
+
+    // The same file, read an hour or five and three quarters of it earlier.
+    input.backups = {RestoreStickBackup::describe(options.archivePath)};
+    input.peers.clear();
+    for (const std::int64_t shift : {3600, 3602, 3598, 20'700}) {
+        input.catalogModifiedAtUnix = input.backups[0].libraryChangedAtUnix - shift;
+        advice = adviseStickBackup(input);
+        assert(advice.state == StickBackupAdvice::State::Outdated && advice.updateSource.kind == Kind::None);
+    }
+    for (const std::int64_t later : {3000, 54'000}) {
+        input.catalogModifiedAtUnix = input.backups[0].libraryChangedAtUnix - later;
+        assert(adviseStickBackup(input).state == StickBackupAdvice::State::BehindBackup);
+    }
+
+    // A backup made at 7000 of a library of 1000, or nearly.
+    const auto advised = [&](std::int64_t stickAt, std::int64_t peerAt) {
+        StickBackupAdviceInput both;
+        both.hasLibrary = true;
+        both.liveFingerprint = fingerprintLibrary(played);
+        both.liveDatabaseFingerprints = {{"PIONEER/rekordbox/export.pdb", "db-played"}};
+        both.catalogModifiedAtUnix = stickAt;
+        both.backups = {makeBackup("/b/M.zip", "uuid-m", "M", 7000, library)};
+        both.backups[0].libraryChangedAtUnix = 1000;
+        both.peers = {makePeer("/m/second", "SECOND", library, "db-second", peerAt, GiB)};
+        return adviseStickBackup(both);
+    };
+    assert(advised(3000, 8000).diverged && "this stick was changed since, though before the backup was made");
+    assert(advised(500, 5000).updateSource.kind == Kind::Stick && "the second stick's library is the later one");
     fs::remove_all(root);
 }
 
