@@ -16,9 +16,9 @@ namespace seabass::infrastructure
 //
 // std::filesystem::last_write_time() is that everywhere but in one build:
 // libstdc++ on Windows (the MinGW build) stats through _wstat and gives
-// whole seconds, while NTFS, exFAT and FAT keep 100 ns, 10 ms and 2 s. So
-// there a file rewritten within the same second, at the same size, read
-// as unchanged: a stick database's read copy was kept after a save
+// whole seconds, while NTFS keeps 100 ns (FAT, and exFAT under Windows,
+// 2 s). So there a file rewritten within the same second, at the same
+// size, read as unchanged: a stick database's read copy was kept after a save
 // changed the database, and the next read saw the row as it was before
 // (#218, measured: four writes 120 ms apart, one time). Under libstdc++
 // on Windows the time comes from Windows' own FILETIME instead, through a
