@@ -311,248 +311,250 @@ Page {
 
                 // The icon, the text and the buttons beside each other, or the
                 // buttons below the text where that would have no room (#616).
-                GridLayout {
+                RowLayout {
                     id: rowContent
                     objectName: "backupRowContent"
                     readonly property bool fits: rowContent.width >= Theme.iconSizeLarge + backupActions.oneLineWidth
-                        + 2 * columnSpacing + Theme.scaled(280)
+                        + 2 * spacing + Theme.scaled(280)
                     anchors.fill: parent
                     anchors.margins: 12
-                    columnSpacing: 12
-                    rowSpacing: Theme.tightSpacing
+                    spacing: 12
 
                     SeabassIcon {
-                        Layout.row: 0
-                        Layout.column: 0
                         Layout.alignment: Qt.AlignTop
                         iconName: backupRow.readable ? "archive-insert" : "dialog-warning"
                         size: Theme.iconSizeLarge
                         color: backupRow.readable ? Theme.text : Theme.warnIcon
                     }
 
-                    ColumnLayout {
-                        Layout.row: 0
-                        Layout.column: 1
+                    // The columns alone change: a row and a column set one after
+                    // the other are for a moment another item's cell.
+                    GridLayout {
                         Layout.fillWidth: true
-                        spacing: 2
-                        RowLayout {
-                            spacing: 8
-                            Label {
-                                textFormat: Text.PlainText
-                                objectName: "backupTitle"
-                                // The file is what is being picked, so it is the
-                                // title: two backups of one stick (or a copy
-                                // renamed for a new round) share a stick name
-                                // and used to show as two identical rows.
-                                text: Theme.backupTitle(backupRow.modelData.fileName)
-                                font.bold: true
-                                elide: Text.ElideRight
-                                Layout.fillWidth: true
-                                Layout.maximumWidth: Math.min(Math.ceil(implicitWidth), Theme.snap(rowContent.width * 0.5))
-                            }
-                            // The name someone gave this backup, beside the
-                            // stick it came from rather than instead of it:
-                            // "before the Berlin gig" says which backup,
-                            // the label says which stick, and a list of
-                            // names alone makes the second unanswerable.
-                            // The stick it came from, when that is not
-                            // already what the file is called.
-                            Label {
-                                textFormat: Text.PlainText
-                                objectName: "backupStickLabel"
-                                visible: backupRow.readable && backupRow.modelData.label.length > 0
-                                         && backupRow.modelData.label !== Theme.backupTitle(backupRow.modelData.fileName)
-                                text: "from " + backupRow.modelData.label
-                                color: Theme.textMuted
-                                elide: Text.ElideRight
-                                Layout.fillWidth: true
-                                Layout.maximumWidth: Math.min(Math.ceil(implicitWidth), rowContent.width * 0.3)
-                            }
-                            Label {
-                                textFormat: Text.PlainText
-                                objectName: "backupName"
-                                visible: backupRow.readable
-                                         && backupRow.modelData.name !== undefined
-                                         && backupRow.modelData.name.length > 0
-                                text: backupRow.modelData.name === undefined ? "" : backupRow.modelData.name
-                                color: Theme.textMuted
-                                elide: Text.ElideRight
-                                Layout.fillWidth: true
-                                Layout.maximumWidth: Math.min(Math.ceil(implicitWidth), rowContent.width * 0.3)
-                            }
-                            Label {
-                                textFormat: Text.PlainText
-                                objectName: "currentStickBadge"
-                                visible: backupRow.modelData.isCurrentStick
-                                text: "This stick"
-                                color: Theme.accent
-                                font.pointSize: Theme.fontSmall
-                            }
-                            Label {
-                                textFormat: Text.PlainText
-                                visible: backupRow.open
-                                text: "Open on Home"
-                                color: Theme.textMuted
-                                font.pointSize: Theme.fontSmall
-                            }
-                            Item { Layout.fillWidth: true }
-                        }
-                        Label {
-                            textFormat: Text.PlainText
-                            objectName: "backupDetails"
-                            visible: backupRow.readable
-                            text: root.details(backupRow.modelData)
-                            color: Theme.textMuted
-                            wrapMode: Text.WordWrap
-                            Layout.fillWidth: true
-                            HoverHandler { id: detailsHover }
-                            ToolTip.visible: detailsHover.hovered
-                            ToolTip.text: root.exactDate(backupRow.modelData.createdAt) + "\n" + backupRow.modelData.archivePath
-                        }
-                        Label {
-                            textFormat: Text.PlainText
-                            objectName: "backupEmergencyCopy"
-                            visible: backupRow.readable && backupRow.modelData.sourceReadOnly === true
-                            text: "Emergency copy: read off this stick while its filesystem was damaged. "
-                                + "Restore it only as a last resort."
-                            color: Theme.warnIcon
-                            wrapMode: Text.WordWrap
-                            Layout.fillWidth: true
-                        }
-                        Label {
-                            textFormat: Text.PlainText
-                            objectName: "backupStatus"
-                            visible: backupRow.readable && backupRow.modelData.status !== "complete"
-                            readonly property bool libraryWhole: backupRow.modelData.status === "update-unfinished"
-                            text: libraryWhole ? Theme.unfinishedUpdateText(backupRow.modelData.libraryFrom)
-                                               : root.incompleteText(backupRow.modelData)
-                            color: libraryWhole ? Theme.textMuted : Theme.warnIcon
-                            wrapMode: Text.WordWrap
-                            Layout.fillWidth: true
-                        }
-                        // Something to reclaim, but never vacuumed: a
-                        // write-protected backup (the release rig's
-                        // references) or one reached through a link.
-                        Label {
-                            textFormat: Text.PlainText
-                            objectName: "backupVacuumRefusal"
-                            visible: backupRow.readable && (backupRow.modelData.vacuumRefusal || "").length > 0
-                                     && (backupRow.modelData.deleteRefusal || "").length === 0
-                            text: backupRow.modelData.vacuumRefusal || ""
-                            color: Theme.warnIcon
-                            wrapMode: Text.WordWrap
-                            Layout.fillWidth: true
-                        }
-                        // Readable or not: a write-protected backup, or a
-                        // link, is not deleted from here. Names vacuuming
-                        // as well when that is refused too.
-                        Label {
-                            textFormat: Text.PlainText
-                            objectName: "backupDeleteRefusal"
-                            visible: text.length > 0
-                            text: backupRow.modelData.deleteRefusal || ""
-                            color: Theme.warnIcon
-                            wrapMode: Text.WordWrap
-                            Layout.fillWidth: true
-                        }
-                        Label {
-                            textFormat: Text.PlainText
-                            objectName: "backupError"
-                            visible: !backupRow.readable
-                            // A newer Seabass's backup is whole: its own
-                            // sentence, not "Cannot be read", and not in
-                            // the colour of damage.
-                            text: (backupRow.modelData.newerVersion === true
-                                       ? backupRow.modelData.error
-                                       : "Cannot be read: " + backupRow.modelData.error)
-                                  + "  ·  " + Theme.humanBytes(backupRow.modelData.bytes)
-                            color: backupRow.modelData.newerVersion === true ? Theme.warnIcon : Theme.danger
-                            wrapMode: Text.WordWrap
-                            Layout.fillWidth: true
-                        }
-                    }
+                        columns: rowContent.fits ? 2 : 1
+                        columnSpacing: 12
+                        rowSpacing: Theme.tightSpacing
 
-                    WrappingRow {
-                        id: backupActions
-                        objectName: "backupActions"
-                        Layout.row: rowContent.fits ? 0 : 1
-                        Layout.column: rowContent.fits ? 2 : 1
-                        Layout.fillWidth: !rowContent.fits
-                        Layout.preferredWidth: rowContent.fits ? oneLineWidth : 0
-                        Layout.alignment: Qt.AlignVCenter
-                        spacing: 12
-                        Button {
-                            objectName: "browseButton"
-                            height: backupActions.lineHeight
-                            text: "Browse"
-                            enabled: backupRow.readable && root.controller.deleting !== true
-                                     && root.controller.vacuuming !== true
-                            ToolTip.visible: hovered
-                            ToolTip.text: "Open this backup in Browse Library, without unpacking it. Read-only; it also stays on the Home page like a stick."
-                            onClicked: root.browseRequested(backupRow.modelData.listedPath)
-                        }
-                        Button {
-                            objectName: "historyButton"
-                            height: backupActions.lineHeight
-                            text: "History"
-                            enabled: backupRow.readable && root.controller.deleting !== true
-                                     && root.controller.vacuuming !== true
-                            ToolTip.visible: hovered
-                            ToolTip.text: backupRow.readable
-                                ? "Open a text file listing every update this backup has had"
-                                : "This backup cannot be read, so its history cannot be shown"
-                            onClicked: root.controller.openChangelog(backupRow.modelData.archivePath)
-                        }
-                        Button {
-                            objectName: "restoreButton"
-                            height: backupActions.lineHeight
-                            text: "Restore…"
-                            icon.source: Theme.iconUrl("document-revert")
-                            enabled: backupRow.readable && root.controller.deleting !== true
-                                     && root.controller.vacuuming !== true
-                            ToolTip.visible: hovered
-                            ToolTip.text: backupRow.readable
-                                ? "Write this backup onto a drive. The next page shows exactly what it would do first."
-                                : "This backup cannot be read, so there is nothing to restore from it"
-                            onClicked: {
-                                var target = root.defaultTargetFor(backupRow.modelData);
-                                root.restoreRequested(backupRow.modelData.archivePath, target.mountPoint, target.label);
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            RowLayout {
+                                spacing: 8
+                                Label {
+                                    textFormat: Text.PlainText
+                                    objectName: "backupTitle"
+                                    // The file is what is being picked, so it is the
+                                    // title: two backups of one stick (or a copy
+                                    // renamed for a new round) share a stick name
+                                    // and used to show as two identical rows.
+                                    text: Theme.backupTitle(backupRow.modelData.fileName)
+                                    font.bold: true
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                    Layout.maximumWidth: Math.min(Math.ceil(implicitWidth), Theme.snap(rowContent.width * 0.5))
+                                }
+                                // The name someone gave this backup, beside the
+                                // stick it came from rather than instead of it:
+                                // "before the Berlin gig" says which backup,
+                                // the label says which stick, and a list of
+                                // names alone makes the second unanswerable.
+                                // The stick it came from, when that is not
+                                // already what the file is called.
+                                Label {
+                                    textFormat: Text.PlainText
+                                    objectName: "backupStickLabel"
+                                    visible: backupRow.readable && backupRow.modelData.label.length > 0
+                                             && backupRow.modelData.label !== Theme.backupTitle(backupRow.modelData.fileName)
+                                    text: "from " + backupRow.modelData.label
+                                    color: Theme.textMuted
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                    Layout.maximumWidth: Math.min(Math.ceil(implicitWidth), rowContent.width * 0.3)
+                                }
+                                Label {
+                                    textFormat: Text.PlainText
+                                    objectName: "backupName"
+                                    visible: backupRow.readable
+                                             && backupRow.modelData.name !== undefined
+                                             && backupRow.modelData.name.length > 0
+                                    text: backupRow.modelData.name === undefined ? "" : backupRow.modelData.name
+                                    color: Theme.textMuted
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                    Layout.maximumWidth: Math.min(Math.ceil(implicitWidth), rowContent.width * 0.3)
+                                }
+                                Label {
+                                    textFormat: Text.PlainText
+                                    objectName: "currentStickBadge"
+                                    visible: backupRow.modelData.isCurrentStick
+                                    text: "This stick"
+                                    color: Theme.accent
+                                    font.pointSize: Theme.fontSmall
+                                }
+                                Label {
+                                    textFormat: Text.PlainText
+                                    visible: backupRow.open
+                                    text: "Open on Home"
+                                    color: Theme.textMuted
+                                    font.pointSize: Theme.fontSmall
+                                }
+                                Item { Layout.fillWidth: true }
+                            }
+                            Label {
+                                textFormat: Text.PlainText
+                                objectName: "backupDetails"
+                                visible: backupRow.readable
+                                text: root.details(backupRow.modelData)
+                                color: Theme.textMuted
+                                wrapMode: Text.WordWrap
+                                Layout.fillWidth: true
+                                HoverHandler { id: detailsHover }
+                                ToolTip.visible: detailsHover.hovered
+                                ToolTip.text: root.exactDate(backupRow.modelData.createdAt) + "\n" + backupRow.modelData.archivePath
+                            }
+                            Label {
+                                textFormat: Text.PlainText
+                                objectName: "backupEmergencyCopy"
+                                visible: backupRow.readable && backupRow.modelData.sourceReadOnly === true
+                                text: "Emergency copy: read off this stick while its filesystem was damaged. "
+                                    + "Restore it only as a last resort."
+                                color: Theme.warnIcon
+                                wrapMode: Text.WordWrap
+                                Layout.fillWidth: true
+                            }
+                            Label {
+                                textFormat: Text.PlainText
+                                objectName: "backupStatus"
+                                visible: backupRow.readable && backupRow.modelData.status !== "complete"
+                                readonly property bool libraryWhole: backupRow.modelData.status === "update-unfinished"
+                                text: libraryWhole ? Theme.unfinishedUpdateText(backupRow.modelData.libraryFrom)
+                                                   : root.incompleteText(backupRow.modelData)
+                                color: libraryWhole ? Theme.textMuted : Theme.warnIcon
+                                wrapMode: Text.WordWrap
+                                Layout.fillWidth: true
+                            }
+                            // Something to reclaim, but never vacuumed: a
+                            // write-protected backup (the release rig's
+                            // references) or one reached through a link.
+                            Label {
+                                textFormat: Text.PlainText
+                                objectName: "backupVacuumRefusal"
+                                visible: backupRow.readable && (backupRow.modelData.vacuumRefusal || "").length > 0
+                                         && (backupRow.modelData.deleteRefusal || "").length === 0
+                                text: backupRow.modelData.vacuumRefusal || ""
+                                color: Theme.warnIcon
+                                wrapMode: Text.WordWrap
+                                Layout.fillWidth: true
+                            }
+                            // Readable or not: a write-protected backup, or a
+                            // link, is not deleted from here. Names vacuuming
+                            // as well when that is refused too.
+                            Label {
+                                textFormat: Text.PlainText
+                                objectName: "backupDeleteRefusal"
+                                visible: text.length > 0
+                                text: backupRow.modelData.deleteRefusal || ""
+                                color: Theme.warnIcon
+                                wrapMode: Text.WordWrap
+                                Layout.fillWidth: true
+                            }
+                            Label {
+                                textFormat: Text.PlainText
+                                objectName: "backupError"
+                                visible: !backupRow.readable
+                                // A newer Seabass's backup is whole: its own
+                                // sentence, not "Cannot be read", and not in
+                                // the colour of damage.
+                                text: (backupRow.modelData.newerVersion === true
+                                           ? backupRow.modelData.error
+                                           : "Cannot be read: " + backupRow.modelData.error)
+                                      + "  ·  " + Theme.humanBytes(backupRow.modelData.bytes)
+                                color: backupRow.modelData.newerVersion === true ? Theme.warnIcon : Theme.danger
+                                wrapMode: Text.WordWrap
+                                Layout.fillWidth: true
                             }
                         }
-                        // Offered only where vacuuming gains something: the
-                        // row says the reclaimable space, and this appears when
-                        // it is more than nothing.
-                        Button {
-                            objectName: "vacuumButton"
-                            height: backupActions.lineHeight
-                            text: "Vacuum…"
-                            icon.source: Theme.iconUrl("edit-clear")
-                            visible: backupRow.readable && backupRow.modelData.vacuumReclaimableBytes > 0
-                                     && (backupRow.modelData.vacuumRefusal || "").length === 0
-                            enabled: backupRow.readable && root.controller.deleting !== true
-                                     && root.controller.vacuuming !== true && !backupRow.open
-                            ToolTip.visible: hovered
-                            ToolTip.text: backupRow.open
-                                ? "Open for browsing: close it on the Home page first"
-                                : "Compact the databases inside this backup, so it takes less room. A new archive is written and verified before the old one is replaced; the stick is not touched."
-                            onClicked: {
-                                confirmVacuumDialog.backup = backupRow.modelData;
-                                confirmVacuumDialog.open();
+
+                        WrappingRow {
+                            id: backupActions
+                            objectName: "backupActions"
+                            Layout.fillWidth: !rowContent.fits
+                            Layout.preferredWidth: rowContent.fits ? oneLineWidth : 0
+                            Layout.alignment: Qt.AlignVCenter
+                            spacing: 12
+                            Button {
+                                objectName: "browseButton"
+                                height: backupActions.lineHeight
+                                text: "Browse"
+                                enabled: backupRow.readable && root.controller.deleting !== true
+                                         && root.controller.vacuuming !== true
+                                ToolTip.visible: hovered
+                                ToolTip.text: "Open this backup in Browse Library, without unpacking it. Read-only; it also stays on the Home page like a stick."
+                                onClicked: root.browseRequested(backupRow.modelData.listedPath)
                             }
-                        }
-                        Button {
-                            objectName: "deleteButton"
-                            height: backupActions.lineHeight
-                            text: "Delete…"
-                            icon.source: Theme.iconUrl("edit-delete")
-                            enabled: root.controller.deleting !== true && root.controller.vacuuming !== true
-                                     && !backupRow.open && (backupRow.modelData.deleteRefusal || "").length === 0
-                            ToolTip.visible: hovered
-                            ToolTip.text: backupRow.open ? "Open for browsing: close it on the Home page first"
-                                                         : "Delete this backup from this computer"
-                            onClicked: {
-                                confirmDeleteDialog.backup = backupRow.modelData;
-                                confirmDeleteDialog.open();
+                            Button {
+                                objectName: "historyButton"
+                                height: backupActions.lineHeight
+                                text: "History"
+                                enabled: backupRow.readable && root.controller.deleting !== true
+                                         && root.controller.vacuuming !== true
+                                ToolTip.visible: hovered
+                                ToolTip.text: backupRow.readable
+                                    ? "Open a text file listing every update this backup has had"
+                                    : "This backup cannot be read, so its history cannot be shown"
+                                onClicked: root.controller.openChangelog(backupRow.modelData.archivePath)
+                            }
+                            Button {
+                                objectName: "restoreButton"
+                                height: backupActions.lineHeight
+                                text: "Restore…"
+                                icon.source: Theme.iconUrl("document-revert")
+                                enabled: backupRow.readable && root.controller.deleting !== true
+                                         && root.controller.vacuuming !== true
+                                ToolTip.visible: hovered
+                                ToolTip.text: backupRow.readable
+                                    ? "Write this backup onto a drive. The next page shows exactly what it would do first."
+                                    : "This backup cannot be read, so there is nothing to restore from it"
+                                onClicked: {
+                                    var target = root.defaultTargetFor(backupRow.modelData);
+                                    root.restoreRequested(backupRow.modelData.archivePath, target.mountPoint, target.label);
+                                }
+                            }
+                            // Offered only where vacuuming gains something: the
+                            // row says the reclaimable space, and this appears when
+                            // it is more than nothing.
+                            Button {
+                                objectName: "vacuumButton"
+                                height: backupActions.lineHeight
+                                text: "Vacuum…"
+                                icon.source: Theme.iconUrl("edit-clear")
+                                visible: backupRow.readable && backupRow.modelData.vacuumReclaimableBytes > 0
+                                         && (backupRow.modelData.vacuumRefusal || "").length === 0
+                                enabled: backupRow.readable && root.controller.deleting !== true
+                                         && root.controller.vacuuming !== true && !backupRow.open
+                                ToolTip.visible: hovered
+                                ToolTip.text: backupRow.open
+                                    ? "Open for browsing: close it on the Home page first"
+                                    : "Compact the databases inside this backup, so it takes less room. A new archive is written and verified before the old one is replaced; the stick is not touched."
+                                onClicked: {
+                                    confirmVacuumDialog.backup = backupRow.modelData;
+                                    confirmVacuumDialog.open();
+                                }
+                            }
+                            Button {
+                                objectName: "deleteButton"
+                                height: backupActions.lineHeight
+                                text: "Delete…"
+                                icon.source: Theme.iconUrl("edit-delete")
+                                enabled: root.controller.deleting !== true && root.controller.vacuuming !== true
+                                         && !backupRow.open && (backupRow.modelData.deleteRefusal || "").length === 0
+                                ToolTip.visible: hovered
+                                ToolTip.text: backupRow.open ? "Open for browsing: close it on the Home page first"
+                                                             : "Delete this backup from this computer"
+                                onClicked: {
+                                    confirmDeleteDialog.backup = backupRow.modelData;
+                                    confirmDeleteDialog.open();
+                                }
                             }
                         }
                     }

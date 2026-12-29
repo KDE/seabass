@@ -1327,4 +1327,24 @@ TestCase {
         }
         compare(findChild(sectionHeader(page, "membership"), "conflictActions").visible, false, "only the conflicts have them");
     }
+
+    // The conflicts' buttons go below the title and back without a word from
+    // the layout: a cell taken for a moment may be a warning in the log.
+    function test_theConflictsHeaderWrapsAndComesBackQuietly() {
+        failOnWarning(/already taken/);
+        const page = openOnAFreshCopy();
+        for (const width of [1100, 500, 1100, 500, 1100]) {
+            NarrowWindow.show(testCase, page, SystemFontMetrics, {width: width, points: 0});
+            const header = sectionHeader(page, "conflicts");
+            tryCompare(findChild(header, "sectionHeaderRow"), "fits", width === 1100);
+            verify(waitForPolish(testCase.Window.window));
+            const title = findChild(header, "sectionTitle");
+            const chevron = findChild(header, "sectionChevron");
+            const titleMiddle = title.mapToItem(header, 0, title.height / 2).y;
+            const chevronMiddle = chevron.mapToItem(header, 0, chevron.height / 2).y;
+            verify(Math.abs(titleMiddle - chevronMiddle) <= title.height / 2,
+                   width + ": the arrow is on the title's line, " + titleMiddle + ", " + chevronMiddle);
+            compare(findChild(header, "conflictActions").mapToItem(header, 0, 0).y > titleMiddle, width === 500);
+        }
+    }
 }

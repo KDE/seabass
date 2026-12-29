@@ -1013,178 +1013,175 @@ Page {
                     anchors.bottomMargin: Theme.tightSpacing
                     spacing: Theme.tightSpacing
 
-                    // One line; the conflicts' buttons go below it where they
-                    // do not fit beside the title (#616).
-                    GridLayout {
+                    // One line; the conflicts' buttons go below the title where
+                    // they do not fit beside it (#616).
+                    RowLayout {
                         id: headerRow
                         objectName: "sectionHeaderRow"
                         readonly property bool fits: headerColumn.width >= sectionTitle.implicitWidth
                             + sectionCount.implicitWidth + conflictInfo.implicitWidth + conflictActions.oneLineWidth
                             + Theme.iconSizeSmall + 2 * Theme.rowSpacing + 4 * Theme.tightSpacing
                         Layout.fillWidth: true
-                        columnSpacing: 0
-                        rowSpacing: Theme.tightSpacing
-                        // The rows' checkbox slot: the title stands over their
-                        // chips. None where a tick writes nothing, so that
-                        // title is on the page's left line.
-                        Item {
-                            Layout.row: 0
-                            Layout.column: 0
-                            visible: sectionHeader.writable
-                            Layout.preferredWidth: root.checkSlotWidth
-                            Layout.alignment: Qt.AlignVCenter
-                            implicitHeight: sectionCheck.implicitHeight
-                            SeabassCheckBox {
-                                id: sectionCheck
-                                objectName: "sectionCheck_" + sectionHeader.section
-                                anchors.verticalCenter: parent.verticalCenter
-                                visible: sectionHeader.writable
-                                // Every side, not `padding`: a style that sets a side itself
-                                // (FluentWinUI3 does) wins over it, and moved this off the line.
-                                leftPadding: 0
-                                rightPadding: 0
-                                topPadding: 0
-                                bottomPadding: 0
-                                enabled: root.idle
-                                // Selected when every row of the section is, but
-                                // for those it leaves out.
-                                checked: sectionHeader.allTicked
-                                ToolTip.visible: hovered
-                                ToolTip.text: checked ? "Deselect every row of this section"
-                                    : sectionHeader.leftOut > 0
-                                    ? "Select every row of this section, except tracks you deleted and what changed on the stick since you chose it"
-                                    : "Select every row of this section"
-                                onToggled: {
-                                    root.controller.setSectionIncluded(sectionHeader.section, checked);
-                                    // The click broke the binding; the counts decide.
-                                    sectionCheck.checked = Qt.binding(() => sectionHeader.allTicked);
+                        spacing: 0
+                        // The columns alone change: a row and a column set one
+                        // after the other are for a moment another item's cell.
+                        GridLayout {
+                            Layout.fillWidth: true
+                            columns: headerRow.fits ? 2 : 1
+                            columnSpacing: 0
+                            rowSpacing: Theme.tightSpacing
+                            RowLayout {
+                                id: titleLine
+                                Layout.fillWidth: true
+                                spacing: 0
+                                // The rows' checkbox slot: the title stands over their
+                                // chips. None where a tick writes nothing, so that
+                                // title is on the page's left line.
+                                Item {
+                                    visible: sectionHeader.writable
+                                    Layout.preferredWidth: root.checkSlotWidth
+                                    Layout.alignment: Qt.AlignVCenter
+                                    implicitHeight: sectionCheck.implicitHeight
+                                    SeabassCheckBox {
+                                        id: sectionCheck
+                                        objectName: "sectionCheck_" + sectionHeader.section
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        visible: sectionHeader.writable
+                                        // Every side, not `padding`: a style that sets a side itself
+                                        // (FluentWinUI3 does) wins over it, and moved this off the line.
+                                        leftPadding: 0
+                                        rightPadding: 0
+                                        topPadding: 0
+                                        bottomPadding: 0
+                                        enabled: root.idle
+                                        // Selected when every row of the section is, but
+                                        // for those it leaves out.
+                                        checked: sectionHeader.allTicked
+                                        ToolTip.visible: hovered
+                                        ToolTip.text: checked ? "Deselect every row of this section"
+                                            : sectionHeader.leftOut > 0
+                                            ? "Select every row of this section, except tracks you deleted and what changed on the stick since you chose it"
+                                            : "Select every row of this section"
+                                        onToggled: {
+                                            root.controller.setSectionIncluded(sectionHeader.section, checked);
+                                            // The click broke the binding; the counts decide.
+                                            sectionCheck.checked = Qt.binding(() => sectionHeader.allTicked);
+                                        }
+                                    }
+                                }
+                                Item {
+                                    visible: sectionHeader.writable
+                                    Layout.preferredWidth: root.coverSlotWidth
+                                }
+                                // The title, and its count, fold the section open or
+                                // shut, as the chevron does.
+                                Subtitle {
+                                    id: sectionTitle
+                                    objectName: "sectionTitle"
+                                    Layout.alignment: Qt.AlignBaseline
+                                    text: root.sectionTitles[sectionHeader.section] || sectionHeader.section
+                                    HoverHandler { cursorShape: Qt.PointingHandCursor }
+                                    TapHandler {
+                                        objectName: "sectionTitleTap"
+                                        onTapped: root.toggleSection(sectionHeader.section)
+                                    }
+                                }
+                                Label {
+                                    id: sectionCount
+                                    textFormat: Text.PlainText
+                                    objectName: "sectionCount"
+                                    Layout.alignment: Qt.AlignBaseline
+                                    Layout.leftMargin: Theme.tightSpacing
+                                    text: sectionHeader.total
+                                    font.family: Theme.dataFamily
+                                    color: Theme.textMuted
+                                    HoverHandler { cursorShape: Qt.PointingHandCursor }
+                                    TapHandler { onTapped: root.toggleSection(sectionHeader.section) }
+                                }
+                                InfoButton {
+                                    id: conflictInfo
+                                    objectName: "conflictInfoButton"
+                                    visible: sectionHeader.conflicts
+                                    Layout.leftMargin: Theme.tightSpacing
+                                    Layout.alignment: Qt.AlignVCenter
+                                    explanationTitle: "Picking a side"
+                                    summaryText: root.conflictExplanation
+                                    explanationText: "Seabass cannot tell which library is right about these, so it asks.\n\n"
+                                        + "Open a conflict to see, under each button's words, every line that answer writes. "
+                                        + "An answer's edits are selected in their own sections and saved with the rest."
+                                }
+                                Label {
+                                    textFormat: Text.PlainText
+                                    objectName: "sectionNote"
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    Layout.alignment: Qt.AlignBaseline
+                                    Layout.leftMargin: Theme.rowSpacing
+                                    // Beside the count: what the section is, read
+                                    // with its title.
+                                    horizontalAlignment: Text.AlignLeft
+                                    elide: Text.ElideRight
+                                    color: Theme.textMuted
+                                    font.pointSize: Theme.fontSmall
+                                    text: root.sectionNotes[sectionHeader.section] || ""
                                 }
                             }
-                        }
-                        Item {
-                            Layout.row: 0
-                            Layout.column: 1
-                            visible: sectionHeader.writable
-                            Layout.preferredWidth: root.coverSlotWidth
-                        }
-                        // The title, and its count, fold the section open or
-                        // shut, as the chevron does.
-                        Subtitle {
-                            id: sectionTitle
-                            objectName: "sectionTitle"
-                            Layout.row: 0
-                            Layout.column: 2
-                            Layout.alignment: Qt.AlignBaseline
-                            text: root.sectionTitles[sectionHeader.section] || sectionHeader.section
-                            HoverHandler { cursorShape: Qt.PointingHandCursor }
-                            TapHandler {
-                                objectName: "sectionTitleTap"
-                                onTapped: root.toggleSection(sectionHeader.section)
-                            }
-                        }
-                        Label {
-                            id: sectionCount
-                            textFormat: Text.PlainText
-                            objectName: "sectionCount"
-                            Layout.row: 0
-                            Layout.column: 3
-                            Layout.alignment: Qt.AlignBaseline
-                            Layout.leftMargin: Theme.tightSpacing
-                            text: sectionHeader.total
-                            font.family: Theme.dataFamily
-                            color: Theme.textMuted
-                            HoverHandler { cursorShape: Qt.PointingHandCursor }
-                            TapHandler { onTapped: root.toggleSection(sectionHeader.section) }
-                        }
-                        InfoButton {
-                            id: conflictInfo
-                            objectName: "conflictInfoButton"
-                            Layout.row: 0
-                            Layout.column: 4
-                            visible: sectionHeader.conflicts
-                            Layout.leftMargin: Theme.tightSpacing
-                            Layout.alignment: Qt.AlignVCenter
-                            explanationTitle: "Picking a side"
-                            summaryText: root.conflictExplanation
-                            explanationText: "Seabass cannot tell which library is right about these, so it asks.\n\n"
-                                + "Open a conflict to see, under each button's words, every line that answer writes. "
-                                + "An answer's edits are selected in their own sections and saved with the rest."
-                        }
-                        Label {
-                            textFormat: Text.PlainText
-                            objectName: "sectionNote"
-                            Layout.row: 0
-                            Layout.column: 5
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            Layout.alignment: Qt.AlignBaseline
-                            Layout.leftMargin: Theme.rowSpacing
-                            // Beside the count: what the section is, read
-                            // with its title.
-                            horizontalAlignment: Text.AlignLeft
-                            elide: Text.ElideRight
-                            color: Theme.textMuted
-                            font.pointSize: Theme.fontSmall
-                            text: root.sectionNotes[sectionHeader.section] || ""
-                        }
-                        // Every conflict answered at once, answered ones too;
-                        // the ones still open kept as Engine has them; or
-                        // every answer taken back.
-                        WrappingRow {
-                            id: conflictActions
-                            objectName: "conflictActions"
-                            visible: sectionHeader.conflicts
-                            Layout.row: headerRow.fits ? 0 : 1
-                            Layout.column: headerRow.fits ? 6 : 0
-                            Layout.columnSpan: headerRow.fits ? 1 : 8
-                            Layout.fillWidth: !headerRow.fits
-                            Layout.preferredWidth: headerRow.fits ? oneLineWidth : 0
-                            Layout.leftMargin: headerRow.fits ? Theme.rowSpacing : 0
-                            Layout.alignment: Qt.AlignVCenter
-                            spacing: Theme.tightSpacing
-                            Button {
-                                objectName: "rekordboxSideForAllButton"
-                                height: conflictActions.lineHeight
-                                text: qsTr("%1's side for all").arg(FormatLabels.rekordbox)
-                                enabled: root.idle
-                                ToolTip.visible: hovered
-                                // Named, so a test can read what the tip says.
-                                readonly property string toolTipText: "Answer every conflict with rekordbox's side; the "
-                                    + "edits are selected in their sections. " + root.conflictExplanation
-                                ToolTip.text: toolTipText
-                                onClicked: root.controller.resolveAllConflicts(true)
-                            }
-                            Button {
-                                objectName: "keepEngineForTheRestButton"
-                                height: conflictActions.lineHeight
-                                text: qsTr("Keep %1's for the rest (%2)").arg(FormatLabels.label("engine")).arg(root.controller.openAnswerCount)
-                                enabled: root.idle && root.controller.openAnswerCount > 0
-                                ToolTip.visible: hovered
-                                readonly property string toolTipText: qsTr("Answer every conflict that is still open with %1's side. The answers you gave stay, and so does every question whose answer would make or change a playlist in %1. ").arg(FormatLabels.label("engine"))
-                                    + root.conflictExplanation
-                                ToolTip.text: toolTipText
-                                onClicked: root.controller.keepEngineForTheRest()
-                            }
-                            ToolButton {
-                                objectName: "clearAllChoicesButton"
-                                height: conflictActions.lineHeight
-                                text: "Clear all choices"
-                                font.pointSize: Theme.fontSmall
-                                enabled: root.idle && sectionHeader.ticked > 0
-                                ToolTip.visible: hovered
-                                ToolTip.text: "Take back every answer: every conflict is open again"
-                                onClicked: root.controller.clearAllConflictResolutions()
+                            // Every conflict answered at once, answered ones too;
+                            // the ones still open kept as Engine has them; or
+                            // every answer taken back.
+                            WrappingRow {
+                                id: conflictActions
+                                objectName: "conflictActions"
+                                visible: sectionHeader.conflicts
+                                Layout.fillWidth: !headerRow.fits
+                                Layout.preferredWidth: headerRow.fits ? oneLineWidth : 0
+                                Layout.leftMargin: headerRow.fits ? Theme.rowSpacing : 0
+                                Layout.alignment: Qt.AlignVCenter
+                                spacing: Theme.tightSpacing
+                                Button {
+                                    objectName: "rekordboxSideForAllButton"
+                                    height: conflictActions.lineHeight
+                                    text: qsTr("%1's side for all").arg(FormatLabels.rekordbox)
+                                    enabled: root.idle
+                                    ToolTip.visible: hovered
+                                    // Named, so a test can read what the tip says.
+                                    readonly property string toolTipText: "Answer every conflict with rekordbox's side; the "
+                                        + "edits are selected in their sections. " + root.conflictExplanation
+                                    ToolTip.text: toolTipText
+                                    onClicked: root.controller.resolveAllConflicts(true)
+                                }
+                                Button {
+                                    objectName: "keepEngineForTheRestButton"
+                                    height: conflictActions.lineHeight
+                                    text: qsTr("Keep %1's for the rest (%2)").arg(FormatLabels.label("engine")).arg(root.controller.openAnswerCount)
+                                    enabled: root.idle && root.controller.openAnswerCount > 0
+                                    ToolTip.visible: hovered
+                                    readonly property string toolTipText: qsTr("Answer every conflict that is still open with %1's side. The answers you gave stay, and so does every question whose answer would make or change a playlist in %1. ").arg(FormatLabels.label("engine"))
+                                        + root.conflictExplanation
+                                    ToolTip.text: toolTipText
+                                    onClicked: root.controller.keepEngineForTheRest()
+                                }
+                                ToolButton {
+                                    objectName: "clearAllChoicesButton"
+                                    height: conflictActions.lineHeight
+                                    text: "Clear all choices"
+                                    font.pointSize: Theme.fontSmall
+                                    enabled: root.idle && sectionHeader.ticked > 0
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: "Take back every answer: every conflict is open again"
+                                    onClicked: root.controller.clearAllConflictResolutions()
+                                }
                             }
                         }
                         // Folds the section open or shut, in the rows'
                         // chevron column.
                         IconToolButton {
                             objectName: "sectionChevron"
-                            Layout.row: 0
-                            Layout.column: 7
                             Layout.leftMargin: Theme.tightSpacing
                             Layout.rightMargin: Theme.tightSpacing
-                            Layout.alignment: Qt.AlignVCenter
+                            Layout.alignment: headerRow.fits ? Qt.AlignVCenter : Qt.AlignTop
+                            // Beside the title's line, not the two.
+                            Layout.topMargin: headerRow.fits ? 0 : Math.max(0, (titleLine.height - height) / 2)
                             implicitWidth: Theme.iconSizeSmall
                             implicitHeight: Theme.iconSizeSmall
                             // Every side, not `padding`: a style that sets a side itself

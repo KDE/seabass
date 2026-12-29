@@ -709,4 +709,27 @@ TestCase {
         verify(findChild(first, "backupDetails").width >= 250, "the text has room: " + findChild(first, "backupDetails").width);
         verify(first.height >= findChild(first, "backupRowContent").implicitHeight, "and the row is as tall as it needs");
     }
+
+    // The buttons go below the text and back without a word from the layout: a
+    // cell taken for a moment may be a warning in the log.
+    function test_aRowWrapsAndComesBackQuietly() {
+        failOnWarning(/already taken/);
+        const page = makePage(makeController({backups: backups()}));
+        const content = findChild(row(page, 0), "backupRowContent");
+        const text = findChild(content, "backupDetails");
+        const actions = findChild(content, "backupActions");
+        for (const width of [1100, 500, 1100, 500, 1100]) {
+            NarrowWindow.show(testCase, page, SystemFontMetrics, {width: width, points: 0});
+            tryCompare(content, "fits", width === 1100);
+            verify(waitForPolish(testCase.Window.window));
+            const at = actions.mapToItem(content, 0, 0);
+            const textAt = text.mapToItem(content, 0, 0);
+            if (content.fits) {
+                verify(at.x >= textAt.x + text.width, width + ": beside the text");
+            } else {
+                compare(at.x, textAt.x, width + ": on the text's left line");
+                verify(at.y >= textAt.y + text.height, width + ": below the text");
+            }
+        }
+    }
 }
