@@ -1306,4 +1306,25 @@ TestCase {
     // is the track playing.
     // A track with no file to play: the key on its cover is disabled and
     // the cover says why (#133).
+
+    // #616: the conflicts' buttons go below their header where they do not fit
+    // beside its title.
+    function test_theConflictsHeaderFitsTheLeastWidth() {
+        const page = openOnAFreshCopy();
+        for (const data of NarrowWindow.mainWindows()) {
+            NarrowWindow.show(testCase, page, SystemFontMetrics, data);
+            const header = sectionHeader(page, "conflicts");
+            compare(NarrowWindow.settledProblems(testCase, header,
+                        ["sectionTitle", "sectionCount", "conflictInfoButton", "rekordboxSideForAllButton",
+                         "keepEngineForTheRestButton", "clearAllChoicesButton", "sectionChevron"], 0), "", data.tag);
+            const below = findChild(header, "conflictActions").mapToItem(header, 0, 0).y
+                - findChild(header, "sectionTitle").mapToItem(header, 0, 0).y;
+            if (findChild(header, "sectionHeaderRow").fits) {
+                verify(below < findChild(header, "sectionTitle").height, data.tag + ": beside the title, " + below);
+            } else {
+                verify(below > 0, data.tag + ": below the title, " + below);
+            }
+        }
+        compare(findChild(sectionHeader(page, "membership"), "conflictActions").visible, false, "only the conflicts have them");
+    }
 }
