@@ -736,6 +736,117 @@ int main()
         std::cout << "case 14 (a library file Windows can't tell about) OK\n";
     }
 
+    // Case 15: something else at the temporary name right before the rename,
+    // a folder, a file of another size, or a link to a file of the very size
+    // written (only a look that does not follow links tells that one apart).
+    // Nothing takes the file's place, and
+    // what is there stays: it is not Seabass's to remove (#535). Swapped in
+    // where the rename asks whether the file is open, the last look before it.
+    {
+        enum class Other { Folder, File, Link };
+        const fs::path linkedTo = root / "case15_linked_to";
+        const auto swapsTemp = [linkedTo](const fs::path &temp, Other other) {
+            return [temp, other, linkedTo, swapped = false](const std::string &) mutable {
+                if (!swapped) {
+                    swapped = true;
+                    fs::remove(temp);
+                    if (other == Other::Folder) {
+                        fs::create_directory(temp);
+                    } else if (other == Other::File) {
+                        writeFile(temp, "another program's bytes, longer than ours");
+                    } else {
+                        fs::create_symlink(linkedTo, temp);
+                    }
+                }
+                return false;
+            };
+        };
+        // As long as each new content: "new", "new two".
+        const auto stillThere = [linkedTo](const fs::path &temp, Other other) {
+            switch (other) {
+            case Other::Folder:
+                return fs::is_directory(fs::symlink_status(temp));
+            case Other::File:
+                return readFile(temp) == "another program's bytes, longer than ours";
+            case Other::Link:
+                return fs::is_symlink(fs::symlink_status(temp)) && fs::read_symlink(temp) == linkedTo;
+            }
+            return false;
+        };
+        const auto fails = [](const std::string &what) {
+            std::cerr << "FAILED: case 15, " << what << std::endl;
+            return 1;
+        };
+        const std::string reason = "another program changed what Seabass wrote before it was put in place";
+        for (const Other folder : {Other::Folder, Other::File, Other::Link}) {
+            const std::string kind = folder == Other::Folder ? "a folder"
+                                     : folder == Other::File ? "a file of another size"
+                                                             : "a link to a file of the same size";
+            const fs::path target = root / "case15_single.db";
+            fs::path temp = target;
+            temp += ".tmp-seabass-write";
+            fs::remove_all(temp);
+            writeFile(linkedTo, "new");
+            writeFile(target, "old content");
+            fileIsOpenForTesting() = swapsTemp(temp, folder);
+            const bool wrote = writeFileDurablyAtomic(seabass::pathToUtf8(target), "new");
+            fileIsOpenForTesting() = nullptr;
+            if (wrote || readFile(target) != "old content") {
+                return fails(kind + " at the temporary name took the file's place");
+            }
+            if (!stillThere(temp, folder)) {
+                return fails(kind + " at the temporary name was removed");
+            }
+            if (whyNotWritten() != reason || lastReplaceNote() != " (" + reason + ")") {
+                return fails(kind + ": the reason is not said: " + whyNotWritten());
+            }
+            fs::remove_all(temp);
+
+            // In a batch: the files before it keep their new names, the one
+            // after it goes, and what is at its temporary name stays.
+            const fs::path first = root / "case15_first.dat";
+            const fs::path second = root / "case15_second.dat";
+            const fs::path third = root / "case15_third.dat";
+            fs::path secondTemp = second;
+            secondTemp += ".tmp-seabass-write";
+            fs::path thirdTemp = third;
+            thirdTemp += ".tmp-seabass-write";
+            for (const fs::path &file : {first, second, third}) {
+                writeFile(file, "old");
+            }
+            std::string error;
+            {
+                DeferredDurableWrites batch;
+                if (!batch.write(seabass::pathToUtf8(first), "new one") || !batch.write(seabass::pathToUtf8(second), "new two")
+                    || !batch.write(seabass::pathToUtf8(third), "new three")) {
+                    return fails(kind + ": the batch was not written");
+                }
+                writeFile(linkedTo, "new two");  // the size the batch wrote there
+                auto swap = swapsTemp(secondTemp, folder);
+                fileIsOpenForTesting() = [swap, second](const std::string &path) mutable {
+                    return seabass::pathFromUtf8(path) == second ? swap(path) : false;
+                };
+                const bool committed = batch.commit(error);
+                fileIsOpenForTesting() = nullptr;
+                if (committed) {
+                    return fails(kind + ": the batch was committed");
+                }
+            }
+            if (readFile(first) != "new one" || readFile(second) != "old" || readFile(third) != "old" || fs::exists(thirdTemp)) {
+                return fails(kind + ": the batch did not stop at the second file: " + readFile(second));
+            }
+            if (!stillThere(secondTemp, folder)) {
+                return fails(kind + " at the second temporary name was removed");
+            }
+            if (error.find(reason) == std::string::npos) {
+                return fails(kind + ": the batch does not say why: " + error);
+            }
+            fs::remove_all(secondTemp);
+        }
+        fs::remove(linkedTo);
+        std::cout << "case 15 (something else at the temporary name) OK\n";
+    }
+
     fs::remove_all(root);
     std::cout << "all cases passed\n";
     return 0;
