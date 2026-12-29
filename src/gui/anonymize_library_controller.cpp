@@ -29,7 +29,7 @@ namespace
 // Runs entirely on a background thread (see
 // AnonymizeLibraryController::run()) -- no access to the controller.
 AnonymizeLibraryTaskResult runAnonymizeTask(QString rekordboxPath, QString enginePath, QString outDir,
-                                             QString hardware, QString notes,
+                                             QString hardware, QString notes, bool replaceExisting,
                                              std::shared_ptr<QtProgressReporter> reporter)
 {
     AnonymizeLibraryTaskResult result;
@@ -48,6 +48,7 @@ AnonymizeLibraryTaskResult runAnonymizeTask(QString rekordboxPath, QString engin
         }
 
         application::AnonymizationOptions options;
+        options.replaceExistingZip = replaceExisting;
         options.hardware = hardware.toStdString();
         options.notes = notes.toStdString();
 
@@ -138,6 +139,23 @@ AnonymizeLibraryTaskResult runAnonymizeTask(QString rekordboxPath, QString engin
 
 }  // namespace
 
+namespace
+{
+// The UI asks for the zip by name. The use case stages into a
+// directory and zips that directory to <dir>.zip, so the staging
+// directory is the requested path with the suffix taken off -- which
+// keeps the zip exactly where the user pointed, rather than one
+// directory beside it.
+std::filesystem::path stagingFolderFor(const QString &outPath)
+{
+    std::filesystem::path requested = pathFromQString(outPath);
+    if (requested.extension() == ".zip") {
+        requested.replace_extension();
+    }
+    return requested;
+}
+}  // namespace
+
 AnonymizeLibraryController::AnonymizeLibraryController(QObject *parent) : QObject(parent)
 {
     connect(&m_watcher, &QFutureWatcher<AnonymizeLibraryTaskResult>::finished, this,
@@ -162,21 +180,22 @@ std::shared_ptr<QtProgressReporter> AnonymizeLibraryController::makeReporter()
     return reporter;
 }
 
+QString AnonymizeLibraryController::existingZip(const QString &outPath) const
+{
+    const std::filesystem::path folder = stagingFolderFor(outPath);
+    if (outPath.isEmpty() || !application::AnonymizeLibrary::zipIsThere(folder)) {
+        return {};
+    }
+    return pathToQString(application::AnonymizeLibrary::zipPathFor(folder));
+}
+
 void AnonymizeLibraryController::run(const QString &rekordboxPath, const QString &enginePath, const QString &outPath,
-                                      const QString &hardware, const QString &notes)
+                                      const QString &hardware, const QString &notes, bool replaceExisting)
 {
     if (m_busy) {
         return;
     }
-    // The UI asks for the zip by name. The use case stages into a
-    // directory and zips that directory to <dir>.zip, so the staging
-    // directory is the requested path with the suffix taken off -- which
-    // keeps the zip exactly where the user pointed, rather than one
-    // directory beside it.
-    std::filesystem::path requested = pathFromQString(outPath);
-    if (requested.extension() == ".zip") {
-        requested.replace_extension();
-    }
+    const std::filesystem::path requested = stagingFolderFor(outPath);
     // The proposed location is <Seabass home>/testdata, which will not
     // exist the first time. Refusing over a missing parent directory
     // would be an odd thing to make a person fix by hand.
@@ -193,7 +212,7 @@ void AnonymizeLibraryController::run(const QString &rekordboxPath, const QString
     setProgress(0, 0);
     setBusy(true);
     m_watcher.setFuture(
-        QtConcurrent::run(runAnonymizeTask, rekordboxPath, enginePath, outDir, hardware, notes, makeReporter()));
+        QtConcurrent::run(runAnonymizeTask, rekordboxPath, enginePath, outDir, hardware, notes, replaceExisting, makeReporter()));
 }
 
 void AnonymizeLibraryController::onRunFinished()

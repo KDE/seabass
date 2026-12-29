@@ -407,6 +407,12 @@ std::string removeTree(const fs::path &folder)
     return pathToUtf8(removal.failedAt) + ": " + removal.error.message();
 }
 
+std::string zipThereMessage(const fs::path &outputPath)
+{
+    return "The export was not written: " + pathToUtf8(AnonymizeLibrary::zipPathFor(outputPath))
+        + " is there already, and it would be lost. Choose another name, or move that file away, and export again.";
+}
+
 // Removes the whole output folder of an export that is refused. What is in
 // it may be unscrubbed, so a folder that stays is said, after whatever else
 // went wrong. An empty one that stays holds nothing to warn about.
@@ -593,11 +599,13 @@ void writeExport(const std::optional<std::string> &rekordboxRoot, const std::opt
         fs::remove(outputPath / "rekordbox" / "rekordbox" / sideFile, sideEc);
     }
 
-    fs::path zipPath = outputPath;
-    if (zipPath.filename().empty()) {
-        zipPath = zipPath.parent_path();
+    if (!options.replaceExistingZip && AnonymizeLibrary::zipIsThere(outputPath)) {
+        // It came there while this ran.
+        summary.outputError = zipThereMessage(outputPath);
+        removeRefusedOutput(outputDir, summary);
+        return;
     }
-    zipPath += ".zip";
+    const fs::path zipPath = AnonymizeLibrary::zipPathFor(outputPath);
     infrastructure::writeZipArchive(outputPath, zipPath);
     summary.outputZipPath = pathToUtf8(zipPath);
     std::error_code sizeEc;
@@ -611,6 +619,24 @@ void writeExport(const std::optional<std::string> &rekordboxRoot, const std::opt
 }
 
 }  // namespace
+
+fs::path AnonymizeLibrary::zipPathFor(const fs::path &outputDir)
+{
+    fs::path zipPath = outputDir;
+    if (zipPath.filename().empty()) {
+        zipPath = zipPath.parent_path();
+    }
+    zipPath += ".zip";
+    return zipPath;
+}
+
+bool AnonymizeLibrary::zipIsThere(const fs::path &outputDir)
+{
+    std::error_code ec;
+    const fs::file_status status = fs::symlink_status(infrastructure::longPathSafe(zipPathFor(outputDir)), ec);
+    // One that cannot be looked at cannot be written either, and that says why.
+    return status.type() != fs::file_type::not_found && status.type() != fs::file_type::none;
+}
 
 AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> &rekordboxRoot,
                                                 const std::optional<std::string> &engineRoot,
@@ -673,6 +699,11 @@ AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> 
                 return summary;
             }
         }
+    }
+
+    if (!options.replaceExistingZip && zipIsThere(outputPath)) {
+        summary.outputError = zipThereMessage(outputPath);
+        return summary;
     }
 
     // Outside the try below: a folder that could not be made is not this

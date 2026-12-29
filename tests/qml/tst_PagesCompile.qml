@@ -382,4 +382,35 @@ TestCase {
         verify(page.height > 0, row.name + " laid out to zero height");
         component.destroy();
     }
+
+    Component {
+        id: anonymizePage
+        AnonymizeLibraryPage {
+            width: 800
+            height: 600
+            mediaController: realMedia
+            appSettingsController: realAppSettings
+        }
+    }
+    // A zip under the typed name is replaced only once the person said so;
+    // Cancel is what Return does. The save dialog has asked already.
+    function test_anonymizedExportAsksBeforeItReplacesAZip() {
+        const page = createTemporaryObject(anonymizePage, testCase);
+        const dialog = findChild(page, "replaceDialog");
+        page.outputPath = "/nonexistent/library.zip";
+        page.existingZip = function(path) { return ""; };
+        page.startExport();
+        compare(dialog.visible, false, "nothing is there, nothing is asked");
+        page.existingZip = function(path) { return path; };
+        page.startExport();
+        tryVerify(function() { return dialog.visible; });
+        verify(dialog.headline.indexOf("/nonexistent/library.zip") === 0);
+        tryCompare(findChild(page, "replaceCancelButton"), "highlighted", true);
+        dialog.reject();
+        tryVerify(function() { return !dialog.visible; });
+        page.replaceAgreedFor = page.outputPath;
+        page.startExport();
+        compare(dialog.visible, false, "the save dialog has asked");
+        compare(page.replaceAgreedFor, "", "for one export only");
+    }
 }
