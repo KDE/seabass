@@ -10,6 +10,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -25,6 +26,7 @@
 #include "infrastructure/onelibrary/onelibrary_anonymizer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
+#include "infrastructure/rekordbox/anlz_section_texts.hpp"
 #include "infrastructure/rekordbox/big_endian.hpp"
 #include "infrastructure/rekordbox/generated/rekordbox_anlz.h"
 #include "infrastructure/rekordbox/generated/rekordbox_pdb.h"
@@ -183,11 +185,16 @@ bool isLargeUnusedWaveformSection(const AnlzRawSection &s)
            s.fourcc == static_cast<uint32_t>(Anlz::SECTION_TAGS_WAVE_3BAND_SCROLL);
 }
 
-// cue_extended_entry's fixed prefix (magic..loop_denominator) per
-// specs/rekordbox_anlz.ksy -- len_comment (u4 BE) immediately follows,
-// then `len_comment` bytes of UTF-16BE comment text (including a
-// trailing NUL terminator) if len_entry > 43.
-constexpr size_t CueEntryFixedSize = 40;
+// Writes `text` over the one at `span`, cut or padded with spaces to its
+// length, and the closing NUL behind it. `text` is ASCII.
+void overwriteText(std::string &sectionBytes, const AnlzTextSpan &span, const std::string &text)
+{
+    const std::size_t capacityUnits = span.bytes / 2 - 1;  // without the closing NUL
+    for (std::size_t u = 0; u <= capacityUnits; ++u) {
+        sectionBytes[span.offset + u * 2] = 0x00;
+        sectionBytes[span.offset + u * 2 + 1] = u == capacityUnits ? '\0' : u < text.size() ? text[u] : ' ';
+    }
+}
 
 // Obfuscates every cue's comment text in place within one CUES_2
 // (extended cue list) section's raw bytes -- real free text a DJ typed
@@ -200,53 +207,20 @@ constexpr size_t CueEntryFixedSize = 40;
 // only the text itself, still ending in the format's own NUL
 // terminator. nextIndex is shared across every track's cues in one
 // anonymization run, so placeholders stay distinct.
-void obfuscateCueComments(std::string &sectionBytes, size_t &nextIndex)
+//
+// False when the section's lengths do not add up (cueCommentTextsOf()): a
+// comment may be where nobody looks, so the file must not be exported.
+bool obfuscateCueComments(std::string &sectionBytes, size_t &nextIndex)
 {
-    if (sectionBytes.size() < 20) {
-        return;
+    const auto comments = cueCommentTextsOf(sectionBytes);
+    if (!comments) {
+        return false;
     }
-    uint16_t numCues = readU16BE(sectionBytes, 16);
-    size_t offset = 20;
-    for (uint16_t i = 0; i < numCues; ++i) {
-        // By subtraction, like the checks it guards: offset accumulates a
-        // file-supplied lenEntry below, and this sum wraps where size_t
-        // is 32 bits -- which would let the reads underneath it run past
-        // the end and throw out of a function written to RETURN on a
-        // malformed section.
-        if (offset > sectionBytes.size() || sectionBytes.size() - offset < CueEntryFixedSize + 4) {
-            return;  // defensive: malformed section, stop rather than read further out of bounds
-        }
-        uint32_t lenEntry = readU32BE(sectionBytes, offset + 8);
-        uint32_t lenComment = (lenEntry > 43) ? readU32BE(sectionBytes, offset + CueEntryFixedSize) : 0;
-        size_t commentOffset = offset + CueEntryFixedSize + 4;
-        // Widened before adding, like obfuscatePathSection below: the
-        // offset is derived from a file-supplied length and the count is
-        // one too.
-        if (lenComment >= 2 && static_cast<std::uint64_t>(commentOffset) + lenComment <= sectionBytes.size()) {
-            size_t capacityUnits = lenComment / 2 - 1;  // excludes the trailing NUL terminator
-            std::string placeholder = capacityUnits > 0 ? ("Cue " + std::to_string(nextIndex++)) : "";
-            std::string fitted = placeholder.substr(0, std::min(placeholder.size(), capacityUnits));
-            size_t u = 0;
-            for (; u < fitted.size(); ++u) {
-                sectionBytes[commentOffset + u * 2] = 0x00;
-                sectionBytes[commentOffset + u * 2 + 1] = fitted[u];
-            }
-            for (; u < capacityUnits; ++u) {  // right-pad with UTF-16BE spaces, same as the ASCII field padding
-                sectionBytes[commentOffset + u * 2] = 0x00;
-                sectionBytes[commentOffset + u * 2 + 1] = ' ';
-            }
-            sectionBytes[commentOffset + capacityUnits * 2] = 0x00;  // trailing NUL terminator, preserved
-            sectionBytes[commentOffset + capacityUnits * 2 + 1] = 0x00;
-        }
-        // An entry that declares no length leaves offset where it is and
-        // the loop rewrites the same comment num_cues times; one longer
-        // than the section walks past the end on the next pass. Both are
-        // malformed, and this function's answer to malformed is to stop.
-        if (lenEntry < CueEntryFixedSize + 4) {
-            return;
-        }
-        offset += lenEntry;
+    for (const AnlzTextSpan &comment : *comments) {
+        const bool anyText = comment.bytes > 2;  // more than the closing NUL
+        overwriteText(sectionBytes, comment, anyText ? "Cue " + std::to_string(nextIndex++) : std::string());
     }
+    return true;
 }
 
 // The PATH section holds the audio file's real path as UTF-16BE text --
@@ -262,56 +236,30 @@ void obfuscateCueComments(std::string &sectionBytes, size_t &nextIndex)
 // replacement is derived from the real basename through the same
 // anonymizationFilenamePlaceholder() the pdb row and the Engine database
 // use, so one real track keeps one placeholder across all three.
-void obfuscatePathSection(std::string &sectionBytes)
+//
+// False when the section's lengths do not add up (pathTextOf()): what is
+// left of the path may be where nobody looks, so the file must not be
+// exported.
+bool obfuscatePathSection(std::string &sectionBytes)
 {
-    constexpr size_t LenHeaderOffset = 4;
-    constexpr size_t LenPathOffset = 12;
-    if (sectionBytes.size() < LenPathOffset + 4) {
-        return;
+    const std::optional<AnlzTextSpan> span = pathTextOf(sectionBytes);
+    if (!span) {
+        return false;
     }
-    const uint32_t lenHeader = readU32BE(sectionBytes, LenHeaderOffset);
-    const uint32_t lenPath = readU32BE(sectionBytes, LenPathOffset);
-    // Widened before adding, and the end checked rather than the sum.
-    // Both are uint32_t, so `lenHeader + lenPath` wraps in 32 bits: a
-    // section claiming len_header = 0xFFFFFFF8 and len_path = 0x10 sums
-    // to 8 and sails past a size check. AnlzFile::readRaw() validates
-    // section framing but never a section's own len_header, so that
-    // section can come off a stick -- and the indexing below is
-    // unchecked operator[], about 4 GB past the buffer. A heap write no
-    // enclosing catch can catch.
-    const std::size_t pathStart = lenHeader;
-    const std::size_t pathEnd = pathStart + static_cast<std::size_t>(lenPath);
-    if (lenPath < 4 || pathStart > sectionBytes.size() || pathEnd > sectionBytes.size()) {
-        return;  // defensive: malformed section, leave it alone
-    }
-    const size_t capacityUnits = lenPath / 2 - 1;  // excludes the trailing NUL
-
     std::string realPath;
-    for (size_t u = 0; u < capacityUnits; ++u) {
+    for (size_t at = span->offset; at + 2 < span->offset + span->bytes; at += 2) {
         // The paths this format carries are ASCII in practice; anything
         // wider only affects which basename we hash, never whether the
         // text gets replaced.
-        realPath.push_back(sectionBytes[lenHeader + u * 2 + 1]);
+        realPath.push_back(sectionBytes[at + 1]);
     }
     while (!realPath.empty() && (realPath.back() == ' ' || realPath.back() == '\0')) {
         realPath.pop_back();
     }
     const size_t slash = realPath.find_last_of('/');  // path-ok: the file name of a track's file path
     const std::string realFilename = slash == std::string::npos ? realPath : realPath.substr(slash + 1);
-    const std::string replacement = "/Contents/" + anonymizationFilenamePlaceholder(realFilename);
-
-    const std::string fitted = replacement.substr(0, std::min(replacement.size(), capacityUnits));
-    size_t u = 0;
-    for (; u < fitted.size(); ++u) {
-        sectionBytes[lenHeader + u * 2] = 0x00;
-        sectionBytes[lenHeader + u * 2 + 1] = fitted[u];
-    }
-    for (; u < capacityUnits; ++u) {
-        sectionBytes[lenHeader + u * 2] = 0x00;
-        sectionBytes[lenHeader + u * 2 + 1] = ' ';
-    }
-    sectionBytes[lenHeader + capacityUnits * 2] = 0x00;
-    sectionBytes[lenHeader + capacityUnits * 2 + 1] = 0x00;
+    overwriteText(sectionBytes, *span, "/Contents/" + anonymizationFilenamePlaceholder(realFilename));
+    return true;
 }
 
 // Returns why the file could not be scrubbed, or an empty string when it
@@ -360,13 +308,19 @@ std::string anonymizeAnlzFile(const std::string &path, size_t &nextCueCommentInd
         return {};
     }
     try {
+        // What is returned below ends up in MANIFEST.txt: never what the
+        // file has in it, only what is wrong with it.
         AnlzFile file = AnlzFile::readRaw(path);
         bool pathScrubbed = false;
         for (auto &section : file.sections) {
             if (section.fourcc == static_cast<uint32_t>(Anlz::SECTION_TAGS_CUES_2)) {
-                obfuscateCueComments(section.rawBytes, nextCueCommentIndex);
+                if (!obfuscateCueComments(section.rawBytes, nextCueCommentIndex)) {
+                    return "the lengths in its list of cue comments do not add up";
+                }
             } else if (section.fourcc == static_cast<uint32_t>(Anlz::SECTION_TAGS_PATH)) {
-                obfuscatePathSection(section.rawBytes);
+                if (!obfuscatePathSection(section.rawBytes)) {
+                    return "the lengths in its path section do not add up";
+                }
                 pathScrubbed = true;
             }
         }
