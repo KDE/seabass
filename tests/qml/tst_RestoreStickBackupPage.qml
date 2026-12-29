@@ -414,6 +414,42 @@ TestCase {
         compare(page.controller.analyzeCalls[0], "/media/STICK");
     }
 
+    // A drive that does not answer is listed and cannot be picked. The one
+    // chosen before is still the one chosen, with its preview, and only the
+    // restore waits.
+    function test_aDriveThatDoesNotAnswerStaysChosen() {
+        const other = makeDisk({label: "OTHER", mountPoint: "/media/OTHER", devicePath: "/dev/sdc1"});
+        const page = makePage([makeDisk({}), other]);
+        compare(page.selectedIndex, 0);
+        const fake = page.controller;
+        compare(fake.analyzeCalls.length, 1);
+        compare(page.canRestore, true);
+        page.controller = Object.assign({}, fake, {disks: [makeDisk({silent: true, usable: false}), other]});
+        compare(page.selectedIndex, 0);
+        compare(page.chosenDriveGone, false);
+        compare(page.canRestore, false);
+        compare(findChild(page, "driveRadio_0").enabled, false);
+        compare(findChild(page, "driveRadio_1").enabled, true);
+        verify(findChild(findChild(page, "driveRadio_0"), "driveContentsLabel").text.endsWith("doesn't answer"));
+        page.controller = Object.assign({}, fake, {disks: [makeDisk({}), other]});
+        compare(page.selectedIndex, 0);
+        compare(page.canRestore, true);
+        compare(fake.analyzeCalls.length, 1, "nothing changed on it, so it is not compared again");
+    }
+
+    // The page was opened for this drive: it is looked at once it answers,
+    // and no other is picked in its place.
+    function test_thePreselectedDriveIsLookedAtOnceItAnswers() {
+        const other = makeDisk({label: "OTHER", mountPoint: "/media/OTHER", devicePath: "/dev/sdc1"});
+        const page = makePage([other, makeDisk({silent: true, usable: false})], {}, {preselectedMountPoint: "/media/STICK"});
+        const calls = page.controller.analyzeCalls;
+        compare(page.canRestore, false);
+        verify(calls.indexOf("/media/STICK") < 0 && calls.indexOf("/media/OTHER") < 0);
+        page.controller = Object.assign({}, page.controller, {disks: [other, makeDisk({})]});
+        compare(page.selectedDisk.label, "STICK");
+        compare(calls[calls.length - 1], "/media/STICK");
+    }
+
     function test_preselectedMountPointWinsAndArchiveIsTakenOver() {
         var a = makeDisk({label: "A", mountPoint: "/media/A"});
         var b = makeDisk({label: "B", mountPoint: "/media/B"});

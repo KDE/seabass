@@ -109,6 +109,9 @@ Item {
     // open it: hasRekordbox and hasEngine are false, as for none, and
     // Browse stays in sight, disabled, to say why.
     readonly property bool libraryAccessDenied: root.hasRow && root.row.libraryAccessDenied === true
+    // The stick has not answered since it came: what is on it is not known,
+    // so it is offered nothing until it does.
+    readonly property bool unanswered: root.hasRow && root.row.unanswered === true
     // The kernel mounted this stick read-only, which is what a damaged
     // filesystem looks like after an unclean unplug. Nothing can be
     // written until it has been checked, so every card that writes goes
@@ -248,7 +251,7 @@ Item {
     readonly property bool showDeviceProfile: root.writable
     // Needs no library, but a stick: a browsed backup or an opened
     // folder is on this computer, and measuring it says nothing.
-    readonly property bool showPerformance: root.mounted && !root.isBrowsedBackup && !root.isFolder
+    readonly property bool showPerformance: root.mounted && !root.unanswered && !root.isBrowsedBackup && !root.isFolder
     readonly property bool showSync: root.writable
     // Needs both catalogs, so it is hidden rather than disabled without
     // them. Out of the experimental setting since 2026-10-10.
@@ -280,18 +283,18 @@ Item {
     readonly property bool showRestoreMetadata: root.writable
     // Only when another mounted stick has a library to copy onto this
     // empty one; restoring from this computer is Restore Backup's job.
-    readonly property bool showCreateBackupStick: !root.hasKnownLibrary && !root.isFolder && root.cloneSource !== null
+    readonly property bool showCreateBackupStick: !root.hasKnownLibrary && !root.unanswered && !root.isFolder && root.cloneSource !== null
     // Empty libraries on a stick that has none (#367). Not where one is
     // there that Seabass may not open. Experimental
     // (docs/experimental-features.md), as Track Import, which fills them.
-    readonly property bool showCreateLibraries: !root.hasKnownLibrary && !root.isFolder && !root.isBrowsedBackup
+    readonly property bool showCreateLibraries: !root.hasKnownLibrary && !root.unanswered && !root.isFolder && !root.isBrowsedBackup
         && !root.libraryAccessDenied && root.hasRow && root.row.hasOneLibrary !== true
         && root.appSettingsController.experimentalFeaturesEnabled === true
     // Restore Backup is one card for both kinds of stick: an empty one
     // (the disaster case, a blank replacement drive) and one with a
     // library (its own full backup put back). A folder row has no
     // devicePath to restore a whole stick through.
-    readonly property bool showRestoreBackup: (!root.hasKnownLibrary && !root.isFolder)
+    readonly property bool showRestoreBackup: (!root.hasKnownLibrary && !root.unanswered && !root.isFolder)
         || (root.writable && root.devicePath.length > 0)
     // How many full stick backups this computer holds (the page's
     // HomeBackupsController); -1 while not known, which greys nothing.
@@ -379,7 +382,7 @@ Item {
     }
     readonly property bool showLibraryHealth: root.writable
     // There is no drive behind a folder row to erase.
-    readonly property bool showFormat: !root.isFolder
+    readonly property bool showFormat: !root.isFolder && !root.unanswered
 
     // A backup or a restore has this stick (#342): a card that would write
     // to it, erase it or measure it is closed, saying what holds it and

@@ -48,6 +48,7 @@
 #include "infrastructure/rekordbox/anlz_source_for_root.hpp"
 #include "gui/local_file_url.hpp"
 #include "application/library_file_name.hpp"
+#include "infrastructure/media/drive_looks.hpp"
 #include "infrastructure/media/filesystem_health.hpp"
 #include "infrastructure/media/media_factory.hpp"
 #include "infrastructure/media/stick_root_scan.hpp"
@@ -185,6 +186,8 @@ QVariant DetectedStickListModel::data(const QModelIndex &index, int role) const
         return stick.isBrowsedBackup;
     case LibraryAccessDeniedRole:
         return stick.libraryAccessDenied;
+    case UnansweredRole:
+        return stick.unanswered;
     case TroubleRole: {
         const auto it = m_trouble.find(stick.mountPoint);
         return stick.mounted && it != m_trouble.end() ? it->second : QString();
@@ -279,6 +282,7 @@ QHash<int, QByteArray> DetectedStickListModel::roleNames() const
         {SyncNeededRole, "syncNeeded"},
         {EngineUpdateRole, "engineUpdate"},
         {LibraryAccessDeniedRole, "libraryAccessDenied"},
+        {UnansweredRole, "unanswered"},
         {SlowWriteRole, "slowWrite"},
         {TroubleRole, "trouble"},
         {ReadOnlyRole, "readOnly"},
@@ -627,7 +631,7 @@ void DetectedStickListModel::setSticks(std::vector<application::DetectedStick> s
                 && have.libraryAccessDenied == stick.libraryAccessDenied && have.reportedFixed == stick.reportedFixed
                 && have.capacityBytes == stick.capacityBytes
                 && have.hasNoFilesystem == stick.hasNoFilesystem && have.rootEntries == stick.rootEntries
-                && have.rootUnlisted == stick.rootUnlisted
+                && have.rootUnlisted == stick.rootUnlisted && have.unanswered == stick.unanswered
                 && have.identity.libraryId() == stick.identity.libraryId()
                 // Exact copies have the same library id (#626).
                 && have.identity.hardwareSerial == stick.identity.hardwareSerial;
@@ -649,6 +653,7 @@ void DetectedStickListModel::setSticks(std::vector<application::DetectedStick> s
                 emit dataChanged(index(row), index(row));
                 sticksChanged = true;
             }
+            existing->silent = stick.silent;  // no role shows it
             after = row;
             continue;
         }
@@ -1159,6 +1164,12 @@ MediaController::Detected MediaController::gather(const std::optional<applicatio
     return found;
 }
 
+struct MediaController::OpenedFolderLook
+{
+    application::DetectedStick folder;
+    std::filesystem::path root;  // canonical; empty when it could not be told
+};
+
 // The opened folder's row, put in `found` after the drives (#285: split from gather() so a folder opened
 // or closed does not walk the drives again on the GUI thread).
 void MediaController::addOpenedFolder(Detected &found, const std::optional<application::DetectedStick> &openedFolder)
@@ -1178,19 +1189,44 @@ void MediaController::addOpenedFolder(Detected &found, const std::optional<appli
         folder.rekordboxPath.reset();
         folder.enginePath.reset();
         folder.libraryAccessDenied = false;
-        const std::filesystem::path dir = pathFromUtf8(folder.mountPoint);
-        std::error_code dirEc;
-        if (std::filesystem::is_directory(dir, dirEc) && !dirEc) {
-            infrastructure::media::scanMountedRoot(folder.mountPoint, folder);
+        // Bounded as a look into a drive is (#637): the folder may be on one
+        // that does not answer. It is then listed as it last was.
+        using Looks = infrastructure::media::DriveLooks<OpenedFolderLook>;
+        static Looks *looks = new Looks();  // never destroyed: a look may outlive main()
+        const auto seen = looks->ask({{folder.mountPoint, [folder]() mutable {
+            OpenedFolderLook look;
+            const std::filesystem::path dir = pathFromUtf8(folder.mountPoint);
+            std::error_code dirEc;
+            if (std::filesystem::is_directory(dir, dirEc) && !dirEc) {
+                infrastructure::media::scanMountedRoot(folder.mountPoint, folder);
+            }
+            std::error_code rootEc;
+            look.root = std::filesystem::weakly_canonical(dir, rootEc);
+            if (rootEc) {
+                look.root.clear();
+            }
+            // Decided from disk every time: the marker is what makes the
+            // browse cache self-describing, and it survives a restart. See
+            // isBrowsedBackupRoot for why a stray marker elsewhere is not.
+            folder.isBrowsedBackup = infrastructure::local::isBrowsedBackupRoot(dir);
+            look.folder = std::move(folder);
+            return look;
+        }}});
+        std::filesystem::path folderRoot;
+        if (seen.front().answer) {
+            folder = seen.front().answer->folder;
+            folderRoot = seen.front().answer->root;
         }
         // Only paths that actually canonicalised are compared: on failure
         // weakly_canonical returns an empty path, and two failures would
         // compare equal.
         bool isAMountedStick = false;
-        std::error_code rootEc;
-        const auto folderRoot = std::filesystem::weakly_canonical(dir, rootEc);
         for (const application::DetectedStick &stick : sticks) {
-            if (rootEc || folderRoot.empty() || !stick.mounted || stick.mountPoint.empty()) {
+            if (folderRoot.empty() || !stick.mounted || stick.mountPoint.empty()) {
+                continue;
+            }
+            if (stick.silent) {
+                isAMountedStick = isAMountedStick || pathFromUtf8(stick.mountPoint).lexically_normal() == folderRoot;
                 continue;
             }
             std::error_code stickEc;
@@ -1199,10 +1235,6 @@ void MediaController::addOpenedFolder(Detected &found, const std::optional<appli
         }
         folderListed = (folder.rekordboxPath.has_value() || folder.enginePath.has_value()) && !isAMountedStick;
         if (folderListed) {
-            // Decided from disk every time: the marker is what makes the
-            // browse cache self-describing, and it survives a restart. See
-            // isBrowsedBackupRoot for why a stray marker elsewhere is not.
-            folder.isBrowsedBackup = infrastructure::local::isBrowsedBackupRoot(dir);
             sticks.push_back(std::move(folder));
         }
     }
@@ -1291,12 +1323,24 @@ void MediaController::applyDetected(Detected found, bool answersTheDrives)
             continue;
         }
         const auto &before = m_model.sticks();
-        if (std::none_of(before.begin(), before.end(), [&](const application::DetectedStick &known) {
-                return known.mounted && known.mountPoint == stick.mountPoint;
-            })) {
+        if (!stick.unanswered
+            && (m_anonymousUnanswered.count(stick.mountPoint) != 0
+                || std::none_of(before.begin(), before.end(), [&](const application::DetectedStick &known) {
+                       return known.mounted && known.mountPoint == stick.mountPoint;
+                   }))) {
             anonymousArrived.push_back(stick.mountPoint);
         }
     }
+    // One that did not answer yet is told when it does (#637): a task that
+    // waited for a stick would only hang on it.
+    std::set<std::string> anonymousUnanswered;
+    for (const application::DetectedStick &stick : sticks) {
+        if (stick.mounted && stick.unanswered && !stick.mountPoint.empty()
+            && stick.identity.strength() == application::StickIdentity::Strength::None) {
+            anonymousUnanswered.insert(stick.mountPoint);
+        }
+    }
+    m_anonymousUnanswered = std::move(anonymousUnanswered);
     for (const std::string &mountPoint : forgetCatalogsOfSticksGone(m_model.sticks(), sticks)) {
         m_model.forgetEngineUpdateStatus(mountPoint);
         m_model.forgetSlowWrite(mountPoint);
@@ -1320,6 +1364,9 @@ void MediaController::applyDetected(Detected found, bool answersTheDrives)
     // A stick with both catalogs that has no badge answer yet: one that
     // appeared, got mounted or gained its second catalog.
     for (const application::DetectedStick &stick : m_model.sticks()) {
+        if (stick.silent) {
+            continue;  // when it answers
+        }
         if (!m_model.hasEngineUpdateStatus(stick.mountPoint)) {
             requestEngineUpdate(stick, false);
         }
@@ -1346,6 +1393,11 @@ void MediaController::applyDetected(Detected found, bool answersTheDrives)
         }
         if (stick.mounted && !stick.mountPoint.empty()) {
             m_lastKnownByMountPoint[stick.mountPoint] = stick.identity;
+            // One that came and has not answered is told of when it does
+            // (#637). One that was here stays here: silent is not pulled.
+            if (stick.silent && !application::containsSameStick(m_presentIdentities, stick.identity)) {
+                continue;
+            }
             if (stick.identity.strength() != application::StickIdentity::Strength::None) {
                 present.push_back(stick.identity);
             }

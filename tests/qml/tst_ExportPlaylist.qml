@@ -239,6 +239,8 @@ TestCase {
             {tag: "not mounted", sticks: [at("AWAY", Object.assign({mounted: false}, bare))], tip: "AWAY is not mounted"},
             {tag: "no permission", sticks: [at("SHUT", Object.assign({libraryAccessDenied: true}, bare))],
              tip: "Seabass may not read SHUT"},
+            {tag: "does not answer", sticks: [at("DEAF", Object.assign({unanswered: true}, bare))],
+             tip: "DEAF doesn't answer, try again in a moment"},
             {tag: "still being read", sticks: [at("NEW", {readOnlyKnown: false})],
              tip: "NEW is still being read, try again in a moment"},
             {tag: "two", sticks: [at("EMPTY", bare), testCase.readOnlyStick],

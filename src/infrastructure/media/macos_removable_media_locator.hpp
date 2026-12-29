@@ -25,9 +25,8 @@ public:
     std::vector<application::DetectedStick> onDisk(const std::string &wholeDiskPath) override;
 
 private:
-    // What the system itself knows of the drives. Only with `lookInside` is
-    // a drive asked anything.
-    std::vector<application::DetectedStick> list(bool lookInside);
+    // What the system itself knows of the drives. No drive is asked anything.
+    std::vector<application::DetectedStick> list();
 };
 
 }  // namespace seabass::infrastructure::media

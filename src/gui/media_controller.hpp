@@ -119,6 +119,10 @@ public:
         // Seabass open it (DetectedStick::libraryAccessDenied):
         // hasRekordbox and hasEngine stay false, and the card says why.
         LibraryAccessDeniedRole,
+        // The drive has not answered since it came (#637): what is on it is
+        // not known, which is not "no library". One that answered before
+        // keeps its row as it was.
+        UnansweredRole,
         // "Writes slowly": saves in the port the stick is in now lately
         // write at half that port's usual speed or less
         // (domain::slowWriteWarningFor). A map with nowMBps, wasMBps,
@@ -630,6 +634,7 @@ public:
         bool folderListed = false;
     };
     static Detected gather(const std::optional<application::DetectedStick> &openedFolder);
+    struct OpenedFolderLook;
     static void addOpenedFolder(Detected &found, const std::optional<application::DetectedStick> &openedFolder);
     // A folder was opened or closed: the list as it is now, with the folder's row put in or taken out
     // and the drives as they were last seen, here before it returns; the drives are asked again on their
@@ -723,6 +728,7 @@ public:
     bool m_busy = false;
     PendingTask m_busyTask;
     QVector<PendingTask> m_taskQueue;
+    std::set<std::string> m_anonymousUnanswered;  // mount points
     QSet<QString> m_mountedByUs;      // devicePaths Seabass mounted, to unmount on quit
     QString labelOf(const QString &devicePath) const;
     // Where that drive is mounted, or empty.

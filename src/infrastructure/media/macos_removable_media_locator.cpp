@@ -8,6 +8,7 @@
 #include <map>
 #include <set>
 
+#include "infrastructure/media/drive_looks.hpp"
 #include "infrastructure/media/macos_disk_description.hpp"
 #include "infrastructure/media/stick_root_scan.hpp"
 
@@ -18,20 +19,20 @@ using application::DetectedStick;
 
 std::vector<DetectedStick> MacRemovableMediaLocator::detect()
 {
-    return list(true);
+    return lookIntoEach(list(), [](DetectedStick &stick) { scanMountedRoot(stick.mountPoint, stick); });
 }
 
 application::StickIdentity MacRemovableMediaLocator::identityAt(const std::string &mountPoint)
 {
-    return identityIn(list(false), mountPoint);
+    return identityIn(list(), mountPoint);
 }
 
 std::vector<DetectedStick> MacRemovableMediaLocator::onDisk(const std::string &wholeDiskPath)
 {
-    return ofDisk(list(false), wholeDiskPath);
+    return ofDisk(list(), wholeDiskPath);
 }
 
-std::vector<DetectedStick> MacRemovableMediaLocator::list(bool lookInside)
+std::vector<DetectedStick> MacRemovableMediaLocator::list()
 {
     const auto all = describeAllDisks();
 
@@ -97,9 +98,6 @@ std::vector<DetectedStick> MacRemovableMediaLocator::list(bool lookInside)
         if (!entry->mountPoint.empty()) {
             stick.mounted = true;
             stick.mountPoint = entry->mountPoint;
-            if (lookInside) {
-                scanMountedRoot(entry->mountPoint, stick);
-            }
         }
 
         sticks.push_back(std::move(stick));

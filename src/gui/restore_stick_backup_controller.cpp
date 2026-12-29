@@ -115,7 +115,8 @@ QVariantMap diskToVariant(const DetectedStick &disk)
     // onRepairLibraryRequested.
     map["rekordboxPath"] = disk.rekordboxPath ? qtPathFromUtf8(*disk.rekordboxPath) : QString();
     map["enginePath"] = disk.enginePath ? qtPathFromUtf8(*disk.enginePath) : QString();
-    map["usable"] = disk.mounted && !disk.hasNoFilesystem && !disk.mountPoint.empty();
+    map["usable"] = disk.mounted && !disk.hasNoFilesystem && !disk.mountPoint.empty() && !disk.silent;
+    map["silent"] = disk.silent;
     QVariantList rootEntries;
     for (const auto &entry : disk.rootEntries) {
         rootEntries.push_back(QString::fromStdString(entry));

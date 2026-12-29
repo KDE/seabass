@@ -71,7 +71,7 @@ Page {
     // the list alone would disarm the warning on exactly the drives
     // Seabass knows least about. The Contains row below draws the same
     // distinction and says "(not mounted, contents unknown)".
-    readonly property bool nothingToLose: root.selectedDisk
+    readonly property bool nothingToLose: root.selectedDisk && root.selectedDisk.silent !== true
         ? (root.selectedDisk.hasNoFilesystem
            || (root.selectedDisk.mounted && !root.selectedDisk.rootUnlisted
                && root.selectedDisk.rootEntries.length === 0))
@@ -92,6 +92,9 @@ Page {
             return;
         }
         const disk = root.disks[index];
+        if (disk.silent === true) {
+            return;  // nothing says what is on it
+        }
         root.selectedWholeDiskPath = disk.wholeDiskPath;
         // Tells the controller WHICH drive this is, not just where it
         // sits: the format checks that the same drive is still in that
@@ -324,6 +327,7 @@ Page {
                     font.family: Theme.dataFamily
                     text: {
                         if (!root.selectedDisk) return "";
+                        if (root.selectedDisk.silent === true) return "(doesn't answer, contents unknown)";
                         if (root.selectedDisk.hasNoFilesystem) return "Empty, no files";
                         if (!root.selectedDisk.mounted) return "(not mounted, contents unknown)";
                         var entries = root.selectedDisk.rootEntries;
@@ -431,6 +435,7 @@ Page {
                             required property int index
                             Layout.fillWidth: true
                             ButtonGroup.group: driveGroup
+                            enabled: modelData.silent !== true
                             checked: root.selectedIndex === index
                             // FluentWinUI3's RadioButton indicator is only
                             // pinned to the left when `text` is non-empty --
@@ -476,6 +481,7 @@ Page {
                             // it.
                             contentItem: RowLayout {
                                 spacing: 10
+                                opacity: driveRadio.enabled ? 1.0 : 0.5
 
                                 ColumnLayout {
                                     Layout.fillWidth: true
@@ -496,7 +502,9 @@ Page {
                                         font.pointSize: Theme.fontTiny
                                         // "empty" only when the drive was actually
                                         // looked at: an unmounted one is just unknown.
-                                        text: driveRadio.modelData.hasNoFilesystem
+                                        text: driveRadio.modelData.silent === true
+                                            ? (driveRadio.modelData.wholeDiskPath + " · doesn't answer")
+                                            : driveRadio.modelData.hasNoFilesystem
                                             ? (driveRadio.modelData.wholeDiskPath + " · no filesystem")
                                             : (driveRadio.modelData.wholeDiskPath + " · "
                                                 + (!driveRadio.modelData.mounted ? "not mounted"
@@ -513,9 +521,11 @@ Page {
                                     // misleading for one that already has
                                     // real (non-DJ-library) files on it:
                                     // formatting loses those too.
-                                    label: driveRadio.modelData.hasDjLibrary ? "Has a DJ library"
+                                    label: driveRadio.modelData.silent === true ? "Doesn't answer"
+                                        : driveRadio.modelData.hasDjLibrary ? "Has a DJ library"
                                         : (driveRadio.modelData.hasNoFilesystem ? "Blank" : "Data will be lost")
-                                    badgeColor: driveRadio.modelData.hasDjLibrary ? Theme.danger
+                                    badgeColor: driveRadio.modelData.silent === true ? Theme.textMuted
+                                        : driveRadio.modelData.hasDjLibrary ? Theme.danger
                                         : (driveRadio.modelData.hasNoFilesystem ? Theme.good : Theme.danger)
                                 }
                                 Label {
@@ -725,7 +735,7 @@ Page {
                 Button {
                     objectName: "openConfirmButton"
                     text: "Format Drive…"
-                    enabled: root.selectedDisk !== null && !controller.busy
+                    enabled: root.selectedDisk !== null && root.selectedDisk.silent !== true && !controller.busy
                     onClicked: confirmDialog.open()
                 }
             }

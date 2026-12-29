@@ -707,6 +707,27 @@ TestCase {
         compare(findChild(page, "confirmDialogDataLossLabel").visible, true);
     }
 
+    // A drive that does not answer is listed, and cannot be picked; one that
+    // was picked before stays picked, and is not formatted meanwhile.
+    function test_aDriveThatDoesNotAnswerCannotBePicked() {
+        const quick = makeDisk({wholeDiskPath: "/dev/sdx", label: "QUICK"});
+        const slow = makeDisk({wholeDiskPath: "/dev/sdy", label: "SLOW", hasNoFilesystem: false, mounted: true, silent: true});
+        const only = createTemporaryObject(pageComponent, testCase, {controller: makeFakeController([slow])});
+        compare(findChild(only, "driveRadio").enabled, false);
+        compare(findChild(only, "driveStatusBadge").label, "Doesn't answer");
+        compare(findChild(only, "driveSubtitleLabel").text, "/dev/sdy · doesn't answer");
+        const page = createTemporaryObject(pageComponent, testCase, {controller: makeFakeController([quick, slow])});
+        compare(findChild(page, "driveRadio").enabled, true);
+        page.applySelection(1);
+        compare(page.selectedDisk, null);
+        page.applySelection(0);
+        compare(findChild(page, "openConfirmButton").enabled, true);
+        page.controller = makeFakeController([Object.assign({}, quick, {silent: true}), slow]);
+        compare(page.selectedDisk.label, "QUICK");
+        compare(page.nothingToLose, false);
+        compare(findChild(page, "openConfirmButton").enabled, false);
+    }
+
     // Picking a drive tells the controller WHICH drive, not only where
     // it sits. Without this call the format is checked against whatever
     // is in that port when the button is pressed, which after a replug

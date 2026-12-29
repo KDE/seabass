@@ -914,6 +914,20 @@ struct ResolvedLibraryPaths
     bool ok = true;
 };
 
+// A drive that did not answer in time (#637) may hold what was asked for.
+bool anySilent(const std::vector<DetectedStick> &sticks)
+{
+    bool silent = false;
+    for (const auto &stick : sticks) {
+        if (stick.silent) {
+            Console::warn("USB stick " + stick.label + " doesn't answer. Try again in a moment. If it still doesn't answer "
+                          "and nothing is being copied to it, unplug it and plug it back in.");
+            silent = true;
+        }
+    }
+    return silent;
+}
+
 // Used by "backups": resolves which format(s) to act on and their paths,
 // auto-detecting a USB stick where a PATH wasn't given. Requires a single
 // unambiguous stick, since pruning targets one specific backup directory --
@@ -931,6 +945,10 @@ ResolvedLibraryPaths resolveLibraryPaths(bool &wantRekordbox, bool &wantEngine,
     std::vector<DetectedStick> detected;
     if (needsDetection) {
         detected = locator->detect();
+        if (anySilent(detected)) {
+            Console::error("cannot tell which USB stick is meant. Pass a path explicitly.");
+            return {.ok = false};
+        }
     }
 
     if (!wantRekordbox && !wantEngine) {
@@ -999,6 +1017,8 @@ ResolvedScanTargets resolveScanTargets(bool wantRekordbox, bool wantEngine,
         (!enginePathArg && (bareInvocation || wantEngine))) {
         auto locator = seabass::infrastructure::media::createRemovableMediaLocator();
         detected = locator->detect();
+        ok = !anySilent(detected);
+        std::erase_if(detected, [](const DetectedStick &stick) { return stick.silent; });
     }
 
     if (rekordboxPathArg) {

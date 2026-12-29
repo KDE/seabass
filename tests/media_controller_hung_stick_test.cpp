@@ -19,6 +19,7 @@
 // - case 6: after a mount task ends the drives are asked off the GUI thread.
 // - case 8: opening and closing a folder do not walk the drives on the GUI thread (#285).
 // - case 9: the constructor waits a moment for the first walk and no longer; the list says it is being looked for.
+// - case 11: a drive that does not answer is not taken for one that was pulled (#637).
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -36,6 +37,8 @@
 #include <thread>
 
 #include "gui/media_controller.hpp"
+#include "gui/stick_events.hpp"
+#include "infrastructure/media/drive_looks.hpp"
 #include "infrastructure/media/media_factory.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/seabass_settings.hpp"
@@ -363,6 +366,91 @@ int main(int argc, char **argv)
         assert(failing.sticksModel()->sticks().empty());
         seabass::infrastructure::media::setStandInSticksForTesting({});
         std::cout << "case 10 (a first walk that throws does not leave the list looking for ever) OK\n";
+    }
+
+    // ---- 11. one drive of two does not answer --------------------------------
+    {
+        namespace media = seabass::infrastructure::media;
+        using Model = seabass::gui::DetectedStickListModel;
+        static std::atomic<bool> silent{false};
+        static std::atomic<int> plugged{1};
+        // HERE has a library and a strong identity; the second one comes later,
+        // with one (NEW) or with none at all, by what `plugged` says.
+        media::setStandInSticksForTesting([mount] {
+            DetectedStick here = aStick(mount);
+            here.label = "HERE";
+            here.identity.label = "HERE";
+            here.identity.filesystemUuid = "HERE-0001";
+            here.rekordboxPath = mount + "/PIONEER";
+            std::vector<DetectedStick> sticks{here};
+            if (plugged > 1) {
+                DetectedStick second = aStick("/seabass-no-such-place");
+                second.devicePath = "/dev/second1";
+                if (plugged == 2) {
+                    second.label = second.identity.label = "NEW";
+                    second.identity.filesystemUuid = "NEW-0001";
+                } else {
+                    second.label.clear();
+                }
+                sticks.push_back(second);
+            }
+            return sticks;
+        });
+        media::setStandInDriveAskedForTesting([](const std::string &) {
+            seabass::tests::holdUntil("the drive that does not answer", [] { return !silent.load(); });
+        });
+        for (const int second : {2, 3}) {
+            plugged = 1;
+            silent = false;
+            MediaController window;
+            assert(waitUntil([&] { return window.sticksModel()->sticks().size() == 1; }));
+            QCoreApplication::processEvents();
+            int gone = 0;
+            int came = 0;
+            int back = 0;
+            QObject::connect(&window, &MediaController::stickGone, [&] { ++gone; });
+            QObject::connect(&window, &MediaController::stickRemoved, [&] { ++gone; });
+            QObject::connect(&window, &MediaController::stickReturned, [&] { ++back; });
+            QObject::connect(&window, &MediaController::stickAppeared, [&] { ++came; });
+            QObject context;
+            QObject::connect(&seabass::gui::StickEvents::instance(), &seabass::gui::StickEvents::stickBack, &context,
+                             [&] { ++back; });
+            const auto shown = [&](int row, int role) {
+                return window.sticksModel()->data(window.sticksModel()->index(row), role);
+            };
+
+            media::driveListedWithinMs = 300;
+            silent = true;
+            plugged = second;
+            window.detectInBackground();
+            assert(waitUntil([&] { return window.sticksModel()->sticks().size() == 2; })
+                   && "the drives are listed though none answers");
+            const int newRow = shown(0, Model::DevicePathRole).toString() == QStringLiteral("/dev/second1") ? 0 : 1;
+            assert(shown(1 - newRow, Model::LabelRole).toString() == QStringLiteral("HERE"));
+            assert(shown(1 - newRow, Model::HasRekordboxRole).toBool() && "its row stays as it was");
+            assert(!shown(1 - newRow, Model::UnansweredRole).toBool());
+            assert(shown(newRow, Model::UnansweredRole).toBool() && "nothing is known of the new one");
+            window.detectNow();
+            ticksIn(100);
+            if (gone + came + back != 0) {
+                std::cerr << "case 11: while silent: gone " << gone << ", came " << came << ", back " << back << "\n";
+            }
+            assert(gone == 0 && came == 0 && back == 0);
+
+            media::driveListedWithinMs = seabass::tests::HangLimitMs;
+            silent = false;
+            assert(waitUntil([&] { return !shown(newRow, Model::UnansweredRole).toBool(); }) && "it is listed as it answers");
+            ticksIn(100);
+            if (gone != 0 || back != 1 || came != (second == 2 ? 1 : 0)) {
+                std::cerr << "case 11: answered: gone " << gone << ", came " << came << ", back " << back << "\n";
+            }
+            // Told once, as any stick that comes; of HERE nobody hears.
+            assert(gone == 0 && back == 1 && came == (second == 2 ? 1 : 0));
+        }
+        media::driveListedWithinMs = 3000;
+        media::setStandInDriveAskedForTesting({});
+        media::setStandInSticksForTesting({});
+        std::cout << "case 11 (a drive that does not answer is not taken for one that was pulled) OK\n";
     }
 
     std::cout << "media_controller_hung_stick_test: all passed\n";

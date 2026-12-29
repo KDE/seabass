@@ -74,6 +74,7 @@ QVariantMap diskToVariant(const DetectedStick &disk)
     }
     map["rootEntries"] = rootEntries;
     map["rootUnlisted"] = disk.rootUnlisted;
+    map["silent"] = disk.silent;
     // Where its partitions are mounted: a format is refused while a
     // backup or a restore has one of them (#402).
     map["mountPoints"] = disk.mountPoint.empty() ? QStringList()
@@ -106,6 +107,7 @@ void mergePartitionInto(QVariant &entry, const DetectedStick &partition)
     }
     map["rootEntries"] = rootEntries;
     map["rootUnlisted"] = map["rootUnlisted"].toBool() || partition.rootUnlisted;
+    map["silent"] = map["silent"].toBool() || partition.silent;
     QStringList mountPoints = map["mountPoints"].toStringList();
     if (!partition.mountPoint.empty()) {
         mountPoints.push_back(QString::fromStdString(partition.mountPoint));

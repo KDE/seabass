@@ -107,6 +107,9 @@ Item {
             const key = root.plugOf(row);
             plugged[key] = true;
             const mountPoint = String(row.mountPoint || "");
+            if (row.unanswered === true) {
+                continue;  // looked at when it answers: what is on it is not known
+            }
             if (row.mounted === true && mountPoint.length > 0) {
                 now.push({key: key, mountPoint: mountPoint, label: String(row.label || ""),
                           libraryId: String(row.libraryId || ""),

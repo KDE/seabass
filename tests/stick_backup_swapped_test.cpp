@@ -13,6 +13,7 @@
 #include <QStringList>
 #include <QThread>
 
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <filesystem>
@@ -30,10 +31,12 @@
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/pulled_task_rerun.hpp"
 #include "gui/clone_stick_controller.hpp"
+#include "gui/media_controller.hpp"
 #include "gui/restore_stick_backup_controller.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_backup_controller.hpp"
 #include "gui/stick_events.hpp"
+#include "infrastructure/media/drive_looks.hpp"
 #include "infrastructure/media/media_factory.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -1612,18 +1615,20 @@ void anotherTargetThanTheOneRestoredTo()
 // closing the page, while the look at the drive still hangs.
 void aDriveThatDoesNotAnswer()
 {
-    enum class When { AnotherIsSilent, TargetIsSilent, Cancelled, Closed };
+    enum class When { AnotherIsSilent, TargetIsSilent, SilentBeforeTheExtras, Cancelled, Closed };
     struct Drives
     {
         std::atomic<bool> silent{false};
+        std::atomic<bool> armed{false};
         std::atomic<int> hanging{0};
         std::atomic<int> asked{0};
     };
     for (const bool restores : {false, true}) {
-        for (const When when : {When::AnotherIsSilent, When::TargetIsSilent, When::Cancelled, When::Closed}) {
+        for (const When when : {When::AnotherIsSilent, When::TargetIsSilent, When::SilentBeforeTheExtras, When::Cancelled, When::Closed}) {
             const std::string what = std::string(restores ? "restore, " : "clone, ")
                 + (when == When::AnotherIsSilent  ? "another drive does not answer"
                    : when == When::TargetIsSilent ? "the target does not answer"
+                   : when == When::SilentBeforeTheExtras ? "the target does not answer once it is written"
                    : when == When::Cancelled      ? "the target does not answer, Cancel"
                                                   : "the target does not answer, the page is closed");
             Fixture f;
@@ -1650,8 +1655,12 @@ void aDriveThatDoesNotAnswer()
                 another.label = "ANOTHER";
                 return std::vector<DetectedStick>{another, picked};
             });
-            setStandInDriveAskedForTesting([drives, silentAt](const std::string &mountPoint) {
+            setStandInDriveAskedForTesting([drives, silentAt, target, when](const std::string &mountPoint) {
                 ++drives->asked;
+                if (when == When::SilentBeforeTheExtras && drives->armed && fs::exists(target / "PIONEER")) {
+                    drives->armed = false;
+                    drives->silent = true;
+                }
                 if (mountPoint == silentAt && drives->silent) {
                     ++drives->hanging;
                     seabass::tests::holdUntil("the drive that does not answer", [&] { return !drives->silent.load(); });
@@ -1680,10 +1689,28 @@ void aDriveThatDoesNotAnswer()
                                  QStringLiteral("TARGET"), pathToQString(f.backups));
                 until([&] { return !clone->busy(); });
             }
+            // The window's own list, told of a written stick as Main.qml tells it:
+            // it looks at that very drive, and must not wait for it.
+            seabass::gui::MediaController window;
+            until([&] { return window.sticksModel()->sticks().size() == 2; });
+            int written = 0;
+            int gone = 0;
+            const auto told = [&] {
+                ++written;
+                window.detect();
+            };
+            if (restores) {
+                QObject::connect(restore.get(), &seabass::gui::RestoreStickBackupController::stickContentsChanged, &window, told);
+            } else {
+                QObject::connect(clone.get(), &seabass::gui::CloneStickController::stickContentsChanged, &window, told);
+            }
+            QObject::connect(&window, &seabass::gui::MediaController::stickGone, [&] { ++gone; });
+            driveListedWithinMs = 300;
             // As long as the test may take, where the limit has no part in it.
-            driveAnswersWithinMs = when == When::TargetIsSilent ? 1000 : seabass::tests::HangLimitMs;
+            driveAnswersWithinMs = when == When::TargetIsSilent || when == When::SilentBeforeTheExtras ? 1000 : seabass::tests::HangLimitMs;
             drives->asked = 0;
-            drives->silent = true;
+            drives->armed = true;
+            drives->silent = when != When::SilentBeforeTheExtras;
             const auto busy = [&] { return restores ? restore->busy() : clone->busy(); };
             if (restores) {
                 restore->restore(pathToQString(target), true);
@@ -1707,6 +1734,18 @@ void aDriveThatDoesNotAnswer()
             if (when == When::AnotherIsSilent) {
                 expect(drives->asked > 0, what + ": the target was asked");
                 expect(said.isEmpty() && fs::exists(library) && !fs::exists(extra), what + ": done (" + said.toStdString() + ")");
+            } else if (when == When::SilentBeforeTheExtras) {
+                expect(drives->hanging > 0, what + ": the drive still hangs");
+                expect(fs::exists(library) && fs::exists(extra), what + ": written, and nothing removed");
+                expect(said.startsWith(QStringLiteral("USB stick TARGET doesn't answer. Nothing was removed from it")),
+                       what + ": said (" + said.toStdString() + ")");
+                expect(written == 1, what + ": the stick list is told");
+                until([&] {
+                    const auto &sticks = window.sticksModel()->sticks();
+                    return std::any_of(sticks.begin(), sticks.end(), [](const DetectedStick &stick) { return stick.silent; });
+                });
+                expect(drives->hanging > 0, what + ": the list did not wait for the drive");
+                expect(window.sticksModel()->sticks().size() == 2 && gone == 0, what + ": it is not taken for pulled");
             } else {
                 expect(drives->hanging > 0, what + ": the drive still hangs");
                 expect(!fs::exists(library) && fs::exists(extra), what + ": not touched");
@@ -1721,6 +1760,7 @@ void aDriveThatDoesNotAnswer()
             restore.reset();
             until([&] { return drives->hanging.load() == 0; });
             driveAnswersWithinMs = 30000;
+            driveListedWithinMs = 3000;
             setStandInDriveAskedForTesting({});
             setStandInSticksForTesting({});
             seabass::infrastructure::paths::setStickRootRuleForTesting({});

@@ -119,6 +119,8 @@ Rectangle {
     readonly property bool mounted: root.hasRow && root.row.mounted === true
     readonly property bool hasRekordbox: root.hasRow && root.row.hasRekordbox === true
     readonly property bool hasEngine: root.hasRow && root.row.hasEngine === true
+    // It has not answered since it came: what is on it is not known.
+    readonly property bool unanswered: root.hasRow && root.row.unanswered === true
     readonly property bool hasOneLibrary: root.hasRow && root.row.hasOneLibrary === true
     readonly property bool syncNeeded: root.hasRow && root.row.syncNeeded === true
     // "", "cues" or "library": DetectedStickListModel's
@@ -414,7 +416,7 @@ Rectangle {
                                 objectName: "noLibraryLabel"
                                 visible: root.mounted && !root.hasRekordbox
                                          && !root.hasEngine && !root.hasOneLibrary
-                                text: "No library"
+                                text: root.unanswered ? "Doesn't answer" : "No library"
                                 color: Theme.textMuted
                             }
                             StatusBadge {
@@ -614,7 +616,10 @@ Rectangle {
             visible: !root.hasKnownLibrary
             wrapMode: Text.WordWrap
             color: Theme.textMuted
-            text: root.mounted
+            text: root.unanswered
+                ? "This stick doesn't answer yet, so Seabass can't tell what is on it. It is shown as soon as it answers. "
+                  + "If that takes long and nothing is being copied to it, unplug it and plug it back in."
+                : root.mounted
                 ? qsTr("No DeviceLibrary or %1 detected on this stick. ").arg(FormatLabels.engineDjLibrary)
                   + (root.cloneSource !== null && root.cloneSource !== undefined
                      ? root.cloneSource.detail + " "

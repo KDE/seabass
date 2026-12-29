@@ -135,7 +135,7 @@ Page {
     // takes a fresh copy of a row whenever the model says it changed, and
     // the stick row and the cards get the new object.
     readonly property var rowRoles: ["label", "mountPoint", "devicePath", "mounted", "hasRekordbox", "hasEngine",
-        "hasOneLibrary", "syncNeeded", "engineUpdate", "slowWrite", "trouble", "rekordboxPath", "enginePath", "isSdCard", "isFolder", "isBrowsedBackup", "libraryAccessDenied", "libraryId",
+        "hasOneLibrary", "syncNeeded", "engineUpdate", "slowWrite", "trouble", "rekordboxPath", "enginePath", "isSdCard", "isFolder", "isBrowsedBackup", "libraryAccessDenied", "unanswered", "libraryId",
         "safeToUnplug", "readOnly", "readOnlyKnown", "capacityBytes", "freeBytes", "totalBytes"]
     property var rows: []
     property bool rowsLoaded: false
@@ -222,7 +222,8 @@ Page {
         for (let i = 0; i < next.length; ++i) {
             const row = next[i];
             const mountPoint = String(row.mountPoint || "");
-            if (row.mounted !== true || mountPoint.length === 0 || row.isBrowsedBackup === true) {
+            // One that has not answered yet is assessed when it has.
+            if (row.mounted !== true || mountPoint.length === 0 || row.isBrowsedBackup === true || row.unanswered === true) {
                 continue;
             }
             mountedNow[mountPoint] = true;

@@ -128,6 +128,7 @@ TestCase {
             {tag: "a folder", row: {isFolder: true}, visible: false},
             {tag: "a backup", row: {isBrowsedBackup: true}, visible: false},
             {tag: "not mounted", row: {mounted: false}, visible: false},
+            {tag: "does not answer", row: {unanswered: true}, visible: false},
         ];
     }
     function test_whatIsNoDjStick(data) {

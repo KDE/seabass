@@ -381,6 +381,16 @@ TestCase {
                 "a stick with a catalog shows its labels instead");
     }
 
+    // One that has not answered since it came: nobody knows of a library, or
+    // of none.
+    function test_aStickThatDoesNotAnswerSaysSo() {
+        const row = makeRow(makeStick({hasRekordbox: false, hasEngine: false, hasOneLibrary: false, unanswered: true}));
+        compare(named(row, "noLibraryLabel").text, "Doesn't answer");
+        const line = named(row, "noKnownLibraryLabel").text;
+        verify(line.startsWith("This stick doesn't answer yet"), line);
+        verify(line.indexOf("format") < 0, line);
+    }
+
     // The line under an empty stick carries the advisor's news: a stick
     // to copy from, and the backup that can be restored.
     function test_theNoLibraryLineCarriesTheAdvice() {

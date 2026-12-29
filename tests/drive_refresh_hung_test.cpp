@@ -24,10 +24,12 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 #include "application/bounded_look.hpp"
 #include "application/ports/removable_media_locator.hpp"
+#include "infrastructure/media/drive_looks.hpp"
 #include "infrastructure/media/media_factory.hpp"
 #include "hang_limit.hpp"
 #include "nothing_else_running.hpp"
@@ -461,6 +463,60 @@ void checkFormatOfASilentDrive()
     setStandInSticksForTesting({});
     std::cout << "format page: a drive that does not answer is said, and closing does not wait OK\n";
 }
+// #637: one drive does not answer. The other is listed all the same, and the
+// silent one marked; a drive that was picked before is not taken for pulled.
+template <typename Controller>
+void checkListWithASilentDrive(const char *page)
+{
+    using namespace seabass::infrastructure::media;
+    static std::atomic<bool> silent{false};
+    setStandInSticksForTesting([] {
+        std::vector<DetectedStick> disks;
+        for (const std::string name : {"quick", "slow"}) {
+            DetectedStick disk;
+            disk.devicePath = "/dev/" + name + "1";
+            disk.wholeDiskPath = "/dev/" + name;
+            disk.label = name;
+            disk.capacityBytes = 32ull << 30;
+            disk.identity.label = name;
+            disk.identity.filesystemUuid = name + "-0001";
+            disk.identity.capacityBytes = disk.capacityBytes;
+            disk.mounted = true;
+            disk.mountPoint = "/seabass-no-such-place-" + name;
+            disks.push_back(disk);
+        }
+        return disks;
+    });
+    setStandInDriveAskedForTesting([](const std::string &mountPoint) {
+        if (mountPoint.ends_with("slow")) {
+            seabass::tests::holdUntil("the drive that does not answer", [] { return !silent.load(); });
+        }
+    });
+    Controller controller;
+    assert(waitUntil([&] { return controller.disks().size() == 2; }));
+    int wentAway = 0;
+    if constexpr (std::is_same_v<Controller, FormatUsbController>) {
+        QObject::connect(&controller, &FormatUsbController::chosenDriveWentAway, [&wentAway] { ++wentAway; });
+        controller.chooseDrive(QStringLiteral("/dev/slow"));
+    }
+    const auto silentShown = [&](int row) { return controller.disks().at(row).toMap().value("silent").toBool(); };
+    assert(!silentShown(0) && !silentShown(1));
+    driveListedWithinMs = 300;
+    silent = true;
+    controller.refresh();
+    assert(waitUntil([&] { return silentShown(1); }) && "the drive that does not answer is marked");
+    assert(controller.disks().size() == 2 && !silentShown(0));
+    assert(controller.disks().at(1).toMap().value("label").toString() == QStringLiteral("slow"));
+    // By itself, with no plug-in or pull.
+    driveListedWithinMs = seabass::tests::HangLimitMs;
+    silent = false;
+    assert(waitUntil([&] { return !silentShown(1); }) && "and is as before once it answers");
+    assert(wentAway == 0 && controller.errorMessage().isEmpty());
+    driveListedWithinMs = 3000;
+    setStandInDriveAskedForTesting({});
+    setStandInSticksForTesting({});
+    std::cout << page << ": one silent drive does not keep the others off the list OK\n";
+}
 }  // namespace
 
 int main(int argc, char **argv)
@@ -482,6 +538,8 @@ int main(int argc, char **argv)
     checkFormatForgetsAnUnfinishedRestore();
     checkHalfFormatted();
     checkFormatOfASilentDrive();
+    checkListWithASilentDrive<RestoreStickBackupController>("restore page");
+    checkListWithASilentDrive<FormatUsbController>("format page");
     std::cout << "drive_refresh_hung_test: all passed\n";
     return 0;
 }

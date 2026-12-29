@@ -13,6 +13,7 @@
 #include <set>
 #include <sstream>
 
+#include "infrastructure/media/drive_looks.hpp"
 #include "infrastructure/media/stick_root_scan.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
@@ -71,20 +72,20 @@ std::optional<std::string> udevProperty(udev_device *dev, const char *key)
 
 std::vector<DetectedStick> LinuxRemovableMediaLocator::detect()
 {
-    return list(true);
+    return lookIntoEach(list(), [](DetectedStick &stick) { scanMountedRoot(stick.mountPoint, stick); });
 }
 
 application::StickIdentity LinuxRemovableMediaLocator::identityAt(const std::string &mountPoint)
 {
-    return identityIn(list(false), mountPoint);
+    return identityIn(list(), mountPoint);
 }
 
 std::vector<DetectedStick> LinuxRemovableMediaLocator::onDisk(const std::string &wholeDiskPath)
 {
-    return ofDisk(list(false), wholeDiskPath);
+    return ofDisk(list(), wholeDiskPath);
 }
 
-std::vector<DetectedStick> LinuxRemovableMediaLocator::list(bool lookInside)
+std::vector<DetectedStick> LinuxRemovableMediaLocator::list()
 {
     std::unique_ptr<udev, decltype(&udev_unref)> udevContext(udev_new(), udev_unref);
     if (!udevContext) {
@@ -263,9 +264,6 @@ std::vector<DetectedStick> LinuxRemovableMediaLocator::list(bool lookInside)
         if (mountIt != mountedByDevice.end()) {
             stick.mounted = true;
             stick.mountPoint = mountIt->second;
-            if (lookInside) {
-                scanMountedRoot(mountIt->second, stick);
-            }
         } else {
             stick.mounted = false;
         }

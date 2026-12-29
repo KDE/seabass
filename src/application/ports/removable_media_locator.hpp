@@ -91,6 +91,12 @@ struct DetectedStick
     // nothing about it, and the drive is never called empty.
     bool rootUnlisted = false;
 
+    // Did not answer in time when it was looked into (#637). It is there: the
+    // system lists it. All else is as it last answered, or when `unanswered`,
+    // only what the system knows of it: nothing says what is on it.
+    bool silent = false;
+    bool unanswered = false;
+
     // Who this stick is, independent of devicePath/mountPoint -- see
     // StickIdentity. Populated by every locator as far as the platform
     // allows (label and capacityBytes are always copied in, so
@@ -105,8 +111,8 @@ class RemovableMediaLocator
 {
 public:
     virtual ~RemovableMediaLocator() = default;
-    // Asks every drive, and looks into each that is mounted: it blocks for as
-    // long as any one of them does not answer.
+    // Asks every drive, and looks into each that is mounted. One that does not
+    // answer soon is listed as silent (#637).
     virtual std::vector<DetectedStick> detect() = 0;
     // For a task that has picked its drive, which no other drive may hold up
     // (#637): who is mounted at that place, and the entries of that one disk,

@@ -4375,7 +4375,7 @@ add_test(NAME mount_unless_mounted_test COMMAND mount_unless_mounted_test)
 # (see media_factory.cpp) is itself tested: a guard nobody reads is no
 # guard.
 add_executable(removable_media_ignored_test tests/removable_media_ignored_test.cpp)
-target_include_directories(removable_media_ignored_test PRIVATE src)
+target_include_directories(removable_media_ignored_test PRIVATE src tests)
 target_link_libraries(removable_media_ignored_test PRIVATE seabass_core)
 add_test(NAME removable_media_ignored_test COMMAND removable_media_ignored_test)
 

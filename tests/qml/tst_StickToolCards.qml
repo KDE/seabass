@@ -350,6 +350,16 @@ TestCase {
         }
     }
 
+    // It has not answered since it came: it may hold a library, so it is not
+    // offered to be made one, restored onto or formatted.
+    function test_nothingIsOfferedForAStickThatDoesNotAnswer() {
+        const advice = {"/media/SPARE": makeAdvice({cloneSource: mainCloneSource(true)})};
+        for (const group of ["explore", "sync", "backup", "maintain"]) {
+            compare(makeCards(emptyStick({unanswered: true}), group, advice).empty, true, group);
+        }
+        compare(makeCards(emptyStick(), "backup", advice).empty, false);
+    }
+
     // Another instance holds the library's edit lock: every card that
     // would change the library is read-only and asks the page to explain
     // when clicked; the cards that only read stay plain.

@@ -75,6 +75,9 @@ Page {
         if (stick.libraryAccessDenied === true) {
             return qsTr("Seabass may not read %1").arg(other.name);
         }
+        if (stick.unanswered === true) {
+            return qsTr("%1 doesn't answer, try again in a moment").arg(other.name);
+        }
         if (other.rekordboxPath.length === 0 && other.enginePath.length === 0) {
             return qsTr("%1 has no library Seabass can export to").arg(other.name);
         }

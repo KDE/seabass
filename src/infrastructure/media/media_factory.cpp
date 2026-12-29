@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "application/path_key.hpp"
+#include "infrastructure/media/drive_looks.hpp"
 
 #if defined(_WIN32)
 #include "infrastructure/media/windows_removable_media_locator.hpp"
@@ -70,7 +71,17 @@ class NoRemovableMediaLocator : public application::RemovableMediaLocator
 public:
     std::vector<application::DetectedStick> detect() override
     {
-        return asked(listed(), [](const application::DetectedStick &) { return true; });
+        std::function<void(const std::string &)> onAsked;
+        {
+            std::lock_guard<std::mutex> lock(standIns().mutex);
+            onAsked = standIns().onAsked;
+        }
+        std::vector<application::DetectedStick> sticks = listed();
+        if (!onAsked) {
+            return sticks;
+        }
+        return lookIntoEach(std::move(sticks),
+                            [onAsked](application::DetectedStick &stick) { onAsked(stick.mountPoint); });
     }
     // Asks the one drive only, as the real ones do.
     application::StickIdentity identityAt(const std::string &mountPoint) override
@@ -144,6 +155,44 @@ private:
     std::function<void()> m_onChange;
 };
 
+std::unique_ptr<application::RemovableMediaMonitor> systemMonitor()
+{
+    if (removableMediaIgnored()) {
+        return std::make_unique<StandInMonitor>();
+    }
+#if defined(_WIN32)
+    return std::make_unique<WindowsRemovableMediaMonitor>();
+#elif defined(__APPLE__)
+    return std::make_unique<MacDiskArbitrationMonitor>();
+#else
+    return std::make_unique<LinuxUdevMediaMonitor>();
+#endif
+}
+
+// What the system announces, and a drive listed as silent that has answered
+// (#637): whoever lists the drives lists them again for both.
+class MonitorWithLateDrives : public application::RemovableMediaMonitor
+{
+public:
+    ~MonitorWithLateDrives() override { stop(); }
+    void start(std::function<void()> onChange) override
+    {
+        stop();
+        m_listener = LateDrives::instance().listen(onChange);
+        m_system->start(std::move(onChange));
+    }
+    void stop() override
+    {
+        LateDrives::instance().forget(m_listener);
+        m_listener = 0;
+        m_system->stop();
+    }
+
+private:
+    std::unique_ptr<application::RemovableMediaMonitor> m_system = systemMonitor();
+    int m_listener = 0;
+};
+
 }  // namespace
 
 bool removableMediaIgnored()
@@ -191,16 +240,7 @@ void announceMediaChangeForTesting()
 
 std::unique_ptr<application::RemovableMediaMonitor> createRemovableMediaMonitor()
 {
-    if (removableMediaIgnored()) {
-        return std::make_unique<StandInMonitor>();
-    }
-#if defined(_WIN32)
-    return std::make_unique<WindowsRemovableMediaMonitor>();
-#elif defined(__APPLE__)
-    return std::make_unique<MacDiskArbitrationMonitor>();
-#else
-    return std::make_unique<LinuxUdevMediaMonitor>();
-#endif
+    return std::make_unique<MonitorWithLateDrives>();
 }
 
 std::unique_ptr<application::RemovableMediaMounter> createRemovableMediaMounter()

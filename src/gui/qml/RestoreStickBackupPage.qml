@@ -171,9 +171,10 @@ Page {
 
     // How the list describes a drive, comparable across refreshes: keys
     // sorted, because a map that went through C++ comes back in another
-    // key order than the one it went in with.
+    // key order than the one it went in with. Whether it answers right now
+    // is no change of the drive.
     function driveSnapshot(disk) {
-        return Object.keys(disk).sort().map(function(key) {
+        return Object.keys(disk).filter((key) => key !== "silent" && key !== "usable").sort().map(function(key) {
             return key + "=" + JSON.stringify(disk[key]);
         }).join("\n");
     }
@@ -186,7 +187,8 @@ Page {
         root.selectedIndex = index;
         root.chosenDrive = root.selectedDisk === null ? null
             : {mountPoint: root.selectedDisk.mountPoint, devicePath: root.selectedDisk.devicePath,
-               snapshot: root.driveSnapshot(root.selectedDisk)};
+               // None of a drive that does not answer: compared when it does.
+               snapshot: root.selectedDisk.silent === true ? "" : root.driveSnapshot(root.selectedDisk)};
         if (root.selectedDisk !== null) {
             root.chosenDriveGone = false;
             root.driveEverChosen = true;
@@ -403,6 +405,9 @@ Page {
             if (disk.devicePath !== root.preselectedDevicePath) {
                 continue;
             }
+            if (disk.silent === true) {
+                return true;  // with the list it answers in
+            }
             // Opened for this stick: no other is ever picked for the user, whatever becomes of it (one
             // that cannot receive a restore stays unselected, its row says why).
             root.preselectDone = true;
@@ -439,6 +444,8 @@ Page {
         if (index < 0) {
             root.applySelection(-1);
             root.chosenDriveGone = true;
+        } else if (root.disks[index].silent === true && !forceAnalysis) {
+            root.selectedIndex = index;  // still there: nothing is dropped
         } else if (forceAnalysis || root.driveSnapshot(root.disks[index]) !== root.chosenDrive.snapshot) {
             root.applySelection(index);
         } else {
@@ -1041,6 +1048,7 @@ Page {
                             onToggled: if (checked) root.applySelection(index)
                             contentItem: RowLayout {
                                 spacing: 10
+                                opacity: driveRadio.modelData.silent === true ? 0.5 : 1.0
                                 ColumnLayout {
                                     Layout.fillWidth: true
                                     Layout.leftMargin: driveRadio.indicator.width + driveRadio.spacing
@@ -1054,7 +1062,9 @@ Page {
                                         font.family: Theme.dataFamily
                                         font.pointSize: Theme.fontTiny
                                         objectName: "driveContentsLabel"
-                                        text: driveRadio.modelData.hasNoFilesystem
+                                        text: driveRadio.modelData.silent === true
+                                            ? (driveRadio.modelData.mountPoint || driveRadio.modelData.wholeDiskPath) + " · doesn't answer"
+                                            : driveRadio.modelData.hasNoFilesystem
                                             ? driveRadio.modelData.wholeDiskPath + " · no filesystem"
                                             : (driveRadio.modelData.mounted
                                                ? driveRadio.modelData.mountPoint + " · "
@@ -1065,12 +1075,14 @@ Page {
                                     }
                                 }
                                 StatusBadge {
-                                    label: driveRadio.modelData.hasDjLibrary ? "Has a DJ library"
+                                    label: driveRadio.modelData.silent === true ? "Doesn't answer"
+                                        : driveRadio.modelData.hasDjLibrary ? "Has a DJ library"
                                         : (driveRadio.modelData.hasNoFilesystem ? "Blank" : (driveRadio.modelData.mounted ? "Mounted" : "Not mounted"))
-                                    badgeColor: driveRadio.modelData.hasDjLibrary ? Theme.warnIcon : (driveRadio.modelData.usable ? Theme.good : Theme.textMuted)
+                                    badgeColor: driveRadio.modelData.silent === true ? Theme.textMuted
+                                        : driveRadio.modelData.hasDjLibrary ? Theme.warnIcon : (driveRadio.modelData.usable ? Theme.good : Theme.textMuted)
                                 }
                                 Button {
-                                    visible: driveRadio.modelData.hasNoFilesystem === true
+                                    visible: driveRadio.modelData.hasNoFilesystem === true && driveRadio.modelData.silent !== true
                                     text: "Format it first…"
                                     flat: true
                                     onClicked: root.formatUsbRequested()
@@ -1078,6 +1090,7 @@ Page {
                                 Button {
                                     objectName: "mountDriveButton"
                                     visible: driveRadio.modelData.mounted !== true && driveRadio.modelData.hasNoFilesystem !== true
+                                        && driveRadio.modelData.silent !== true
                                         && (driveRadio.modelData.devicePath || "").length > 0
                                     text: "Mount"
                                     flat: true
@@ -1094,7 +1107,8 @@ Page {
             PageSection {
                 title: "3. What will happen"
                 Layout.fillWidth: true
-                visible: root.archiveReady && root.selectedDisk !== null && root.selectedDisk.usable === true
+                visible: root.archiveReady && root.selectedDisk !== null
+                    && (root.selectedDisk.usable === true || root.selectedDisk.silent === true)
                 ColumnLayout {
                     anchors.fill: parent
                     spacing: 6
