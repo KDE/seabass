@@ -88,7 +88,8 @@ public:
     // On: a cue the file has on the same pad (or a memory cue at the place)
     // gets the name domain::keptCueName() says: its own where the DJ typed
     // it, unless the list's was decided on; otherwise the list's, where that
-    // one is typed. Never none for one it has. For a sync (#549).
+    // one is typed. Never none for one it has. A cue new to the file gets
+    // the list's typed name. For a sync (#549).
     void setKeepsTypedNames(bool on) { m_keepsTypedNames = on; }
 
     // Runs after each file is written, before it is read back, so a test

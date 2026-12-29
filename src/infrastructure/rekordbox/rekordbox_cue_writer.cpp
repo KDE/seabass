@@ -379,11 +379,10 @@ bool RekordboxCueWriter::writeCuesToAnalysisFile(const std::string &analyzePath,
                 nearest = apart;
             }
         }
-        if (had == nullptr) {
-            return entry;
-        }
         domain::CuePoint before = cue;
-        before.comment = commentOf(entry.rawBytes.empty() ? *had : entry);
+        // A cue new to the file gets its name with this write: OneLibrary's
+        // half of a sync, which follows, would write the file again for it.
+        before.comment = !entry.rawBytes.empty() ? commentOf(entry) : had != nullptr ? commentOf(*had) : std::string();
         const std::string name = domain::keptCueName(before, cue);
         // An entry carried over whole stays as it is, down to its bytes.
         return name == commentOf(entry) ? entry : withComment(std::move(entry), name);

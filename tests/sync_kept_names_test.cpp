@@ -10,13 +10,19 @@
 //
 // The names are written with the app's own writers and read back before the
 // sync runs, so what is kept is really in the files.
+//
+// And cues new to a stick without OneLibrary, where the files are written
+// once: a name goes in whole, and a cue without one is written byte for
+// byte as a writer that keeps no names writes it.
 
 #include <QString>
 
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -245,10 +251,9 @@ int keptNamesCase(const std::string &format)
         if (after) {
             const auto named = table.find(8);
             const domain::CuePoint *cue = findHotCue(file, 8);
-            // The first write of a pad the files did not have gives it no
-            // name. Onto rekordbox its OneLibrary half is written after it,
-            // finds the pad there without a name, and brings it.
-            const std::string wantFile = format == "rekordbox" ? "New" : "";
+            // Named by the first write of it: a sync onto rekordbox is
+            // followed by its OneLibrary half, which then leaves the file.
+            const std::string wantFile = "New";
             if (!cue || cue->comment != wantFile || named == table.end() || named->second != "New") {
                 ++failed;
                 std::cerr << format << " target, the new pad 8: the file has \"" << (cue ? cue->comment : "<gone>")
@@ -274,11 +279,109 @@ int keptNamesCase(const std::string &format)
     return 0;
 }
 
+// Every file under `folder`, by its path there.
+std::map<std::string, std::string> bytesUnder(const fs::path &folder)
+{
+    std::map<std::string, std::string> files;
+    for (const fs::directory_entry &entry : fs::recursive_directory_iterator(folder)) {
+        if (entry.is_regular_file()) {
+            std::ifstream in(entry.path(), std::ios::binary);
+            files[seabass::pathToUtf8(entry.path().lexically_relative(folder))] =
+                std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
+    }
+    return files;
+}
+
+int newCuesWithoutOneLibraryCase()
+{
+    const fs::path synced = freshCopy("seabass_sync_new_names");
+    const fs::path plain = freshCopy("seabass_sync_new_names_plain");
+    const auto filePath = fileInBoth(synced);
+    if (!filePath) {
+        std::cerr << "the fixture has no file with a hot cue in both libraries\n";
+        return 1;
+    }
+    const std::string trackId = rowOf(synced, "rekordbox", *filePath)->sourceId;
+    for (const fs::path &root : {synced, plain}) {
+        for (const char *name : {"exportLibrary.db", "exportLibrary.db-shm", "exportLibrary.db-wal"}) {
+            fs::remove(root / "rekordbox" / name);
+        }
+        infrastructure::rekordbox::RekordboxCueWriter(seabass::pathToUtf8(root)).writeHotCues(trackId, {});
+    }
+    if (!rowOf(synced, "rekordbox", *filePath)->cues.empty()) {
+        std::cerr << "the track still has cues before the sync\n";
+        return 1;
+    }
+
+    // Without a name first: a pad, a loop and a memory cue.
+    std::vector<domain::CuePoint> cues = {
+        domain::CuePoint{domain::CuePoint::Kind::Hot, 1, 10000.0, "#FF0000", ""},
+        domain::CuePoint{domain::CuePoint::Kind::Hot, 2, 20000.0, "", ""},
+        domain::CuePoint{domain::CuePoint::Kind::Hot, 3, 30000.0, "#0000FF", ""},
+        domain::CuePoint{domain::CuePoint::Kind::Memory, 0, 40000.0, "", ""},
+    };
+    cues[2].isLoop = true;
+    cues[2].loopEndMs = 32000.0;
+    const std::map<std::string, std::string> before = bytesUnder(synced / "USBANLZ");
+    if (int failed = checkSyncResult(syncOnto(synced, *rowOf(synced, "rekordbox", *filePath), cues))) {
+        return failed;
+    }
+    infrastructure::rekordbox::RekordboxCueWriter(seabass::pathToUtf8(plain)).writeHotCues(trackId, cues);
+    const std::map<std::string, std::string> nameless = bytesUnder(synced / "USBANLZ");
+    if (nameless == before) {
+        std::cerr << "the sync of cues without a name wrote nothing\n";
+        return 1;
+    }
+    if (nameless != bytesUnder(plain / "USBANLZ")) {
+        std::cerr << "new cues without a name are not written as they were before names were kept\n";
+        return 1;
+    }
+
+    // Then none again, and the same cues with names.
+    infrastructure::rekordbox::RekordboxCueWriter(seabass::pathToUtf8(synced)).writeHotCues(trackId, {});
+    const std::vector<std::string> names = {
+        std::string(300, 'x') + " end",
+        "K\u00f6ln \u00e9t\u00e9 \u65e5\u672c \U0001F41F",
+        "Loop",
+        "M\u00e9moire",
+    };
+    for (std::size_t i = 0; i < cues.size(); ++i) {
+        cues[i].comment = names[i];
+    }
+    if (int failed = checkSyncResult(syncOnto(synced, *rowOf(synced, "rekordbox", *filePath), cues))) {
+        return failed;
+    }
+    const std::vector<domain::CuePoint> read = rowOf(synced, "rekordbox", *filePath)->cues;
+    int failed = read.size() == cues.size() ? 0 : 1;
+    if (failed != 0) {
+        std::cerr << read.size() << " cue(s) after the sync, wanted " << cues.size() << "\n";
+    }
+    for (const domain::CuePoint &cue : cues) {
+        const auto same = std::find_if(read.begin(), read.end(), [&](const domain::CuePoint &other) {
+            return other.kind == cue.kind && std::abs(other.positionMs - cue.positionMs) < 1.0;
+        });
+        if (same == read.end() || same->comment != cue.comment || same->isLoop != cue.isLoop) {
+            ++failed;
+            std::cerr << "new cue at " << cue.positionMs << " ms: the file has \""
+                      << (same == read.end() ? "<gone>" : same->comment) << "\", wanted \"" << cue.comment << "\"\n";
+        }
+    }
+    if (failed == 0) {
+        std::cout << "  no OneLibrary: a new cue's name is written with it (#549) OK\n";
+        std::error_code ec;
+        fs::remove_all(synced.parent_path(), ec);
+        fs::remove_all(plain.parent_path(), ec);
+    }
+    return failed;
+}
+
 }  // namespace
 
 int main()
 {
-    const int failures = keptNamesCase("rekordbox") + keptNamesCase("onelibrary");
+    const int failures =
+        keptNamesCase("rekordbox") + keptNamesCase("onelibrary") + newCuesWithoutOneLibraryCase();
     if (failures != 0) {
         std::cerr << failures << " case(s) failed\n";
         return 1;
