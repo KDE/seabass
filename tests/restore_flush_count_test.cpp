@@ -169,6 +169,7 @@ void report(const std::string &what, const Counted &c)
 
 int main()
 {
+    seabass::testing::everyScratchFolderIsAStick();
     // ---- Timing, for the report: not asserted ----
     if (const char *where = std::getenv("SEABASS_RESTORE_TIMING_DIR"); where != nullptr && *where != '\0') {
         Fixture f("timing", 1500, 2000);
@@ -371,6 +372,7 @@ int main()
     // though no file of the restore waits for it (#604) ----
     {
         Fixture f("last-flush-alone", 20, 10);
+        fs::remove_all(f.stick / "Engine Library");  // a stand-in, whose covers cannot be looked at: a problem of its own
         assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
         writeFile(f.target / "extra-not-in-the-backup.txt", "only on the drive", 1'600'000'000);
         RestoreOptions options = f.restore;
@@ -425,6 +427,7 @@ int main()
     // ---- A flush that failed is told at once, and what a later restore makes of it (#532) ----
     for (const bool inTheMiddle : {true, false}) {
         Fixture f(inTheMiddle ? "told-group" : "told-last", 20, 10);
+        fs::remove_all(f.stick / "Engine Library");  // a stand-in, whose covers cannot be looked at: a problem of its own
         assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
         const fs::path extra = f.target / "extra-not-in-the-backup.txt";
         writeFile(extra, "only on the drive", 1'600'000'000);
