@@ -22,12 +22,15 @@
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_analysis_merge.hpp"
 #include "infrastructure/rekordbox/anlz_byte_source.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+#include "infrastructure/stick_backup/library_catalog_mtime.hpp"
+#include "infrastructure/stick_backup/stick_tree_walker.hpp"
 #include "infrastructure/whole_file.hpp"
 
 namespace seabass::infrastructure::local
@@ -115,6 +118,29 @@ fs::path anlzSetFile(const fs::path &pioneerRoot, const std::string &analyzePath
     }
     const std::string relative = rekordbox::anlzSiblingRelativePath(analyzePath.substr(0, dot) + ".DAT", "." + extension);
     return pioneerRoot / pathFromUtf8(relative);
+}
+
+bool cuesMayBeLaterThan(std::int64_t libraryAt, const fs::path &pioneerRoot, const std::string &analyzePath)
+{
+    using namespace std::chrono;
+    constexpr std::int64_t FatStepSeconds = 2;
+    const std::int64_t now = duration_cast<seconds>(system_clock::now().time_since_epoch()).count();
+    try {
+        for (const char *extension : {"DAT", "EXT"}) {
+            std::error_code ec;
+            const auto written = lastWriteTime(anlzSetFile(pioneerRoot, analyzePath, extension), ec);
+            if (ec) {
+                continue;
+            }
+            const std::int64_t at = stick_backup::toUnixSeconds(written);
+            if (!stick_backup::canBeTimeOfChange(at, now) || at > libraryAt + FatStepSeconds) {
+                return true;
+            }
+        }
+    } catch (const std::exception &) {
+        // The row names no analysis file.
+    }
+    return false;
 }
 
 std::string anlzSetStamp(const fs::path &pioneerRoot, const std::string &analyzePath, bool detailedWaveforms)

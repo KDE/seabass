@@ -175,7 +175,8 @@ int MetadataBackupProposal::cuesAdded() const
 MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
                                        const std::vector<Track> &storedTracks,
                                        std::int64_t stickModifiedAt, const KnownOrigins &origins,
-                                       const std::vector<std::string> &storeRows, const GenreSame &sameGenre)
+                                       const std::vector<std::string> &storeRows, const GenreSame &sameGenre,
+                                       const CuesMayBeLater &cuesMayBeLater)
 {
     MetadataBackupPlan plan;
 
@@ -266,12 +267,17 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
         proposal.cuesConflict =
             !storedCues.empty() && !stickCues.empty() && !cueSetsEqual(storedCues, stickCues, toleranceMs);
         bool unsure = false;
-        const auto offers = [&](std::int64_t storedFieldAt, const auto &rule) {
-            const Weighed weighed = weigh(stickModifiedAt, storedFieldAt, rule);
+        const auto offersAsOf = [&](std::int64_t stickAt, std::int64_t storedFieldAt, const auto &rule) {
+            const Weighed weighed = weigh(stickAt, storedFieldAt, rule);
             unsure = unsure || weighed.unsure;
             return weighed.takes;
         };
-        proposal.cuesOffered = offers(storedAt.cues, [&](std::int64_t now, std::int64_t then) {
+        const auto offers = [&](std::int64_t storedFieldAt, const auto &rule) {
+            return offersAsOf(stickModifiedAt, storedFieldAt, rule);
+        };
+        const std::int64_t stickCuesAt =
+            cuesChangedAt(stick, stickCues, storedCues, stickModifiedAt, storedAt.cues, toleranceMs, cuesMayBeLater);
+        proposal.cuesOffered = offersAsOf(stickCuesAt, storedAt.cues, [&](std::int64_t now, std::int64_t then) {
             return backupTakesCues(stick, stickCues, storedCues, now, then, toleranceMs);
         });
         proposal.engineCuesOffered = offers(storedAt.engineCues, [&](std::int64_t now, std::int64_t then) {

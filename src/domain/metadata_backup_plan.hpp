@@ -194,6 +194,8 @@ ReplacedValues replacedByBackup(const Track &stick, const CueSplit &split, const
 // Track::datesOfFields(). Where the two do not tell which is newer, the
 // track is offered as a conflict (Weighed::unsure).
 //
+// `cuesMayBeLater`: see cuesChangedAt(). Unset, no analysis file is looked at.
+//
 // `origins` says which stick each stored value came from. Without them every
 // value replaced counts as another stick's (ReplacedValues::conflict).
 //
@@ -219,6 +221,7 @@ ReplacedValues replacedByBackup(const Track &stick, const CueSplit &split, const
 MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
                                        const std::vector<Track> &storedTracks,
                                        std::int64_t stickModifiedAt, const KnownOrigins &origins = {},
-                                       const std::vector<std::string> &storeRows = {}, const GenreSame &sameGenre = {});
+                                       const std::vector<std::string> &storeRows = {}, const GenreSame &sameGenre = {},
+                                       const CuesMayBeLater &cuesMayBeLater = {});
 
 }  // namespace seabass::domain

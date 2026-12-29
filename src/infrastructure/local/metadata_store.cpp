@@ -47,6 +47,7 @@
 #include "infrastructure/compression/zlib_compressor.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/local/analysis_backup.hpp"
 #include "infrastructure/local/cue_origins_file.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
 #include "infrastructure/local/sqlite_statement.hpp"
@@ -1468,12 +1469,23 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
         // was shown is replaced; without that the store keeps its own.
         const bool shown = exists && i < source.replacesAsShown.size();
         bool unsure = false;
-        const auto takes = [&](std::int64_t storedFieldAt, const auto &rule) {
-            const domain::Weighed weighed = domain::weigh(stickAt, storedFieldAt, rule);
+        const auto takesAsOf = [&](std::int64_t incomingAt, std::int64_t storedFieldAt, const auto &rule) {
+            const domain::Weighed weighed = domain::weigh(incomingAt, storedFieldAt, rule);
             unsure = unsure || (weighed.unsure && shown);
             return weighed.takes && (!weighed.unsure || shown);
         };
-        const bool writeCues = takes(dates.cues, [&](std::int64_t at, std::int64_t storedAt) {
+        const auto takes = [&](std::int64_t storedFieldAt, const auto &rule) { return takesAsOf(stickAt, storedFieldAt, rule); };
+        // The same look at the analysis files as the page's plan takes.
+        // Without a row shown to anybody the store keeps its own either way.
+        domain::CuesMayBeLater mayBeLater;
+        if (shown) {
+            mayBeLater = [&](const std::string &analysisFile) {
+                return cuesMayBeLaterThan(stickAt, source.stickRoot / "PIONEER", analysisFile);
+            };
+        }
+        const std::int64_t cuesAt =
+            domain::cuesChangedAt(track, incomingCues, storedCues, stickAt, dates.cues, cueToleranceMs, mayBeLater);
+        const bool writeCues = takesAsOf(cuesAt, dates.cues, [&](std::int64_t at, std::int64_t storedAt) {
             return domain::backupTakesCues(track, incomingCues, storedCues, at, storedAt, cueToleranceMs);
         });
         const bool writeEngineCues = takes(dates.engineCues, [&](std::int64_t at, std::int64_t storedAt) {
@@ -1743,10 +1755,11 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
                 // old as it was, also where the stick has the same: its date
                 // is its whole library's, so it may be new for something
                 // else, and would then refuse a value the DJ set on another
-                // stick in between. The row's own date never goes back: an
+                // stick in between. Cues that may be newer than their library
+                // are of no known date. The row's own date never goes back: an
                 // older stick can fill a gap in a newer row.
                 const std::int64_t takenAt = stickAt;
-                dates = {writeCues ? takenAt : dates.cues, writeEngineCues ? takenAt : dates.engineCues,
+                dates = {writeCues ? cuesAt : dates.cues, writeEngineCues ? takenAt : dates.engineCues,
                          writeRating ? takenAt : dates.rating, writeComment ? takenAt : dates.comment,
                          writePlayCount ? takenAt : dates.playCount, dates.genre};
                 const std::int64_t newest = std::max(takenAt, storedModifiedAt);

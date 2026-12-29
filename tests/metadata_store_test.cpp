@@ -27,8 +27,11 @@
 #include "domain/metadata_restore.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "domain/track.hpp"
+#include "infrastructure/local/analysis_backup.hpp"
 #include "infrastructure/local/metadata_store.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/stick_backup/stick_tree_walker.hpp"
 
 #include "read_stops.hpp"
 #include "scratch_path.hpp"
@@ -3174,6 +3177,99 @@ int main()
         take(track("another evening"), NewYear2017);
         assert(rawText(unknownDb, "SELECT authored_at FROM tracks") == "1970-01-01T00:00:00Z");
         std::cout << "case 49 (a stick whose date says nothing replaces nothing unasked) OK\n";
+    }
+
+    // ---- case 50: a cue saved to the analysis files alone (#658) --------
+    {
+        using seabass::infrastructure::local::cuesMayBeLaterThan;
+        namespace files = seabass::infrastructure;
+        const fs::path club = root / "player-cues" / "stick";
+        const fs::path folder = club / "PIONEER" / "USBANLZ" / "P001" / "00000001";
+        fs::create_directories(folder);
+        const std::string named = "/PIONEER/USBANLZ/P001/00000001/ANLZ0000.DAT";
+        const fs::path dat = folder / "ANLZ0000.DAT";
+        const fs::path ext = folder / "ANLZ0000.EXT";
+        const auto written = [](const fs::path &file, std::int64_t at) {
+            std::ofstream(file, std::ios::binary) << "analysis";
+            files::setLastWriteTime(file, files::stick_backup::fromUnixSeconds(at));
+        };
+        const auto mayBeLater = [&](const std::string &file) { return cuesMayBeLaterThan(CatalogMid, club / "PIONEER", file); };
+        constexpr std::int64_t NewYear2017 = 1'483'243'200;
+        const std::int64_t nextWeek =
+            std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count() + 7 * 86'400;
+        assert(!mayBeLater(named) && "no file to look at");
+        assert(!mayBeLater("") && !mayBeLater("/PIONEER/USBANLZ/P001/00000001/ANLZ0000.XYZ"));
+        written(dat, CatalogOld);
+        assert(!mayBeLater(named) && "no .EXT, and an old .DAT");
+        written(ext, CatalogMid + 2);
+        assert(!mayBeLater(named) && "written with the library, on FAT");
+        for (const fs::path &file : {dat, ext}) {
+            for (const std::int64_t at : {CatalogMid + 60, NewYear2017, nextWeek}) {
+                written(file, at);
+                assert(mayBeLater(named));
+            }
+            written(file, CatalogOld);
+            assert(!mayBeLater(named));
+        }
+        // A file where the folder should be.
+        std::ofstream(club / "PIONEER" / "USBANLZ" / "P002") << "in the way";
+        assert(!mayBeLater("/PIONEER/USBANLZ/P002/00000001/ANLZ0000.DAT"));
+
+        MetadataStore metadata(root / "player-cues" / "metadata.db");
+        const auto track = [&](double positionMs, int rating) {
+            Track one = sampleTrack(club, "Contents/Kalte Nacht/Nacht.mp3", "Nacht");
+            one.cues = {hotCue(1, positionMs)};
+            one.rating = rating;
+            one.analysisFile = named;
+            return one;
+        };
+        const auto cueAt = [&] { return metadata.readAll().at(0).cues.at(0).positionMs; };
+        auto second = sourceFor(club, "SECOND", CatalogNew);
+        second.strongId = "B";
+        store(metadata, {track(32'000.0, 3)}, second);
+
+        // Looked at only where the cues differ.
+        int looks = 0;
+        files::fileTimeHooksForTesting().time = [&](const fs::path &file, fs::file_time_type real) {
+            looks += file.extension() == ".DAT" || file.extension() == ".EXT" ? 1 : 0;
+            return real;
+        };
+        const auto planned = [&](const Track &one) {
+            looks = 0;
+            return seabass::domain::planMetadataBackup({one}, metadata.readAll(), CatalogMid, metadata.knownOriginsFor("A"), {}, {},
+                                                       mayBeLater);
+        };
+        auto first = sourceFor(club, "FIRST", CatalogMid);
+        first.strongId = "A";
+        const auto stored = [&](const Track &one, std::vector<seabass::domain::ReplacedValues> shown) {
+            looks = 0;
+            auto source = first;
+            source.replacesAsShown = std::move(shown);
+            return store(metadata, {one}, source);
+        };
+        const Track same = track(32'000.0, 4);
+        const Track moved = track(48'000.0, 4);
+        assert(planned(same).proposals.empty() && looks == 0);
+        assert(stored(same, {{}}).leftAlone.empty() && looks == 0 && "nor by the store");
+        // No sign of a player: the backup is newer, for the plan and the store.
+        assert(planned(moved).proposals.empty() && looks == 2);
+        assert(stored(moved, {{}}).leftAlone.empty() && looks == 2 && cueAt() == 32'000.0);
+
+        // The player's evening: asked, and taken once it is agreed to.
+        written(ext, CatalogMid + 60);
+        const auto plan = planned(moved);
+        assert(plan.proposals.size() == 1 && plan.proposals[0].cuesOffered && !plan.proposals[0].ratingOffered);
+        assert(plan.proposals[0].replaced.orderUnknown && plan.proposals[0].replaced.conflict);
+        stored(moved, {});
+        assert(looks == 0 && cueAt() == 32'000.0 && "shown to nobody, the store keeps its own");
+        assert(stored(moved, {{}}).leftAlone.size() == 1 && cueAt() == 32'000.0 && "nor what the row did not say");
+        assert(stored(moved, {plan.proposals[0].replaced}).leftAlone.empty() && cueAt() == 48'000.0);
+        const Track row = metadata.readAll().at(0);
+        assert(row.rating == 3 && "the rating goes by the library");
+        assert(row.datesOfFields().cues == 0 && row.datesOfFields().rating == CatalogNew && "and nobody knows when it was set");
+        assert(planned(moved).proposals.empty() && "not listed again");
+        files::fileTimeHooksForTesting().time = {};
+        std::cout << "case 50 (cues that may be newer than their library are asked about) OK\n";
     }
 
     return 0;

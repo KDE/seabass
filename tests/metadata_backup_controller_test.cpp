@@ -71,6 +71,7 @@
 
 #include "application/ports/cancellation_token.hpp"
 #include "application/use_cases/collapse_catalog_rows.hpp"
+#include "domain/track_matching.hpp"
 #include "engine_rates_fixture.hpp"
 #include "fixture_copy.hpp"
 #include "gui/edit/edit_session_registry.hpp"
@@ -158,10 +159,8 @@ int records(const std::string &library = {})
     return n;
 }
 
-// The .DAT of each rekordbox row the store holds, as the controller finds
-// the stored tracks (#149): the stick's catalogs folded into files, and
-// the stored row of each.
-std::vector<fs::path> storedDats(const fs::path &root)
+// The stick's catalogs folded into files, as the controller reads them.
+std::vector<domain::Track> tracksOf(const fs::path &root)
 {
     application::CancellationToken cancel;
     const auto read = gui::readAllStickCatalogTracks(pathToUtf8(root / "PIONEER"), cancel);
@@ -171,7 +170,14 @@ std::vector<fs::path> storedDats(const fs::path &root)
             rows.insert(rows.end(), (*catalog)->begin(), (*catalog)->end());
         }
     }
-    const auto tracks = application::collapseCatalogRows(application::withoutOneLibraryAnnotations(rows));
+    return application::collapseCatalogRows(application::withoutOneLibraryAnnotations(rows));
+}
+
+// The .DAT of each rekordbox row the store holds, as the controller finds
+// the stored tracks (#149): the stored row of each of the stick's files.
+std::vector<fs::path> storedDats(const fs::path &root)
+{
+    const auto tracks = tracksOf(root);
     local::MetadataSource source;
     source.stickRoot = root;
     source.wholeStick = tracks;
@@ -1661,6 +1667,80 @@ int main(int argc, char **argv)
             check(kept("Im Club") && kept("August"), "16: ticked by hand, it is backed up, and the others are as they were");
             run.scan();
             check(controller.proposalCount() == 0, "16: and is not listed again");
+
+            // 17. A cue moved on a player that saves it to the analysis files
+            // alone (#658), and a later one in the backup.
+            said.clear();
+            testing::dateLibraryBack(root);
+            const std::int64_t libraryAt = gui::catalogsLastModified(libraryPath.toStdString());
+            const auto tracks = tracksOf(root);
+            std::int64_t rowId = 0;
+            fs::path dat;
+            std::string named;
+            {
+                local::MetadataSource source;
+                source.stickRoot = root;
+                source.wholeStick = tracks;
+                const auto rowIds = local::MetadataStore().rowIdsFor(tracks, source);
+                for (std::size_t i = 0; i < tracks.size() && rowId == 0; ++i) {
+                    for (const auto &row : tracks[i].catalogRows) {
+                        std::error_code datEc;
+                        if (rowIds[i] != 0 && row.format == local::AnalysisLibraryRekordbox && !row.analysisFile.empty()
+                            && !tracks[i].cues.empty() && domain::cueSetsEqual(row.cues, tracks[i].cues, 1.0)
+                            && std::count(rowIds.begin(), rowIds.end(), rowIds[i]) == 1
+                            && fs::is_regular_file(local::anlzSetFile(root / "PIONEER", row.analysisFile, "DAT"), datEc)) {
+                            rowId = rowIds[i];
+                            dat = local::anlzSetFile(root / "PIONEER", row.analysisFile, "DAT");
+                            named = tracks[i].filePath;
+                        }
+                    }
+                }
+            }
+            check(rowId != 0 && libraryAt > 0, "17: a track with rekordbox's cues, on a stick of known date");
+            const auto inStore = [&](const std::string &sql) {
+                const bool ok = sqlite3_open(pathToUtf8(storePath).c_str(), &handle) == SQLITE_OK
+                    && sqlite3_exec(handle, sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK;
+                sqlite3_close(handle);
+                return ok;
+            };
+            // Backed up from another stick an hour ago, five seconds further on.
+            check(inStore("DELETE FROM field_dates WHERE track_id = " + std::to_string(rowId)
+                        + "; UPDATE tracks SET authored_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 hour') WHERE id = "
+                        + std::to_string(rowId)
+                        + "; UPDATE cues SET position_ms = position_ms + 5000, loop_end_ms = loop_end_ms + 5000 WHERE rowid = "
+                          "(SELECT min(rowid) FROM cues WHERE track_id = "
+                        + std::to_string(rowId) + ");"),
+                  "17: a later cue in the backup");
+            fs::path ext = dat;
+            ext.replace_extension(".EXT");
+            std::error_code extEc;
+            for (const fs::path &file : {dat, ext}) {
+                if (fs::exists(file, extEc)) {
+                    testing::ownAnalysisFile(file);
+                    fs::last_write_time(file, infrastructure::stick_backup::fromUnixSeconds(libraryAt - 3600));
+                }
+            }
+            const auto listed = [&] {
+                const auto &all = controller.proposals()->proposals();
+                return std::count_if(all.begin(), all.end(), [&](const auto &p) {
+                    return p.stickTrack.filePath == named && p.cuesOffered && p.replaced.orderUnknown;
+                });
+            };
+            run.scan();
+            check(listed() == 0, "17: the backup is newer: the cues are not listed");
+            fs::last_write_time(dat, infrastructure::stick_backup::fromUnixSeconds(libraryAt + 3600));
+            run.scan();
+            check(listed() == 1, "17: with an analysis file newer than the library they are");
+            controller.stageAllForAdd();
+            for (int at = 0; at < controller.proposalCount(); ++at) {
+                if (controller.proposals()->proposals().at(at).stickTrack.filePath == named) {
+                    controller.toggleStagedForAdd(at);
+                }
+            }
+            run.save();
+            check(controller.lastRun().value(QStringLiteral("tracksLeftAloneCount")).toInt() == 0, "17: ticked, the Save takes it");
+            run.scan();
+            check(listed() == 0, "17: and it is not listed again");
             QObject::disconnect(feedback);
         }
 

@@ -203,9 +203,13 @@ MetadataBackupScanResult runScanTask(QString libraryPath, QString strongId, std:
         for (const std::int64_t id : rowIds) {
             storeRows.push_back(id == 0 ? std::string() : std::to_string(id));
         }
-        result.plan = domain::planMetadataBackup(stickTracks, storedTracks,
-                                                 catalogsLastModified(libraryPath.toStdString()), origins, storeRows,
-                                                 [](std::string_view a, std::string_view b) { return application::sameGenre(a, b); });
+        const std::int64_t libraryAt = catalogsLastModified(libraryPath.toStdString());
+        result.plan = domain::planMetadataBackup(
+            stickTracks, storedTracks, libraryAt, origins, storeRows,
+            [](std::string_view a, std::string_view b) { return application::sameGenre(a, b); },
+            [&](const std::string &analysisFile) {
+                return infrastructure::local::cuesMayBeLaterThan(libraryAt, source.stickRoot / "PIONEER", analysisFile);
+            });
         result.plan.cuesAtAGuess = std::move(cuesAtAGuess);
         // Kept for the save: store() asks how many tracks on the stick
         // share a key, which is not something the ticked ones can answer.

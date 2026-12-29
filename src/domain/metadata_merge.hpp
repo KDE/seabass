@@ -143,6 +143,20 @@ std::vector<CuePoint> withEngineCues(std::vector<CuePoint> cues, const std::vect
 bool backupTakesCues(const Track &track, const std::vector<CuePoint> &incoming, const std::vector<CuePoint> &stored,
                      std::int64_t incomingModifiedAt, std::int64_t storedModifiedAt, double toleranceMs);
 
+// Whether the cues in a track's analysis files (Track::analysisFile) may have
+// been set after its library was last written.
+using CuesMayBeLater = std::function<bool(const std::string &analysisFile)>;
+
+// The date to weigh `incoming`, a stick track's cues, with: the library's, or
+// 0, not known, where rekordbox's analysis files may be later. A player like
+// the XDJ-RX2 saves a cue to those alone, and the library's date then says that
+// the backup is newer (#658). Never that the stick is: a player may write them
+// when it only loads the track. They are asked for only where that date alone
+// would keep the cues out.
+std::int64_t cuesChangedAt(const Track &track, const std::vector<CuePoint> &incoming, const std::vector<CuePoint> &stored,
+                           std::int64_t libraryModifiedAt, std::int64_t storedModifiedAt, double toleranceMs,
+                           const CuesMayBeLater &mayBeLater);
+
 // Convenience wrappers so call sites read as the rule rather than as
 // three bools in the right order.
 bool takeIncomingRating(const std::optional<int> &incoming, const std::optional<int> &existing,

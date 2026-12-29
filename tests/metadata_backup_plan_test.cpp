@@ -12,6 +12,7 @@
 #include "domain/metadata_merge.hpp"
 #include "domain/unread_cues.hpp"
 
+using seabass::domain::CatalogRowRef;
 using seabass::domain::CuePoint;
 using seabass::domain::KnownOrigins;
 using seabass::domain::MetadataBackupPlan;
@@ -1067,6 +1068,66 @@ int main()
         copy.rating = 1;
         assert(planMetadataBackup({same, copy}, {stored}, StoredAt, own).proposals.empty());
         std::cout << "case unknown (listed for the person where nothing tells which is newer) OK\n";
+    }
+
+    // ---- a cue saved to the analysis files alone (#658) ------------
+    {
+        const std::string anlz = "/PIONEER/USBANLZ/P001/00000001/ANLZ0000.DAT";
+        Track stored = storedTrack("Zwielicht");
+        stored.cues = {hotCue(1, 1000.0)};
+        stored.rating = 3;
+        Track stick = stickTrack("Zwielicht");
+        stick.cues = {hotCue(1, 9000.0)};
+        stick.rating = 4;
+        stick.analysisFile = anlz;
+        const KnownOrigins own{"A", {{"7", ValueOrigins::all("A")}}, {}};
+        std::vector<std::string> looked;
+        bool later = true;
+        const auto plan = [&](const Track &one, std::int64_t at) {
+            looked.clear();
+            return planMetadataBackup({one}, {stored}, at, own, {}, {}, [&](const std::string &file) {
+                looked.push_back(file);
+                return later;
+            });
+        };
+        // The library is older than the backup, the cues may be newer than
+        // it: for the person to say. The rating goes by the library.
+        const MetadataBackupProposal p = only(plan(stick, StickWrittenLongAgo));
+        assert(p.cuesOffered && !p.ratingOffered && p.replaced.orderUnknown && p.replaced.conflict && p.replaced.cues == 1);
+        assert(looked == std::vector<std::string>{anlz});
+        later = false;
+        assert(plan(stick, StickWrittenLongAgo).proposals.empty() && looked.size() == 1);
+        later = true;
+
+        // No file is looked at where its time decides nothing: the same cues,
+        // more or fewer, a stick that is newer, or of unknown date.
+        Track other = stick;
+        other.cues = stored.cues;
+        assert(plan(other, StickWrittenLongAgo).proposals.empty() && looked.empty());
+        other.cues = {hotCue(1, 9000.0), hotCue(2, 20'000.0)};
+        assert(!only(plan(other, StickWrittenLongAgo)).replaced.orderUnknown && looked.empty());
+        other.cues.clear();
+        assert(plan(other, StickWrittenLongAgo).proposals.empty() && looked.empty());
+        assert(!only(plan(stick, StickWrittenRecently)).replaced.orderUnknown && looked.empty());
+        assert(only(plan(stick, 0)).replaced.orderUnknown && looked.empty());
+        other = stick;
+        other.format = "engine";
+        assert(plan(other, StickWrittenLongAgo).proposals.empty() && looked.empty() && "Engine keeps its cues in its database");
+
+        // A file two libraries know: rekordbox's row is the one to look at,
+        // and not where it has what the backup has.
+        CatalogRowRef rekordbox;
+        rekordbox.format = "rekordbox";
+        rekordbox.analysisFile = anlz;
+        rekordbox.cues = stick.cues;
+        CatalogRowRef oneLibrary = rekordbox;
+        oneLibrary.format = "onelibrary";
+        other = stick;
+        other.catalogRows = {rekordbox, oneLibrary};
+        assert(only(plan(other, StickWrittenLongAgo)).replaced.orderUnknown && looked.size() == 1);
+        other.catalogRows[0].cues = stored.cues;
+        assert(plan(other, StickWrittenLongAgo).proposals.empty() && looked.empty());
+        std::cout << "case analysis files (cues that may be newer than their library are asked about) OK\n";
     }
 
     return 0;

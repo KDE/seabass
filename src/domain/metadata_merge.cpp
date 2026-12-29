@@ -257,6 +257,32 @@ bool backupTakesCues(const Track &track, const std::vector<CuePoint> &incoming, 
     return everyCueIn(keep, incoming, toleranceMs);
 }
 
+std::int64_t cuesChangedAt(const Track &track, const std::vector<CuePoint> &incoming, const std::vector<CuePoint> &stored,
+                           std::int64_t libraryModifiedAt, std::int64_t storedModifiedAt, double toleranceMs,
+                           const CuesMayBeLater &mayBeLater)
+{
+    if (!mayBeLater || !orderKnown(libraryModifiedAt, storedModifiedAt) || libraryModifiedAt > storedModifiedAt) {
+        return libraryModifiedAt;
+    }
+    // The same cues, or more on one side: the order decides nothing.
+    if (!weigh(0, storedModifiedAt, [&](std::int64_t now, std::int64_t then) {
+             return backupTakesCues(track, incoming, stored, now, then, toleranceMs);
+         }).unsure) {
+        return libraryModifiedAt;
+    }
+    if (track.catalogRows.empty()) {
+        const bool later = track.format == "rekordbox" && !track.analysisFile.empty() && mayBeLater(track.analysisFile);
+        return later ? 0 : libraryModifiedAt;
+    }
+    // Not where rekordbox has what the backup has: then the other cues are
+    // another library's.
+    const bool later = std::any_of(track.catalogRows.begin(), track.catalogRows.end(), [&](const CatalogRowRef &row) {
+        return row.format == "rekordbox" && !row.analysisFile.empty()
+            && !cueSetsEqual(withoutJunkCues(row.cues), withoutJunkCues(stored), toleranceMs) && mayBeLater(row.analysisFile);
+    });
+    return later ? 0 : libraryModifiedAt;
+}
+
 bool takeIncomingRating(const std::optional<int> &incoming, const std::optional<int> &existing,
                          std::int64_t incomingModifiedAt, std::int64_t existingModifiedAt)
 {

@@ -178,6 +178,13 @@ struct BackedUpAnalysis
 std::filesystem::path anlzSetFile(const std::filesystem::path &pioneerRoot, const std::string &analyzePath,
                                   const std::string &extension);
 
+// Whether the cues of the analysis set `analyzePath` names may have been set
+// after `libraryAt`, when the library was last written: the XDJ-RX2 saves a
+// cue to the .DAT or .EXT alone (#658). So it is with a time later than that,
+// or one that cannot be right. False says nothing new: also where neither file
+// is there to look at.
+bool cuesMayBeLaterThan(std::int64_t libraryAt, const std::filesystem::path &pioneerRoot, const std::string &analyzePath);
+
 // What a backup run compares to tell a set's .EXT and .2EX unchanged since
 // they were read (E): each file's place, size and modification time, one
 // line a file; a line saying they are not kept where `detailedWaveforms`
