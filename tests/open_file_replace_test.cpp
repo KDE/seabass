@@ -27,6 +27,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <mutex>
 #include <thread>
 #include <tuple>
@@ -48,6 +49,7 @@
 #include "infrastructure/content_stamp.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/file_holders.hpp"
+#include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/library_watch.hpp"
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -335,6 +337,64 @@ private:
     bool m_open = false;
     bool m_refuses = false;
     std::atomic<bool> m_letGo{false};
+};
+
+// Another program that opens `file` as Seabass is about to try something with
+// it, the `nth` time since arm(), and refuses that and `tries` more. Then it
+// has written `theirs` and lets go; the time moves only with that (#577).
+class OpensBeforeATry
+{
+public:
+    OpensBeforeATry(fs::path file, int nth, int tries, std::string theirs)
+        : m_file(std::move(file)), m_nth(nth), m_tries(tries), m_theirs(std::move(theirs)), m_old(fs::file_time_type::clock::now() - 1h)
+    {
+        infrastructure::fileTimeHooksForTesting() = {[this](const fs::path &path, fs::file_time_type real) {
+            return path.filename() != m_file.filename() || !m_armed ? real : m_letGo ? m_old + 10s : m_old;
+        }, {}};
+        infrastructure::whoHasOpenForTesting() = [this](const std::string &path) -> std::optional<infrastructure::FileHolders> {
+            using infrastructure::FileHolders;
+            if (pathFromUtf8(path) != m_file) {
+                return std::nullopt;
+            }
+            return m_open ? FileHolders{FileHolders::Answer::Others, {{4242, "Engine DJ"}}} : FileHolders{FileHolders::Answer::Nobody, {}};
+        };
+        infrastructure::openWithoutSharingForTesting() = [this](const std::string &path) -> std::optional<bool> {
+            return pathFromUtf8(path) == m_file ? std::optional(m_open) : std::nullopt;
+        };
+        infrastructure::fileIsOpenForTesting() = [this](const std::string &path) {
+            if (!m_armed || m_letGo || pathFromUtf8(path) != m_file || ++m_asked < m_nth) {
+                return false;
+            }
+            m_open = m_asked <= m_nth + m_tries;
+            if (!m_open) {
+                write(m_file, m_theirs);
+                m_letGo = true;
+            }
+            return m_open;
+        };
+    }
+    ~OpensBeforeATry()
+    {
+        infrastructure::fileTimeHooksForTesting() = {};
+        infrastructure::whoHasOpenForTesting() = nullptr;
+        infrastructure::openWithoutSharingForTesting() = nullptr;
+        infrastructure::fileIsOpenForTesting() = nullptr;
+    }
+    OpensBeforeATry(const OpensBeforeATry &) = delete;
+    OpensBeforeATry &operator=(const OpensBeforeATry &) = delete;
+    void arm() { m_armed = true; }
+    bool letGo() const { return m_letGo; }
+
+private:
+    fs::path m_file;
+    int m_nth;
+    int m_tries;
+    std::string m_theirs;
+    fs::file_time_type m_old;
+    int m_asked = 0;
+    bool m_armed = false;
+    bool m_open = false;
+    bool m_letGo = false;
 };
 
 // A log SQLite would play into the database beside it: a journal is one by
@@ -1299,6 +1359,91 @@ int main()
                 }
             }
         }
+    }
+    // A removal waits as a replace does. A file the save created, which
+    // another program opened after Seabass's look at it and wrote before it
+    // let go, stays: by Undo, and by the rollback of a save that failed.
+    for (const bool undoes : {true, false}) {
+        for (const char *name : {"new.db", "Song.mp3"}) {
+            const bool library = std::string_view(name).ends_with(".db");
+            if (library && !undoes) {
+                continue;  // the rollback knows a library by its scratch copy only
+            }
+            int hit = 0;
+            for (int nth = 1; nth <= 6; ++nth) {
+                for (const int tries : {0, 1, 3}) {
+                    const Stick stick("removal_waits");
+                    const fs::path file = library ? stick.db.parent_path() / name : stick.root / "Contents" / name;
+                    fs::create_directories(file.parent_path());
+                    const std::string theirs = "theirs, as long as it";
+                    const std::string ours = "ours, just as long !!";
+                    OpensBeforeATry other(file, nth, tries, theirs);
+                    class Creates : public ScriptedChange
+                    {
+                    public:
+                        Creates(const fs::path &created, std::function<ChangeOutcome(SaveContext &)> run)
+                            : ScriptedChange("creates", "engine", pathToUtf8(created), std::move(run)), m_created(created)
+                        {
+                        }
+                        std::vector<BackupTarget> filesToBackup(SaveContext &) const override
+                        {
+                            BackupTarget target{pathToUtf8(m_created), "open-file-test"};
+                            target.removeOnRestoreIfAbsent = true;
+                            target.onlyWhereFree = m_created.extension() == ".mp3";
+                            return {target};
+                        }
+
+                    private:
+                        fs::path m_created;
+                    };
+                    const SaveLoopResult saved = stick.save({std::make_shared<Creates>(file, [&](SaveContext &ctx) {
+                        write(file, ours);
+                        if (!library) {
+                            ctx.noteWrittenFile(pathToUtf8(file), infrastructure::hashing::toHex(infrastructure::hashing::Sha256::of(ours)), {});
+                        }
+                        if (!undoes) {
+                            other.arm();
+                            return ChangeOutcome::failure("refused on purpose");
+                        }
+                        return ChangeOutcome::success();
+                    })});
+                    const std::string what = std::string(undoes ? "undo" : "rollback") + " removes " + name + ", opened before try "
+                                             + std::to_string(nth) + ", for " + std::to_string(tries) + " more: ";
+                    SaveLoopResult result = saved;
+                    if (undoes) {
+                        check(saved.error.isEmpty() && !saved.backups.empty(), what + "saved: " + saved.error.toStdString());
+                        infrastructure::backup::FilesystemBackupStore::setBeforeRemoveEntryForTesting([&](const std::string &target) {
+                            if (pathFromUtf8(target).filename() == file.filename()) {
+                                other.arm();
+                            }
+                        });
+                        result = stick.save({std::make_shared<RestoreBackupsChange>(saved.backups)});
+                        infrastructure::backup::FilesystemBackupStore::setBeforeRemoveEntryForTesting(nullptr);
+                    }
+                    if (other.letGo()) {
+                        ++hit;
+                        check(fs::exists(file) && read(file) == theirs && !result.error.isEmpty(),
+                              what + "theirs stays: " + result.error.toStdString());
+                    } else {
+                        check(!fs::exists(file), what + "removed before that: " + result.error.toStdString());
+                    }
+                }
+            }
+            check(hit > 0,
+                  std::string(undoes ? "undo" : "rollback") + " of " + name + ": the other program came in between in " + std::to_string(hit));
+        }
+    }
+    {
+        // Let go of with nothing written: removed after the wait.
+        const Stick stick("removal_after_a_wait");
+        const fs::path song = stick.root / "Contents" / "Song.mp3";
+        std::unique_ptr<OpenElsewhere> open;
+        const SaveLoopResult result = stick.save({std::make_shared<ScriptedChange>("creates", "engine", pathToUtf8(song), [&](SaveContext &) {
+            write(song, "ours");
+            open = std::make_unique<OpenElsewhere>(song, 300ms);
+            return ChangeOutcome::failure("refused on purpose");
+        })});
+        check(result.rolledBack && !fs::exists(song), "held and let go of with nothing written: removed: " + result.error.toStdString());
     }
     {
         const Stick stick("changed_while_set_aside");
