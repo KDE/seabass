@@ -351,7 +351,7 @@ TestCase {
         const playerOnly = controller.artworkPlayerOnlyCount;
         compare(controller.artworkNotComparedCount, playerOnly);
         const text = findChild(page, "coverArtExplanation").text;
-        verify(text.indexOf("Seabass copies the cover inside the song") >= 0, text);
+        verify(text.indexOf("Where a song has its cover inside it, Seabass copies that one.") >= 0, text);
         const button = findChild(page, "embedCoverArtButton");
         verify(button.visible, "the copy is offered");
         button.clicked();
@@ -466,6 +466,7 @@ TestCase {
             property int artworkCoverUnknownCount: 0
             property int artworkOtherCoverCount: 0
             property int artworkNotComparedCount: 0
+            property int artworkPlayerOnlyToCopyCount: 0
             property int artworkMissingFileCount: 3
             property int artworkEmptyFileCount: 0
             property int artworkBrokenRowCount: 0

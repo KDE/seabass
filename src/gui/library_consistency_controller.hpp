@@ -538,6 +538,9 @@ private:
     Q_PROPERTY(int artworkPlayerOnlyCount READ artworkPlayerOnlyCount NOTIFY artworkChanged)
     // Of those, the ones rekordbox's list has nothing to compare with.
     Q_PROPERTY(int artworkNotComparedCount READ artworkNotComparedCount NOTIFY artworkChanged)
+    // How many embedPlayerOnlyArtwork() would copy: the ones known to show
+    // the song's cover, and of the others those with a cover in the song.
+    Q_PROPERTY(int artworkPlayerOnlyToCopyCount READ artworkPlayerOnlyToCopyCount NOTIFY artworkChanged)
     // The label those covers depend on: the stick's own, as the audit
     // read it. A player shows them only while the stick keeps it.
     Q_PROPERTY(QString artworkPlayerOnlyLabel READ artworkPlayerOnlyLabel NOTIFY artworkChanged)
@@ -790,6 +793,7 @@ public:
     int artworkRepairableCount() const { return m_artwork.repairable(); }
     int artworkPlayerOnlyCount() const { return static_cast<int>(m_artwork.playerOnly.size()); }
     int artworkNotComparedCount() const { return m_artwork.playerOnlyNotCompared; }
+    int artworkPlayerOnlyToCopyCount() const { return m_artwork.playerOnlyToCopy(); }
     QString artworkPlayerOnlyLabel() const { return QString::fromStdString(m_artwork.stickLabel); }
     // The two faults are different things to say to a person, and the
     // notice said the first one about both: an imported path points at the

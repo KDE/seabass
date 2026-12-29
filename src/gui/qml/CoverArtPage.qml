@@ -154,10 +154,10 @@ Page {
                             ? consistencyController?.artworkUnreadableCount + " of "
                               + consistencyController?.artworkTracksWithArt + " Engine "
                               + (consistencyController?.artworkUnreadableCount === 1
-                                  ? "track shows another song's cover on a player"
+                                  ? "track shows another picture on a player than rekordbox has"
                                   : consistencyController?.artworkUnreadableCount === consistencyController?.artworkOtherCoverCount
-                                  ? "tracks show another song's cover on a player"
-                                  : "tracks have a cover no player can show, or another song's")
+                                  ? "tracks show another picture on a player than rekordbox has"
+                                  : "tracks have a cover no player can show, or another picture than rekordbox has")
                             : consistencyController?.artworkUnreadableCount + " of "
                               + consistencyController?.artworkTracksWithArt + " Engine "
                               + (consistencyController?.artworkUnreadableCount === 1
@@ -191,6 +191,7 @@ Page {
                 var parts = [];
                 const playerOnly = consistencyController?.artworkPlayerOnlyCount;
                 const notCompared = consistencyController?.artworkNotComparedCount ?? 0;
+                const toCopy = consistencyController?.artworkPlayerOnlyToCopyCount ?? 0;
                 if (playerOnly > 0) {
                     const label = consistencyController?.artworkPlayerOnlyLabel;
                     if (label.length > 0) {
@@ -200,19 +201,26 @@ Page {
                     parts.push(playerOnly + " keep their cover as the path a Denon player wrote when it imported "
                         + "the rekordbox library (/media/<stick name>/PIONEER/Artwork/...). Every Denon player "
                         + "mounts the stick there and shows them, for as long as the stick keeps its name. Engine "
-                        + "DJ on a computer does not. " + (notCompared > 0 ? "" : "Nothing is broken; ") + "Seabass can "
-                        + "copy them into Engine Library/Artwork so they show everywhere.");
+                        + "DJ on a computer does not."
+                        + (toCopy === 0 ? "" : (notCompared > 0 ? " " : " Nothing is broken; ") + "Seabass can copy "
+                            + (toCopy === playerOnly ? "them" : toCopy + " of them")
+                            + " into Engine Library/Artwork so they show everywhere."));
                     if (notCompared > 0) {
                         parts.push(notCompared + " of these could not be compared with rekordbox's own list on this "
-                            + "stick, so Seabass cannot tell whether each is the right cover. If one is wrong, import "
-                            + "the rekordbox library again on the player.");
+                            + "stick, so Seabass cannot tell whether each is the right cover."
+                            + (toCopy > playerOnly - notCompared
+                                ? " Where a song has its cover inside it, Seabass copies that one." : "")
+                            + (toCopy < playerOnly
+                                ? " " + (playerOnly - toCopy) + " of them stay as they are, so they can still be "
+                                  + "checked later." : "")
+                            + " If one is wrong, import the rekordbox library again on the player.");
                     }
                 }
                 const otherCover = consistencyController?.artworkOtherCoverCount ?? 0;
                 if (otherCover > 0) {
-                    parts.push(root.plural(otherCover, "shows", "show") + " another song's cover on a player: rekordbox "
-                        + "has numbered this stick's pictures anew since the player imported them. Seabass puts back "
-                        + "the cover rekordbox has for the same song.");
+                    parts.push(root.plural(otherCover, "shows", "show") + " another picture on a player than rekordbox "
+                        + "has for the song. Most likely rekordbox has numbered this stick's pictures anew since the "
+                        + "player imported them. Seabass puts back the cover rekordbox has for the same song.");
                 }
                 const unknown = consistencyController?.artworkCoverUnknownCount ?? 0;
                 if (unknown > 0) {
@@ -226,8 +234,9 @@ Page {
                     parts.push(imported + " point at a folder on the computer that ran Engine's "
                         + "\"import rekordbox library\", which a player does not have."
                         + (fixable > 0
-                            ? " Seabass takes the cover rekordbox has for the same song on this stick, or the one "
-                              + "in the song itself, and stores it the way Engine stores its own."
+                            ? " Seabass takes the cover rekordbox has for the same song on this stick, or else "
+                              + "the one in the song itself or in a stick backup on this computer, and stores it the "
+                              + "way Engine stores its own."
                             : " No other copy of their covers was found, so Seabass cannot put them back; "
                               + "re-importing in Engine DJ would rebuild them."));
                 }
@@ -314,7 +323,7 @@ Page {
             Button {
                 objectName: "embedCoverArtButton"
                 text: "Copy Covers Into the Library"
-                visible: consistencyController?.artworkPlayerOnlyCount > 0
+                visible: (consistencyController?.artworkPlayerOnlyToCopyCount ?? 0) > 0
                     && !(consistencyController?.artworkRepairStaged ?? false)
                 enabled: !consistencyController?.busy && !consistencyController?.writing
                     && !consistencyController?.stickReadOnly

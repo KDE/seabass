@@ -3275,7 +3275,7 @@ void LibraryConsistencyController::repairArtwork()
         // stick, the track's own tags, a backup. Filtering on the on-stick
         // file alone made the page promise a count it then refused to act
         // on, which is the one thing a count must never do.
-        if (!entry.imageOnStick.empty() || entry.otherSource) {
+        if (infrastructure::engine::hasACopy(entry)) {
             repairable.push_back(entry);
         }
     }
@@ -3337,7 +3337,7 @@ void LibraryConsistencyController::embedPlayerOnlyArtwork()
     int added = 0;
     for (const auto &entry : m_artwork.playerOnly) {
         const QString id = RepairArtworkChange::idFor(entry.trackId);
-        if (entry.imageOnStick.empty() || ids.contains(id)) {
+        if (!infrastructure::engine::hasACopy(entry) || ids.contains(id)) {
             continue;
         }
         ++added;
@@ -3345,7 +3345,7 @@ void LibraryConsistencyController::embedPlayerOnlyArtwork()
     const int count = added;
     for (const auto &entry : m_artwork.playerOnly) {
         const QString id = RepairArtworkChange::idFor(entry.trackId);
-        if (entry.imageOnStick.empty() || ids.contains(id)) {
+        if (!infrastructure::engine::hasACopy(entry) || ids.contains(id)) {
             continue;
         }
         changes.push_back(std::make_unique<RepairArtworkChange>(m_enginePath, entry, count, changes.empty(), m_rescue));
