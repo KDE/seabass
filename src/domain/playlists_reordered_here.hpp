@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -68,12 +69,14 @@ void noteReorderedHere(RekordboxBaseline &record, std::uint32_t id, std::uint64_
 void followOwnSave(RekordboxBaseline &record, std::uint64_t before, std::uint64_t after);
 
 // The notes of a Sync's record `next`, made of `rekordbox` (its export, as
-// exported): previous's, as long as rekordbox has the earlier order and
-// `next` the new one. With one order in both the note has done its work,
-// unless export.pdb is still as Seabass left it. A third order that the record
-// did not take is noted in place of the earlier one, so it is asked about and
-// never ticked. A track put in since is noted where rekordbox has it, so that a
-// move of it is seen too. An answer to keep Engine's order goes along.
-void carryOrderNotes(RekordboxBaseline &next, const RekordboxBaseline *previous, const RekordboxBaseline &rekordbox);
+// exported): previous's, until an answer, in `applied`, gives Engine
+// rekordbox's order, or the record has the noted one. Not where both have one
+// order: that may be Seabass's own, under a number a player raised. A third
+// order that the record did not take is noted in place of the earlier one, so
+// it is asked about and never ticked. A track put in since is noted where
+// rekordbox has it, so that a move of it is seen too. An answer to keep
+// Engine's order goes along.
+void carryOrderNotes(RekordboxBaseline &next, const RekordboxBaseline *previous, const RekordboxBaseline &rekordbox,
+                     const std::set<std::string> &applied);
 
 }  // namespace seabass::domain

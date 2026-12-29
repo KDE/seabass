@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <charconv>
 #include <iterator>
+#include <set>
 #include <string_view>
 #include <system_error>
 #include <unordered_set>
@@ -224,7 +225,8 @@ void followOwnSave(RekordboxBaseline &record, std::uint64_t before, std::uint64_
     }
 }
 
-void carryOrderNotes(RekordboxBaseline &next, const RekordboxBaseline *previous, const RekordboxBaseline &rekordbox)
+void carryOrderNotes(RekordboxBaseline &next, const RekordboxBaseline *previous, const RekordboxBaseline &rekordbox,
+                     const std::set<std::string> &applied)
 {
     std::erase_if(next.declined, [](const auto &entry) { return reorderedHereId(entry.first).has_value(); });
     if (!previous) {
@@ -239,26 +241,33 @@ void carryOrderNotes(RekordboxBaseline &next, const RekordboxBaseline *previous,
         }
         const BaselinePlaylist *theirs = rekordbox.findPlaylist(id);
         const bool earlier = theirs && hasOrderOfBefore(*note, theirs->members, before->members);
-        // Seabass's own order, which the record may still have to take.
-        const bool asLeftHere = theirs && !earlier
-            && (rekordbox.pdbSequence == note->pdbSequence
-                || (rekordbox.pdbSequence == previous->pdbSequence && sameOrder(theirs->members, before->members)));
-        if (theirs && !asLeftHere) {
-            note = orderAskedAbout(*note, theirs->members, before->members);
-        }
-        if (!asLeftHere && sameOrder(recorded->members, note->was)) {
+        // Seabass's own writing, by export.pdb's number; or the record's order,
+        // and a player may have raised the number of what Seabass wrote.
+        const bool nothingNew = theirs && !earlier
+            && (rekordbox.pdbSequence == note->pdbSequence || sameOrder(theirs->members, before->members));
+        if ((!theirs || earlier) && sameOrder(recorded->members, note->was)) {
             continue;
         }
+        const bool third = theirs && !earlier && !nothingNew;
+        if (third && sameOrder(recorded->members, theirs->members)) {
+            if (applied.contains(orderItemKey(id))) {
+                continue;  // the answer was rekordbox's order
+            }
+        } else if (third) {
+            note = orderAskedAbout(*note, theirs->members, before->members);
+        }
         const std::string answered = engineUpdateStateHash(reorderedHereState(*note));
-        if (theirs && !asLeftHere) {
+        if (earlier || (third && !sameOrder(recorded->members, theirs->members))) {
             learnAdded(*note, theirs->members, recorded->members);
         }
         writeReorderedHere(next, id, *note);
-        // An answer to keep Engine's order is about the order as noted now.
+        // An answer to keep Engine's order is about the order as noted now, and
+        // an earlier one holds as long as the record keeps its own.
         const std::string key = orderItemKey(id);
         for (const auto *answers : {&std::as_const(next.declined), &previous->declined}) {
             if (const auto it = answers->find(key); it != answers->end()) {
-                if (it->second == answered) {
+                if (it->second == answered
+                    && (answers == &next.declined || sameOrder(recorded->members, before->members))) {
                     next.declined[key] = engineUpdateStateHash(reorderedHereState(*note));
                 }
                 break;

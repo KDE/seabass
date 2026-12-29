@@ -373,6 +373,9 @@ void testOrderOfBeforeSeabass()
     more[0].playlists = {{"Folder/List", 2, 7}};
     more[2].playlists = {{"Folder/List", 1, 7}};
     assert(summarize(more, engine(), three, 501, 500) == EngineUpdateNeed::Library);
+    // Until the DJ keeps Engine's over that one too.
+    decline(three, orderItemKey(7), "order:contents/b.mp3\ncontents/c.mp3\ncontents/a.mp3\n");
+    assert(summarize(more, engine(), three, 501, 500) == EngineUpdateNeed::Cues);
     std::cout << "an order of before Seabass's OK\n";
 }
 

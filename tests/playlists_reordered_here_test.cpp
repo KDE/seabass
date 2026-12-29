@@ -566,11 +566,18 @@ void testTheOrderAndRekordboxsChanges()
            "the track is in, Engine's order stays");
     expect(rowsOf(planOf(ordered(thirdAndMore), engine, record, 31)) == 0, "kept over it: not asked again");
 
-    // rekordbox has Seabass's order by now, in an export of its own.
+    // Given at once, its note goes.
     record = turned();
     engine = engineOf(ordered(Turned));
-    sync(record, ordered(Turned), engine, 20);
-    expect(notedOrder(record).empty(), "one order in both");
+    sync(record, ordered(third), engine, 20, {}, {OrderKey});
+    expect(engine["Set"].members == third && notedOrder(record).empty(), "a third order taken at once");
+
+    // Seabass's order under a higher number: a player raises it too, so it is
+    // no word that rekordbox has that order.
+    record = turned();
+    engine = engineOf(ordered(Turned));
+    expect(rowsOf(sync(record, ordered(Turned), engine, 15)) == 0 && notedOrder(record) == Earlier, "one order in both");
+    expectAsked(sync(record, ordered(Earlier), engine, 20), "the earlier order after a player's visit");
 }
 
 // Tracks put in after the answer to keep Engine's order: they ask nothing. A
@@ -646,14 +653,22 @@ void testTheOrderWithATrackTwice()
         expect(rowsOf(sync(record, ordered(now), engine, sequence)) == 0, what + "both alike: nothing to do");
         expect(record.findPlaylist(12)->members == now && notedOrder(record) == earlier, what + "the Sync takes the order");
 
-        // Engine did not get it: Seabass's own order, and no third one.
+        // By a number a player raised, the same.
+        RekordboxBaseline raised = read(ordered(earlier), 10);
+        save(raised, ordered(earlier), ordered(now), 10, true, &engine);
+        sync(raised, ordered(now), engine, 15);
+        expect(notedOrder(raised) == earlier, what + "still noted after a player's visit");
+
+        // Engine did not get it: asked, as any other order.
         if (!twice) {
             RekordboxBaseline halfway = read(ordered(earlier), 10);
             Engine old = engineOf(ordered(Earlier));
             save(halfway, ordered(earlier), ordered(now), 10, true, &old);
             const auto rest = sync(halfway, ordered(now), old, 11);
-            expect(rest.conflicts.empty() && old["Set"].members == Turned && notedOrder(halfway) == earlier,
-                   what + "the rest of the save is still ticked");
+            expectAsked(rest, what + "the rest of a stopped save");
+            expect(old["Set"].members == Earlier && notedOrder(halfway) == earlier, what + "Engine as it was");
+            sync(halfway, ordered(now), old, 11, {}, {OrderKey});
+            expect(old["Set"].members == Turned && notedOrder(halfway) == earlier, what + "given, and still noted");
         }
 
         // rekordbox's own again.
@@ -760,6 +775,43 @@ void testACueOfSeabassToo()
     engineCues.clear();
 }
 
+// Seabass moves a track in each library's own list. Where the two are in
+// different orders, export.pdb then has rekordbox's with that move, and Seabass's
+// number: still not the order the DJ kept.
+void testAMoveOverTwoOrders()
+{
+    const Keys theirs = {"a.mp3", "b.mp3", "c.mp3", "d.mp3"};
+    const Keys ours = {"d.mp3", "c.mp3", "b.mp3", "a.mp3"};
+    const Keys theirsMoved = {"c.mp3", "a.mp3", "b.mp3", "d.mp3"};
+    const Keys oursMoved = {"c.mp3", "d.mp3", "b.mp3", "a.mp3"};
+    for (const bool kept : {true, false}) {
+        const std::string what = kept ? "kept, and a move here: " : "left open, and a move here: ";
+        RekordboxBaseline record = read(ordered(theirs), 10);
+        save(record, ordered(theirs), ordered(ours), 10);
+        Engine engine = engineOf(ordered(ours));
+        sync(record, ordered(theirs), engine, 20, kept ? std::set<std::string>{OrderKey} : std::set<std::string>());
+        engine = engineOf(ordered(oursMoved));
+        save(record, ordered(theirs), ordered(theirsMoved), 20, true, &engine);
+        expectAsked(sync(record, ordered(theirsMoved), engine, 21), what + "the next Sync");
+        expect(engine["Set"].members == oursMoved && notedOrder(record) == theirs, what + "Engine's order stands");
+
+        RekordboxBaseline given = record;
+        Engine its = engine;
+        sync(given, ordered(theirsMoved), its, 21, {}, {OrderKey});
+        expect(its["Set"].members == theirsMoved, what + "rekordbox's given");
+        expectAsked(planOf(ordered(theirs), its, given, 30), what + "its own order again");
+
+        sync(record, ordered(theirsMoved), engine, 21, {OrderKey});
+        expect(rowsOf(planOf(ordered(theirsMoved), engine, record, 21)) == 0, what + "kept: not asked again");
+        // A player's visit, and a Sync of it.
+        expect(rowsOf(sync(record, ordered(theirsMoved), engine, 25)) == 0
+                   && rowsOf(planOf(ordered(theirsMoved), engine, record, 26)) == 0,
+               what + "nor by a higher number");
+        expectAsked(sync(record, ordered(theirs), engine, 30), what + "the next export");
+        expect(engine["Set"].members == oursMoved, what + "Engine's order still stands");
+    }
+}
+
 void testPlaces()
 {
     using Places = std::vector<std::pair<std::string, std::string>>;
@@ -777,6 +829,7 @@ int main()
     testTheOrderAndRekordboxsChanges();
     testTheOrderAndLaterTracks();
     testTheOrderWithATrackTwice();
+    testAMoveOverTwoOrders();
     testACueOfSeabassToo();
     testPlaces();
     assert(failed == 0);

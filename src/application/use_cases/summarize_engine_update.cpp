@@ -176,8 +176,8 @@ private:
     }
 
     // Each member is an item: in or out, and after which member. Only in or
-    // out where rekordbox has the order of before Seabass's change and the
-    // DJ kept Engine's: the page has nothing about that order (#571).
+    // out where Seabass changed the order and the DJ kept Engine's over the
+    // one rekordbox has: the page has nothing about that order (#571).
     bool membersDiffer(std::uint32_t id, const std::vector<std::string> &now, const std::vector<std::string> &was) const
     {
         const auto stateIn = [&](const std::string &key) {
@@ -202,8 +202,8 @@ private:
             return it == list.begin() ? std::string() : *(it - 1);
         };
         const auto note = domain::reorderedHere(base, id);
-        const bool orderKept = note && domain::hasOrderOfBefore(*note, now, was)
-            && !counts(domain::orderItemKey(id), domain::reorderedHereState(*note));
+        const bool orderKept = note
+            && !counts(domain::orderItemKey(id), domain::reorderedHereState(domain::orderAskedAbout(*note, now, was)));
         std::set<std::string> keys(nowFirst.begin(), nowFirst.end());
         keys.insert(wasFirst.begin(), wasFirst.end());
         for (const auto &key : keys) {
