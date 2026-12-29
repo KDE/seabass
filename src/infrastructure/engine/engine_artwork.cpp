@@ -986,28 +986,25 @@ ArtworkAudit auditArtwork(const std::string &engineLibraryPath, const ArtworkSou
             // made self-contained for Engine DJ on a computer.
             //
             // Unless it is of an older export of this stick: then the player
-            // shows whatever has that number now. When rekordbox has another
-            // picture for the song, that is a fault, and rekordbox's row
-            // wins. With nothing to compare it with, it is said.
+            // shows whatever has that number now. Rekordbox having another
+            // picture for the song does not prove that, though: after a
+            // restore the list here can be the older of the two, and what it
+            // names another song's picture (#641). So a link that disagrees
+            // with it stays, as does one with nothing to compare it with,
+            // and the page says that Seabass cannot tell.
             if (ownLink && !numbered.empty()) {
                 const std::optional<bool> right = sameNumber ? std::optional<bool>(true) : isOneOf(numbered, covers);
-                if (right == std::optional<bool>(false)) {
-                    if (std::string rekordboxs = bestOf(covers); !rekordboxs.empty()) {
-                        entry.storage = ArtworkStorage::ImportedPathOtherCover;
-                        entry.imageOnStick = std::move(rekordboxs);
-                        audit.unreadable.push_back(std::move(entry));
-                        continue;
-                    }
-                }
                 entry.storage = ArtworkStorage::ImportedPathOnPlayer;
                 if (right == std::optional<bool>(true)) {
                     entry.imageOnStick = std::move(numbered);
                 } else {
                     // Never by the number: copied into the library, a wrong
                     // cover would be under a hash, and no later check could
-                    // tell. The one inside the song is the song's.
+                    // tell. The one inside the song is the song's, but a
+                    // link that disagrees with rekordbox's list may well be
+                    // right, and is not replaced by that one either.
                     audit.playerOnlyNotCompared++;
-                    entry.otherSource = hasOtherSource && hasOtherSource(entry);
+                    entry.otherSource = right != std::optional<bool>(false) && hasOtherSource && hasOtherSource(entry);
                 }
                 audit.readableByAPlayer++;
                 audit.playerOnly.push_back(std::move(entry));

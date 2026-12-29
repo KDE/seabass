@@ -407,7 +407,7 @@ private:
     // no other copy (ImportedPathCoverUnknown, #641): left as they are.
     Q_PROPERTY(int artworkCoverUnknownCount READ artworkCoverUnknownCount NOTIFY artworkChanged)
     // Links a player follows to another picture than rekordbox has for the
-    // song (ImportedPathOtherCover).
+    // song (ImportedPathOtherCover). Always 0 in 1.0, see there.
     Q_PROPERTY(int artworkOtherCoverCount READ artworkOtherCoverCount NOTIFY artworkChanged)
     Q_PROPERTY(int artworkMissingFileCount READ artworkMissingFileCount NOTIFY artworkChanged)
     Q_PROPERTY(int artworkEmptyFileCount READ artworkEmptyFileCount NOTIFY artworkChanged)
@@ -420,7 +420,8 @@ private:
     // ImportedPathOnPlayer). Not a fault; embedPlayerOnlyArtwork() makes
     // them self-contained for anyone who wants that.
     Q_PROPERTY(int artworkPlayerOnlyCount READ artworkPlayerOnlyCount NOTIFY artworkChanged)
-    // Of those, the ones rekordbox's list has nothing to compare with.
+    // Of those, the ones rekordbox's list has nothing to compare with, or
+    // another picture for.
     Q_PROPERTY(int artworkNotComparedCount READ artworkNotComparedCount NOTIFY artworkChanged)
     // How many embedPlayerOnlyArtwork() would copy: the ones known to show
     // the song's cover, and of the others those with a cover in the song.

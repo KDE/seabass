@@ -73,7 +73,9 @@ enum class ArtworkStorage {
     ImportedPathCoverUnknown,
     // A link like ImportedPathOnPlayer, but rekordbox's row for the same
     // file names another picture: the link is of an older export, and the
-    // player shows another song's cover. Repaired from rekordbox's row.
+    // player shows another song's cover. The audit does not say this of any
+    // link in 1.0: after a restore rekordbox's list can be the older of the
+    // two (#641). Such a link is an ImportedPathOnPlayer, not compared.
     ImportedPathOtherCover,
     // The track points at an AlbumArt row whose hash is NULL or empty:
     // art was asked for and there is nothing to find it by. Never
@@ -142,11 +144,12 @@ struct ArtworkAudit
     // does not (ImportedPathOnPlayer). Counted among readableByAPlayer,
     // not among the faults. One known to show the song's cover has
     // imageOnStick set. One that could not be compared never has: only the
-    // cover inside the song (otherSource) may be copied for it.
+    // cover inside the song (otherSource) may be copied for it, and nothing
+    // at all when rekordbox's list has another picture for the song.
     std::vector<ArtworkEntry> playerOnly;
     // Of those, the ones rekordbox's own list has no picture to compare
-    // with: a player shows a cover, and whether it is this song's is not
-    // known (#641).
+    // with, or another one: a player shows a cover, and whether it is this
+    // song's is not known (#641).
     int playerOnlyNotCompared = 0;
     // Tracks whose row keeps bytes in the database that Seabass leaves
     // alone (InDatabaseLeftAlone). Apart from the faults: a library of GIF
