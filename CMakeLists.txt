@@ -6976,6 +6976,9 @@ endif()
     target_link_libraries(open_file_replace_test PRIVATE seabass_edit Qt6::Core)
     target_compile_definitions(open_file_replace_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME open_file_replace_test COMMAND open_file_replace_test)
+    # Another program writes while Seabass waits, tenths of a second apart:
+    # a loaded shared runner can't promise that.
+    set_tests_properties(open_file_replace_test PROPERTIES LABELS timing)
 
     # A save that succeeds although another program wrote a library while it
     # waited: said, no log of Seabass's left beside it, Undo asks (#514).
@@ -7190,6 +7193,8 @@ endif()
         target_link_libraries(restore_backups_change_test PRIVATE ${CMAKE_DL_LIBS})
     endif()
     add_test(NAME restore_backups_change_test COMMAND restore_backups_change_test)
+    # About 300 s on KDE's runners, where CI's own limit is 300.
+    set_tests_properties(restore_backups_change_test PROPERTIES TIMEOUT 1200)
 
     add_executable(add_cue_mirror_failure_test tests/add_cue_mirror_failure_test.cpp)
     target_include_directories(add_cue_mirror_failure_test PRIVATE src)
