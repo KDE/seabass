@@ -12,6 +12,7 @@
 #include <iterator>
 #include <map>
 #include <string>
+#include <vector>
 
 #include "infrastructure/audio/mp3_lead_in_reader.hpp"
 #include "infrastructure/file_clock.hpp"
@@ -110,6 +111,8 @@ public:
         auto found = read(file);
         return {found, !found && saysNoLength};
     }
+    std::string version = "Test 1.0";
+    std::string readBy() const override { return version; }
 };
 
 void setBack(const std::string &file, std::chrono::seconds by)
@@ -641,10 +644,10 @@ int main(int argc, char **argv)
         }
         {
             MetadataCache cache(stick);
-            assert(cache.knownNoLength(file));
+            assert(cache.knownNoLength(file, "Test 1.0"));
             assert(!cache.lookup(file) && !cache.lookupByPathOnly(file) && "no length is not a length of 0");
             const auto leadIn = cache.lookupLeadIn(file);
-            assert(leadIn && leadIn->mp3LeadInRead && !leadIn->mp3LeadIn && "nor is its start read again");
+            assert(leadIn && !leadIn->mp3LeadInRead && "nor is it kept that it has no lead-in");
             CachedSampleRates rates(stick, probe);
             assert(!rates.rateOf(file) && !rates.leadInOf(file) && !rates.lengthOf(file));
             assert(probe.calls == 1 && "the next pass asks nothing");
@@ -652,7 +655,7 @@ int main(int argc, char **argv)
         // The same size at another time: another file, asked again.
         setBack(file, 1h);
         {
-            assert(!MetadataCache(stick).knownNoLength(file));
+            assert(!MetadataCache(stick).knownNoLength(file, "Test 1.0"));
             CountingProbe mended;
             mended.answer = sample();
             CachedSampleRates rates(stick, mended);
@@ -661,7 +664,7 @@ int main(int argc, char **argv)
             assert(rates.lengthOf(file) == 266.376 && mended.calls == 2 && "and the length comes from it");
             assert(rates.save());
         }
-        assert(!MetadataCache(stick).knownNoLength(file) && MetadataCache(stick).lookup(file));
+        assert(!MetadataCache(stick).knownNoLength(file, "Test 1.0") && MetadataCache(stick).lookup(file));
 
         // A read that failed is no answer: asked again every time.
         const std::string unread = writeFile(root17 / "Contents" / "unread.mp3", "unread");
@@ -672,32 +675,49 @@ int main(int argc, char **argv)
         // Nor is it kept of a file written just now, or changed meanwhile.
         const std::string fresh = writeFile(root17 / "Contents" / "fresh.mp3", "fresh");
         MetadataCache cache(stick);
-        cache.storeNoLength(fresh, MetadataCache::statOf(fresh));
-        assert(!cache.knownNoLength(fresh));
+        cache.storeNoLength(fresh, "Test 1.0", MetadataCache::statOf(fresh));
+        assert(!cache.knownNoLength(fresh, "Test 1.0"));
         const auto before = MetadataCache::statOf(unread);
         setBack(unread, 1h);
-        cache.storeNoLength(unread, before);
-        assert(!cache.knownNoLength(unread) && !cache.dirty());
+        cache.storeNoLength(unread, "Test 1.0", before);
+        assert(!cache.knownNoLength(unread, "Test 1.0") && !cache.dirty());
         // A length the unchanged file once gave stays.
-        cache.storeNoLength(file, MetadataCache::statOf(file));
-        assert(!cache.knownNoLength(file) && cache.lookup(file));
+        cache.storeNoLength(file, "Test 1.0", MetadataCache::statOf(file));
+        assert(!cache.knownNoLength(file, "Test 1.0") && cache.lookup(file));
         std::cout << "case 17 (a file without a length is searched once, and again when it changed) OK\n";
     }
 
-    // Case 18: only this version's word that there is no length is taken.
+    // Case 18: "no length" is taken only of the bytes it was said of, at the
+    // same size and time too, and only by what said it. A whole song is
+    // often copied over a damaged one with its time kept.
     {
         using namespace std::chrono_literals;
         const fs::path root18 = root / "case18";
-        const std::string file = writeFile(root18 / "Contents" / "damaged.mp3", "damaged");
-        setBack(file, 1h);
-        const auto known = [&](const std::string &value) {
-            writeFile(root18 / "Seabass" / "caches" / "metadata.jsonl",
-                      "{\"path\":\"Contents/damaged.mp3\",\"size\":\"" + currentSizeBytes(file) + "\",\"mtime\":\""
-                          + currentMtimeSeconds(file) + "\",\"duration\":\"0.000000\",\"nolength\":\"" + value + "\"}\n");
-            return MetadataCache(seabass::pathToUtf8(root18)).knownNoLength(file);
-        };
-        assert(known("1") && !known("0"));
-        std::cout << "case 18 (no length by another version is asked again) OK\n";
+        const std::string stick = seabass::pathToUtf8(root18);
+        for (const std::size_t size : {std::size_t{0}, std::size_t{9000}, std::size_t{50000}}) {
+            const std::string damaged(size, '\0');
+            const std::string file = writeFile(root18 / "Contents" / ("s" + std::to_string(size) + ".mp3"), damaged);
+            setBack(file, 1h);
+            const auto time = fs::last_write_time(seabass::pathFromUtf8(file));
+            {
+                MetadataCache cache(stick);
+                cache.storeNoLength(file, "Test 1.0", MetadataCache::statOf(file));
+                assert(cache.save());
+            }
+            const MetadataCache cache(stick);
+            assert(cache.knownNoLength(file, "Test 1.0"));
+            assert(!cache.knownNoLength(file, "Test 1.01") && !cache.knownNoLength(file, "Test 1") && !cache.knownNoLength(file, ""));
+            const std::vector<std::size_t> places =
+                size == 0 ? std::vector<std::size_t>{} : std::vector<std::size_t>{0, size / 2, size - 1};
+            for (const std::size_t at : places) {
+                std::string other = damaged;
+                other[at] = 'x';
+                writeFile(seabass::pathFromUtf8(file), other);
+                fs::last_write_time(seabass::pathFromUtf8(file), time);
+                assert(!cache.knownNoLength(file, "Test 1.0") && "other bytes at the same size and time");
+            }
+        }
+        std::cout << "case 18 (no length goes by the bytes, and by what looked for it) OK\n";
     }
 
     // Case 19: a cached "no lead-in" is not believed. The song was damaged

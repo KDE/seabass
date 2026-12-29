@@ -1771,6 +1771,32 @@ void songWithoutLengthCases(const std::filesystem::path &fixture)
     const Track whole = fullRead();
     assert(tagLibProbesForTesting() - before == 1 && "a changed file is asked again, once for all three");
     assert(whole.durationSeconds > 0.0);
+
+    // Again, but the whole song has the size and the time of the damaged
+    // one: its length and its lead-in are found all the same.
+    std::string bytes;
+    {
+        std::ifstream in(song, std::ios::binary);
+        bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    assert(bytes.size() > 3 * 4096);
+    const auto time = fs::file_time_type::clock::now() - std::chrono::hours(1);
+    const auto put = [&](const std::string &content) {
+        {
+            std::ofstream out(song, std::ios::binary | std::ios::trunc);
+            out << content;
+        }
+        fs::last_write_time(song, time);
+    };
+    put(std::string(bytes.size(), '\0'));
+    const Track damagedAgain = fullRead();
+    assert(damagedAgain.engineCueWriteShiftMs == 0.0 && !damagedAgain.durationIsProbed);
+    put(bytes);
+    const Track mended = fullRead();
+    assert(whole.engineCueWriteShiftMs != 0.0 && "the song has a lead-in that moves its cues");
+    assert(mended.durationSeconds == whole.durationSeconds && mended.durationIsProbed);
+    assert(mended.engineCueWriteShiftMs == whole.engineCueWriteShiftMs);
+    assert(mended.cues.size() == whole.cues.size() && mended.cues[0].positionMs == whole.cues[0].positionMs);
     std::cout << "stage 20 (a song without a length is searched once, and again when it changed) OK\n";
     cache.invalidate("engine", engine);
     fs::remove_all(stick);

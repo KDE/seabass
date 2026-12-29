@@ -41,10 +41,13 @@ namespace seabass::infrastructure::local
 //
 // An entry with a duration of 0 and "nolength" says that the file was
 // searched and has no playing length (a damaged or cut-off song), so that
-// it is not searched to its end at every read of the library. It answers
-// only knownNoLength(); lookup() and lookupByPathOnly() miss it. An older
-// Seabass skips the line, or takes only the lead-in when it has one, and
-// drops the field when it writes the file: the song is searched once more.
+// it is not searched to its end at every read of the library. The field
+// holds what searched it ("TagLib 1.13") and a hash of its start, middle
+// and end: a damaged song often has the size and time of the whole one that
+// is then copied over it. It answers only knownNoLength(); lookup() and
+// lookupByPathOnly() miss it. An older Seabass skips the line, or takes
+// only the lead-in when it has one, and drops the field when it writes the
+// file: the song is searched once more.
 //
 // Paths are stored RELATIVE to the stick root, so a cache written on
 // Linux under /media/me/STICK still reads on Windows under H:\ -- the
@@ -96,15 +99,18 @@ public:
     };
     static FileStat statOf(const std::string &absoluteFilePath);
 
-    // Whether the file, as it is now, was searched before and has no
-    // playing length. False says only that this is not known.
-    bool knownNoLength(const std::string &absoluteFilePath) const;
+    // Whether the file, as it is now, was searched by `readBy`
+    // (TrackMetadataProbe::readBy()) before and has no playing length. False
+    // says only that this is not known. Reads up to three pieces of 4 KB of
+    // a file it has such an entry for, and nothing of any other.
+    bool knownNoLength(const std::string &absoluteFilePath, const std::string &readBy) const;
 
     // Records that the file has no playing length, keeping a lead-in the
     // entry holds. `before` is statOf() from before the search. Refused
     // when the file is another one by now, or was written so short a time
-    // ago that one more write could leave its size and time as they are.
-    void storeNoLength(const std::string &absoluteFilePath, const FileStat &before);
+    // ago that one more write could leave its size and time as they are, or
+    // cannot be read, or `readBy` is empty.
+    void storeNoLength(const std::string &absoluteFilePath, const std::string &readBy, const FileStat &before);
 
     // True when anything was added or changed since load.
     bool dirty() const { return m_dirty; }
@@ -123,7 +129,7 @@ private:
         application::FileMetadata metadata;
         long long sizeBytes = 0;
         long long mtimeSeconds = 0;
-        bool noLength = false;
+        std::string noLength;  // the value of "nolength"; empty: not known to have none
     };
 
     // Empty when the path is not under the stick root (nothing outside

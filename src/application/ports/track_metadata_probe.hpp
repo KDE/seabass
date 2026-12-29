@@ -97,6 +97,11 @@ public:
     // read(), for a caller that remembers "no length" too. A probe that
     // cannot tell it from a failed read never says it.
     virtual MetadataLook look(const std::string &absoluteFilePath) { return {read(absoluteFilePath), false}; }
+
+    // What does the reading, with its version ("TagLib 1.13"): another one
+    // may find a length where this one finds none. Empty: nothing it does
+    // not find is remembered.
+    virtual std::string readBy() const { return {}; }
 };
 
 // Always answers "don't know". Used when the build has no TagLib, so

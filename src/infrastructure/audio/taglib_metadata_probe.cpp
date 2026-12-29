@@ -13,6 +13,7 @@
 
 #include <atomic>
 #include <filesystem>
+#include <string>
 #include <utility>
 
 #include <taglib/wavproperties.h>
@@ -60,6 +61,11 @@ std::uint64_t tagLibProbesForTesting()
 std::optional<application::FileMetadata> TagLibMetadataProbe::read(const std::string &absoluteFilePath)
 {
     return look(absoluteFilePath).metadata;
+}
+
+std::string TagLibMetadataProbe::readBy() const
+{
+    return "TagLib " + std::to_string(TAGLIB_MAJOR_VERSION) + "." + std::to_string(TAGLIB_MINOR_VERSION);
 }
 
 application::MetadataLook TagLibMetadataProbe::look(const std::string &absoluteFilePath)

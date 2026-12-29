@@ -16,7 +16,6 @@
 
 #include "application/ports/track_metadata_probe.hpp"
 #include "domain/mp3_lead_in.hpp"
-#include "infrastructure/audio/mp3_lead_in_reader.hpp"
 #include "infrastructure/audio/playback_timeline.hpp"
 #ifdef SEABASS_HAVE_TAGLIB
 #include "infrastructure/audio/exact_sample_count.hpp"
@@ -113,8 +112,7 @@ public:
     // whatever the probe or the cache already held for the file, or on
     // its own (MetadataCache: an entry with a lead-in and no length), so
     // the next pass does not read the file again. A read that finds no
-    // lead-in is not cached, as it may be a read that failed, except for a
-    // file known to have no length, where the two are told apart.
+    // lead-in is not cached: it may be a read that failed.
     //
     // Nor is a cached "none" believed: the file's start is read once more,
     // at most 16 KB. It may have been damaged when it was read and be whole
@@ -136,14 +134,8 @@ public:
                 return read->mp3LeadIn;
             }
         }
-        audio::Mp3LeadInLook start;
-        if (!read && m_cache->knownNoLength(absoluteFilePath)) {
-            start = audio::lookForMp3LeadIn(absoluteFilePath);
-        } else {
-            start.leadIn = audio::leadInOfTrack(absoluteFilePath);
-            start.looked = start.leadIn.has_value();
-        }
-        if (start.looked) {
+        const auto direct = audio::leadInOfTrack(absoluteFilePath);
+        if (direct) {
             application::FileMetadata entry;
             if (read && read->durationSeconds > 0.0) {
                 entry = *read;
@@ -151,10 +143,10 @@ public:
                 entry = *known;
             }
             entry.mp3LeadInRead = true;
-            entry.mp3LeadIn = start.leadIn;
+            entry.mp3LeadIn = direct;
             m_cache->store(absoluteFilePath, entry);
         }
-        return start.leadIn;
+        return direct;
     }
 
     // The same for a pass that must not stat every file: the cached
@@ -182,14 +174,14 @@ private:
     // length. Only with the cache loaded.
     std::optional<application::FileMetadata> ask(const std::string &absoluteFilePath)
     {
-        if (m_cache->knownNoLength(absoluteFilePath)) {
+        if (m_cache->knownNoLength(absoluteFilePath, m_probe.readBy())) {
             return std::nullopt;
         }
         ++m_probes;
         const MetadataCache::FileStat before = MetadataCache::statOf(absoluteFilePath);
         application::MetadataLook found = m_probe.look(absoluteFilePath);
         if (found.noLength) {
-            m_cache->storeNoLength(absoluteFilePath, before);
+            m_cache->storeNoLength(absoluteFilePath, m_probe.readBy(), before);
         }
         return std::move(found.metadata);
     }

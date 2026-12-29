@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <filesystem>
 
@@ -51,6 +53,14 @@ public:
     // and says nothing.
     bool readWell() const { return m_stream.isOpen() && !m_stream.cutShort; }
 
+    // Tests: from this place on every read is refused, as by a bad sector.
+    // Negative: none is.
+    static std::atomic<long long> &refusedFromForTesting()
+    {
+        static std::atomic<long long> place{-1};
+        return place;
+    }
+
 private:
 #if TAGLIB_MAJOR_VERSION >= 2
     using BlockLength = std::size_t;
@@ -65,7 +75,12 @@ private:
 
         TagLib::ByteVector readBlock(BlockLength length) override
         {
-            TagLib::ByteVector block = TagLib::FileStream::readBlock(length);
+            BlockLength given = length;
+            if (const long long refused = refusedFromForTesting().load(); refused >= 0) {
+                const long long left = std::max(0LL, refused - static_cast<long long>(tell()));
+                given = static_cast<BlockLength>(std::min(static_cast<unsigned long long>(length), static_cast<unsigned long long>(left)));
+            }
+            TagLib::ByteVector block = TagLib::FileStream::readBlock(given);
             if (block.size() < length && tell() < this->length()) {
                 cutShort = true;
             }

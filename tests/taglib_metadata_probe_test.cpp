@@ -18,6 +18,7 @@
 #include <taglib/fileref.h>
 #include <taglib/tag.h>
 
+#include "infrastructure/audio/read_only_taglib_stream.hpp"
 #include "infrastructure/audio/taglib_metadata_probe.hpp"
 #include "mp3_fixture.hpp"
 
@@ -158,6 +159,20 @@ int main()
         const auto whole = probe.look(seabass::pathToUtf8(root / "whole.mp3"));
         assert(whole.metadata && !whole.noLength);
         std::cout << "case 7 (no length is told from a file that cannot be read) OK\n";
+    }
+
+    // Case 8: a stick that refuses to read on halfway through a file. TagLib
+    // takes that for the end of it and finds no length, which must not be
+    // remembered of the file.
+    {
+        const std::string zeros = seabass::pathToUtf8(root / "zeros.mp3");
+        auto &refusedFrom = seabass::infrastructure::audio::ReadOnlyTagLibStream::refusedFromForTesting();
+        refusedFrom = 20000;
+        const auto refused = probe.look(zeros);
+        refusedFrom = -1;
+        assert(!refused.metadata && !refused.noLength);
+        assert(probe.look(zeros).noLength && "read to its end, it is an answer");
+        std::cout << "case 8 (a refused read is not a file without a length) OK\n";
     }
 
     fs::remove_all(root);

@@ -39,6 +39,7 @@ class TagLibMetadataProbe : public application::TrackMetadataProbe
 public:
     std::optional<application::FileMetadata> read(const std::string &absoluteFilePath) override;
     application::MetadataLook look(const std::string &absoluteFilePath) override;
+    std::string readBy() const override;
 };
 
 // Tests: how many files the probe has opened with TagLib so far, in this
