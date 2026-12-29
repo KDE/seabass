@@ -168,6 +168,10 @@ public:
     // or cannot be read.
     std::optional<size_t> countTracks() override;
     void fillArtwork(std::vector<domain::Track> &tracks) override;
+    // Whether the last readTracks() asked rekordbox's lists beside the
+    // library for covers (#644): what it read then changes with
+    // export.pdb and exportLibrary.db as well as with m.db.
+    bool coversFromRekordbox() const { return m_coversFromRekordbox; }
 
     // The filesystem identity of the stick the library is on, when the
     // caller knows it (a UUID or volume serial). The local copies of
@@ -200,6 +204,7 @@ private:
 
     std::string m_engineLibraryPath;
     std::string m_audioRoot;
+    bool m_coversFromRekordbox = false;
     std::optional<bool> m_correctHandedIn;
     bool m_correctThisPass = true;
     // Takes the setting for the pass about to start.

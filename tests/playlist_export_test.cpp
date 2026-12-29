@@ -3708,10 +3708,10 @@ int main(int argc, char **argv)
         fs::create_directories(picture.parent_path());
         std::ofstream(picture, std::ios::binary) << "another song's";
         const std::string engineId = byPlace(readBack(a).engine, a.root).at(key(first)).front()->sourceId;
-        const auto takesThePicture = [&](const std::string &label) {
+        const auto takesThePicture = [&](const std::string &place) {
             bareAgain();
             const std::string db = pathToUtf8(a.engine / "Database2" / "m.db");
-            require(testing::sqlExec(db, "INSERT OR REPLACE INTO AlbumArt (id, hash) VALUES (90644, 'image://fileart//media/" + label
+            require(testing::sqlExec(db, "INSERT OR REPLACE INTO AlbumArt (id, hash) VALUES (90644, 'image://fileart/" + place
                                              + "/PIONEER/Artwork/00001/a644.jpg'); UPDATE Track SET albumArtId = 90644 WHERE id = "
                                              + engineId + ";"),
                     "38: the Engine row's link");
@@ -3738,8 +3738,9 @@ int main(int argc, char **argv)
             expect(done.error.isEmpty(), "38: it saves: " + done.error.toStdString());
             return taken;
         };
-        expect(!takesThePicture("ANOTHER"), "38: the picture of another song goes along");
-        expect(takesThePicture(pathToUtf8(a.root.filename())), "38: A's own does not go along");
+        expect(!takesThePicture("/media/ANOTHER"), "38: the picture of another song goes along");
+        expect(!takesThePicture("E:"), "38: nor does a link with a drive letter say it is the song's");
+        expect(takesThePicture("/media/" + pathToUtf8(a.root.filename())), "38: A's own does not go along");
     }
     std::cout << "case 38 (Engine's cover link to another stick: its number's picture on A stays behind) done\n";
 

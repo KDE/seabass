@@ -28,6 +28,8 @@
 #include "infrastructure/engine/engine_artwork.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/media/volume_label.hpp"
+#include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "scratch_path.hpp"
@@ -604,27 +606,13 @@ int main()
         std::cout << "case 20 (an imported cover is under the stick root through any spelling of the folder) OK\n";
     }
 
-    // 21. A link names the stick its number is of (#644). One that names
-    //     another stick, or a folder of a computer, gets the cover rekordbox's
-    //     list here has for the same file, and none where it has none: the
-    //     picture with that number may be another song's. So a stick that was
-    //     renamed keeps its covers. A link that names this stick, or no
-    //     place, is followed as it always was.
+    // 21. A link names the stick its number is of (#644). Only one a player
+    //     wrote for this stick is followed by its number. Any other (another
+    //     stick, a computer, a drive letter, no name) gets the cover that
+    //     rekordbox's lists here have for the same file, and none where they
+    //     have none: the picture with that number may be another song's. So
+    //     a stick that was renamed keeps its covers.
     {
-        using seabass::infrastructure::engine::artworkLinkNamesAnotherPlace;
-        const auto elsewhere = [](const std::string &link) { return artworkLinkNamesAnotherPlace(link, "MINE"); };
-        assert(!elsewhere("image://fileart//media/MINE/PIONEER/Artwork/00001/a5_m.jpg"));
-        assert(!elsewhere("image://fileart//media/mine/PIONEER/Artwork/00001/a5_m.jpg"));
-        assert(!elsewhere("image://fileart//Volumes/MINE/PIONEER/Artwork/00001/a5_m.jpg"));
-        assert(!elsewhere("image://fileart/E:/PIONEER/Artwork/00001/a5_m.jpg"));
-        assert(!elsewhere("image://fileart/E:\\PIONEER\\Artwork\\00001\\a5_m.jpg"));
-        assert(!elsewhere("/PIONEER/Artwork/00001/a5.jpg") && !elsewhere("PIONEER/Artwork/00001/a5.jpg"));
-        assert(!elsewhere("af2f6f87c56583adb67003735089017e2eb03572"));
-        assert(elsewhere("image://fileart//media/MINE2/PIONEER/Artwork/00001/a5_m.jpg"));
-        assert(elsewhere("image://fileart//Volumes/OTHER/PIONEER/Artwork/00001/a5_m.jpg"));
-        assert(elsewhere("image://fileart/C:\\Users\\dj\\PIONEER\\Artwork\\00001\\a5_m.jpg"));
-        assert(artworkLinkNamesAnotherPlace("image://fileart//media/MINE/PIONEER/Artwork/00001/a5_m.jpg", ""));
-
         const fs::path stick = library.parent_path() / "links" / "MINE";
         const fs::path engine = stick / "Engine Library";
         const fs::path pioneer = stick / "PIONEER";
@@ -633,9 +621,15 @@ int main()
         fs::copy(source.parent_path() / "rekordbox", pioneer, fs::copy_options::recursive);
         // Songs rekordbox has here with a cover; Engine's rows of the fixture
         // share no file with them, so five get one of theirs.
+        std::map<std::string, std::string> inOneLibrary;
+        for (const auto &track : seabass::infrastructure::onelibrary::OneLibraryReader(seabass::pathToUtf8(pioneer)).readTracks()) {
+            if (!track.filePath.empty() && !track.artworkPath.empty()) {
+                inOneLibrary.emplace(track.filePath, track.artworkPath);
+            }
+        }
         std::vector<seabass::domain::Track> songs;
         for (auto &track : seabass::infrastructure::rekordbox::KaitaiRekordboxReader(seabass::pathToUtf8(pioneer)).readTracks()) {
-            if (!track.filePath.empty() && !track.artworkPath.empty() && songs.size() < 5) {
+            if (!track.artworkPath.empty() && inOneLibrary.count(track.filePath) != 0 && songs.size() < 5) {
                 songs.push_back(std::move(track));
             }
         }
@@ -667,6 +661,11 @@ int main()
         link(31, 1, "image://fileart//Users/dj/Music/" + number);
         link(32, 2, "image://fileart//media/mine/" + number);
         link(33, 3, "image://fileart//" + number);
+        link(37, -1, "image://fileart/E:/" + number);
+        link(38, -1, "image://fileart/E:\\PIONEER\\Artwork\\00001\\a7_m.jpg");
+        link(39, -1, "image://fileart//" + number);
+        link(40, 3, "image://fileart/E:/" + number);
+        link(41, -1, "image://fileart//Volumes/MINE/" + number);
         link(34, -1, "image://fileart//media/ANOTHER/" + number);
         link(35, -1, "image://fileart//Users/dj/Music/" + number);
         // The stick's own picture, under the name it had before.
@@ -687,12 +686,13 @@ int main()
         assert(read.at("30").artworkPath == songs[0].artworkPath && "another stick's: rekordbox's for the same file");
         assert(read.at("31").artworkPath == songs[1].artworkPath && "a computer's: the same");
         assert(read.at("32").artworkPath == numbered && "this stick's: by its number");
-        assert(read.at("33").artworkPath == numbered && "no name in it: by its number");
+        assert(read.at("33").artworkPath == songs[3].artworkPath && "no name in it: by the song");
+        assert(read.at("40").artworkPath == songs[3].artworkPath && "a drive letter: by the song");
         assert(read.at("36").artworkPath == songs[4].artworkPath && "the stick was renamed: its cover stays");
-        for (const char *id : {"30", "31", "32", "33", "36"}) {
+        for (const char *id : {"30", "31", "32", "33", "36", "40"}) {
             assert(!read.at(id).artworkElsewhere);
         }
-        for (const char *id : {"34", "35"}) {
+        for (const char *id : {"34", "35", "37", "38", "39", "41"}) {
             assert(read.at(id).artworkPath.empty() && read.at(id).artworkElsewhere && "none rather than a wrong one");
         }
 
@@ -709,7 +709,32 @@ int main()
         assert(collapsedCover("34").empty() && "nor does Engine's row fill it with a wrong one");
         assert(collapsedCover("32") == numbered);
 
-        // Without rekordbox's list nothing says which picture is the song's.
+        // The volume's own label counts, not the folder it is mounted in: a
+        // second stick of one name gets a folder of another.
+        {
+            using namespace seabass::infrastructure::media;
+            assert(decodedUdevLabel("WS\\x20NEW") == "WS NEW" && decodedUdevLabel("A\\x2fB\\x") == "A/B\\x");
+            assert(!mountedVolumeLabel(seabass::pathToUtf8(stick)) && "a folder is no volume");
+            volumeLabelForTesting = [&](const std::string &root) {
+                return seabass::pathFromUtf8(root).lexically_normal() == stick.lexically_normal()
+                    ? std::optional<std::string>("ANOTHER") : std::nullopt;
+            };
+            const auto named = readTracks();
+            volumeLabelForTesting = {};
+            assert(named.at("30").artworkPath == numbered && named.at("34").artworkPath == numbered);
+            assert(named.at("32").artworkPath == songs[2].artworkPath && "the folder's name is not the stick's");
+        }
+
+        // With OneLibrary alone, its row for the file says it.
+        fs::remove(pioneer / "rekordbox" / "export.pdb");
+        read = readTracks();
+        for (const auto &[id, song] : std::vector<std::pair<const char *, int>>{{"30", 0}, {"31", 1}, {"33", 3}, {"36", 4}}) {
+            assert(read.at(id).artworkPath == inOneLibrary.at(songs[static_cast<std::size_t>(song)].filePath));
+            assert(!read.at(id).artworkElsewhere);
+        }
+        assert(read.at("34").artworkPath.empty() && read.at("34").artworkElsewhere);
+
+        // Without either nothing says which picture is the song's.
         fs::remove_all(pioneer / "rekordbox");
         read = readTracks();
         for (const char *id : {"30", "31", "36"}) {
