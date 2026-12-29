@@ -19,6 +19,7 @@
 #include "application/path_key.hpp"
 #include "infrastructure/content_stamp.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/file_holders.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
@@ -133,6 +134,11 @@ public:
             why = pathToUtf8(pathFromUtf8(file).filename()) + " was not looked at";
             return MayReplace::CannotTell;
         }
+        // Who has a song, a cover or an analysis file open is not asked with
+        // its content as for a library. Asked here, before the look: on FAT
+        // and exFAT under Windows the time of what a program wrote moves only
+        // as it lets go of it (#577).
+        const bool open = !isLibraryFile(library->second.main) && openWithoutSharingRefused(library->second.main);
         switch (ask(library->second, why)) {
         case Since::Changed:
             noteChangedByAnother(writtenByOthers(library->second));
@@ -147,7 +153,7 @@ public:
         }
         // Its time tells that nothing was written yet: the program that has
         // it to itself may still do so.
-        if (heldWithNoSharing(library->second.main, 0, stampOf(library->second.main, 0))) {
+        if (open || heldWithNoSharing(library->second.main, 0, stampOf(library->second.main, 0))) {
             return MayReplace::NotNow;
         }
         return m_stickGone() ? MayReplace::NotNow : MayReplace::Yes;
