@@ -272,6 +272,7 @@ void FormatUsbController::format(const QString &wholeDiskPath, const QString &fi
     }
     setErrorMessage({});
     setStatusMessage({});
+    m_formattingDrive = chosen;
     setBusy(true);
 
     auto reporter = makeMainThreadShared<QtProgressReporter>();
@@ -298,6 +299,7 @@ void FormatUsbController::onFormatFinished()
         emit actionFeedback(result.errorMessage, true);
         return;
     }
+    EditSessionRegistry::instance()->driveFormatted(m_formattingDrive);
     setStatusMessage(QStringLiteral("Drive formatted successfully."));
     emit actionFeedback(QStringLiteral("Your USB stick has been formatted. All the data that once was on it is now gone, gone, gone with the wind..."), false);
     // The drive legitimately is not who it was a moment ago: a new label

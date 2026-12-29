@@ -122,6 +122,7 @@ private:
     // The drive a person chose, and who it was at that moment.
     QString m_chosenPath;
     application::StickIdentity m_chosenIdentity;
+    application::StickIdentity m_formattingDrive;  // the one the format runs on, as it was
     DirectWriteHold m_writeHold;
     bool m_busy = false;
     QString m_errorMessage;

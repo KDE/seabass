@@ -849,6 +849,27 @@ int main(int argc, char **argv)
         assert(second->stage(std::make_unique<NoopChange>(QStringLiteral("test:two"))));
         second->discard();
         registry.closeSession(id);
+
+        // Formatted by Seabass, from a page above this one: a new number, and
+        // no other stick. Another one in its place still is.
+        there->hardwareSerial = "ONE";
+        registry.setOpenPages(pages);
+        const seabass::application::StickIdentity was = *there;
+        there->filesystemUuid = "NEW-NUMBER";
+        assert(registry.anotherStickAt(pioneer) && "not by Seabass: nobody can tell");
+        registry.driveFormatted(was);
+        assert(!registry.anotherStickAt(pioneer) && registry.swappedStick().isEmpty() && "formatted, the page goes on");
+        there->filesystemUuid = "OTHER";
+        there->hardwareSerial = "TWO";
+        assert(registry.anotherStickAt(pioneer) && "another one, by its serial");
+        there->filesystemUuid = "NEW-NUMBER";
+        there->hardwareSerial = "ONE";
+        registry.setOpenPages(pages);
+        there->filesystemUuid = "OTHER";
+        there->hardwareSerial.clear();
+        registry.setOpenPages(pages);
+        assert(registry.anotherStickAt(pioneer) && "the page is held to the new number from then on");
+        registry.setOpenPages({});
         EditSessionRegistry::setStickIdentityProbeForTesting({});
     }
     std::cout << "case 18 (#626: two copies with one volume number) OK\n";

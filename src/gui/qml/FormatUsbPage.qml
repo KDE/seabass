@@ -76,6 +76,10 @@ Page {
            || (root.selectedDisk.mounted && root.selectedDisk.rootEntries.length === 0))
         : false
 
+    // Unmounted, erased and mounted again, with a new number: the page under
+    // this one may name the drive, and nobody has pulled it (Main.qml).
+    readonly property bool stickAwayExpected: controller.busy === true
+
     function applySelection(index) {
         if (index < 0 || index >= root.disks.length) {
             root.selectedWholeDiskPath = "";
