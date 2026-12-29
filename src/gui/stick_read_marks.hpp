@@ -34,6 +34,9 @@ struct ReadMark
     // The first bytes of a database, where SQLite counts its commits and
     // export.pdb its versions. Empty for an analysis file.
     std::string head;
+    // Whose read made it ("rekordbox", "onelibrary", "engine"), empty when
+    // no page's rows came from the file.
+    std::string by;
 };
 // By path under the stick's root, so the stick may come back elsewhere.
 using ReadMarks = std::map<std::string, ReadMark>;
@@ -79,6 +82,15 @@ inline bool isDatabaseMark(const std::string &file)
     return file.find("/rekordbox/export") != std::string::npos || file.find("/Database2/") != std::string::npos;
 }
 
+// The library whose database (or its log) the file is; empty for an
+// analysis file, which both rekordbox libraries read.
+inline std::string libraryOf(const std::string &file)
+{
+    return file.find("/export.pdb") != std::string::npos ? "rekordbox"
+        : file.find("/exportLibrary.db") != std::string::npos ? "onelibrary"
+        : file.find("/Database2/") != std::string::npos ? "engine" : "";
+}
+
 // The databases a page's rows of `format` come from or are saved to. The
 // two rekordbox ones go together: a cue saved to one is mirrored into the
 // other.
@@ -99,6 +111,45 @@ inline ReadMarks databaseMarks(const std::string &format, const std::filesystem:
     return marks;
 }
 
+// What a read of `format` saw, from its databases' marks before and after
+// it. Before is what counts: a write during the read may have come after its
+// rows. Only a log that was there and is gone was folded in by opening the
+// database, or rolled back. A database that changed in any other way gets no
+// mark: nobody can say which of the two the rows are from.
+inline ReadMarks marksOfRead(const std::string &format, const ReadMarks &before, const ReadMarks &after)
+{
+    bool same = true;
+    bool folded = false;
+    for (const auto &[file, mark] : before) {
+        const auto now = after.find(file);
+        if (libraryOf(file) != format || format == "rekordbox" || now == after.end()) {
+            continue;
+        }
+        same = same && sameMark(mark, now->second);
+        folded = folded || (mark.there && !now->second.there && !file.ends_with(".db"));
+    }
+    ReadMarks marks;
+    for (const auto &[file, mark] : before) {
+        const bool own = libraryOf(file) == format;
+        if (own && !same && !folded) {
+            continue;
+        }
+        ReadMark kept = own && !same ? after.at(file) : mark;
+        kept.by = own ? format : std::string();
+        marks.emplace(file, std::move(kept));
+    }
+    return marks;
+}
+
+// Whether the marks say how the library `format` is saved to looked: the
+// databases a save of it writes were all marked, there or not.
+inline bool knowsLibrary(const ReadMarks &marks, const std::string &format)
+{
+    return format == "engine" ? marks.contains("Engine Library/Database2/m.db")
+                              : marks.contains("PIONEER/rekordbox/export.pdb")
+                                    && marks.contains("PIONEER/rekordbox/exportLibrary.db");
+}
+
 inline bool anyDatabaseThere(const ReadMarks &marks)
 {
     for (const auto &[file, mark] : marks) {
@@ -113,7 +164,7 @@ inline ReadMarks marksNow(const ReadMarks &of, const std::filesystem::path &stic
 {
     ReadMarks now;
     for (const auto &[file, mark] : of) {
-        now.emplace(file, readMarkOf(stickRoot / pathFromUtf8(file), isDatabaseMark(file)));
+        now.emplace(file, readMarkOf(stickRoot / pathFromUtf8(file), isDatabaseMark(file))).first->second.by = mark.by;
     }
     return now;
 }
@@ -197,21 +248,22 @@ public:
         }
     };
 
-    // A read was handed out: its files count as they were for it. With
-    // more than one page open the older marks stand, as the page
-    // underneath still shows what it read.
-    void publish(const std::string &stickRoot, const ReadMarks &read)
+    // A read of `format` was handed out: its files count as they were for
+    // it, but for those another library's rows came from. With more than one
+    // page open all older marks stand, as the page underneath still shows
+    // what it read, and so they do for a read something wrote under.
+    void publish(const std::string &stickRoot, const std::string &format, const ReadMarks &read, bool wroteUnder = false)
     {
         if (!NotForAPage::active()) {
-            merge(stickRoot, read, pagesOn(stickRoot) <= 1);
+            merge(stickRoot, read, wroteUnder || pagesOn(stickRoot) > 1 ? Over::None : Over::Own, format);
         }
     }
     // Seabass saved: the files count as it left them.
     void saved(const std::string &stickRoot, const ReadMarks &left)
     {
-        merge(stickRoot, left, true);
+        merge(stickRoot, left, Over::All);
     }
-    // How many pages have the stick's edit session open.
+    // How many open pages show the stick.
     void setPages(const std::string &stickRoot, int pages)
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -220,7 +272,7 @@ public:
     // Marks of an earlier read, only for files no read since has marked.
     void putBack(const std::string &stickRoot, const ReadMarks &earlier)
     {
-        merge(stickRoot, earlier, false);
+        merge(stickRoot, earlier, Over::None);
     }
     void forget(const std::string &stickRoot)
     {
@@ -248,7 +300,13 @@ private:
         return found == m_pages.end() ? 0 : found->second;
     }
 
-    void merge(const std::string &stickRoot, const ReadMarks &added, bool over)
+    enum class Over
+    {
+        None,
+        Own,  // not those of another library's read
+        All,
+    };
+    void merge(const std::string &stickRoot, const ReadMarks &added, Over over, const std::string &format = {})
     {
         if (added.empty()) {
             return;
@@ -257,10 +315,9 @@ private:
         std::shared_ptr<const ReadMarks> &have = m_sticks[application::normalizedPathKey(stickRoot)];
         ReadMarks merged = have ? *have : ReadMarks();
         for (const auto &[file, mark] : added) {
-            if (over) {
-                merged.insert_or_assign(file, mark);
-            } else {
-                merged.emplace(file, mark);
+            const auto [at, isNew] = merged.emplace(file, mark);
+            if (!isNew && (over == Over::All || (over == Over::Own && (at->second.by.empty() || at->second.by == format)))) {
+                at->second = mark;
             }
         }
         have = std::make_shared<const ReadMarks>(std::move(merged));

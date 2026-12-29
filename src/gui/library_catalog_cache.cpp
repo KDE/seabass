@@ -132,19 +132,21 @@ std::shared_ptr<const std::vector<std::string>> analysisFilesOf(const std::strin
 // About 2300 stats on the 1161-track fixture: 10 ms warm, possibly
 // seconds cold on a slow stick, hence the token, looked at every hundred
 // files. Nothing when it was set before the end. `marks`, when given, gets
-// each file's mark under its path below the stick's root, `pioneer` being
-// the folder the files' paths begin with.
+// each file's mark under its path below the stick's root, as a read of
+// `format`, `pioneer` being the folder the files' paths begin with.
 std::optional<std::uint64_t> analysisStateOf(const std::vector<std::string> &files,
                                              const application::CancellationToken &cancel,
-                                             const std::string &pioneer = {}, ReadMarks *marks = nullptr)
+                                             const std::string &pioneer = {}, const std::string &format = {},
+                                             ReadMarks *marks = nullptr)
 {
     // Spelled as analysisFilesOf() spells them.
     const std::string folder = pathToUtf8(pathFromUtf8(pioneer));
-    const auto note = [&](const std::string &file, const ReadMark &mark) {
+    const auto note = [&](const std::string &file, ReadMark mark) {
         if (marks && file.starts_with(folder)) {
             const size_t name = file.find_first_not_of("/\\", folder.size());
             if (name != std::string::npos) {
-                marks->insert_or_assign("PIONEER/" + file.substr(name), mark);
+                mark.by = format;
+                marks->insert_or_assign("PIONEER/" + file.substr(name), std::move(mark));
             }
         }
     };
@@ -165,7 +167,7 @@ std::optional<std::uint64_t> analysisStateOf(const std::vector<std::string> &fil
             continue;
         }
         const auto size = fs::file_size(pathFromUtf8(file), ec);
-        note(file, {!ec, ec ? 0 : size, written, {}});
+        note(file, {!ec, ec ? 0 : size, written, {}, {}});
         fold(static_cast<std::uint64_t>(written.time_since_epoch().count()));
         fold(ec ? 0 : static_cast<std::uint64_t>(size));
     }
@@ -725,7 +727,7 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksFor(const std
         }
         if (fresh && entry.stage >= wanted) {
             if (entry.marks) {
-                StickReadMarks::instance().publish(stickRoot, *entry.marks);
+                StickReadMarks::instance().publish(stickRoot, format, *entry.marks);
             }
             // The stage with the tracks, under this one lock.
             return {entry.tracks,
@@ -823,6 +825,10 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksFor(const std
         std::exception_ptr error;
         try {
             cancel.throwIfCancelled();
+            ReadMarks databasesBefore;
+            if (detailOf(next) == Detail::Tracks) {
+                databasesBefore = databaseMarks(format, pathFromUtf8(stickRoot));
+            }
             // Before the cue pass reads them, so a file rewritten while it
             // runs leaves the entry stale rather than fresh with the old
             // cues. Inside the try: a path that does not convert must end
@@ -831,7 +837,7 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksFor(const std
                 analysisFiles = analysisFilesOf(format, path, work);
                 if (analysisFiles) {
                     ReadMarks withAnalysis = marks ? *marks : ReadMarks();
-                    const auto state = analysisStateOf(*analysisFiles, cancel, path, &withAnalysis);
+                    const auto state = analysisStateOf(*analysisFiles, cancel, path, format, &withAnalysis);
                     if (!state) {
                         throw application::OperationCancelled();
                     }
@@ -847,10 +853,9 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksFor(const std
             } else {
                 m_stageFn(detailOf(next), format, path, work, notes, progress, cancel);
             }
-            // After the pass that opens the catalog, not before: reading
-            // m.db folds a log a player left into it.
             if (detailOf(next) == Detail::Tracks) {
-                marks = std::make_shared<const ReadMarks>(databaseMarks(format, pathFromUtf8(stickRoot)));
+                marks = std::make_shared<const ReadMarks>(
+                    marksOfRead(format, databasesBefore, databaseMarks(format, pathFromUtf8(stickRoot))));
             }
         } catch (...) {
             error = std::current_exception();
@@ -892,9 +897,9 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksFor(const std
         }
         have = next;
     }
-    // Not for a read something wrote under: the marks of that write stand.
-    if (committing && marks && anyDatabaseThere(*marks)) {
-        StickReadMarks::instance().publish(stickRoot, *marks);
+    // Of a read something wrote under, only what no read has marked yet.
+    if (marks && anyDatabaseThere(*marks)) {
+        StickReadMarks::instance().publish(stickRoot, format, *marks, !committing);
     }
     return {std::move(work), detailOf(have)};
 }

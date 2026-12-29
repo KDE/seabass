@@ -24,6 +24,7 @@
 #include "application/use_cases/fill_file_sizes.hpp"
 #include "domain/matching_policy.hpp"
 #include "gui/library_catalog_cache.hpp"
+#include "gui/stick_read_marks.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "mp3_fixture.hpp"
 #include "scratch_path.hpp"
@@ -1432,6 +1433,81 @@ int main(int argc, char **argv)
         assert(scans == 2);
         std::filesystem::remove_all(stick);
         std::cout << "case 7c (a change in the log alone is read, an empty log is none) OK\n";
+    }
+
+    // Case 7d (#627): what a read leaves as the files' marks is how they
+    // were before it. A database written meanwhile gets none, one whose log
+    // was folded in by opening it does. A second library's read leaves the
+    // first one's marks alone, and a read something invalidated leaves only
+    // what no read has marked yet.
+    {
+        namespace gui = seabass::gui;
+        auto &known = gui::StickReadMarks::instance();
+        const auto stick = seabass::testing::scratchRoot() / "catalog_cache_marks";
+        std::filesystem::remove_all(stick);
+        const auto database = stick / "Engine Library" / "Database2" / "m.db";
+        const auto log = seabass::pathFromUtf8(seabass::pathToUtf8(database) + "-wal");
+        const auto pdb = stick / "PIONEER" / "rekordbox" / "export.pdb";
+        const auto one = stick / "PIONEER" / "rekordbox" / "exportLibrary.db";
+        std::filesystem::create_directories(database.parent_path());
+        std::filesystem::create_directories(pdb.parent_path());
+        const auto put = [](const std::filesystem::path &file, const std::string &bytes) {
+            std::ofstream(file, std::ios::binary) << bytes;
+        };
+        put(database, "a database");
+        put(pdb, "a pdb");
+        put(one, "a OneLibrary");
+        const std::string root = seabass::pathToUtf8(stick);
+        const std::string engine = seabass::pathToUtf8(stick / "Engine Library");
+        const std::string pioneer = seabass::pathToUtf8(stick / "PIONEER");
+        const std::string engineKey = "Engine Library/Database2/m.db";
+        const std::string pdbKey = "PIONEER/rekordbox/export.pdb";
+        const std::string oneKey = "PIONEER/rekordbox/exportLibrary.db";
+        std::function<void()> meanwhile = [] {};
+        LibraryCatalogCache cache(
+            [&](const std::string &, const std::string &, seabass::application::ProgressReporter &, CancellationToken) {
+                meanwhile();
+                return std::vector<seabass::domain::Track>{};
+            },
+            LibraryCatalogCache::realMtimeForTesting());
+
+        meanwhile = [&] { put(database, "a longer database"); };
+        cache.tracksFor("engine", engine);
+        assert(!gui::knowsLibrary(*known.of(root), "engine") && "nobody can say which of the two was read");
+        put(log, "what the player wrote last");
+        meanwhile = [&] {
+            std::filesystem::remove(log);
+            put(database, "with its log folded in");
+        };
+        cache.tracksFor("engine", engine);
+        assert(gui::knowsLibrary(*known.of(root), "engine"));
+        assert(known.of(root)->at(engineKey).size == std::filesystem::file_size(database));
+
+        meanwhile = [] {};
+        cache.tracksFor("rekordbox", pioneer);
+        assert(gui::knowsLibrary(*known.of(root), "rekordbox") && gui::knowsLibrary(*known.of(root), "onelibrary"));
+        const auto pdbRead = std::filesystem::file_size(pdb);
+        put(pdb, "a pdb written since");
+        put(one, "a OneLibrary written since");
+        cache.tracksFor("onelibrary", pioneer);
+        assert(known.of(root)->at(pdbKey).size == pdbRead && "the rekordbox rows are still the old ones");
+        assert(known.of(root)->at(oneKey).size == std::filesystem::file_size(one));
+        assert(gui::changeSince(*known.of(root), stick).rekordbox && !gui::changeSince(*known.of(root), stick).oneLibrary);
+        cache.tracksFor("rekordbox", pioneer);
+        assert(!gui::changeSince(*known.of(root), stick).any());
+
+        known.forget(root);
+        cache.invalidate("rekordbox", pioneer);
+        meanwhile = [&] { cache.invalidate("rekordbox", pioneer); };
+        cache.tracksFor("rekordbox", pioneer);
+        assert(gui::knowsLibrary(*known.of(root), "rekordbox") && "the page's first read, all the same");
+        const auto first = std::filesystem::file_size(pdb);
+        put(pdb, "a pdb written once more, and longer");
+        cache.tracksFor("rekordbox", pioneer);
+        assert(known.of(root)->at(pdbKey).size == first && "an older mark stands");
+        known.forget(root);
+        std::filesystem::remove_all(stick);
+        std::cout << "case 7d (what a read leaves as the files' marks) OK\n";
     }
 
     stagedCases();
