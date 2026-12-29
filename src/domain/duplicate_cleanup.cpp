@@ -483,15 +483,16 @@ DuplicateCleanupPlan DuplicateCleanupPlanner::plan(const DuplicateGroup &group, 
         }
     }
 
-    // The union above cannot see a cue one library's row of a missing copy
-    // has and the kept copy's row of that library lacks (#438 M1): asked
-    // per library, as the save writes them.
+    // The unions above cannot see a cue one library's row of a copy that
+    // was not lined up has and the kept copy's row of that library lacks
+    // (#438 M1, #620): asked per library, as the save writes them.
     for (size_t k = 0; k < result.toRemove.size(); ++k) {
+        if (!unalignedCopyLosesCues(result, k)) {
+            continue;
+        }
         const bool fileMissing = std::find(result.missingFiles.begin(), result.missingFiles.end(),
                                            result.toRemove[k].filePath) != result.missingFiles.end();
-        if (fileMissing && unalignedCopyLosesCues(result, k)) {
-            result.cuesOnMissingCopy = true;
-        }
+        (fileMissing ? result.cuesOnMissingCopy : result.hasCuesOnUnalignedCopy) = true;
     }
 
     return result;

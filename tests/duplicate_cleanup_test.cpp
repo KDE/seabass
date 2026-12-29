@@ -1268,7 +1268,20 @@ int main()
         DuplicateGroup plusNoGap = plusGap;
         plusNoGap.tracks[1].catalogRows[1].cues = {hot2};
         assert(!DuplicateCleanupPlanner::plan(unmeasured(plusNoGap), {0}).cuesOnMissingCopy);
-        std::cout << "case 38 (a missing copy's cues are compared per library, #438 M1) OK\n";
+
+        // #620: the same with both files there, the copies not lined up.
+        auto there = DuplicateCleanupPlanner::plan(unmeasured(engineGap));
+        assert(there.survivor.sourceId == "gone" && !there.cuesOnMissingCopy);
+        DuplicateGroup keptGap = engineGap;
+        std::swap(keptGap.tracks[0].catalogRows, keptGap.tracks[1].catalogRows);
+        std::swap(keptGap.tracks[0].cues, keptGap.tracks[1].cues);
+        auto unaligned = DuplicateCleanupPlanner::plan(unmeasured(keptGap));
+        assert(unaligned.survivor.sourceId == "gone" && unaligned.hasCuesOnUnalignedCopy);
+        DuplicateGroup keptNoGap = noGap;
+        std::swap(keptNoGap.tracks[0].catalogRows, keptNoGap.tracks[1].catalogRows);
+        std::swap(keptNoGap.tracks[0].cues, keptNoGap.tracks[1].cues);
+        assert(!DuplicateCleanupPlanner::plan(unmeasured(keptNoGap)).hasCuesOnUnalignedCopy);
+        std::cout << "case 38 (a missing copy's cues are compared per library, #438 M1, #620) OK\n";
     }
 
     std::cout << "all cases passed\n";
