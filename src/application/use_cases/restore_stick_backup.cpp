@@ -1366,16 +1366,25 @@ std::vector<std::string> takeUnconfirmed(const fs::path &targetRoot, std::vector
         return unseen;
     }
     const std::vector<std::string> before = extras;
+    const std::set<std::string> unseenPaths(unseen.begin(), unseen.end());
     dropSetsFromExtras(extras, databases);
-    std::erase_if(extras, [&unseen](const std::string &extra) {
-        return std::find(unseen.begin(), unseen.end(), extra) != unseen.end();
-    });
+    std::erase_if(extras, [&unseenPaths](const std::string &extra) { return unseenPaths.count(extra) != 0; });
+    // The folders of what stays, by walking the parents of each once: there
+    // can be tens of thousands of extras.
     const std::set<std::string> left(extras.begin(), extras.end());
-    std::erase_if(extras, [&](const std::string &extra) {
-        return std::any_of(before.begin(), before.end(), [&](const std::string &path) {
-            return left.count(path) == 0 && path.size() > extra.size() && path.compare(0, extra.size() + 1, extra + "/") == 0;
-        });
-    });
+    std::set<std::string> foldersKept;
+    for (const std::string &path : before) {
+        if (left.count(path) != 0) {
+            continue;
+        }
+        for (std::size_t slash = path.rfind('/'); slash != std::string::npos && slash > 0;  // path-ok: a file path
+             slash = path.rfind('/', slash - 1)) {  // path-ok: a file path
+            if (!foldersKept.insert(path.substr(0, slash)).second) {
+                break;
+            }
+        }
+    }
+    std::erase_if(extras, [&foldersKept](const std::string &extra) { return foldersKept.count(extra) != 0; });
     return unseen;
 }
 

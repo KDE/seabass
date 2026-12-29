@@ -378,6 +378,30 @@ int main()
         std::cout << "case (names that differ only in case are two counted files) OK\n";
     }
 
+    // ---- Thirty thousand counted files and one more (#631): asked again at once, not after minutes ----
+    {
+        Fixture f("many_extras");
+        assert(CloneStick::execute(f.options).status == CloneStickOutcome::Status::Cloned);
+        RestoreOptions restore;
+        restore.archivePath = f.archive;
+        restore.targetRoot = f.target;
+        restore.targetLabel = "SOURCE";
+        restore.exact = true;
+        fs::create_directories(f.target / "Old music");
+        for (int i = 0; i < 30'000; ++i) {
+            std::ofstream(f.target / "Old music" / ("track " + std::to_string(100'000 + i) + ".mp3")) << i;
+        }
+        restore.confirmedExtras = RestoreStickBackup::preview(restore).extrasSeen;
+        writeFile(f.target / "new.txt", "copied meanwhile", 1'700'000'200);
+        const auto start = std::chrono::steady_clock::now();
+        const RestoreSummary summary = RestoreStickBackup::execute(restore);
+        const auto took = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start).count();
+        std::cout << "  30000 extras compared in " << took << " s\n";
+        assert(summary.extrasNotConfirmed == 1);
+        assert(took < 45 && "comparing every extra with every other takes minutes");
+        std::cout << "case (many counted files are compared at once) OK\n";
+    }
+
     // ---- Cancel during the backup step: partial backup kept, target untouched ----
     {
         Fixture f("cancel");
