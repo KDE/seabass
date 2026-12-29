@@ -355,6 +355,9 @@ public:
     // For an undo that restores several records and must not start on the
     // first unless every one of them is there.
     bool isRestorable(const std::string &id) const;
+    // Whether anything of record `id` is still there, whole or damaged; also
+    // when that cannot be asked.
+    bool isThere(const std::string &id) const;
     // Record `id`, opened once (#413): the reader answers the bytes it
     // holds of a file (a path as restore() would put it back), nullopt
     // when it holds none or cannot be read. Nothing is written.

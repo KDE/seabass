@@ -13,6 +13,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 
 #if defined(__linux__) || defined(__APPLE__)
+#include <cerrno>
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
@@ -160,6 +161,17 @@ void StickWriteLock::releaseAndRemoveFile()
     m_fd = -1;
 }
 
+bool stickWriteLockIsHeld(const fs::path &lockFilePath)
+{
+    const int fd = ::open(lockFilePath.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return false;
+    }
+    const bool held = ::flock(fd, LOCK_SH | LOCK_NB) != 0 && errno == EWOULDBLOCK;
+    ::close(fd);  // and the shared lock with it
+    return held;
+}
+
 std::size_t StickWriteLock::dropHeldLocksForTesting()
 {
     const std::lock_guard<std::mutex> guard(heldMutex());
@@ -235,6 +247,24 @@ void StickWriteLock::releaseAndRemoveFile()
     ::DeleteFileW(m_path.c_str());
 }
 
+bool stickWriteLockIsHeld(const fs::path &lockFilePath)
+{
+    HANDLE handle = ::CreateFileW(lockFilePath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                   nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+        return windowsLockOpenErrorMeansBusy(::GetLastError());
+    }
+    OVERLAPPED overlapped = {};
+    const bool held = !::LockFileEx(handle, LOCKFILE_FAIL_IMMEDIATELY, 0, MAXDWORD, MAXDWORD, &overlapped)
+        && ::GetLastError() == ERROR_LOCK_VIOLATION;
+    if (!held) {
+        OVERLAPPED whole = {};
+        ::UnlockFileEx(handle, 0, MAXDWORD, MAXDWORD, &whole);
+    }
+    ::CloseHandle(handle);
+    return held;
+}
+
 std::size_t StickWriteLock::dropHeldLocksForTesting()
 {
     const std::lock_guard<std::mutex> guard(heldMutex());
@@ -263,6 +293,11 @@ std::size_t StickWriteLock::dropHeldLocksForTesting()
 StickWriteLock::StickWriteLock(const fs::path &lockFilePath) : m_fd(-1), m_path(lockFilePath) {}
 StickWriteLock::~StickWriteLock() = default;
 void StickWriteLock::releaseAndRemoveFile() {}
+bool stickWriteLockIsHeld(const fs::path &)
+{
+    return false;
+}
+
 std::size_t StickWriteLock::dropHeldLocksForTesting()
 {
     return 0;

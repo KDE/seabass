@@ -379,6 +379,7 @@ Page {
     StackView.onActivated: {
         root.backupAdvisor.reassessAll();
         root.refreshLocks();
+        root.stickOffers?.lookOver();
         // Coming back from having made a backup, or deleted the last
         // one: the menu's Browse Metadata Backups entry is stale until asked.
         homeBackups.refresh();

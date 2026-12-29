@@ -15,8 +15,8 @@ Item {
     required property var sticks
     required property var appSettingsController
     required property var editRegistry
-    // The tools are back.
-    signal toolsShown()
+    // The tools are back; `next` is what to do there, where there is something.
+    signal toolsShown(string next)
 
     // Overridable so a test can hand in a fake; the real app never sets it.
     property var saveCheck: realCheck
@@ -45,6 +45,25 @@ Item {
         repeat: true
         running: root.looks && root.mounted.some((stick) => root.heldElsewhere(stick))
         onTriggered: root.editRegistry.refreshLocks()
+    }
+    // Something writes to a stick without having it open: the command line.
+    Timer {
+        interval: 2000
+        repeat: true
+        running: root.looks && Object.values(root.saves).indexOf("busy") >= 0
+        onTriggered: root.mounted.filter((stick) => root.saves[stick.mountPoint] === "busy")
+            .forEach((stick) => root.look(stick))
+    }
+    function look(stick) {
+        root.saveCheck.look(stick.mountPoint, stick.libraryId.length > 0 ? stick.libraryId : stick.key);
+    }
+    // Back on the start page, where another Seabass may have ended half way
+    // through a save meanwhile. What is said stays until the answer.
+    function lookOver() {
+        if (root.looks) {
+            root.editRegistry.refreshLocks();
+            root.mounted.forEach((stick) => root.look(stick));
+        }
     }
 
     // {key, mountPoint, label, libraryId, dj} of every mounted stick.
@@ -93,14 +112,14 @@ Item {
         root.mounted = now;
         if (root.looks && fresh.length > 0) {
             root.editRegistry.refreshLocks();
-            fresh.forEach((stick) => root.saveCheck.look(stick.mountPoint));
+            fresh.forEach((stick) => root.look(stick));
         }
     }
     function lookAgain() {
         root.saveCheck.stop();
         root.saves = {};
         if (root.looks) {
-            root.mounted.forEach((stick) => root.saveCheck.look(stick.mountPoint));
+            root.mounted.forEach((stick) => root.look(stick));
         }
     }
     // The bindings settle in any order while this is made: one look then, at
@@ -143,8 +162,8 @@ Item {
         }
     }
 
-    // {kind, key, title, text}, or null for nothing to say. kind: "restore",
-    // "save" or "stick".
+    // {kind, key, title, text, next, canWait}, or null for nothing to say.
+    // kind: "restore", "save", "unread" or "stick".
     readonly property var offer: {
         if (!root.looks) {
             return null;
@@ -154,33 +173,46 @@ Item {
         for (const stick of root.mounted.filter((mounted) => !root.heldElsewhere(mounted))) {
             const restore = revision === undefined ? ({}) : root.editRegistry.unfinishedRestoreAt(stick.mountPoint) || ({});
             if (restore.found === true) {
-                return {kind: "restore", key: stick.key, title: "The restore onto " + name(stick) + " did not finish",
-                    text: "Show the tools, then choose Backup and Restore Backup. Restoring " + restore.backupName
-                        + " once more finishes it."};
+                return root.finding("restore", stick, "The restore onto " + name(stick) + " did not finish",
+                    "choose Backup and Restore Backup. Restoring " + restore.backupName + " once more finishes it.");
             }
             const save = root.saves[stick.mountPoint] ?? "";
             if (save === "unfinished") {
-                return {kind: "save", key: stick.key, title: "The last save to " + name(stick) + " did not finish",
-                    text: "Show the tools, then open Browse Library. Undo Last Save is there and puts the stick back as it was."};
+                return root.finding("save", stick, "The last save to " + name(stick) + " did not finish",
+                    "open Browse Library. Undo Last Save is there and puts the stick back as it was.");
             }
             if (save === "unknown") {
-                return {kind: "save", key: stick.key,
-                    title: "Seabass could not read whether the last save to " + name(stick) + " finished",
-                    text: "Show the tools, then open Browse Library to see whether everything is there."};
+                return root.finding("unread", stick,
+                    "Seabass could not read whether the last save to " + name(stick) + " finished",
+                    "open Browse Library to see whether everything is there.");
             }
         }
         const dj = root.mounted.find((stick) => stick.dj && root.putOff[stick.key] !== true);
         return dj === undefined ? null
             : {kind: "stick", key: dj.key, title: (dj.label.length > 0 ? dj.label : "This") + " is a DJ stick",
-               text: "Show the tools for it?"};
+               text: "Show the tools for it?", next: "", canWait: true};
+    }
+    // Something to do in the tools. Only what could not be read can wait:
+    // nothing there ends it.
+    function finding(kind, stick, title, next) {
+        return {kind: kind, key: stick.key, mountPoint: stick.mountPoint, title: title, text: "Show the tools, then " + next,
+                next: next.charAt(0).toUpperCase() + next.slice(1), canWait: kind === "unread"};
     }
     function notNow() {
-        if (root.offer !== null) {
-            root.putOff = Object.assign({}, root.putOff, {[root.offer.key]: true});
+        const offer = root.offer;
+        if (offer === null || !offer.canWait) {
+            return;
+        }
+        if (offer.kind === "unread") {
+            root.saveCheck.putAway(offer.mountPoint);
+            root.saves = Object.assign({}, root.saves, {[offer.mountPoint]: ""});
+        } else {
+            root.putOff = Object.assign({}, root.putOff, {[offer.key]: true});
         }
     }
     function showTools() {
+        const next = root.offer?.next ?? "";
         root.appSettingsController.justPlayer = false;
-        root.toolsShown();
+        root.toolsShown(next);
     }
 }

@@ -1256,12 +1256,13 @@ ApplicationWindow {
 
     // What a plugged-in stick has to be said about while its tools are hidden.
     StickOffers {
-        id: stickOffers
+        id: stickOffersItem
         objectName: "stickOffers"
         sticks: mediaCtrl.sticks
         appSettingsController: appSettingsCtrl
         editRegistry: EditSessionRegistry
-        onToolsShown: window.sayDone("You can hide them again in Preferences, Display.")
+        // What to do there comes first: the strip that said it is gone.
+        onToolsShown: (next) => window.sayDone(next.length > 0 ? next : "You can hide them again in Preferences, Display.")
     }
 
     // The window's own header row: the home's menu, About, Preferences
@@ -1302,7 +1303,7 @@ ApplicationWindow {
             playbackController: playbackCtrl
             appSettingsController: appSettingsCtrl
             backupAdvisor: backupAdvisorCtrl
-            stickOffers: stickOffers
+            stickOffers: stickOffersItem
             onBrowseRequested: (stickLabel, rekordboxPath, enginePath) => stackView.push(scanPageComponent, {
                 stickLabel: stickLabel,
                 rekordboxPath: rekordboxPath,
@@ -1466,7 +1467,7 @@ ApplicationWindow {
                 window.closeMusic(key);
             }
             mediaController: mediaCtrl
-            stickOffers: stickOffers
+            stickOffers: stickOffersItem
             playbackController: playbackCtrl
             appSettingsController: appSettingsCtrl
         }

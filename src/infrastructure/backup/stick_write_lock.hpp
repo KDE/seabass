@@ -106,4 +106,11 @@ private:
     std::filesystem::path m_path;
 };
 
+// Whether somebody, here or in another process, holds the lock at the path
+// now. Makes no file and no folder: a lock that is not there, or cannot be
+// asked for, is held by nobody. It takes a shared lock for the moment of
+// asking, which a write that starts in just that moment meets as busy: ask
+// only where there is a reason to.
+bool stickWriteLockIsHeld(const std::filesystem::path &lockFilePath);
+
 }  // namespace seabass::infrastructure::backup

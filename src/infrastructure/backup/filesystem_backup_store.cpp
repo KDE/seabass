@@ -1887,6 +1887,13 @@ std::string FilesystemBackupStore::identityOf(const std::string &id) const
     return text;
 }
 
+bool FilesystemBackupStore::isThere(const std::string &id) const
+{
+    const fs::path dir = recordDirFor(m_baseDirectory, id);
+    std::error_code ec;
+    return !dir.empty() && fs::symlink_status(dir, ec).type() != fs::file_type::not_found;
+}
+
 bool FilesystemBackupStore::isRestorable(const std::string &id) const
 {
     const fs::path dir = recordDirFor(m_baseDirectory, id);

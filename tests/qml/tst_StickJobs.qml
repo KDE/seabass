@@ -1054,6 +1054,75 @@ TestCase {
         }
     }
 
+    // Played by a click in a folder's list, closed on the start page: it
+    // stops, and only with its own folder (#553).
+    function test_q_aClickedSongStopsWithItsFolder() {
+        const win = makeWindow();
+        const stackView = findChild(win, "stackView");
+        const home = stackView.get(0);
+        const media = EditSessionRegistry.mediaController;
+        const player = windowPlayer(win);
+        const folder = controllerFixture.jobStick("JOBCLICKED") + "/PIONEER";
+        const other = controllerFixture.jobStick("JOBNOTCLICKED") + "/PIONEER";
+        verify(artworkFixture.writeNoiseWav(folder + "/song.wav", 20, 0, 5));
+        const open = (path) => {
+            home.playPickedFolder("file://" + (path.startsWith("/") ? "" : "/") + path);
+            tryVerify(() => stackView.depth === 2 && !stackView.busy, 5000);
+            return stackView.currentItem;
+        };
+        open(other);
+        stackView.pop(null, StackView.Immediate);
+        const page = open(folder);
+        const list = findChild(page, "folderTrackList");
+        tryCompare(list, "count", 1, 10000);
+        tryVerify(() => { list.forceLayout(); return list.itemAtIndex(0) !== null; }, 5000);
+        verify(waitForPolish(win));
+        mouseDoubleClickSequence(list.itemAtIndex(0));
+        tryCompare(player, "hasTrack", true, 5000);
+        stackView.pop(null, StackView.Immediate);
+        home.closeMusicRequested("musicFolder:" + other);
+        compare(player.hasTrack, true, "the other folder's row");
+        home.closeMusicRequested("musicFolder:" + folder);
+        compare(player.hasTrack, false, "its own");
+        compare(media.musicFolders.filter((row) => row.path === folder || row.path === other).length, 0);
+    }
+
+    // The window's own look at a stick, told on the start page and on the
+    // folder player's (#553).
+    function test_q_aRealNoteIsToldOnBothPages() {
+        const win = makeWindow();
+        const stackView = findChild(win, "stackView");
+        const home = stackView.get(0);
+        const settings = home.appSettingsController;
+        const offers = findChild(win, "stickOffers");
+        const stick = controllerFixture.jobStick("JOBNOTE");
+        const records = backupFixture.plantRecords(stick, 1, 0);
+        verify(backupFixture.noteInProgress(stick, records.automatic));
+        const before = settings.justPlayer;
+        try {
+            settings.justPlayer = true;
+            offers.sticks = [{label: "JOBNOTE", mountPoint: stick, devicePath: "/dev/none1", mounted: true, libraryId: "",
+                              hasRekordbox: false, hasEngine: false, hasOneLibrary: false, isFolder: false,
+                              isBrowsedBackup: false}];
+            const title = "The last save to JOBNOTE did not finish";
+            const strip = findChild(home, "stickOfferStrip");
+            tryCompare(strip, "title", title, 10000);
+            compare(strip.visible, true);
+            home.playPickedFolder("file://" + (stick.startsWith("/") ? "" : "/") + stick + "/Contents");
+            tryVerify(() => stackView.depth === 2 && !stackView.busy, 5000);
+            const there = findChild(stackView.currentItem, "stickOfferStrip");
+            compare(there.visible, true);
+            compare(there.title, title);
+            // Settled meanwhile: back on the start page it is looked at again.
+            verify(backupFixture.noteInProgress(stick, ["gone"]));
+            compare(there.visible, true);
+            stackView.currentItem.closeRequested("musicFolder:" + stick + "/Contents");
+            tryCompare(strip, "visible", false, 10000);
+        } finally {
+            settings.justPlayer = before;
+        }
+    }
+
     // Not behind a dialog, which keeps the mouse and the keys from the page
     // but not a drag.
     function test_r_nothingIsDroppedBehindADialog() {

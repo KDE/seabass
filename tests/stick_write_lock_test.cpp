@@ -221,6 +221,23 @@ int main()
         std::cout << "case 9 (a lock lets go once every file written under it is closed) OK\n";
     }
 
+    // Asking whether somebody holds it (#553) makes nothing and keeps nothing.
+    {
+        const fs::path stick = root / "asked";
+        fs::create_directories(stick);
+        const fs::path lockPath = stick / "Seabass" / "backups" / ".write.lock";
+        assert(!stickWriteLockIsHeld(lockPath));
+        assert(!fs::exists(stick / "Seabass"));
+        {
+            StickWriteLock lock(lockPath);
+            assert(stickWriteLockIsHeld(lockPath));
+            assert(stickWriteLockIsHeld(lockPath) && "and it is still held");
+        }
+        assert(!stickWriteLockIsHeld(lockPath));
+        StickWriteLock again(lockPath);  // the asking let go of it
+        std::cout << "case 10 (whether it is held) OK\n";
+    }
+
     fs::remove_all(root);
     std::cout << "all cases passed\n";
     return 0;

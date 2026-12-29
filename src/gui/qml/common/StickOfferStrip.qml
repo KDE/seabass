@@ -19,7 +19,7 @@ AskStrip {
     text: root.offer?.text ?? ""
     acceptText: "Show the Tools"
     // An unfinished save or restore is not put off.
-    declineText: root.offer?.kind === "stick" ? "Not Now" : ""
+    declineText: root.offer?.canWait === true ? "Not Now" : ""
     onAccepted: root.offers.showTools()
     onDeclined: root.offers.notNow()
 }

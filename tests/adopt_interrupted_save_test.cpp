@@ -32,6 +32,7 @@
 #include "gui/unfinished_save_check.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/backup/interrupted_save.hpp"
+#include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "hang_limit.hpp"
@@ -40,6 +41,7 @@
 
 using namespace seabass::gui;
 using seabass::infrastructure::backup::FilesystemBackupStore;
+using seabass::pathFromUtf8;
 using seabass::pathToUtf8;
 namespace fs = std::filesystem;
 
@@ -115,20 +117,67 @@ int main(int argc, char **argv)
         Stick stick(scratch / "STICK-look");
         const std::string root = pathToUtf8(stick.root);
         const fs::path note = seabass::infrastructure::backup::interruptedSaveNote(pathToUtf8(stick.backups));
-        assert(UnfinishedSaveCheck::stateOf(root).isEmpty() && "no note");
-        assert(seabass::infrastructure::backup::noteSaveInProgress(pathToUtf8(stick.backups), {"gone"}));
-        assert(UnfinishedSaveCheck::stateOf(root).isEmpty() && "nothing left to put back");
-        assert(seabass::infrastructure::backup::noteSaveInProgress(pathToUtf8(stick.backups), {"gone", stick.first}));
-        assert(UnfinishedSaveCheck::stateOf(root) == "unfinished");
+        const auto state = [&] { return UnfinishedSaveCheck::findingOf(root).state; };
+        const auto noted = [&](const std::vector<std::string> &ids) {
+            assert(seabass::infrastructure::backup::noteSaveInProgress(pathToUtf8(stick.backups), ids));
+        };
+        assert(state().isEmpty() && "no note");
+        noted({"gone"});
+        assert(state().isEmpty() && "nothing left to put back");
+        noted({"gone", stick.first});
+        assert(state() == "unfinished");
         UnfinishedSaveCheck check;
-        QSignalSpy looked(&check, &UnfinishedSaveCheck::looked);
-        check.look(pathToQString(stick.root));
-        assert(looked.wait(seabass::tests::HangLimitMs));
-        assert(looked.takeFirst().at(1).toString() == "unfinished");
+        const auto lookedAt = [&](UnfinishedSaveCheck &by, const char *stickId) {
+            QSignalSpy answer(&by, &UnfinishedSaveCheck::looked);
+            by.look(pathToQString(stick.root), QString::fromLatin1(stickId));
+            assert(answer.wait(seabass::tests::HangLimitMs));
+            return answer.takeFirst().at(1).toString();
+        };
+        assert(lookedAt(check, "id") == "unfinished");
         assert(fs::exists(note) && "only looked at");
+
+        // While a save runs, here or on the command line, which take the
+        // stick's write lock both, the note is no finding.
+        const fs::path lockPath = pathFromUtf8(seabass::infrastructure::backup::writeLockPathForBackupDir(pathToUtf8(stick.backups)));
+        fs::remove(lockPath);
+        assert(state() == "unfinished");
+        assert(!fs::exists(lockPath) && "no lock file is made by looking");
+        {
+            seabass::infrastructure::backup::StickWriteLock writing(lockPath);
+            assert(state() == "busy");
+        }
+        assert(state() == "unfinished");
+
+        // What did not finish and can be put back is told until it is.
+        check.putAway(pathToQString(stick.root));
+        assert(lookedAt(check, "id") == "unfinished");
+
+        // The backup it names is there and does not read: not "nothing".
+        const fs::path manifest = stick.backups / pathFromUtf8(stick.first) / ".manifest";
+        assert(fs::exists(manifest));
+        write(manifest, "damaged");
+        assert(state() == "unknown");
+        fs::remove(manifest);
+        assert(state() == "unknown" && "what is left of it is not gone");
+        fs::remove_all(manifest.parent_path());
+        assert(state().isEmpty());
+
+        // One that cannot be read can be put away: for that stick, over a
+        // restart, until it is another note.
         write(note, "no end of line");
-        assert(UnfinishedSaveCheck::stateOf(root) == "unknown" && "a note that cannot be read is not none");
-        assert(UnfinishedSaveCheck::stateOf(pathToUtf8(scratch / "no-such-stick")).isEmpty());
+        assert(lookedAt(check, "id") == "unknown" && "a note that cannot be read is not none");
+        check.putAway(pathToQString(stick.root));
+        assert(lookedAt(check, "id").isEmpty());
+        {
+            UnfinishedSaveCheck next;
+            assert(lookedAt(next, "id").isEmpty() && "kept over a restart");
+            assert(lookedAt(next, "another stick") == "unknown");
+        }
+        write(note, "no end of it");
+        assert(lookedAt(check, "id") == "unknown" && "another note");
+
+        const std::string gone = pathToUtf8(scratch / "no-such-stick");
+        assert(UnfinishedSaveCheck::findingOf(gone).state.isEmpty());
         assert(!fs::exists(scratch / "no-such-stick"));
     }
 

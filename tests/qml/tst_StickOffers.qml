@@ -40,8 +40,14 @@ TestCase {
         id: checkComponent
         QtObject {
             property var asked: []
+            property var ids: []
+            property var away: []
             signal looked(string mountPoint, string state)
-            function look(mountPoint) { asked = asked.concat([mountPoint]); }
+            function look(mountPoint, stickId) {
+                asked = asked.concat([mountPoint]);
+                ids = ids.concat([stickId]);
+            }
+            function putAway(mountPoint) { away = away.concat([mountPoint]); }
             function stop() {}
         }
     }
@@ -89,6 +95,7 @@ TestCase {
         mouseClick(findChild(m.strip, "askStripAccept"));
         compare(m.settings.justPlayer, false);
         compare(shown.count, 1);
+        compare(shown.signalArguments[0][0], "");
         compare(m.strip.visible, false, "nothing to offer with the tools there");
     }
 
@@ -142,8 +149,8 @@ TestCase {
         verify(findChild(m.strip, "askStripText").text.indexOf("Undo Last Save") >= 0);
         compare(findChild(m.strip, "askStripDecline").visible, false);
         m.offers.notNow();
-        m.check.looked("/media/HALF", "unknown");
-        compare(title.text, "Seabass could not read whether the last save to HALF finished");
+        compare(m.strip.visible, true);
+        compare(m.check.away.length, 0);
         // Taken out, and in again: looked at anew.
         m.model.remove(1);
         compare(m.strip.visible, false);
@@ -156,6 +163,61 @@ TestCase {
         m.model.setProperty(1, "devicePath", "/dev/sdd1");
         compare(m.check.asked.length, 4);
         compare(m.strip.visible, false, "the other stick's answer is not this one's");
+    }
+
+    // What cannot be read stays so for good, so it can be put away.
+    function test_whatCannotBeReadCanBePutAway() {
+        const m = make([stick({libraryId: "GIGS-1", hasRekordbox: false})]);
+        compare(m.check.ids.join(), "GIGS-1");
+        m.check.looked("/media/GIGS", "unknown");
+        compare(findChild(m.strip, "askStripTitle").text, "Seabass could not read whether the last save to GIGS finished");
+        waitForRendering(m.strip);
+        const decline = findChild(m.strip, "askStripDecline");
+        compare(decline.visible, true);
+        mouseClick(decline);
+        compare(m.strip.visible, false);
+        compare(m.check.away.join(), "/media/GIGS");
+        m.check.looked("/media/GIGS", "unfinished");
+        compare(m.strip.visible, true, "another finding is told");
+        compare(decline.visible, false);
+    }
+
+    // The command line saves to it: nothing to say, and looked at again until
+    // that has ended.
+    function test_aStickBeingWrittenToIsLookedAtAgain() {
+        const m = make([stick({hasRekordbox: false})]);
+        m.check.looked("/media/GIGS", "busy");
+        compare(m.strip.visible, false);
+        tryVerify(() => m.check.asked.length === 2, 5000);
+        m.check.looked("/media/GIGS", "");
+        wait(2500);
+        compare(m.check.asked.length, 2, "ended: not looked at any more");
+    }
+
+    // Back on the start page all are looked at again, and what is said stays
+    // until the answer.
+    function test_theStartPageLooksOver() {
+        const m = make([stick({hasRekordbox: false})]);
+        m.check.looked("/media/GIGS", "unfinished");
+        m.offers.lookOver();
+        compare(m.check.asked.length, 2);
+        compare(m.strip.visible, true);
+        m.check.looked("/media/GIGS", "");
+        compare(m.strip.visible, false);
+        m.settings.justPlayer = false;
+        m.offers.lookOver();
+        compare(m.check.asked.length, 2);
+    }
+
+    // With the tools back the strip is gone, so what to do there is said again.
+    function test_whatToDoIsSaidWithTheTools() {
+        const m = make([stick({})]);
+        const shown = createTemporaryObject(spyComponent, testCase, {target: m.offers, signalName: "toolsShown"});
+        m.check.looked("/media/GIGS", "unfinished");
+        compare(findChild(m.strip, "askStripText").text,
+                "Show the tools, then open Browse Library. Undo Last Save is there and puts the stick back as it was.");
+        m.offers.showTools();
+        compare(shown.signalArguments[0][0], "Open Browse Library. Undo Last Save is there and puts the stick back as it was.");
     }
 
     function test_anUnfinishedRestoreIsTold() {
