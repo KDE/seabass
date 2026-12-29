@@ -9,7 +9,8 @@ import SeabassGui
 // The whole track in one strip above the zoomed waveform (WaveformZoomPopup):
 // its overview, the part already played tinted, a rectangle for the stretch
 // the zoomed view shows, the hot cues as marks with their numbers, the time
-// played at the left end and the time left at the right end. A click or a
+// played at the left end and the time left at the right end. Small time
+// marks along its foot (#496) make a place such as 2:00 easy to find. A click or a
 // drag on the strip asks to seek there (seekRequested); the popup does the
 // seeking, the strip only says where.
 Item {
@@ -54,6 +55,58 @@ Item {
     readonly property real playedX: root.known ? Theme.snap(Math.max(0, Math.min(root.durationMs, root.shownMs)) * root.pxPerMs) : 0
     readonly property string playedText: Theme.trackTime(Math.max(0, Math.min(root.durationMs, root.shownMs)))
     readonly property string leftText: "-" + Theme.trackTime(Math.max(0, root.durationMs - Math.max(0, root.shownMs)))
+
+    // The time marks (#496): a short tick on the strip's foot every
+    // `timeMarkStepMs`, its time centred under it on the line below, between
+    // the time played and the time left. The step is the shortest of these
+    // that leaves three labels' widths between two times (they share a line
+    // with other text); a time too
+    // close to the played or remaining time is left out, its tick is not.
+    // They follow the length and the width only: playing redraws none.
+    readonly property var timeMarkStepsMs: [15000, 30000, 60000, 120000, 300000, 600000, 1200000]
+    readonly property real timeMarkLabelWidth: timeMarkMetrics.advanceWidth
+    readonly property real timeMarkGap: Theme.scaled(8)
+    // The widest the played and the remaining time get on this track: the
+    // played time grows at 10:00.
+    readonly property real playedTextRoom: timeMarkMetrics.advanceWidth
+    readonly property real leftTextRoom: leftTextMetrics.advanceWidth
+    readonly property real timeMarkStepMs: {
+        if (!root.known) {
+            return 0;
+        }
+        for (const step of root.timeMarkStepsMs) {
+            if (step * root.pxPerMs >= 4 * root.timeMarkLabelWidth) {
+                return step;
+            }
+        }
+        return 0;
+    }
+    readonly property var timeMarks: {
+        const marks = [];
+        if (root.timeMarkStepMs <= 0) {
+            return marks;
+        }
+        const half = root.timeMarkLabelWidth / 2;
+        const from = root.playedTextRoom + root.timeMarkGap + half;
+        const to = strip.width - root.leftTextRoom - root.timeMarkGap - half;
+        for (let ms = root.timeMarkStepMs; ms < root.durationMs; ms += root.timeMarkStepMs) {
+            const x = Theme.snap(ms * root.pxPerMs);
+            marks.push({ms: ms, x: x, text: Theme.trackTime(ms), labelled: x >= from && x <= to});
+        }
+        return marks;
+    }
+
+    TextMetrics {
+        id: timeMarkMetrics
+        // The widest time the track can have, as the line below draws it.
+        font: playedLabel.font
+        text: Theme.trackTime(root.durationMs).replace(/[0-9]/g, "0")
+    }
+    TextMetrics {
+        id: leftTextMetrics
+        font: playedLabel.font
+        text: "-" + timeMarkMetrics.text
+    }
 
     function msAt(x) {
         // Not quite the end: a drag to the edge must not end the track.
@@ -189,6 +242,25 @@ Item {
         }
     }
 
+    // The ticks: over the strip's foot and hanging below its edge, so they
+    // show on every look; outside the strip, which clips.
+    Repeater {
+        model: root.timeMarks
+        delegate: Rectangle {
+            id: timeTick
+            required property var modelData
+            objectName: "minimapTimeTick"
+            readonly property real ms: timeTick.modelData.ms
+            readonly property real hang: Theme.tightSpacing / 2
+            x: strip.x + timeTick.modelData.x
+            y: strip.y + strip.height - Theme.scaled(5)
+            width: Math.max(1, Theme.snap(1))
+            height: Theme.scaled(5) + timeTick.hang
+            color: Theme.text
+            opacity: 0.75
+        }
+    }
+
     Item {
         id: timeRow
         anchors.top: strip.bottom
@@ -210,6 +282,22 @@ Item {
             text: root.leftText
             color: Theme.textMuted
             font.pixelSize: Theme.scaled(11)
+        }
+        // Each mark's time, centred under its tick, where it keeps clear of
+        // the played and the remaining time.
+        Repeater {
+            model: root.timeMarks.filter((mark) => mark.labelled)
+            delegate: Label {
+                id: timeLabel
+                required property var modelData
+                objectName: "minimapTimeMarkLabel"
+                readonly property real ms: timeLabel.modelData.ms
+                textFormat: Text.PlainText
+                x: Theme.snap(timeLabel.modelData.x - implicitWidth / 2)
+                text: timeLabel.modelData.text
+                color: Theme.textMuted
+                font: playedLabel.font
+            }
         }
     }
 }

@@ -369,6 +369,137 @@ TestCase {
         compare(strip.Accessible.name, "Track overview");
     }
 
+    // #496: a short tick on the strip's foot every 15 s, 30 s, 1, 2, 5
+    // minutes or more after the length and the width, its time centred
+    // under it on the line below, between the time played and the time left
+    // (no new row). Three labels' widths at least between two times; a time
+    // too close to either end time is left out, its tick is not. Nothing is
+    // made again while the track plays. Each width in each look, with a
+    // picture of it.
+    function test_timeMarks_data() {
+        const out = [];
+        for (const look of ["rekordbox-3band", "rekordbox-blue", "engine"]) {
+            out.push({tag: look + " normal", look: look, width: 0, suffix: ""});
+            out.push({tag: look + " narrow", look: look, width: 600, suffix: "-narrow"});
+        }
+        return out;
+    }
+    function itemsNamed(parent, name) {
+        const out = [];
+        for (const c of parent.children) {
+            if (c.objectName === name) {
+                out.push(c);
+            }
+        }
+        return out.sort((a, b) => a.x - b.x);
+    }
+    function test_timeMarks(data) {
+        const player = createTemporaryObject(fakePlayer, testCase);
+        player.currentFormat = data.look === "engine" ? "engine" : "rekordbox";
+        player.position = 90000;
+        const wave = [];
+        for (let i = 0; i < 400; ++i) {
+            wave.push({low: 0.3 + 0.3 * Math.abs(Math.sin(i / 17)), mid: 0.3, high: 0.2,
+                       height: 0.3 + 0.5 * Math.abs(Math.sin(i / 9))});
+        }
+        player.waveform = wave;
+        const popup = openPopup(player);
+        if (data.width > 0) {
+            popup.width = data.width;
+        }
+        const mm = findChild(popup.contentItem, "waveformMinimap");
+        mm.look = data.look;
+        const strip = child(mm, "minimapStrip");
+        const played = child(mm, "minimapPlayedTime");
+        const left = child(mm, "minimapLeftTime");
+        const row = played.parent;
+        const heightBefore = mm.implicitHeight;
+        waitForPolish(testCase.Window.window);
+        tryVerify(() => mm.timeMarks.length > 0, 2000, "marks are laid out");
+        verify(mm.timeMarkStepsMs.indexOf(mm.timeMarkStepMs) >= 0, "a step of the list: " + mm.timeMarkStepMs);
+
+        // A tick at every step, over the strip's foot and below its edge.
+        const ticks = itemsNamed(mm, "minimapTimeTick");
+        compare(ticks.length, Math.ceil(testCase.trackMs / mm.timeMarkStepMs) - 1, "a tick at every step");
+        ticks.forEach((tick, i) => {
+            compare(tick.ms, (i + 1) * mm.timeMarkStepMs, "every step");
+            verify(Math.abs(tick.x - strip.x - tick.ms * mm.pxPerMs) <= 1, "the tick at its time");
+            verify(tick.y < strip.y + strip.height && tick.y + tick.height > strip.y + strip.height,
+                   "the tick crosses the strip's edge");
+        });
+
+        // The times, centred under their ticks, on the line with the end
+        // times, two labels' widths apart at least, clear of the end times.
+        const labels = itemsNamed(row, "minimapTimeMarkLabel");
+        verify(labels.length > 0, "some times are shown");
+        compare(mm.implicitHeight, heightBefore, "no new row");
+        const widest = mm.timeMarkLabelWidth;
+        labels.forEach((label, i) => {
+            const tick = ticks.find((t) => t.ms === label.ms);
+            verify(tick !== undefined, label.text + " has its tick");
+            compare(label.text, Theme.trackTime(label.ms));
+            verify(Math.abs(label.x + label.width / 2 - (tick.x - strip.x)) <= 1, label.text + " centred under its tick");
+            verify(label.x >= mm.playedTextRoom && label.x >= played.x + played.width, label.text + " clear of the played time");
+            verify(label.x + label.width <= row.width - mm.leftTextRoom && label.x + label.width <= left.x,
+                   label.text + " clear of the remaining time");
+            if (i > 0) {
+                const prev = labels[i - 1];
+                verify(label.x - (prev.x + prev.width) >= 3 * widest - 1,
+                       prev.text + " and " + label.text + " three labels apart");
+            }
+        });
+        if (data.width === 0) {
+            compare(mm.timeMarkStepMs, 30000, "every 30 s on the 4 minute track at full width");
+            verify(labels.some((m) => m.text === "2:00"), "2:00 is shown: " + labels.map((m) => m.text));
+        } else {
+            verify(mm.timeMarkStepMs > 30000, "a coarser step when narrow: " + mm.timeMarkStepMs);
+        }
+
+        // Playing moves the tint and the end times, not the marks.
+        player.position = 150000;
+        player.position = 151000;
+        waitForRendering(popup.contentItem);
+        const ticksAfter = itemsNamed(mm, "minimapTimeTick");
+        const labelsAfter = itemsNamed(row, "minimapTimeMarkLabel");
+        verify(ticksAfter.length === ticks.length && ticksAfter.every((t) => ticks.indexOf(t) >= 0),
+               "the ticks are not made again while it plays");
+        verify(labelsAfter.length === labels.length && labelsAfter.every((l) => labels.indexOf(l) >= 0),
+               "nor the times");
+
+        waitForRendering(popup.contentItem);
+        if (typeof screenshotDir !== "undefined" && screenshotDir && screenshotDir.length > 0) {
+            // The window, with where the strip is in the name's log line,
+            // as a popup's own item does not grab on its own.
+            const at = mm.mapToItem(null, 0, 0);
+            console.log("time marks picture " + data.look + data.suffix + ": strip at " + Math.round(at.x) + ","
+                        + Math.round(at.y) + " size " + Math.round(mm.width) + "x" + Math.round(mm.height));
+            grabImage(testCase).save(screenshotDir + "/waveform-time-marks-" + data.look + data.suffix + ".png");
+        }
+    }
+
+    // A track of ten minutes and more: the played time grows at 10:00, and
+    // no time comes near where it will reach.
+    function test_timeMarksKeepClearOfAWiderPlayedTime() {
+        const player = createTemporaryObject(fakePlayer, testCase);
+        player.duration = 725000;
+        player.position = 5000;
+        const popup = openPopup(player);
+        popup.width = 700;
+        const mm = findChild(popup.contentItem, "waveformMinimap");
+        waitForPolish(testCase.Window.window);
+        tryVerify(() => mm.timeMarks.length > 0, 2000);
+        const played = child(mm, "minimapPlayedTime");
+        compare(played.text, "0:05");
+        const labels = itemsNamed(played.parent, "minimapTimeMarkLabel");
+        verify(labels.length > 0);
+        const metrics = Qt.createQmlObject("import QtQuick; TextMetrics {}", testCase);
+        metrics.font = played.font;
+        metrics.text = "10:00";
+        verify(mm.playedTextRoom >= metrics.advanceWidth - 0.5, "room kept for 10:00: " + mm.playedTextRoom);
+        verify(labels[0].x >= metrics.advanceWidth, "the first time clear of a played 10:00: " + labels[0].x);
+        metrics.destroy();
+    }
+
     function test_screenshot() {
         const player = createTemporaryObject(fakePlayer, testCase);
         player.position = 90000;
