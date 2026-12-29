@@ -145,7 +145,9 @@ bool endsWell(const QString &which, const QString &expected)
         process.waitForFinished();
         return false;
     }
-    const QString out = QString::fromUtf8(process.readAllStandardOutput());
+    QString out = QString::fromUtf8(process.readAllStandardOutput());
+    // Windows ends the child's lines with "\r\n".
+    out.remove(QLatin1Char('\r'));
     std::cout << which.toStdString() << ": " << out.toStdString();
     if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
         std::cerr << "FAIL " << which.toStdString() << ": the child ended badly (status " << process.exitStatus()
