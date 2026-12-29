@@ -201,8 +201,10 @@ EngineUpdateProposal planOf(const Lists &rekordbox, const Engine &engine, const 
     return EngineUpdatePlanner::plan(in);
 }
 
-// A save of Seabass's own that made `after` of `before` in both libraries.
-void save(RekordboxBaseline &record, const Lists &before, const Lists &after, std::uint64_t sequence)
+// A save of Seabass's own that made `after` of `before` in both libraries. An
+// export no Sync has seen leaves the record at its own number.
+void save(RekordboxBaseline &record, const Lists &before, const Lists &after, std::uint64_t sequence,
+          bool synced = true)
 {
     const RekordboxBaseline was = read(before, sequence);
     const RekordboxBaseline now = read(after, sequence + 1);
@@ -215,7 +217,7 @@ void save(RekordboxBaseline &record, const Lists &before, const Lists &after, st
         engine.playlists[playlist.path] = {playlist.folder, 1, playlist.members, {}, !there || there->id != playlist.id};
     }
     adoptAgreed(record, was, now, engine);
-    record.pdbSequence = sequence + 1;
+    record.pdbSequence = synced ? sequence + 1 : record.pdbSequence;
 }
 
 struct Written
@@ -293,18 +295,31 @@ Written applyTicked(const EngineUpdateProposal &p, Engine &engine)
     return out;
 }
 
-// One Sync with nothing answered: planned, saved, recorded.
-EngineUpdateProposal sync(RekordboxBaseline &record, const Lists &rekordbox, Engine &engine, std::uint64_t sequence)
+// One Sync, planned, saved, recorded: with nothing answered, or the questions
+// in `kept` with Engine's side.
+EngineUpdateProposal sync(RekordboxBaseline &record, const Lists &rekordbox, Engine &engine, std::uint64_t sequence,
+                          const std::set<std::string> &kept = {})
 {
     const EngineUpdateProposal p = planOf(rekordbox, engine, record, sequence);
     std::map<std::string, std::set<std::string>> had;
     for (const auto &[path, node] : engine) {
         had[path].insert(node.members.begin(), node.members.end());
     }
-    const Written written = applyTicked(p, engine);
+    Written written = applyTicked(p, engine);
+    written.applied.insert(p.namedBack.begin(), p.namedBack.end());
+    std::map<std::string, std::string> declined;
+    for (const auto &conflict : p.conflicts) {
+        if (kept.contains(conflict.header.key)) {
+            if (conflict.keepDeclines) {
+                declined[conflict.header.key] = conflict.header.rekordboxState;
+            } else {
+                written.applied.insert(conflict.header.key);
+            }
+        }
+    }
     const Export from = exportOf(rekordbox);
     RekordboxBaseline next = nextBaseline(&record, from.tracks, from.playlists, sequence, written.offered, written.applied,
-                                          {}, relativeOf, keyOf);
+                                          declined, relativeOf, keyOf);
     settleItemOrigins(next, &record, written.applied, written.offered, &had);
     record = next;
     return p;
@@ -458,6 +473,51 @@ void testNoPlaceForIt()
     expect(asked != p.conflicts.end() && !asked->rekordboxSide.empty() && !asked->engineSide.empty()
                && asked->rekordboxChoice.size() == 1 && !asked->header.checkedByDefault,
            "a move back is asked");
+
+    // Kept where it is: not asked again, and what rekordbox does to it comes.
+    Engine engine = engineOf(moved);
+    sync(record, {Old[0]}, engine, 20, {"playlist:12"});
+    expect(pathIn(record, 12) == "Folder/Old" && noted(record, 12) == "0 Old", "kept: " + pathIn(record, 12));
+    Lists more = {Old[0]};
+    more[0].members = {"a.mp3", "b.mp3", "d.mp3"};
+    for (const std::uint64_t sequence : {21, 22}) {
+        const auto again = sync(record, more, engine, sequence);
+        expect(again.conflicts.empty() && again.playlistsToRename.empty() && again.playlistsToDelete.empty()
+                   && again.playlistsToCreate.empty() && again.membership.size() == (sequence == 21 ? 1 : 0),
+               "kept: only the added track");
+        expect(engine.contains("Folder/Old") && engine["Folder/Old"].members == more[0].members,
+               "kept: the track is in Engine's");
+    }
+}
+
+// Exported, and renamed here before any Sync: the record is behind, and only
+// the note says that the new name in export.pdb is Seabass's.
+void testRenamedBeforeTheSync()
+{
+    RekordboxBaseline record = read(Old, 10);
+    const Lists renamed = with(Old, 12, 0, "New");
+    save(record, Old, renamed, 20, false);
+    save(record, renamed, renamed, 21, false);
+    Engine engine = engineOf(renamed);
+    sync(record, renamed, engine, 22);
+    expect(noted(record, 12) == "0 Old", "exported, renamed, saved again, synced: " + noted(record, 12));
+    expect(!ticksARename(sync(record, Old, engine, 30)) && engine.contains("New"), "and the old name is not ticked");
+}
+
+// The answer to rename it back is in the record, and the save stopped before
+// Engine's was renamed: the new name and the note are back together.
+void testStoppedSave()
+{
+    RekordboxBaseline record = read(Old, 10);
+    save(record, Old, with(Old, 12, 0, "New"), 10);
+    const Export from = exportOf(Old);
+    const std::set<std::string> key{"playlist:12"};
+    RekordboxBaseline next =
+        nextBaseline(&record, from.tracks, from.playlists, 20, key, key, {}, relativeOf, keyOf);
+    expect(pathIn(next, 12) == "Old" && noted(next, 12) == "(none)", "renamed back: " + pathIn(next, 12));
+    keepPreviousItems(next, &record, key);
+    expect(pathIn(next, 12) == "New" && noted(next, 12) == "0 Old",
+           "not landed: " + pathIn(next, 12) + ", " + noted(next, 12));
 }
 
 std::size_t rowsOf(const EngineUpdateProposal &p)
@@ -599,6 +659,14 @@ void testRenamedBackInEngine()
     const auto p = sync(record, exported, engine, 20);
     expect(p.playlistsToCreate.empty() && p.conflicts.empty() && engine == engineOf(exported),
            "Engine has the old name again: paired there");
+    // One name in all: what rekordbox does next is rekordbox's.
+    expect(pathIn(record, 12) == "Old" && noted(record, 12) == "(none)", "recorded as " + pathIn(record, 12));
+    const auto gone = planOf({Old[1], Old[2]}, engine, record, 21);
+    expect(gone.playlistsToDelete.size() == 1 && gone.playlistsToDelete[0].path == "Old", "deleted in rekordbox: offered");
+    const auto renamed = planOf(with(exported, 12, 0, "New"), engine, record, 21);
+    expect(renamed.playlistsToRename.size() == 1 && renamed.playlistsToRename[0].toPath == "New"
+               && renamed.playlistsToCreate.empty(),
+           "renamed in rekordbox: offered");
 }
 
 }  // namespace
@@ -614,6 +682,8 @@ int main()
     testNewOneAtTheNewName();
     testFoldersAndMoves();
     testRenamedBackInEngine();
+    testRenamedBeforeTheSync();
+    testStoppedSave();
     assert(failed == 0);
     std::cout << "playlists_renamed_here OK\n";
     return 0;

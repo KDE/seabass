@@ -575,6 +575,10 @@ struct EngineUpdateConflict
     // asked after it (askedWithoutRecord): another order in a playlist that
     // was renamed.
     std::vector<std::string> askedAfter;
+    // Engine's side is a decline of rekordbox's state, as Leave Out is, not
+    // an item both have now: rekordbox still has what was there before
+    // Seabass changed it (#562), and the record keeps Seabass's.
+    bool keepDeclines = false;
 };
 
 // Shown, never written.
@@ -642,6 +646,10 @@ struct EngineUpdateProposal
     // libraries agree on by now: the record drops their marks
     // (settleLeftOpen). None while a track entry is left out (#508).
     std::vector<std::string> leftOpenSettled;
+    // The playlists Seabass renamed (#562) that Engine has under rekordbox's
+    // name again, by their keys: one name in both, so the save counts them
+    // as applied.
+    std::vector<std::string> namedBack;
     // The items of the rows left out ("Leave Out", #570) that rekordbox has
     // not changed since: a row by its key, a cue by its own. Not what went
     // with one, nor a question answered with Engine's side.

@@ -26,6 +26,7 @@ std::optional<Number> numberIn(std::string_view text)
 {
     Number value{};
     const auto *end = text.data() + text.size();
+    // charconv-ok: ids and export numbers, unsigned integers (no_float_charconv_test cannot see a template's type)
     const auto result = std::from_chars(text.data(), end, value);
     return text.empty() || result.ec != std::errc() || result.ptr != end ? std::nullopt : std::optional<Number>(value);
 }
@@ -158,13 +159,14 @@ std::set<std::uint32_t> nameAsHere(RekordboxBaseline &rekordbox, const Rekordbox
     };
     // Whether a folder above a moved one is one to be in: rekordbox's, or
     // one Seabass made that the export does not have. rekordbox may have
-    // given that one's id to another.
-    const auto isTheFolder = [&](std::uint32_t id) {
+    // given that one's id to another. Or one rekordbox has no more, with the
+    // answer to keep the playlist in it.
+    const auto isTheFolder = [&](std::uint32_t id, bool keptThere) {
         const BaselinePlaylist *mine = record.findPlaylist(id);
         const bool madeHere = mine && mine->folder && itemOrigin(record, playlistItemKey(id)) == ItemOrigin::Seabass;
         const auto at = theirs.find(id);
         if (at == theirs.end()) {
-            return madeHere;
+            return madeHere || (keptThere && mine && mine->folder);
         }
         return at->second->folder && (!madeHere || placed.contains(id) || placeNow(id) == placeOf(record, *mine));
     };
@@ -173,9 +175,10 @@ std::set<std::uint32_t> nameAsHere(RekordboxBaseline &rekordbox, const Rekordbox
     for (bool again = true; again;) {
         again = false;
         for (const std::uint32_t id : std::set<std::uint32_t>(placed)) {
+            const bool keptThere = record.declined.contains(playlistItemKey(id));
             std::set<std::uint32_t> seen{id};
             for (std::uint32_t at = placeNow(id)->parentId; at != 0;) {
-                const auto place = isTheFolder(at) ? placeNow(at) : std::nullopt;
+                const auto place = isTheFolder(at, keptThere) ? placeNow(at) : std::nullopt;
                 if (!place || !seen.insert(at).second) {
                     placed.erase(id);
                     again = true;
@@ -259,6 +262,9 @@ void carryRenameNotes(RekordboxBaseline &next, const RekordboxBaseline *previous
             }
         }
         writeNote(next, id, *note);
+        if (const auto kept = previous->declined.find(playlistItemKey(id)); kept != previous->declined.end()) {
+            next.declined.insert(*kept);
+        }
     }
 }
 

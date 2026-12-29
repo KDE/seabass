@@ -873,6 +873,9 @@ private:
             const BaselinePlaylist *b = base->findPlaylist(playlist.id);
             if (b && inEngine.count(playlist.path) && !inEngine.count(b->path)) {
                 back.insert(playlist.id);
+                if (keepsNameOfBefore(now, *base, playlist.id)) {
+                    out.namedBack.push_back(playlistItemKey(playlist.id));
+                }
             }
         }
         namedAsHere = nameAsHere(now, *base, back);
@@ -3012,6 +3015,7 @@ private:
                         conflict.rekordboxSide = "Rename " + quoted(from) + " to " + quoted(r.path) + " in "
                             + engineName;
                         conflict.engineSide = "Keep " + quoted(from) + " as it is in " + engineName;
+                        conflict.keepDeclines = !other;
                         conflict.rekordboxChoice.emplace_back(std::move(rename));
                         out.conflicts.push_back(std::move(conflict));
                         for (const auto *members : {&b->members, &r.members}) {

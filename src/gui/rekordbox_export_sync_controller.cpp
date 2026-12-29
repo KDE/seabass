@@ -1209,6 +1209,7 @@ RecordPlan recordPlanOf(const std::vector<Row> &rows, const RekordboxExportSyncA
     for (const auto &key : analysis.proposal.declinedSuppressed) {
         offered.insert(key);
     }
+    applied.insert(analysis.proposal.namedBack.begin(), analysis.proposal.namedBack.end());
     // Shown again, and left out still until the person says otherwise.
     for (const auto &[key, state] : analysis.shownKeptOut) {
         offered.insert(key);
@@ -1293,8 +1294,12 @@ RecordPlan recordPlanOf(const std::vector<Row> &rows, const RekordboxExportSyncA
                     offered.insert(conflict->heldWhileOpen.begin(), conflict->heldWhileOpen.end());
                 }
                 if (emptyAnswer && !answeredByARow.count(row.uid)) {
-                    for (const auto &key : withCueItems(conflict->header)) {
-                        applied.insert(key);
+                    if (conflict->keepDeclines && row.resolvedSide != QLatin1String("rekordbox")) {
+                        declined[conflict->header.key] = conflict->header.rekordboxState;
+                    } else {
+                        for (const auto &key : withCueItems(conflict->header)) {
+                            applied.insert(key);
+                        }
                     }
                     // Not for rekordbox playlists sharing one path: the
                     // planner raises that conflict from the libraries as

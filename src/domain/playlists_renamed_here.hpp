@@ -67,7 +67,8 @@ bool keepsNameOfBefore(const RekordboxBaseline &tree, const RekordboxBaseline &r
 // Puts every playlist and folder of `rekordbox` that keepsNameOfBefore to
 // where the record has it, with all that is in it, except `notThese`. A
 // folder Seabass made, which the export does not have, comes along where one
-// was moved into it. Gives the ids it moved. One that cannot be placed (its
+// was moved into it, and one rekordbox has no more where the DJ answered to
+// keep the playlist there (declined under its key). Gives the ids it moved. One that cannot be placed (its
 // new folder is gone, or is another by now) stays as rekordbox has it.
 std::set<std::uint32_t> nameAsHere(RekordboxBaseline &rekordbox, const RekordboxBaseline &record,
                                    const std::set<std::uint32_t> &notThese = {});
@@ -76,7 +77,7 @@ std::set<std::uint32_t> nameAsHere(RekordboxBaseline &rekordbox, const Rekordbox
 // exported): previous's, as long as rekordbox has the old name and `next`
 // the new one. With one name in both the note has done its work, unless
 // export.pdb is still as Seabass left it. Gone too where rekordbox has a
-// third name.
+// third name. The answer to keep the new name goes along with its note.
 void carryRenameNotes(RekordboxBaseline &next, const RekordboxBaseline *previous, const RekordboxBaseline &rekordbox);
 
 }  // namespace seabass::domain
