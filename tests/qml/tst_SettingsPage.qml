@@ -6,6 +6,7 @@ import QtQuick
 import QtQuick.Controls
 import QtTest
 import SeabassGui
+import "NarrowWindow.js" as NarrowWindow
 
 // The Device Profile page against the settings files of a real stick
 // (the anonymized fixture keeps them byte for byte), checked for the
@@ -538,5 +539,27 @@ TestCase {
             grabImage(wide).save(screenshotDir + "/SettingsPage-" + widths[i] + ".png");
         }
         testCase.width = wasWidth;
+    }
+
+    function cleanup() {
+        SystemFontMetrics.generalPointSizeOverride = 0;
+    }
+
+    // #616: a changed setting's Undo is inside the page at the least width.
+    function test_aChangedSettingFitsTheLeastWidth() {
+        const env = stagedOnACopy();
+        try {
+            for (const data of NarrowWindow.mainWindows()) {
+                NarrowWindow.show(testCase, env.page, SystemFontMetrics, data);
+                const row = findAll(env.page, "settingRow").find((r) => r.modelData.unsaved === true);
+                verify(row !== undefined, "the changed setting shows");
+                compare(NarrowWindow.settledProblems(testCase, row, ["settingInfoButton", "settingWas", "settingUndo"], 0),
+                        "", data.tag);
+                const undo = findChild(row, "settingUndo");
+                verify(undo.mapToItem(env.page, undo.width, 0).x <= env.page.width, data.tag + ": Undo is inside the page");
+            }
+        } finally {
+            env.session.discard();
+        }
     }
 }

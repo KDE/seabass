@@ -34,7 +34,8 @@ Page {
     // drop-down; a switch sits at the start of the same slot. Letting
     // each control take its own width put the (i) of every off/on
     // setting a couple of hundred pixels left of its neighbours'.
-    readonly property real controlColumnWidth: Theme.scaled(200)
+    // Less in a narrow window, so that a changed setting's Undo fits (#616).
+    readonly property real controlColumnWidth: Theme.scaled(root.width < Theme.scaled(720) ? 150 : 200)
 
     SettingsController {
         id: settingsController
@@ -322,12 +323,14 @@ Page {
                             }
                             Label {
                                 textFormat: Text.PlainText
+                                objectName: "settingWas"
                                 visible: fieldRow.modelData.unsaved === true
                                 text: "was " + fieldRow.modelData.value
                                 color: Theme.textMuted
                                 font.pointSize: Theme.fontSmall
                             }
                             ToolButton {
+                                objectName: "settingUndo"
                                 visible: fieldRow.modelData.unsaved === true
                                 text: "Undo"
                                 enabled: !editHost.writing
