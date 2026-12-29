@@ -57,15 +57,17 @@ std::optional<ArchiveUpdater::AppendedEntry> ArchiveUpdater::appendFile(const st
         return std::nullopt;
     }
     Zip64Writer::EntrySink sink = m_writer.beginFile(name, mtimeUnix);
-    std::vector<std::byte> buffer(m_chunkSize);
+    // Only the first file finds it empty. Of the bytes in it only the `got`
+    // just read are this file's; the rest may still be another's.
+    m_copyBuffer.resize(m_chunkSize);
     while (true) {
         const auto readStart = benchStart();
-        std::size_t got = source.read(buffer);
+        std::size_t got = source.read(m_copyBuffer);
         benchAdd(&BackupStepTimes::read, readStart);
         if (got == 0) {
             break;
         }
-        sink.write(std::span<const std::byte>(buffer.data(), got));
+        sink.write(std::span<const std::byte>(m_copyBuffer.data(), got));
         if (progress) {
             progress(sink.bytesWritten());
         }
@@ -94,6 +96,12 @@ ArchiveUpdater::AppendedEntry ArchiveUpdater::appendFromMemory(const std::string
     AppendedEntry result;
     result.entry = m_writer.addFileFromMemory(name, mtimeUnix, content, &result.sha256);
     return result;
+}
+
+void ArchiveUpdater::releaseHashThread()
+{
+    m_writer.releaseHashThread();
+    m_copyBuffer = std::vector<std::byte>();
 }
 
 CentralEntry ArchiveUpdater::appendDirectory(const std::string &name, std::int64_t mtimeUnix)

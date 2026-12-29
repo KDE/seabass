@@ -360,6 +360,9 @@ int main()
             auto done = updater.appendFile("a.bin", 1, a, CancellationToken::none());
             manifest.rows.push_back({ManifestRow::Kind::File, "a.bin", 1000, 1, done->sha256, "", done->entry.crc32});
         }
+        // As a cancelled backup does while it waits: the next file gets a
+        // buffer again.
+        updater.releaseHashThread();
         CancellationToken token;
         std::uint64_t beforeB = archive.size();
         {

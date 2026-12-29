@@ -106,8 +106,9 @@ public:
 
     // A cancelled backup waits, between entries, for keep (commit) or
     // discard (abort), however long the user takes: the writer's hashing
-    // thread and its buffers go meanwhile. See Zip64Writer::releaseHashThread.
-    void releaseHashThread() { m_writer.releaseHashThread(); }
+    // thread and its buffers go meanwhile, and the buffer appendFile() reads
+    // into. See Zip64Writer::releaseHashThread.
+    void releaseHashThread();
 
     std::uint64_t preLength() const { return m_record.preLength; }
     const std::vector<CentralEntry> &entries() const { return m_writer.entries(); }
@@ -132,6 +133,10 @@ private:
     std::size_t m_carriedCount;
     JournalRecord m_record;
     std::size_t m_chunkSize;
+    // What appendFile() reads into: one for all files, as a new one for each
+    // of thousands of small files is most of a backup's time in a build
+    // without optimisation. One entry is open at a time, so one is enough.
+    std::vector<std::byte> m_copyBuffer;
     State m_state = State::Created;
 };
 
