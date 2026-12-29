@@ -485,7 +485,9 @@ FormatWriteSession *existingFormatWriteSession(SaveContext &ctx, const std::stri
 // A change calls PdbRowWriter::endEdit() where it used to commit a writer
 // of its own, after each edit that writer committed: so the file written
 // once is byte for byte the file those writers left, each page's last
-// transaction and sequence included.
+// transaction and sequence included. But for a playlist written anew more
+// than once before a landing: its rows are used again, so the file has
+// fewer gaps and lists the same tracks in the same order (#599).
 //
 // Only for a change that answers PendingChange::sharesHeldWrites() with
 // true, and so never opens the file any other way. One that has to,
