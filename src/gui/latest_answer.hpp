@@ -34,12 +34,13 @@ enum class AskKind
     Drives,   // the main stick list
     Stamps,   // the catalogs' stamps
     Pages,    // the drive lists of the restore and format pages
+    OpenPages,  // whether an open page's stick was changed while it was away
     Folders,  // whether the music folders are there: one may be on a network drive that does not answer
 };
 
 inline QThreadPool *stickAskPool(AskKind kind)
 {
-    static QThreadPool *pools[4] = {nullptr, nullptr, nullptr, nullptr};
+    static QThreadPool *pools[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
     static std::once_flag once;
     std::call_once(once, [] {
         for (QThreadPool *&pool : pools) {

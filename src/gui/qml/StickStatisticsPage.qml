@@ -94,6 +94,9 @@ Page {
         }
     }
 
+    // The window's line about a stick changed elsewhere (OldRowsLine, #628).
+    function readAgain() { root.rescan(); }
+
     Component.onCompleted: rescan()
 
     header: ToolBar {

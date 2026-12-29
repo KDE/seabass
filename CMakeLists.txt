@@ -5016,6 +5016,7 @@ if(TARGET seabass_edit)
     # as well, or the two meta-objects collide at link time.
     add_library(seabass_gui_edit_session_testing STATIC
         src/gui/edit/edit_session_registry.cpp
+        src/gui/edit/open_page_rows.cpp
         src/gui/edit/library_edit_session.cpp
         src/gui/edit/direct_write_hold.cpp
         src/gui/edit/stick_return_watch.cpp
@@ -9898,6 +9899,7 @@ if(TARGET seabass_edit)
         src/gui/sync_plan_list_model.hpp
         src/gui/sync_plan_list_model.cpp
         src/gui/edit/edit_session_registry.cpp
+        src/gui/edit/open_page_rows.cpp
         src/gui/edit/library_edit_session.cpp
         src/gui/edit/direct_write_hold.cpp
         src/gui/media_controller.cpp

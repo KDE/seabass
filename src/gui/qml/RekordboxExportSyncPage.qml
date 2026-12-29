@@ -64,6 +64,9 @@ Page {
         objectName: "rekordboxExportSyncController"
     }
 
+    // The window's line about a stick changed elsewhere (OldRowsLine, #628).
+    function readAgain() { root.controller.analyze(root.stickLabel, root.rekordboxPath, root.enginePath); }
+
     Component.onCompleted: root.controller.analyze(root.stickLabel, root.rekordboxPath, root.enginePath)
 
     // Every change staged is this page's own (#371): its Save, pressed

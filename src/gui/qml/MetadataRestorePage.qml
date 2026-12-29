@@ -167,6 +167,9 @@ Page {
         }
     }
 
+    // The window's line about a stick changed elsewhere (OldRowsLine, #628).
+    function readAgain() { controller.scan(root.libraryPath); }
+
     Component.onCompleted: if (root.hasStick) controller.scan(root.libraryPath)
 
     header: ToolBar {

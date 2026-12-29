@@ -166,6 +166,7 @@ set(SEABASS_GUI_QML_FILES
     qml/common/WatermarkRing.qml
     qml/common/WriteProgressDialog.qml
     qml/common/OperationSummaryDialog.qml
+    qml/common/OldRowsLine.qml
     qml/common/CheckmarkCanvas.qml
     qml/common/ConfirmationToast.qml
     qml/common/ToastHost.qml
@@ -537,6 +538,8 @@ set(SEABASS_GUI_SOURCES
     edit/edit_session_registry.hpp
     edit/write_places.hpp
     edit/edit_session_registry.cpp
+    edit/open_page_rows.hpp
+    edit/open_page_rows.cpp
     edit/direct_write_hold.hpp
     edit/direct_write_hold.cpp
     edit/stick_return_watch.hpp

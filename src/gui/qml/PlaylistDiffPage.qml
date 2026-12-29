@@ -43,6 +43,9 @@ Page {
     property string initialFormat: ""
     property string initialPlaylistA: ""
     property string initialPlaylistB: ""
+    // The window's line about a stick changed elsewhere (OldRowsLine, #628).
+    function readAgain() { controller.scan(root.rekordboxPath, root.enginePath); }
+
     Component.onCompleted: {
         if (root.initialFormat.length > 0) {
             controller.formatA = root.initialFormat;

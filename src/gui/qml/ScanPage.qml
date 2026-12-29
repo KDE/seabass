@@ -6650,6 +6650,7 @@ Page {
         // rescan clears the message, so a later call finds nothing to do.
         if (scanController.errorMessage === scanController.stickGoneText()) {
             scanErrorDialog.close();
+            EditSessionRegistry.pageReadsAgain(root);
             root.rescan();
         }
     }
@@ -6683,6 +6684,9 @@ Page {
         root.myTagsGoneNote = note;
         scanController.scan(root.format, root.currentPath(), root.format === "engine" ? root.rekordboxPath : "");
     }
+
+    // The window's line about a stick changed elsewhere (OldRowsLine, #628).
+    function readAgain() { root.rescan(); }
 
     Component.onCompleted: {
         scanController.tracks.setSelectionScope(root.selectionScope);

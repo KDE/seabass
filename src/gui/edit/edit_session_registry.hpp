@@ -26,6 +26,7 @@
 #include "application/ports/library_edit_lock_store.hpp"
 #include "application/stick_identity.hpp"
 #include "gui/edit/library_edit_session.hpp"
+#include "gui/edit/open_page_rows.hpp"
 
 namespace seabass::gui
 {
@@ -600,6 +601,12 @@ public:
     // {label, libraryId}, as they were when the page opened. Empty when
     // there is none.
     Q_INVOKABLE QVariantMap swappedStick() const;
+    // Whether the stick of an open page was changed elsewhere since the page
+    // read it (#628, OpenPageRows): the window says so above the page.
+    Q_INVOKABLE bool rowsAreOld(QObject *page) const;
+    // The page is about to read its stick again.
+    Q_INVOKABLE void pageReadsAgain(QObject *page);
+    bool openPagesLookedAtForTesting() const { return m_openPageRows->idle(); }
     using StickIdentityProbe = std::function<ProbedIdentity(const QString &stickRoot)>;
     // Tests: stands in for the stick at a path, which in a test is a
     // folder on the developer's disk. Empty restores the real one.
@@ -678,6 +685,7 @@ signals:
     void taskRunsAgain(const QString &message);
     void quitAfterSaveChanged();
     void quittingChanged();
+    void oldRowsChanged();
     void unfinishedRestoresChanged();
     void queuedImportsChanged();
     // Forwarded from every session, for the window's quit flow.
@@ -887,6 +895,7 @@ private:
     };
     bool swapped(const PageStick &opened) const;
     std::vector<PageStick> m_pageSticks;
+    OpenPageRows *m_openPageRows = nullptr;  // a child
     QTimer m_heartbeat;
     bool m_quitAfterSave = false;
     bool m_quitting = false;

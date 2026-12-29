@@ -78,6 +78,9 @@ Page {
     // while it runs.
     readonly property bool repairing: damagedRepairer.busy
 
+    // The window's line about a stick changed elsewhere (OldRowsLine, #628).
+    function leaveForStart() { editHost.requestLeave(() => root.StackView.view.pop(null)); }
+
     Component.onCompleted: root.controller.load(root.rekordboxPath, root.enginePath)
     // Back in front after another page saved to this stick (the link below
     // goes to Sync after Rekordbox Export, which adds Engine rows): the

@@ -318,6 +318,9 @@ Page {
         return row.staged ? "Nothing is written until Save." : "Not ticked: Save leaves this track as it is.";
     }
 
+    // The window's line about a stick changed elsewhere (OldRowsLine, #628).
+    function readAgain() { root.analyzeInScope(); }
+
     // Opens on the playlist last picked on any page with a picker.
     Component.onCompleted: {
         root.selectedPlaylistName = root.appSettingsController.lastPlaylistName;

@@ -1003,6 +1003,83 @@ TestCase {
         controllerFixture.restoreStickIdentityProbe();
     }
 
+    Component {
+        id: oneTrackPage
+        Item {
+            property string rekordboxPath
+            property int timesLeft: 0
+            function leaveForStart() { timesLeft++; }
+        }
+    }
+    Component {
+        id: stagedSession
+        QtObject {
+            property int pendingCount: 2
+            property bool writing: false
+            property int discards: 0
+            function discard() { discards++; pendingCount = 0; }
+        }
+    }
+
+    // #628: the stick was changed on a player while its page stayed open. The
+    // page keeps what it shows and says so, until it is asked to read again.
+    function test_o3_changedElsewhereWhileThePageStayedOpen() {
+        const win = makeWindow();
+        const stackView = findChild(win, "stackView");
+        const line = findChild(win, "oldRowsLine");
+        const button = findChild(line, "oldRowsButton");
+        const stick = controllerFixture.jobStick("CHANGED");
+        const media = EditSessionRegistry.mediaController;
+        const page = openBrowse(win, "CHANGED", stick);
+        const id = EditSessionRegistry.libraryIdForPath(stick + "/PIONEER");
+        compare(line.visible, false);
+        // Until the page's stick is stamped nothing can be compared with.
+        const away = changed => {
+            wait(500);
+            media.stickRemoved(id, "CHANGED");
+            if (changed) {
+                verify(stickFixture.touchNew(stick + "/PIONEER/rekordbox/exportExt.pdb"));
+                verify(stickFixture.touch(stick + "/PIONEER/rekordbox/exportExt.pdb"));
+                verify(stickFixture.touch(stick + "/PIONEER/rekordbox/export.pdb"));
+            }
+            media.stickReturned(id, "folder", stick);
+        };
+        away(false);
+        wait(500);
+        compare(line.visible, false, "back as it was");
+
+        away(true);
+        tryCompare(line, "visible", true, 5000);
+        compare(stackView.currentItem, page, "the page stays");
+        compare(line.text, "This stick was changed since this page read it.");
+        compare(button.text, "Read Again");
+        const session = createTemporaryObject(stagedSession, testCase);
+        line.session = session;
+        compare(line.text, "This stick was changed since this page read it. Your 2 unsaved changes are discarded when "
+                + "you read again. If you save first, tracks that changed since are left alone.");
+        session.writing = true;
+        compare(button.enabled, false, "not while it is being saved");
+        session.writing = false;
+        button.clicked();
+        compare(session.discards, 1);
+        tryCompare(line, "visible", false, 5000);
+        compare(stackView.currentItem, page);
+
+        // A page that is about one track has no way to read again.
+        const track = stackView.push(oneTrackPage, {rekordboxPath: stick + "/PIONEER"}, StackView.Immediate);
+        tryCompare(stackView, "currentItem", track, 5000);
+        compare(line.visible, false, "it read what is there now");
+        away(true);
+        tryCompare(line, "visible", true, 5000);
+        compare(button.text, "Back to the stick list");
+        button.clicked();
+        compare(track.timesLeft, 1);
+        stackView.pop(StackView.Immediate);
+        tryCompare(stackView, "currentItem", page, 5000);
+        tryCompare(line, "visible", true, 5000, "the page under it is as old");
+        media.closeFolder(stick);
+    }
+
     // A music folder on the stick (#458), also one
     // chosen on the page itself: it goes, and nothing is read meanwhile.
     function test_p_aRestoreClosesAFolderOnItsStick() {

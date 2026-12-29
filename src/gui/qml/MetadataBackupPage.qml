@@ -163,6 +163,9 @@ Page {
     // controller.storedTrackFile().
     property var stickLibraries: []
 
+    // The window's line about a stick changed elsewhere (OldRowsLine, #628).
+    function leaveForStart() { root.requestLeave(() => root.StackView.view.pop(null)); }
+
     Component.onCompleted: {
         root.rebuildSourceModel();
         // Opened from a stick: show that stick, which is the question

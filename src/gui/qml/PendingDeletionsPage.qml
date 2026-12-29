@@ -105,6 +105,9 @@ Page {
         }
     }
 
+    // The window's line about a stick changed elsewhere (OldRowsLine, #628).
+    function readAgain() { cleanupController.loadPendingDeletionsOnly(root.format, root.currentPath()); }
+
     // loadPendingDeletionsOnly(), not scan(): this page only ever shows
     // the pending-deletions list, so there's no reason to pay for a full
     // whole-library duplicate-group rescan just to get here.

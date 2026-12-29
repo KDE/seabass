@@ -1262,9 +1262,52 @@ void LibraryCatalogCache::invalidateEveryCatalogOn(const std::string &stickRoot)
     }
     m_prefetchCv.notify_all();
 
-    invalidateLocked(keyFor("rekordbox", pioneer));
-    invalidateLocked(keyFor("onelibrary", pioneer));
+    for (const char *format : {"rekordbox", "onelibrary"}) {
+        const std::string key = keyFor(format, pioneer);
+        const auto entry = m_entries.find(key);
+        if (entry != m_entries.end() && entry->second.analysisFiles) {
+            m_leftBehind[key] = {entry->second.analysisFiles, entry->second.analysisState, std::nullopt};
+        } else {
+            m_leftBehind.erase(key);
+        }
+        invalidateLocked(key);
+    }
     invalidateLocked(keyFor("engine", engine));
+}
+
+std::optional<bool> LibraryCatalogCache::analysisFilesChangedWhileAway(const std::string &stickRoot,
+                                                                       const application::CancellationToken &cancel)
+{
+    const std::string pioneer = pathToUtf8(pathFromUtf8(stickRoot) / "PIONEER");
+    for (const char *format : {"rekordbox", "onelibrary"}) {
+        const std::string key = keyFor(format, pioneer);
+        LeftBehind left;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            const auto found = m_leftBehind.find(key);
+            if (found == m_leftBehind.end()) {
+                continue;
+            }
+            left = found->second;
+        }
+        if (!left.changed) {
+            const auto state = checkAnalysisFiles(*left.files, cancel);
+            if (!state || cancel.cancelled()) {
+                return std::nullopt;
+            }
+            left.changed = *state != left.state;
+            std::lock_guard<std::mutex> lock(m_mutex);
+            // Not of a later pull.
+            const auto found = m_leftBehind.find(key);
+            if (found != m_leftBehind.end() && found->second.files == left.files) {
+                found->second.changed = left.changed;
+            }
+        }
+        if (*left.changed) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void LibraryCatalogCache::invalidateWithOneLibraryMirror(const std::string &format, const std::string &path)

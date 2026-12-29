@@ -3706,6 +3706,100 @@ int main(int argc, char **argv)
         std::cout << "case 40 (#626: two copies with one volume number) OK" << std::endl;
     }
 
+    // Case 41 (#628): a stick changed elsewhere while its page stayed open.
+    // Only the page that read it before is old, until it reads again. What
+    // Seabass wrote itself, and a stick back as it was, make no page old.
+    {
+        const fs::path mount = scratch / "old-rows-628";
+        fs::remove_all(mount);
+        fs::create_directories(mount / "PIONEER" / "rekordbox");
+        const fs::path pdb = mount / "PIONEER" / "rekordbox" / "export.pdb";
+        const auto write = [&pdb](const std::string &content) { std::ofstream(pdb, std::ios::binary) << content; };
+        write("as the page read it");
+        const QString root = seabass::gui::pathToQString(mount);
+        const QString pioneer = seabass::gui::pathToQString(mount / "PIONEER");
+        const auto at = std::make_shared<QString>(QStringLiteral("A"));
+        EditSessionRegistry::setStickIdentityProbeForTesting(
+            [at](const QString &) { return EditSessionRegistry::ProbedIdentity{*at, true}; });
+        EditSessionRegistry registry(lockStoreIn(locks));
+        const QString id = registry.libraryIdForPath(pioneer);
+        QObject browse;
+        QObject later;
+        const auto open = [&](const std::vector<QObject *> &pages) {
+            QVariantList list;
+            for (QObject *page : pages) {
+                list.push_back(QVariantMap{{QStringLiteral("page"), QVariant::fromValue(page)},
+                                           {QStringLiteral("path"), pioneer},
+                                           {QStringLiteral("label"), QStringLiteral("MAIN")}});
+            }
+            registry.setOpenPages(list);
+        };
+        const auto settled = [&registry] {
+            const bool done = seabass::tests::waitUntil([&registry] { return registry.openPagesLookedAtForTesting(); });
+            assert(done);
+        };
+        const auto pull = [&] { registry.onStickRemoved(id, QStringLiteral("MAIN")); };
+        const auto back = [&](const QString &where) {
+            registry.onStickReturned(id, QStringLiteral("strong"), where);
+            settled();
+        };
+        QSignalSpy told(&registry, &EditSessionRegistry::oldRowsChanged);
+
+        open({&browse});
+        settled();
+        pull();
+        back(root);
+        assert(!registry.rowsAreOld(&browse) && told.isEmpty() && "back as it was");
+
+        pull();
+        write("as a player left it");  // as long as before
+        back(root);
+        assert(registry.rowsAreOld(&browse) && told.count() == 1);
+        open({&browse, &later});
+        settled();
+        assert(registry.rowsAreOld(&browse) && !registry.rowsAreOld(&later) && "that one read what is there now");
+        pull();
+        back(root);
+        assert(registry.rowsAreOld(&browse) && told.count() == 1 && "still, and said once");
+        registry.pageReadsAgain(&browse);
+        settled();
+        assert(!registry.rowsAreOld(&browse) && told.count() == 2);
+        pull();
+        back(root);
+        assert(!registry.rowsAreOld(&browse) && "it has read that by now");
+
+        // Written by Seabass: its pages follow that themselves.
+        assert(!registry.enterDirectWrite(id, QStringLiteral("MAIN")).has_value());
+        write("as Seabass wrote it, longer than before");
+        registry.leaveDirectWrite(id);
+        settled();
+        pull();
+        back(root);
+        assert(!registry.rowsAreOld(&browse) && !registry.rowsAreOld(&later));
+
+        // Another library's stick, and this one back at another place.
+        pull();
+        write("changed once more, at another place");
+        registry.onStickReturned(QStringLiteral("lib-other"), QStringLiteral("strong"), root);
+        settled();
+        assert(!registry.rowsAreOld(&browse) && "not this stick");
+        back(seabass::gui::pathToQString(scratch / "old-rows-628-elsewhere"));
+        assert(!registry.rowsAreOld(&browse) && "the page's paths are not there");
+        back(root);
+        assert(registry.rowsAreOld(&browse) && registry.rowsAreOld(&later));
+
+        // Closed, and a new one opened.
+        open({});
+        assert(!registry.rowsAreOld(&browse));
+        open({&browse});
+        settled();
+        assert(!registry.rowsAreOld(&browse));
+        open({});
+        EditSessionRegistry::setStickIdentityProbeForTesting({});
+        fs::remove_all(mount);
+        std::cout << "case 41 (#628: a page whose stick was changed elsewhere) OK" << std::endl;
+    }
+
     std::cout << "edit_session_registry_test: all cases passed\n";
     return 0;
 }

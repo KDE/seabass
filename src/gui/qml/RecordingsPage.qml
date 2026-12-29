@@ -125,6 +125,9 @@ Page {
         return "Left alone, not recordings: " + names.join(", ") + more + ".";
     }
 
+    // The window's line about a stick changed elsewhere (OldRowsLine, #628).
+    function readAgain() { root.controller.load(root.stickLabel, root.rekordboxPath, root.enginePath); }
+
     Component.onCompleted: root.controller.load(root.stickLabel, root.rekordboxPath, root.enginePath)
 
     // The recording Browse asked to show, scrolled to once listed, and

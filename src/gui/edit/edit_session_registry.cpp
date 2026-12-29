@@ -77,8 +77,10 @@ EditSessionRegistry::EditSessionRegistry(std::unique_ptr<application::LibraryEdi
     : QObject(parent),
       m_store(std::move(store)),
       m_instanceId(QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString()),
-      m_hostName(infrastructure::system::hostName())
+      m_hostName(infrastructure::system::hostName()),
+      m_openPageRows(new OpenPageRows(this))
 {
+    connect(m_openPageRows, &OpenPageRows::changed, this, &EditSessionRegistry::oldRowsChanged);
     m_heartbeat.setInterval(HeartbeatIntervalMs);
     connect(&m_heartbeat, &QTimer::timeout, this, [this]() {
         for (auto &[id, session] : m_sessions) {
@@ -1179,6 +1181,7 @@ LibraryEditSession *EditSessionRegistry::ensureSession(const QString &libraryId,
         // whoever hears of this end sees Save All still going.
         const bool saveAllsOwn =
             !m_saveAllStarting && !m_saveAllWaits && !m_saveAllQueue.empty() && m_saveAllQueue.front() == libraryId && !session->writing();
+        m_openPageRows->written(libraryId);
         emit saveFinished(libraryId, summary);
         if (saveAllsOwn && !m_saveAllQueue.empty() && m_saveAllQueue.front() == libraryId) {
             const bool ended = summary.value(QStringLiteral("error")).toString().isEmpty()
@@ -1461,6 +1464,21 @@ void EditSessionRegistry::setOpenPages(const QVariantList &pages)
                        stickIdentityAt(root)});
     }
     m_pageSticks = std::move(now);
+    std::vector<OpenPageRows::Page> open;
+    for (const PageStick &opened : m_pageSticks) {
+        open.push_back({opened.page, opened.root, opened.libraryId});
+    }
+    m_openPageRows->note(open);
+}
+
+bool EditSessionRegistry::rowsAreOld(QObject *page) const
+{
+    return m_openPageRows->isOld(page);
+}
+
+void EditSessionRegistry::pageReadsAgain(QObject *page)
+{
+    m_openPageRows->readAgain(page);
 }
 
 bool EditSessionRegistry::swapped(const PageStick &opened) const
@@ -2620,6 +2638,7 @@ void EditSessionRegistry::leaveDirectWrite(const QString &libraryId, bool succee
         it->second.anyFailed = true;
     }
     if (--it->second.writes == 0) {
+        m_openPageRows->written(libraryId);
         it->second.writeKind = HoldKind::Plain;
         it->second.writesLibrary = false;
         it->second.purpose.clear();
@@ -2941,6 +2960,7 @@ void EditSessionRegistry::sessionStateChanged()
 void EditSessionRegistry::onStickRemoved(const QString &libraryId, const QString &label)
 {
     Q_UNUSED(label);
+    m_openPageRows->stickGone(libraryId);
     LibraryEditSession *session = findSession(libraryId);
     if (!session || !(session->lockHeld() || session->dirty() || session->writing())) {
         return;
@@ -2983,6 +3003,7 @@ void EditSessionRegistry::onStickReturned(const QString &libraryId, const QStrin
                                           const QString &mountPoint)
 {
     m_pulledWrites.erase(libraryId);
+    m_openPageRows->stickBack(libraryId, mountPoint);
     LibraryEditSession *session = findSession(libraryId);
     if (!session) {
         return;

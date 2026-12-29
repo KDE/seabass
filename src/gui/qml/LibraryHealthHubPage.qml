@@ -138,6 +138,9 @@ Page {
         }
     }
 
+    // The window's line about a stick changed elsewhere (OldRowsLine, #628).
+    function readAgain() { root.runChecks(); }
+
     Component.onCompleted: root.runChecks()
 
     // A check's page that comes back here once its save landed whole

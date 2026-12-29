@@ -468,6 +468,14 @@ public:
     // next read.
     void invalidateEveryCatalogOn(const std::string &stickRoot);
 
+    // Whether an analysis file of rekordbox's libraries on this stick is
+    // another one than when its cues were read here, since the stick's
+    // catalogs were dropped (invalidateEveryCatalogOn(), a pull): a player
+    // stores a cue in it and may touch no database (#628). By size and time,
+    // for the files that were listed; false when none were. Nothing when
+    // `cancel` came first.
+    std::optional<bool> analysisFilesChangedWhileAway(const std::string &stickRoot, const application::CancellationToken &cancel);
+
     // What a pass in flight has reported so far: the stretch it is in
     // (label and total), how far into it, and how many stretches it has
     // begun. Written by the pass's reporter, read by callers waiting for
@@ -577,6 +585,14 @@ private:
     std::condition_variable m_cv;
     std::unordered_map<std::string, Entry> m_entries;
     std::unordered_map<std::string, RememberedCount> m_counts;
+    // The analysis files of the entries dropped with their stick, by key.
+    struct LeftBehind
+    {
+        std::shared_ptr<const std::vector<std::string>> files;
+        std::uint64_t state = 0;
+        std::optional<bool> changed;  // once looked at
+    };
+    std::unordered_map<std::string, LeftBehind> m_leftBehind;
     NowFn m_nowFn = [] { return std::chrono::steady_clock::now(); };
     std::atomic<int> m_analysisChecks{0};
     // Per-key invalidation counter, incremented by invalidate() and never

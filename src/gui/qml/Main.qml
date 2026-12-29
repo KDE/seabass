@@ -864,7 +864,7 @@ ApplicationWindow {
             }
             for (const path of [page.rekordboxPath, page.enginePath, page.pioneerRoot, page.targetRekordboxPath,
                                 page.targetEnginePath, page.targetMountPoint, page.sourceRekordboxPath,
-                                page.sourceEnginePath]) {
+                                page.sourceEnginePath, page.libraryPath]) {
                 if (typeof path === "string" && path.length > 0) {
                     pages.push({page: page, path: path, label: mediaCtrl.stickLabelForPath(path)});
                 }
@@ -1133,6 +1133,14 @@ ApplicationWindow {
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
+
+        // The stick in front was changed elsewhere since its page read it.
+        OldRowsLine {
+            objectName: "oldRowsLine"
+            page: stackView.currentItem
+            Layout.margins: visible ? Theme.pageMargin : 0
+            Layout.bottomMargin: 0
+        }
 
         // Pages cross-fade as one tool gives way to the next.
         FadeStackView {

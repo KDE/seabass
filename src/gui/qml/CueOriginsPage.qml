@@ -78,6 +78,9 @@ Page {
         return Math.abs(offMs) + " ms " + (offMs > 0 ? "later" : "earlier");
     }
 
+    // The window's line about a stick changed elsewhere (OldRowsLine, #628).
+    function readAgain() { root.controller.scan(root.rekordboxPath, root.enginePath); }
+
     Component.onCompleted: root.controller.scan(root.rekordboxPath, root.enginePath)
 
     // What the rows of controls have to fit in (#616).

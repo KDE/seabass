@@ -125,6 +125,9 @@ Page {
         return m + ":" + (s < 10 ? "0" : "") + s + "." + String(frac).padStart(3, "0");
     }
 
+    // The window's line about a stick changed elsewhere (OldRowsLine, #628).
+    function readAgain() { root.rescan(); }
+
     // Opens on the whole library, every time.
     //
     // It used to open on the playlist last picked anywhere in the app,

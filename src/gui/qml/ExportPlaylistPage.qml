@@ -195,6 +195,9 @@ Page {
         }
     }
 
+    // The window's line about a stick changed elsewhere (OldRowsLine, #628).
+    function leaveForStart() { editHost.requestLeave(() => root.StackView.view.pop(null)); }
+
     Component.onCompleted: root.startExport()
 
     header: ToolBar {

@@ -42,6 +42,9 @@ Page {
         root.damagedAudioView.request(root.format, root.libraryPath, file);
     }
     onTrackChanged: root.askDamagedAudio()
+    // The window's line about a stick changed elsewhere (OldRowsLine, #628).
+    function leaveForStart() { root.StackView.view.pop(null); }
+
     Component.onCompleted: root.askDamagedAudio()
 
     // Mirrors ScanPage.qml's own formatDuration()/formatBpm() --

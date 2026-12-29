@@ -83,6 +83,9 @@ Page {
         saveLabel: "Fix Cover Art"
     }
 
+    // The window's line about a stick changed elsewhere (OldRowsLine, #628).
+    function leaveForStart() { editHost.requestLeave(() => root.StackView.view.pop(null)); }
+
     Component.onCompleted: {
         if (root.sharedController === null || root.sharedController === undefined) {
             consistencyController?.scan(root.rekordboxPath, root.enginePath);

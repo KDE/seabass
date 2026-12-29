@@ -61,6 +61,9 @@ Page {
     readonly property var repairable: root.tracks.filter(track => track.audioThere)
     readonly property bool canRepair: !root.busy && root.repairable.length > 0
 
+    // The window's line about a stick changed elsewhere (OldRowsLine, #628).
+    function readAgain() { root.check(); }
+
     function check() {
         root.outcome = null;
         root.controller.scan(root.rekordboxPath);

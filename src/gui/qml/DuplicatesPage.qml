@@ -110,6 +110,9 @@ Page {
         enginePath: root.enginePath
     }
 
+    // The window's line about a stick changed elsewhere (OldRowsLine, #628).
+    function readAgain() { duplicatesController.scan(root.format, root.currentPath()); }
+
     Component.onCompleted: duplicatesController.scan(root.format, root.currentPath())
     onFormatChanged: duplicatesController.scan(root.format, root.currentPath())
 

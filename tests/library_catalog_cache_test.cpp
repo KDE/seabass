@@ -1374,6 +1374,36 @@ void analysisFileFreshnessCases(const std::filesystem::path &fixture)
                   << std::chrono::duration_cast<std::chrono::microseconds>(took).count() << " us over "
                   << tracks.size() << " rows) OK\n";
     }
+
+    // #628: the stick pulled, its catalogs dropped with it, and back. The
+    // files listed before are compared, whether or not a database moved.
+    const std::string stick = seabass::pathToUtf8(root);
+    const CancellationToken goesOn;
+    for (const std::string format : {"rekordbox", "onelibrary"}) {
+        cache.invalidateEveryCatalogOn(stick);
+        cache.invalidateEveryCatalogOn(stick);
+        assert(cache.analysisFilesChangedWhileAway(stick, goesOn) == false && "nothing listed, nothing said");
+        const auto tracks = cache.tracksFor(format, pioneer, Detail::Cues);
+        const auto named = std::find_if(tracks.begin(), tracks.end(),
+                                        [](const seabass::domain::Track &t) { return !t.analysisFile.empty(); });
+        assert(named != tracks.end());
+        cache.invalidateEveryCatalogOn(stick);
+        assert(cache.analysisFilesChangedWhileAway(stick, goesOn) == false && "back as it was");
+
+        cache.tracksFor(format, pioneer, Detail::Cues);
+        cache.invalidateEveryCatalogOn(stick);
+        const std::string rel = named->analysisFile.substr(named->analysisFile.find("/USBANLZ/") + 1);
+        const fs::path dat = root / "PIONEER" / seabass::pathFromUtf8(rel);
+        fs::last_write_time(dat, fs::last_write_time(dat) + 1min);
+        CancellationToken pulledAgain;
+        pulledAgain.cancel();
+        assert(!cache.analysisFilesChangedWhileAway(stick, pulledAgain).has_value() && "stopped: not known");
+        assert(cache.analysisFilesChangedWhileAway(stick, goesOn) == true && "a player stored a cue in it");
+        const int checks = cache.analysisChecksForTesting();
+        assert(cache.analysisFilesChangedWhileAway(stick, goesOn) == true);
+        assert(cache.analysisChecksForTesting() == checks && "looked at once for all pages");
+        std::cout << "stage 17b (" << format << ": an analysis file changed while the stick was away) OK\n";
+    }
     fs::remove_all(root);
 }
 

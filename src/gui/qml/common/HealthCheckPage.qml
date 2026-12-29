@@ -88,6 +88,9 @@ Page {
         consistencyController?.scan(root.rekordboxPath, root.enginePath);
     }
 
+    // The window's line about a stick changed elsewhere (OldRowsLine, #628).
+    function readAgain() { root.rescan(); }
+
     // Only when there is nothing to show yet: a shared controller arrives
     // already holding this library's results, and re-running the scan
     // would throw them away and make the user wait again.

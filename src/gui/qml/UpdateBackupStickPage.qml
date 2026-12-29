@@ -54,6 +54,9 @@ Page {
         root.controller.compare(root.rekordboxPath, root.enginePath, root.chosen.rekordboxPath, root.chosen.enginePath);
     }
 
+    // The window's line about a stick changed elsewhere (OldRowsLine, #628).
+    function readAgain() { root.compareWith(root.chosenKey); }
+
     Component.onCompleted: {
         root.readOthers();
         // Nothing to choose: go ahead.
