@@ -11,6 +11,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "domain/track.hpp"
@@ -71,6 +72,17 @@ struct RekordboxWrite
     // The track's cue set just before the write, where the writer knows it
     // (domain::SeabassWrite::cuesBefore); nullopt otherwise.
     std::optional<std::vector<domain::CuePoint>> cuesBefore;
+    // The cues moved with their grid, and Engine's with them
+    // (domain::SeabassWrite::cuesMoved, engineMoved).
+    bool cuesMoved = false;
+    std::vector<std::pair<domain::CuePoint, domain::CuePoint>> engineMoved = {};
+    // Engine's cues of one row, before and after, each at its index.
+    void addEngineMoved(const std::vector<domain::CuePoint> &before, const std::vector<domain::CuePoint> &after)
+    {
+        for (std::size_t i = 0; i < before.size() && i < after.size(); ++i) {
+            engineMoved.emplace_back(before[i], after[i]);
+        }
+    }
 };
 
 // Why a change was skipped or left alone, as far as the page it was chosen

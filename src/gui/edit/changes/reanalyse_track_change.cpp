@@ -2443,6 +2443,11 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                 catalogs.invalidateWithOneLibraryMirror("rekordbox", pioneer);
                 catalogs.invalidateWithOneLibraryMirror("onelibrary", pioneer);
                 m_written = RekordboxWrite{m_audioFile, deviceLibraryCues.front().moved, std::nullopt};
+                for (const RowCues &row : deviceLibraryRows) {
+                    if (row.sourceId == deviceLibraryCues.front().sourceId) {
+                        m_written->cuesBefore = row.cues;
+                    }
+                }
                 said(toOneLibrary ? "DeviceLibrary and OneLibrary" : "DeviceLibrary");
             } else if (oneLibraryCues) {
                 const QString failed =
@@ -2453,7 +2458,18 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                 }
                 catalogs.invalidateWithOneLibraryMirror("onelibrary", pioneer);
                 m_written = RekordboxWrite{m_audioFile, *oneLibraryCues, std::nullopt};
+                m_written->cuesBefore = oneLibraryRows.back().cues;  // the row the set was made of
                 said("OneLibrary");
+            }
+            if (m_written) {
+                m_written->cuesMoved = true;
+                for (const auto &[id, moved] : engineCues) {
+                    for (const EngineRow &row : engineRows) {
+                        if (row.id == id) {
+                            m_written->addEngineMoved(row.track.cues, moved);
+                        }
+                    }
+                }
             }
             if (!engineCues.empty()) {
                 for (const auto &[row, moved] : engineCues) {

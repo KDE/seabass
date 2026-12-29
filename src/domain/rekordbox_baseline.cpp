@@ -1013,6 +1013,114 @@ void noteReplacedCues(RekordboxBaseline &record, const std::string &pathKey, con
     }
 }
 
+// recordSeabassWrites' part for a write that moved a track's cues with its
+// grid (SeabassWrite::cuesMoved, #586): which of them nobody had decided
+// about, as rekordbox's was not the recorded one.
+struct MovedCues
+{
+    std::vector<bool> undecided;          // by the write's cues
+    std::vector<CuePoint> recordedStays;  // the record's, at their old places
+};
+
+MovedCues undecidedOfMove(const std::vector<BaselineCue> &recorded, const std::vector<CuePoint> &before)
+{
+    std::map<int, std::vector<CuePoint>> recordedPad;
+    std::map<int, std::vector<CuePoint>> pad;
+    std::vector<CuePoint> recordedMemory;
+    for (const BaselineCue &cue : recorded) {
+        if (cue.cue.kind == CuePoint::Kind::Hot) {
+            recordedPad[cue.cue.hotCueNumber].push_back(cue.cue);
+        } else {
+            recordedMemory.push_back(cue.cue);
+        }
+    }
+    std::vector<CuePoint> memory;
+    for (const CuePoint &cue : before) {
+        if (cue.kind == CuePoint::Kind::Hot) {
+            pad[cue.hotCueNumber].push_back(cue);
+        } else {
+            memory.push_back(cue);
+        }
+    }
+    const auto in = [](const std::vector<CuePoint> &list, const CuePoint &cue) {
+        return std::any_of(list.begin(), list.end(), [&](const CuePoint &other) { return sameCuePlace(other, cue, 1.0); });
+    };
+    MovedCues out;
+    for (const CuePoint &cue : before) {
+        out.undecided.push_back(cue.kind == CuePoint::Kind::Hot
+                                    ? !sameWrittenCues(recordedPad[cue.hotCueNumber], pad[cue.hotCueNumber])
+                                    : !in(recordedMemory, cue));
+    }
+    for (const BaselineCue &cue : recorded) {
+        if (cue.cue.kind == CuePoint::Kind::Hot
+                ? !sameWrittenCues(recordedPad[cue.cue.hotCueNumber], pad[cue.cue.hotCueNumber])
+                : !in(memory, cue.cue)) {
+            out.recordedStays.push_back(cue.cue);
+        }
+    }
+    return out;
+}
+
+// A recorded cue that stays recorded, moved as Engine's one was: else it
+// would read as changed in Engine too.
+CuePoint movedAsInEngine(CuePoint cue, const std::vector<std::pair<CuePoint, CuePoint>> &engineMoved, double toleranceMs)
+{
+    const std::pair<CuePoint, CuePoint> *nearest = nullptr;
+    for (const auto &move : engineMoved) {
+        const CuePoint &from = move.first;
+        if (cue.kind == CuePoint::Kind::Hot
+            && (from.kind != CuePoint::Kind::Hot || from.hotCueNumber != cue.hotCueNumber)) {
+            continue;
+        }
+        if (sameCuePlace(from, cue, toleranceMs)
+            && (!nearest
+                || std::abs(from.positionMs - cue.positionMs) < std::abs(nearest->first.positionMs - cue.positionMs))) {
+            nearest = &move;
+        }
+    }
+    if (nearest) {
+        cue.positionMs = std::max(0.0, cue.positionMs + nearest->second.positionMs - nearest->first.positionMs);
+        if (cue.isLoop) {
+            cue.loopEndMs += nearest->second.loopEndMs - nearest->first.loopEndMs;
+        }
+    }
+    return cue;
+}
+
+// What the marks say rekordbox had, moved with its cues where rekordbox has
+// it again and nobody decided about it.
+void moveReplacedMarks(RekordboxBaseline &record, const std::string &pathKey, const std::vector<CuePoint> &before,
+                       const std::vector<CuePoint> &after, const std::vector<bool> &undecided)
+{
+    std::map<std::string, std::string> moved;
+    std::set<std::string> gone;
+    for (std::size_t i = 0; i < before.size(); ++i) {
+        const std::string mark = seabassMarkKey(cueItemKey(pathKey, before[i]));
+        const auto replaced = undecided[i] ? replacedCues(record, cueItemKey(pathKey, before[i])) : std::nullopt;
+        if (!replaced || gone.contains(mark)) {
+            continue;
+        }
+        std::vector<CuePoint> was{before[i]};
+        std::vector<CuePoint> now{after[i]};
+        for (std::size_t j = i + 1; j < before.size() && before[i].kind == CuePoint::Kind::Hot; ++j) {
+            if (before[j].kind == CuePoint::Kind::Hot && before[j].hotCueNumber == before[i].hotCueNumber) {
+                was.push_back(before[j]);
+                now.push_back(after[j]);
+            }
+        }
+        if (sameWrittenCues(*replaced, was)) {
+            gone.insert(mark);
+            moved[seabassMarkKey(cueItemKey(pathKey, after[i]))] = replacedCuesText(now);
+        }
+    }
+    for (const std::string &mark : gone) {
+        record.declined.erase(mark);
+    }
+    for (auto &[mark, text] : moved) {
+        record.declined[mark] = std::move(text);
+    }
+}
+
 }  // namespace
 
 std::string replacedCuesText(const std::vector<CuePoint> &cues)
@@ -1467,7 +1575,10 @@ std::vector<std::string> recordSeabassWrites(RekordboxBaseline &baseline, const 
         // that already differed from the record: an export's or the DJ's,
         // not the write's (cuesBefore).
         std::set<std::string> untouched;
-        if (found && write.cues && write.cuesBefore) {
+        std::optional<MovedCues> moved;
+        if (found && write.cues && write.cuesBefore && write.cuesMoved && write.cues->size() == write.cuesBefore->size()) {
+            moved = undecidedOfMove(baseline.tracks[rows.front()].cues, *write.cuesBefore);
+        } else if (found && write.cues && write.cuesBefore) {
             const auto at = [&](const std::vector<CuePoint> &list, const std::string &cueKey) {
                 std::vector<CuePoint> out;
                 std::copy_if(list.begin(), list.end(), std::back_inserter(out),
@@ -1493,10 +1604,22 @@ std::vector<std::string> recordSeabassWrites(RekordboxBaseline &baseline, const 
         }
         const auto left = [&](const CuePoint &cue) {
             const std::string cueKey = cueItemKey(write.pathKey, cue);
-            return cueKeysLeft.contains(cueKey) || untouched.contains(cueKey);
+            return cueKeysLeft.contains(cueKey) || untouched.contains(cueKey)
+                || (moved && std::any_of(moved->recordedStays.begin(), moved->recordedStays.end(), [&](const CuePoint &stays) {
+                       return stays.kind == cue.kind
+                           && (cue.kind != CuePoint::Kind::Hot || stays.hotCueNumber == cue.hotCueNumber)
+                           && sameCuePlace(stays, cue, 1.0);
+                   }));
         };
         std::vector<CuePoint> written;
-        if (write.cues) {
+        if (moved) {
+            for (std::size_t i = 0; i < write.cues->size(); ++i) {
+                if (!moved->undecided[i] && !cueKeysLeft.contains(cueItemKey(write.pathKey, (*write.cues)[i]))) {
+                    written.push_back((*write.cues)[i]);
+                }
+            }
+            moveReplacedMarks(baseline, write.pathKey, *write.cuesBefore, *write.cues, moved->undecided);
+        } else if (write.cues) {
             std::copy_if(write.cues->begin(), write.cues->end(), std::back_inserter(written),
                          [&](const CuePoint &cue) { return !left(cue); });
         }
@@ -1513,6 +1636,10 @@ std::vector<std::string> recordSeabassWrites(RekordboxBaseline &baseline, const 
                 for (const auto &cue : was) {
                     if (left(cue.cue)) {
                         row.cues.push_back(cue);
+                        if (moved) {
+                            row.cues.back().cue =
+                                movedAsInEngine(cue.cue, write.engineMoved, cueToleranceMsFor(row.bpm, row.bpm));
+                        }
                     }
                 }
                 for (const auto &cue : written) {

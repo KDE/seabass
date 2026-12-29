@@ -1658,6 +1658,11 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
                     }
                 }
                 m_written = RekordboxWrite{m_audioFile, deviceLibraryCues.front().second, std::nullopt};
+                for (const RowCues &row : deviceLibraryRows) {
+                    if (row.sourceId == deviceLibraryCues.front().first) {
+                        m_written->cuesBefore = row.cues;
+                    }
+                }
                 done.push_back("rekordbox: the cue points Analyse again moved put back where they were");
             } else if (oneLibraryCues) {
                 const QString failed =
@@ -1668,10 +1673,21 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
                     return ChangeOutcome::failure(failed);
                 }
                 m_written = RekordboxWrite{m_audioFile, *oneLibraryCues, std::nullopt};
+                m_written->cuesBefore = oneLibraryRows.back().cues;  // the row the set was made of
                 done.push_back("OneLibrary: the cue points Analyse again moved put back where they were");
             }
             catalogs.invalidateWithOneLibraryMirror("rekordbox", pioneer);
             catalogs.invalidateWithOneLibraryMirror("onelibrary", pioneer);
+            if (m_written) {
+                m_written->cuesMoved = true;
+                for (const auto &[id, moved] : engineCues) {
+                    for (const EngineCues &row : engineRows) {
+                        if (row.id == id) {
+                            m_written->addEngineMoved(row.cues, moved);
+                        }
+                    }
+                }
+            }
             if (!engineCues.empty()) {
                 auto &writer = engineAnalysisWriterFor(ctx, *engineSession, stickRoot);
                 for (const auto &[row, moved] : engineCues) {

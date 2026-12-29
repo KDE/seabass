@@ -490,6 +490,8 @@ struct SeabassWrite
 // writes for a track the baseline does not list, which are left out: a
 // track row needs more than a write knows. Before a track's cues become
 // the written set, what the write replaced is marked (replacedCues, #560).
+// Of cues moved with their grid (cuesMoved), one rekordbox had otherwise
+// than the record stays the record's, moved as Engine's was (#586).
 std::vector<std::string> recordSeabassWrites(RekordboxBaseline &baseline, const std::vector<SeabassWrite> &writes,
                                              const std::set<std::string> &cueKeysLeft);
 
