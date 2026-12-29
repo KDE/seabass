@@ -1761,12 +1761,13 @@ const std::string &SaveContext::hashOfCopy(Checkpoint &checkpoint)
 }
 
 infrastructure::ContentStamp::Since SaveContext::sinceNoted(const std::string &path, infrastructure::ContentStamp &before,
-                                                            const infrastructure::StickDatabaseStamp::File &now)
+                                                            const infrastructure::StickDatabaseStamp::File &now, bool theirsAlready)
 {
     using Since = infrastructure::ContentStamp::Since;
     auto is = now;
     if (is.sameAsFarAsRead(before.stamp)) {
-        const Since since = before.contentSince(pathFromUtf8(path), is, knownContent(path));
+        const infrastructure::ContentStamp::Known asItIs = [](const std::string &) { return std::nullopt; };
+        const Since since = before.contentSince(pathFromUtf8(path), is, theirsAlready ? asItIs : knownContent(path));
         if (since != Since::Changed) {
             return since;
         }
@@ -3286,7 +3287,10 @@ bool SaveContext::WaitWatch::compare(const std::function<bool(const Stamp &)> &w
     const auto differs = [this](Stamp &stamp) {
         const auto now = stampOf(stamp.path, stamp.head);
         const bool neverLooked = !now.looked && !stamp.before.stamp.looked;
-        const auto since = m_ctx.sinceNoted(stamp.path, stamp.before, now);
+        // One seen to be theirs in an earlier wait, and let go of in this one,
+        // is no news: the wait goes on, as one to move Seabass's own log away
+        // from it has to.
+        const auto since = m_ctx.sinceNoted(stamp.path, stamp.before, now, m_ctx.changedByOthers(stamp.path));
         if (stamp.before.mayBeWritten()) {
             noteMayBeChanged(stamp);
             return true;

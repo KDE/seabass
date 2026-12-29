@@ -1222,9 +1222,11 @@ private:
     bool m_undoCopyRetaking = false;
     void retakeUndoCopy();
     // Whether `path` still holds what it did at `before`, which takes over
-    // the time it has now where only that moved.
+    // the time it has now where only that moved. `theirsAlready`: known to be
+    // another program's, so once let go of its content is taken as it is.
     infrastructure::ContentStamp::Since sinceNoted(const std::string &path, infrastructure::ContentStamp &before,
-                                                   const infrastructure::StickDatabaseStamp::File &now);
+                                                   const infrastructure::StickDatabaseStamp::File &now,
+                                                   bool theirsAlready = false);
     // Whether `path`, stamped `before` and `now`, only has another time on
     // the same bytes: FAT rounds a time, and a program that closes a file
     // may set it. Told from the hash taken as the undo copy alongside began,
