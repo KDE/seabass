@@ -475,6 +475,9 @@ private:
     // waits while another program holds it. Else `why`, where there is more
     // to say than whyNotWritten() does.
     bool libraryAsLastSeen(const std::filesystem::path &target, std::string &why);
+    // The files of a library another program wrote right after `contents` was
+    // put at `target`, the library's own first; none where nothing was.
+    static std::vector<std::string> writtenSinceReplaced(const std::filesystem::path &target, const std::string &contents);
     // Why `target` was not written, asked right after.
     static Unwritten unwritten(const std::filesystem::path &target, const std::filesystem::path &recordDir);
     bool restoreCaught(const std::string &id, bool onlyChanged);

@@ -1483,6 +1483,31 @@ bool FilesystemBackupStore::libraryAsLastSeen(const fs::path &target, std::strin
     return may == MayReplace::Yes;
 }
 
+// What another program wrote since `contents` was put at `target`: the file
+// itself, by its size and first bytes, and for a database a log beside it.
+// settleForPutBack() left none with content there, so one that is there now
+// is theirs (#584). The library's file comes first.
+std::vector<std::string> FilesystemBackupStore::writtenSinceReplaced(const fs::path &target, const std::string &contents)
+{
+    const std::string file = pathToUtf8(target);
+    std::vector<std::string> theirs;
+    const auto now = infrastructure::StickDatabaseStamp::fileStamp(target, 100);
+    if (now.looked && (!now.present || now.size != contents.size() || (now.headRead && !contents.starts_with(now.head)))) {
+        theirs.push_back(file);
+    }
+    if (target.extension() == ".db") {
+        for (const char *log : {"-wal", "-journal"}) {
+            if (infrastructure::sidecarHasContent(pathFromUtf8(file + log))) {
+                if (theirs.empty()) {
+                    theirs.push_back(file);
+                }
+                theirs.push_back(file + log);
+            }
+        }
+    }
+    return theirs;
+}
+
 FilesystemBackupStore::Unwritten FilesystemBackupStore::unwritten(const fs::path &target, const fs::path &recordDir)
 {
     if (!recordStillThere(recordDir)) {
@@ -1601,12 +1626,28 @@ bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const 
             const std::chrono::system_clock::time_point asSystem{std::chrono::seconds(recorded)};
             fs::last_write_time(target, infrastructure::toFileClock(asSystem), timeEc);
         }
+        if (library) {
+            // At once, and before anything beside it is removed: what differs
+            // from here on is another program's work (#584). So is what was
+            // written since the replace; left open: a write in between that
+            // left the size and the first bytes, which every commit of
+            // SQLite's into the database itself changes.
+            m_libraryWatch->look(pathToUtf8(target), &contents);
+            const std::vector<std::string> theirs = writtenSinceReplaced(target, contents);
+            if (!theirs.empty() && recordStillThere(recordDir)) {
+                infrastructure::noteChangedByAnother(theirs);
+                m_lastRestoreUnwritten = unwritten(target, recordDir);
+                *failure = "put back " + pathToUtf8(target) + ", and another program wrote " + theirs.back() + " right after that";
+                return false;
+            }
+        }
         if (target.extension() == ".db") {
             // A database put back next to a -wal or -journal left by a
             // crash mid-save would have those frames replayed over it on
             // the next open: the restore silently undone, or worse, a
             // mix of two generations. The archive holds the state to go
             // back to; the sidecars belong to the state being abandoned.
+            bool journalWent = false;
             for (const char *sidecar : {"-wal", "-shm", "-journal"}) {
                 fs::path side = target;
                 side += sidecar;
@@ -1629,7 +1670,20 @@ bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const 
                 if (beforeRemovalHook()) {
                     beforeRemovalHook()(pathToUtf8(side));
                 }
-                if (!retryWhileOpen(pathToUtf8(side), [&] { return infrastructure::removeEntry(side, sidecarFailure); })) {
+                // Asked before every try: what another program wrote since the
+                // look above is in the log, or in the database (#584).
+                std::error_code sideEc;
+                const bool there = existsAsWindowsSaysIt(longPathSafe(side), sideEc) || sideEc;
+                journalWent = journalWent || (there && side.extension() == ".db-journal");
+                std::function<MayReplace()> asLastSeen;
+                if (library) {
+                    asLastSeen = [&] { return m_libraryWatch->mayReplace(pathToUtf8(target), sidecarFailure); };
+                }
+                if (there && !infrastructure::removeWhileOpen(pathToUtf8(side), sidecarFailure, asLastSeen)
+                    && recordStillThere(recordDir)) {
+                    if (lastReplaceFoundFileChanged()) {
+                        m_lastRestoreUnwritten = unwritten(target, recordDir);
+                    }
                     *failure = "restored " + pathToUtf8(target) + ", but " + pathToUtf8(side.filename())
                                + " beside it could not be removed" + lastReplaceNote() + ", and its contents would be replayed over the "
                                  "restored file: " + sidecarFailure;
@@ -1645,9 +1699,11 @@ bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const 
                     return false;
                 }
             }
-        }
-        if (library) {
-            m_libraryWatch->look(pathToUtf8(target), &contents);
+            if (library && journalWent) {
+                // One that SQLite had zeroed: the watch saw it, and it going
+                // is Seabass's own work.
+                m_libraryWatch->look(pathToUtf8(target), &contents);
+            }
         }
         // Said only now, with everything about this file done: its time
         // set back and, for a database, the old -wal, -shm and -journal
