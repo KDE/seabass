@@ -36,8 +36,10 @@
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "application/use_cases/vacuum_stick_backup.hpp"
 #include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/local/browsed_backup_root.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/rekordbox/anlz_byte_source.hpp"
+#include "infrastructure/rekordbox/anlz_source_for_root.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/stick_backup/archive_anlz_source.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
@@ -419,6 +421,11 @@ int main(int argc, char **argv)
         const std::string fromFolder = cueDigestOfRoot(fixturePioneer);
         assert(!fromFolder.empty());
         assert(cueDigestOfRoot(cache / "PIONEER") == fromFolder);
+        // Browsing keeps the archive open until the backup is closed. Closed here as the app does it: on a
+        // FAT32 or exFAT stick on Windows an open file's folder can not be removed at the end.
+        const auto browsed = seabass::infrastructure::local::browsedBackupArchive(cache);
+        assert(browsed && "the cache names the archive it was opened from");
+        seabass::infrastructure::rekordbox::forgetArchiveSource(seabass::pathToUtf8(*browsed));
         std::cout << "case 4 (browsing works, cues identical) OK\n";
     }
 
