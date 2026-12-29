@@ -11,8 +11,9 @@
 //   said, and picking the two by hand is refused.
 // - both files there, or neither: offered and saved as before.
 // - its file gone between the scan and the save: the save leaves the group.
-// - a row's number another song's by the save (#626): the same, and said.
-//   Library Health's Repair too.
+// - a row's number another song's by the save: the page's save is refused as
+//   a whole, the library changed since it was read (#627); the change by
+//   itself leaves the group, and says so (#626). Library Health's Repair too.
 
 #include <QCoreApplication>
 #include <QSignalSpy>
@@ -30,6 +31,7 @@
 #include <vector>
 
 #include "gui/cleanup_controller.hpp"
+#include "gui/edit/changes/cleanup_group_change.hpp"
 #include "gui/edit/changes/repair_issue_change.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
@@ -250,16 +252,38 @@ int main(int argc, char **argv)
     for (const char *id : {"1", "2"}) {
         const std::string what = std::string("row ") + id + (*id == '1' ? ", to be removed," : ", kept,") + " is another song now";
         const Stick stick = freshStick(scratch, fixture, std::string("RENUMBERED-") + id, true, true);
+        // From the page: the save sees that the library changed since the
+        // page read it (#627) and writes nothing at all.
         const QVariantMap summary = cleanUp(stick, what, false, [&] { renumber(stick, id); });
+        const QString error = summary.value(QStringLiteral("error")).toString();
+        check(error.contains(QStringLiteral("the Engine DJ library has changed on the stick since Seabass read it"))
+                  && summary.value(QStringLiteral("written")).toInt() == 0,
+              what + ": not saved: " + error.toStdString());
         check(stick.rows() == "1 2", what + ": both rows are left: " + stick.rows());
         check(stick.listed() == 0, what + ": no file is listed for deletion");
-        check(summary.value(QStringLiteral("error")).toString().isEmpty()
-                  && summary.value(QStringLiteral("skipped")).toInt() == 1
-                  && summary.value(QStringLiteral("written")).toInt() == 0,
-              what + ": left alone, not failed");
-        const QString said = summary.value(QStringLiteral("warning")).toString();
-        check(said.contains(QStringLiteral("\"Duplicate Song\" was not cleaned up")) && said.contains(QStringLiteral("choose anew")),
-              what + ": and said: " + said.toStdString());
+
+        // Past that look, the change asks each row itself.
+        const Stick later = freshStick(scratch, fixture, std::string("RENUMBERED-LATER-") + id, true, true);
+        CleanupController controller;
+        controller.scan(QStringLiteral("engine"), later.engine());
+        waitIdle(controller);
+        if (controller.plansModel()->plans().size() != 1) {
+            stop(what + ": the group is not offered: " + controller.errorMessage().toStdString());
+        }
+        const std::vector<std::shared_ptr<seabass::gui::PendingChange>> changes = {
+            std::make_shared<seabass::gui::CleanupGroupChange>(QStringLiteral("engine"), later.engine(),
+                                                               controller.plansModel()->plans().front(), 1)};
+        renumber(later, id);
+        seabass::application::CancellationToken token;
+        seabass::gui::SaveContext ctx(token, seabass::application::NullProgressReporter::instance(), {}, QString(), later.engine());
+        const auto result = seabass::gui::runSaveLoop(changes, ctx);
+        check(later.rows() == "1 2", what + ", asked by the change: both rows are left: " + later.rows());
+        check(later.listed() == 0, what + ", asked by the change: no file is listed for deletion");
+        check(result.error.isEmpty() && result.skippedIds.size() == 1 && result.appliedIds.isEmpty(),
+              what + ": left alone, not failed: " + result.error.toStdString());
+        check(result.warning.contains(QStringLiteral("\"Duplicate Song\" was not cleaned up"))
+                  && result.warning.contains(QStringLiteral("choose anew")),
+              what + ": and said: " + result.warning.toStdString());
     }
     // Library Health takes the broken row out by its number as well.
     for (const std::string id : {"", "1", "2"}) {

@@ -985,16 +985,21 @@ TestCase {
     }
 
     // Two rows staged; one's analysis file stops reading before the save.
-    // The summary counts that row skipped and the other written.
+    // The summary counts that row skipped and the other written. The file is
+    // damaged where the save does not look for a change; one it sees changed
+    // is the next test's.
     function test_aRowLeftAloneAtSaveTimeIsCountedSkipped() {
         const t = scannedCopy((stick) => stickFixture.plantCueTableRow(stick, -1, 3, 200000));
         verify(t.planted && t.planted.dat, "a second row was planted");
         compare(t.controller.cueTableRowCount, 2);
         t.controller.repairCueTables([]);
         compare(t.controller.cueTableStagedCount, 2);
-        verify(stickFixture.replaceFileInCopy(t.planted.dat, "not an analysis file"));
         const committed = testCase.fixtureRoot + "/rekordbox" + t.planted.dat.substring((t.stick + "/PIONEER").length);
-        verify(stickFixture.readText(committed) !== "not an analysis file", "the committed fixture is untouched");
+        const fixtureText = stickFixture.readText(committed);
+        verify(fixtureText.length > 0);
+        verify(stickFixture.damageUnseenInCopy(t.planted.dat));
+        verify(stickFixture.readText(t.planted.dat) !== fixtureText, "the copy is damaged");
+        compare(stickFixture.readText(committed), fixtureText, "the committed fixture is untouched");
         const summary = saveAndWait(t.session);
         compare(summary.error, "", JSON.stringify(summary));
         compare(summary.written, 1, JSON.stringify(summary));
@@ -1003,6 +1008,23 @@ TestCase {
         tryVerify(() => !t.controller.busy && t.controller.cueTablesChecked, 300000, "the rescan finishes");
         compare(t.controller.cueTableRowCount, 0);
         compare(t.controller.cueTableLeftAloneCount, 1, "the row whose file stopped reading is left alone");
+    }
+
+    // The same with a file the save sees changed since the page read it
+    // (#627): nothing is written, and both rows stay staged.
+    function test_anAnalysisFileChangedSinceTheScanStopsTheSave() {
+        const t = scannedCopy((stick) => stickFixture.plantCueTableRow(stick, -1, 3, 200000));
+        verify(t.planted && t.planted.dat, "a second row was planted");
+        t.controller.repairCueTables([]);
+        compare(t.controller.cueTableStagedCount, 2);
+        verify(stickFixture.replaceFileInCopy(t.planted.dat, "not an analysis file"));
+        const summary = saveAndWait(t.session);
+        verify(summary.error.indexOf("the cue points or beat grid of 1 track have changed on the stick since Seabass read it")
+               >= 0, JSON.stringify(summary));
+        compare(summary.written, 0, JSON.stringify(summary));
+        verify(t.session.pendingCount > 0, "still staged");
+        compare(t.controller.cueTableStagedCount, 2);
+        t.session.discard();
     }
 
     Component {

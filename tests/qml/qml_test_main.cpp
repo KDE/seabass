@@ -837,6 +837,28 @@ public:
         return writeText(file, text);
     }
 
+    // An analysis file of a stick copy that no longer reads, with the size,
+    // the time and the first 100 bytes it had: all a save compares to tell
+    // whether the file changed since it was read (StickReadMarks).
+    Q_INVOKABLE bool damageUnseenInCopy(const QString &file)
+    {
+        QFile in(file);
+        if (!in.open(QIODevice::ReadOnly)) {
+            return false;
+        }
+        QByteArray bytes = in.readAll();
+        const QDateTime written = in.fileTime(QFileDevice::FileModificationTime);
+        in.close();
+        if (bytes.size() <= 200) {
+            return false;
+        }
+        std::fill(bytes.begin() + 100, bytes.end(), '\xff');
+        QFile::remove(file);  // a hard link to the fixture, as above
+        QFile out(file);
+        return out.open(QIODevice::WriteOnly) && out.write(bytes) == bytes.size() && out.flush()
+            && out.setFileTime(written, QFileDevice::FileModificationTime);
+    }
+
     // WHALESHARK3's case on a stick copy: the entries of the playlist titled
     // `playlist` given `uuid` as their databaseUuid, a library their tracks
     // do not name as their origin, so a player cannot resolve them. Returns
