@@ -1241,6 +1241,36 @@ int main()
             check(since == ContentStamp::Since::CannotTell, "not looked at once nobody has it: can't tell, not Changed");
         }
 #endif
+        // Another program has it with no sharing at the first look, and lets
+        // go without a write. What it holds is nothing the caller knows. It
+        // may have been written before that only where its time is of this
+        // step: an old one would show it, and a failed save puts it back (#543).
+        for (const bool old : {true, false}) {
+            const Stick stick("held_at_the_first_look");
+            const auto time = fs::file_time_type::clock::now() - (old ? 1h : 0h);
+            infrastructure::fileTimeHooksForTesting() = {[&](const fs::path &path, fs::file_time_type real) {
+                return path == stick.db ? time : real;
+            }, {}};
+            bool open = true;
+            const auto has = [&](const std::string &path) { return open && pathFromUtf8(path) == stick.db; };
+            infrastructure::whoHasOpenForTesting() = [&](const std::string &path) -> std::optional<infrastructure::FileHolders> {
+                using infrastructure::FileHolders;
+                return has(path) ? FileHolders{FileHolders::Answer::Others, {{4242, "MsMpEng"}}} : FileHolders{FileHolders::Answer::Nobody, {}};
+            };
+            infrastructure::fileIsUnreadableForTesting() = has;
+            ContentStamp stamp = ContentStamp::of(stick.db);
+            const bool wasHeld = stamp.wasHeld();
+            open = false;
+            const auto notKnown = [](const std::string &) { return std::optional<bool>(false); };
+            const auto since = stamp.contentSince(stick.db, infrastructure::StickDatabaseStamp::fileStamp(stick.db, 100), notKnown);
+            infrastructure::fileIsUnreadableForTesting() = nullptr;
+            infrastructure::whoHasOpenForTesting() = nullptr;
+            infrastructure::fileTimeHooksForTesting() = {};
+            const std::string what = std::string("held at the first look, its time ") + (old ? "an hour old" : "of this step");
+            check(wasHeld, what + ": the precondition: it was held, and not read");
+            check(stamp.mayBeWritten() == !old && since == (old ? ContentStamp::Since::Same : ContentStamp::Since::CannotTell),
+                  what + (old ? ": not in doubt" : ": in doubt"));
+        }
         for (const When when : {When::AfterALook, When::BeforeAQuestion}) {
             const Stick stick("let_go_between_stamp");
             const std::string theirs = oneByteOther(stick);
