@@ -524,6 +524,26 @@ int main(int argc, char **argv)
                    what + ": Engine's playlist is not told as empty");
         }
         damage.putBack();
+        // Nor do the names of A's Engine playlists: the same.
+        if (onA) {
+            testing::UnreadEnginePlaylists names(a.db, /*namesToo=*/true);
+            for (const char *picked : {"rekordbox", "onelibrary", "engine"}) {
+                PlaylistExportRequest from = request;
+                from.sourceFormat = picked;
+                const PreparedPlaylistExport one = prepare(from, b);
+                const bool goesOn = from.sourceFormat != "engine";
+                expect(one.refusal.empty() == goesOn && one.rows.size() == (goesOn ? 4u : 0u),
+                       std::string("A's Engine playlists have no names either, picked in ") + picked
+                           + (goesOn ? ": goes on, not \"" : ": refused, not \"") + one.refusal + "\"");
+                expect(std::any_of(one.warnings.begin(), one.warnings.end(),
+                                   [](const std::string &warning) {
+                                       return warning.find("was not compared with Engine DJ's version") != std::string::npos;
+                                   })
+                           == goesOn,
+                       std::string("A's Engine playlists have no names either, said where it goes on, picked in ") + picked);
+            }
+            names.putBack();
+        }
         const PreparedPlaylistExport again = prepare(request, b);
         expect(again.refusal.empty() && again.rows.size() == 4,
                which + "'s Engine playlists read again: prepared, not \"" + again.refusal + "\"");

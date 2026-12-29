@@ -1005,6 +1005,9 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     std::vector<std::pair<std::string, std::vector<PlaylistPathsRead::Node>>> nodesBy;
     for (const std::string &format : source.catalogs.present()) {
         PlaylistPathsRead read = playlistPathsIn(format, catalogPathForFormat(sourceLibrary, format));
+        if (!read.error.empty() && engineNotCompared && format == "engine") {
+            continue;  // nor do the names of Engine's playlists: said above
+        }
         if (!read.error.empty()) {
             prepared.refusal = "This stick's playlists could not be read in " + domain::catalogDisplayName(format)
                                + " (" + read.error + "), so its playlist cannot be exported with any confidence.";
