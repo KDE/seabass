@@ -283,6 +283,34 @@ TestCase {
         compare(calls(t), "remove 1 from Held Playlist");
     }
 
+    // A Mac laptop's "delete" key sends Backspace: there it does what Delete
+    // does, with the same guards. Elsewhere it does nothing in the list.
+    function test_backspaceOnAMacOnly() {
+        const t = makePage(true);
+        realAppSettings.deleteKeyAction = "remove";
+        const keys = findChild(t.page, "trackSelectionKeys");
+        compare(keys.backspaceDeletes, Qt.platform.os === "osx");
+        keys.backspaceDeletes = false;
+        clickRow(t, 1);
+        keyClick(Qt.Key_Backspace);
+        compare(calls(t), "", "no function elsewhere");
+        keys.backspaceDeletes = true;
+        keyClick(Qt.Key_Backspace);
+        compare(calls(t), "remove 1 from Held Playlist");
+        const held = {key: Qt.Key_Backspace, modifiers: Qt.NoModifier, isAutoRepeat: true, accepted: false};
+        keys.press(held);
+        compare(held.accepted, true);
+        compare(calls(t), "remove 1 from Held Playlist", "held down it counts once");
+        const field = createTemporaryObject(fieldComponent, t.list.itemAtIndex(1), {width: 80, readOnly: true});
+        field.forceActiveFocus();
+        tryCompare(field, "activeFocus", true);
+        keyClick(Qt.Key_Backspace);
+        t.page.openSearch();
+        tryCompare(findChild(t.page, "searchField"), "activeFocus", true);
+        keyClick(Qt.Key_Backspace);
+        compare(calls(t), "remove 1 from Held Playlist", "not while text is typed");
+    }
+
     Component {
         id: fieldComponent
         TextField { text: "" }

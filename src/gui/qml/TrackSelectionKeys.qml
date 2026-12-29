@@ -29,6 +29,10 @@ Item {
     // passes.
     property int followDelay: 150
 
+    // A Mac laptop's "delete" key sends Backspace, and has no other without
+    // fn. A property for the tests.
+    property bool backspaceDeletes: Qt.platform.os === "osx"
+
     // The details, where they are open, are to show the selected track.
     signal followRequested()
     signal detailsRequested(string sourceId)
@@ -179,7 +183,7 @@ Item {
         if ((event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) !== 0 || root.list.count === 0) {
             return;
         }
-        if (event.key === Qt.Key_Delete) {
+        if (event.key === Qt.Key_Delete || (root.backspaceDeletes && event.key === Qt.Key_Backspace)) {
             if ((event.modifiers & Qt.ShiftModifier) !== 0 || root.tracks.selectedCount === 0 || root.typing()) {
                 return;
             }
