@@ -24,6 +24,8 @@
 //           levelled, as every save with both catalogs leaves it) and the
 //           record back at 40, the 24 rows again. Saved again: the same
 //           m.db as the first save, row for row, but the write times.
+//           And one row of the 24 alone, the others only unticked: the next
+//           analysis has the other 23 again (#570).
 // insync    The libraries match (#97). With the record at 128: nothing to
 //           stage or save, Stage Selected not offered, nothing staged by
 //           a press. Without a record: "Remember this export" records
@@ -787,6 +789,47 @@ void testProposal()
     // the rows settle it, never a bare Remember this export.
     assert(!controller.canRememberExport());
     std::cout << "proposal: export 128 against the record at 40 is R3b-proposal-final.txt's 24 rows OK\n";
+}
+
+// #570: what a save leaves unticked, with no word on it, is offered again as
+// it was, whatever it would write.
+void testOneOfTheRows()
+{
+    const auto stick = makeStick("t73_one_row", "m-before-R3.db", "rekordbox-baseline-export40.tsv.gz");
+    RekordboxExportSyncController controller;
+    analyze(controller, stick);
+    assertGoldenProposal(controller);
+    const auto untick = [&controller] {
+        for (const char *section : {"playlists", "tracksToAdd", "tracksToRemove", "membership", "metadataToEngine"}) {
+            controller.setSectionIncluded(QString::fromLatin1(section), false);
+        }
+        assert(controller.checkedCount() == 0);
+    };
+    untick();
+    auto want = listed(controller);
+    int rating = -1;
+    const auto &rows = controller.rows()->rows();
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        if (rows[i].kind == QLatin1String("rating")) {
+            rating = static_cast<int>(i);
+        }
+    }
+    assert(rating >= 0);
+    controller.setIncluded(rating, true);
+    assert(controller.checkedCount() == 1);
+    controller.stageSelected();
+    assert(controller.errorMessage().isEmpty());
+    const QVariantMap summary = waitForSave(sessionOf(stick), controller, false);
+    assert(summary.value("written").toInt() == 1 && summary.value("total").toInt() == 1);
+    assert(controller.baselineSequence() == 128 && controller.keptOutCount() == 0);
+    const auto written = std::find_if(want.begin(), want.end(),
+                                      [](const std::string &line) { return line.find("rating") != std::string::npos; });
+    assert(written != want.end());
+    want.erase(written);
+    assert(want.size() == 23);
+    untick();
+    assert(sameList(want, listed(controller)));
+    std::cout << "save: one of the 24 rows saved, the other 23 offered again OK\n";
 }
 
 // #559: the same export against the record at 40 as a Seabass before #559
@@ -7537,6 +7580,7 @@ int main(int argc, char **argv)
         testSeabassAddedChain();
     } else if (which == "save") {
         testSaveUndoSave();
+        testOneOfTheRows();
     } else if (which == "insync") {
         testInSync();
     } else if (which == "replay") {

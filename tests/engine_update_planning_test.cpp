@@ -5607,6 +5607,47 @@ int main()
     }
     std::cout << "a track only rekordbox has in a playlist that may be renamed is not lost by the answer (#597) OK\n";
 
+    // Nor another order there (#570): no record says whose it is, so it is
+    // offered after the rename, unticked, until it is ticked and saved.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"New", 0}}), rb("2", "Music/B.mp3", {{"New", 1}}),
+                       rb("3", "Music/C.mp3", {{"New", 2}})};
+        w.engine = {en("e1", "Music/A.mp3", {{"Old", 2}}), en("e2", "Music/B.mp3", {{"Old", 0}}),
+                    en("e3", "Music/C.mp3", {{"Old", 1}})};
+        w.rekordboxPlaylists = {{"New", false, 3}};
+        w.enginePlaylists = {{"Old", false, 4}};
+        w.importKey = {{"e1", 1}, {"e2", 1}, {"e3", 1}};
+        const auto asked = plan(w, std::nullopt);
+        const auto first = answered(asked, "playlist:3", true);
+        World saved = w;
+        apply(saved, first);
+        auto record = recordAfterSave(RekordboxBaseline{}, w, first);
+        settleLeftOpen(record, nullptr, askedWithoutRecord(asked), {"playlist:3"}, {}, {});
+        for (int sync = 0; sync < 2; ++sync) {
+            const auto next = plan(saved, record);
+            for (const auto &kept : next.engineOwnKept) {
+                std::cerr << "FAIL (#570, order after a rename): " << kept.header.key << " \"" << kept.header.reasonText
+                          << "\"\n";
+            }
+            assert(next.engineOwnKept.empty() && next.conflicts.empty() && !next.membership.empty());
+            for (const auto &edit : next.membership) {
+                assert(edit.header.key == orderItemKey(3) && !edit.header.checkedByDefault);
+                assert(edit.header.reason == EngineUpdateReason::NoBaselineOrder);
+            }
+            // Saved beside something else: as open as before.
+            auto again = recordAfterSave(record, saved, next);
+            settleLeftOpen(again, &record, askedWithoutRecord(next), {}, {}, next.leftOpenSettled);
+            record = std::move(again);
+        }
+        // The same order on both sides asks for nothing beside the rename.
+        w.engine[0].playlists = {{"Old", 0}};
+        w.engine[1].playlists = {{"Old", 1}};
+        w.engine[2].playlists = {{"Old", 2}};
+        assert(askedWithoutRecord(plan(w, std::nullopt)) == std::set<std::string>{"playlist:3"});
+    }
+    std::cout << "another order in a playlist that was renamed is offered, unticked (#570) OK\n";
+
     // An Engine path two playlists share is a conflict, nothing edited.
     {
         World w;
