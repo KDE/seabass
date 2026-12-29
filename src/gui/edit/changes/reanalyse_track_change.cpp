@@ -26,6 +26,7 @@
 #include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/changes/edited_file.hpp"
 #include "gui/edit/changes/kept_analysis_save.hpp"
+#include "gui/edit/changes/track_rows.hpp"
 #include "gui/edit/damaged_audio.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
 #include "gui/edit/format_write_session.hpp"
@@ -67,7 +68,7 @@ std::string exportPdbUnder(const std::string &pioneerRoot)
     return pathToUtf8(pathFromUtf8(pioneerRoot) / "rekordbox" / "export.pdb");
 }
 
-bool isFile(const std::string &path)
+bool isRegularFile(const std::string &path)
 {
     std::error_code ec;
     // Prefixed, since Windows calls a file past MAX_PATH not there.
@@ -399,6 +400,9 @@ struct ReanalysisNotes
     // The tracks left alone whose rows name other analysis files than the
     // ones their original was kept from.
     std::map<QString, bool> filesMoved;
+    // Those of them whose rows do because Library Health put an accent right
+    // in the name, which DeviceLibrary can't take (#617).
+    std::map<QString, bool> accentPutRight;
     // The tracks left alone whose export.pdb rows a change earlier in the
     // save added or took away, and those a row of which names an analysis
     // file that was not the track's when it was analysed.
@@ -534,6 +538,20 @@ ReanalysisNotes &saveNotesOf(SaveContext &ctx)
                                             "them), and Seabass leaves them alone. Removing the kept originals in Free "
                                             "Up Space lets Seabass analyse them again; that discards the originals "
                                             "Seabass kept.")
+                                 .arg(n));
+            }
+            if (const int n = skipped(notes->accentPutRight); n > 0) {
+                ctx.addSummaryNote(
+                    n == 1 ? QStringLiteral("One track was not analysed again, so that the original Seabass kept of it can "
+                                            "still go back: Library Health put an accent in its name right, and "
+                                            "DeviceLibrary, which can't take that name, keeps the old one and the old "
+                                            "analysis files. The original stays kept. Undoing the save that put the name "
+                                            "right brings the way back.")
+                           : QStringLiteral("%1 tracks were not analysed again, so that the originals Seabass kept of them "
+                                            "can still go back: Library Health put an accent in their names right, and "
+                                            "DeviceLibrary, which can't take those names, keeps the old ones and the old "
+                                            "analysis files. The originals stay kept. Undoing the save that put the names "
+                                            "right brings the way back.")
                                  .arg(n));
             }
             if (const int n = skipped(notes->rowsChanged); n > 0) {
@@ -1237,7 +1255,7 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
     const bool toOneLibrary = libraryTakesIt.count(QStringLiteral("onelibrary")) > 0
                               && libraryTakesIt[QStringLiteral("onelibrary")];
     const bool hasEngine = !m_enginePath.isEmpty()
-                           && isFile(FormatWriteSession::databaseFileFor("engine", m_enginePath.toStdString()));
+                           && isRegularFile(FormatWriteSession::databaseFileFor("engine", m_enginePath.toStdString()));
     auto &catalogs = LibraryCatalogCache::instance();
     // For the analysis ledger: the grids the libraries are left with, and
     // whether a row took the analyser's key.
@@ -1414,7 +1432,7 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
             saveNotesOf(ctx).undeclaredFile[id()] = true;
             return ChangeOutcome::skip();
         };
-        if (!pioneer.empty() && isFile(exportPdbUnder(pioneer))) {
+        if (!pioneer.empty() && isRegularFile(exportPdbUnder(pioneer))) {
             const auto &byFile = ctx.sharedForWholeSave<PdbRowsByFile>(
                 "track-reanalysis:pdb-rows:" + application::normalizedPathKey(pioneer),
                 [&]() { return std::make_unique<PdbRowsByFile>(exportPdbUnder(pioneer)); });
@@ -1445,7 +1463,7 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                     RowCues row{std::to_string(id), {}, false, analyzePath.value_or(std::string())};
                     if (analyzePath && !analyzePath->empty()) {
                         for (const std::string &file : anlzFilesOf(*analyzePath)) {
-                            if (isFile(file) && declaredFiles.count(application::normalizedPathKey(file)) == 0) {
+                            if (isRegularFile(file) && declaredFiles.count(application::normalizedPathKey(file)) == 0) {
                                 return undeclared(*analyzePath);
                             }
                         }
@@ -1946,7 +1964,7 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                 ownContentIds.push_back(std::stoll(row.sourceId));
             }
             const infrastructure::rekordbox::PdbRowWriter *pdb = pdbRows ? &*pdbRows : nullptr;
-            if (!pdb && isFile(exportPdbUnder(pioneer))) {
+            if (!pdb && isRegularFile(exportPdbUnder(pioneer))) {
                 pdb = &ctx.sharedForWholeSave<PdbRowsByFile>(
                               "track-reanalysis:pdb-rows:" + application::normalizedPathKey(pioneer),
                               [&]() { return std::make_unique<PdbRowsByFile>(exportPdbUnder(pioneer)); })
@@ -2018,15 +2036,51 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
             };
             // With an original kept, the files about to be written are the
             // ones it was kept from: rows that name others now (a new
-            // export moved them) would leave the kept original with no way
+            // export moved them, or an accent put right in the name moved
+            // OneLibrary's alone) would leave the kept original with no way
             // back once they are written.
             if (kept) {
                 std::set<std::string> keptPaths;
                 for (const auto &set : kept->files) {
                     keptPaths.insert(application::normalizedPathKey(set.datPath));
                 }
+                // DeviceLibrary's row names a kept file, and has the song
+                // under another spelling than OneLibrary's, which names
+                // another file (#617). A new export gives both one name.
+                const auto accentPutRight = [&] {
+                    const auto namesOf = [&](const char *library, const std::vector<RowCues> &rows, bool ofKept) {
+                        std::set<std::string> ids;
+                        for (const RowCues &row : rows) {
+                            if (!row.analysisFile.empty()
+                                && (keptPaths.count(application::normalizedPathKey(row.analysisFile)) > 0) == ofKept) {
+                                ids.insert(row.sourceId);
+                            }
+                        }
+                        std::set<std::string> names;
+                        if (!ids.empty()) {
+                            for (const auto &[rowId, file] : filesNamedNow(ctx, library, pioneer)) {
+                                if (ids.count(std::to_string(rowId)) > 0) {
+                                    names.insert(file);
+                                }
+                            }
+                        }
+                        return names;
+                    };
+                    const std::set<std::string> old = namesOf("rekordbox", deviceLibraryRows, true);
+                    const std::set<std::string> now = old.empty() ? old : namesOf("onelibrary", oneLibraryRows, false);
+                    return !now.empty()
+                           && std::none_of(now.begin(), now.end(), [&](const std::string &name) { return old.count(name) > 0; });
+                };
                 for (const MergedFiles &m : toWrite) {
                     if (keptPaths.count(application::normalizedPathKey(m.datPath)) == 0) {
+                        if (accentPutRight()) {
+                            leftAlone("left as it is, nothing written: OneLibrary has its name with an accent put right "
+                                      "and names " + m.datPath + ", DeviceLibrary keeps the old name and the files "
+                                      "Seabass kept its original from, and writing both would leave the kept original "
+                                      "with no way back; undoing the save that put the name right brings it back");
+                            saveNotesOf(ctx).accentPutRight[id()] = true;
+                            return ChangeOutcome::skip();
+                        }
                         leftAlone("left as it is, nothing written: its rows name other analysis files now (" + m.datPath
                                   + ") than the ones Seabass kept its original from (a new export moved them), and "
                                     "writing them would leave the kept original with no way back; removing the kept "

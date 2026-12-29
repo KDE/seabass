@@ -125,7 +125,8 @@ from day one.
   file it writes (DeviceLibrary's and OneLibrary's rows may name two),
   each against its own kept original, and leaves the track alone when
   its rows name other analysis files than the ones the original was kept
-  from (a new export moved them): written, the kept original would have
+  from (a new export moved them, or Library Health put an accent right
+  that DeviceLibrary can't take): written, the kept original would have
   no way back. A track is left as it is, with the reason in the log and
   the save's summary, when its audio file's size cannot be read or is not
   the size it was analysed at, when the analysis ledger cannot be read

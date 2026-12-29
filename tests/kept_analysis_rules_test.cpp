@@ -111,7 +111,8 @@
 //     was kept from.
 // 30. An accent put right in OneLibrary alone, as export.pdb can't take
 //     the name (#617): the original can't be restored then. The summary
-//     and Restore say so and what to do, and after Undo it goes back. Not
+//     and Restore say so and what to do, and after Undo it goes back.
+//     Analyse again leaves the songs alone, for that reason. Not
 //     on a Mac, where the two spellings are one file.
 //
 // KEPT_RULES_CASE=<n>[,<n>...] runs those cases alone, after the import of
@@ -2311,7 +2312,8 @@ int main(int argc, char **argv)
         require(bytesOf(c) == cBefore && bytesOf(a) == aBefore,
                 "23: rows naming files the original was not kept from: nothing written");
         require(summary.value("notes").toString().contains(QStringLiteral(
-                    "its rows name other analysis files than the ones Seabass kept its original from")),
+                    "its rows name other analysis files than the ones Seabass kept its original from (a new export moved them)"))
+                    && !summary.value("notes").toString().contains(QStringLiteral("Library Health")),
                 "23: and the summary says why: " + summary.value("notes").toString().toStdString());
         // Restore leaves it out before it is staged, with the true reason.
         {
@@ -2923,6 +2925,61 @@ int main(int argc, char **argv)
                         "30: after Undo the original of " + name + " goes back, ." + extension + ": " + restoredNotes);
             }
             require(!fs::exists(keptFile(keyOf(name))), "30: the kept original did its work");
+        }
+
+        // Analyse again after such a repair. It goes by the name of the first
+        // library that lists the song, which no file here opens by where that
+        // is DeviceLibrary, so the playlist there loses the songs one by one.
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            fs::rename(onStick / pathFromUtf8(stored[i]), onStick / pathFromUtf8(names[i]));
+        }
+        invalidate();
+        analyseAgainStaged(QStringLiteral("Accent"), "30: Analyse again once more");
+        savedClean("30: Analyse again once more");
+        invalidate();
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            kept[names[i]] = bytesOf(keptFile(keyOf(names[i])));
+            require(!kept[names[i]].empty(), "30: the original of " + names[i] + " is kept again");
+            fs::rename(onStick / pathFromUtf8(names[i]), onStick / pathFromUtf8(stored[i]));
+        }
+        invalidate();
+        putRight(2, "30: both put right again");
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            const std::string what = "30: Analyse again of " + std::to_string(i + 1) + " with the name put right";
+            {
+                infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(stick.pioneer / "rekordbox" / "export.pdb"));
+                const std::uint32_t id = pdbId(names[i]);
+                for (const std::uint32_t list : rows.playlistsHolding(id)) {
+                    rows.removePlaylistEntries(list, {id});
+                }
+                require(rows.commit(), what + ": out of DeviceLibrary's playlist");
+            }
+            invalidate();
+            std::map<fs::path, std::string> analyses;
+            for (std::size_t j = 0; j < names.size(); ++j) {
+                for (const std::string &dat : {pdbRow(names[j]).analysisFile, oneLibraryRow(stored[j]).analysisFile}) {
+                    const fs::path file = stick.root / pathFromUtf8(dat.substr(1));
+                    analyses[file] = bytesOf(file);
+                }
+            }
+            require(analyses.size() == 4, what + ": each song's rows name two analyses");
+            const QVariantMap result = analyseAgainStaged(QStringLiteral("Accent"), what);
+            require(result.value("analysed").toInt() == static_cast<int>(i) + 1, what + ": as many are staged");
+            const std::string told = savedClean(what).value("notes").toString().toStdString();
+            invalidate();
+            require(told.find(i == 0 ? "One track was not analysed again, so that the original Seabass kept"
+                                     : "2 tracks were not analysed again, so that the originals Seabass kept")
+                            != std::string::npos
+                        && times(told, "Library Health put an accent in") == 1 && times(told, "Undoing the save that put the name") == 1,
+                    what + ": the summary says why and what helps: " + told);
+            require(told.find("new export") == std::string::npos && told.find("Free Up Space") == std::string::npos,
+                    what + ": and blames no export, nor offers to remove the original: " + told);
+            for (const auto &[file, bytes] : analyses) {
+                require(bytesOf(file) == bytes, what + ": nothing is written to " + pathToUtf8(file));
+            }
+            for (const std::string &name : names) {
+                require(bytesOf(keptFile(keyOf(name))) == kept[name], what + ": the original stays kept");
+            }
         }
         std::cout << "case 30 (a name put right in one library alone: said, and Undo brings the way back) OK\n";
     }
