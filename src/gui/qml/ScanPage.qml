@@ -7875,12 +7875,6 @@ Page {
                     Layout.fillWidth: true
                     visible: root.browseTier >= 1
                 }
-                TableHeaderLabel {
-                    objectName: "headerCell_folderPlaylist"
-                    label: "Playlist"
-                    visible: root.playlistColumnShown && root.browseTier >= 2
-                    Layout.preferredWidth: root.folderColumnWidth
-                }
                 // Out of the Title column's fill, so the columns after it
                 // stay where the rows have them. Says why the Cues column
                 // below is empty for now; the list itself is usable.
@@ -7891,6 +7885,12 @@ Page {
                     text: "Reading cues..."
                     color: Theme.textMuted
                     font.pointSize: Theme.fontTiny
+                }
+                TableHeaderLabel {
+                    objectName: "headerCell_folderPlaylist"
+                    label: "Playlist"
+                    visible: root.playlistColumnShown && root.browseTier >= 2
+                    Layout.preferredWidth: root.folderColumnWidth
                 }
                 // The widths are the row delegate's own, column for column.
                 Repeater {
@@ -8903,6 +8903,17 @@ Page {
                             }
                         }
 
+                        // A folder's list: the first playlist the track is in,
+                        // and how many more.
+                        Label {
+                            textFormat: Text.PlainText
+                            objectName: "rowCell_folderPlaylist"
+                            visible: root.playlistColumnShown && root.browseTier >= 2
+                            text: folderPlaylist
+                            elide: Text.ElideRight
+                            color: trackDelegate.mutedInk
+                            Layout.preferredWidth: root.folderColumnWidth
+                        }
                         KeyBadge {
                             objectName: "rowCell_key"
                             visible: root.browseTier >= 2
@@ -8917,17 +8928,6 @@ Page {
                             visible: root.browseTier >= 2
                             text: root.formatBpm(bpm)
                             Layout.preferredWidth: root.bpmColumnWidth
-                        }
-                        // A folder's list: the first playlist the track is in,
-                        // and how many more.
-                        Label {
-                            textFormat: Text.PlainText
-                            objectName: "rowCell_folderPlaylist"
-                            visible: root.playlistColumnShown && root.browseTier >= 2
-                            text: folderPlaylist
-                            elide: Text.ElideRight
-                            color: trackDelegate.mutedInk
-                            Layout.preferredWidth: root.folderColumnWidth
                         }
                         Label {
                             textFormat: Text.PlainText

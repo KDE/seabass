@@ -71,6 +71,7 @@ TestCase {
     }
 
     function cleanup() {
+        realAppSettings.showPlayCount = false;
         browseFixture.releaseCues();
         browseFixture.restore();
     }
@@ -293,6 +294,59 @@ TestCase {
         verify(empty.visible);
         verify(empty.text.indexOf("No tracks under this folder") === 0, empty.text);
         compare(findChild(page, "trackListView").count, 0);
+    }
+
+    // Every header stands over its own cell, the Playlist column among them,
+    // with the Plays column off and on.
+    readonly property var columns: [
+        ["headerCell_artwork", "rowCell_artwork"],
+        ["sortHeader_title", "rowCell_title"],
+        ["headerCell_folderPlaylist", "rowCell_folderPlaylist"],
+        ["sortHeader_key", "rowCell_key"],
+        ["sortHeader_bpm", "rowCell_bpm"],
+        ["sortHeader_duration", "rowCell_duration"],
+        ["sortHeader_cues", "cueCountLabel"],
+        ["sortHeader_plays", "rowCell_plays"],
+        ["headerCell_actions", "trackRowMenuButton"],
+        ["headerCell_details", "trackRowDetailsButton"]]
+    function test_pageHeadersStandOverTheirCells_data() {
+        return [{tag: "without Plays", plays: false, count: 9}, {tag: "with Plays", plays: true, count: 10}];
+    }
+    function test_pageHeadersStandOverTheirCells(data) {
+        realAppSettings.showPlayCount = data.plays;
+        const page = makePage();
+        page.width = 1500;
+        pickFolder(page, "Sets");
+        pressShowAll(page);
+        const list = findChild(page, "trackListView");
+        tryCompare(list, "count", 6);
+        compare(page.browseTier, 2, "room for all columns");
+        verify(waitForPolish(page.Window.window), "laid out");
+        waitForRendering(page);
+        const row = list.itemAtIndex(0);
+        verify(row !== null);
+        let before = -1;
+        for (const column of testCase.columns) {
+            const head = findChild(page, column[0]);
+            const cell = findChild(row, column[1]);
+            verify(cell !== null, column[1]);
+            if (head === null) {
+                compare(column[0], "sortHeader_plays", "only Plays can be without a header");
+                compare(cell.visible, false, column[1]);
+                continue;
+            }
+            compare(head.visible, true, column[0]);
+            compare(cell.visible, true, column[1]);
+            const at = Math.round(head.mapToItem(page, 0, 0).x);
+            compare(Math.round(cell.mapToItem(page, 0, 0).x), at, column[1] + " starts under its header");
+            compare(Math.round(cell.width), Math.round(head.width), column[1] + " is as wide as its header");
+            verify(at > before, column[0] + " comes after the one before");
+            before = at;
+        }
+        // No header the list above does not know.
+        const shown = Array.from(findChild(page, "headerCell_artwork").parent.children)
+            .filter(item => item.visible && item.width > 0);
+        compare(shown.length, data.count);
     }
 
     function test_pageBadgeTooltipText() {
