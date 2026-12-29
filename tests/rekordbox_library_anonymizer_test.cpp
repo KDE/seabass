@@ -1102,6 +1102,16 @@ int main()
         swap("\x0f" "Orange", "\x0f" "Sunset");
         swap("\x09" "Red", "\x09" "Zoe");
         swap("\x09" "Abm", "\x09" "Zed");
+        // A history the player recorded, renamed.
+        swap("\x19" "HISTORY 003", "\x19" "Wintersport");
+        // The last colour with a long name, in two bytes a letter. Its table
+        // has room behind it; what follows is a leftover, to be cleared.
+        const std::string lastColour = "\x0f" "Purple";
+        const std::size_t colourAt = bytes.find(lastColour);
+        assert(colourAt != std::string::npos);
+        const std::string longName = std::string("\x90\x14\0\0", 4) + std::string("M\0i\0n\0t\0g\0r\0u\0n\0", 16);
+        assert(bytes.substr(colourAt + lastColour.size(), longName.size() + 8) == std::string(longName.size() + 8, '\0'));
+        bytes.replace(colourAt, longName.size() + 8, longName + "Oldcolor");
         const std::size_t lastKey = swap("\x09" "10A", "\x09" "10A");
         const std::string leftover = "Leftoverword";
         assert(bytes.substr(lastKey + 40, leftover.size()) == std::string(leftover.size(), '\0'));
@@ -1114,7 +1124,7 @@ int main()
         const fs::path src = root / "own-words-source";
         const fs::path dst = root / "own-words-dest";
         writeFile(src / "rekordbox" / "export.pdb", bytes);
-        const std::vector<std::string> planted = {"key.name", "color.name", "track.masterContentId"};
+        const std::vector<std::string> planted = {"key.name", "color.name", "history.name", "track.masterContentId"};
         assert(exportPdbFieldsWithOtherTexts(seabass::pathToUtf8(src / "rekordbox" / "export.pdb")) == planted);
 
         const auto result = anonymizeRekordboxLibrary(seabass::pathToUtf8(src), seabass::pathToUtf8(dst));
@@ -1125,20 +1135,25 @@ int main()
             std::ifstream in(exported, std::ios::binary);
             after.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
         }
-        for (const std::string &word : {std::string("Sunset"), std::string("\x09" "Zoe"), std::string("\x09" "Zed"), leftover}) {
+        for (const std::string &word : {std::string("Sunset"), std::string("\x09" "Zoe"), std::string("\x09" "Zed"), leftover,
+                                        std::string("Wintersport"), std::string("Oldcolor"), std::string("M\0i\0n\0t", 7)}) {
             assert(after.find(word) == std::string::npos && "a word of the person's own is gone");
         }
         int keys = 0;
         int colours = 0;
         int replaced = 0;
-        for (const KeyOrColourName &row : keyAndColourNames(after)) {
+        for (const UsualName &row : usualNames(after)) {
             assert(row.name.has_value());
-            ++(row.isKey ? keys : colours);
-            const bool ours = row.name->rfind(row.isKey ? "Key" : "Col", 0) == 0;
-            replaced += ours ? 1 : 0;
+            if (row.kind == UsualName::Kind::History) {
+                assert(*row.name == "History 000");
+                continue;
+            }
+            const bool isKey = row.kind == UsualName::Kind::Key;
+            ++(isKey ? keys : colours);
+            replaced += row.name->rfind(isKey ? "Key" : "Col", 0) == 0 ? 1 : 0;
         }
         assert(keys == 31 && colours == 8 && "no row is lost");
-        assert(replaced == 3 && "the usual names stay as they are");
+        assert(replaced == 4 && "the usual names stay as they are");
         const auto numbers = trackLibraryNumbers(after);
         assert(numbers.size() == before.size());
         for (std::size_t i = 0; i < numbers.size(); ++i) {
@@ -1146,7 +1161,19 @@ int main()
             assert(numbers[i].number == (i == 1 ? 0 : numbers[i].trackId));
         }
         assert(exportPdbFieldsWithOtherTexts(seabass::pathToUtf8(exported)).empty());
-        std::cout << "case 22 (own key and colour names, and rekordbox's own track numbers, are replaced) OK\n";
+
+        // A name of a kind nobody knows is not written over: the export is
+        // refused, and says so.
+        std::string unknownKind = bytes;
+        const std::size_t kindAt = unknownKind.find("\x19" "Wintersport");
+        assert(kindAt != std::string::npos);
+        unknownKind[kindAt] = '\x20';
+        const fs::path oddSrc = root / "odd-name-source";
+        writeFile(oddSrc / "rekordbox" / "export.pdb", unknownKind);
+        const auto odd = anonymizeRekordboxLibrary(seabass::pathToUtf8(oddSrc), seabass::pathToUtf8(root / "odd-name-dest"));
+        assert(std::any_of(odd.rowsNotAnonymized.begin(), odd.rowsNotAnonymized.end(),
+                           [](const std::string &r) { return r.find("history row") != std::string::npos; }));
+        std::cout << "case 22 (own key, colour and history names, and rekordbox's own track numbers, are replaced) OK\n";
     }
 
     std::cout << "all cases passed\n";

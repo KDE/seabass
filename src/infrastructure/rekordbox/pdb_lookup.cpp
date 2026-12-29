@@ -400,11 +400,13 @@ void forEachPresentRow(const std::string &exportPdbBytes, Wanted wanted, Visit v
     }
 }
 
-// Not sqlText() alone: it says "" for a kind of text it does not know.
+// Not sqlText() alone: it says "" for a kind of text it does not know. The
+// parser takes every kind but two for a short text, whose kind is odd.
 std::optional<std::string> textIfReadable(Pdb::device_sql_string_t *text)
 {
     auto *body = text ? text->body() : nullptr;
-    if (dynamic_cast<Pdb::device_sql_short_ascii_t *>(body) || dynamic_cast<Pdb::device_sql_long_ascii_t *>(body)
+    const bool isShort = dynamic_cast<Pdb::device_sql_short_ascii_t *>(body) && (text->length_and_kind() & 1) != 0;
+    if (isShort || dynamic_cast<Pdb::device_sql_long_ascii_t *>(body)
         || dynamic_cast<Pdb::device_sql_long_utf16le_t *>(body)) {
         return sqlText(text);
     }
@@ -413,21 +415,28 @@ std::optional<std::string> textIfReadable(Pdb::device_sql_string_t *text)
 
 }  // namespace
 
-std::vector<KeyOrColourName> keyAndColourNames(const std::string &exportPdbBytes)
+std::vector<UsualName> usualNames(const std::string &exportPdbBytes)
 {
-    std::vector<KeyOrColourName> names;
+    std::vector<UsualName> names;
     forEachPresentRow(
         exportPdbBytes,
-        [](Pdb::page_type_t type) { return type == Pdb::PAGE_TYPE_KEYS || type == Pdb::PAGE_TYPE_COLORS; },
+        [](Pdb::page_type_t type) {
+            return type == Pdb::PAGE_TYPE_KEYS || type == Pdb::PAGE_TYPE_COLORS
+                || type == Pdb::PAGE_TYPE_HISTORY_PLAYLISTS;
+        },
         [&names](Pdb::page_type_t type, Pdb::row_ref_t &row, std::size_t rowAt, std::size_t) {
-            KeyOrColourName found;
-            found.isKey = type == Pdb::PAGE_TYPE_KEYS;
+            UsualName found;
+            found.kind = type == Pdb::PAGE_TYPE_KEYS ? UsualName::Kind::Key
+                : type == Pdb::PAGE_TYPE_COLORS      ? UsualName::Kind::Colour
+                                                     : UsualName::Kind::History;
             found.rowAt = rowAt;
             try {
                 if (auto *key = dynamic_cast<Pdb::key_row_t *>(row.body())) {
                     found.name = textIfReadable(key->name());
                 } else if (auto *colour = dynamic_cast<Pdb::color_row_t *>(row.body())) {
                     found.name = textIfReadable(colour->name());
+                } else if (auto *history = dynamic_cast<Pdb::history_playlist_row_t *>(row.body())) {
+                    found.name = textIfReadable(history->name());
                 }
             } catch (const std::exception &) {
                 found.name.reset();

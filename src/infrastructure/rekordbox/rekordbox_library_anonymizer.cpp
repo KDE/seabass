@@ -725,8 +725,8 @@ RekordboxAnonymizationResult anonymizeRekordboxLibrary(const std::string &source
         result.playlistsRenamed =
             std::max(result.playlistsRenamed, renameAll(PdbRowWriter::NameTable::Playlists, "Playlist", "playlist"));
 
-        // A colour renamed in rekordbox and a word typed as a key are the
-        // person's own; the usual ones stay, and so do their rows.
+        // A colour or a history someone renamed and a word typed as a key
+        // are the person's own; the usual ones stay, and so do their rows.
         int otherEdits = writer.overwriteTrackLibraryNumbers();
         const auto renameOthers = [&](PdbRowWriter::NameTable table, bool (*usual)(const std::string &),
                                       const char *word, const char *rowKind) {
@@ -740,6 +740,7 @@ RekordboxAnonymizationResult anonymizeRekordboxLibrary(const std::string &source
         };
         renameOthers(PdbRowWriter::NameTable::Keys, isUsualKeyName, "Key", "key");
         renameOthers(PdbRowWriter::NameTable::Colours, isUsualColourName, "Colour", "colour");
+        renameOthers(PdbRowWriter::NameTable::Histories, isUsualHistoryName, "History", "history");
 
         // Last edit of all, after every overwrite above: clear what the
         // format itself considers free. Everything scrubbed so far was
@@ -976,11 +977,18 @@ std::vector<std::string> exportPdbFieldsWithOtherTexts(const std::string &export
     }
     bool key = false;
     bool colour = false;
-    for (const KeyOrColourName &row : keyAndColourNames(bytes)) {
-        if (row.isKey) {
+    bool history = false;
+    for (const UsualName &row : usualNames(bytes)) {
+        switch (row.kind) {
+        case UsualName::Kind::Key:
             key = key || !row.name || !(isUsualKeyName(*row.name) || isReplacedKeyName(*row.name));
-        } else {
+            break;
+        case UsualName::Kind::Colour:
             colour = colour || !row.name || !(isUsualColourName(*row.name) || isReplacedColourName(*row.name));
+            break;
+        case UsualName::Kind::History:
+            history = history || !row.name || !(isUsualHistoryName(*row.name) || isReplacedHistoryName(*row.name));
+            break;
         }
     }
     const std::vector<TrackLibraryNumber> numbers = trackLibraryNumbers(bytes);
@@ -990,6 +998,9 @@ std::vector<std::string> exportPdbFieldsWithOtherTexts(const std::string &export
     }
     if (colour) {
         found.push_back("color.name");
+    }
+    if (history) {
+        found.push_back("history.name");
     }
     if (std::any_of(numbers.begin(), numbers.end(),
                     [](const TrackLibraryNumber &track) { return track.number != 0 && track.number != track.trackId; })) {

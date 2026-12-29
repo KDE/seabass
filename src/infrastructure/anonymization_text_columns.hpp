@@ -38,13 +38,15 @@ struct LibraryDatabaseAccess
 // could not be taken out.
 void clearOtherTexts(LibraryDatabase kind, const LibraryDatabaseAccess &database);
 
-// A key's or a colour's name in export.pdb: `usual` when it says nothing about
+// A key's, a colour's or a history's name in export.pdb: `usual` when it says nothing about
 // whose library this is, `replaced` when it is what the anonymizer writes
 // there, cut to the length of the name it replaced.
 bool isUsualKeyName(const std::string &name);
 bool isUsualColourName(const std::string &name);
+bool isUsualHistoryName(const std::string &name);
 bool isReplacedKeyName(const std::string &name);
 bool isReplacedColourName(const std::string &name);
+bool isReplacedHistoryName(const std::string &name);
 
 // "table.column" of every column with a text in it that may not stay.
 std::vector<std::string> columnsWithOtherTexts(LibraryDatabase kind, const LibraryDatabaseAccess &database);
