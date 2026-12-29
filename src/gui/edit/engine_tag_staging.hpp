@@ -33,12 +33,14 @@ std::optional<EngineTagTreeChange::Edits> engineTagEdits(const domain::TagPlanIn
 // domain::tagsToRecordAfter() with Engine read anew from the stick. Throws
 // when it does not read.
 infrastructure::local::TagsAfterCommit engineTagsAfterCommit(const domain::TagPlanInput &planned,
+                                                             const std::set<std::string> &leftAsIs,
                                                              const std::string &enginePath);
 
 // `record`, which writes the save's record, having the save read the tags back
 // first (SaveContext::readTagsAfterCommit()).
 std::unique_ptr<PendingChange> recordingEngineTags(std::unique_ptr<PendingChange> record,
                                                    std::shared_ptr<const domain::TagPlanInput> planned,
+                                                   std::set<std::string> leftAsIs,
                                                    QString enginePath);
 
 }  // namespace seabass::gui

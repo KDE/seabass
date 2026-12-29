@@ -10,8 +10,8 @@
 //  3. put in and taken out on the player: kept and listed, with no row
 //  4. renamed, moved, swapped; a category renamed; one of a swap alone
 //  5. deleted: ticked only while each of its tracks is a recorded one
-//  6. a save cut off: asked, never ticked, and what is left reads as the player's
-//  7. a tag the player no longer has: asked
+//  6. a save cut off: asked, never ticked, and again while it is left open
+//  7. a tag the player no longer has: asked; the whole folder: one question
 //  8. tags that did not read, a vocabulary the two files do not agree on
 //  9. declined, and changed since
 // 10. what the ticked rows write
@@ -163,9 +163,13 @@ struct Stick
     // Both sides as they are, recorded as a Sync does.
     void record()
     {
-        const TagsToRecord now = tagsToRecordAfter(input());
+        std::set<std::string> leftAsIs;
+        for (const auto &[key, state] : declined) {
+            leftAsIs.insert(key);
+        }
+        const TagsToRecord now = tagsToRecordAfter(input(), leftAsIs);
         recorded.recorded = true;
-        recorded.interrupted = false;
+        recorded.interrupted = now.open;
         recorded.tagsOf = now.agreed;
         if (now.vocabulary) {
             recorded.vocabulary = *now.vocabulary;
@@ -413,8 +417,24 @@ void cutOff()
     require(tagEditSummary(std::get<TagEdit>(proposal.conflicts[0].rekordboxChoice[0])) == "1 track added, 1 track taken out",
             "6: with everything that differs");
     stick.record();
+    require(stick.recorded.interrupted && !stick.recorded.tagsOf.contains("a") && stick.plan().conflicts.size() == 2
+                && stick.plan().engineOwnKept.empty(),
+            "6: left open, both are asked again");
+    // One answered with Engine's side: that one is not asked again.
+    stick.declined[proposal.conflicts[0].header.key] = proposal.conflicts[0].header.rekordboxState;
+    stick.record();
+    require(stick.recorded.interrupted && stick.plan().conflicts.size() == 1 && stick.plan().declinedBefore == 1,
+            "6: the other is still open");
+    Stick answered = stick;
+    answered.sync();
+    require(!answered.recorded.interrupted && answered.plan().conflicts.empty() && answered.engine[Techno].contains("a")
+                && answered.engine[House] == std::set<std::string>{"a", "c"} && answered.plan().engineOwnKept.size() == 1,
+            "6: answered with rekordbox's side: written, and over");
+    stick.declined[proposal.conflicts[1].header.key] = proposal.conflicts[1].header.rekordboxState;
+    stick.record();
     const auto next = stick.plan();
-    require(next.empty() && next.engineOwnKept.size() == 2, "6: left as it is, it is the player's from then on");
+    require(!stick.recorded.interrupted && next.empty() && next.engineOwnKept.size() == 2,
+            "6: both answered with Engine's side: the player's from then on");
 }
 
 void lostOnThePlayer()
@@ -428,9 +448,26 @@ void lostOnThePlayer()
     stick.declined[proposal.conflicts[0].header.key] = proposal.conflicts[0].header.rekordboxState;
     stick.record();
     require(stick.plan().empty() && stick.plan().declinedBefore == 1, "7: and not again once left out");
+
+    // The whole folder: one question, however many tags.
+    stick = synced();
     stick.engine.clear();
-    stick.declined.clear();
-    require(stick.plan().tags.size() == 2 && stick.plan().conflicts.empty(), "7: with no tree at all, as at first");
+    const auto folder = stick.plan();
+    require(folder.tags.empty() && folder.conflicts.size() == 1 && folder.engineOwnKept.empty()
+                && !folder.conflicts[0].header.checkedByDefault && folder.conflicts[0].header.key == TagFolderItemKey
+                && isTagItemKey(TagFolderItemKey) && folder.conflicts[0].rekordboxChoice.size() == 1,
+            "7: the folder gone: one question");
+    const auto &whole = std::get<TagEdit>(folder.conflicts[0].rekordboxChoice[0]);
+    require(tagShown(whole.tag) == "My Tags" && tagEditSummary(whole) == "folder made again, 2 My Tags with 2 tracks",
+            "7: as shown: " + tagEditSummary(whole));
+    stick.record();
+    require(stick.plan().conflicts.size() == 1 && stick.plan().tags.empty(), "7: left open, asked again");
+    Stick out = stick;
+    out.declined[TagFolderItemKey] = folder.conflicts[0].header.rekordboxState;
+    out.record();
+    require(out.plan().empty() && out.plan().declinedBefore == 1, "7: left out, not asked again");
+    stick.sync();
+    require(stick.engine == synced().engine && nothing(stick.plan()), "7: made again, whole");
 }
 
 void notRead()

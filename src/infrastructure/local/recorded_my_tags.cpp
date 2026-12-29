@@ -209,7 +209,13 @@ std::vector<BaselineMoreKind> tagKinds(const std::vector<GenreTrack> &recordTrac
     } else {
         vocabulary.lines = before.countedLines(MyTagVocabularyKind);
     }
-    return {std::move(tags), std::move(vocabulary), {std::string(MyTagsBeingWrittenKind), {}}};
+    BaselineMoreKind beingWritten{std::string(MyTagsBeingWrittenKind), {}};
+    if (after.stillOpen) {
+        BaselineMoreLine line;
+        line.kind = beingWritten.kind;
+        beingWritten.lines.push_back(std::move(line));
+    }
+    return {std::move(tags), std::move(vocabulary), std::move(beingWritten)};
 }
 
 bool noteTagsBeingWritten(const std::filesystem::path &stickRoot,

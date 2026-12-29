@@ -78,6 +78,9 @@ struct TagsAfterCommit
     // is this save's own w. Then nothing is carried: w goes with this record,
     // and a line nobody agreed on would be believed from the next Sync on.
     bool afterInterrupted = false;
+    // And some of what it left different is not decided yet: w stays, and the
+    // next Sync asks again.
+    bool stillOpen = false;
     // rekordbox's now; nullopt where it could not all be read, and the one
     // recorded before is kept.
     std::optional<std::vector<domain::RecordedMyTag>> vocabulary;
@@ -99,7 +102,8 @@ std::optional<BaselineMoreKind> tagLinesOf(const BaselineMoreReading &reading,
                                            const std::function<bool(const std::string &)> &keep);
 
 // The m, v and w kinds as rewriteRecordedGenres() writes them, in one write
-// with the genres: the new m lines, the vocabulary, and w gone.
+// with the genres: the new m lines, the vocabulary, and w gone unless
+// TagsAfterCommit::stillOpen.
 std::vector<BaselineMoreKind> tagKinds(const std::vector<GenreTrack> &recordTracks, const BaselineMoreReading &before,
                                        const TagsAfterCommit &after);
 

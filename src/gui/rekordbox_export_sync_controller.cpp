@@ -3086,7 +3086,13 @@ void RekordboxExportSyncController::stageNow()
                                                                gridsOff, waveformsOff);
     }
     if (analysis.tags && analysis.tags->cannot.empty()) {
-        recordChange = recordingEngineTags(std::move(recordChange), analysis.tags, enginePath);
+        // Answered with Engine's side, now or in an earlier Sync.
+        std::set<std::string> leftAsIs(analysis.proposal.declinedSuppressed.begin(),
+                                       analysis.proposal.declinedSuppressed.end());
+        for (const auto &[key, state] : declined) {
+            leftAsIs.insert(key);
+        }
+        recordChange = recordingEngineTags(std::move(recordChange), analysis.tags, std::move(leftAsIs), enginePath);
     }
     changes.push_back(std::move(recordChange));
 

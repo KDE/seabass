@@ -351,7 +351,12 @@ int main()
         TagsAfterCommit second;
         second.agreed = {{One, {House}}};
         second.afterInterrupted = recordedMyTags(root).interrupted;
+        second.stillOpen = true;
         save(root, 2, all, {}, &second);
+        require(tagsOf(root, One) == Tags{House} && !tagsOf(root, Two) && recordedMyTags(root).interrupted,
+                "10: something still to be answered: w stays");
+        second.stillOpen = false;
+        save(root, 3, all, {}, &second);
         require(tagsOf(root, One) == Tags{House} && !tagsOf(root, Two) && !tagsOf(root, Composed),
                 "10: what is still open is not recorded");
         require(!recordedMyTags(root).interrupted && recordedMyTags(root).vocabulary == Vocabulary, "10: and w is gone");

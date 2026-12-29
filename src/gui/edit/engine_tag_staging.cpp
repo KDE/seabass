@@ -29,9 +29,9 @@ class RecordingEngineTags final : public OwnedChange
 {
 public:
     RecordingEngineTags(std::unique_ptr<PendingChange> record, std::shared_ptr<const domain::TagPlanInput> planned,
-                        QString enginePath)
+                        std::set<std::string> leftAsIs, QString enginePath)
         : OwnedChange(rekordboxExportSyncOwner(), std::move(record)), m_planned(std::move(planned)),
-          m_enginePath(std::move(enginePath))
+          m_leftAsIs(std::move(leftAsIs)), m_enginePath(std::move(enginePath))
     {
     }
 
@@ -42,13 +42,14 @@ public:
     void beforeSave(SaveContext &ctx) override
     {
         OwnedChange::beforeSave(ctx);
-        ctx.readTagsAfterCommit([planned = m_planned, engine = m_enginePath.toStdString()] {
-            return engineTagsAfterCommit(*planned, engine);
+        ctx.readTagsAfterCommit([planned = m_planned, leftAsIs = m_leftAsIs, engine = m_enginePath.toStdString()] {
+            return engineTagsAfterCommit(*planned, leftAsIs, engine);
         });
     }
 
 private:
     std::shared_ptr<const domain::TagPlanInput> m_planned;
+    std::set<std::string> m_leftAsIs;
     QString m_enginePath;
 };
 
@@ -79,6 +80,7 @@ std::optional<EngineTagTreeChange::Edits> engineTagEdits(const domain::TagPlanIn
 }
 
 infrastructure::local::TagsAfterCommit engineTagsAfterCommit(const domain::TagPlanInput &planned,
+                                                             const std::set<std::string> &leftAsIs,
                                                              const std::string &enginePath)
 {
     namespace engine = infrastructure::engine;
@@ -117,20 +119,22 @@ infrastructure::local::TagsAfterCommit engineTagsAfterCommit(const domain::TagPl
         }
     }
 
-    domain::TagsToRecord record = domain::tagsToRecordAfter(after);
+    domain::TagsToRecord record = domain::tagsToRecordAfter(after, leftAsIs);
     infrastructure::local::TagsAfterCommit out;
     out.agreed = std::move(record.agreed);
     out.apartPaths = std::move(record.apart);
     out.afterInterrupted = planned.recorded.interrupted;
+    out.stillOpen = record.open;
     out.vocabulary = std::move(record.vocabulary);
     return out;
 }
 
 std::unique_ptr<PendingChange> recordingEngineTags(std::unique_ptr<PendingChange> record,
                                                    std::shared_ptr<const domain::TagPlanInput> planned,
-                                                   QString enginePath)
+                                                   std::set<std::string> leftAsIs, QString enginePath)
 {
-    return std::make_unique<RecordingEngineTags>(std::move(record), std::move(planned), std::move(enginePath));
+    return std::make_unique<RecordingEngineTags>(std::move(record), std::move(planned), std::move(leftAsIs),
+                                                 std::move(enginePath));
 }
 
 }  // namespace seabass::gui

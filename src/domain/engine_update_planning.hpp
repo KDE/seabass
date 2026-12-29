@@ -540,6 +540,9 @@ struct TagEdit
     int tracksInEngine = 0;  // of one to delete
     std::vector<TagMember> add;
     std::vector<TagMember> remove;
+    // The whole folder made again after the player lost it: each tag in it, as
+    // a row of its own would have it. `tag` is empty then.
+    std::vector<TagEdit> folderOf;
 };
 struct TagPlanInput;
 

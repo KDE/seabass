@@ -2369,7 +2369,10 @@ QStringList RekordboxExportSyncListModel::editLines(const EngineUpdateEdit &edit
                                 "Grids & Waveforms");
         lines << QStringLiteral("File: ") + pathOnStick(e->engine, m_stickRoot);
     } else if (const auto *e = std::get_if<domain::TagEdit>(&edit)) {
-        lines << QStringLiteral("In Engine, in the folder My Tags: ") + q(domain::tagEditSummary(*e));
+        lines << QStringLiteral("In Engine: ") + q(domain::tagEditSummary(*e));
+        for (const auto &tag : e->folderOf) {
+            lines << q(domain::tagShown(tag.tag)) + QStringLiteral(": ") + q(domain::tagEditSummary(tag));
+        }
         for (const auto &member : e->add) {
             lines << QStringLiteral("Puts in ") + q(member.title);
         }

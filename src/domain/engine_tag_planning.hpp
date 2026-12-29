@@ -34,7 +34,8 @@
 // Engine's side of a tag is known only where the tag's marked playlist is
 // there. A tag the record has on a track and Engine has no playlist of, in a
 // tree that is there otherwise: the DJ renamed, moved or deleted it on the
-// player, and is asked. With no tree at all it is as at the first Sync.
+// player, and is asked. With no tag's playlist left at all that is one
+// question for the whole folder.
 //
 // A tag without a track gets no playlist: rekordbox's own 24 would be 24
 // empty ones on the player. A playlist there keeps when its last track goes.
@@ -123,6 +124,7 @@ private:
 std::string tagItemKey(const MyTagName &tag);
 std::string tagCategoryItemKey(const std::string &categoryInEngine);
 std::string deletedTagItemKey(const MyTagName &tag);
+inline constexpr const char *TagFolderItemKey = "tag-folder:";
 bool isTagItemKey(const std::string &key);
 
 // "My Tags/Genre/House", where Engine shows it, and what a row does there:
@@ -155,14 +157,20 @@ struct TagsToRecord
     std::map<std::string, std::set<MyTagName>> agreed;  // by File::path
     std::set<std::string> apart;                        // File::apart
     std::optional<std::vector<RecordedMyTag>> vocabulary;
+    // After a cut-off save: something still differs that nobody decided about.
+    // The note of that save stays, and the next Sync asks again.
+    bool open = false;
 };
-// After a cut-off save, what is left different is recorded as rekordbox has
-// it: from then on it reads as changed on the player, and is kept.
 // A track's line holds what was last agreed tag by tag: where rekordbox and
 // Engine differ, what was recorded before, so a change the DJ left out, or one
 // made on the player, is still told for what it is next time. A tag whose
 // playlist still has its old name (its rename was left out) is recorded under
 // that one, or the rename could not be offered again.
-TagsToRecord tagsToRecordAfter(const TagPlanInput &after);
+//
+// After a cut-off save nothing recorded before counts. `leftAsIs`: the item
+// keys answered with Engine's side, in this Sync or before. What differs under
+// one of them is recorded as rekordbox has it, and so reads as changed on the
+// player from then on; what differs otherwise is `open`.
+TagsToRecord tagsToRecordAfter(const TagPlanInput &after, const std::set<std::string> &leftAsIs = {});
 
 }  // namespace seabass::domain

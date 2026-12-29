@@ -123,7 +123,7 @@ SaveLoopResult sync(const testing::EngineChangeStick &stick, const Planned &plan
         [root](const std::string &file) { return baselineStickRelativePath(root, file); }, baselinePathKey);
     changes.push_back(std::shared_ptr<PendingChange>(recordingEngineTags(
         std::make_unique<RecordRekordboxBaselineChange>(root, std::move(next), RecordRekordboxBaselineChange::AppliedBy{}),
-        planned.tags, stick.enginePath())));
+        planned.tags, std::set<std::string>{}, stick.enginePath())));
     return testing::saveChanges(changes, stick.pioneerPath(), stick.enginePath());
 }
 
