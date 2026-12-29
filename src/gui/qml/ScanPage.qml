@@ -4303,11 +4303,15 @@ Page {
         readonly property bool canAnalyse: root.trackImportEnabled
         // The submenu only while it has somewhere to add to.
         onAboutToShow: {
-            const shown = trackMenu.indexOfMenu(addToMenu) >= 0;
-            if (canAdd && addTargets.length > 0 && !shown) {
+            // Taken out, not removed: removeMenu() destroys the submenu,
+            // so it could not come back, and leaving the page crashed
+            // (Qt 6.8.3).
+            const addToAt = trackMenu.indexOfMenu(addToMenu);
+            const wantsAddTo = canAdd && addTargets.length > 0;
+            if (wantsAddTo && addToAt < 0) {
                 trackMenu.addMenu(addToMenu);
-            } else if (!(canAdd && addTargets.length > 0) && shown) {
-                trackMenu.removeMenu(addToMenu);
+            } else if (!wantsAddTo && addToAt >= 0) {
+                trackMenu.takeMenu(addToAt);
             }
             // Track Analysis only while one of its entries would show:
             // Restore decides for this opening first. Asked by their own
