@@ -328,7 +328,9 @@ private:
         for (const auto &[file, mark] : added) {
             const auto [at, isNew] = merged.emplace(file, mark);
             if (!isNew && (over == Over::All || (over == Over::Own && (at->second.by.empty() || at->second.by == format)))) {
+                const std::string by = mark.by.empty() ? at->second.by : mark.by;
                 at->second = mark;
+                at->second.by = by;
             } else if (!isNew && at->second.by.empty() && sameMark(at->second, mark)) {
                 at->second.by = mark.by;  // the same file, and now a page shows it
             }

@@ -124,7 +124,14 @@ void LibraryEditSession::noteStagedFrom()
     }
     // Thousands of files, and a page may stage a thousand changes.
     if (read != m_stagedFromRead) {
-        m_stagedFrom.insert(read->begin(), read->end());
+        for (const auto &[file, mark] : *read) {
+            const auto [at, isNew] = m_stagedFrom.emplace(file, mark);
+            if (!isNew && at->second.by.empty() && sameMark(at->second, mark)) {
+                // Browse was switched to this library after a playlist edit
+                // had looked at it: the same file, and its rows are shown.
+                at->second.by = mark.by;
+            }
+        }
         m_stagedFromRead = read;
     }
 }
@@ -167,11 +174,11 @@ QString LibraryEditSession::refusalUnread() const
     }
     if (m_saveCutOff) {
         return QStringLiteral("Not saved: the stick was taken out during the last save, and part of that save may be on it. "
-                              "Nothing more was written. Discard these changes, then use Undo Last Save, or open the page "
-                              "again to go on from what is on the stick now.");
+                              "Nothing more was written. Discard all unsaved changes, then use Undo Last Save, or open "
+                              "the page again to go on from what is on the stick now.");
     }
     return QStringLiteral("Not saved: Seabass can't tell whether %1 changed on the stick since this page read it. Nothing was "
-                          "written. Discard these changes and open the page again.")
+                          "written. Discard all unsaved changes and open the page again.")
         .arg(libraries.join(QStringLiteral(" or ")));
 }
 

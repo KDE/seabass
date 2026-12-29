@@ -56,6 +56,9 @@ class LibraryEditSession : public QObject
     Q_PROPERTY(QString editorOwner READ editorOwner NOTIFY pendingChanged)
     Q_PROPERTY(bool writing READ writing NOTIFY stateChanged)
     Q_PROPERTY(bool lockHeld READ lockHeld NOTIFY stateChanged)
+    // The stick went during the save these changes are left from: part of
+    // it may be there.
+    Q_PROPERTY(bool saveCutOff READ saveCutOff NOTIFY pendingChanged)
     Q_PROPERTY(int pendingCount READ pendingCount NOTIFY pendingChanged)
     Q_PROPERTY(QStringList pendingDescriptions READ pendingDescriptions NOTIFY pendingChanged)
     // How many playlists the staged changes edit, when every one of them
@@ -121,6 +124,7 @@ public:
     int writeTotal() const { return m_writeTotal; }
     bool cancelRequested() const { return m_cancelRequested; }
     bool canUndo() const { return !m_lastBackups.empty(); }
+    bool saveCutOff() const { return m_saveCutOff; }
     // The backup records Undo Last Save would restore, by id: what a
     // prune of old backups must leave on the stick.
     QStringList lastSaveBackupIds() const

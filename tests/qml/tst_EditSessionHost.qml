@@ -28,6 +28,7 @@ TestCase {
             property bool writing: false
             property int pendingCount: 0
             property var pendingDescriptions: []
+            property bool saveCutOff: false
             property int playlistsEdited: 0
             property string editorOwner: ""
             property string writeLabel: ""
@@ -307,6 +308,12 @@ TestCase {
                dialog.detailText);
         verify(dialog.detailText.indexOf("- and 1 more") > 0, dialog.detailText);
         verify(dialog.detailText.indexOf("Delete") < 0, "three listed, not four");
+        verify(dialog.detailText.indexOf("Nothing has been written to the stick.") > 0, dialog.detailText);
+        // Left from a save the stick was pulled from.
+        t.session.saveCutOff = true;
+        verify(dialog.detailText.indexOf("Nothing has been written") < 0
+               && dialog.detailText.indexOf("part of that save may be on it. Undo Last Save") > 0, dialog.detailText);
+        t.session.saveCutOff = false;
         compare(t.session.calls.indexOf("discard"), -1, "nothing discarded before the answer");
         waitForRendering(t.host);
         saveScreenshot(t.host, "edit_mode_discard_dialog");

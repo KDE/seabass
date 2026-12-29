@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "engine_change_fixture.hpp"
+#include "gui/edit/changes/owned_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
@@ -403,6 +404,12 @@ int main(int argc, char **argv)
             check(registry->changedStick().value(QStringLiteral("repaired")).toBool(), "as the repair's");
             registry->keepChangedStick();
             readAll(stick);  // the list, by itself
+            LibraryEditSession *next =
+                registry->openSession(id, QStringLiteral("GIG"), stick.pioneerPath(), stick.enginePath());
+            check(next->stage(testing::syncOntoEngine(stick)), "staged after the repair");
+            const QString error = errorOf(next, [&] { next->save(); });
+            check(error.isEmpty(), "saved, no question about the repair " + error.toStdString());
+            registry->closeSession(id);
         }
         LibraryEditSession *session =
             registry->openSession(id, QStringLiteral("GIG"), stick.pioneerPath(), stick.enginePath());
@@ -497,6 +504,62 @@ int main(int argc, char **argv)
         registry->closeSession(QStringLiteral("playlist"));
     }
 
+    // Browse is switched to another library with a playlist edit staged:
+    // the look for the playlist had marked that library, and now the page
+    // reads it and a cue is staged for its rows.
+    const auto browse = [&](const std::string &first, const std::string &then, bool cueFirst, bool written) {
+        std::cout << "== Browse on " << first << (cueFirst ? ", a cue and a playlist edit" : ", a playlist edit") << ", then a cue on "
+                  << then << (written ? ", written to in between" : "") << "\n";
+        const auto stick = testing::makeEngineChangeStick(pathFromUtf8(argv[1]), "stick_changed_browse_" + std::to_string(++number));
+        const domain::Track target = testing::rekordboxTracks(stick, 1).at(0);
+        const QString id = QStringLiteral("browse-%1").arg(number);
+        LibraryEditSession *session =
+            registry->openSession(id, QStringLiteral("GIG"), stick.pioneerPath(), stick.enginePath());
+        const auto show = [&](const std::string &library) {
+            check(!LibraryCatalogCache::instance()
+                       .tracksFor(library, library == "engine" ? stick.engineUtf8() : pathToUtf8(stick.pioneer),
+                                  LibraryCatalogCache::Detail::Full)
+                       .empty(),
+                  library + " is shown");
+        };
+        const auto cueOn = [&](const std::string &library) {
+            auto cue = library == "engine"
+                ? testing::syncOntoEngine(stick)
+                : testing::syncOntoRekordbox(stick, target, {domain::CuePoint{domain::CuePoint::Kind::Hot, 1, 1234.0, "", ""}});
+            return session->stage(std::make_unique<gui::OwnedChange>(QStringLiteral("addcue"), std::move(cue)));
+        };
+        show(first);
+        check(!cueFirst || cueOn(first), "a cue is staged");
+        const auto where = gui::playlistWhereabouts(stick.pioneerPath(), stick.enginePath(), "Made Here");
+        check(session->stage(std::make_unique<gui::CreatePlaylistChange>(stick.pioneerPath(), stick.enginePath(), "Made Here",
+                                                                         where.onStick)),
+              "a playlist edit is staged");
+        if (written) {
+            moveTime(then == "engine"       ? pathFromUtf8(stick.db)
+                         : then == "rekordbox" ? stick.pioneer / "rekordbox" / "export.pdb"
+                                               : stick.pioneer / "rekordbox" / "exportLibrary.db",
+                     std::chrono::minutes(1));
+        }
+        show(then);
+        check(cueOn(then), "a cue is staged on " + then);
+        const auto before = everyFile(stick);
+        const QString error = errorOf(session, [&] { session->save(); });
+        if (written) {
+            check(error.contains(since), "not saved: " + error.toStdString());
+            check(everyFile(stick) == before, "nothing was written");
+            registry->dropChangedStick();
+        } else {
+            check(error.isEmpty() && !session->dirty(), "saved " + error.toStdString());
+        }
+        registry->closeSession(id);
+    };
+    for (const auto &[first, then] : {std::pair("rekordbox", "engine"), std::pair("onelibrary", "engine"),
+                                      std::pair("engine", "rekordbox"), std::pair("engine", "onelibrary")}) {
+        browse(first, then, false, false);
+        browse(first, then, false, true);
+        browse(first, then, true, false);
+    }
+
     // The stick goes during a save, to a player, and comes back.
     {
         std::cout << "== pulled during a save\n";
@@ -523,7 +586,7 @@ int main(int argc, char **argv)
                   "the rest is not saved: " + error.toStdString());
             check(everyFile(stick) == before && session->dirty(), "nothing was written, still staged");
         }
-        check(session->canUndo(), "Undo Last Save is there");
+        check(session->canUndo() && session->saveCutOff(), "Undo Last Save is there, and why");
         session->discard();
         // The page still shows its old rows: a look for a playlist does not
         // vouch for them.

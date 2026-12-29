@@ -364,7 +364,9 @@ Item {
             if (discardDialog.count > shown) {
                 lines.push("- and " + (discardDialog.count - shown) + " more");
             }
-            return lines.join("\n") + "\n\nNothing has been written to the stick.";
+            return lines.join("\n") + "\n\n" + (host.session.saveCutOff === true
+                ? "The stick was taken out during the last save, and part of that save may be on it. Undo Last Save takes it back."
+                : "Nothing has been written to the stick.");
         }
         acceptText: "Discard"
         acceptObjectName: "confirmDiscardButton"
