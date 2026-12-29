@@ -220,7 +220,11 @@ QVariantMap saveAndWait(LibraryEditSession *session, RekordboxExportSyncControll
     assert(!finished.isEmpty() && "the save finished");
     // The page is analysed again after every save of its session.
     waitUntilIdle(controller);
-    return finished.takeFirst().at(0).toMap();
+    const QVariantMap summary = finished.takeFirst().at(0).toMap();
+    if (const QString error = summary.value("error").toString(); !error.isEmpty()) {
+        std::cerr << "  the save said: " << error.toStdString() << std::endl;
+    }
+    return summary;
 }
 
 // 1, 2, 3 on a copy no save touches.
