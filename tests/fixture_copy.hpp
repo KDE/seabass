@@ -31,6 +31,8 @@
 // Where a link cannot be made (the scratch folder on another volume than
 // the source tree), it falls back to a copy, which is only slower.
 
+#include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <system_error>
 
@@ -78,5 +80,23 @@ inline void ownAnalysisFile(const std::filesystem::path &file)
     fs::rename(own, file);
     fs::last_write_time(file, time);
 }
+
+// The library copied to `root` as one written almost two days ago: what a test
+// writes later is later by more than any change of time zone makes it, however
+// long the test takes, and so is a backup dated 15 hours after the library.
+inline void dateLibraryBack(const std::filesystem::path &root)
+{
+    namespace fs = std::filesystem;
+    const auto then = fs::file_time_type::clock::now() - std::chrono::hours(40);
+    for (const fs::path &folder : {root / "PIONEER" / "rekordbox", root / "Engine Library" / "Database2"}) {
+        std::error_code ec;
+        for (const fs::directory_entry &entry : fs::directory_iterator(folder, ec)) {
+            if (entry.is_regular_file()) {
+                fs::last_write_time(entry.path(), then);
+            }
+        }
+    }
+}
+inline constexpr std::int64_t BackedUpLaterSeconds = 15 * 3600;
 
 }  // namespace seabass::testing

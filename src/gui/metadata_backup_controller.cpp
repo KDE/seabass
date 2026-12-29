@@ -82,9 +82,9 @@ constexpr int ListedForPage = 20;
 QString noLongerTickedText(int count)
 {
     return count == 1 ? QStringLiteral("one of the tracks you picked would now replace something in the backup that may come "
-                                       "from another stick, and is no longer ticked")
+                                       "from another stick or be newer, and is no longer ticked")
                       : QStringLiteral("%1 of the tracks you picked would now replace something in the backup that may come "
-                                       "from another stick, and are no longer ticked")
+                                       "from another stick or be newer, and are no longer ticked")
                             .arg(count);
 }
 
@@ -1296,10 +1296,10 @@ void MetadataBackupController::stageAllForAdd()
     if (left > 0) {
         emit actionFeedback(left == 1
                                 ? QStringLiteral("1 track was left as it is: backing it up would replace cues, their "
-                                                 "names, a rating or a comment in the backup that may come from another stick. "
+                                                 "names, a rating or a comment in the backup that may come from another stick or be newer. "
                                                  "Tick it by hand to back it up.")
                                 : QStringLiteral("%1 tracks were left as they are: backing them up would replace cues, "
-                                                 "their names, ratings or comments in the backup that may come from another stick. "
+                                                 "their names, ratings or comments in the backup that may come from another stick or be newer. "
                                                  "Tick them by hand to back them up.")
                                       .arg(left),
                             false);

@@ -7130,8 +7130,8 @@ public:
             all.stickTrack.catalogRows[0].format = "onelibrary";
             all.stickTrack.cues = all.stickTrack.catalogRows[0].cues = {hot(1, 60, "#e03c3c")};
             all.cuesToleranceMs = 60.0;
-            all.storedAt = 2;
-            all.stickModifiedAt = 1;
+            all.storedAt = 2000;
+            all.stickModifiedAt = 1000;
             all.cuesConflict = true;
             all.cuesFillAGap = false;
             all.commentOffered = all.commentConflict = true;

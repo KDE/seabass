@@ -103,10 +103,8 @@ std::optional<size_t> plannedUnitsForAllStickCatalogs(
 // leaves export.pdb untouched for months, and taking the older date
 // would date their work to the last time some other program wrote.
 //
-// stick_backup::libraryCatalogModifiedAt() does the work, plus Device
-// Library Plus, which that one has no reason to consult and this one
-// does. Not a second list of catalog files: the write-ahead log is the
-// whole difficulty here, and one place should know about it.
+// stick_backup::libraryChangedAt() does the work, the write-ahead logs
+// included. 0, not known, once a player without a clock wrote one of them.
 std::int64_t catalogsLastModified(const std::string &libraryPath);
 
 // The catalog directory for one format on the stick that `libraryPath`

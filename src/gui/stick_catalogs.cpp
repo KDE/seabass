@@ -8,6 +8,8 @@
 #include <chrono>
 #include <filesystem>
 
+#include <QDateTime>
+
 #include "gui/library_catalog_cache.hpp"
 #include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/file_times.hpp"
@@ -223,22 +225,10 @@ std::int64_t catalogsLastModified(const std::string &libraryPath)
     // refuse to back the new cues up and offer to overwrite them on a
     // restore -- the exact failure the rule exists to prevent, caused by
     // the date it rests on.
-    std::int64_t newest = infrastructure::stick_backup::libraryCatalogModifiedAt(root);
-
-    // Plus Device Library Plus, which that helper does not consult
-    // because a stick backup does not need it and this does: it is a
-    // third catalog a DJ's cues can live in, so a cue edit that lands
-    // only there still has to date the stick.
-    const fs::path oneLibrary = root / "PIONEER" / "rekordbox" / "exportLibrary.db";
-    for (const fs::path &candidate : {oneLibrary, fs::path(oneLibrary) += "-wal"}) {
-        std::error_code ec;
-        const fs::file_time_type written = seabass::infrastructure::lastWriteTime(candidate, ec);
-        if (ec) {
-            continue;  // absent, or unreadable: not a date, so not an answer
-        }
-        newest = std::max(newest, infrastructure::stick_backup::toUnixSeconds(written));
-    }
-    return newest;
+    //
+    // And not from a time that cannot be right: the XDJ-RX2 stamps 2017, and
+    // the evening's work counted as years old (#658).
+    return infrastructure::stick_backup::libraryChangedAt(root, QDateTime::currentSecsSinceEpoch());
 }
 
 }  // namespace seabass::gui

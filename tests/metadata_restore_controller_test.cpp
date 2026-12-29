@@ -67,6 +67,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+#include "infrastructure/stick_backup/library_catalog_mtime.hpp"
 #include "engine_rates_fixture.hpp"  // after the headers that bring sqlcipher_dyn.hpp
 #include "hang_limit.hpp"
 #include "nothing_else_running.hpp"
@@ -366,6 +367,7 @@ int main(int argc, char **argv)
     const fs::path root = scratch / "stick";
     fs::copy(pathFromUtf8(argv[1]), root, fs::copy_options::recursive);
     testing::giveRowsASampleRate(root / "Engine Library");  // no cues without a rate (#433)
+    testing::dateLibraryBack(root);
     const auto tracks = tracksOf(root);
 
     // Three tracks with cues and a set each.
@@ -409,6 +411,8 @@ int main(int argc, char **argv)
         source.libraryId = "library-149";
         source.stickLabel = "FIX149";
         source.wholeStick = tracks;
+        source.catalogModifiedAt =
+            infrastructure::stick_backup::libraryCatalogModifiedAt(root) + testing::BackedUpLaterSeconds;
         application::NullProgressReporter quiet;
         application::CancellationToken cancel;
         store.store(tracksThen, source, quiet, cancel);

@@ -131,6 +131,7 @@
 #include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/rekordbox/anlz_legacy_cue_codec.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+#include "infrastructure/stick_backup/library_catalog_mtime.hpp"
 #include "hang_limit.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
@@ -351,6 +352,7 @@ struct Case
         fs::create_directories(scratch / name);
         qputenv("SEABASS_HOME", QByteArray::fromStdString(pathToUtf8(scratch / name / "home")));
         fs::copy(fixture, root, fs::copy_options::recursive);
+        testing::dateLibraryBack(root);
         tracks = tracksOf(root);
         for (const auto &track : tracks) {
             Picked one{track.filePath, {}, {}};
@@ -402,6 +404,8 @@ struct Case
         source.libraryId = "library-149";
         source.stickLabel = "FIX149";
         source.wholeStick = tracks;
+        source.catalogModifiedAt =
+            infrastructure::stick_backup::libraryCatalogModifiedAt(root) + testing::BackedUpLaterSeconds;
         application::NullProgressReporter quiet;
         application::CancellationToken cancel;
         store.store(then, source, quiet, cancel);

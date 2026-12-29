@@ -81,6 +81,7 @@
 #include "gui/qt_path.hpp"
 #include "gui/seabass_settings.hpp"
 #include "gui/stick_catalogs.hpp"
+#include "infrastructure/stick_backup/stick_tree_walker.hpp"
 #include "gui/unread_cues_text.hpp"
 #include "infrastructure/local/cue_origins_file.hpp"
 #include "infrastructure/local/cue_origins_record.hpp"
@@ -1438,7 +1439,7 @@ int main(int argc, char **argv)
                   && said
                       == QStringList{QStringLiteral(
                           "1 track was left as it is: backing it up would replace cues, their names, a rating or a comment "
-                          "in the backup that may come from another stick. Tick it by hand to back it up.")},
+                          "in the backup that may come from another stick or be newer. Tick it by hand to back it up.")},
               "12: one left, and said: " + said.join(QStringLiteral(" | ")).toStdString());
         said.clear();
         controller.toggleStagedForAdd(1);
@@ -1451,7 +1452,7 @@ int main(int argc, char **argv)
                   && said
                       == QStringList{QStringLiteral(
                           "2 tracks were left as they are: backing them up would replace cues, their names, ratings or "
-                          "comments in the backup that may come from another stick. Tick them by hand to back them up.")},
+                          "comments in the backup that may come from another stick or be newer. Tick them by hand to back them up.")},
               "12: both left, and said: " + said.join(QStringLiteral(" | ")).toStdString());
         QObject::disconnect(feedback);
         controller.proposals()->clear();
@@ -1464,7 +1465,8 @@ int main(int argc, char **argv)
             gui::EditSessionRegistry::setStickIdentityProbeForTesting(
                 [id](const QString &) { return gui::EditSessionRegistry::ProbedIdentity{QString::fromLatin1(id), true}; });
         };
-        auto at = fs::file_time_type::clock::now();
+        // Later than what the cases before stored by more than a time zone.
+        auto at = fs::file_time_type::clock::now() + std::chrono::hours(15);
         const auto comments = [&](const char *comment) {
             check(setEngineComment(db, comment), "13: the comment on the stick");
             at += std::chrono::minutes(1);
@@ -1502,7 +1504,7 @@ int main(int argc, char **argv)
         check(controller.stagedAddCount() == 0, "13: another stick's, left");
         controller.clearAllStaging();
 
-        // 14. Another window's backup of another stick, a second after the
+        // 14. Another window's backup of another stick, ten seconds after the
         // date this stick has now.
         standsIn("stick-460-c");
         comments("Vier");
@@ -1516,7 +1518,7 @@ int main(int argc, char **argv)
             other.stickRoot = root;
             other.strongId = other.libraryId = "stick-460-d";
             other.stickLabel = "OTHER";
-            other.catalogModifiedAt = gui::catalogsLastModified(libraryPath.toStdString()) + 1;
+            other.catalogModifiedAt = gui::catalogsLastModified(libraryPath.toStdString()) + 10;
             local::MetadataStore().store({row}, other, application::NullProgressReporter::instance(),
                                          application::CancellationToken::none());
             check(kept(comment), std::string("14: the other window's: ") + comment);
@@ -1551,7 +1553,7 @@ int main(int argc, char **argv)
         check(controller.errorMessage()
                   == QStringLiteral("The stick or the backup changed while the Save waited for a save of the stick: one of the "
                                     "tracks you picked would now replace something in the backup that may come from another "
-                                    "stick, and is no longer ticked. Nothing was backed up yet: check the list and press "
+                                    "stick or be newer, and is no longer ticked. Nothing was backed up yet: check the list and press "
                                     "Save again."),
               "14a: and said: " + controller.errorMessage().toStdString());
         registry->closeSession(session->libraryId());
@@ -1626,6 +1628,29 @@ int main(int argc, char **argv)
                       + std::to_string(controller.proposalCount()) + ", " + said.join(QStringLiteral(" | ")).toStdString());
             run.save();
             check(kept("August") && !kept("Juli"), "15: and they are backed up");
+
+            // 16. An evening on a player without a clock (#658): it dates the
+            // library 1 January 2017. The comment is listed for the person to
+            // decide, and not left out as an old one.
+            said.clear();
+            check(setEngineComment(db, "Im Club"), "16: a comment on the stick");
+            std::error_code clubEc;
+            fs::last_write_time(db, infrastructure::stick_backup::fromUnixSeconds(1'483'243'200), clubEc);
+            check(!clubEc && gui::catalogsLastModified(libraryPath.toStdString()) == 0, "16: its date says nothing");
+            run.scan();
+            check(controller.proposalCount() == 1 && controller.proposals()->proposals().at(0).commentOffered,
+                  "16: the track is listed (" + std::to_string(controller.proposalCount()) + ")");
+            controller.stageAllForAdd();
+            check(controller.stagedAddCount() == 0 && said.size() == 1, "16: Select All leaves it, and says so");
+            auto *list = controller.proposals();
+            const QString note = list->data(list->index(0), gui::BackupProposalListModel::ReplacesNoteRole).toString();
+            check(note.endsWith(QStringLiteral("Seabass can't tell which is newer: compare the two before you tick this track.")),
+                  "16: the row says why: " + note.toStdString());
+            controller.toggleStagedForAdd(0);
+            run.save();
+            check(kept("Im Club") && kept("August"), "16: ticked by hand, it is backed up, and the others are as they were");
+            run.scan();
+            check(controller.proposalCount() == 0, "16: and is not listed again");
             QObject::disconnect(feedback);
         }
         gui::EditSessionRegistry::setStickIdentityProbeForTesting({});

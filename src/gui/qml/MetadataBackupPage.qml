@@ -774,7 +774,8 @@ Page {
                             + "a cue included. "
                             + "If the backup has that value from this same stick, it is an ordinary update. "
                             + "If it has it from another stick, or Seabass cannot tell from which, the row is "
-                            + "in the warning colour and Select All leaves it, so you decide by ticking it.\n\n"
+                            + "in the warning colour and Select All leaves it, so you decide by ticking it. "
+                            + "The same goes for a track where the dates do not tell which copy is newer.\n\n"
                             + "## How a track is recognised\n\n"
                             + "On its title, artist and length, the same rule Seabass uses to match tracks "
                             + "between rekordbox and Engine everywhere else, falling back to the filename "
@@ -951,7 +952,7 @@ Page {
                 : ((controller.selectedPlaylist.length > 0
                     ? "Stage every track in “" + controller.selectedPlaylist + "”, including any the search is hiding"
                     : "Stage every track on this stick's list, including any the search is hiding")
-                   + ". Tracks that would replace something another stick may have brought are left as they are")
+                   + ". Tracks that would replace something another stick may have brought, or that may be newer, are left as they are")
             summary: {
                 if (!controller.browsingStore) {
                     if (controller.stagedAddCount > 0) {
