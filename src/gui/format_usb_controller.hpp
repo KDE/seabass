@@ -126,6 +126,7 @@ private:
     DirectWriteHold m_writeHold;
     bool m_busy = false;
     QString m_errorMessage;
+    QString m_formatError;  // the last format's, so that a new listing does not replace it
     QString m_statusMessage;
     qlonglong m_fat32MaxBytes = -1;
 };

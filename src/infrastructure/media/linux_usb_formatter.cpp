@@ -84,10 +84,11 @@ std::optional<std::uint64_t> LinuxUsbFormatter::maxSizeFor(domain::UsbFilesystem
     return std::nullopt;
 }
 
-bool LinuxUsbFormatter::format(const std::string &wholeDiskPath, domain::UsbFilesystem fsType,
+bool LinuxUsbFormatter::format(const application::DiskToFormat &disk, domain::UsbFilesystem fsType,
                                 const std::string &volumeLabel, std::string &errorMessage,
                                 application::ProgressReporter &progress)
 {
+    const std::string &wholeDiskPath = disk.wholeDiskPath;
     progress.start("Formatting " + wholeDiskPath, 0);
 
     const std::string objectPath = blockObjectPath(wholeDiskPath);

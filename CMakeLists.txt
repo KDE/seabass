@@ -2408,6 +2408,13 @@ target_link_libraries(hidden_engine_cues_test PRIVATE seabass_core_testing)
 target_include_directories(hidden_engine_cues_test PRIVATE src)
 add_test(NAME hidden_engine_cues_test COMMAND hidden_engine_cues_test)
 
+# What the elevated Windows format script compares before it wipes, and
+# what its answers mean. Where there is a PowerShell, the script also runs,
+# with every disk command replaced by a stand-in.
+add_executable(windows_format_script_test tests/windows_format_script_test.cpp)
+target_include_directories(windows_format_script_test PRIVATE src)
+add_test(NAME windows_format_script_test COMMAND windows_format_script_test)
+
 add_executable(format_usb_stick_test
     tests/format_usb_stick_test.cpp
 )

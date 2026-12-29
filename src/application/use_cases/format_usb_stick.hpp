@@ -74,6 +74,11 @@ public:
                 target = &disk;
             }
             if (sameDrive(chosen, disk.identity, disk.capacityBytes)) {
+                // This entry stands for the disk from here on: its
+                // filesystem UUID is the one that was compared.
+                if (!isTheDriveThatWasChosen) {
+                    target = &disk;
+                }
                 isTheDriveThatWasChosen = true;
             }
         }
@@ -114,7 +119,14 @@ public:
             }
         }
 
-        if (!m_formatter.format(wholeDiskPath, fs, volumeLabel, errorMessage, progress)) {
+        DiskToFormat diskToFormat;
+        diskToFormat.wholeDiskPath = wholeDiskPath;
+        diskToFormat.hardwareSerial =
+            target->identity.hardwareSerial.empty() ? chosen.hardwareSerial : target->identity.hardwareSerial;
+        diskToFormat.filesystemUuid = target->identity.filesystemUuid;
+        diskToFormat.capacityBytes = target->capacityBytes;
+        diskToFormat.hasNoPartitions = target->hasNoFilesystem;
+        if (!m_formatter.format(diskToFormat, fs, volumeLabel, errorMessage, progress)) {
             return false;
         }
 

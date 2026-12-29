@@ -28,7 +28,7 @@ class LinuxUsbFormatter : public application::UsbFormatter
 public:
     std::optional<std::uint64_t> maxSizeFor(domain::UsbFilesystem fs) const override;
 
-    bool format(const std::string &wholeDiskPath, domain::UsbFilesystem fs, const std::string &volumeLabel,
+    bool format(const application::DiskToFormat &disk, domain::UsbFilesystem fs, const std::string &volumeLabel,
                 std::string &errorMessage, application::ProgressReporter &progress) override;
 };
 
