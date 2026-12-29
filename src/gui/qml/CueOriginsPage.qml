@@ -80,6 +80,9 @@ Page {
 
     Component.onCompleted: root.controller.scan(root.rekordboxPath, root.enginePath)
 
+    // What the rows of controls have to fit in (#616).
+    readonly property real columnWidth: root.width - 2 * Theme.pageMargin
+
     // The picker's list: every track, then the playlists of tracks listed.
     readonly property var playlistPickerModel: [{name: "All tracks", count: ""}].concat(
         root.controller.playlistNames.map(n => ({name: n, count: root.controller.playlistTrackCounts[n] ?? 0})))
@@ -126,9 +129,16 @@ Page {
                 + "lost. Names and colours you gave them since stay."
         }
 
-        RowLayout {
+        // The picker and the buttons go below the count where that would get
+        // too little room beside them (#616).
+        GridLayout {
+            id: summaryRow
+            objectName: "summaryRow"
+            readonly property bool fits: root.columnWidth >= Theme.scaled(220) + columnSpacing + actions.oneLineWidth
             Layout.fillWidth: true
-            spacing: Theme.rowSpacing
+            columns: fits ? 2 : 1
+            columnSpacing: Theme.rowSpacing
+            rowSpacing: Theme.tightSpacing
             visible: root.controller.checked
             Label {
                 textFormat: Text.PlainText
@@ -141,49 +151,59 @@ Page {
                       + root.plural(cueList.count, "track", "tracks")
                       + (root.controller.selectedCount > 0 ? ", " + root.controller.selectedCount + " chosen" : "")
             }
-            PlaylistPickerCombo {
-                objectName: "playlistPicker"
-                visible: root.onlyFilePath.length === 0 && root.controller.playlistNames.length > 0
-                Layout.minimumWidth: 140
-                enabled: !root.controller.busy && root.controller.stagedCount === 0
-                model: root.playlistPickerModel
-                currentIndex: {
-                    const at = root.controller.playlistNames.indexOf(root.controller.playlistName);
-                    return at < 0 ? 0 : at + 1;
+            WrappingRow {
+                id: actions
+                Layout.fillWidth: !summaryRow.fits
+                Layout.preferredWidth: oneLineWidth
+                PlaylistPickerCombo {
+                    objectName: "playlistPicker"
+                    readonly property real wantedWidth: Math.max(Theme.scaled(140), implicitWidth)
+                    width: Math.min(wantedWidth, actions.width)
+                    height: actions.lineHeight
+                    visible: root.onlyFilePath.length === 0 && root.controller.playlistNames.length > 0
+                    enabled: !root.controller.busy && root.controller.stagedCount === 0
+                    model: root.playlistPickerModel
+                    currentIndex: {
+                        const at = root.controller.playlistNames.indexOf(root.controller.playlistName);
+                        return at < 0 ? 0 : at + 1;
+                    }
+                    ToolTip.visible: hovered
+                    ToolTip.text: "List the tracks of one playlist only"
+                    onPlaylistPicked: (index, modelData) => {
+                        root.controller.playlistName = index === 0 ? "" : modelData.name;
+                    }
                 }
-                ToolTip.visible: hovered
-                ToolTip.text: "List the tracks of one playlist only"
-                onPlaylistPicked: (index, modelData) => {
-                    root.controller.playlistName = index === 0 ? "" : modelData.name;
+                // Framed, as on Align Cue Points: one of them may begin a line, and
+                // a flat button's words would stand off the page's left line.
+                Button {
+                    objectName: "selectAllButton"
+                    height: actions.lineHeight
+                    text: "Select All"
+                    enabled: root.controller.stagedCount === 0 && root.controller.selectableCount > 0
+                    onClicked: root.controller.selectAll(true)
                 }
-            }
-            Button {
-                objectName: "selectAllButton"
-                flat: true
-                text: "Select All"
-                enabled: root.controller.stagedCount === 0 && root.controller.selectableCount > 0
-                onClicked: root.controller.selectAll(true)
-            }
-            Button {
-                objectName: "selectNoneButton"
-                flat: true
-                text: "Select None"
-                enabled: root.controller.stagedCount === 0 && root.controller.selectedCount > 0
-                onClicked: root.controller.selectAll(false)
-            }
-            Button {
-                objectName: "stageButton"
-                text: root.controller.stagedCount > 0 ? "Unstage" : "Stage Selected"
-                icon.source: Theme.iconUrl("edit-undo")
-                icon.color: enabled ? Theme.text : Theme.textMuted
-                highlighted: root.controller.stagedCount === 0
-                enabled: !root.controller.busy && !root.controller.writing
-                    && (root.controller.stagedCount > 0 || root.controller.selectedCount > 0)
-                ToolTip.visible: hovered
-                ToolTip.text: root.controller.stagedCount > 0
-                    ? "Take back what is staged. Nothing was written."
-                    : "Stage putting the chosen cue points back where you put them. Put Back writes it, backed up first."
-                onClicked: root.controller.stagedCount > 0 ? root.controller.unstage() : root.controller.stage()
+                Button {
+                    objectName: "selectNoneButton"
+                    height: actions.lineHeight
+                    text: "Select None"
+                    enabled: root.controller.stagedCount === 0 && root.controller.selectedCount > 0
+                    onClicked: root.controller.selectAll(false)
+                }
+                Button {
+                    objectName: "stageButton"
+                    height: actions.lineHeight
+                    text: root.controller.stagedCount > 0 ? "Unstage" : "Stage Selected"
+                    icon.source: Theme.iconUrl("edit-undo")
+                    icon.color: enabled ? Theme.text : Theme.textMuted
+                    highlighted: root.controller.stagedCount === 0
+                    enabled: !root.controller.busy && !root.controller.writing
+                        && (root.controller.stagedCount > 0 || root.controller.selectedCount > 0)
+                    ToolTip.visible: hovered
+                    ToolTip.text: root.controller.stagedCount > 0
+                        ? "Take back what is staged. Nothing was written."
+                        : "Stage putting the chosen cue points back where you put them. Put Back writes it, backed up first."
+                    onClicked: root.controller.stagedCount > 0 ? root.controller.unstage() : root.controller.stage()
+                }
             }
         }
 

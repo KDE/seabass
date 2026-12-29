@@ -7,6 +7,7 @@ import QtQuick.Controls
 import QtTest
 import SeabassGui
 import "TabWalk.js" as TabWalk
+import "NarrowWindow.js" as NarrowWindow
 
 // Cue Points Seabass Moved (#192) with its real controller, on a scratch
 // copy of the cue-offsets stick (tests/fixtures/cue-offsets) whose cue
@@ -547,6 +548,41 @@ TestCase {
                   "a long list of " + trackCount);
         tryVerify(() => list.itemAtIndex(0) !== null, 2000, "the first row is made");
         return {page: page, list: list};
+    }
+
+    // #616: in a narrow window the picker and the buttons go below the count
+    // and onto more lines, all of them inside the page.
+    function cleanup() {
+        SystemFontMetrics.generalPointSizeOverride = 0;
+    }
+    function test_controlsFitANarrowWindow_data() {
+        return NarrowWindow.windows();
+    }
+    function test_controlsFitANarrowWindow(data) {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase, {
+            selectedCount: 60, playlistNames: ["Peak Time", "Warm Up"], playlistTrackCounts: {"Peak Time": 40, "Warm Up": 20}});
+        for (let i = 0; i < 60; ++i) {
+            fake.tracks.push(fakeTrack(i, 1, []));
+        }
+        const page = tabPage(fake, 60).page;
+        NarrowWindow.show(testCase, page, SystemFontMetrics, data);
+        compare(NarrowWindow.settledProblems(testCase, page,
+                    ["cueOriginsIntro", "cueOriginsSummary", "playlistPicker", "selectAllButton", "selectNoneButton",
+                     "stageButton"], Theme.pageMargin), "");
+        const row = findChild(page, "summaryRow");
+        if (data.width < 620) {
+            compare(row.fits, false, "the controls are below the count");
+        }
+        if (!row.fits) {
+            for (const name of ["cueOriginsSummary", "playlistPicker"]) {
+                compare(findChild(page, name).mapToItem(page, 0, 0).x, Theme.pageMargin, name + " is on the left line");
+            }
+        }
+        if (data.width < 620 && typeof screenshotDir !== "undefined" && screenshotDir && screenshotDir.length > 0) {
+            grabImage(page).save(screenshotDir + "/CueOriginsPage-narrow-" + data.width + (data.points > 0 ? "-large" : "") + ".png");
+        }
+        page.destroy();
+        wait(0);
     }
 
     // Tab and Shift+Tab reach every row of a list longer than the page,
