@@ -214,10 +214,7 @@ void appendU32BE(std::string &out, uint32_t v)
     out.push_back(static_cast<char>(v & 0xFF));
 }
 
-// A section with `body` as its exact content -- the general form; a
-// section with `extraBodyBytes` of filler content is just this with a
-// generated body, used where a section's actual bytes don't matter
-// (only whether it's present/absent, e.g. the color-waveform sections).
+// A section with `body` as its exact content.
 AnlzRawSection makeSectionWithBody(Anlz::section_tags_t tag, const std::string &body)
 {
     std::string bytes(4, '\0');
@@ -232,9 +229,20 @@ AnlzRawSection makeSectionWithBody(Anlz::section_tags_t tag, const std::string &
     return AnlzRawSection{fourcc, bytes};
 }
 
-AnlzRawSection makeSection(Anlz::section_tags_t tag, size_t extraBodyBytes)
+// A waveform section with `entries` entries of filler, every length in it
+// right: behind the two lengths the size of an entry, their number and four
+// more bytes, 24 in all, as rekordbox writes PWV3 (entries of 1 byte) and PWV4
+// (6 bytes).
+AnlzRawSection makeWaveform(Anlz::section_tags_t tag, uint32_t entries)
 {
-    return makeSectionWithBody(tag, std::string(extraBodyBytes, 'x'));
+    const uint32_t entryBytes = tag == Anlz::SECTION_TAGS_WAVE_COLOR_PREVIEW ? 6 : 1;
+    std::string body;
+    appendU32BE(body, entryBytes);
+    appendU32BE(body, entries);
+    appendU32BE(body, 0);
+    AnlzRawSection section = makeSectionWithBody(tag, body + std::string(std::size_t{entryBytes} * entries, 'x'));
+    writeU32BE(section.rawBytes, 4, 24);
+    return section;
 }
 
 // A PCOB section: `count` cues of the older kind, which have no text.
@@ -278,8 +286,8 @@ void writeSyntheticAnlz(const fs::path &path)
     AnlzFile file = blankAnlzFile();
     file.sections.push_back(makePath("/Contents/Real Artist/Real Title.mp3"));
     file.sections.push_back(makeCueList(1));
-    file.sections.push_back(makeSection(Anlz::SECTION_TAGS_WAVE_COLOR_PREVIEW, 2000));
-    file.sections.push_back(makeSection(Anlz::SECTION_TAGS_WAVE_SCROLL, 2000));
+    file.sections.push_back(makeWaveform(Anlz::SECTION_TAGS_WAVE_COLOR_PREVIEW, 1200));
+    file.sections.push_back(makeWaveform(Anlz::SECTION_TAGS_WAVE_SCROLL, 2000));
     file.writeRaw(seabass::pathToUtf8(path));
 }
 
@@ -483,7 +491,7 @@ int main()
     AnlzFile track100File = blankAnlzFile();
     track100File.sections.push_back(makePath("/Contents/Real Artist/Real Title.mp3"));
     track100File.sections.push_back(makeCueList(1));
-    track100File.sections.push_back(makeSection(Anlz::SECTION_TAGS_WAVE_COLOR_PREVIEW, 2000));
+    track100File.sections.push_back(makeWaveform(Anlz::SECTION_TAGS_WAVE_COLOR_PREVIEW, 1200));
     track100File.sections.push_back(makeCueExtendedSectionWithComment("Real DJ Note"));
     track100File.writeRaw(seabass::pathToUtf8(track100Anlz));
 
@@ -755,7 +763,7 @@ int main()
             fs::create_directories((src / file).parent_path());
             AnlzFile whole = blankAnlzFile();
             whole.sections.push_back(makeSectionWithBody(Anlz::SECTION_TAGS_PATH, inPathUtf16Be));
-            whole.sections.push_back(makeSection(Anlz::SECTION_TAGS_WAVE_SCROLL, 2000));
+            whole.sections.push_back(makeWaveform(Anlz::SECTION_TAGS_WAVE_SCROLL, 2000));
             whole.writeRaw(seabass::pathToUtf8(src / file));
             fs::resize_file(src / file, fs::file_size(src / file) - 1000);
         }
