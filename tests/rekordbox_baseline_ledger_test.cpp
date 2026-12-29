@@ -53,6 +53,9 @@
 //    next Sync would put the old order over the player's.
 // 16. A 48 kHz track the record does not have yet and the player has not
 //    analysed: recorded with the cue both libraries have (#433).
+// 17. The songs in Engine's playlists cannot be read when the save looks
+//    (#643): the record keeps its playlists. Taken for empty, a song that
+//    rekordbox alone took out would be recorded as taken out in both.
 
 #include <QCoreApplication>
 
@@ -76,6 +79,7 @@
 #include "infrastructure/local/engine_update_stick_facts.hpp"
 #include "mp3_fixture.hpp"
 #include "rekordbox_baseline_fixture.hpp"
+#include "unread_engine_playlists_fixture.hpp"
 
 using namespace seabass;
 using namespace seabass::gui;
@@ -699,6 +703,63 @@ int main(int argc, char **argv)
         }
         assert(after->members == want && "the record takes the order Seabass's move left");
         std::cout << "case 15 (Seabass's move over the player's order is recorded over a record not current) OK\n";
+    }
+
+    // 17. The songs in Engine's playlists do not read when the save looks.
+    {
+        const Planted p = plantedStick(fixture, "ledger_engine_playlists_unread", testing::FixtureSequence);
+        const std::string engine = p.stick.engineUtf8();
+        const std::string pioneer = pathToUtf8(p.stick.pioneer);
+        const std::string path = "Taken Out";
+        const std::string name = pathToUtf8(pathFromUtf8(p.tracks[1].filePath).filename());
+        const bool fixed = testing::sqlExec(p.stick.db, "UPDATE Track SET path = '../Contents/" + name + "' WHERE filename = '"
+                                                            + name + "';");
+        assert(fixed);
+        (void)fixed;
+        const auto ids = testing::sqlRows(p.stick.db, "SELECT id FROM Track WHERE filename = '" + name + "';");
+        assert(ids.size() == 1);
+        const SaveLoopResult made = testing::saveChanges(
+            {std::make_shared<CreatePlaylistChange>(p.stick.pioneerPath(), p.stick.enginePath(), path,
+                                                    QStringList{QStringLiteral("rekordbox"), QStringLiteral("engine")})},
+            p.stick.pioneerPath(), p.stick.enginePath());
+        reportError(made, "making the list");
+        assert(made.error.isEmpty());
+        // Recorded with the track, which Engine still has there and
+        // rekordbox took out.
+        const auto lists = infrastructure::engine::enginePlaylistIdsAtPath(engine, path);
+        assert(lists.size() == 1);
+        const bool added = infrastructure::engine::addToEnginePlaylistById(engine, lists[0], std::stoll(ids[0][0]));
+        assert(added);
+        (void)added;
+        auto record = *testing::readBaseline(p.stick);
+        record.playlists = domain::baselineFrom({}, infrastructure::local::readEngineUpdateStickFacts(pioneer, engine).rekordboxPlaylists,
+                                                0, [](const std::string &) { return std::string(); },
+                                                [](const std::string &) { return std::string(); })
+                               .playlists;
+        for (auto &playlist : record.playlists) {
+            if (playlist.path == path) {
+                playlist.members = {p.k2};
+            }
+        }
+        record.pdbSequence = testing::pdbSequence(p.stick);
+        testing::plantBaseline(p.stick, record);
+
+        const testing::UnreadEnginePlaylists damage(p.stick.db);
+        const SaveLoopResult saved = testing::saveChanges(
+            {std::make_shared<CreatePlaylistChange>(p.stick.pioneerPath(), p.stick.enginePath(), "Made in Seabass",
+                                                    QStringList{QStringLiteral("rekordbox")})},
+            p.stick.pioneerPath(), p.stick.enginePath());
+        reportError(saved, "save");
+        assert(saved.error.isEmpty() && saved.appliedIds.size() == 1);
+        const auto b = testing::readBaseline(p.stick);
+        const auto after = b ? std::find_if(b->playlists.begin(), b->playlists.end(),
+                                            [&](const domain::BaselinePlaylist &playlist) { return playlist.path == path; })
+                             : std::vector<domain::BaselinePlaylist>::const_iterator();
+        if (!b || after == b->playlists.end() || after->members != std::vector<std::string>{p.k2}) {
+            std::cerr << "FAIL: a song Engine may still have went out of the record\n";
+            return 1;
+        }
+        std::cout << "case 17 (Engine's playlists do not read: the record keeps what it has) OK\n";
     }
 
 #ifdef SEABASS_HAVE_TAGLIB

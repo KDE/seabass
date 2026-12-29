@@ -134,6 +134,10 @@ public:
         // What the Tracks stage had to leave out of a damaged catalog
         // (#508): carried with the entry to every later stage.
         domain::CatalogDamage damage;
+        // Why every track of an Engine library is in no playlist
+        // (LibdjinteropEngineReader::playlistsUnread()), empty when the
+        // playlists were read.
+        std::string enginePlaylistsUnread;
     };
 
     // One pass of a staged read. For Detail::Tracks, `tracks` arrives
@@ -259,6 +263,11 @@ public:
         // What the catalog's read left out (#508); only
         // stagedTracksAllowingDamage() hands back tracks with any.
         domain::CatalogDamage damage;
+        // Not a damage that stops the calls below: the tracks and their cues
+        // are whole. Who takes "in no playlist" for the DJ's doing asks this
+        // one (#643), and drops the entry (invalidate()) where the DJ is
+        // told to try again: m.db itself looks unchanged.
+        std::string enginePlaylistsUnread;
     };
     StagedTracks stagedTracksFor(const std::string &format, const std::string &path, Detail detail,
                                  application::ProgressReporter &progress = application::NullProgressReporter::instance(),

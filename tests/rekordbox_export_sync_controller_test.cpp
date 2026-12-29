@@ -181,6 +181,7 @@
 #include "rekordbox_baseline_fixture.hpp"
 #include "scratch_path.hpp"
 #include "twin_files_fixture.hpp"
+#include "unread_engine_playlists_fixture.hpp"
 
 using seabass::pathFromUtf8;
 using seabass::pathToUtf8;
@@ -6089,6 +6090,36 @@ void testDamagedPdbEntry(const fs::path &fixture)
     std::cout << "case 25b (#508: a damaged playlist entry stops Sync, saying so) OK\n";
 }
 
+// 26. Engine's playlists read by name and not their songs (#643): Sync stops
+//     and offers nothing. Every song would count as taken out in Engine, and
+//     a playlist rekordbox deleted as an empty one, ticked. Once they read,
+//     the page is as it was.
+void testUnreadEnginePlaylists(const fs::path &fixture)
+{
+    const auto stick = testing::makeEngineChangeStick(fixture, "export_sync_unread_engine_playlists");
+    RekordboxExportSyncController controller;
+    analyze(controller, stick);
+    assert(controller.errorMessage().isEmpty() && controller.analyzed());
+    const int rows = controller.rows()->rowCount();
+    assert(rows > 0);
+
+    testing::UnreadEnginePlaylists damage(stick.db);
+    seabass::gui::LibraryCatalogCache::instance().invalidateEveryCatalogOn(testing::stickRootOf(stick));
+    analyze(controller, stick);
+    const QString said = controller.errorMessage();
+    std::cout << "  said: " << said.toStdString() << "\n";
+    assert(said.startsWith(QStringLiteral("The songs in the playlists of this stick's Engine Library could not be read ("))
+           && said.contains(QStringLiteral("Nothing was changed.")) && said.contains(QStringLiteral("restore the stick from a backup"))
+           && "Sync says what happened, why and what to do");
+    assert(!controller.analyzed() && controller.rows()->rowCount() == 0 && controller.checkedCount() == 0
+           && "and offers nothing from such a read");
+
+    damage.putBack();
+    analyze(controller, stick);
+    assert(controller.errorMessage().isEmpty() && controller.rows()->rowCount() == rows && "tried again, it reads them");
+    std::cout << "case 26 (#643: Engine's playlists do not read: Sync stops, saying so) OK\n";
+}
+
 // As the app runs, for one case: nothing ticked, and every choice stages.
 struct AsTheAppRuns
 {
@@ -7022,6 +7053,7 @@ std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::pa
         {"testGenreQuestionTiming", [&] { testGenreQuestionTiming(); }},
         {"testTwinRowAnswer", [&] { testTwinRowAnswer(fixture); }},
         {"testDamagedPdbEntry", [&] { testDamagedPdbEntry(fixture); }},
+        {"testUnreadEnginePlaylists", [&] { testUnreadEnginePlaylists(fixture); }},
     };
     for (const auto &[since, name] : ratingSinceNames()) {
         cases.emplace_back("rating " + name, [&fixture, since = since] { testOneLibraryRatingSinceRead(fixture, since); });

@@ -315,6 +315,8 @@ void realStage(LibraryCatalogCache::Detail stage, const std::string &format, con
             rekordbox->setTolerateDamagedEntries(true);
         }
         tracks = reader->readTracks();
+        const auto *engine = dynamic_cast<const infrastructure::engine::LibdjinteropEngineReader *>(reader.get());
+        notes.enginePlaylistsUnread = engine != nullptr ? engine->playlistsUnread() : std::string();
         notes.damage = rekordbox != nullptr ? rekordbox->damage() : domain::CatalogDamage{};
         // Every GUI scan goes through here, so this is the one place the
         // lengths neither catalog recorded get filled in -- duplicate
@@ -967,7 +969,7 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksOnce(const st
             // The stage with the tracks, under this one lock.
             return {entry.tracks,
                     cuesVouchedFor ? detailOf(entry.stage) : std::min(detailOf(entry.stage), Detail::Tracks),
-                    entry.notes.damage};
+                    entry.notes.damage, entry.notes.enginePlaylistsUnread};
         }
         if (entry.passInFlight == 0 && !entry.refreshing && !holdAsked) {
             // A read of the stick, so it waits for a save that writes it,
@@ -1150,7 +1152,7 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksOnce(const st
         }
         have = next;
     }
-    return {std::move(work), detailOf(have), std::move(notes.damage)};
+    return {std::move(work), detailOf(have), std::move(notes.damage), std::move(notes.enginePlaylistsUnread)};
 }
 
 void LibraryCatalogCache::prefetch(const std::string &format, const std::string &path)
@@ -1613,6 +1615,7 @@ void LibraryCatalogCache::runRefresh(std::string format, std::string path, std::
                 track.playlists = found->second;
             }
         }
+        entry.notes.enginePlaylistsUnread.clear();
         entry.mtime = mtime;
         entry.refreshing = false;
         entry.refreshRunning = false;

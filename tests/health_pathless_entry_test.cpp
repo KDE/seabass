@@ -5,6 +5,7 @@
 // Library Health on OneLibrary rows with no path at all (#417): such a row
 // is removed by its id, and only reported as removed when it was. A missing
 // file listed under two rows loses both.
+// At the end, playlists in Engine whose songs do not read (#643).
 
 #include "onelibrary_rows_fixture.hpp"
 #include "engine_change_fixture.hpp"
@@ -14,6 +15,7 @@
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/paths/twin_names.hpp"
 #include "nothing_else_running.hpp"
+#include "unread_engine_playlists_fixture.hpp"
 
 #include <QGuiApplication>
 #include <QTest>
@@ -392,6 +394,20 @@ int main(int argc, char **argv)
         check(result.error.isEmpty() && result.notes.isEmpty() && !rowThere(alone), "a row still missing is deleted");
         result = save(std::make_shared<seabass::gui::RepairIssueChange>(stick.pioneerPath(), *repair, 1));
         check(result.error.isEmpty() && result.notes.isEmpty() && !rowThere(lost) && rowThere(copyKept), "and one repaired");
+    }
+
+    // The songs in Engine's playlists do not read (#643): no playlist is
+    // called missing there and no track one in no playlist.
+    {
+        const seabass::testing::UnreadEnginePlaylists damage(stick.db);
+        health.scan(stick.pioneerPath(), stick.enginePath(), {});
+        require(QTest::qWaitFor([&] { return !health.busy(); }, 120000), "the scan of unread playlists ends");
+        QCoreApplication::processEvents();
+        check(health.playlistsError().contains(QStringLiteral("could not be read"))
+                  && health.playlistsError().contains(QStringLiteral("did not compare the playlists")),
+              "Library Health says that the playlists were not compared: " + health.playlistsError().toStdString());
+        check(!health.playlistsChecked() && health.playlistDifferenceCount() == 0 && health.noPlaylistTrackCount() == 0,
+              "and finds nothing by them: " + std::to_string(health.playlistDifferenceCount()));
     }
 
     if (failed != 0) {

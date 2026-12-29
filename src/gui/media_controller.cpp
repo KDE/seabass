@@ -1001,9 +1001,17 @@ EngineUpdateReading MediaController::readEngineUpdate(const std::string &rekordb
         rekordbox = cache.stagedTracksFor("rekordbox", rekordboxPath, LibraryCatalogCache::Detail::Tracks,
                                           application::NullProgressReporter::instance(), cancel)
                         .tracks;
-        engine = cache.stagedTracksFor("engine", enginePath, LibraryCatalogCache::Detail::Tracks,
-                                       application::NullProgressReporter::instance(), cancel)
-                     .tracks;
+        LibraryCatalogCache::StagedTracks engineRead =
+            cache.stagedTracksFor("engine", enginePath, LibraryCatalogCache::Detail::Tracks,
+                                  application::NullProgressReporter::instance(), cancel);
+        // The page stops there too (#643).
+        if (!engineRead.enginePlaylistsUnread.empty()) {
+            reading.error = enginePlaylistsUnreadMessage(
+                engineRead.enginePlaylistsUnread,
+                QStringLiteral("Seabass cannot tell whether Engine has all of rekordbox's export"));
+            return reading;
+        }
+        engine = std::move(engineRead.tracks);
     } catch (const application::OperationCancelled &) {
         throw;
     } catch (const std::exception &e) {

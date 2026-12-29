@@ -1308,6 +1308,7 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracks()
 std::vector<domain::Track> LibdjinteropEngineReader::readTracksOnce()
 {
     takeCorrectionSetting();
+    m_playlistsUnread.clear();
     // Before anything opens a database here: every open below is
     // read-only, and cannot roll back a journal a pulled stick left. This
     // does, and keeps a copy first (rig check F6, 2026-09-28).
@@ -1335,10 +1336,13 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracksOnce()
     try {
         playlistsByTrackId = membershipsIn(read, m_engineLibraryPath);
     } catch (const EnginePlaylistsBusy &) {
-        throw;
+        throw;  // a lock, told by SQLite's own code and not by the words
     } catch (const std::exception &e) {
-        failOnLock(e);
-        m_progress->warn(std::string("could not read playlists: ") + e.what());
+        m_playlistsUnread = e.what();
+        if (m_playlistsUnread.empty()) {
+            m_playlistsUnread = "unknown error";
+        }
+        m_progress->warn("could not read playlists: " + m_playlistsUnread);
     }
 
     std::unordered_map<int64_t, std::string> artworkByTrackId;

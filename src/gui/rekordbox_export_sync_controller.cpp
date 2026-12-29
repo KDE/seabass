@@ -1013,9 +1013,21 @@ RekordboxExportSyncAnalysis runAnalysis(const QString &rekordboxPath, const QStr
             throw domain::CatalogDamaged(rekordboxRead.damage);
         }
         std::vector<domain::Track> rekordboxTracks = std::move(rekordboxRead.tracks);
-        std::vector<domain::Track> engineTracks =
-            cache.tracksFor("engine", engine, LibraryCatalogCache::Detail::Full, progress, cancel);
+        LibraryCatalogCache::StagedTracks engineRead =
+            cache.stagedTracksFor("engine", engine, LibraryCatalogCache::Detail::Full, progress, cancel);
         cancel.throwIfCancelled();
+        // Engine's likewise: the playlists' names may read where their songs
+        // do not, and every song would count as taken out in Engine, a
+        // playlist as one with nothing in it to lose (#643).
+        if (!engineRead.enginePlaylistsUnread.empty()) {
+            cache.invalidate("engine", engine);
+            throw std::runtime_error(
+                enginePlaylistsUnreadMessage(engineRead.enginePlaylistsUnread,
+                                             QStringLiteral("Seabass did not compare them with rekordbox's: every song "
+                                                            "would look as if you had taken it out in Engine"))
+                    .toStdString());
+        }
+        std::vector<domain::Track> engineTracks = std::move(engineRead.tracks);
 
         // #361: the record this save makes holds rekordbox as planned,
         // each "<name> tracks" child read back as its folder's tracks.

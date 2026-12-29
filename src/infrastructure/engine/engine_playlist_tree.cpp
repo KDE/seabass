@@ -41,7 +41,9 @@ public:
 bool passes(int code)
 {
     const int primary = code & 0xff;
-    return primary == SQLITE_BUSY || primary == SQLITE_LOCKED || primary == SQLITE_READONLY || primary == SQLITE_SCHEMA;
+    return primary == SQLITE_BUSY || primary == SQLITE_LOCKED || primary == SQLITE_READONLY || primary == SQLITE_SCHEMA
+        // A journal there that a read-only connection may not roll back.
+        || primary == SQLITE_CANTOPEN;
 }
 
 // A read-only connection and its one transaction. BEGIN takes no lock: the

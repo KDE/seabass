@@ -149,6 +149,11 @@ std::vector<domain::Track> readEngineRows(const SaveContext &ctx)
     infrastructure::engine::LibdjinteropEngineReader reader(ctx.enginePath().toStdString());
     reader.setCorrectMp3CueTiming(false);
     std::vector<domain::Track> rows = reader.readTracks();
+    // In no playlist for that reason: a song rekordbox alone took out would
+    // go down in the record as taken out in both (#643).
+    if (!reader.playlistsUnread().empty()) {
+        throw std::runtime_error("Engine's playlists could not be read (" + reader.playlistsUnread() + ")");
+    }
     std::erase_if(rows, [](const domain::Track &row) { return !row.streamingSource.empty(); });
     return rows;
 }

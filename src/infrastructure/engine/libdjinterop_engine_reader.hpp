@@ -87,6 +87,11 @@ public:
     // again for every cued MP3 row (see setLeadInSource()).
     std::vector<domain::Track> readAll() override;
     std::vector<domain::Track> readTracks() override;
+    // Why the last readTracks() has every track in no playlist: the
+    // playlists could not be read, though the tracks were (a damaged page of
+    // m.db). Empty when they were read. Whoever takes a track in no playlist
+    // for something the DJ did has to ask (#643).
+    const std::string &playlistsUnread() const { return m_playlistsUnread; }
     void fillCues(std::vector<domain::Track> &tracks) override;
     // One row, its key, tempo and cues read as readTracks() reads them
     // (the stored rate, else the source's; the file's lead-in moved onto
@@ -200,6 +205,7 @@ private:
     // Takes the setting for the pass about to start.
     void takeCorrectionSetting();
     std::string m_volumeIdentity;
+    std::string m_playlistsUnread;
     SampleRateSource m_sampleRateSource;
     LeadInSource m_leadInSource;
 };
