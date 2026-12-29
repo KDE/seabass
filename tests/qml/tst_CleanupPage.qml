@@ -9,6 +9,7 @@ import SeabassGui
 import "TabWalk.js" as TabWalk
 import "Breadcrumb.js" as Breadcrumb
 import "WheelStep.js" as WheelStep
+import "NarrowWindow.js" as NarrowWindow
 
 // Clean Up's filter row, at the widths a real window actually gets.
 //
@@ -1124,5 +1125,17 @@ TestCase {
 
         page.destroy();
         wait(0);
+    }
+
+    // #616: a group's title gives way to its badges, and they go onto more lines.
+    function test_aGroupsBadgesFitTheLeastWidth() {
+        const page = openGroupPage(groupPage("folderA/Duplicate Song.flac", "folderB/Duplicate Song.mp3"));
+        for (const data of NarrowWindow.mainWindows()) {
+            NarrowWindow.show(testCase, page, SystemFontMetrics, data);
+            const header = findByObjectName(findByObjectName(page, "plansList"), "groupHeader");
+            verify(header !== null, "the group shows");
+            compare(NarrowWindow.settledProblems(testCase, header, ["groupIncluded", "groupBadges", "mixedFormatsBadge"], 0),
+                    "", data.tag);
+        }
     }
 }

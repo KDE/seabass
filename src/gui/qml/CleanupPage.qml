@@ -893,97 +893,112 @@ Page {
                                     text: "Keeps: " + delegateRoot.survivor.title + " - " + delegateRoot.survivor.artist
                                     font.bold: true
                                     elide: Text.ElideRight
+                                    // Less where the badges need the room (#616).
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: Theme.scaled(140)
                                     Layout.preferredWidth: 320
+                                    Layout.maximumWidth: 320
                                 }
-                                Label {
-                                    textFormat: Text.PlainText
-                                    text: "(removes " + delegateRoot.toRemove.length + " cop"
-                                        + (delegateRoot.toRemove.length === 1 ? "y" : "ies") + ")"
-                                    color: Theme.textMuted
-                                }
-                                StatusBadge {
-                                    label: "what's conserved"
-                                    iconName: "help-about"
-                                    badgeColor: Theme.textMuted
-                                    // Was 558 characters of prose. A hover
-                                    // tooltip is read standing up, with the
-                                    // mouse held still -- two labelled lists
-                                    // can be taken in at a glance, a
-                                    // paragraph cannot. The conditional
-                                    // clauses that made it long are the ones
-                                    // a reader cannot act on either way.
-                                    tooltipText: "Kept: cues (merged), playlist membership, and any missing BPM"
-                                        + (root.format === "engine" ? " or key." : ", key or artwork.")
-                                        + "\nMerged: play counts (added up), last played (the latest)."
-                                        + "\nLost: rating, comment."
-                                }
-                                StatusBadge {
-                                    visible: delegateRoot.differs
-                                    label: "copies differ"
-                                    iconName: "dialog-warning"
-                                    badgeColor: Theme.conflictText
-                                    // The "why" (a shorter edit kept on
-                                    // purpose) is what the exclusion is FOR,
-                                    // not something the reader decides with.
-                                    tooltipText: "The highest-bitrate copy is not the longest one, so this group is "
-                                        + "excluded by default. Tick it to include it."
-                                }
-                                StatusBadge {
-                                    visible: delegateRoot.unreferencedCount > 0
-                                    label: root.plural(delegateRoot.unreferencedCount, "uncatalogued file", "uncatalogued files")
-                                    badgeColor: Theme.textMuted
-                                    // What it is, then where it goes. The
-                                    // re-check before deleting is a promise
-                                    // the Free Up Space page makes;
-                                    // it does not belong on a count badge.
-                                    tooltipText: "Audio files on the stick that no catalog lists. Saving puts them "
-                                        + "under \"Free Up Space\"."
-                                }
-                                StatusBadge {
-                                    visible: delegateRoot.unreferencedHeldBackCount > 0
-                                    label: root.plural(delegateRoot.unreferencedHeldBackCount, "file kept back", "files kept back")
-                                    iconName: "dialog-warning"
-                                    badgeColor: Theme.conflictText
-                                    tooltipText: "Left on the stick either way: these copies may not be the same "
-                                        + "recording, and nothing is deleted on a guess."
-                                }
-                                StatusBadge {
-                                    visible: delegateRoot.hasUnpreservableDataAtRisk
-                                    label: "data would be lost"
-                                    iconName: "dialog-warning"
-                                    badgeColor: Theme.conflictText
-                                    tooltipText: "The copies' ratings or comments differ, or a copy's comment could not be read "
-                                        + "from export.pdb, and only one can be kept. Excluded by default; tick to "
-                                        + "include."
-                                }
-                                StatusBadge {
-                                    objectName: "cuesNotLinedUpBadge"
-                                    visible: delegateRoot.hasCuesOnUnalignedCopy
-                                    label: "cues would be lost"
-                                    iconName: "dialog-warning"
-                                    badgeColor: Theme.conflictText
-                                    tooltipText: "A copy being removed could not be lined up with the copy kept, so "
-                                        + "its cues have no known place on it and are not merged. "
-                                        + "Excluded by default; tick to include."
-                                }
-                                StatusBadge {
-                                    objectName: "cuesLeftOutBadge"
-                                    visible: delegateRoot.cuesLeftOut > 0
-                                    label: "cues would be lost"
-                                    iconName: "dialog-warning"
-                                    badgeColor: Theme.conflictText
-                                    tooltipText: root.plural(delegateRoot.cuesLeftOut, "cue", "cues") + " of a copy being removed would land "
-                                        + "outside the copy kept once lined up with it, so they have no place on it and "
-                                        + "are not merged. Excluded by default; tick to include."
-                                }
-                                StatusBadge {
-                                    objectName: "mixedFormatsBadge"
-                                    visible: delegateRoot.mixedFormats
-                                    label: "different formats"
-                                    iconName: "dialog-warning"
-                                    badgeColor: Theme.conflictText
-                                    tooltipText: delegateRoot.mixedFormatsNote
-                                        + " Excluded by default; tick to include."
+                                WrappingRow {
+                                    id: groupBadges
+                                    objectName: "groupBadges"
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: Theme.scaled(150)
+                                    Layout.preferredWidth: oneLineWidth
+                                    Layout.maximumWidth: oneLineWidth
+                                    spacing: Theme.tightSpacing
+                                    Label {
+                                        textFormat: Text.PlainText
+                                        height: groupBadges.lineHeight
+                                        verticalAlignment: Text.AlignVCenter
+                                        text: "(removes " + delegateRoot.toRemove.length + " cop"
+                                            + (delegateRoot.toRemove.length === 1 ? "y" : "ies") + ")"
+                                        color: Theme.textMuted
+                                    }
+                                    StatusBadge {
+                                        label: "what's conserved"
+                                        iconName: "help-about"
+                                        badgeColor: Theme.textMuted
+                                        // Was 558 characters of prose. A hover
+                                        // tooltip is read standing up, with the
+                                        // mouse held still -- two labelled lists
+                                        // can be taken in at a glance, a
+                                        // paragraph cannot. The conditional
+                                        // clauses that made it long are the ones
+                                        // a reader cannot act on either way.
+                                        tooltipText: "Kept: cues (merged), playlist membership, and any missing BPM"
+                                            + (root.format === "engine" ? " or key." : ", key or artwork.")
+                                            + "\nMerged: play counts (added up), last played (the latest)."
+                                            + "\nLost: rating, comment."
+                                    }
+                                    StatusBadge {
+                                        visible: delegateRoot.differs
+                                        label: "copies differ"
+                                        iconName: "dialog-warning"
+                                        badgeColor: Theme.conflictText
+                                        // The "why" (a shorter edit kept on
+                                        // purpose) is what the exclusion is FOR,
+                                        // not something the reader decides with.
+                                        tooltipText: "The highest-bitrate copy is not the longest one, so this group is "
+                                            + "excluded by default. Tick it to include it."
+                                    }
+                                    StatusBadge {
+                                        visible: delegateRoot.unreferencedCount > 0
+                                        label: root.plural(delegateRoot.unreferencedCount, "uncatalogued file", "uncatalogued files")
+                                        badgeColor: Theme.textMuted
+                                        // What it is, then where it goes. The
+                                        // re-check before deleting is a promise
+                                        // the Free Up Space page makes;
+                                        // it does not belong on a count badge.
+                                        tooltipText: "Audio files on the stick that no catalog lists. Saving puts them "
+                                            + "under \"Free Up Space\"."
+                                    }
+                                    StatusBadge {
+                                        visible: delegateRoot.unreferencedHeldBackCount > 0
+                                        label: root.plural(delegateRoot.unreferencedHeldBackCount, "file kept back", "files kept back")
+                                        iconName: "dialog-warning"
+                                        badgeColor: Theme.conflictText
+                                        tooltipText: "Left on the stick either way: these copies may not be the same "
+                                            + "recording, and nothing is deleted on a guess."
+                                    }
+                                    StatusBadge {
+                                        visible: delegateRoot.hasUnpreservableDataAtRisk
+                                        label: "data would be lost"
+                                        iconName: "dialog-warning"
+                                        badgeColor: Theme.conflictText
+                                        tooltipText: "The copies' ratings or comments differ, or a copy's comment could not be read "
+                                            + "from export.pdb, and only one can be kept. Excluded by default; tick to "
+                                            + "include."
+                                    }
+                                    StatusBadge {
+                                        objectName: "cuesNotLinedUpBadge"
+                                        visible: delegateRoot.hasCuesOnUnalignedCopy
+                                        label: "cues would be lost"
+                                        iconName: "dialog-warning"
+                                        badgeColor: Theme.conflictText
+                                        tooltipText: "A copy being removed could not be lined up with the copy kept, so "
+                                            + "its cues have no known place on it and are not merged. "
+                                            + "Excluded by default; tick to include."
+                                    }
+                                    StatusBadge {
+                                        objectName: "cuesLeftOutBadge"
+                                        visible: delegateRoot.cuesLeftOut > 0
+                                        label: "cues would be lost"
+                                        iconName: "dialog-warning"
+                                        badgeColor: Theme.conflictText
+                                        tooltipText: root.plural(delegateRoot.cuesLeftOut, "cue", "cues") + " of a copy being removed would land "
+                                            + "outside the copy kept once lined up with it, so they have no place on it and "
+                                            + "are not merged. Excluded by default; tick to include."
+                                    }
+                                    StatusBadge {
+                                        objectName: "mixedFormatsBadge"
+                                        visible: delegateRoot.mixedFormats
+                                        label: "different formats"
+                                        iconName: "dialog-warning"
+                                        badgeColor: Theme.conflictText
+                                        tooltipText: delegateRoot.mixedFormatsNote
+                                            + " Excluded by default; tick to include."
+                                    }
                                 }
                                 Item { Layout.fillWidth: true }
                                 SeabassIcon {
