@@ -90,15 +90,23 @@ TestCase {
         return page;
     }
 
+    // The categories of Preferences sit in AppSettingsPage's scroll view.
+    function scrollsInTheApp(spec) {
+        return spec.dir === "preferences/";
+    }
+
     // Every effectively visible control and overlay under page, with
     // its size and its rectangle in window coordinates. Visibility is
     // inherited down the walk (an item inside a hidden item is not
     // shown), and opacity 0 counts as not shown. The inside-the-window
     // half does not apply below a clipped container: a page's scrollable
     // content is sized to be scrolled, so a control there can legitimately
-    // sit below the window's edge, out of view but not off the layout.
-    function collectProblems(page, label) {
+    // sit below the window's edge, out of view but not off the layout. The
+    // same goes for a page that is itself such content (`scrolls`): how
+    // tall it gets depends on the font.
+    function collectProblems(page, label, scrolls) {
         const problems = [];
+        const bottom = scrolls ? Infinity : testCase.height + 0.5;
         function walk(item, effVisible, inClip, path) {
             const vis = effVisible && item.visible && item.opacity > 0;
             const name = path + "/" + (item.objectName ? item.objectName : typeName(item));
@@ -109,7 +117,7 @@ TestCase {
                     const p = item.mapToItem(testCase, 0, 0);
                     if (p.x < -0.5 || p.y < -0.5
                             || p.x + item.width > testCase.width + 0.5
-                            || p.y + item.height > testCase.height + 0.5) {
+                            || p.y + item.height > bottom) {
                         problems.push(label + ": " + name + " spans "
                                       + Math.round(p.x) + "," + Math.round(p.y) + " to "
                                       + Math.round(p.x + item.width) + "," + Math.round(p.y + item.height)
@@ -150,7 +158,7 @@ TestCase {
 
     function test_everyVisibleControlHasASize(row) {
         const page = makePage(row.spec);
-        const problems = collectProblems(page, row.spec.name);
+        const problems = collectProblems(page, row.spec.name, scrollsInTheApp(row.spec));
         compare(problems.length, 0, problems.join("\n"));
     }
 
@@ -176,7 +184,7 @@ TestCase {
         if (overlays.length > 0) {
             waitForRendering(page);
         }
-        const problems = collectProblems(page, row.spec.name + " with overlays on");
+        const problems = collectProblems(page, row.spec.name + " with overlays on", scrollsInTheApp(row.spec));
         for (const s of saved) {
             s[0][s[1]] = s[2];
         }
