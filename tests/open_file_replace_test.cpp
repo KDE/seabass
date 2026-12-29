@@ -3369,7 +3369,7 @@ int main()
     {
         const std::string what = "a rollback is on the stick before its records go";
         const Stick stick("flushed_before_discard");
-        const std::string stickRoot = pathToUtf8(stick.root);
+        const std::string stickRoot = pathToGenericUtf8(stick.root);
         bool changed = false;
         bool seen = false;
         infrastructure::setFilesystemFlushForTests([&](const std::string &path, std::error_code &) {
@@ -3413,7 +3413,7 @@ int main()
             }
             return there == ofOlder.size();
         };
-        const std::string stickRoot = pathToUtf8(stick.root);
+        const std::string stickRoot = pathToGenericUtf8(stick.root);
         bool seen = false;
         infrastructure::setFilesystemFlushForTests([&](const std::string &path, std::error_code &) {
             seen = seen || (path.starts_with(stickRoot) && read(stick.db) == "db older" && olderThere());

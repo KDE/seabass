@@ -1557,7 +1557,7 @@ int main()
     {
         const std::string what = "flushed last";
         const Stick stick("flushed_last", "wal");
-        const std::string stickRoot = pathToUtf8(stick.root);
+        const std::string stickRoot = pathToGenericUtf8(stick.root);
         const fs::path wal = pathFromUtf8(pathToUtf8(stick.db) + "-wal");
         int flushes = 0;
         std::string logAtFlush;
@@ -1580,7 +1580,7 @@ int main()
         check(log.find("file(s) fingerprinted") != std::string::npos, what + ": the log has the save's last line");
         check(logAtFlush == log, what + ": nothing went into the log after the last flush: \""
                                      + log.substr(std::min(logAtFlush.size(), log.size())) + "\"");
-        check(!walAtFlush, what + ": the save's connection was closed, and its log played in, before the last flush");
+        check(flushes > 0 && !walAtFlush, what + ": the save's connection was closed, and its log played in, before the last flush");
     }
 
     std::cout << (failures == 0 ? "all passed" : std::to_string(failures) + " FAILED") << "\n";
