@@ -14,6 +14,8 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFileInfo>
+#include <QLockFile>
 #include <QSettings>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -41,6 +43,7 @@
 #include "application/use_cases/open_stick_backup.hpp"
 #include "gui/seabass_settings.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/local/app_data_directory.hpp"
 #include "infrastructure/local/browsed_backup_root.hpp"
 #include "infrastructure/rekordbox/anlz_source_for_root.hpp"
 #include "gui/local_file_url.hpp"
@@ -1452,7 +1455,7 @@ QString MediaController::openFolder(const QString &path, const QString &label)
         m_openedFolderListed = false;
     }
     setOpenedLibrary(std::move(folder));
-    saveOpenedFolders();
+    storeFolder(m_openedFolders.back());
     detectAfterFolderChange();
     return {};
 }
@@ -1509,9 +1512,9 @@ void MediaController::closeFolder(const QString &path)
     // A task waiting to write the folder ends: it is not coming back.
     StickEvents::instance().announceLibraryClosed(qtPathFromUtf8(library->mountPoint));
     releaseBrowsedBackup(library->mountPoint);
+    forgetFolder({FolderKind::Library, *library, true, {}});
     setOpenedLibrary(std::nullopt);
     m_openedFolderListed = false;
-    saveOpenedFolders();
     detectAfterFolderChange();
 }
 
@@ -1585,8 +1588,12 @@ namespace
 {
 
 const QString FoldersKey = QStringLiteral("openedFolders");
+const QString OldLibraryKey = QStringLiteral("openedFolder");
+const QString OldMusicKey = QStringLiteral("lastMusicFolder");
 const QString MusicKind = QStringLiteral("music");
 const QString LibraryKind = QStringLiteral("library");
+// More than anybody opens: a damaged list is not gone through without end.
+constexpr int MostFolders = 1000;
 
 std::function<bool(const std::string &)> &folderIsThereForTesting()
 {
@@ -1617,7 +1624,54 @@ std::optional<std::string> realFolder(const std::string &path)
     return pathToUtf8(real);
 }
 
+// Whether two spellings are one folder. Written the same they are, and
+// nothing is asked. Otherwise the disk says: "Techno" and "techno" are two
+// folders on Linux and one on a Mac.
+bool oneFolder(const std::string &a, const std::string &b)
+{
+    if (a.empty() || b.empty() || a == b) {
+        return !a.empty() && a == b;
+    }
+    std::error_code ec;
+    return application::samePath(a, b) && std::filesystem::equivalent(pathFromUtf8(a), pathFromUtf8(b), ec) && !ec;
+}
+
 }  // namespace
+
+// An entry of the list in the settings, with all it holds: one of a kind
+// only a newer Seabass knows is kept as it is.
+struct MediaController::StoredFolder
+{
+    QVariantMap values;
+
+    QString path() const { return values.value(QStringLiteral("path")).toString(); }
+    QString label() const { return values.value(QStringLiteral("label")).toString(); }
+    bool is(const QString &kind) const { return values.value(QStringLiteral("kind")).toString() == kind; }
+    bool is(const OpenedFolder &opened) const
+    {
+        return is(opened.kind == FolderKind::Music ? MusicKind : LibraryKind)
+            && path() == QString::fromStdString(opened.folder.mountPoint);
+    }
+    bool operator==(const StoredFolder &) const = default;
+
+    static std::vector<StoredFolder> read(QSettings &settings)
+    {
+        std::vector<StoredFolder> stored;
+        const int count = std::min(settings.beginReadArray(FoldersKey), MostFolders);
+        for (int i = 0; i < count; ++i) {
+            settings.setArrayIndex(i);
+            StoredFolder folder;
+            for (const QString &key : settings.childKeys()) {
+                folder.values.insert(key, settings.value(key));
+            }
+            if (!folder.path().isEmpty()) {
+                stored.push_back(std::move(folder));
+            }
+        }
+        settings.endArray();
+        return stored;
+    }
+};
 
 void MediaController::setFolderIsThereForTesting(std::function<bool(const std::string &path)> isThere)
 {
@@ -1628,7 +1682,7 @@ bool MediaController::sameMusicFolder(const QString &a, const QString &b)
 {
     const QString first = musicFolderPath(a);
     const QString second = musicFolderPath(b);
-    return !first.isEmpty() && !second.isEmpty() && application::samePath(first.toStdString(), second.toStdString());
+    return !first.isEmpty() && !second.isEmpty() && oneFolder(first.toStdString(), second.toStdString());
 }
 
 QVariantList MediaController::musicFolders() const
@@ -1667,20 +1721,21 @@ QString MediaController::openMusicFolder(const QString &path)
             return opened.kind == FolderKind::Music && same(opened);
         });
     };
-    auto known = find([&](const OpenedFolder &opened) { return application::samePath(opened.folder.mountPoint, folder); });
-    std::string real;
+    auto known = find([&](const OpenedFolder &opened) { return opened.folder.mountPoint == folder; });
     if (known == m_openedFolders.end()) {
         // A folder just chosen, so it answers: one that is listed already
         // is not asked here.
-        real = realFolder(folder).value_or(std::string());
-        known = find([&](const OpenedFolder &opened) { return application::samePath(opened.real, real); });
+        const std::string real = realFolder(folder).value_or(std::string());
+        known = find([&](const OpenedFolder &opened) {
+            return oneFolder(opened.folder.mountPoint, folder) || oneFolder(opened.real, real);
+        });
+        if (known == m_openedFolders.end()) {
+            m_openedFolders.push_back({FolderKind::Music, folderFor(folder, {}), true, real});
+            known = std::prev(m_openedFolders.end());
+            emit musicFoldersChanged();
+        }
     }
-    if (known == m_openedFolders.end()) {
-        m_openedFolders.push_back({FolderKind::Music, folderFor(folder, {}), true, real});
-        known = std::prev(m_openedFolders.end());
-        saveOpenedFolders();
-        emit musicFoldersChanged();
-    }
+    storeFolder(*known);
     askForMusicFolders();
     return qtPathFromUtf8(known->folder.mountPoint);
 }
@@ -1688,11 +1743,12 @@ QString MediaController::openMusicFolder(const QString &path)
 void MediaController::closeMusicFolder(const QString &path)
 {
     const std::string folder = musicFolderPath(path).toStdString();
-    const auto closed = std::erase_if(m_openedFolders, [&](const OpenedFolder &opened) {
-        return opened.kind == FolderKind::Music && application::samePath(opened.folder.mountPoint, folder);
+    const auto closed = std::find_if(m_openedFolders.begin(), m_openedFolders.end(), [&](const OpenedFolder &opened) {
+        return opened.kind == FolderKind::Music && oneFolder(opened.folder.mountPoint, folder);
     });
-    if (closed > 0) {
-        saveOpenedFolders();
+    if (closed != m_openedFolders.end()) {
+        forgetFolder(*closed);
+        m_openedFolders.erase(closed);
         emit musicFoldersChanged();
     }
 }
@@ -1747,63 +1803,88 @@ void MediaController::loadOpenedFolders()
     // threads of their own, and a folder on a share that is slow or absent
     // at startup must not hold up construction.
     QSettings settings = openSeabassSettings();
-    const int count = settings.beginReadArray(FoldersKey);
-    for (int i = 0; i < count; ++i) {
-        settings.setArrayIndex(i);
-        const QString path = settings.value(QStringLiteral("path")).toString();
-        const QString kind = settings.value(QStringLiteral("kind")).toString();
-        if (path.isEmpty() || (kind != MusicKind && kind != LibraryKind)) {
-            continue;  // a kind of a newer Seabass
-        }
-        application::DetectedStick folder =
-            folderFor(path.toStdString(), settings.value(QStringLiteral("label")).toString());
-        if (kind == LibraryKind) {
+    // What was kept before there was a list: the one folder with a library,
+    // which Seabass 1.0 still writes, and the last folder with music.
+    const QString library = settings.value(OldLibraryKey + QStringLiteral("/path")).toString();
+    if (!library.isEmpty()) {
+        storeFolder({FolderKind::Library,
+                     folderFor(library.toStdString(), settings.value(OldLibraryKey + QStringLiteral("/label")).toString()),
+                     true,
+                     {}});
+    }
+    const QString music = musicFolderPath(settings.value(OldMusicKey).toString());
+    if (!music.isEmpty()) {
+        storeFolder({FolderKind::Music, folderFor(music.toStdString(), {}), true, {}});
+        settings.remove(OldMusicKey);  // only now, with the list written
+    }
+    for (const StoredFolder &stored : StoredFolder::read(settings)) {
+        application::DetectedStick folder = folderFor(stored.path().toStdString(), stored.label());
+        if (stored.is(LibraryKind)) {
             setOpenedLibrary(std::move(folder));
-        } else {
+        } else if (stored.is(MusicKind)
+                   && std::none_of(m_openedFolders.begin(), m_openedFolders.end(),
+                                   [&](const OpenedFolder &opened) { return stored.is(opened); })) {
             m_openedFolders.push_back({FolderKind::Music, std::move(folder), true, {}});
         }
     }
-    settings.endArray();
+}
 
-    // What was kept before there was a list: the one folder with a library,
-    // which Seabass 1.0 still writes, and the last folder with music.
-    const QString library = settings.value(QStringLiteral("openedFolder/path")).toString();
-    if (!library.isEmpty()) {
-        setOpenedLibrary(folderFor(library.toStdString(), settings.value(QStringLiteral("openedFolder/label")).toString()));
+void MediaController::changeStoredFolders(const std::function<void(std::vector<StoredFolder> &)> &change)
+{
+    // Another Seabass has its turn first. It takes moments: past that, what
+    // it writes just now may be lost, and this window is not held up.
+    const QString lockFile = pathToQString(infrastructure::local::appDataDirectory() / "music-folders.lock");
+    QDir().mkpath(QFileInfo(lockFile).absolutePath());
+    QLockFile lock(lockFile);
+    if (!lock.tryLock(1000)) {
+        qWarning("The list of open folders is held by another Seabass, and is changed all the same.");
     }
-    const QString music = musicFolderPath(settings.value(QStringLiteral("lastMusicFolder")).toString());
-    if (!music.isEmpty()
-        && std::none_of(m_openedFolders.begin(), m_openedFolders.end(), [&](const OpenedFolder &opened) {
-               return opened.kind == FolderKind::Music
-                   && application::samePath(opened.folder.mountPoint, music.toStdString());
-           })) {
-        m_openedFolders.push_back({FolderKind::Music, folderFor(music.toStdString(), {}), true, {}});
+    QSettings settings = openSeabassSettings();  // see loadOpenedFolders()
+    settings.sync();
+    const std::vector<StoredFolder> before = StoredFolder::read(settings);
+    std::vector<StoredFolder> stored = before;
+    change(stored);
+    if (stored == before) {
+        return;
     }
-    if (!library.isEmpty() || !music.isEmpty()) {
-        saveOpenedFolders();
+    settings.remove(FoldersKey);
+    settings.beginWriteArray(FoldersKey, static_cast<int>(stored.size()));
+    for (std::size_t i = 0; i < stored.size(); ++i) {
+        settings.setArrayIndex(static_cast<int>(i));
+        for (auto value = stored[i].values.cbegin(); value != stored[i].values.cend(); ++value) {
+            settings.setValue(value.key(), value.value());
+        }
+    }
+    settings.endArray();
+    settings.sync();  // before the lock goes
+}
+
+void MediaController::storeFolder(const OpenedFolder &opened)
+{
+    changeStoredFolders([&](std::vector<StoredFolder> &stored) {
+        const bool library = opened.kind == FolderKind::Library;
+        if (library) {
+            // One at a time.
+            std::erase_if(stored, [&](const StoredFolder &folder) { return folder.is(LibraryKind) && !folder.is(opened); });
+        }
+        auto entry = std::find_if(stored.begin(), stored.end(), [&](const StoredFolder &folder) { return folder.is(opened); });
+        if (entry == stored.end()) {
+            entry = stored.insert(stored.end(), StoredFolder{});
+        }
+        entry->values.insert(QStringLiteral("kind"), library ? LibraryKind : MusicKind);
+        entry->values.insert(QStringLiteral("path"), QString::fromStdString(opened.folder.mountPoint));
+        entry->values.insert(QStringLiteral("label"), QString::fromStdString(opened.folder.label));
+    });
+    if (opened.kind == FolderKind::Library) {
+        openSeabassSettings().remove(OldLibraryKey);  // it would win at the next start
     }
 }
 
-void MediaController::saveOpenedFolders()
+void MediaController::forgetFolder(const OpenedFolder &opened)
 {
-    QSettings settings = openSeabassSettings();  // see loadOpenedFolders()
-    const int before = settings.beginReadArray(FoldersKey);
-    settings.endArray();
-    settings.beginWriteArray(FoldersKey, static_cast<int>(m_openedFolders.size()));
-    for (std::size_t i = 0; i < m_openedFolders.size(); ++i) {
-        const OpenedFolder &opened = m_openedFolders[i];
-        settings.setArrayIndex(static_cast<int>(i));
-        settings.setValue(QStringLiteral("kind"), opened.kind == FolderKind::Music ? MusicKind : LibraryKind);
-        settings.setValue(QStringLiteral("path"), QString::fromStdString(opened.folder.mountPoint));
-        settings.setValue(QStringLiteral("label"), QString::fromStdString(opened.folder.label));
-    }
-    settings.endArray();
-    for (int i = static_cast<int>(m_openedFolders.size()); i < before; ++i) {
-        settings.remove(FoldersKey + QLatin1Char('/') + QString::number(i + 1));
-    }
-    // Only now, with the list written, what it replaces.
-    settings.remove(QStringLiteral("openedFolder"));
-    settings.remove(QStringLiteral("lastMusicFolder"));
+    changeStoredFolders([&](std::vector<StoredFolder> &stored) {
+        std::erase_if(stored, [&](const StoredFolder &folder) { return folder.is(opened); });
+    });
 }
 
 QString MediaController::libraryIdForMountPoint(const QString &mountPoint) const

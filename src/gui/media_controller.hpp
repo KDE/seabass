@@ -642,7 +642,6 @@ public:
     // The opened folders survive a restart: nothing re-detects them, so
     // forgetting one on quit would mean opening a backup again every time.
     void loadOpenedFolders();
-    void saveOpenedFolders();
     // stickRemoved/stickReturned for the opened folder's row, so an edit
     // session holding it hears about it the way it would for a stick.
     void announceOpenedFolder(const application::DetectedStick &folder, bool listed);
@@ -683,6 +682,13 @@ public:
         std::string real;   // and where it really is, past any link; empty until asked
     };
     std::vector<OpenedFolder> m_openedFolders;
+    struct StoredFolder;
+    // The list of folders in the settings is every running Seabass's: this
+    // changes its own entry in what is there now, not in what was there when
+    // it started.
+    static void changeStoredFolders(const std::function<void(std::vector<StoredFolder> &)> &change);
+    static void storeFolder(const OpenedFolder &opened);
+    static void forgetFolder(const OpenedFolder &opened);
     std::optional<application::DetectedStick> openedLibrary() const;
     void setOpenedLibrary(std::optional<application::DetectedStick> folder);
     static application::DetectedStick folderFor(const std::string &path, const QString &label);

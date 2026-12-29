@@ -7,6 +7,7 @@
 // no row among the sticks, and are asked for without holding anything up.
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QFileInfo>
 #include <QSettings>
 
 #include <cassert>
@@ -338,6 +339,96 @@ int main(int argc, char **argv)
         setSettings([](QSettings &) {});
     }
     std::cout << "case 5 (from the settings of before) OK\n";
+
+    // Two that differ in capitals are two folders where the disk has two.
+    {
+        const fs::path upper = scratch / "Techno";
+        const fs::path lower = scratch / "techno";
+        fs::create_directories(upper);
+        const bool one = !fs::create_directory(lower);
+        MediaController media;
+        assert(media.openMusicFolder(asQString(upper)) == asQString(upper));
+        assert(media.openMusicFolder(asQString(lower)) == asQString(one ? upper : lower));
+        assert(paths(media).size() == (one ? 1 : 2));
+        assert(MediaController::sameMusicFolder(asQString(upper), asQString(lower)) == one);
+        assert(MediaController::sameMusicFolder(asQString(upper), asQString(upper) + QLatin1Char('/')));
+        media.closeMusicFolder(asQString(lower));
+        assert(paths(media) == (one ? QStringList() : QStringList({asQString(upper)})));
+        media.closeMusicFolder(asQString(upper));
+        assert(paths(media).isEmpty());
+        std::cout << "case 5a (capitals, " << (one ? "one folder" : "two folders") << " here) OK\n";
+    }
+
+    // Two Seabass at once: each changes its own entry in the list, and leaves
+    // the other's, and those of a newer Seabass, as they are.
+    {
+        const auto kept = [] {
+            QStringList out;
+            QSettings settings = openSeabassSettings();
+            const int count = settings.beginReadArray(QStringLiteral("openedFolders"));
+            for (int i = 0; i < count; ++i) {
+                settings.setArrayIndex(i);
+                out << settings.value(QStringLiteral("kind")).toString() + QLatin1Char(' ')
+                        + QFileInfo(settings.value(QStringLiteral("path")).toString()).fileName();
+            }
+            settings.endArray();
+            return out;
+        };
+        setSettings([&](QSettings &settings) {
+            settings.beginWriteArray(QStringLiteral("openedFolders"), 1);
+            settings.setArrayIndex(0);
+            settings.setValue(QStringLiteral("kind"), QStringLiteral("newer"));
+            settings.setValue(QStringLiteral("path"), QStringLiteral("/x/Newer"));
+            settings.setValue(QStringLiteral("more"), 7);
+            settings.endArray();
+        });
+        MediaController a;
+        MediaController b;
+        assert(a.musicFolders().isEmpty());
+        a.openMusicFolder(asQString(music));
+        b.openMusicFolder(asQString(sets));
+        assert(kept() == QStringList({"newer Newer", "music Music", "music Sets"}));
+        assert(a.openFolder(asQString(library)).isEmpty());
+        b.openMusicFolder(asQString(other));
+        assert(kept() == QStringList({"newer Newer", "music Music", "music Sets", "library Library", "music Music"}));
+        a.closeMusicFolder(asQString(music));
+        b.closeMusicFolder(asQString(other));
+        assert(kept() == QStringList({"newer Newer", "music Sets", "library Library"}));
+        a.closeFolder(asQString(library));
+        b.openMusicFolder(asQString(sets));  // open already: nothing comes back
+        assert(kept() == QStringList({"newer Newer", "music Sets"}));
+        // Closed in the one, opened again in the other: it is open.
+        MediaController c;
+        c.closeMusicFolder(asQString(sets));
+        assert(kept() == QStringList({"newer Newer"}));
+        b.openMusicFolder(asQString(sets));
+        assert(kept() == QStringList({"newer Newer", "music Sets"}));
+        QSettings settings = openSeabassSettings();
+        assert(settings.value(QStringLiteral("openedFolders/1/more")).toInt() == 7);
+        std::cout << "case 5b (two Seabass at once) OK\n";
+    }
+
+    // A damaged list neither holds the start up nor shows a folder twice.
+    {
+        setSettings([&](QSettings &settings) {
+            settings.setValue(QStringLiteral("openedFolders/size"), 2000000000);
+            for (const char *at : {"1", "2"}) {
+                const QString entry = QStringLiteral("openedFolders/") + QLatin1String(at);
+                settings.setValue(entry + QStringLiteral("/kind"), QStringLiteral("music"));
+                settings.setValue(entry + QStringLiteral("/path"), asQString(music));
+            }
+        });
+        QElapsedTimer took;
+        took.start();
+        MediaController media;
+        assert(paths(media) == QStringList({asQString(music)}));
+        media.closeMusicFolder(asQString(music));
+        assert(took.elapsed() < 10000);
+        MediaController next;
+        assert(paths(next).isEmpty() && "closed, both of them");
+        setSettings([](QSettings &) {});
+        std::cout << "case 5c (a damaged list) OK\n";
+    }
 
     // A network drive that does not answer: neither opening the window nor
     // the list, nor closing it, waits for it.
