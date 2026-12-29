@@ -4144,6 +4144,13 @@ target_link_libraries(file_holders_test PRIVATE seabass_core_testing)
 target_include_directories(file_holders_test PRIVATE src tests)
 add_test(NAME file_holders_test COMMAND file_holders_test)
 
+# The question who has a file open, asked from a waiting loop at a pace:
+# at once, then every 200 ms while the file is held, never an old free (#541).
+add_executable(question_pace_test tests/question_pace_test.cpp)
+target_link_libraries(question_pace_test PRIVATE seabass_core_testing)
+target_include_directories(question_pace_test PRIVATE src tests)
+add_test(NAME question_pace_test COMMAND question_pace_test)
+
 add_executable(stick_file_writer_test tests/stick_file_writer_test.cpp)
 target_link_libraries(stick_file_writer_test PRIVATE seabass_core_testing)
 target_include_directories(stick_file_writer_test PRIVATE src)

@@ -7,6 +7,7 @@
 #include <chrono>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -60,10 +61,16 @@ public:
         }
         for (const Seen &seen : m_files) {
             const std::string file = pathToUtf8(seen.file);
-            if (!seen.stamp.present || !fileIsHeldOpen(file)) {
+            // One question a pass (#541): a library file's answer names the
+            // holder too. Any other file is held by somebody unnamed.
+            std::optional<FileHolders> told;
+            if (!seen.stamp.present || !fileIsHeldOpen(file, &told)) {
                 continue;
             }
-            const FileHolders holders = asksWhoHasOpen(file) ? whoHasOpen(file) : FileHolders{FileHolders::Answer::Others, {}};
+            // Asked now only where the test hook said held without asking.
+            const FileHolders holders = told                     ? *told
+                                        : asksWhoHasOpen(file) ? whoHasOpen(file)
+                                                               : FileHolders{FileHolders::Answer::Others, {}};
             const auto &openForTesting = fileIsOpenForTesting();
             if (holders.answer == FileHolders::Answer::CannotTell && !(openForTesting && openForTesting(file))) {
                 return false;

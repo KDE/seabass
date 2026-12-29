@@ -4,6 +4,7 @@
 
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/file_holders.hpp"
+#include "infrastructure/question_pace.hpp"
 #include "infrastructure/local/browsed_backup_root.hpp"
 #include "gui/async_request.hpp"
 #include "gui/edit/library_edit_session.hpp"
@@ -1915,7 +1916,15 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             // Another program that has a file open the save will write:
             // waited for now, with nothing written, rather than halfway
             // (#271).
-            const auto heldOf = [&waitedForFile, &lookUpAgain, &goneFile, &heldPath, &heldBy](const std::vector<std::string> &files) {
+            // One pace for this wait (#541): a file found held is asked about
+            // again only every QuestionPace::Every, one found free every time,
+            // so the save starts on an answer of that same look. The holder's
+            // name comes with a library file's answer; for any other file it
+            // is asked once in the wait.
+            infrastructure::QuestionPace pace;
+            std::map<std::string, std::string> namesOf;
+            const auto heldOf = [&waitedForFile, &lookUpAgain, &goneFile, &heldPath, &heldBy, &pace,
+                                 &namesOf](const std::vector<std::string> &files) {
                 for (const std::string &file : files) {
                     const std::filesystem::path path = pathFromUtf8(file);
                     std::error_code ec;
@@ -1928,16 +1937,33 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                     }
                     // Missing with its folder: the stick is on its way
                     // out, and the registry about to hear of it.
-                    bool held = missing || infrastructure::fileIsHeldOpenForAPerson(file);
-                    if (held && !missing && infrastructure::letGoOfFile()) {
-                        infrastructure::letGoOfFile()(file);
-                        held = infrastructure::fileIsHeldOpenForAPerson(file);
-                    }
+                    std::optional<infrastructure::FileHolders> told;
+                    bool asked = false;
+                    const bool held = missing || pace.held(file, [&] {
+                        asked = true;
+                        bool found = infrastructure::fileIsHeldOpenForAPerson(file, &told);
+                        if (found && infrastructure::letGoOfFile()) {
+                            infrastructure::letGoOfFile()(file);
+                            found = infrastructure::fileIsHeldOpenForAPerson(file, &told);
+                        }
+                        return found;
+                    });
                     if (held) {
                         waitedForFile = true;
                         lookUpAgain = true;
                         heldPath = file;
-                        heldBy = infrastructure::holderName(infrastructure::whoHasOpen(file));
+                        const auto known = namesOf.find(file);
+                        if (asked && told) {
+                            heldBy = infrastructure::holderName(*told);
+                        } else if (asked && infrastructure::asksWhoHasOpen(file)) {
+                            // The test hook said held without asking.
+                            heldBy = infrastructure::holderName(infrastructure::whoHasOpen(file));
+                        } else if (known != namesOf.end()) {
+                            heldBy = known->second;
+                        } else {
+                            heldBy = infrastructure::holderName(infrastructure::whoHasOpen(file));
+                        }
+                        namesOf[file] = heldBy;
                         return pathToUtf8(path.filename());
                     }
                 }

@@ -16,13 +16,13 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <thread>
 
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/onelibrary/onelibrary_settle.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/question_pace.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
 
 namespace seabass::infrastructure
@@ -52,27 +52,6 @@ Header headerOf(const std::filesystem::path &db)
 bool isPlainSqlite(const std::filesystem::path &db)
 {
     return headerOf(db) == Header::Plain;
-}
-
-// A virus scanner may have the log SQLite just emptied for a moment: what
-// cannot be read then says nothing about what is in it. One held for longer
-// is taken for one with content. `waits` is called before the first wait.
-bool stillHoldsContent(const std::filesystem::path &sidecar, const std::function<void()> &waits)
-{
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    bool told = false;
-    while (sidecarHasContent(sidecar)) {
-        if (!fileIsHeldOpen(pathToUtf8(sidecar)) || std::chrono::steady_clock::now() >= until) {
-            // Let go of since the look, it says what is in it.
-            return sidecarHasContent(sidecar);
-        }
-        if (waits && !told) {
-            waits();
-        }
-        told = true;
-        std::this_thread::sleep_for(std::chrono::milliseconds(25));
-    }
-    return false;
 }
 
 }  // namespace
@@ -112,6 +91,31 @@ bool sidecarHasContent(const std::filesystem::path &sidecar)
         return std::equal(magic, magic + 8, Hot);
     }
     return true;
+}
+
+// A virus scanner may have the log SQLite just emptied for a moment: what
+// cannot be read then says nothing about what is in it. One held for longer
+// is taken for one with content. Asked at the pace of a wait (QuestionPace,
+// #541): the content every 25 ms, whether it is held every 200 ms while it
+// is. Not once the 2 s are up: held or let go of, what it holds then says it.
+bool sidecarStillHoldsContent(const std::filesystem::path &sidecar, const std::function<void()> &waits)
+{
+    QuestionPace pace;
+    const std::string path = pathToUtf8(sidecar);
+    const auto until = paceNow() + std::chrono::seconds(2);
+    bool told = false;
+    while (sidecarHasContent(sidecar)) {
+        if (paceNow() >= until || !pace.held(path)) {
+            // Let go of since the look, it says what is in it.
+            return sidecarHasContent(sidecar);
+        }
+        if (waits && !told) {
+            waits();
+        }
+        told = true;
+        paceSleep(std::chrono::milliseconds(25));
+    }
+    return false;
 }
 
 bool settleSidecarsInPlace(const std::filesystem::path &db, std::string &why, SettleTry *how,
@@ -180,7 +184,7 @@ bool settleSidecarsInPlace(const std::filesystem::path &db, std::string &why, Se
     for (const char *suffix : {"-wal", "-journal"}) {
         std::filesystem::path side = db;
         side += suffix;
-        if (stillHoldsContent(side, waitsForLog)) {
+        if (sidecarStillHoldsContent(side, waitsForLog)) {
             why = pathToUtf8(side.filename()) + " still holds what SQLite would replay";
             return false;
         }

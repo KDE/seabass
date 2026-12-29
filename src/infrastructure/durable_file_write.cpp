@@ -1149,7 +1149,7 @@ bool mayWaitOnThisThread()
     return mayWait;
 }
 
-bool fileIsHeldOpen(const std::string &path)
+bool fileIsHeldOpen(const std::string &path, std::optional<FileHolders> *told)
 {
     if (const auto &hook = fileIsOpenForTesting(); hook && hook(path)) {
         return true;
@@ -1158,7 +1158,7 @@ bool fileIsHeldOpen(const std::string &path)
     // and the open shared with nobody would keep the program that owns the
     // library from opening it in that instant, every time round.
     if (asksWhoHasOpen(path)) {
-        return fileIsHeldOpenByAnswer(path);
+        return fileIsHeldOpenByAnswer(path, told);
     }
     return openWithoutSharingRefused(path);
 }

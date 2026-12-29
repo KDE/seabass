@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <string_view>
@@ -18,6 +19,8 @@
 
 namespace seabass::infrastructure
 {
+
+struct FileHolders;
 
 // Atomically (same-directory temp file + rename) and durably (the temp
 // file is fsync'd / FlushFileBuffers'd before the rename; the
@@ -140,8 +143,10 @@ private:
 // replaced, moved or removed now. Windows only; false elsewhere, for a file
 // that is not there, and for one this user may not open. A library file is
 // asked about (whoHasOpen(), #520), never opened shared with nobody: where
-// Windows can't tell, it counts as held. Safe to ask from a loop.
-bool fileIsHeldOpen(const std::string &path);
+// Windows can't tell, it counts as held. Safe to ask from a loop. `told`:
+// where it asked whoHasOpen(), the answer, so that the holder's name takes no
+// second question (#541); left empty where it did not.
+bool fileIsHeldOpen(const std::string &path, std::optional<FileHolders> *told = nullptr);
 
 // `attempt` (to move, remove or read `path`), again for ReplaceRetryFor
 // while it fails and somebody has the file open. Returns its last answer.

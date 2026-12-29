@@ -285,12 +285,17 @@ bool mayTrustTimeOf(const std::string &path)
     return timeCountsBy(whoHasOpen(path));
 }
 
-bool fileIsHeldOpenByAnswer(const std::string &path)
+bool fileIsHeldOpenByAnswer(const std::string &path, std::optional<FileHolders> *told)
 {
-    return heldAsTold(whoHasOpen(path), path);
+    FileHolders holders = whoHasOpen(path);
+    const bool held = heldAsTold(holders, path);
+    if (told != nullptr) {
+        *told = std::move(holders);
+    }
+    return held;
 }
 
-bool fileIsHeldOpenForAPerson(const std::string &path)
+bool fileIsHeldOpenForAPerson(const std::string &path, std::optional<FileHolders> *told)
 {
     if (const auto &hook = fileIsOpenForTesting(); hook && hook(path)) {
         return true;
@@ -299,6 +304,9 @@ bool fileIsHeldOpenForAPerson(const std::string &path)
         return openWithoutSharingRefused(path);
     }
     const FileHolders holders = whoHasOpen(path);
+    if (told != nullptr) {
+        *told = holders;
+    }
     if (holders.byOneLook || (holders.answer == FileHolders::Answer::CannotTell && question && isRegularFile(path))) {
         const std::string key = application::normalizedPathKey(path);
         const auto now = std::chrono::steady_clock::now();

@@ -365,6 +365,10 @@ bool settleSidecarsInPlace(const std::filesystem::path &db, std::string &why, Se
 // A -wal or -journal beside a database with anything in it SQLite would
 // act on: a -wal with any bytes, a -journal with its header.
 bool sidecarHasContent(const std::filesystem::path &sidecar);
+// Whether `sidecar` still has content once SQLite let go of the database:
+// one another program has open is waited for up to 2 s, while it holds
+// content and that program has it. `waits` is called before the first wait.
+bool sidecarStillHoldsContent(const std::filesystem::path &sidecar, const std::function<void()> &waits = {});
 
 // What a database on the stick and the files beside it look like, for
 // telling whether a copy of it is still the database. Every commit to a

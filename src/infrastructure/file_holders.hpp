@@ -73,14 +73,16 @@ bool mayTrustTimeOf(const std::string &path);
 
 // fileIsHeldOpen() for a library file: by whoHasOpen(), never by an open
 // shared with nobody. Can't tell counts as held, but for a folder or a file
-// that is not there, which nobody can have open.
-bool fileIsHeldOpenByAnswer(const std::string &path);
+// that is not there, which nobody can have open. `told`: that answer, so
+// that the holder's name takes no second question (#541).
+bool fileIsHeldOpenByAnswer(const std::string &path, std::optional<FileHolders> *told = nullptr);
 
 // Whether anybody has `path` open, Seabass included, for the one question a
 // person waits for: as fileIsHeldOpen(), but where the system can't tell,
 // within a HeldOpenQuestion, the open shared with nobody: once for a file it
-// finds free, again after a while for one it finds held.
-bool fileIsHeldOpenForAPerson(const std::string &path);
+// finds free, again after a while for one it finds held. `told`: where it
+// asked whoHasOpen(), the answer; left empty where it did not.
+bool fileIsHeldOpenForAPerson(const std::string &path, std::optional<FileHolders> *told = nullptr);
 
 // One question a person waits for: a save or an Undo. Within it, a library
 // file the system can't tell about is looked at with the open that shares
@@ -115,7 +117,7 @@ public:
     const std::map<std::string, Look> &looked() const { return m_looked; }
 
 private:
-    friend bool fileIsHeldOpenForAPerson(const std::string &path);
+    friend bool fileIsHeldOpenForAPerson(const std::string &path, std::optional<FileHolders> *told);
     HeldOpenQuestion *m_outer;
     std::map<std::string, Look> m_looked;
 };
