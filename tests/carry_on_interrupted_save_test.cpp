@@ -29,8 +29,11 @@
 // - case 6: the stick changed since: a file the cut-off save wrote is
 //   different. Refused, the file named, nothing written; Discard then
 //   leaves nothing to carry on with.
-// - case 7: the note now names other records: refused, nothing written.
-// - case 8: the note is gone (undone elsewhere): nothing put back, saved.
+// - case 7: the note now names another save: refused, nothing written.
+//   Case 7b: it names ours and an undo's copy besides: the files decide.
+// - case 8: the note is gone, empty, garbage or older (#602): with the files
+//   as the cut-off save left them it carries on; with one changed, or that
+//   save undone elsewhere, it writes nothing and keeps the backups.
 // - case 9: a save in two halves cut off in its second: only the second
 //   half is put back, the first stays saved, and Undo Last Save takes
 //   back both. Once with room on the stick and once with the stick short
@@ -58,9 +61,8 @@
 // - case 21: the same with only the backups folder not there.
 // - case 22: the same with the pull after the note was read: not "something
 //   else changed a file".
-// - cases 23-25: a note that is there and cannot be read as one (damaged,
-//   empty, not a file) is not a note gone: refused, nothing written, Carry
-//   On kept, and carried on once the note reads again.
+// - cases 23, 24: the note gives a read error, or a folder is in its place:
+//   nothing written, and carried on once that is over.
 // - cases 29f to 29j: Undo Last Save pulled before it moved a renamed song
 //   back: not asked while the song is as that save left it, asked once it
 //   is not, and no file is written over (#442).
@@ -1197,7 +1199,8 @@ int main(int argc, char **argv)
         pulled = false;
         const fs::path note = infrastructure::backup::interruptedSaveNote(session->stickBackupDir());
         check(fs::exists(note), "case 7: the note is on the stick");
-        write(note, read(note) + "a-record-of-another-save\n");
+        infrastructure::backup::FilesystemBackupStore store(session->stickBackupDir());
+        write(note, store.backup(stick.files(), "another-save").id + "\n");
         session->setStickPresent(true, QStringLiteral("hardware"));
         const std::string error = carryOn(session).value("error").toString().toStdString();
         check(error.find("Another save has changed this stick since the save that did not finish") != std::string::npos,
@@ -1209,26 +1212,84 @@ int main(int argc, char **argv)
         std::cout << "case 7 (the note names other records: refused) done\n";
     }
 
-    // ---- 8. the note is gone, undone elsewhere: nothing put back, saved ---------------------------------
-    if (runs(1)) {
-        Stick stick(scratch / "eight");
-        LibraryEditSession *session = open(QStringLiteral("lib-s5-eight"), stick);
-        check(pullMidSave(session, stick), "case 8: the pull leaves an interrupted save");
-        pulled = false;
-        // Another computer undid the cut-off save and cleared its note.
-        for (const auto &file : stick.standIns) {
-            write(file, Before);
+    // ---- 7b, 8. the note lost, older, or with an undo's copy named besides: the files decide (#602) ------
+    enum class Since { AsLeft, OneChanged, Undone };
+    for (const std::string how : {"gone", "empty", "garbage", "older", "with a copy"}) {
+        for (const Since since : {Since::AsLeft, Since::OneChanged, Since::Undone}) {
+            if (!runs(1)) {
+                break;
+            }
+            const bool older = how == "older";
+            const bool lost = !older && how != "with a copy";
+            const std::string c = "case 8 (" + how + (since == Since::AsLeft ? ", as left)" : since == Since::Undone ? ", undone)" : ", changed)");
+            const QString name = QString::fromStdString(how).replace(QLatin1Char(' '), QLatin1Char('-')) + QString::number(int(since));
+            Stick stick(scratch / ("eight-" + name.toStdString()));
+            LibraryEditSession *session = open(QStringLiteral("lib-s5-eight-") + name, stick);
+            const std::string TreeLine = "the tree edit\n";
+            std::vector<int> cutAt{1, 0, 0};
+            if (older) {
+                // Two halves: the older note names the first half's record alone.
+                QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+                pulled = false;
+                session->stage(std::make_unique<LineChange>(stick.files(), false, Line, QStringLiteral("test:first")));
+                session->stage(std::make_unique<LineChange>(stick.files(), true, TreeLine, QStringLiteral("test:tree"), true));
+                session->save();
+                check(!finishOne(finished).value("error").toString().isEmpty() && session->interruptedSave(), c + ": cut off");
+                session->setStickPresent(false, QStringLiteral("hardware"));
+            } else {
+                check(pullMidSave(session, stick), c + ": the pull leaves an interrupted save");
+            }
+            pulled = false;
+            const std::string &line = older ? TreeLine : Line;
+            const fs::path note = infrastructure::backup::interruptedSaveNote(session->stickBackupDir());
+            const QStringList ours = session->lastSaveBackupIds();
+            if (lost) {
+                loseNote(session, how);
+            } else if (older) {
+                check(ours.size() == 2, c + ": a record for each half");
+                write(note, ours.front().toStdString() + "\n");
+            } else {
+                write(note, read(note) + "20990101T000000-copy-of-an-undo\n");
+            }
+            if (since == Since::OneChanged) {
+                write(stick.standIns[0], read(stick.standIns[0]) + "a player wrote this\n");
+            } else if (since == Since::Undone) {
+                for (const auto &file : stick.standIns) {
+                    write(file, Before);
+                }
+            }
+            std::vector<std::string> were;
+            for (const auto &file : stick.standIns) {
+                were.push_back(read(file));
+            }
+            session->setStickPresent(true, QStringLiteral("hardware"));
+            const QVariantMap summary = carryOn(session);
+            const std::string error = summary.value("error").toString().toStdString();
+            if (since == Since::AsLeft) {
+                check(error.empty() && session->pendingCount() == 0, c + ": carried on: " + error);
+                check(stick.lines(line) == std::vector<int>{1, 1, 1}, c + ": the line once in each (lines " + said(stick.lines(line)) + ")");
+                check(summary.value("notes").toString().contains(QStringLiteral("Seabass first put back")),
+                      c + ": put back first: " + summary.value("notes").toString().toStdString());
+                continue;
+            }
+            for (std::size_t i = 0; i < were.size(); ++i) {
+                check(read(stick.standIns[i]) == were[i], c + ": nothing is written (" + std::to_string(i) + ")");
+            }
+            check((error.find("Seabass's note of the save that did not finish is no longer on the stick as it was") != std::string::npos) == lost,
+                  c + ": it says so of a lost note alone: " + error);
+            check(error.find("the rekordbox library") != std::string::npos && error.find("did not write anything") != std::string::npos
+                      && error.find("Undo Last Save") != std::string::npos,
+                  c + ": what, and what to do: " + error);
+            infrastructure::backup::FilesystemBackupStore store(session->stickBackupDir());
+            for (const QString &id : ours) {
+                check(store.isRestorable(id.toStdString()), c + ": the backup is kept");
+            }
+            check(session->pendingCount() == 1 && session->saveFinishesInterruptedFirst() && session->canUndo()
+                      && session->lastSaveBackupIds() == ours,
+                  c + ": the change stays staged, the undo offered");
         }
-        fs::remove(infrastructure::backup::interruptedSaveNote(session->stickBackupDir()));
-        session->setStickPresent(true, QStringLiteral("hardware"));
-        const QVariantMap summary = carryOn(session);
-        check(summary.value("error").toString().isEmpty(),
-              "case 8: the save ends well: " + summary.value("error").toString().toStdString());
-        check(summary.value("notes").toString().contains(QStringLiteral("dealt with elsewhere")),
-              "case 8: and says nothing was put back: " + summary.value("notes").toString().toStdString());
-        check(stick.lines() == std::vector<int>{1, 1, 1}, "case 8: the line once in each (lines " + said(stick.lines()) + ")");
-        std::cout << "case 8 (the note is gone: nothing put back, saved) done\n";
     }
+    std::cout << "case 8 (the note lost, older or longer: the files decide) done\n";
 
     // ---- 8b. Undo Last Save with the note lost by the pull (#600) ---------------------------------------
     // In the session that saved, the files prove themselves: as the save
@@ -2190,12 +2251,14 @@ int main(int argc, char **argv)
         }
     }
 
-    // ---- 23-25. the note is there and cannot be read as one: not "dealt with elsewhere" -------------------
+    // ---- 23-24. the note cannot be read just now, or a folder is in its place ----------------------------
+    // Not "changed", not another save: nothing written, and carried on once
+    // it reads, or can be written, again.
     if (runs(1)) {
         const std::string Unreadable = "Seabass could not read its note of the save that did not finish, so it cannot "
                                        "tell what that save left on the stick. Press Carry On again, or discard your "
                                        "changes. Your changes were not saved and are still staged.";
-        for (const int number : {23, 24, 25}) {
+        for (const int number : {23, 24}) {
             const std::string c = "case " + std::to_string(number);
             Stick stick(scratch / ("note-" + std::to_string(number)));
             LibraryEditSession *session = open(QStringLiteral("lib-s5-%1").arg(number), stick);
@@ -2203,19 +2266,20 @@ int main(int argc, char **argv)
             pulled = false;
             const fs::path note = infrastructure::backup::interruptedSaveNote(session->stickBackupDir());
             const std::string good = read(note);
-            // 23: zeros where the names were, 24: empty, 25: not a file.
-            if (number == 25) {
+            if (number == 24) {
                 fs::remove(note);
-                fs::create_directory(note);
+                write(note / "in the way", "x");
             } else {
-                write(note, number == 23 ? std::string(good.size(), '\0') : std::string());
+                infrastructure::fileIsUnreadableForTesting() = [file = pathToUtf8(note)](const std::string &path) {
+                    return path == file;
+                };
             }
             session->setStickPresent(true, QStringLiteral("hardware"));
             const QVariantMap summary = carryOn(session);
+            infrastructure::fileIsUnreadableForTesting() = nullptr;
             const std::string error = summary.value("error").toString().toStdString();
-            check(error == Unreadable, c + ": it says the note could not be read: " + error);
-            check(summary.value("notes").toString().isEmpty(),
-                  c + ": and nothing about another computer: " + summary.value("notes").toString().toStdString());
+            std::cout << "  " << c << " said: " << error << "\n";
+            check(number == 24 ? !error.empty() : error == Unreadable, c + ": it says why: " + error);
             check(session->pendingCount() == 1 && session->interruptedSave() && session->canUndo(),
                   c + ": the change stays staged, Carry On still offered");
             check(stick.lines() == std::vector<int>{1, 0, 0}, c + ": nothing written (lines " + said(stick.lines()) + ")");

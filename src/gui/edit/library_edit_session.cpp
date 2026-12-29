@@ -3167,9 +3167,10 @@ void LibraryEditSession::startCarryOn()
     setWriteProgress(QStringLiteral("Checking what the save that did not finish left on the stick"), 0, 0);
 
     const std::string backupDir = m_cutOff->backups.front().backupDir.toStdString();
-    const std::set<std::string> ids = m_cutOff->ids;
-    const std::set<std::string> allowed = m_cutOff->allowedIds;
+    std::set<std::string> ours = m_cutOff->ids;
+    ours.insert(m_cutOff->allowedIds.begin(), m_cutOff->allowedIds.end());
     const auto known = m_cutOff->stamps.known;
+    const auto unknown = m_cutOff->stamps.unknown;
     std::set<std::string> folders;
     for (const UndoableBackup &backup : m_cutOff->backups) {
         folders.insert(backup.backupDir.toStdString());
@@ -3177,31 +3178,27 @@ void LibraryEditSession::startCarryOn()
             folders.insert(backup.stickRoot.toStdString());
         }
     }
-    const auto compare = [backupDir, ids, allowed, known, noteRead = carryOnNoteRead()]() -> CarryOnComparison {
+    const auto compare = [backupDir, ours, known, unknown, noteRead = carryOnNoteRead()]() -> CarryOnComparison {
         CarryOnComparison cmp{CarryOnComparison::Found::Same, {}};
         try {
-            const auto note = infrastructure::backup::readInterruptedSaveNote(backupDir);
-            const std::vector<std::string> &records = note.ids;
+            using infrastructure::backup::NoteNames;
+            const NoteNames note = infrastructure::backup::whatTheNoteNames(backupDir, ours);
             if (noteRead) {
                 noteRead();
             }
-            if (note.unreadable) {
+            if (note == NoteNames::NotReadable) {
                 cmp.found = CarryOnComparison::Found::NoteUnreadable;
                 return cmp;
             }
-            if (records.empty()) {
-                cmp.found = CarryOnComparison::Found::NoteGone;
+            if (note == NoteNames::Another) {
+                cmp.found = CarryOnComparison::Found::NoteOther;
                 return cmp;
             }
-            const std::set<std::string> named(records.begin(), records.end());
-            const bool allThere = std::all_of(ids.begin(), ids.end(), [&](const std::string &id) {
-                return named.contains(id);
-            });
-            const bool onlyOurs = std::all_of(named.begin(), named.end(), [&](const std::string &id) {
-                return ids.contains(id) || allowed.contains(id);
-            });
-            if (!allThere || !onlyOurs) {
-                cmp.found = CarryOnComparison::Found::NoteOther;
+            cmp.noteLost = note != NoteNames::Ours;
+            if (cmp.noteLost && known.empty()) {
+                // Nothing to go by.
+                cmp.found = CarryOnComparison::Found::Unknown;
+                cmp.files = unknown;
                 return cmp;
             }
             std::vector<std::string> unreadable;
@@ -3215,7 +3212,8 @@ void LibraryEditSession::startCarryOn()
                 }
             }
             if (cmp.files.empty() && !unreadable.empty()) {
-                cmp = {CarryOnComparison::Found::Unreadable, std::move(unreadable)};
+                cmp.found = CarryOnComparison::Found::Unreadable;
+                cmp.files = std::move(unreadable);
             }
         } catch (const std::exception &e) {
             qCWarning(lcSave) << "session: the note of the save that was cut off could not be compared:" << e.what();
@@ -3227,7 +3225,7 @@ void LibraryEditSession::startCarryOn()
         CarryOnComparison cmp = compare();
         // A stick pulled while it was read looks like a note gone, or files
         // changed. Looked at after the reads, as the stick may go in between.
-        if (cmp.found != CarryOnComparison::Found::Same) {
+        if (cmp.found != CarryOnComparison::Found::Same || cmp.noteLost) {
             for (const std::string &folder : folders) {
                 std::error_code ec;
                 if (!std::filesystem::is_directory(pathFromUtf8(folder), ec)) {
@@ -3290,23 +3288,6 @@ void LibraryEditSession::carryOnCompared(quint64 generation, const CarryOnCompar
                                   "what that save left on the stick. Press Carry On again, or discard your changes"),
                    false, false);
         return;
-    case CarryOnComparison::Found::NoteGone:
-        // Undone or finished elsewhere (another computer, an older
-        // Seabass): nothing of that save is left to put back, and the
-        // backups this session kept no longer describe the stick.
-        m_cutOff.reset();
-        m_carryOnKept.clear();
-        m_lastBackups.clear();
-        m_undoFingerprints.clear();
-        m_interruptedSave = false;
-        emit canUndoChanged();
-        m_carryOnNote = QStringLiteral("The save that did not finish had already been dealt with elsewhere, so "
-                                       "Seabass put nothing back before saving.");
-        m_carryOn = CarryOn::Saving;
-        m_savingUndo = false;
-        m_sourceReads.reset();
-        beginSave();
-        return;
     case CarryOnComparison::Found::NoteOther:
         // The stick's note names another save's records now: another save
         // has written this stick since (another Seabass, here or on another
@@ -3323,8 +3304,28 @@ void LibraryEditSession::carryOnCompared(quint64 generation, const CarryOnCompar
         emit canUndoChanged();
         endCarryOn(changedSinceText(), false, false);
         return;
+    case CarryOnComparison::Found::Unknown:
     case CarryOnComparison::Found::Changed:
         // Kept: nothing was written, and the user decides.
+        if (cmp.noteLost) {
+            // Undone in another Seabass, or damaged by the pull that took
+            // the note: Undo Last Save asks before it writes over either.
+            qCWarning(lcSave) << "session: the note of the save that was cut off is gone or damaged, and its files are not as it left them";
+            endCarryOn(QStringLiteral("Seabass's note of the save that did not finish is no longer on the stick as it was, "
+                                      "and %1. Taking the stick out may have done that, or that save was undone in "
+                                      "another Seabass. Seabass did not write anything, and the backup of that save is still "
+                                      "there. If you have used this stick in another Seabass since, discard your changes to "
+                                      "keep it as it is. If not, discard your changes and use Undo Last Save to go back to "
+                                      "before that save")
+                           .arg(cmp.files.empty()
+                                    ? QStringLiteral("Seabass can't tell how that save left its files")
+                                    : cmp.found == CarryOnComparison::Found::Unknown
+                                    ? QStringLiteral("Seabass can't tell how that save left %1").arg(what)
+                                    : several ? QStringLiteral("%1 are not as that save left them").arg(what)
+                                              : QStringLiteral("%1 is not as that save left it").arg(what)),
+                       false, false);
+            return;
+        }
         endCarryOn(QStringLiteral("Since the save that did not finish, something else changed %1 on the stick. "
                                   "Seabass did not write anything. To keep the stick as it is now, discard your "
                                   "changes. To go back to before that save, discard your changes and use Undo "
@@ -3333,6 +3334,9 @@ void LibraryEditSession::carryOnCompared(quint64 generation, const CarryOnCompar
                    false, false);
         return;
     case CarryOnComparison::Found::Same:
+        if (cmp.noteLost) {
+            qCInfo(lcSave) << "session: the note of the save that was cut off is gone or damaged, its files are as it left them";
+        }
         break;
     }
     m_carryOn = CarryOn::Restoring;

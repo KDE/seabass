@@ -502,9 +502,12 @@ private:
     void startCarryOn();
     struct CarryOnComparison
     {
-        enum class Found { Same, NoteGone, NoteUnreadable, NoteOther, Changed, Unreadable, TimedOut, StickGone };
+        enum class Found { Same, NoteUnreadable, NoteOther, Changed, Unknown, Unreadable, TimedOut, StickGone };
         Found found = Found::Same;
-        std::vector<std::string> files;  // Found::Changed, Found::Unreadable
+        std::vector<std::string> files;  // Found::Changed, Found::Unknown, Found::Unreadable
+        // The note is gone or damaged: the pull may have done that, or an
+        // undo in another Seabass (#602). Only the files tell.
+        bool noteLost = false;
     };
     // The root of the stick the cut-off save wrote (m_cutOff is set).
     std::string cutOffStickRoot() const;
