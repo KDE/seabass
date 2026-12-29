@@ -1206,6 +1206,21 @@ add_executable(seabass-cli
 )
 target_include_directories(seabass-cli PRIVATE src)
 target_link_libraries(seabass-cli PRIVATE seabass_core)
+if(WIN32)
+    # UTF-8 as the process ANSI code page, as the app has it: without it
+    # the arguments in argv arrive in the system's code page, and the rest
+    # of the program takes them for UTF-8 (#614). As in
+    # src/gui/CMakeLists.txt, MSVC's linker merges the manifest and MinGW
+    # gets it through an .rc.
+    if(MSVC)
+        target_sources(seabass-cli PRIVATE src/gui/win/app.manifest)
+    else()
+        enable_language(RC)
+        target_sources(seabass-cli PRIVATE src/cli/win/seabass_cli.rc)
+        set_source_files_properties(src/cli/win/seabass_cli.rc PROPERTIES OBJECT_DEPENDS
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/win/app.manifest")
+    endif()
+endif()
 if(MINGW)
     # A portable single-file .exe - without these, mingw links
     # libgcc_s_seh-1.dll/libstdc++-6.dll dynamically, which aren't
@@ -2700,6 +2715,9 @@ endif()
 # two-line diff and every target below reads the same as it did before.
 if(SEABASS_TESTS)
 
+# On Windows the test programs stay without src/gui/win/app.manifest, on
+# purpose: without UTF-8 as their ANSI code page, a path made from text by
+# mistake fails here, where the app would hide it (#614).
 enable_testing()
 # #402: the stick job gate's path rule, and the SQLite open for writing it refuses.
 add_executable(stick_job_gate_test tests/stick_job_gate_test.cpp)
