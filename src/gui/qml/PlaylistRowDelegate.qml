@@ -58,6 +58,8 @@ Rectangle {
     property string iconName: ""
     // The keys held at the click that picks the row, set before picked().
     property int pickModifiers: Qt.NoModifier
+    // The keyboard is on this row (PlaylistListView).
+    property bool keyboardHere: false
     signal picked()
     // The playlist tree (PlaylistListView): the depth the row sits at, one
     // indent step per level, and whether it is a folder (a chevron at the
@@ -140,6 +142,17 @@ Rectangle {
         : root.quietCurrent ? 1 : 0
     opacity: root.dragging ? 0.5 : 1
     radius: Theme.cornerRadius
+
+    Rectangle {
+        objectName: "playlistRowKeyboardRing"
+        anchors.fill: parent
+        anchors.margins: 2
+        visible: root.keyboardHere
+        color: "transparent"
+        radius: Theme.cornerRadius
+        border.width: 1
+        border.color: Theme.text
+    }
 
     MouseArea {
         id: mouseArea

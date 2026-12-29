@@ -147,7 +147,9 @@ Page {
         // failed one) leaves no reveal for a later rescan to act on.
         onBusyChanged: {
             if (!scanController.busy) {
+                const note = root.myTagsGoneNote;
                 root.showListLeft();
+                root.myTagsGoneNote = note;
                 // The rows and the playlist are the new read's now, or the
                 // read failed: either way the selection is judged by what
                 // is listed (rescan() holds it).
@@ -163,9 +165,11 @@ Page {
             // A summary page stays on what it shows while that is still
             // listed; anything else goes back to the playlist picked last.
             // So does an artist or an album.
+            const before = !scanController.busy ? "" : root.viewShown ? root.shownView : root.viewToKeep;
             if (!root.keepView() && !root.keepSummaryPage()) {
                 root.restoreSelectedPlaylist(true);
             }
+            root.noteMyTagsGone(before);
             root.listLeft = null;
             // The playlist menu's Restore original analysis is right the
             // first time it opens.
@@ -309,12 +313,23 @@ Page {
         : " " + (scanController.hasMyTags ? qsTr("Some tags could not be read.") : qsTr("The My Tags could not be read."))
     // Of the tags the list was narrowed to before a read, those the library
     // has no more. Nothing where it has none at all, as Engine's.
-    function sayMyTagsGone(before) {
+    // Said over the list that is shown for it, until another is chosen.
+    property string myTagsGoneNote: ""
+    property string myTagsGoneList: ""
+    readonly property string listShown: root.showingRecordings ? "recordings"
+        : JSON.stringify([root.shownView, root.shownPlaylist, root.shownFolder])
+    onListShownChanged: {
+        // While the stick is read the list is left and comes back.
+        if (!scanController.busy) {
+            root.myTagsGoneNote = "";
+        }
+    }
+    function noteMyTagsGone(before) {
         const gone = scanController.hasMyTags ? scanController.myTagsGone(before) : [];
-        if (gone.length === 1) {
-            savedToast.show(qsTr("The tag \"%1\" was not found in this library.").arg(gone[0]));
-        } else if (gone.length > 1) {
-            savedToast.show(qsTr("These tags were not found in this library: %1.").arg(gone.join(", ")));
+        if (gone.length > 0) {
+            root.myTagsGoneNote = gone.length === 1 ? qsTr("The tag \"%1\" was not found in this library.").arg(gone[0])
+                : qsTr("These tags were not found in this library: %1.").arg(gone.join(", "));
+            root.myTagsGoneList = root.listShown;
         }
     }
     // The view shown when the stick was asked to be read again, shown again
@@ -370,10 +385,8 @@ Page {
             return root.viewShown;
         }
         // Picked while the stick is read, or before that.
-        const before = root.viewShown ? root.shownView : root.viewToKeep;
-        const key = scanController.currentView(before);
+        const key = scanController.currentView(root.viewShown ? root.shownView : root.viewToKeep);
         root.viewToKeep = "";
-        root.sayMyTagsGone(before);
         // A playlist the save just made is shown instead, as from any list.
         if (key.length === 0
                 || (root.playlistToReveal.length > 0
@@ -5290,6 +5303,34 @@ Page {
     // and the taking back of the new analyses waiting for Save, as a
     // playlist's menu has them. An empty playlist is the whole library to
     // the controller, not a playlist named "All tracks".
+    // A My Tag's (#369): what Ctrl+click does, by touch as well.
+    Menu {
+        id: myTagMenu
+        objectName: "myTagMenu"
+        // No opening animation, as playlistMenu.
+        enter: Transition {}
+        property string key: ""
+        MenuItem {
+            objectName: "myTagMenuItem"
+            text: root.shownMyTags.length === 0 ? qsTr("Show the tracks with this tag")
+                : root.shownMyTags.some(tag => tag.key === myTagMenu.key) ? qsTr("Take this tag out")
+                : qsTr("Only tracks that also have this tag")
+            onTriggered: {
+                // Not one that a read took away meanwhile.
+                if (scanController.currentView(myTagMenu.key) === myTagMenu.key) {
+                    root.showViewOrAll(scanController.viewWith(root.shownView, myTagMenu.key));
+                }
+            }
+        }
+    }
+    // Nothing for an artist, an album or a folder of them.
+    function openViewMenu(key, row) {
+        const view = scanController.viewRow(key);
+        if (view.folder !== true && (view.myTags ?? []).length > 0) {
+            myTagMenu.key = key;
+            myTagMenu.popup(row);
+        }
+    }
     Menu {
         id: allTracksMenu
         objectName: "allTracksMenu"
@@ -6557,6 +6598,7 @@ Page {
         // The playlist is left here and picked again when the names arrive:
         // no other list to the selection. Until the read is over (busy).
         scanController.tracks.holdSelectionScope();
+        const note = root.myTagsGoneNote;
         // A reveal left from an earlier save is not this scan's.
         root.playlistToReveal = "";
         // The summary page comes back when the new list still has what it shows.
@@ -6577,6 +6619,8 @@ Page {
         // them, and a track ending meanwhile would load the old
         // library's file as one of this one's. No queue until then.
         root.playbackController.setQueue(null, "", "");
+        // Another list was not chosen by that.
+        root.myTagsGoneNote = note;
         scanController.scan(root.format, root.currentPath(), root.format === "engine" ? root.rekordboxPath : "");
     }
 
@@ -6588,7 +6632,10 @@ Page {
         Qt.callLater(root.offerLeftOverEdits);
         Qt.callLater(root.openCuePads);
     }
-    onFormatChanged: rescan()
+    onFormatChanged: {
+        root.myTagsGoneNote = "";
+        rescan();
+    }
     // The library the list is read from. Another one chosen (Engine to
     // Device Library, say) closes the details pane and Matching: each
     // shows a row of the list it was opened from, which is no longer on
@@ -7760,6 +7807,7 @@ Page {
                     onTrackDroppedForNew: root.trackDroppedOnNewPlaylistRow()
                     onPlaylistContextRequested: (name, row) => root.openPlaylistMenu(name, row)
                     onFolderContextRequested: (path, name, playlists, row) => root.openFolderMenu(path, name, playlists, row)
+                    onViewContextRequested: (key, row) => root.openViewMenu(key, row)
                     onFixedRowContextRequested: (kind, row) => {
                         if (kind === "recordings") {
                             root.openOwnRecordingsMenu(row);
@@ -7889,6 +7937,19 @@ Page {
                 text: scanController.myTagsUnreadNote
             }
 
+            // A tag that was chosen and is no more.
+            IconLabel {
+                objectName: "myTagsGoneNotice"
+                visible: root.myTagsGoneNote.length > 0 && root.myTagsGoneList === root.listShown && !root.summaryPageShown
+                Layout.fillWidth: true
+                Layout.leftMargin: root.trackRowInset
+                Layout.rightMargin: root.trackRowInset
+                Layout.topMargin: Theme.tightSpacing
+                color: Theme.textMuted
+                wrapMode: Text.WordWrap
+                text: root.myTagsGoneNote
+            }
+
             // The My Tags the list is narrowed to: each a click from being
             // taken out, and all of them with the button after them.
             RowLayout {
@@ -7921,8 +7982,8 @@ Page {
                         wrapMode: Text.WordWrap
                         topPadding: Theme.tightSpacing / 2
                         text: root.shownMyTags.length > 1 ? qsTr("Tracks with all of these tags")
-                            : Qt.platform.os === "osx" ? qsTr("Command+click another tag for the tracks with both")
-                                                       : qsTr("Ctrl+click another tag for the tracks with both")
+                            : Qt.platform.os === "osx" ? qsTr("Command+click another tag, or use its menu, for the tracks with both")
+                                                       : qsTr("Ctrl+click another tag, or use its menu, for the tracks with both")
                         color: Theme.textMuted
                         font.pointSize: Theme.fontSmall
                     }

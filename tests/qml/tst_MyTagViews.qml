@@ -203,6 +203,71 @@ TestCase {
         compare(t.page.viewShown, false);
     }
 
+    // What Ctrl+click does, from the row's menu: by touch as well.
+    function test_theMenuAddsATag() {
+        const t = makePage("read");
+        const menu = findChild(t.page, "myTagMenu");
+        const item = findChild(menu, "myTagMenuItem") ?? menu.itemAt(0);
+        const choose = (name, text) => {
+            const row = sidebarRow(t, name);
+            mouseClick(row, row.width * 0.5, row.height / 2, Qt.RightButton);
+            tryCompare(menu, "opened", true);
+            compare(item.text, text);
+            mouseClick(item);
+            tryCompare(menu, "visible", false);
+        };
+        openGenre(t);
+        choose("Zulu", "Show the tracks with this tag");
+        tryCompare(t.list, "count", 3);
+        choose("Alpha", "Only tracks that also have this tag");
+        tryCompare(t.list, "count", 1);
+        compare(chipNames(t), "Genre:Zulu|Genre:Alpha");
+        choose("Zulu", "Take this tag out");
+        tryCompare(t.list, "count", 2);
+        compare(chipNames(t), "Genre:Alpha");
+        // By touch the menu comes with holding the row.
+        const row = sidebarRow(t, "Zulu");
+        mousePress(row, row.width * 0.5, row.height / 2);
+        tryCompare(menu, "opened", true);
+        mouseRelease(row, row.width * 0.5, row.height / 2);
+        compare(chipNames(t), "Genre:Alpha", "holding picks nothing");
+        menu.close();
+        tryCompare(menu, "visible", false);
+        // A category has none.
+        const folder = sidebarRow(t, "Genre");
+        mouseClick(folder, folder.width * 0.5, folder.height / 2, Qt.RightButton);
+        compare(menu.visible, false);
+    }
+
+    function test_theKeyboardAddsATag() {
+        const t = makePage("read");
+        const keys = findChild(t.sidebar, "playlistRowKeys") ?? findChild(t.page, "playlistRowKeys");
+        compare(keys.activeFocusOnTab, true);
+        keys.forceActiveFocus(Qt.TabFocusReason);
+        const down = name => {
+            for (let i = 0; i < 12 && nameOf(t, t.sidebar.model[t.sidebar.keyboardRow]) !== name; ++i) {
+                keyClick(Qt.Key_Down);
+            }
+            compare(nameOf(t, t.sidebar.model[t.sidebar.keyboardRow]), name);
+            compare(findChild(sidebarRow(t, name), "playlistRowKeyboardRing").visible, true);
+        };
+        down("My Tags");
+        keyClick(Qt.Key_Return);
+        down("Genre");
+        keyClick(Qt.Key_Return);
+        down("Zulu");
+        keyClick(Qt.Key_Return);
+        tryCompare(t.list, "count", 3);
+        down("Alpha");
+        compare(chipNames(t), "Genre:Zulu", "going there picks nothing");
+        keyClick(Qt.Key_Space, Qt.ControlModifier);
+        tryCompare(t.list, "count", 1);
+        compare(chipNames(t), "Genre:Zulu|Genre:Alpha");
+        keyClick(Qt.Key_Return, Qt.ControlModifier);
+        tryCompare(t.list, "count", 3);
+        compare(chipNames(t), "Genre:Zulu", "and out again");
+    }
+
     function test_severalTagsStayOverAReread() {
         const t = makePage("read");
         openGenre(t);
@@ -237,7 +302,17 @@ TestCase {
         readAgain(t, "fewer");
         compare(chipNames(t), "Genre:Zulu");
         tryCompare(t.list, "count", 3);
-        compare(findChild(t.page, "savedToast").text, "The tag \"Alpha\" was not found in this library.");
+        const gone = findChild(t.page, "myTagsGoneNotice");
+        compare(gone.visible, true);
+        compare(gone.text, "The tag \"Alpha\" was not found in this library.");
+        compare(findChild(t.page, "savedToast").text, "", "no toast");
+        // There until another list is chosen, and not again after that.
+        readAgain(t, "fewer");
+        compare(gone.visible, true);
+        clickSidebar(t, "Some");
+        compare(gone.visible, false);
+        t.page.selectPlaylist(0, "");
+        compare(gone.visible, false);
     }
 
     function test_theOnlyTagDeletedIsSaid() {
@@ -248,7 +323,17 @@ TestCase {
         readAgain(t, "fewer");
         compare(t.page.viewShown, false);
         tryCompare(t.list, "count", 6);
-        compare(findChild(t.page, "savedToast").text, "The tag \"Alpha\" was not found in this library.");
+        const gone = findChild(t.page, "myTagsGoneNotice");
+        compare(gone.visible, true);
+        compare(gone.text, "The tag \"Alpha\" was not found in this library.");
+        compare(findChild(t.page, "savedToast").text, "", "no toast");
+        // There until another list is chosen, and not again after that.
+        readAgain(t, "fewer");
+        compare(gone.visible, true);
+        clickSidebar(t, "Some");
+        compare(gone.visible, false);
+        t.page.selectPlaylist(0, "");
+        compare(gone.visible, false);
     }
 
     // ---- Search ----

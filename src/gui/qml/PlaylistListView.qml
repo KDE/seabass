@@ -97,6 +97,48 @@ ListView {
     // With Ctrl, `key` is what the row makes of the view shown: its tag beside
     // the others or taken out, "" when that was the last.
     signal viewPicked(string key)
+    // A view's row was right-clicked or held.
+    signal viewContextRequested(string key, Item row)
+    // The rows by keyboard, where there are My Tags: Up and Down go from row
+    // to row, Enter is a click, Ctrl+Enter and Ctrl+Space a Ctrl+click. Space
+    // alone plays and pauses, as everywhere. An item of its own: the list is
+    // a focus scope, and would hand the focus on to a button in it.
+    property int keyboardRow: -1
+    Item {
+        id: rowKeys
+        objectName: "playlistRowKeys"
+        parent: root
+        activeFocusOnTab: root.scanController.hasMyTags === true
+        Accessible.role: Accessible.List
+        Accessible.name: qsTr("Playlists and tags")
+        function goTo(row) {
+            root.keyboardRow = Math.max(0, Math.min(row, root.count - 1));
+            root.positionViewAtIndex(root.keyboardRow, ListView.Contain);
+        }
+        onActiveFocusChanged: {
+            if (activeFocus && (root.keyboardRow < 0 || root.keyboardRow >= root.count)) {
+                goTo(root.currentIndex);
+            }
+        }
+        Keys.onPressed: event => {
+            const enter = event.key === Qt.Key_Return || event.key === Qt.Key_Enter;
+            const ctrl = (event.modifiers & Qt.ControlModifier) !== 0;
+            if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
+                goTo(root.keyboardRow + (event.key === Qt.Key_Up ? -1 : 1));
+            } else if (enter || (ctrl && event.key === Qt.Key_Space)) {
+                goTo(root.keyboardRow);
+                root.forceLayout();
+                const row = root.itemAtIndex(root.keyboardRow);
+                if (row !== null && !event.isAutoRepeat) {
+                    row.pickModifiers = event.modifiers;
+                    row.picked();
+                }
+            } else {
+                return;
+            }
+            event.accepted = true;
+        }
+    }
     // The folders of them that are open, for as long as the page is there:
     // thousands of names would otherwise stand before the playlists each
     // time Browse opens. One at the top at a time, so that opening "Albums"
@@ -1578,6 +1620,7 @@ ListView {
         // The index the page gets is the playlist's place among the
         // stick's (plus one for "All tracks"), whatever rows the list has
         // before it or has filtered out.
+        keyboardHere: rowKeys.activeFocus && index === root.keyboardRow
         onPicked: isView ? root.pickView(modelData, (pickModifiers & Qt.ControlModifier) !== 0)
             : isNew ? root.newPlaylistPicked(modelData)
             : isFixed && !isAll ? root.fixedRowPicked(fixedKind)
@@ -1598,6 +1641,7 @@ ListView {
         onContextRequested: {
             // Nothing of a view is renamed, deleted or taken back.
             if (isView) {
+                root.viewContextRequested(modelData, this);
                 return;
             }
             if (folderOnly) {
