@@ -772,6 +772,31 @@ int main(int argc, char **argv)
         open();
         assert(endsWith(controller.archivePath(), "B.zip") && !fs::exists(a) && sha(b) == storedBSha
                && "an ordinary one is called after its name, as before");
+
+        // The drive does not confirm the new name (#576): renamed all the
+        // same, and said once. One that has no such flush: nothing said.
+        for (const std::errc answer : {std::errc::io_error, std::errc::invalid_argument, std::errc::operation_not_supported}) {
+            fs::rename(b, a);
+            int asked = 0;
+            int warned = 0;
+            seabass::infrastructure::setDirectorySyncFailureForTests([&](const std::string &folder) {
+                if (folder != seabass::pathToUtf8(backups)) {
+                    return std::error_code();
+                }
+                ++asked;
+                return std::make_error_code(answer);
+            });
+            const auto listening = QObject::connect(&controller, &StickBackupController::actionFeedback,
+                                                    [&](const QString &message, bool isError) {
+                                                        warned += isError && message.startsWith(QStringLiteral("The backup is there")) ? 1 : 0;
+                                                    });
+            open();
+            QObject::disconnect(listening);
+            seabass::infrastructure::setDirectorySyncFailureForTests({});
+            assert(endsWith(controller.archivePath(), "B.zip") && !fs::exists(a) && sha(b) == storedBSha && "renamed all the same");
+            assert(asked > 0);
+            assert(warned == (answer == std::errc::io_error ? 1 : 0));
+        }
         std::cout << "ok: opening the page renames no write-protected or linked backup\n";
     }
 

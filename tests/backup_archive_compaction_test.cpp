@@ -10,8 +10,11 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <system_error>
 
 #include "application/use_cases/compact_stick_backup.hpp"
+#include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/archive_compactor.hpp"
 #include "infrastructure/stick_backup/archive_stats.hpp"
 #include "infrastructure/stick_backup/archive_updater.hpp"
@@ -286,6 +289,30 @@ int main()
         CompactionOutcome nothing = CompactStickBackup::execute(options);
         assert(nothing.status == CompactionOutcome::Status::NothingToReclaim);
         assert(!CompactStickBackup::preflight(path).suggested);
+
+        // The drive does not confirm the new copy's name (#576): it is in
+        // place all the same, and what to do is said. A drive that has no such
+        // flush is no reason to say anything.
+        for (const std::errc answer : {std::errc::io_error, std::errc::invalid_argument, std::errc::operation_not_supported}) {
+            std::ofstream(path, std::ios::binary | std::ios::trunc) << original;
+            int asked = 0;
+            seabass::infrastructure::setDirectorySyncFailureForTests([&](const std::string &folder) {
+                if (folder != seabass::pathToUtf8(root)) {
+                    return std::error_code();
+                }
+                ++asked;
+                return std::make_error_code(answer);
+            });
+            const CompactionOutcome flushed = CompactStickBackup::execute(options);
+            seabass::infrastructure::setDirectorySyncFailureForTests({});
+            assert(asked > 0);
+            assert(flushed.status == CompactionOutcome::Status::Compacted);
+            assert(fs::file_size(path) == flushed.bytesAfter && flushed.bytesAfter < flushed.bytesBefore);
+            assert(!fs::exists(CompactStickBackup::temporaryPathFor(path)));
+            assert(flushed.message.empty() == (answer != std::errc::io_error));
+            assert(answer != std::errc::io_error
+                   || (flushed.message.find("The backup is there") == 0 && flushed.message.find("Eject the drive") != std::string::npos));
+        }
         fs::remove_all(root);
         std::cout << "case 4 (on disk: preflight refusal leaves the file alone; compaction replaces atomically; stale temp cleaned; no-op afterwards) OK\n";
     }

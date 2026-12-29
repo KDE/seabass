@@ -22,6 +22,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "application/use_cases/archive_rewrite.hpp"
@@ -970,6 +971,40 @@ int main()
         assert(relisted[0].vacuumReclaimableBytes == 0);
         assert(!relisted[0].vacuumSuggested);
         std::cout << "case 5 (preflight and execute on disk; listing reports before and after) OK\n";
+    }
+
+    // ---- The new copy's name not confirmed by the drive ----
+    {
+        const fs::path zipPath = root / "NOTCONFIRMED.zip";
+        const std::vector<std::byte> &bytes = archive.bytes();
+        const std::string original(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+        VacuumStickBackupOptions options;
+        options.archivePath = zipPath;
+        // The drive does not confirm the new copy's name (#576): it is in
+        // place all the same, and what to do is said. A drive that has no such
+        // flush is no reason to say anything.
+        for (const std::errc answer : {std::errc::io_error, std::errc::invalid_argument, std::errc::operation_not_supported}) {
+            std::ofstream(zipPath, std::ios::binary | std::ios::trunc) << original;
+            int asked = 0;
+            seabass::infrastructure::setDirectorySyncFailureForTests([&](const std::string &folder) {
+                if (folder != seabass::pathToUtf8(root)) {
+                    return std::error_code();
+                }
+                ++asked;
+                return std::make_error_code(answer);
+            });
+            const VacuumOutcome flushed = VacuumStickBackup::execute(options);
+            seabass::infrastructure::setDirectorySyncFailureForTests({});
+            assert(asked > 0);
+            assert(flushed.status == VacuumOutcome::Status::Vacuumed);
+            assert(fs::file_size(zipPath) == flushed.bytesAfter && flushed.bytesAfter < flushed.bytesBefore);
+            assert(!fs::exists(VacuumStickBackup::temporaryPathFor(zipPath)));
+            assert(flushed.message.empty() == (answer != std::errc::io_error));
+            assert(answer != std::errc::io_error
+                   || (flushed.message.find("The backup is there") == 0 && flushed.message.find("Eject the drive") != std::string::npos));
+        }
+        fs::remove(zipPath);
+        std::cout << "case 5b (a new name the drive does not confirm: vacuumed, and said) OK\n";
     }
 
     // ---- Nothing to reclaim: the file is not rewritten ----
