@@ -410,14 +410,9 @@ MetadataRestoreTaskResult runScanTask(QString libraryPath, std::string stick, st
                 withoutId.insert(source.stickLabel);
             }
         }
-        const auto recorded = result.recordedIdsByLabel;
-        for (const std::string &old : withoutId) {
-            for (const auto &[label, ids] : recorded) {
-                if (label != old && infrastructure::media::recordedLabelMayBe(old, label)) {
-                    result.recordedIdsByLabel[old].insert(ids.begin(), ids.end());
-                }
-            }
-        }
+        domain::addIdsOfRenamed(result.recordedIdsByLabel, withoutId, [](const std::string &old, const std::string &name) {
+            return infrastructure::media::recordedLabelMayBe(old, name);
+        });
         progress.finish();
         result.storedTrackCount = static_cast<int>(storedTracks.size());
 

@@ -468,6 +468,34 @@ int main()
     }
     std::cout << "case 7 (a backup that has _ for the space in its stick's name) OK\n";
 
+    // 8. The same backup, but a link says "MY_STICK" itself: that is the
+    //    stick's real name, and the links to "MY STICK" are another stick's.
+    //    They stay as they are, and are counted.
+    for (const std::string label : {"NEW ONE", "MY STICK"}) {
+        const fs::path stick = root / "underscore-in-the-name" / label;
+        fs::create_directories(stick);
+        fs::copy(pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "anonymized_library" / "engine",
+                 stick / "Engine Library", fs::copy_options::recursive);
+        const fs::path db = stick / "Engine Library" / "Database2" / "m.db";
+        sqlite3 *handle = nullptr;
+        assert(sqlite3_open(pathToUtf8(db).c_str(), &handle) == SQLITE_OK);
+        const std::int64_t own = plant(handle, "image://fileart//media/MY_STICK/PIONEER/Artwork/00001/gone.jpg", true);
+        const std::int64_t others = plant(handle, "image://fileart//media/MY STICK/PIONEER/Artwork/00001/gone.jpg", true);
+        exec(handle, "UPDATE Track SET albumArtId = " + std::to_string(own) + " WHERE id = 1;");
+        exec(handle, "UPDATE Track SET albumArtId = " + std::to_string(others) + " WHERE id = 2;");
+        sqlite3_close(handle);
+        const Row before = albumArt(db).at(others);
+        const LinksSource source{"MY_STICK", [](const std::string &, std::uint64_t) { return true; }};
+        const LabelProofArtwork proof = makeArtworkLinksLabelProof(pathToUtf8(stick / "Engine Library"), source, label, 0, 0);
+        assert(proof.error.empty() && proof.linkedTracks == 1 && proof.renamed == 1);
+        assert(proof.otherSticks == (label == "NEW ONE" ? 1 : 0));
+        assert(proof.namesThisStick == (label == "MY STICK" ? 1 : 0));
+        const std::map<std::int64_t, Row> after = albumArt(db);
+        assert(after.at(own).hash == "image://fileart//media/" + label + "/PIONEER/Artwork/00001/gone.jpg");
+        assert(after.at(others) == before);
+    }
+    std::cout << "case 8 (a stick really called MY_STICK keeps out the links to MY STICK) OK\n";
+
     std::cout << "All engine_artwork_relabel tests passed." << std::endl;
     return 0;
 }

@@ -1110,6 +1110,19 @@ std::string restoreSourceKey(const MetadataRestoreProposal &proposal)
     return "unknown";
 }
 
+void addIdsOfRenamed(RecordedIdsByLabel &recordedIdsByLabel, const std::set<std::string> &withoutId,
+                     const std::function<bool(const std::string &old, const std::string &name)> &mayBe)
+{
+    const RecordedIdsByLabel recorded = recordedIdsByLabel;
+    for (const std::string &old : withoutId) {
+        for (const auto &[name, ids] : recorded) {
+            if (name != old && mayBe(old, name)) {
+                recordedIdsByLabel[old].insert(ids.begin(), ids.end());
+            }
+        }
+    }
+}
+
 void resolveRestoreSources(std::vector<MetadataRestoreProposal> &proposals,
                            const RecordedIdsByLabel &recordedIdsByLabel)
 {

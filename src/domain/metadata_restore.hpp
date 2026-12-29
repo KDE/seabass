@@ -495,6 +495,11 @@ std::string restoreSourceKey(const MetadataRestoreProposal &proposal);
 // which restoreSources() passes on for the page to say so. A row with
 // neither id nor label stays "unknown".
 using RecordedIdsByLabel = std::map<std::string, std::set<std::string>>;
+// Gives each of `withoutId`, a name on rows from before the id was recorded,
+// the ids of every name it can be an older spelling of (#660). More than one
+// id in all, and resolveRestoreSources() says that it is not known.
+void addIdsOfRenamed(RecordedIdsByLabel &recordedIdsByLabel, const std::set<std::string> &withoutId,
+                     const std::function<bool(const std::string &old, const std::string &name)> &mayBe);
 void resolveRestoreSources(std::vector<MetadataRestoreProposal> &proposals,
                            const RecordedIdsByLabel &recordedIdsByLabel);
 

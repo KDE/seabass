@@ -2160,13 +2160,15 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
 
     std::vector<std::pair<std::int64_t, std::string>> linked;
     std::map<std::int64_t, std::string> trackFiles;
+    std::vector<LinkRow> exactLinks;
     {
         sqlite3 *handle = openExisting(db, SQLITE_OPEN_READONLY, &result.error);
         if (handle == nullptr) {
             return result;
         }
         const bool read = tracksOnPlayerLinks(handle, linked, &result.error)
-            && (!source.rekordboxPictures || audioFilesOf(handle, engineLibraryPath, trackFiles, &result.error));
+            && (!source.rekordboxPictures || audioFilesOf(handle, engineLibraryPath, trackFiles, &result.error))
+            && linksThat(handle, linkTo(source.label), exactLinks, &result.error);
         result.inUse = !read && heldByAnother(handle);
         sqlite3_close(handle);
         if (!read) {
@@ -2177,14 +2179,20 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
     // its number has here. One to a third stick names a picture of that
     // stick's export (#641), and renamed to this stick it would look like
     // this stick's own: it stays as it is, and is counted.
+    // A link with the recorded name exactly: that is the stick's real one,
+    // and one to "MY STICK" is then another stick's.
+    const auto namesSource = [&, isRealName = !exactLinks.empty()](const std::string &reference) {
+        return isRealName ? importedPathIsThisStickOnAPlayer(reference, source.label)
+                          : linkNamesBackedUpStick(reference, source.label);
+    };
     // A backup back on its own stick whose name it recorded with "_" for a
     // space: the links there name this stick already, and rightly.
     const auto isRightAlready = [&](const std::string &reference) {
         return importedPathIsThisStickOnAPlayer(reference, newLabel) && !importedPathIsThisStickOnAPlayer(reference, source.label)
-            && linkNamesBackedUpStick(reference, source.label);
+            && namesSource(reference);
     };
     const auto isOfSource = [&](const std::string &reference) {
-        return linkNamesBackedUpStick(reference, source.label) && !isRightAlready(reference);
+        return namesSource(reference) && !isRightAlready(reference);
     };
     std::erase_if(linked, [&](const std::pair<std::int64_t, std::string> &link) {
         const bool ofSource = isOfSource(link.second);

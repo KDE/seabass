@@ -16,12 +16,14 @@
 #include "domain/sync_planning.hpp"
 #include "domain/track_matching.hpp"
 
+using seabass::domain::addIdsOfRenamed;
 using seabass::domain::CuePoint;
 using seabass::domain::MetadataRestoreProposal;
 using seabass::domain::MetadataRestoreScope;
 using seabass::domain::MetadataRestoreSource;
 using seabass::domain::PlaylistMembership;
 using seabass::domain::proposalInRestoreScope;
+using seabass::domain::RecordedIdsByLabel;
 using seabass::domain::resolveRestoreSources;
 using seabass::domain::restorePlaylistCounts;
 using seabass::domain::restoreSourceKey;
@@ -594,6 +596,25 @@ int main()
             assert(unrecorded == 1 && "the unstamped rows are marked as such");
             assert(inScopeOf(proposals, "id:uuid-1") == 1 && inScopeOf(proposals, "id:uuid-2") == 1);
             assert(inScopeOf(proposals, "label:NO NAME") == 2);
+        }
+
+        // On Linux an old row has "_" for a space in the name (#660). It
+        // joins the stick only while no other can be meant: not with an id
+        // of its own name beside it, nor with two sticks that fit.
+        {
+            const auto mayBe = [](const std::string &old, const std::string &name) {
+                return old == "MY_STICK" && (name == "MY STICK" || name == "MY  STICK");
+            };
+            const auto keyOfOldRow = [&](RecordedIdsByLabel recorded) {
+                std::vector<MetadataRestoreProposal> proposals = {from("A", "", "MY_STICK"), from("B", "uuid-1", "MY STICK")};
+                addIdsOfRenamed(recorded, {"MY_STICK"}, mayBe);
+                resolveRestoreSources(proposals, recorded);
+                return restoreSourceKey(proposals[0]);
+            };
+            assert(keyOfOldRow({{"MY STICK", {"uuid-1"}}, {"OTHER", {"uuid-9"}}}) == "id:uuid-1");
+            assert(keyOfOldRow({{"MY STICK", {"uuid-1"}}, {"MY_STICK", {"uuid-1"}}}) == "id:uuid-1");
+            assert(keyOfOldRow({{"MY STICK", {"uuid-1"}}, {"MY_STICK", {"uuid-2"}}}) == "label:MY_STICK");
+            assert(keyOfOldRow({{"MY STICK", {"uuid-1"}}, {"MY  STICK", {"uuid-2"}}}) == "label:MY_STICK");
         }
         std::cout << "case 17 (a stick whose rows are only partly stamped with its id is one stick) OK\n";
     }
