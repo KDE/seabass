@@ -29,6 +29,10 @@ struct FileCopyOptions
     // flush a pulled stick may leave a renamed file that is not whole,
     // which such a caller has to know and say.
     bool flushEach = true;
+    // Called right before the copy gets its name, with what it holds: a
+    // rename may be done and still answer with an error, and the caller then
+    // knows the file by its bytes (#583).
+    std::function<void(std::uint64_t bytes, const hashing::Sha256Digest &sha256)> beforePlacing;
 };
 
 // What copyFileVerified did. Exactly one of the three is the answer:

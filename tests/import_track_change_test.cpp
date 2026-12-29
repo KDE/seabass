@@ -45,12 +45,15 @@
 //    put right goes in, its copy's analysis files naming the place it has
 //    now; the other stick's are not written. With both spellings two files
 //    there it is refused.
+// 25. (#583) a song whose rename was done and answered with an error is
+//    the save's own, and goes when it goes back.
 // 24. (#583) a file another program puts in a song's place while the save
 //    runs, before Seabass's own or over it, is still there after the save
 //    went back, for a song copied by the save and (13d) copied ahead.
 
 #include <algorithm>
 #include <cassert>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -79,6 +82,7 @@
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/fs_remove.hpp"
+#include "infrastructure/no_replace_rename.hpp"
 #include "infrastructure/audio/mp3_lead_in_reader.hpp"
 #include "infrastructure/engine/engine_cue_timeline.hpp"
 #include "infrastructure/engine/libdjinterop_beat_grid_reader.hpp"
@@ -2518,6 +2522,57 @@ int main(int argc, char **argv)
         assert(countsOf(stick) == before && saved.rolledBack);
         std::cout << "case 24 (another program's files in the songs' places stay when the save goes back) OK\n";
     }
+
+    // 25. The rename is done and answers with an error all the same, for a
+    //     song copied by the save and one copied ahead: it is the save's own,
+    //     goes with it, and is not called anyone else's (#583).
+#ifdef _WIN32
+    std::cout << "case 25 NOT RUN: Windows has no seam for the rename's answer\n";
+#else
+    {
+        const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_told_wrong");
+        const RemovedAfterwards stickGoes{stick.root};
+        testing::levelImportCounter(stick);
+        const Counts before = countsOf(stick);
+        const fs::path destination = stick.root / "Contents" / "Hand Built" / "From Disk" / pathFromUtf8("04 Imported S\xc3\xb6ng.flac");
+        for (const bool ahead : {false, true}) {
+            infrastructure::track_import::CopyAhead copy(stick.root, {{source, destination}},
+                                                         infrastructure::track_import::CopyAhead::Options{});
+            auto change = std::make_shared<ImportTrackChange>(pathToUtf8(source), pathToQString(stick.root), stick.pioneerPath(),
+                                                              stick.enginePath(), description(stickPath), AllThree, 1);
+            if (ahead) {
+                startCopying(copy);
+                copy.wait();
+                assert(copy.flush().empty() && copy.copied(0));
+                change->setCopiedAhead(*copy.copied(0));
+            }
+            int renames = 0;
+            infrastructure::NoReplaceRenameCalls calls;
+            calls.atomicRename = [&](const char *from, const char *to) {
+                if (fs::path(to) != destination || fs::exists(destination)) {
+                    errno = EEXIST;
+                    return -1;
+                }
+                ++renames;
+                fs::rename(from, to);
+                errno = EIO;
+                return -1;
+            };
+            infrastructure::setNoReplaceRenameCallsForTests(calls);
+            const SaveLoopResult saved = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
+            infrastructure::setNoReplaceRenameCallsForTests({});
+            infrastructure::drainDeferredCloses();
+            if (renames != 1 || !saved.rolledBack || fs::exists(destination)) {
+                std::cerr << "25, " << (ahead ? "ahead: " : "copied: ") << renames << " renames, " << saved.error.toStdString() << "\n";
+            }
+            assert(renames == 1 && !saved.error.isEmpty() && saved.rolledBack);
+            assert(!fs::exists(destination) && "the save's own song goes with it");
+            assert(!saved.error.contains(QStringLiteral("not the copy Seabass made")));
+            assert(countsOf(stick) == before);
+        }
+        std::cout << "case 25 (a rename done that answers with an error: the song goes with the save) OK\n";
+    }
+#endif
 
     std::cout << "import_track_change_test: all cases passed\n";
     return 0;

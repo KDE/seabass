@@ -195,6 +195,10 @@ void SaveContext::noteWrittenFile(const std::string &path, const std::string &wh
     // which may be anyone's.
     if (!infrastructure::puttingBackOnThisThread()) {
         m_cutOffWrites.wholes[key].push_back(whole);
+        if (const auto place = m_onlyWhereFree.find(key); place != m_onlyWhereFree.end()) {
+            place->second.push_back(ec ? std::nullopt : std::optional<std::uintmax_t>(written.size));
+            m_readWhole.erase(key);
+        }
         if (!ec && !ends.empty()) {
             infrastructure::UndoFingerprint landed;
             landed.present = true;
@@ -213,7 +217,7 @@ void SaveContext::noteWrittenFile(const std::string &path, const std::string &wh
     m_written.insert_or_assign(key, std::move(written));
 }
 
-void SaveContext::noteWriteBegun(const std::string &path, const std::string &whole)
+void SaveContext::noteWriteBegun(const std::string &path, const std::string &whole, std::optional<std::uintmax_t> size)
 {
     // What a rollback puts back may be anyone's bytes (after a yes to the
     // undo's question): never noted as Seabass's own (#413).
@@ -223,6 +227,10 @@ void SaveContext::noteWriteBegun(const std::string &path, const std::string &who
     const std::string key = application::normalizedPathKey(path);
     const std::lock_guard<std::mutex> guard(m_writtenLock);
     m_cutOffWrites.wholes[key].push_back(whole);
+    if (const auto place = m_onlyWhereFree.find(key); place != m_onlyWhereFree.end()) {
+        place->second.push_back(size);
+        m_readWhole.erase(key);
+    }
 }
 
 void SaveContext::noteMayBeWritten(const std::string &path)
@@ -275,7 +283,7 @@ std::optional<SaveContext::WrittenFile> SaveContext::writtenFile(const std::stri
 void SaveContext::noteOnlyWhereFree(const std::string &path)
 {
     const std::lock_guard<std::mutex> guard(m_writtenLock);
-    m_onlyWhereFree.insert(application::normalizedPathKey(path));
+    m_onlyWhereFree.try_emplace(application::normalizedPathKey(path));
 }
 
 void SaveContext::noteOnlyWhereFree(const std::vector<BackupTarget> &targets)
@@ -291,10 +299,17 @@ bool SaveContext::isOwnFile(const std::string &path) const
 {
     const std::string key = application::normalizedPathKey(path);
     std::vector<std::string> wholes;  // of all this save wrote there
+    std::vector<std::optional<std::uintmax_t>> sizes;
+    std::optional<ReadWhole> readBefore;
     {
         const std::lock_guard<std::mutex> guard(m_writtenLock);
-        if (!m_onlyWhereFree.contains(key)) {
+        const auto place = m_onlyWhereFree.find(key);
+        if (place == m_onlyWhereFree.end()) {
             return true;
+        }
+        sizes = place->second;
+        if (const auto it = m_readWhole.find(key); it != m_readWhole.end()) {
+            readBefore = it->second;
         }
         if (const auto it = m_cutOffWrites.wholes.find(key); it != m_cutOffWrites.wholes.end()) {
             wholes = it->second;
@@ -306,23 +321,44 @@ bool SaveContext::isOwnFile(const std::string &path) const
     const auto wrote = [&](const std::string &whole) {
         return std::find(wholes.begin(), wholes.end(), whole) != wholes.end();
     };
-    if (const std::optional<WrittenFile> written = writtenFile(path); written && wrote(written->whole)) {
-        const fs::path file = infrastructure::longPathSafe(pathFromUtf8(path));
-        std::error_code sizeEc;
-        std::error_code timeEc;
-        if (fs::file_size(file, sizeEc) == written->size && fs::last_write_time(file, timeEc) == written->modified
-            && !sizeEc && !timeEc) {
+    const fs::path file = infrastructure::longPathSafe(pathFromUtf8(path));
+    std::error_code sizeEc;
+    std::error_code timeEc;
+    ReadWhole now;
+    now.size = fs::file_size(file, sizeEc);
+    now.modified = fs::last_write_time(file, timeEc);
+    if (!sizeEc && !timeEc) {
+        const std::optional<WrittenFile> written = writtenFile(path);
+        if (written && wrote(written->whole) && now.size == written->size && now.modified == written->modified) {
             return true;
         }
+        if (readBefore && readBefore->size == now.size && readBefore->modified == now.modified) {
+            return readBefore->own;
+        }
+    }
+    // Of another size than all this save wrote there: nothing to read.
+    // Not where bytes came along with a move (noteMoved()), without a size.
+    if (!sizeEc && sizes.size() == wholes.size() && std::none_of(sizes.begin(), sizes.end(), [&](const std::optional<std::uintmax_t> &size) {
+            return !size || *size == now.size;
+        })) {
+        return false;
     }
     // Another time may be the same file: a stick that was away rounds it.
+    // Every song of the save may be read for that, so it is said.
+    status(QStringLiteral("Checking that %1 is still Seabass's own copy")
+               .arg(QString::fromStdString(pathToUtf8(pathFromUtf8(path).filename()))));
     const std::optional<std::string> whole = infrastructure::undoWholeHashOfFile(pathFromUtf8(path));
     if (!whole) {
         throw std::runtime_error("could not remove " + path + ": "
                                  + (stickWent() ? "the stick was taken out"
                                                 : "it could not be read to tell whether it is still the file Seabass put there"));
     }
-    return wrote(*whole);
+    now.own = wrote(*whole);
+    if (!sizeEc && !timeEc) {
+        const std::lock_guard<std::mutex> guard(m_writtenLock);
+        m_readWhole.insert_or_assign(key, now);
+    }
+    return now.own;
 }
 
 bool SaveContext::holdsAnothersFile(const std::string &path) const
@@ -416,7 +452,7 @@ void SaveContext::noteRecordFiles(const std::vector<std::string> &files)
     }
 }
 
-void SaveContext::status(const QString &text)
+void SaveContext::status(const QString &text) const
 {
     if (m_log) {
         m_log->release();  // a step ends here: the stick's log is not held open across it
@@ -3413,7 +3449,7 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
                 if (stillThere && !isOwnFile(it->original)) {
                     m_leftInPlace[application::normalizedPathKey(it->original)] = it->original;
                     if (hasStick()) {
-                        log().record("put back: left " + it->original + ", which another program put there");
+                        log().record("put back: left " + it->original + ", which is not the file this save put there");
                     }
                     continue;
                 }

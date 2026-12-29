@@ -261,6 +261,9 @@ FileCopyResult copy(const fs::path &source, const fs::path &destination, const F
             return fail("could not place " + name + ": "
                         + (ec ? ec.message() : std::string("another program changed its temporary file")));
         }
+        if (options.beforePlacing) {
+            options.beforePlacing(size, read);
+        }
         // Never over a file that came there since: the write lock keeps
         // other Seabasses away, not a file manager or a sync program (#583).
         const NoReplaceRename placed = renameNoReplace(temp, destination);

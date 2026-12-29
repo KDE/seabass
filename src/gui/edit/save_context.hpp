@@ -144,7 +144,7 @@ public:
     const application::CancellationToken &cancel() const { return m_cancel; }
     application::ProgressReporter &progress() { return m_progress; }
     // "What is going on right now", shown next to the progress bar.
-    void status(const QString &text);
+    void status(const QString &text) const;
 
     const QString &rekordboxPath() const { return m_rekordboxPath; }
     const QString &enginePath() const { return m_enginePath; }
@@ -201,8 +201,10 @@ public:
     // noted: the end of the save reads it as it is.
     void forgetWrittenFile(const std::string &path);
     // The write observer's: `path` is about to get bytes of this whole
-    // SHA-256, and has got them (CutOffWrites, #413).
-    void noteWriteBegun(const std::string &path, const std::string &whole);
+    // SHA-256, and has got them (CutOffWrites, #413). `size`: how many bytes
+    // they are, where the caller knows it (isOwnFile()).
+    void noteWriteBegun(const std::string &path, const std::string &whole,
+                        std::optional<std::uintmax_t> size = std::nullopt);
     // Seabass wrote `path` just now, or is about to have SQLite do so.
     void noteMayBeWritten(const std::string &path);
     // For a change that tells the DurableWriteObserver of every write to a
@@ -754,10 +756,10 @@ public:
     // After a rollBackSave() that returned something: the files it left to
     // another program, when they are all that did not go back.
     QString onlyLeftToOthers() const { return m_onlyLeftToOthers; }
-    // The files the last rollback found where this save was to put its own,
-    // and left there (noteOnlyWhereFree()). Not something that did not go
-    // back: the stick is as it was, with another program's file. Empty for
-    // none.
+    // The files the last rollback found where this save was to put its own
+    // and that are not its own (another program's, or damaged as the stick
+    // was pulled), and left there (noteOnlyWhereFree()). Not something that did not go
+    // back. Empty for none.
     QString leftInPlace(bool *plural = nullptr) const;
     // And the files it could not put back on a stick that is there, by what
     // they are: they may still hold what the save wrote. Empty for none.
@@ -1230,11 +1232,25 @@ private:
     std::set<std::string> m_unknownBeforeWriting;
     CutOffWrites m_cutOffWrites;  // under m_writtenLock
     std::set<std::string> m_mayBeWritten;  // by normalizedPathKey, under m_writtenLock
-    std::set<std::string> m_onlyWhereFree;  // by normalizedPathKey, under m_writtenLock
+    // noteOnlyWhereFree(), by normalizedPathKey, under m_writtenLock, with the
+    // size of each file this save wrote there; nullopt for one not known.
+    std::map<std::string, std::vector<std::optional<std::uintmax_t>>> m_onlyWhereFree;
+    // What isOwnFile() found by reading a file whole, for as long as its size
+    // and time stay: asked more than once in a save. Under m_writtenLock.
+    struct ReadWhole
+    {
+        std::uintmax_t size = 0;
+        std::filesystem::file_time_type modified{};
+        bool own = false;
+    };
+    mutable std::map<std::string, ReadWhole> m_readWhole;  // by normalizedPathKey
     std::map<std::string, std::string> m_leftInPlace;  // leftInPlace(): key -> path
     void noteOnlyWhereFree(const std::vector<BackupTarget> &targets);
     // Whether the file at `path`, which is there, is one this save put there.
-    // Always yes for a path not noted by noteOnlyWhereFree(). Throws when it
+    // Always yes for a path not noted by noteOnlyWhereFree(). By size and
+    // time: a program that keeps both as it writes is not seen. Where the
+    // time moved, by its bytes: the same ones count as this save's, whoever
+    // wrote them, as the song they were copied from has them. Throws when it
     // could not be read to tell.
     bool isOwnFile(const std::string &path) const;
     bool m_everyWriteIsTold = false;

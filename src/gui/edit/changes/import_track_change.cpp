@@ -2343,8 +2343,9 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
         // What Undo Last Save compares the copy with, from the copy's own
         // hashes: nothing of it is read back at the end of the save (#413).
         // Right after the file is in its place, before anything can fail: a
-        // rollback removes only what was noted here (#583). Not of a file
-        // taken in place: this save did not write it.
+        // rollback removes only what was noted here (#583). And right before
+        // it: a rename that answers with an error may be done all the same.
+        // Not of a file taken in place: this save did not write it.
         const auto notePlaced = [&] {
             ctx.noteWrittenFile(destination, infrastructure::hashing::toHex(copied.sha256), copied.endsSha256);
         };
@@ -2363,6 +2364,7 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
             // copied again. The place was found free above, and
             // renameNoReplace never replaces a file that came there since.
             ctx.status(QStringLiteral("Adding %1").arg(subject()));
+            ctx.noteWriteBegun(destination, infrastructure::hashing::toHex(m_copiedAhead->sha256), m_copiedAhead->bytes);
             renamed = infrastructure::renameNoReplace(pathFromUtf8(*waiting), pathFromUtf8(destination));
             std::error_code goneError;
             if (renamed->status == infrastructure::NoReplaceRename::Status::Failed
@@ -2411,6 +2413,9 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                     said = written;
                     ctx.status(QStringLiteral("Copying %1 (%2 of %3 MB)").arg(subject()).arg(written >> 20).arg(megabytes));
                 }
+            };
+            copying.beforePlacing = [&](std::uint64_t bytes, const infrastructure::hashing::Sha256Digest &sha256) {
+                ctx.noteWriteBegun(destination, infrastructure::hashing::toHex(sha256), bytes);
             };
             if (const QString restoring = sourceBeingRestored(sourcePaths(), subject()); !restoring.isEmpty()) {
                 return ChangeOutcome::failure(restoring);

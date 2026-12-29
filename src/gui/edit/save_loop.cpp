@@ -1513,10 +1513,12 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         if (QString theirs = ctx.leftInPlace(&plural); !theirs.isEmpty()) {
             theirs[0] = theirs[0].toUpper();
             result.error += result.error.endsWith(QLatin1Char('.')) ? QStringLiteral(" ") : QStringLiteral(". ");
-            result.error += (plural ? QStringLiteral("%1 were put there by another program while Seabass was saving, so "
-                                                     "Seabass left them as they are.")
-                                    : QStringLiteral("%1 was put there by another program while Seabass was saving, so "
-                                                     "Seabass left it as it is."))
+            // Mostly another program's; a song the stick damaged as it was
+            // pulled is told the same.
+            result.error += (plural ? QStringLiteral("%1 are not the copies Seabass made, so Seabass left them as they "
+                                                     "are. Another program may have put them there.")
+                                    : QStringLiteral("%1 is not the copy Seabass made, so Seabass left it as it is. "
+                                                     "Another program may have put it there."))
                                 .arg(theirs);
             // Where something else is to be done first, that is said above.
             if (!rollbackError && !inDoubt && !dynamic_cast<const RestoreBackupsChange *>(changes.front().get())) {

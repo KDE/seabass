@@ -13,6 +13,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <filesystem>
@@ -48,6 +49,7 @@
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/whole_file.hpp"
 
 #include "scratch_path.hpp"
 
@@ -1003,7 +1005,7 @@ int main()
             }
             assert(ok);
         };
-        const QString theirs = QStringLiteral("The file Contents/Song.mp3 was put there by another program");
+        const QString theirs = QStringLiteral("The file Contents/Song.mp3 is not the copy Seabass made");
 
         auto result = run([&](SaveContext &c) {
             put(c, "Seabass's own");
@@ -1074,6 +1076,56 @@ int main()
         check(undone.failedId == "b" && fs::exists(song) && read(song) == "someone's", "a failed undo leaves it", undone);
         check(undone.error.contains(theirs) && !undone.error.contains(QStringLiteral("press Save again")),
               "and names it", undone);
+        fs::remove(song);
+        fs::remove_all(stick / "Seabass");
+
+        // What Carry On compares the stick with: the save's own song, under
+        // whatever time, and nothing it would take for that. Read whole only
+        // where the time moved at the same size, and once.
+        const auto stampOf = [&](const SaveContext &c) -> std::string {
+            const CarryOnStamps stamps = c.carryOnStamps();
+            const std::string file = pathToUtf8(song);
+            for (const auto &[path, stamp] : stamps.known) {
+                if (path == file) {
+                    return stamp.present ? "known" : "absent";
+                }
+            }
+            return std::find(stamps.unknown.begin(), stamps.unknown.end(), file) != stamps.unknown.end() ? "unknown" : "none";
+        };
+        int wholeReads = 0;
+        infrastructure::readStopsAtForTesting() = [&](const std::string &path) -> std::optional<std::size_t> {
+            wholeReads += path == pathToUtf8(song) ? 1 : 0;
+            return std::nullopt;
+        };
+        std::vector<std::string> seen;
+        std::vector<int> reads;
+        const auto look = [&](const SaveContext &c) {
+            seen.push_back(stampOf(c));
+            reads.push_back(wholeReads);
+        };
+        result = run([&](SaveContext &c) {
+            write(song, "someone's");
+            look(c);  // nothing of the save's there yet
+            fs::remove(song);
+            put(c, "Seabass's own");
+            look(c);
+            fs::last_write_time(song, fs::last_write_time(song) - std::chrono::hours(1));
+            look(c);
+            look(c);  // the answer is kept
+            write(song, "of another size");
+            look(c);
+            write(song, "another's own");  // as long as Seabass's
+            fs::last_write_time(song, fs::last_write_time(song) - std::chrono::hours(2));
+            look(c);
+            return ChangeOutcome::failure("refused");
+        });
+        infrastructure::readStopsAtForTesting() = nullptr;
+        for (std::size_t i = 0; i < seen.size(); ++i) {
+            std::cerr << "case 15, look " << i << ": " << seen[i] << ", " << reads[i] << " read(s)\n";
+        }
+        assert((seen == std::vector<std::string>{"unknown", "known", "known", "known", "unknown", "unknown"}));
+        assert((reads == std::vector<int>{0, 0, 1, 1, 1, 2}));
+        check(result.rolledBack && read(song) == "another's own" && wholeReads == 2, "the rollback reads nothing again", result);
         std::cout << "case 15 (a rollback removes this save's song, never another program's) OK\n";
     }
 
