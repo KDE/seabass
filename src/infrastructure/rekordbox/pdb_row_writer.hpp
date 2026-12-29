@@ -870,6 +870,9 @@ public:
     // commitRefusal() and notWrittenText() as a refused commit() does.
     // Meant before any edit.
     bool readsBackAsItCame();
+    // The SHA-256 of the file as it was read, before any edit: whether two
+    // writers of one file read the same.
+    const infrastructure::hashing::Sha256Digest &digestAsRead() const { return m_originalDigest; }
 
     // Closes one edit of a writer that several edits share, as a save's
     // changes share one (sharedPdbRows()): does to the pages written since

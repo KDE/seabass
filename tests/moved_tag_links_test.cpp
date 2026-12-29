@@ -22,6 +22,10 @@
 //   cancelled a cancel after the first of two groups: its tag has moved
 //   repair    Library Health's repair of a row whose file is gone, with Undo
 //   failed    a later change fails: the file is as before the save
+//   commit    OneLibrary's scratch copy cannot be put on the stick: the file
+//             is never written
+//   changed   another export of the file is put there after the group is
+//             done: left as it is, and the save says so
 
 #include <QCoreApplication>
 #include <QString>
@@ -47,8 +51,10 @@
 #include "domain/library_consistency.hpp"
 #include "domain/track.hpp"
 #include "gui/edit/changes/cleanup_group_change.hpp"
+#include "gui/edit/changes/moved_tag_links.hpp"
 #include "gui/edit/changes/repair_issue_change.hpp"
 #include "gui/edit/changes/restore_backups_change.hpp"
+#include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
 #include "gui/library_catalog_cache.hpp"
@@ -431,6 +437,88 @@ void failedCase()
     checkTags(stick, {{"1", {kEight, kNine}}, {"2", {kEight}}, {"3", {kFifteen}}}, "every track has its own tags");
 }
 
+// Moves the tag and writes a scratch copy of OneLibrary, which is gone when
+// the save wants to put it on the stick. No save of today does both: only
+// playlist edits get such a copy.
+class LosesItsScratchCopy : public CleanupGroupChange
+{
+public:
+    LosesItsScratchCopy(const Stick &stick, domain::DuplicateCleanupPlan plan)
+        : CleanupGroupChange(QStringLiteral("rekordbox"), pathToQString(stick.pioneer()), std::move(plan), 1), m_stick(stick)
+    {
+    }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        moveTagLinksAtTheEnd(ctx, pathToUtf8(m_stick.pioneer()), {{"3", "2"}}, "test");
+        auto &session = ctx.shared<FormatWriteSession>("test:onelibrary", [&] {
+            return std::make_unique<FormatWriteSession>("onelibrary", pathToUtf8(m_stick.pioneer()), 1000, "test", ctx);
+        });
+        check(session.usesScratch(), "OneLibrary has a scratch copy");
+        session.noteItemApplied();
+        fs::remove(pathFromUtf8(session.writeRoot()) / "rekordbox" / "exportLibrary.db");
+        // Runs after the tags' own hook, and before the save goes back.
+        ctx.onLibrariesCommitted([this, &ctx](bool) {
+            failedByThen = ctx.saveFailed();
+            atTheEnd = bytesOf(m_stick.ext());
+        });
+        return ChangeOutcome::success();
+    }
+    bool failedByThen = false;
+    std::string atTheEnd;
+
+private:
+    Stick m_stick;
+};
+
+void commitCase()
+{
+    const Stick stick = freshStick("commit");
+    const std::string before = bytesOf(stick.ext());
+    const auto change = std::make_shared<LosesItsScratchCopy>(stick, planOf(stick, "2", {"3"}));
+    const SaveLoopResult result = save(stick, {change});
+    check(!result.error.isEmpty() && result.rolledBack && result.appliedIds.isEmpty(), "the save goes back");
+    check(change->failedByThen, "OneLibrary's commit has failed when the tags' turn comes");
+    check(change->atTheEnd == before, "exportExt.pdb was not written then");
+    check(bytesOf(stick.ext()) == before, "nor is it changed after the save");
+}
+
+// `file` is put in the place of exportExt.pdb once the group is done.
+class AnotherExportComes : public CleanupGroupChange
+{
+public:
+    AnotherExportComes(const Stick &stick, domain::DuplicateCleanupPlan plan, fs::path file)
+        : CleanupGroupChange(QStringLiteral("rekordbox"), pathToQString(stick.pioneer()), std::move(plan), 1), m_stick(stick),
+          m_file(std::move(file))
+    {
+    }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        const ChangeOutcome outcome = CleanupGroupChange::apply(ctx);
+        fs::copy_file(m_file, m_stick.ext(), fs::copy_options::overwrite_existing);
+        return outcome;
+    }
+
+private:
+    Stick m_stick;
+    fs::path m_file;
+};
+
+void changedCase()
+{
+    const Stick stick = freshStick("changed");
+    const fs::path other =
+        pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "mytags" / "export3" / "PIONEER" / "rekordbox" / "exportExt.pdb";
+    const std::string theirs = bytesOf(other);
+    // So there would be something to move in it.
+    check(PdbRowWriter(pathToUtf8(other), PdbRowWriter::Format::ExportExt).taggedTracks().contains(2),
+          "the other export has a tag on the removed copy's number");
+    check(theirs != bytesOf(stick.ext()), "it is another file");
+    const SaveLoopResult result = save(stick, {std::make_shared<AnotherExportComes>(stick, planOf(stick, "1", {"2"}), other)});
+    check(result.error.isEmpty() && result.appliedIds.size() == 1, "the copy is removed");
+    check(bytesOf(stick.ext()) == theirs, "exportExt.pdb is byte for byte the other export's");
+    check(saysTagsStayed(result), "the save says so, once");
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -450,6 +538,7 @@ int main(int argc, char **argv)
         {"only", onlyCase},         {"both", bothCase},           {"two", twoCase},
         {"untagged", untaggedCase}, {"damaged", damagedCase},     {"undo", undoCase},
         {"cancelled", cancelledCase}, {"failed", failedCase},     {"repair", repairCase},
+        {"commit", commitCase},     {"changed", changedCase},
     };
     const auto found = cases.find(which);
     if (found == cases.end()) {

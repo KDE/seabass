@@ -1113,6 +1113,9 @@ public:
     // nothing is committed. onFinishLast(): after all of them.
     void onFinishFirst(std::function<void(bool ok)> hook) { m_finishFirstHooks.push_back(std::move(hook)); }
     void onFinishLast(std::function<void(bool ok)> hook) { m_finishLastHooks.push_back(std::move(hook)); }
+    // After those too, whenever it was registered: what is written only once
+    // every library is on the stick. saveFailed() says whether one is not.
+    void onLibrariesCommitted(std::function<void(bool ok)> hook) { m_librariesCommittedHooks.push_back(std::move(hook)); }
     // Whether this save writes a scratch copy of `liveFile`.
     bool writesScratchCopyOf(const std::string &liveFile) const;
     // Runs every hook once, creation order; a throwing hook does not stop
@@ -1361,6 +1364,7 @@ private:
     std::vector<std::function<void(bool)>> m_finishHooks;
     std::vector<std::function<void(bool)>> m_finishFirstHooks;
     std::vector<std::function<void(bool)>> m_finishLastHooks;
+    std::vector<std::function<void(bool)>> m_librariesCommittedHooks;
     std::vector<std::function<void()>> m_landHeldWrites;
     bool m_hooksRan = false;
     std::vector<std::function<void(const AfterCommit &)>> m_afterCommitHooks;

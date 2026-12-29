@@ -20,9 +20,9 @@ class SaveContext;
 // removed row go to the one that stays, as OneLibrary's do.
 //
 // The file is written once, at the end of the save, for the changes that
-// landed, after a cancel too. One that cannot be read or written, or has a
-// form not known, stays as it is byte for byte: the merges stand, and the
-// save's summary says so.
+// landed, after a cancel too. One that cannot be read or written, has a form
+// not known, or is not what it was when the save began, stays as it is byte
+// for byte: the merges stand, and the save's summary says so.
 
 // The file, for filesToBackup(), when one of the rows to be removed (ids in
 // export.pdb) has a tag in it. The file is read once a save.

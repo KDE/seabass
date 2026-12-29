@@ -15,6 +15,7 @@
 #include <stdexcept>
 
 #include "gui/edit/save_context.hpp"
+#include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
@@ -35,6 +36,8 @@ struct TagLinkMoves
     bool there = false;
     // Why nothing can be moved in it, for the log; empty when it can.
     std::string unusable;
+    // What it held when `tagged` was read.
+    infrastructure::hashing::Sha256Digest asRead{};
     std::set<std::uint32_t> tagged;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> landed;
     bool backedUp = false;
@@ -71,13 +74,21 @@ void moveLanded(SaveContext &ctx, TagLinkMoves &moves)
     if (!moves.backedUp) {
         return;  // no removed row has a tag
     }
-    if (ctx.changedByOthers(moves.file)) {
-        ctx.log().record("my tags: exportExt.pdb left as it was: another program changed it during the save");
+    const auto leaveToOthers = [&ctx] {
+        ctx.log().record("my tags: exportExt.pdb left as it is: another program changed it during the save");
         sayNotMoved(ctx, QStringLiteral("another program changed it during the save, so it was left as it is"));
+    };
+    if (ctx.changedByOthers(moves.file)) {
+        leaveToOthers();
         return;
     }
     try {
         PdbRowWriter writer(moves.file, PdbRowWriter::Format::ExportExt);
+        // Its track ids may be another export's by now.
+        if (writer.digestAsRead() != moves.asRead) {
+            leaveToOthers();
+            return;
+        }
         requireReadable(writer);
         const std::size_t changed = writer.moveTagLinks(moves.landed);
         if (changed == 0) {
@@ -110,13 +121,15 @@ TagLinkMoves &movesFor(SaveContext &ctx, const std::string &pioneerRoot)
                 PdbRowWriter writer(moves->file, PdbRowWriter::Format::ExportExt);
                 requireReadable(writer);
                 moves->tagged = writer.taggedTracks();
+                moves->asRead = writer.digestAsRead();
             } catch (const std::exception &e) {
                 moves->unusable = *e.what() ? e.what() : "it does not read";
             }
         }
-        // After every library is on the stick: one that did not get there
-        // sends the save back, and this then writes nothing.
-        ctx.onFinishLast([&ctx, key](bool) {
+        // After every library is on the stick, OneLibrary's scratch copy too:
+        // one that did not get there sends the save back, and this then
+        // writes nothing.
+        ctx.onLibrariesCommitted([&ctx, key](bool) {
             if (auto *landed = ctx.sharedForWholeSaveIfPresent<TagLinkMoves>(key)) {
                 moveLanded(ctx, *landed);
             }

@@ -4542,6 +4542,7 @@ SaveContext::FinishOutcome SaveContext::runFinishHooks(bool ok)
     std::vector<std::function<void(bool)>> hooks = m_finishFirstHooks;
     hooks.insert(hooks.end(), m_finishHooks.begin(), m_finishHooks.end());
     hooks.insert(hooks.end(), m_finishLastHooks.begin(), m_finishLastHooks.end());
+    hooks.insert(hooks.end(), m_librariesCommittedHooks.begin(), m_librariesCommittedHooks.end());
     for (auto &hook : hooks) {
         try {
             hook(ok);
