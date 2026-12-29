@@ -79,7 +79,7 @@ std::string buildMinimalRekordboxPdb()
     // to parse a device_sql_string out of the row's own leading fixed
     // bytes instead, with unpredictable results. Empty is fine here
     // since this test never populates any USBANLZ/ files.
-    std::string emptyAnalyzePath(1, static_cast<char>(2));  // short_ascii length_and_kind=2 -> 0 text bytes
+    std::string emptyAnalyzePath(1, static_cast<char>(3));  // short_ascii length_and_kind=3 -> 0 text bytes
     buf.replace(rowStart + TrackFixedSize, emptyAnalyzePath.size(), emptyAnalyzePath);
     writeU16LE(buf, rowStart + TrackOfsStringsOffset + 14 * 2, static_cast<uint16_t>(TrackFixedSize));
 
@@ -404,6 +404,45 @@ int main()
         assert(summary.manifestText.find("Winterlaptop") == std::string::npos);
         assert(summary.manifestText.find("  1 more, not named here") != std::string::npos);
         std::cout << "case 1d (a dropped file's name is only given when no person gave it) OK\n";
+    }
+
+    // Of an analysis folder with a name of its own the manifest only says that
+    // there was one, and of a section nobody knows how many there were (#613).
+    {
+        const auto be32 = [](std::size_t value) {
+            std::string out;
+            for (int shift = 24; shift >= 0; shift -= 8) {
+                out.push_back(static_cast<char>((value >> shift) & 0xff));
+            }
+            return out;
+        };
+        std::string path;
+        for (const char c : std::string("/Contents/Velding/Harbour/Glasstides.mp3")) {
+            path += std::string(1, '\0') + c;
+        }
+        path += std::string(2, '\0');
+        const std::string sections = "PPTH" + be32(16) + be32(16 + path.size()) + be32(path.size()) + path
+            + "PCOZ" + be32(12) + be32(16) + be32(0);
+        const std::string anlz = "PMAI" + be32(28) + be32(28 + sections.size()) + std::string(16, '\0') + sections;
+        const fs::path analysis = rekordboxSource / "USBANLZ";
+        assert(!fs::exists(analysis));
+        writeFile(analysis / "P001" / "00000001" / "ANLZ0000.DAT", anlz);
+        writeFile(analysis / "Velding" / "ANLZ0000.DAT", anlz);
+        const auto summary = AnonymizeLibrary().execute(seabass::pathToUtf8(rekordboxSource), std::nullopt,
+                                                        seabass::pathToUtf8(root / "out_analysis_names"), AnonymizationOptions{});
+        fs::remove_all(analysis);
+        if (!summary.verificationReport.empty()) {
+            std::cerr << summary.verificationReport << std::flush;
+        }
+        assert(summary.succeeded());
+        assert(summary.manifestText.find("  1 more, not named here") != std::string::npos);
+        assert(summary.manifestText.find("Left out of the analysis files: 1 section(s)") != std::string::npos);
+        assert(summary.manifestText.find("Velding") == std::string::npos);
+        const fs::path extracted = root / "out_analysis_names_extracted";
+        extractZip(summary.outputZipPath, extracted);
+        assert(fs::exists(extracted / "rekordbox" / "USBANLZ" / "P001" / "00000001" / "ANLZ0000.DAT"));
+        assert(!fs::exists(extracted / "rekordbox" / "USBANLZ" / "Velding"));
+        std::cout << "case 1e (what is left out of the analysis files is counted, not named) OK\n";
     }
 
     // Only rekordbox -- engine side untouched/unattempted.

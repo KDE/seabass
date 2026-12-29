@@ -88,6 +88,8 @@ struct AnonymizationSummary
     // because a reader comparing two rows that both end mid-word should
     // know that is the format, not the scrub going wrong.
     int rekordboxPlaceholdersTruncated = 0;
+    // Sections of a kind nobody knows, left out of the analysis files.
+    int rekordboxUnknownSectionsRemoved = 0;
     std::string rekordboxError;  // empty on success
 
     bool engineAttempted = false;

@@ -9,6 +9,7 @@
 #include <fstream>
 #include <functional>
 #include <optional>
+#include <regex>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -543,8 +544,18 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
     // --- Analysis files: every embedded path, every file, no sampling. ---
     // This is where the leak was, and it was in all 2744 of them.
     if (present(rekordboxRoot / "USBANLZ")) {
+        bool otherNameReported = false;
         if (auto stopped = walkTree(rekordboxRoot / "USBANLZ", root, [&](const fs::directory_entry &entry) {
             std::error_code kindEc;
+            const bool folder = entry.is_directory(kindEc);
+            if (!otherNameReported
+                && !isAnalysisTreeEntry(pathToGenericUtf8(entry.path().lexically_relative(rekordboxRoot / "USBANLZ")),
+                                        folder)) {
+                // Once, and without the name.
+                fail("rekordbox/USBANLZ has a file or folder whose name is not one of rekordbox's, so it can say whose "
+                     "library this is. Please report it.");
+                otherNameReported = true;
+            }
             if (!entry.is_regular_file(kindEc) || kindEc) {
                 if (kindEc && kindEc != std::errc::no_such_file_or_directory) {
                     fail("could not tell what " + shownPath(entry.path()) + " is: " + kindEc.message());
@@ -552,7 +563,6 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
                 return;
             }
             if (!isAnalysisFile(entry.path())) {
-                fail("rekordbox/USBANLZ has a file that is no analysis file and that nothing has cleaned. Please report it.");
                 return;
             }
             ++result.analysisFilesChecked;
@@ -630,8 +640,9 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
             const std::string path = line.substr(0, line.find('\t'));
             const std::size_t slash = path.find_last_of('/');
             const std::string base = slash == std::string::npos ? path : path.substr(slash + 1);
-            if (!looksLikeFilenamePlaceholder(base)) {
-                fail("files.tsv still names a real file, in line " + std::to_string(lineNumber));
+            static const std::regex folders("(d[0-9]+/)*");
+            if (!looksLikeFilenamePlaceholder(base) || !std::regex_match(path.substr(0, path.size() - base.size()), folders)) {
+                fail("files.tsv still names a real file or folder, in line " + std::to_string(lineNumber));
                 break;  // one is enough; the rest would say the same thing
             }
             ++checked;

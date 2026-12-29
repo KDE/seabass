@@ -89,7 +89,7 @@ bool isLabel(const std::string &text) { return isNumbered(text, "Label"); }
 bool isPlaylist(const std::string &text) { return isNumbered(text, "Playlist"); }
 bool isTag(const std::string &text) { return isNumbered(text, "Tag"); }
 bool isCue(const std::string &text) { return isNumbered(text, "Cue"); }
-bool isRemovedPicture(const std::string &text) { return text == "Artwork/removed.jpg"; }
+bool isRemovedPicture(const std::string &text) { return text == RemovedArtworkPath; }
 
 bool isNeutralLibraryId(const std::string &text)
 {
@@ -359,6 +359,40 @@ bool isNumberedAndCut(const std::string &text, const std::string &word)
     return text.compare(0, word.size() + 1, word + " ") == 0
         && std::all_of(text.begin() + static_cast<std::ptrdiff_t>(word.size()) + 1, text.end(),
                        [](char c) { return c >= '0' && c <= '9'; });
+}
+bool isUsualArtworkPath(const std::string &path)
+{
+    static const std::regex form("/PIONEER/Artwork/[0-9]{5,}/[ab][0-9]+\\.jpg");
+    return path.empty() || std::regex_match(path, form);
+}
+bool isReplacedArtworkPath(const std::string &path)
+{
+    return !path.empty() && std::string_view(RemovedArtworkPath).substr(0, path.size()) == path;
+}
+namespace
+{
+std::string withoutPadding(const std::string &text)
+{
+    return text.substr(0, text.find_last_not_of(' ') + 1);
+}
+}  // namespace
+bool isUsualAnalysisPath(const std::string &path)
+{
+    const std::string text = withoutPadding(path);
+    return isAnalysisPath(text) || std::string_view(RemovedAnalysisPath).substr(0, text.size()) == text;
+}
+bool isUsualTrackText(const std::string &text)
+{
+    // One byte below a space: rekordbox has a 1 or 2 in some of them.
+    static const std::regex form("[0-9]{0,10}|[0-9]{4}-[0-9]{2}(-[0-9]{2})?|ON|OFF|[\\x01-\\x1f]");
+    return std::regex_match(withoutPadding(text), form);
+}
+bool isReplacedTrackFolder(const std::string &path)
+{
+    constexpr std::string_view Folder = "/Contents/";
+    const std::string text = withoutPadding(path);
+    return Folder.substr(0, text.size()) == text
+        || (text.starts_with(Folder) && text.find_first_of("/\\", Folder.size()) == std::string::npos);
 }
 bool isReplacedKeyName(const std::string &name) { return isNumberedAndCut(name, "Key"); }
 bool isReplacedColourName(const std::string &name) { return isNumberedAndCut(name, "Colour"); }

@@ -555,12 +555,13 @@ std::vector<UsualName> usualNames(const std::string &exportPdbBytes)
         exportPdbBytes,
         [](Pdb::page_type_t type) {
             return type == Pdb::PAGE_TYPE_KEYS || type == Pdb::PAGE_TYPE_COLORS
-                || type == Pdb::PAGE_TYPE_HISTORY_PLAYLISTS;
+                || type == Pdb::PAGE_TYPE_HISTORY_PLAYLISTS || type == Pdb::PAGE_TYPE_ARTWORK;
         },
         [&names](Pdb::page_type_t type, Pdb::row_ref_t &row, std::size_t rowAt, std::size_t) {
             UsualName found;
             found.kind = type == Pdb::PAGE_TYPE_KEYS ? UsualName::Kind::Key
                 : type == Pdb::PAGE_TYPE_COLORS      ? UsualName::Kind::Colour
+                : type == Pdb::PAGE_TYPE_ARTWORK     ? UsualName::Kind::Artwork
                                                      : UsualName::Kind::History;
             found.rowAt = rowAt;
             try {
@@ -570,6 +571,8 @@ std::vector<UsualName> usualNames(const std::string &exportPdbBytes)
                     found.name = textIfReadable(colour->name());
                 } else if (auto *history = dynamic_cast<Pdb::history_playlist_row_t *>(row.body())) {
                     found.name = textIfReadable(history->name());
+                } else if (auto *artwork = dynamic_cast<Pdb::artwork_row_t *>(row.body())) {
+                    found.name = textIfReadable(artwork->path());
                 }
             } catch (const std::exception &) {
                 found.name.reset();
@@ -577,6 +580,51 @@ std::vector<UsualName> usualNames(const std::string &exportPdbBytes)
             names.push_back(found);
         });
     return names;
+}
+
+std::vector<TrackText> trackTexts(const std::string &exportPdbBytes)
+{
+    using Row = Pdb::track_row_t;
+    constexpr std::size_t PlacesAt = 0x5e;
+    constexpr std::size_t HeaderSize = PlacesAt + 21 * 2;
+    struct Place
+    {
+        int number;
+        Pdb::device_sql_string_t *(Row::*text)();
+    };
+    static constexpr Place Places[] = {
+        {2, &Row::unknown_string_2},   {3, &Row::unknown_string_3},   {4, &Row::unknown_string_4},
+        {6, &Row::kuvo_public},        {7, &Row::autoload_hot_cues},  {8, &Row::unknown_string_5},
+        {9, &Row::unknown_string_6},   {10, &Row::date_added},        {11, &Row::release_date},
+        {13, &Row::unknown_string_7},  {TrackText::AnalysisPath, &Row::analyze_path},
+        {15, &Row::analyze_date},      {18, &Row::unknown_string_8},  {TrackText::FilePath, &Row::file_path},
+    };
+    std::vector<TrackText> texts;
+    forEachPresentRow(
+        exportPdbBytes, [](Pdb::page_type_t type) { return type == Pdb::PAGE_TYPE_TRACKS; },
+        [&](Pdb::page_type_t, Pdb::row_ref_t &row, std::size_t rowAt, std::size_t bytesOnPage) {
+            if (bytesOnPage < HeaderSize || rowAt + HeaderSize > exportPdbBytes.size()) {
+                throw std::runtime_error("a track's row runs past the end of its page");
+            }
+            for (const Place &place : Places) {
+                // Into the row's own numbers: a place that is not used.
+                if (readU16LE(exportPdbBytes, rowAt + PlacesAt + static_cast<std::size_t>(place.number) * 2) < HeaderSize) {
+                    continue;
+                }
+                TrackText found;
+                found.rowAt = rowAt;
+                found.place = place.number;
+                try {
+                    if (auto *track = dynamic_cast<Row *>(row.body())) {
+                        found.text = textIfReadable((track->*place.text)());
+                    }
+                } catch (const std::exception &) {
+                    found.text.reset();
+                }
+                texts.push_back(std::move(found));
+            }
+        });
+    return texts;
 }
 
 std::vector<TrackLibraryNumber> trackLibraryNumbers(const std::string &exportPdbBytes)

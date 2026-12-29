@@ -22,6 +22,9 @@
 // rekordbox version that adds a new side file must not be able to leak
 // it, and must not be able to block an export either: anything not named
 // here is dropped by the anonymizer before the verifier ever sees it.
+
+#include "infrastructure/anonymization_placeholder.hpp"
+
 namespace seabass::infrastructure
 {
 
@@ -75,6 +78,16 @@ inline bool isKeptEngineDatabaseFile(std::string_view name)
     return name == "m.db";
 }
 
+// Whether a file or folder at `path` in USBANLZ has a name rekordbox gives:
+// P05D/000117F3/ANLZ0000.DAT. Any other can have the name of a person or a
+// computer in it, so it stays out of an export (#613).
+inline bool isAnalysisTreeEntry(const std::string &path, bool folder)
+{
+    static const std::regex folders("P[0-9A-F]{3}(/[0-9A-F]{8})?");
+    static const std::regex files("P[0-9A-F]{3}/[0-9A-F]{8}/ANLZ[0-9A-F]{4}\\.(DAT|EXT|2EX)");
+    return std::regex_match(path, folder ? folders : files);
+}
+
 // Whether MANIFEST.txt may name a file or folder that was left out: one that
 // rekordbox, Engine or SQLite named. Any other, a copy made by hand or by a
 // program that syncs folders, can have the name of a person or a computer in
@@ -91,7 +104,8 @@ inline bool mayNameDroppedFile(const std::string &name)
 // A path inside an export, as a report may say it: reports are pasted into
 // tickets, and a file somebody named can have a song's name. What rekordbox,
 // Engine, SQLite and Seabass name stays; of anything else, only the ending of
-// a file. `folder`: the last part is a folder, which has no ending.
+// a file, and only one that is known: in "Mr.Somebody" it is a name (#613).
+// `folder`: the last part is a folder, which has no ending.
 inline std::string pathInReport(const std::string &path, bool folder = false)
 {
     static const std::regex known(
@@ -99,17 +113,18 @@ inline std::string pathInReport(const std::string &path, bool folder = false)
         "|(MYSETTING2?|DEVSETTING|DJMMYSETTING)\\.DAT|Database2|m\\.db|OverviewData|[0-9]+\\.rgb"
         "|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|MANIFEST\\.txt|files\\.tsv"
         "|SET-EXPECTATIONS\\.txt|REFUSAL-BASELINE\\.txt");
-    static const std::regex ending(".*(\\.[A-Za-z0-9]{1,4})");
+    static const std::regex ending("\\.(DAT|EXT|2EX|pdb|db|sync|rgb|jpg|jpeg|png|txt|tsv|csv|xml|zip)", std::regex::icase);
     std::string shown;
     for (std::size_t from = 0; from <= path.size();) {
         const std::size_t slash = path.find_first_of("/\\", from);
         const bool last = slash == std::string::npos;
         const std::string part = path.substr(from, last ? std::string::npos : slash - from);
-        std::smatch end;
+        const std::size_t dot = part.rfind('.');
+        const std::string end = dot == std::string::npos ? std::string() : part.substr(dot);
         if (part.empty() || std::regex_match(part, known) || mayNameDroppedFile(part)) {
             shown += part;
-        } else if (last && !folder && std::regex_match(part, end, ending)) {
-            shown += "(name left out)" + end[1].str();
+        } else if (last && !folder && (std::regex_match(end, ending) || isExportedAudioEnding(end))) {
+            shown += "(name left out)" + end;
         } else {
             shown += "(name left out)";
         }

@@ -196,6 +196,12 @@ void writeManifest(const fs::path &manifestPath, const AnonymizationSummary &sum
              "(hm.db) is one of them: real titles, artists and paths, plus which\n"
              "set each track was played in.\n\n";
     }
+    if (summary.rekordboxUnknownSectionsRemoved > 0) {
+        m << "Left out of the analysis files: " << summary.rekordboxUnknownSectionsRemoved
+          << " section(s) of a kind Seabass does not\n"
+             "know. A damaged list of cues can be among them, so a track may have\n"
+             "fewer cues here than on the stick.\n\n";
+    }
     if (!summary.rowsNotAnonymized.empty()) {
         m << "*** WARNING: " << summary.rowsNotAnonymized.size()
           << " row(s) still hold their real text, because the replacement\n"
@@ -460,6 +466,7 @@ void writeExport(const std::optional<std::string> &rekordboxRoot, const std::opt
         summary.rekordboxPlaylistsRenamed = result.playlistsRenamed;
         summary.rekordboxTagsRenamed = result.tagsRenamed;
         summary.rekordboxPlaceholdersTruncated = result.placeholdersTruncated;
+        summary.rekordboxUnknownSectionsRemoved = result.unknownSectionsRemoved;
         summary.rekordboxError = result.errorMessage;
         summary.unanonymizableFilesDropped.insert(summary.unanonymizableFilesDropped.end(),
                                                   result.removedUnanonymizableFiles.begin(),

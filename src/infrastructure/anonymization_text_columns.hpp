@@ -47,6 +47,22 @@ bool isUsualHistoryName(const std::string &name);
 bool isReplacedKeyName(const std::string &name);
 bool isReplacedColourName(const std::string &name);
 bool isReplacedHistoryName(const std::string &name);
+// The path of a picture there: "/PIONEER/Artwork/00001/a7.jpg", as rekordbox
+// and Seabass name them (PdbRowWriter::artworkPathFor()).
+inline constexpr const char *RemovedArtworkPath = "Artwork/removed.jpg";
+bool isUsualArtworkPath(const std::string &path);
+bool isReplacedArtworkPath(const std::string &path);
+// The path of a track's analysis file there, and what stands in its place
+// when it is of another form: no track has that one.
+inline constexpr const char *RemovedAnalysisPath = "/PIONEER/USBANLZ/P000/00000000/ANLZ0000.DAT";
+bool isUsualAnalysisPath(const std::string &path);
+// The other texts of a track, which no person writes: nothing, a number, a
+// date, ON or OFF.
+bool isUsualTrackText(const std::string &text);
+// "/Contents/" and a file name, as the anonymizer writes a track's path, cut
+// or padded to the length of the old one. Of the file name, only that it is
+// not in another folder.
+bool isReplacedTrackFolder(const std::string &path);
 // The same for any other name there: `word` and a number, cut.
 bool isNumberedAndCut(const std::string &text, const std::string &word);
 

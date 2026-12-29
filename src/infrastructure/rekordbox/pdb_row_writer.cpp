@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include "infrastructure/anonymization_text_columns.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "infrastructure/rekordbox/pdb_row_encoding.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -1946,6 +1947,34 @@ bool PdbRowWriter::overwriteTrackExtraText(uint32_t trackId, const TrackExtraTex
     return true;
 }
 
+int PdbRowWriter::overwriteOtherTrackTexts(int *rowsLeftAlone)
+{
+    *rowsLeftAlone = 0;
+    if (m_format != Format::Export) {
+        return 0;
+    }
+    dropIndex(Pdb::PAGE_TYPE_TRACKS);
+    int changed = 0;
+    for (const TrackText &found : trackTexts(m_buffer)) {
+        const bool analysis = found.place == TrackText::AnalysisPath;
+        if (found.place == TrackText::FilePath
+            || (found.text
+                && (analysis ? infrastructure::isUsualAnalysisPath(*found.text)
+                             : infrastructure::isUsualTrackText(*found.text)))) {
+            continue;
+        }
+        if (!found.text
+            || !overwriteTrackStringIfUsed(m_buffer, found.rowAt, found.place,
+                                           analysis ? infrastructure::RemovedAnalysisPath : "")) {
+            ++*rowsLeftAlone;
+            continue;
+        }
+        m_editedPageIndices.insert(static_cast<uint32_t>(found.rowAt / readU32LE(m_buffer, HeaderLenPageOffset)));
+        ++changed;
+    }
+    return changed;
+}
+
 bool PdbRowWriter::overwriteArtistName(uint32_t artistId, const std::string &text)
 {
     dropIndex(Pdb::PAGE_TYPE_ARTISTS);
@@ -2178,6 +2207,9 @@ int PdbRowWriter::overwriteOtherNames(NameTable table, const std::function<bool(
     case NameTable::Histories:
         pageType = Pdb::PAGE_TYPE_HISTORY_PLAYLISTS;
         break;
+    case NameTable::Artworks:
+        pageType = Pdb::PAGE_TYPE_ARTWORK;
+        break;
     }
     dropIndex(pageType);
 
@@ -2215,6 +2247,7 @@ int PdbRowWriter::overwriteOtherNames(NameTable table, const std::function<bool(
     if (keep) {
         const UsualName::Kind kind = table == NameTable::Keys ? UsualName::Kind::Key
             : table == NameTable::Colours                     ? UsualName::Kind::Colour
+            : table == NameTable::Artworks                    ? UsualName::Kind::Artwork
                                                               : UsualName::Kind::History;
         std::set<size_t> kept;
         for (const UsualName &row : usualNames(m_buffer)) {

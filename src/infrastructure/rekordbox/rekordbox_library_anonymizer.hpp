@@ -60,6 +60,10 @@ struct RekordboxAnonymizationResult
     // something", not "is it gone", and reports a name it cannot resolve
     // as a quiet false with no error -- see fs_remove.hpp.
     std::vector<std::string> unremovedUnanonymizableFiles;
+    // Sections of analysis files of a kind Seabass does not know, left out of
+    // the exported ones. A cue list whose tag is damaged is one of them, so
+    // the manifest says how many (#613).
+    int unknownSectionsRemoved = 0;
     // Rows whose replacement text the pdb writer refused, each named.
     //
     // A refusal there leaves the field as it was -- and in an anonymizer

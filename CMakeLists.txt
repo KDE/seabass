@@ -1024,6 +1024,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/rekordbox/empty_export_pdb.cpp
     src/infrastructure/rekordbox/pdb_row_encoding.cpp
     src/infrastructure/rekordbox/pdb_row_writer.cpp
+    src/infrastructure/anonymization_text_columns.cpp
     src/infrastructure/rekordbox/rekordbox_cue_writer.cpp
     src/infrastructure/stick_backup/archive_compactor.cpp
     src/infrastructure/stick_backup/archive_vacuum.cpp

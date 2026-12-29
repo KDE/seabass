@@ -224,7 +224,7 @@ std::vector<std::string> deletedTrackFilePaths(const std::string &pioneerRoot);
 // there when it could not be read.
 struct UsualName
 {
-    enum class Kind { Key, Colour, History };
+    enum class Kind { Key, Colour, History, Artwork };
     Kind kind = Kind::Key;
     std::size_t rowAt = 0;  // where the row begins in the file
     std::optional<std::string> name;
@@ -241,6 +241,20 @@ struct ListedName
     std::optional<std::string> name;
 };
 std::vector<ListedName> listedNames(const std::string &exportPdbBytes);
+
+// The texts of each present track row that the anonymizer does not write
+// anew, by their place in the row (#613): where a track's analysis file is,
+// where the track is, and those no person writes. `text` is not there when it
+// could not be read. A place the row does not use is not listed.
+struct TrackText
+{
+    static constexpr int AnalysisPath = 14;
+    static constexpr int FilePath = 20;
+    std::size_t rowAt = 0;
+    int place = 0;
+    std::optional<std::string> text;
+};
+std::vector<TrackText> trackTexts(const std::string &exportPdbBytes);
 
 // The number each present track of export.pdb has in rekordbox's own
 // database (masterContentId), and the number of that database (masterDbId,

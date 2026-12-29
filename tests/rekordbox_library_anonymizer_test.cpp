@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 
+#include "infrastructure/anonymization_text_columns.hpp"
+#include "infrastructure/anonymization_export_layout.hpp"
 #include "infrastructure/anonymization_placeholder.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/rekordbox/anlz_section_texts.hpp"
@@ -549,7 +551,7 @@ int main()
     std::cout << "case 6b (a track's real cue comment is obfuscated, not left verbatim or blanked) OK\n";
 
     std::error_code ec;
-    assert(fs::exists(destRoot / "USBANLZ" / "P001" / "x.unreadable" / "ANLZ0000.DAT", ec));
+    assert(!fs::exists(destRoot / "USBANLZ" / "P001" / "x.unreadable", ec) && "no folder of rekordbox's");
     // One set aside as unreadable (#362) holds its track's real path, if
     // it reads after all: it stays out of the export.
     for (const char *name : {"ANLZ0000.DAT.unreadable", "ANLZ0000.EXT.unreadable-2"}) {
@@ -1008,6 +1010,10 @@ int main()
                     }
                 }
             }
+            const auto unknown = std::count_if(sections.begin(), sections.end(), [](const AnlzRawSection &section) {
+                return !isKnownAnlzSection(section.fourcc);
+            });
+            assert(result.unknownSectionsRemoved == (fs::exists(dst / relative) ? unknown : 0));
             return std::make_pair(result.removedUnanonymizableFiles, fs::exists(dst / relative));
         };
         int number = 0;
@@ -1042,6 +1048,31 @@ int main()
                 std::cerr << number << ": a file like this has to be exported\n";
                 ++bad;
             }
+        }
+        // A waveform is checked too where it stays: one with a wrong length
+        // hides the comments behind it.
+        const auto waveform = [](const std::string &more) {
+            AnlzRawSection section;
+            section.rawBytes = std::string("PWV3\0\0\0\x18\0\0\0\0\0\0\0\x01\0\0\0\x04\0\x96\0\0", 24)
+                + std::string(4, '\x10') + more;
+            writeU32BE(section.rawBytes, 8, static_cast<uint32_t>(section.rawBytes.size()));
+            section.fourcc = readU32BE(section.rawBytes, 0);
+            return section;
+        };
+        const AnlzRawSection hides = waveform(makeCueExtendedSectionWithComment("HarbourGlasstides").rawBytes);
+        AnlzFile waves = blankAnlzFile();
+        waves.sections = {wholePath, waveform({})};
+        assert(!whyAnlzTextsAreUncertain(waves));
+        waves.sections = {wholePath, hides};
+        assert(whyAnlzTextsAreUncertain(waves));
+        {
+            const fs::path src = root / "waves-source";
+            const fs::path dst = root / "waves-dest";
+            writeFile(src / "rekordbox" / "export.pdb", buildSyntheticPdb());
+            fs::create_directories((src / relative).parent_path());
+            waves.writeRaw(seabass::pathToUtf8(src / relative));
+            const auto kept = anonymizeRekordboxLibrary(seabass::pathToUtf8(src), seabass::pathToUtf8(dst), false, true);
+            assert(kept.errorMessage.empty() && kept.removedUnanonymizableFiles.size() == 1 && !fs::exists(dst / relative));
         }
         assert(bad == 0);
         std::cout << "case 14 (an analysis file whose path or cue comments can't be told for certain is dropped and named) OK\n";
@@ -1454,6 +1485,8 @@ int main()
         swap("\x09" "Abm", "\x09" "Zed");
         // A history the player recorded, renamed.
         swap("\x19" "HISTORY 003", "\x19" "Wintersport");
+        // And the path of a picture, as no program names one (#613).
+        swap("/PIONEER/Artwork/00001/a1.jpg", "/PIONEER/Artwork/Coverwordjpg");
         // The last colour with a long name, in two bytes a letter. Its table
         // has room behind it; what follows is a leftover, to be cleared.
         const std::string lastColour = "\x0f" "Purple";
@@ -1482,7 +1515,7 @@ int main()
         const fs::path src = root / "own-words-source";
         const fs::path dst = root / "own-words-dest";
         writeFile(src / "rekordbox" / "export.pdb", bytes);
-        const std::vector<std::string> planted = {"export.text", "key.name", "color.name", "history.name", "track.masterContentId",
+        const std::vector<std::string> planted = {"export.text", "key.name", "color.name", "history.name", "artwork.path", "track.masterContentId",
                                                   "track.masterDbId"};
         assert(exportPdbFieldsWithOtherTexts(seabass::pathToUtf8(src / "rekordbox" / "export.pdb")) == planted);
 
@@ -1495,16 +1528,23 @@ int main()
             after.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
         }
         for (const std::string &word : {std::string("Sunset"), std::string("\x09" "Zoe"), std::string("\x09" "Zed"), leftover,
-                                        std::string("Wintersport"), std::string("Winterstick"), std::string("Oldcolor"), std::string("M\0i\0n\0t", 7)}) {
+                                        std::string("Wintersport"), std::string("Winterstick"), std::string("Coverword"), std::string("Oldcolor"), std::string("M\0i\0n\0t", 7)}) {
             assert(after.find(word) == std::string::npos && "a word of the person's own is gone");
         }
         int keys = 0;
         int colours = 0;
         int replaced = 0;
+        int pictures = 0;
+        int picturesReplaced = 0;
         for (const UsualName &row : usualNames(after)) {
             assert(row.name.has_value());
             if (row.kind == UsualName::Kind::History) {
                 assert(*row.name == "History 000");
+                continue;
+            }
+            if (row.kind == UsualName::Kind::Artwork) {
+                ++pictures;
+                picturesReplaced += *row.name == "Artwork/removed.jpg" ? 1 : 0;
                 continue;
             }
             const bool isKey = row.kind == UsualName::Kind::Key;
@@ -1512,6 +1552,7 @@ int main()
             replaced += row.name->rfind(isKey ? "Key" : "Col", 0) == 0 ? 1 : 0;
         }
         assert(keys == 31 && colours == 8 && "no row is lost");
+        assert(pictures > 1 && picturesReplaced == 1 && "a picture's usual path stays");
         assert(replaced == 4 && "the usual names stay as they are");
         const auto numbers = trackLibraryNumbers(after);
         assert(numbers.size() == before.size());
@@ -1569,6 +1610,95 @@ int main()
                && "the manifest has to say it is not there");
         assert(fs::exists(src / "rekordbox" / "Wintertour" / "deep" / "list.txt") && "the library keeps its own");
         std::cout << "case 23 (a stray file, an unknown folder and a OneLibrary not cleaned stay out, and it says so) OK\n";
+    }
+
+    // Names in USBANLZ that rekordbox did not give (#613): a copy made by hand
+    // or by a program that syncs folders. What is in such a file is cleaned,
+    // its name can't be, so it stays out, and is only counted.
+    {
+        const fs::path src = root / "names-source";
+        const fs::path dst = root / "names-dest";
+        writeFile(src / "rekordbox" / "export.pdb", buildSyntheticPdb());
+        const fs::path own = fs::path("USBANLZ") / "P001" / "00000001";
+        writeSyntheticAnlz(src / own / "ANLZ0000.DAT");
+        writeSyntheticAnlz(src / own / "ANLZ0000 (Velding's conflicted copy).EXT");
+        writeSyntheticAnlz(src / own / "ANLZ0000.DAT (Velding)");
+        writeSyntheticAnlz(src / "USBANLZ" / "Velding" / "ANLZ0000.DAT");
+        writeSyntheticAnlz(src / "USBANLZ" / "P001" / "Velding" / "ANLZ0000.DAT");
+        writeSyntheticAnlz(src / "USBANLZ" / "ANLZ0000.DAT");
+        fs::create_directories(src / "USBANLZ" / "P002" / "Veldings");
+        const auto result = anonymizeRekordboxLibrary(seabass::pathToUtf8(src), seabass::pathToUtf8(dst));
+        assert(result.errorMessage.empty() && result.unremovedUnanonymizableFiles.empty());
+        int files = 0;
+        for (const auto &entry : fs::recursive_directory_iterator(dst / "USBANLZ")) {
+            files += entry.is_regular_file() ? 1 : 0;
+            const std::string name = seabass::pathToUtf8(entry.path().filename());
+            if (name.find("Velding") != std::string::npos) {
+                std::cerr << "in the export: " << name << "\n";
+            }
+            assert(name.find("Velding") == std::string::npos);
+        }
+        assert(files == 1 && fs::exists(dst / own / "ANLZ0000.DAT"));
+        assert(result.removedUnanonymizableFiles.size() == 6);
+        for (const std::string &line : result.removedUnanonymizableFiles) {
+            assert(line.find("Velding") == std::string::npos && !seabass::infrastructure::mayNameDroppedFile(line));
+        }
+        assert(fs::exists(src / "USBANLZ" / "Velding" / "ANLZ0000.DAT") && "the library keeps its own");
+        std::cout << "case 24 (a file or folder in USBANLZ with a name of its own stays out, and is counted) OK\n";
+    }
+
+    // The texts of a track row that no person writes (#613): what is not of
+    // rekordbox's form there is replaced, all others stay.
+    {
+        using namespace seabass::infrastructure::rekordbox;
+        const fs::path real = seabass::pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "anonymized_library"
+            / "rekordbox" / "rekordbox" / "export.pdb";
+        const auto bytesOf = [](const fs::path &file) {
+            std::ifstream in(file, std::ios::binary);
+            return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        };
+        std::string bytes = bytesOf(real);
+        const auto textsOf = [](const std::string &pdb) {
+            std::vector<std::string> texts;
+            for (const TrackText &track : trackTexts(pdb)) {
+                assert(track.text);
+                if (track.place != TrackText::FilePath) {
+                    texts.push_back(*track.text);
+                }
+            }
+            return texts;
+        };
+        const std::vector<std::string> before = textsOf(bytes);
+        // In a row that counts: the file has texts of removed ones too.
+        const std::size_t row = trackTexts(bytes).front().rowAt;
+        for (const auto &[from, to] : {std::pair<std::string, std::string>{"\x17" "20", "\x17" "Zo"},
+                                       {"/PIONEER/USBANLZ/", "/PIONEER/Velding/"},
+                                       {"/Contents/", "/Veldings/"}}) {
+            const std::size_t at = bytes.find(from, row);
+            assert(at < row + 1000 && from.size() == to.size());
+            bytes.replace(at, to.size(), to);
+        }
+        const fs::path src = root / "track-texts-source";
+        const fs::path dst = root / "track-texts-dest";
+        writeFile(src / "rekordbox" / "export.pdb", bytes);
+        const auto found = exportPdbFieldsWithOtherTexts(seabass::pathToUtf8(src / "rekordbox" / "export.pdb"));
+        for (const char *field : {"track.analyze_path", "track.file_path", "track.text"}) {
+            assert(std::find(found.begin(), found.end(), field) != found.end());
+        }
+        const auto result = anonymizeRekordboxLibrary(seabass::pathToUtf8(src), seabass::pathToUtf8(dst));
+        assert(result.errorMessage.empty() && result.rowsNotAnonymized.empty());
+        const std::string after = bytesOf(dst / "rekordbox" / "export.pdb");
+        assert(after.find("Velding") == std::string::npos && after.find("\x17" "Zo") == std::string::npos);
+        assert(exportPdbFieldsWithOtherTexts(seabass::pathToUtf8(dst / "rekordbox" / "export.pdb")).empty());
+        const std::vector<std::string> now = textsOf(after);
+        assert(now.size() == before.size() && before.size() > 1000);
+        int changed = 0;
+        for (std::size_t i = 0; i < now.size(); ++i) {
+            changed += now[i] == before[i] ? 0 : 1;
+        }
+        assert(changed == 2 && "only what was planted");
+        assert(std::count(now.begin(), now.end(), seabass::infrastructure::RemovedAnalysisPath) == 1);
+        std::cout << "case 25 (a track row's texts are rekordbox's own or replaced) OK\n";
     }
 
     std::cout << "all cases passed\n";

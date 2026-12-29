@@ -476,20 +476,20 @@ std::unordered_map<uint32_t, std::string> textsById(Pdb &pdb, Pdb::page_type_t t
 
 // A text of a track row: its place among the row's string offsets
 // (specs/rekordbox_pdb.ksy, track_row) and the parser's reading of it.
-struct TrackText
+struct TextOfRow
 {
     std::size_t place;
     Pdb::device_sql_string_t *(Pdb::track_row_t::*text)();
 };
-constexpr TrackText AnalyzePathText{14, &Pdb::track_row_t::analyze_path};
-constexpr TrackText CommentText{16, &Pdb::track_row_t::comment};
-constexpr TrackText TitleText{17, &Pdb::track_row_t::title};
-constexpr TrackText FilenameText{19, &Pdb::track_row_t::filename};
-constexpr TrackText FilePathText{20, &Pdb::track_row_t::file_path};
+constexpr TextOfRow AnalyzePathText{14, &Pdb::track_row_t::analyze_path};
+constexpr TextOfRow CommentText{16, &Pdb::track_row_t::comment};
+constexpr TextOfRow TitleText{17, &Pdb::track_row_t::title};
+constexpr TextOfRow FilenameText{19, &Pdb::track_row_t::filename};
+constexpr TextOfRow FilePathText{20, &Pdb::track_row_t::file_path};
 
 // Throws for a damaged text, and leaves the page's stream good for the
 // row's other texts (#566).
-std::string textOfTrack(Pdb::row_ref_t &row, Pdb::track_row_t &track, const TrackText &which, std::int64_t rowsEnd)
+std::string textOfTrack(Pdb::row_ref_t &row, Pdb::track_row_t &track, const TextOfRow &which, std::int64_t rowsEnd)
 {
     requireTextEndsBefore(row, track.ofs_strings()->at(which.place), rowsEnd);
     return sqlText((track.*which.text)());
@@ -799,7 +799,7 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
                     rowNamed = " id=" + std::to_string(rowTrack->id());
                     const std::string trackFilePath = textOfTrack(row, *rowTrack, FilePathText, rowsEnd);
                     reading = false;  // the other texts are asked for one by one
-                    const auto textOf = [&](const TrackText &which, const char *field, bool &unread) -> std::string {
+                    const auto textOf = [&](const TextOfRow &which, const char *field, bool &unread) -> std::string {
                         try {
                             return textOfTrack(row, *rowTrack, which, rowsEnd);
                         } catch (const std::exception &e) {
