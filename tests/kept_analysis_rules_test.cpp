@@ -2746,11 +2746,22 @@ int main(int argc, char **argv)
             require(bytesOf(keptFile(key)) == keptBytes, what + ": the kept original is as it was");
             session->setStickPresent(true, QStringLiteral("hardware"));
             // At the removal the save is over but for the old files, which stay:
-            // the move stands, and there may be nothing to carry on (#619).
-            const bool moved = round.carryOn || round.cut == Cut::AtTheRemoval;
+            // the move stands, and there is nothing to carry on. The save says
+            // that its stick went, and its undo stays on offer (#619).
+            const bool atTheRemoval = round.cut == Cut::AtTheRemoval;
+            const bool moved = round.carryOn;
+            if (atTheRemoval) {
+                const std::string warning = cut.value("warning").toString().toStdString();
+                require(cut.value("error").toString().isEmpty()
+                            && warning.find("This USB Stick ") != std::string::npos && warning.find("removed") != std::string::npos
+                            && warning.find("Undo Last Save") != std::string::npos,
+                        what + ": the save says that its stick went: " + warning);
+                require(session->canUndo() && session->interruptedSave() && session->pendingCount() == 0,
+                        what + ": the undo stays, and nothing waits");
+            }
             if (round.carryOn) {
                 const bool toCarryOn = session->interruptedSave() && session->pendingCount() > 0;
-                require(toCarryOn || round.cut == Cut::AtTheRemoval, what + ": the save is seen as interrupted");
+                require(toCarryOn != atTheRemoval, what + ": the save is seen as interrupted");
                 std::cout << "  " << what << ": " << (toCarryOn ? "carried on" : "nothing to carry on") << std::endl;
                 if (toCarryOn) {
                     session->confirmCarryOn();
@@ -2759,26 +2770,21 @@ int main(int argc, char **argv)
             } else {
                 session->discard();  // as the page does before this undo
                 undoNow();
-                if (!session->lastSummary().value("undoQuestion").toString().isEmpty()) {
+                if (const std::string asked = session->lastSummary().value("undoQuestion").toString().toStdString(); !asked.empty()) {
+                    require(asked.find("since that save") == std::string::npos && asked.find("by a player") == std::string::npos,
+                            what + ": it asks, with the true reason: " + asked);
                     finished.clear();
                     session->undoLastSaveOverAsked();
                     require(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }), "undo ends");
                 }
-                // At the removal Seabass noted what the save left after the
-                // stick was gone, so its undo refuses. The reason it gives is
-                // wrong, as nothing else wrote (#619): to be turned round when
-                // that is mended.
+                // Nothing else wrote: it goes on or asks, and never says that
+                // the libraries changed since (#619).
                 const std::string refused = session->lastSummary().value("error").toString().toStdString();
-                if (round.cut == Cut::BeforeRows) {
-                    require(refused.empty(), what + ": " + refused);
-                } else {
-                    require(refused.find("Undo Last Save did not restore anything: ") != std::string::npos
-                                && refused.find("changed since that save, and undoing would throw that away") != std::string::npos,
-                            what + ": the refusal of #619: " + refused);
-                }
-                std::cout << "  " << what << ": " << (moved ? "refused: " + refused : std::string("undone")) << std::endl;
+                require(refused.empty(), what + ": " + refused);
+                std::cout << "  " << what << ": undone" << std::endl;
             }
-            require(!session->interruptedSave() && session->pendingCount() == 0, what + ": nothing is left open");
+            require(session->interruptedSave() == (atTheRemoval && round.carryOn) && session->pendingCount() == 0,
+                    what + ": nothing is left open but the undo of a save that stands");
             invalidate();
             require(anlzOf(name, "DAT").parent_path() == (moved ? right : wrong.parent_path()),
                     what + ": the rows name the place it ended at");
