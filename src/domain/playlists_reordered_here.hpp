@@ -45,14 +45,20 @@ std::string reorderedHereState(const ReorderedHere &note);
 // order.
 bool sameOrder(const std::vector<std::string> &a, const std::vector<std::string> &b);
 
-// After a save: export.pdb had `id`'s tracks as `before` and has them as
-// `after`; the record had `recorded` and has what it took. The save's own
-// change is noted, with the order `before` unless that is still Seabass's
-// and an older one is noted. An order taken that the save did not make is
-// rekordbox's: nothing left to note.
-void noteReorderedHere(RekordboxBaseline &record, std::uint32_t id, std::uint64_t pdbSequence,
-                       const std::vector<std::string> &before, const std::vector<std::string> &after,
-                       const std::vector<std::string> &recorded);
+// Whether rekordbox's list has the noted order still, going by the tracks the
+// record has: another is one put in.
+bool hasOrderOfBefore(const ReorderedHere &note, const std::vector<std::string> &rekordbox,
+                      const std::vector<std::string> &recorded);
+
+// After a save that took export.pdb from `sequenceBefore` to `sequenceAfter`,
+// and `id`'s tracks there from `before` to `after`; the record had `recorded`
+// and has what it took. The save's own change is noted, taken or not, with
+// the order `before` unless that is still Seabass's and an older one is
+// noted. An order taken that no save made is rekordbox's: nothing left to
+// note.
+void noteReorderedHere(RekordboxBaseline &record, std::uint32_t id, std::uint64_t sequenceBefore,
+                       std::uint64_t sequenceAfter, const std::vector<std::string> &before,
+                       const std::vector<std::string> &after, const std::vector<std::string> &recorded);
 // The save left export.pdb at `after`: the notes written at `before` go along.
 void followOwnSave(RekordboxBaseline &record, std::uint64_t before, std::uint64_t after);
 
@@ -60,7 +66,9 @@ void followOwnSave(RekordboxBaseline &record, std::uint64_t before, std::uint64_
 // exported): previous's, as long as rekordbox has the earlier order and
 // `next` the new one. With one order in both the note has done its work,
 // unless export.pdb is still as Seabass left it. Gone too where rekordbox has
-// a third.
+// a third. A track put in since is noted where rekordbox has it, so that a
+// move of it is a third order too, and an answer to keep Engine's order goes
+// along.
 void carryOrderNotes(RekordboxBaseline &next, const RekordboxBaseline *previous, const RekordboxBaseline &rekordbox);
 
 }  // namespace seabass::domain
