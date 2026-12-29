@@ -47,6 +47,7 @@
 #include "gui/edit/save_loop.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
+#include "infrastructure/backup/interrupted_save.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/durable_file_write.hpp"
@@ -2183,6 +2184,73 @@ int main()
         }
     }
     std::cout << "case 29 (a file that goes bad while the undo puts files back: it goes on and says so apart) OK\n";
+
+    // 32. The stick does not take the undo's own note. After a save that
+    //     finished no note names its backups: nothing is changed, as an undo
+    //     cut off would not be offered again. After a cut-off save the note
+    //     that is there names them all, and the undo goes on (#591).
+    for (const std::string what : {"finished", "finished, full", "finished, damaged", "another save's", "one of two", "cut off"}) {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_without_its_note");
+        const bool damagedToo = what == "finished, damaged";
+        const std::unique_ptr<DamagedDbStick> damaged = damagedToo ? std::make_unique<DamagedDbStick>(scratch.path) : nullptr;
+        const std::unique_ptr<SavedStick> whole = damagedToo ? nullptr : std::make_unique<SavedStick>(scratch.path);
+        const SavedStick &saved = damagedToo ? damaged->saved : *whole;
+        const std::vector<UndoableBackup> &backups = damagedToo ? damaged->backups : saved.backups;
+        const std::string backupDir = seabass::pathToUtf8(scratch.path / "Seabass" / "backups");
+        namespace backup = seabass::infrastructure::backup;
+        std::vector<std::string> noted;
+        if (what == "another save's") {
+            noted = {"20200101T000000-another"};
+        } else if (what == "one of two") {
+            noted = {saved.pdbRecord};
+        } else if (what == "cut off") {
+            noted = {saved.pdbRecord, saved.anlzRecord};
+        }
+        if (!noted.empty() && !backup::noteSaveInProgress(backupDir, noted)) {
+            std::cerr << "FAILED: case 32, " << what << ": the note could not be planted" << std::endl;
+            return 1;
+        }
+        const int why = what == "finished, full" ? ENOSPC : EIO;
+        int refused = 0;
+        seabass::infrastructure::setDurableStepFailureForTests(
+            [&](const std::string &path, seabass::infrastructure::DurableStep) {
+                if (path.find(".save-in-progress") == std::string::npos) {
+                    return 0;
+                }
+                ++refused;
+                return why;
+            });
+        const SaveLoopResult result = runUndo(saved.pioneer, backups);
+        seabass::infrastructure::setDurableStepFailureForTests(nullptr);
+        const bool goesOn = what == "cut off";
+        const bool pdbAsMeant = read(saved.pdb) == (goesOn ? "pdb-before" : "pdb-after");
+        const bool anlzAsMeant = read(saved.anlz) == (goesOn ? "anlz-before" : "anlz-after");
+        const bool dbAsMeant = !damaged || damaged->untouched(scratch.path);
+        const bool said = goesOn ? result.error.isEmpty()
+                                 : result.error.contains(QStringLiteral("Nothing was changed"))
+                && result.error.contains(QStringLiteral("then press Undo Last Save again"))
+                && result.error.contains(why == ENOSPC ? QStringLiteral("Make room on the stick")
+                                                       : QStringLiteral("Check that the stick can be written to"));
+        // What is noted stays, for the save it is of.
+        const bool noteAsMeant = goesOn || backup::interruptedSaveRecords(backupDir) == noted;
+        std::cout << "case 32, " << what << ": " << result.error.toStdString() << "\n";
+        if (refused == 0 || !pdbAsMeant || !anlzAsMeant || !dbAsMeant || !said || !noteAsMeant
+            || (!goesOn && !keptBeforeTheUndo(scratch.path).empty())) {
+            std::cerr << "FAILED: case 32, " << what << ": the note refused " << refused << " times, export.pdb \"" << read(saved.pdb)
+                      << "\", ANLZ0000.EXT \"" << read(saved.anlz) << "\", note as meant " << noteAsMeant << ": "
+                      << result.error.toStdString() << std::endl;
+            return 1;
+        }
+        if (what == "finished") {
+            // The stick takes it again: the same undo goes through.
+            const SaveLoopResult again = runUndo(saved);
+            if (!again.error.isEmpty() || read(saved.pdb) != "pdb-before" || read(saved.anlz) != "anlz-before") {
+                std::cerr << "FAILED: case 32, pressed again: " << again.error.toStdString() << std::endl;
+                return 1;
+            }
+        }
+    }
+    std::cout << "case 32 (an undo whose own note the stick does not take) OK\n";
 
     std::cout << "restore_backups_change_test: all cases passed\n";
     return 0;
