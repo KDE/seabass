@@ -51,7 +51,10 @@ namespace seabass::gui
 // chose this one track and was told its playlists, so it is taken out of
 // them too, the other entries keeping their order. A playlist it got into
 // after that does not keep it, but is named in the summary; a library that
-// no longer lists it has nothing to remove.
+// no longer lists it has nothing to remove. All such tracks of a save go
+// together, with the first of them: one read and one write of each library,
+// each playlist written again once. One left alone is left alone by itself.
+// A cancel keeps all of them or none.
 class DeleteTracksChange : public PendingChange
 {
 public:
@@ -117,8 +120,16 @@ public:
     bool looksAtStickBeforeSave() const override { return m_playlistsNamed.has_value(); }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     ChangeOutcome apply(SaveContext &ctx) override;
+    bool doneByAnEarlierOne() const override { return m_doneWithOthers; }
+    QStringList unitKeys() const override;
+    // How many of `changes` are tracks deleted together (forTrack()).
+    static int deletedTogetherIn(const std::vector<std::shared_ptr<PendingChange>> &changes);
 
 private:
+    // apply() for `together`, this one first.
+    ChangeOutcome deleteTogether(SaveContext &ctx, const std::vector<DeleteTracksChange *> &together);
+    ChangeOutcome outcome() const;
+    void sayWhatWasNotExpected(SaveContext &ctx) const;
     // The directory the stick's libraries are in.
     std::filesystem::path stickRootPath() const;
     bool has(const std::string &format) const;
@@ -135,6 +146,10 @@ private:
     // The rows whose path could not be read, any of which may be the file.
     std::vector<domain::Track> m_unreadRows;
     int m_deleted = 0;
+    // Nothing to delete: another change of this save did it.
+    bool m_deletedBefore = false;
+    // An earlier change of this save deleted this one's track with its own.
+    bool m_doneWithOthers = false;
 };
 
 }  // namespace seabass::gui

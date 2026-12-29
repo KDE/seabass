@@ -211,6 +211,7 @@ int main(int argc, char **argv)
             assert(owned.formatsTouched() == bare->formatsTouched());
             assert(sameWrites(owned.rekordboxWrites(), bare->rekordboxWrites()));
             assert(owned.sharesHeldWrites() == bare->sharesHeldWrites());
+            assert(owned.doneByAnEarlierOne() == bare->doneByAnEarlierOne());
             assert(owned.opensExportPdb() == bare->opensExportPdb() && bare->opensExportPdb() == (which == 2));
             const auto ownedTargets = owned.filesToBackup(ctx);
             const auto bareTargets = bare->filesToBackup(ctx);

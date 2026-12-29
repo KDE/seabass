@@ -862,7 +862,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             // changes, and a CI log is capped (#144).
             QElapsedTimer applyTimer;
             applyTimer.start();
-            ctx.beginChange(declaredByChange[index]);
+            ctx.beginChange(change->doneByAnEarlierOne() ? std::vector<BackupTarget>{} : declaredByChange[index]);
             ctx.setUnitBegun([&] { return sharesAKey(change->unitKeys(), landedKeys); });
             outcome = change->apply(ctx);
             ctx.setUnitBegun({});

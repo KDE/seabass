@@ -353,6 +353,11 @@ public:
     // anything else, sees every row the changes before it made.
     virtual bool sharesHeldWrites() const { return false; }
 
+    // Whether an earlier change of this save has done the work of this one
+    // already, so that apply() writes nothing and only says how it went: the
+    // save then copies none of its files aside for it again.
+    virtual bool doneByAnEarlierOne() const { return false; }
+
     // Whether this change is written after every change that does not say
     // so, whenever each was staged (LibraryEditSession::stage keeps such
     // changes at the end of the batch). For a change whose answer depends

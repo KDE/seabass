@@ -110,6 +110,7 @@ idle ----stage()---- editing ----save()---- writing
 |---|---|---|---|
 | Any library scan | yes | per track | page pops, nothing cached |
 | Save of staged changes | yes | between changes | summary, rest stays staged |
+| Tracks deleted from the stick, in such a save | yes | all of them or none: they are one write of each library | summary, rest stays staged |
 | Manage Backups: delete a full backup | no | one step | status line |
 | Free up space | yes | between files | summary; manifest keeps the rest |
 | Create Engine Library | until "Copying to stick" | between tracks (scratch build) | "Cancelled, nothing was created" |
