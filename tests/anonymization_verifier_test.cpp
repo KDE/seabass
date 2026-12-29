@@ -236,6 +236,14 @@ bool mentions(const std::vector<std::string> &problems, const std::string &needl
     return false;
 }
 
+// Whether a problem about a track's field says what is in the field.
+bool fieldRepeats(const std::vector<std::string> &problems, const std::string &name)
+{
+    return std::any_of(problems.begin(), problems.end(), [&](const std::string &p) {
+        return p.find("still has a real") != std::string::npos && p.find(name) != std::string::npos;
+    });
+}
+
 void dump(const char *what, const infrastructure::AnonymizationVerification &v)
 {
     std::cerr << what << ": " << v.problems.size() << " problem(s)\n";
@@ -589,6 +597,7 @@ int main(int argc, char **argv)
             dump("planted title", v);
         }
         assert(mentions(v.problems, "still has a real title"));
+        assert(!fieldRepeats(v.problems, "Blue Monday"));
         restorePdb();
         std::cout << "case 4 (a real title on a sampled track is refused) OK\n";
     }
@@ -606,6 +615,7 @@ int main(int argc, char **argv)
 
         auto v = infrastructure::verifyAnonymizedExport(pathToUtf8(copy));
         assert(mentions(v.problems, "still has a real filename") || mentions(v.problems, "still has a real file path"));
+        assert(!fieldRepeats(v.problems, "realsong"));
         restorePdb();
         std::cout << "case 5 (a real filename on a sampled track is refused) OK\n";
     }

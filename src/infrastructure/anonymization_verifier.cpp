@@ -605,10 +605,10 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
                     const std::string directory = slash == std::string::npos ? std::string() : path.substr(0, slash);
                     if (directory != "/Contents" && !directory.empty()) {
                         fail("analysis file still names a real directory: "
-                             + pathToGenericUtf8(fs::relative(entry.path(), root, ec)) + " -> " + path);
+                             + pathToGenericUtf8(fs::relative(entry.path(), root, ec)));
                     } else if (!looksLikeFilenamePlaceholder(basename)) {
                         fail("analysis file still holds a real filename: "
-                             + pathToGenericUtf8(fs::relative(entry.path(), root, ec)) + " -> " + path);
+                             + pathToGenericUtf8(fs::relative(entry.path(), root, ec)));
                     }
                 }
             } catch (const std::exception &e) {
@@ -635,7 +635,9 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
         }
         std::string line;
         int checked = 0;
+        int lineNumber = 0;
         while (std::getline(in, line)) {
+            ++lineNumber;
             if (line.empty() || line[0] == '#') {
                 continue;
             }
@@ -643,7 +645,7 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
             const std::size_t slash = path.find_last_of('/');
             const std::string base = slash == std::string::npos ? path : path.substr(slash + 1);
             if (!looksLikeFilenamePlaceholder(base)) {
-                fail("files.tsv still names a real file: \"" + path + "\"");
+                fail("files.tsv still names a real file, in line " + std::to_string(lineNumber));
                 break;  // one is enough; the rest would say the same thing
             }
             ++checked;
@@ -665,19 +667,21 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
                 break;
             }
             ++checked;
+            // By its id: the report is pasted into tickets, and what is in
+            // these fields is what must not get there (#598).
             const std::string where = label + " track id=" + track.sourceId;
             const std::string title = trimPadding(track.title);
             const std::string artist = trimPadding(track.artist);
             const std::string filename = trimPadding(track.filename);
             const std::string filePath = trimPadding(track.filePath);
             if (!looksLikeHashPlaceholder(title, "Track")) {
-                fail(where + " still has a real title: \"" + title + "\"");
+                fail(where + " still has a real title");
             }
             if (!looksLikeIndexedPlaceholder(artist, "Artist")) {
-                fail(where + " still has a real artist: \"" + artist + "\"");
+                fail(where + " still has a real artist");
             }
             if (!looksLikeFilenamePlaceholder(filename)) {
-                fail(where + " still has a real filename: \"" + filename + "\"");
+                fail(where + " still has a real filename");
             }
             if (!filePath.empty()) {
                 // Unlike the ANLZ-embedded paths checked above (always
@@ -691,7 +695,7 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
                 const size_t slash = filePath.find_last_of("/\\");
                 const std::string basename = slash == std::string::npos ? filePath : filePath.substr(slash + 1);
                 if (!looksLikeFilenamePlaceholder(trimPadding(basename))) {
-                    fail(where + " still has a real file path: \"" + filePath + "\"");
+                    fail(where + " still has a real file path");
                 }
             }
         }
