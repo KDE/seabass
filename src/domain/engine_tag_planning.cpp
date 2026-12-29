@@ -988,13 +988,39 @@ TagsToRecord tagsToRecordAfter(const TagPlanInput &after, const std::set<std::st
     TagsToRecord out;
     const TagNames names(after);
     const ListsNow lists(after, names);
+    // After a cut-off save, what waits for a row the DJ decided against has no
+    // answer to give (Planner::holdWhatWaits), so it is not open: the note
+    // would stay for good. By the rows' keys.
+    std::set<std::string> waiting;
+    const auto stays = [&](const std::string &key) { return leftAsIs.contains(key) || waiting.contains(key); };
+    if (after.recorded.interrupted) {
+        const std::map<std::string, std::string> folders = foldersToRename(after, names, lists);
+        std::vector<MyTagName> tags = names.tags();
+        for (const auto &[tag, list] : lists.tags) {
+            tags.push_back(tag);
+        }
+        for (std::size_t before = 1, now = 0; before != now; now = waiting.size()) {
+            before = waiting.size();
+            for (const auto &[was, name] : folders) {
+                if (lists.categories.contains(name) && stays(tagCategoryItemKey(name))) {
+                    waiting.insert(tagCategoryItemKey(was));
+                }
+            }
+            for (const MyTagName &tag : tags) {
+                const auto keys = rowsBefore(after, names, lists, folders, tag);
+                if (std::any_of(keys.begin(), keys.end(), stays)) {
+                    waiting.insert(tagItemKey(tag));
+                }
+            }
+        }
+    }
     const auto decided = [&](const MyTagName &tag) {
-        return leftAsIs.contains(tagItemKey(tag)) || (lists.tags.empty() && leftAsIs.contains(TagFolderItemKey));
+        return stays(tagItemKey(tag)) || (lists.tags.empty() && leftAsIs.contains(TagFolderItemKey));
     };
     if (after.recorded.interrupted) {
         out.open = std::any_of(lists.tags.begin(), lists.tags.end(), [&](const auto &entry) {
             const auto &[tag, list] = entry;
-            return tag != list->tag && !decided(tag) && !leftAsIs.contains(tagCategoryItemKey(list->tag.category));
+            return tag != list->tag && !decided(tag) && !stays(tagCategoryItemKey(list->tag.category));
         });
     }
     // Under the old name while the playlist has it.
@@ -1069,6 +1095,11 @@ TagsToRecord tagsToRecordAfter(const TagPlanInput &after, const std::set<std::st
                 continue;
             }
             before = rekordbox;
+            // Nobody decided these: not recorded, they are offered once what
+            // they wait for is done.
+            std::erase_if(before, [&](const MyTagName &tag) {
+                return waiting.contains(tagItemKey(tag)) && !leftAsIs.contains(tagItemKey(tag));
+            });
         } else if (recorded) {
             before = *recordedOf(after, names, file.path);
         }

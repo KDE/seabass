@@ -15,6 +15,7 @@
 //  5. deleted: ticked only while each of its tracks is a recorded one
 //  6. a save cut off: asked, never ticked, and again while it is left open
 //  6b. a save cut off after it renamed: each playlist is known all the same
+//  6c. a save cut off, and one that waits for what the DJ decided against
 //  7. a tag the player no longer has: asked; the whole folder: one question
 //  8. tags that did not read, a vocabulary the two files do not agree on
 //  9. declined, and changed since
@@ -665,6 +666,44 @@ void cutOffAfterRenames()
     check("two categories", [](Stick &stick) { std::swap(stick.categories[1], stick.categories[2]); });
 }
 
+// Cut off, and then one answered with Engine's side that another waits for:
+// that one has no answer to give, and does not keep the save cut off.
+void cutOffAndWaiting()
+{
+    const MyTagName deep{"Genre", "Deep"};
+    Stick stick = synced();
+    stick.tags[10].second = "Deep";
+    stick.tags[30] = {1, "House"};
+    stick.rekordbox["c"] = {30};
+    stick.recordedAs.emplace();
+    for (const auto &[id, name] : engineTagNames(stick.input().lists)) {
+        stick.recordedAs->emplace(name, name);
+    }
+    stick.recorded.interrupted = true;
+    const auto asked = stick.plan();
+    require(asked.tags.empty() && asked.conflicts.size() == 2 && asked.conflicts[0].header.key == tagItemKey(deep), "6c: both asked");
+    stick.declined[tagItemKey(deep)] = asked.conflicts[0].header.rekordboxState;
+    stick.record();
+    require(!stick.recorded.interrupted, "6c: over with the answer");
+    auto next = stick.plan();
+    require(next.tags.empty() && next.conflicts.size() == 1 && next.conflicts[0].header.key == waitingTagItemKey(tagItemKey(House))
+                && next.engineOwnKept.empty(),
+            "6c: the new one waits");
+
+    // Another change is a plain row again.
+    stick.rekordbox["d"] = {11};
+    next = stick.plan();
+    require(next.tags.size() == 1 && next.tags[0].tag == Techno && next.tags[0].add.size() == 1 && next.conflicts.size() == 1,
+            "6c: not asked as cut off");
+
+    // The name free, the new one is offered as what it is.
+    stick.declined.clear();
+    stick.sync();
+    require(stick.engine == std::map<MyTagName, std::set<std::string>>{{deep, {"a", "b"}}, {House, {"c"}}, {Techno, {"b", "d"}}}
+                && nothing(stick.plan()),
+            "6c: all of it, each with its own tracks");
+}
+
 void lostOnThePlayer()
 {
     Stick stick = synced();
@@ -1073,6 +1112,7 @@ int main(int argc, char **argv)
     deleted();
     cutOff();
     cutOffAfterRenames();
+    cutOffAndWaiting();
     lostOnThePlayer();
     notRead();
     declinedBefore();
