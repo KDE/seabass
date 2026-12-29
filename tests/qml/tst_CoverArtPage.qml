@@ -358,6 +358,8 @@ TestCase {
         button.clicked();
         verify(controller.statusMessage.indexOf("Staged copying the covers of " + compared + " track(s)") === 0,
                "only the compared ones: " + controller.statusMessage);
+        // The next case has a stick of the same name, and so the same changes.
+        EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(testCase.playerStickLibrary)).discard();
     }
 
     // A save needs to know what the page read of the library (#627), so the
