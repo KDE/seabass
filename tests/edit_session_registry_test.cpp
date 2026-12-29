@@ -3665,6 +3665,24 @@ int main(int argc, char **argv)
         assert(second->stage(std::make_unique<NoopChange>(QStringLiteral("test:two"))));
         second->discard();
         registry.closeSession(id);
+
+        // Formatted by Seabass, from a page above this one: a new number, and
+        // no other stick. Another one in its place still is.
+        *probed = stick("ONE");
+        registry.setOpenPages(pages);
+        const seabass::application::StickIdentity was = registry.stickIdentityAt(registry.mountPointForPath(pioneer));
+        *probed = {QStringLiteral("NEW-NUMBER"), true, QStringLiteral("ONE")};
+        assert(registry.anotherStickAt(pioneer) && "not by Seabass: nobody can tell");
+        registry.driveFormatted(was);
+        assert(!registry.anotherStickAt(pioneer) && registry.swappedStick().isEmpty() && "formatted, the page goes on");
+        *probed = {QStringLiteral("OTHER"), true, QStringLiteral("TWO")};
+        assert(registry.anotherStickAt(pioneer) && "another one, by its serial");
+        *probed = {QStringLiteral("NEW-NUMBER"), true, QStringLiteral("ONE")};
+        registry.setOpenPages(pages);
+        *probed = {QStringLiteral("OTHER"), true, QString()};
+        registry.setOpenPages(pages);
+        assert(registry.anotherStickAt(pioneer) && "the page is held to the new number from then on");
+        registry.setOpenPages({});
         EditSessionRegistry::setStickIdentityProbeForTesting({});
         fs::remove_all(mount);
         std::cout << "case 40 (#626: two copies with one volume number) OK" << std::endl;

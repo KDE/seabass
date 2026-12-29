@@ -589,6 +589,9 @@ public:
     // first time the page is listed there, and kept while the page is open:
     // its rows are that stick's, whatever is plugged in there later.
     Q_INVOKABLE void setOpenPages(const QVariantList &pages);
+    // Seabass formatted the drive that was `was`: it has a new number now,
+    // and is no other stick for the pages that name it, which go on (#626).
+    void driveFormatted(const application::StickIdentity &was);
     // Whether an open page at this library's place was opened for another
     // stick than the one there now. Fails open like strongStickIdentityAt():
     // a stick without any number is a known limit.
@@ -880,6 +883,7 @@ private:
         QString label;
         QString libraryId;
         application::StickIdentity stick;
+        bool formatted = false;  // by Seabass, since: it has another number now
     };
     bool swapped(const PageStick &opened) const;
     std::vector<PageStick> m_pageSticks;

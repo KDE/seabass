@@ -1450,7 +1450,9 @@ void EditSessionRegistry::setOpenPages(const QVariantList &pages)
         }
         const auto noted = std::find_if(m_pageSticks.begin(), m_pageSticks.end(), isThis);
         // Without a number there is nothing to hold it to: asked again.
-        if (noted != m_pageSticks.end() && !noted->stick.strongId().empty()) {
+        // One that was formatted is asked again once it has its new number.
+        if (noted != m_pageSticks.end() && !noted->stick.strongId().empty()
+            && !(noted->formatted && !swapped(*noted) && noted->stick.isAnotherThan(stickIdentityAt(root)))) {
             now.push_back(*noted);
             continue;
         }
@@ -1462,7 +1464,26 @@ void EditSessionRegistry::setOpenPages(const QVariantList &pages)
 
 bool EditSessionRegistry::swapped(const PageStick &opened) const
 {
-    return opened.page && opened.stick.isAnotherThan(stickIdentityAt(opened.root));
+    if (!opened.page) {
+        return false;
+    }
+    const application::StickIdentity there = stickIdentityAt(opened.root);
+    if (opened.formatted) {
+        // The format gave it a new volume number: only its USB serial, where
+        // it has one, still tells it from another stick.
+        return !opened.stick.hardwareSerial.empty() && !there.hardwareSerial.empty()
+               && opened.stick.hardwareSerial != there.hardwareSerial;
+    }
+    return opened.stick.isAnotherThan(there);
+}
+
+void EditSessionRegistry::driveFormatted(const application::StickIdentity &was)
+{
+    for (PageStick &opened : m_pageSticks) {
+        if (opened.stick.hasNumber() && !opened.stick.isAnotherThan(was) && !opened.stick.isInDoubtAgainst(was)) {
+            opened.formatted = true;
+        }
+    }
 }
 
 bool EditSessionRegistry::anotherStickAt(const QString &anyLibraryPath) const

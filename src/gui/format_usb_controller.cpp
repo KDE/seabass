@@ -411,6 +411,7 @@ void FormatUsbController::format(const QString &wholeDiskPath, const QString &fi
     }
     setErrorMessage({});
     setStatusMessage({});
+    m_formattingDrive = chosen;
     m_formattingStrongIds.clear();
     for (const QString &mountPoint : mountPoints) {
         const QString strongId = EditSessionRegistry::instance()->strongStickIdentityAt(mountPoint);
@@ -440,6 +441,9 @@ void FormatUsbController::onFormatFinished()
     m_writeHold.release(result.errorMessage.isEmpty());
     setBusy(false);
     const QStringList formatted = std::exchange(m_formattingStrongIds, {});
+    if (result.errorMessage.isEmpty() || result.formatState != application::FormatState::Untouched) {
+        EditSessionRegistry::instance()->driveFormatted(m_formattingDrive);
+    }
     if (!result.errorMessage.isEmpty() && result.formatState != application::FormatState::Untouched) {
         // Half formatted, or busy and maybe half formatted (#232). Nothing
         // carries on by itself, and the drive is picked again: after a pull
