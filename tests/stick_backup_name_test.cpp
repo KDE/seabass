@@ -828,12 +828,16 @@ int main(int argc, char **argv)
         seabass::infrastructure::setDirectorySyncFailureForTests([&](const std::string &folder) {
             return folder == seabass::pathToUtf8(dir) ? std::make_error_code(std::errc::io_error) : std::error_code();
         });
+        // Seabass's own folder beside the backup, wherever ctest put it: the
+        // same disk then, one that nobody ejects.
+        const fs::path ownFolder = seabass::gui::pathFromQString(qEnvironmentVariable("SEABASS_HOME"));
+        seabass::testing::detail::setPathEnv("SEABASS_HOME", dir);
         page.compact();
         settle(page, count);
+        seabass::testing::detail::setPathEnv("SEABASS_HOME", ownFolder);
         seabass::infrastructure::setDirectorySyncFailureForTests({});
         assert(said.startsWith(QStringLiteral("Compacted: ")) && "compacted all the same");
         assert(saidAsError && said.contains(QStringLiteral("The backup is in place")));
-        // Beside Seabass's own folder here, so on a disk nobody ejects.
         assert(said.contains(QStringLiteral("Restart the computer")) && !said.contains(QStringLiteral("Eject")));
         fs::remove(changing);
         fs::remove_all(dir, ec);
