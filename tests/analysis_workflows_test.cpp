@@ -5,6 +5,10 @@
 // libraries of tests/fixtures/cue-offsets:
 //   restore      Analyse again and Restore original analysis leave the hand
 //                made cues, names, colours, loops and memory cues alone.
+//   restore-accent  Restore while the libraries have the MP3's name with its
+//                accent as one letter and the stick stores the two apart, as
+//                after Undo Last Save of an accent put right (#617): Engine's
+//                cues are found and go back to their samples all the same.
 //   beside-beat  Analyse again takes a cue point a little off its beat along
 //                only where staying would leave it further from a beat.
 //   interrupted  Analyse again stopped at a given write can be undone, and
@@ -65,6 +69,7 @@
 #include "application/path_key.hpp"
 #include "application/sync_analysis_policy.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
+#include "infrastructure/local/analysis_ledger_file.hpp"
 #include "infrastructure/local/beat_grid_ledger_file.hpp"
 #include "infrastructure/local/rekordbox_analysis_source.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
@@ -118,7 +123,7 @@ struct Stick
     std::string database() const { return pathToUtf8(engine() / "Database2" / "m.db"); }
     QString pioneerPath() const { return pathToQString(pioneer()); }
     QString enginePath() const { return pathToQString(engine()); }
-    fs::path audio(const std::string &file) const { return root / "Contents" / "UnknownArtist" / "UnknownAlbum" / file; }
+    fs::path audio(const std::string &file) const { return root / "Contents" / "UnknownArtist" / "UnknownAlbum" / pathFromUtf8(file); }
 };
 
 void sqlExec(const fs::path &file, const std::string &sql)
@@ -408,6 +413,105 @@ void restoreCase(const fs::path &fixture)
         }
     }
     std::cout << "restore OK\n";
+}
+
+// export.pdb takes an accent in a path only with an import, so the song is
+// imported, and then made rekordbox's and the player's: its lines in Seabass's
+// ledgers go, and its audio becomes the encode with an Info frame.
+void restoreAccentCase(const fs::path &fixture)
+{
+    const std::string file = "caf\xc3\xa9 lead.mp3";
+    const std::string stored = "cafe\xcc\x81 lead.mp3";
+    const Stick stick = freshStick(fixture, "analysis_workflows_restore_accent", {});
+    const auto size = fs::file_size(stick.audio(NewEncode[0]));
+    // The folder it comes from names the one on the stick.
+    const fs::path source = testing::scratchRoot() / "analysis_workflows_computer" / "UnknownAlbum" / pathFromUtf8(file);
+    fs::create_directories(source.parent_path());
+    fs::copy_file(stick.audio(Files[0]), source, fs::copy_options::overwrite_existing);
+    assert(fs::file_size(source) != size && "no copy of a file the stick has");
+    fs::resize_file(source, size);
+
+    TrackImportController importer;
+    importer.setExperimentalEnabled(true);
+    const bool importing = importer.importFiles(stick.pioneerPath(), stick.enginePath(), {pathToQString(source)},
+                                                QStringLiteral("Accent"), true);
+    assert(importing);
+    (void)importing;
+    waitFor("the import", [&] { return !importer.busy(); });
+    if (!importer.errorMessage().isEmpty() || sessionOf(stick)->pendingCount() == 0) {
+        std::cerr << "nothing imported: " << importer.errorMessage().toStdString() << "\n";
+        assert(false);
+    }
+    save(sessionOf(stick));
+    assert(fs::exists(stick.audio(file)));
+    {
+        const std::string key = seabass::application::normalizedPathKey("Contents/UnknownArtist/UnknownAlbum/" + file);
+        std::string error;
+        local::AnalysisLedger analyses = local::readAnalysisLedger(stick.root, &error);
+        [[maybe_unused]] const auto analysesGone = analyses.erase(key);
+        assert(error.empty() && analysesGone == 1);
+        [[maybe_unused]] const bool analysesWritten =
+            local::writeAnalysisLedger(stick.root, analyses, [](const std::string &) {}, &error);
+        assert(analysesWritten);
+        local::BeatGridLedger grids = local::readBeatGridLedger(stick.root, &error);
+        grids.erase(key);
+        [[maybe_unused]] const bool gridsWritten = local::writeBeatGridLedger(stick.root, grids, &error);
+        assert(gridsWritten);
+    }
+    fs::copy_file(stick.audio(NewEncode[0]), stick.audio(file), fs::copy_options::overwrite_existing);
+    invalidate(stick);
+    dress(stick, file);
+    const std::vector<Track> before = rowsOf(stick, file);
+    assertDressed(before, file + " before");
+    assert(before[2].cueTimelineShiftMs > 20.0 && "a lead-in that shows");
+    const Track engineBefore = rowsOf(stick, file, true)[2];
+
+    const bool analysing =
+        importer.analyseTrackAgain(stick.pioneerPath(), stick.enginePath(), pathToQString(stick.audio(file)));
+    assert(analysing);
+    (void)analysing;
+    waitFor("the analysis", [&] { return !importer.busy(); });
+    assert(importer.errorMessage().isEmpty() && importer.lastReanalysis().value("analysed").toInt() == 1);
+    importer.setMoveCuesForAll(true);
+    save(sessionOf(stick));
+    const std::vector<Track> after = rowsOf(stick, file);
+    const double moved = after[0].cues[0].positionMs - before[0].cues[0].positionMs;
+    std::cout << "  Analyse again moved the cues by " << moved << " ms\n";
+    assert(std::abs(moved) > 2.0);
+    for (std::size_t i = 0; i < after.size(); ++i) {
+        sameCues(before[i], after[i], moved, file + " after Analyse again, " + Libraries[i]);
+    }
+
+    fs::rename(stick.audio(file), stick.audio(stored));
+    invalidate(stick);
+    OriginalAnalysisController restorer;
+    const bool restoring = restorer.restoreOriginalAnalysisOfTrack(stick.pioneerPath(), stick.enginePath(),
+                                                                   pathToQString(stick.audio(file)));
+    assert(restoring);
+    (void)restoring;
+    waitFor("the restore", [&] { return !restorer.busy(); });
+    assert(restorer.errorMessage().isEmpty() && restorer.lastRestore().value("staged").toInt() == 1);
+    const bool back = restorer.setMoveCuesBackForAll(true);
+    assert(back);
+    (void)back;
+    save(sessionOf(stick));
+    invalidate(stick);
+    const QString notes = sessionOf(stick)->lastSummary().value("notes").toString();
+    std::cout << "  " << notes.toStdString() << "\n";
+    assert(!notes.contains(QStringLiteral("had changed since")) && "nobody changed the cues");
+    // Engine's on its own timeline: no lead-in is found under the old name here.
+    const std::vector<Track> restored = rowsOf(stick, file, true);
+    assertDressed(restored, file + " restored");
+    for (std::size_t i = 0; i < 2; ++i) {
+        sameCues(before[i], restored[i], 0.0, file + " restored, " + Libraries[i]);
+    }
+    sameCues(engineBefore, restored[2], 0.0, file + " restored, Engine");
+    // To the sample, the way there and back counted.
+    for (std::size_t i = 0; i < engineBefore.cues.size(); ++i) {
+        assert(std::abs(restored[2].cues[i].positionMs - engineBefore.cues[i].positionMs) < 0.05);
+    }
+    assert(fs::exists(stick.audio(stored)) && fs::file_size(stick.audio(stored)) == size);
+    std::cout << "restore-accent OK\n";
 }
 
 // The new grid is 26 ms later for the first file and 26 ms earlier for the
@@ -1897,7 +2001,7 @@ int main(int argc, char **argv)
     seabass::tests::assumeNothingElseRunning();
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
     if (argc != 3 && argc != 4) {
-        std::cerr << "usage: analysis_workflows_test <tests/fixtures/cue-offsets> restore|interrupted|sync|plain-sync|ticks|grids|grids-again|grid-cues|edits\n"
+        std::cerr << "usage: analysis_workflows_test <tests/fixtures/cue-offsets> restore|restore-accent|beside-beat|interrupted|sync|plain-sync|ticks|grids|grids-again|grid-cues|edits\n"
                      "       analysis_workflows_test <tests/fixtures/cue-offsets> grid-cues-stick|grid-cues-check <directory>\n";
         return 2;
     }
@@ -1922,6 +2026,8 @@ int main(int argc, char **argv)
     const fs::path fixture = pathFromUtf8(argv[1]);
     if (scope == "restore") {
         restoreCase(fixture);
+    } else if (scope == "restore-accent") {
+        restoreAccentCase(fixture);
     } else if (scope == "beside-beat") {
         besideBeatCase(fixture);
     } else if (scope == "interrupted") {
