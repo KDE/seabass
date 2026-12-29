@@ -2021,8 +2021,11 @@ int main()
     // one of its own links names a picture that is another song's by now.
     // Copied under a hash, nothing could find that out any more. The list is
     // the anonymized library's own export.pdb.
-    {
-        Fixture f("labelproof-rekordbox");
+    // Then the same where the list can't be gone by: the drive kept one of
+    // its own, or the backup's does not read; and where rekordbox's picture
+    // on the drive is not the backup's.
+    for (const std::string which : {"", "-own-list", "-unreadable-list", "-foreign-picture"}) {
+        Fixture f("labelproof-rekordbox" + which);
         const std::vector<std::int64_t> tracks = plantPlayerCoverLinks(f.stick, "STICK", 4, 0);
         const fs::path rekordbox = pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "anonymized_library" / "rekordbox";
         writeFile(f.stick / "PIONEER" / "rekordbox" / "export.pdb", readFile(rekordbox / "rekordbox" / "export.pdb"),
@@ -2038,7 +2041,7 @@ int main()
             const char *link;
             const char *copied;  // the picture the library ends up with; null: none
         };
-        const std::vector<Song> songs = {
+        std::vector<Song> songs = {
             {"48601.mp3", "00001/a2_m.jpg", "00001/a2_m.jpg"},      // rekordbox names the same
             {"9b55b1.mp3", "00023/a451_m.jpg", "00019/a365_m.jpg"},  // rekordbox names another
             {"795079.mp3", "00001/a5_m.jpg", "00001/a5_m.jpg"},      // rekordbox does not have the song
@@ -2056,10 +2059,50 @@ int main()
             assert(sqlite3_exec(db, sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK);
         }
         sqlite3_close(db);
-        assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
+        const fs::path list = fs::path("PIONEER") / "rekordbox" / "export.pdb";
+        const std::string whole = readFile(f.stick / list);
+        BackupStickOptions backup = f.backup;
+        std::string says = "3 covers copied into the Engine DJ library, 1 renamed to C. 1 cover could not be compared with rekordbox's list. "
+                           "Open Library Health > Cover Art: it looks for the right one.";
+        if (which == "-own-list") {
+            // Only part of the list could be read off the backed-up stick, so
+            // the restore leaves the drive's own, which is larger.
+            backup.sourceReadOnly = true;
+            backup.readLimitForTesting = [part = whole.size() - 4096](const std::string &path) -> std::optional<std::uint64_t> {
+                return path == "PIONEER/rekordbox/export.pdb" ? std::optional<std::uint64_t>(part) : std::nullopt;
+            };
+            writeFile(f.target / list, whole + std::string(4096, '\0'), 1'700'000'500);
+            says = "0 covers copied into the Engine DJ library, 4 renamed to C. 4 covers could not be compared, because rekordbox's list from the "
+                   "backup is not on this drive. Open Library Health > Cover Art: it looks for the right ones.";
+        } else if (which == "-unreadable-list") {
+            writeFile(f.stick / list, "no list", 1'700'000'003);
+            says = "0 covers copied into the Engine DJ library, 4 renamed to C. 4 covers could not be compared, because rekordbox's list could "
+                   "not be read. Open Library Health > Cover Art: it looks for the right ones.";
+        } else if (which == "-foreign-picture") {
+            for (const char *name : {"a365.jpg", "a365_m.jpg"}) {
+                fs::remove(f.stick / "PIONEER" / "Artwork" / "00019" / name);
+            }
+            writeFile(f.target / "PIONEER" / "Artwork" / "00019" / "a365_m.jpg", picture("of another song"), 1'700'000'200);
+            songs[1].copied = nullptr;
+            says = "2 covers copied into the Engine DJ library, 2 renamed to C. 2 covers could not be compared with rekordbox's list. Open "
+                   "Library Health > Cover Art: it looks for the right ones.";
+        }
+        if (which == "-own-list" || which == "-unreadable-list") {
+            for (Song &song : songs) {
+                song.copied = nullptr;
+            }
+        }
+        const BackupOutcomeStatus backedUp = BackupStick::execute(backup).status;
+        assert(which == "-own-list" ? backedUp != BackupOutcomeStatus::Failed : backedUp == BackupOutcomeStatus::Complete);
         RestoreOptions options = f.restore;
         options.targetLabel = "C";
         const RestoreSummary summary = RestoreStickBackup::execute(options);
+        if (coverLinksSentence(summary) != says) {
+            std::cerr << "labelproof-rekordbox" << which << ": " << coverLinksSentence(summary) << "\n";
+        }
+        if (which == "-own-list") {
+            assert(readFile(f.target / list).size() == whole.size() + 4096 && "the drive's own list stays");
+        }
         for (std::size_t i = 0; i < songs.size(); ++i) {
             const CoverRow cover = coverOf(f.target, tracks[i]);
             if (songs[i].copied == nullptr) {
@@ -2074,13 +2117,12 @@ int main()
             }
             assert(cover.hash == expected && isStoredCoverFile(f.target, cover));
         }
-        assert(summary.status == RestoreSummary::Status::Restored);
-        assert(summary.coversCopied == 3 && summary.coverLinksRenamed == 1);
-        assert(coverLinksSentence(summary) == "3 covers copied into the Engine DJ library, 1 renamed to C.");
+        assert(!which.empty() || summary.status == RestoreSummary::Status::Restored);
+        assert(coverLinksSentence(summary) == says);
         // Once more: the link renamed to C is this restore's own work, not
         // one the backup had.
         assert(coverLinksSentence(RestoreStickBackup::execute(options)).find("named this stick before") == std::string::npos);
-        std::cout << "case label-proof-rekordbox (#641: the same picture copied, another replaced by rekordbox's, a song only "
+        std::cout << "case label-proof-rekordbox" << which << " (#641: the same picture copied, another replaced by rekordbox's, a song only "
                      "in Engine as before, one that cannot be compared left a link) OK\n";
     }
 
