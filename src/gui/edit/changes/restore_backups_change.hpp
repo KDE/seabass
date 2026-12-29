@@ -90,6 +90,12 @@ public:
         m_undoCutOff = undoCutOff;
     }
     void allowOver(UndoAsked asked) { m_allowedOver = std::move(asked); }
+    // For the undo of a save that did not finish: goes on only while the
+    // stick's note still names every record of it, looked at under the
+    // undo's lock (#600). Another Seabass that undid or finished that save
+    // took the note away, and one that saved since has its own there: what
+    // is on the stick then is newer, and not this undo's to replace.
+    void onlyWhileNoted() { m_onlyWhileNoted = true; }
     // Test seam, process-wide: runs as apply() starts, before the records
     // are looked at (a pull just then).
     static void setBeforeRecordsCheckForTesting(std::function<void()> hook);
@@ -157,11 +163,15 @@ private:
     std::optional<ChangeOutcome> refusalForAPull(SaveContext &ctx, const std::string &stickRoot) const;
     // The undo's own note is not on the stick (#591): nothing is put back.
     ChangeOutcome refusalWithoutNote(SaveContext &ctx) const;
+    // onlyWhileNoted(): refuses when the note does not name the records, or
+    // does not read; nullopt when the undo may go on.
+    std::optional<ChangeOutcome> refusalUnlessNoted(SaveContext &ctx) const;
     std::string stickRootOfBackups() const;
     bool m_keepWrittenTimes = false;
     bool m_cutOffMode = false;
     CutOffWrites m_writes;
     bool m_undoCutOff = false;
+    bool m_onlyWhileNoted = false;
     UndoAsked m_allowedOver;
     // Path keys of what could not be copied before the restores, damaged:
     // never passed as proven.

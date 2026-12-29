@@ -43,6 +43,7 @@
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_activity.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
+#include "infrastructure/backup/interrupted_save.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -1122,6 +1123,50 @@ ChangeOutcome RestoreBackupsChange::refusalWithoutNote(SaveContext &ctx) const
                                           : QStringLiteral(" Check that the stick can be written to, then press Undo Last Save again.")));
 }
 
+std::optional<ChangeOutcome> RestoreBackupsChange::refusalUnlessNoted(SaveContext &ctx) const
+{
+    // Without a stick no save leaves a note.
+    if (!m_onlyWhileNoted || ctx.stickRoot().empty()) {
+        return std::nullopt;
+    }
+    const std::string root = ctx.stickRoot();
+    const auto note = infrastructure::backup::readInterruptedSaveNote(infrastructure::backup::backupDirForStickRoot(root));
+    // More than these is fine: an undo of them that was cut off names its
+    // own copy too. A save since then names only its own.
+    const bool named = !note.unreadable && std::all_of(m_backups.begin(), m_backups.end(), [&note](const UndoableBackup &backup) {
+        return std::find(note.ids.begin(), note.ids.end(), backup.id.toStdString()) != note.ids.end();
+    });
+    if (named) {
+        return std::nullopt;
+    }
+    // On a stick pulled just now the note reads as gone too: looked at after
+    // it, as the stick may go in between.
+    if (auto pull = refusalForAPull(ctx, root)) {
+        return pull;
+    }
+    const QString on = m_stickName.isEmpty() ? QStringLiteral("the stick") : m_stickName;
+    if (note.unreadable) {
+        ctx.log().record("undo: refused, the note of the save that did not finish cannot be read");
+        ctx.setUndoRefusal(SaveContext::UndoRefusal::CannotCheck);
+        return ChangeOutcome::failure(
+            QStringLiteral("Undo Last Save did not restore anything: Seabass could not read its note of the save that did "
+                           "not finish on %1, so it cannot tell whether that save is still the last one. Take the stick out, "
+                           "plug it in again and press Undo Last Save again. If this comes back and you have a full backup "
+                           "of this stick from before that save, you can restore it in Manage Backups.")
+                .arg(on));
+    }
+    ctx.log().record(note.ids.empty() ? "undo: refused, the save that did not finish is not noted on the stick any more"
+                                      : "undo: refused, the stick's note names another save by now");
+    ctx.setUndoRefusal(SaveContext::UndoRefusal::NewerWork);
+    return ChangeOutcome::failure(
+        QStringLiteral("Undo Last Save did not restore anything: the save that did not finish is no longer the last one on "
+                       "%1. It was most likely undone in another Seabass, or something else was saved since, and undoing it "
+                       "now could throw newer work away. The stick stays as it is, and this undo is not offered any more. "
+                       "Open the stick again to see what is on it now. If you have a full backup of this stick from before "
+                       "that save, you can restore it in Manage Backups.")
+            .arg(on));
+}
+
 void RestoreBackupsChange::beforeSave(SaveContext &ctx)
 {
     ctx.noteRekordboxBaselineRecordedBySave();
@@ -1229,6 +1274,11 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
                 .arg(m_backups.size())
                 .arg(gone.join(QStringLiteral(", ")))
                 .arg(reasons.isEmpty() ? QString() : QStringLiteral(": ") + reasons.join(QStringLiteral(", and "))));
+    }
+
+    // That save undone in another Seabass, or saved over there (#600).
+    if (auto refusal = refusalUnlessNoted(ctx)) {
+        return std::move(*refusal);
     }
 
     // The songs, covers and analysis files as they are before they are

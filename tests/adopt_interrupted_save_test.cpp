@@ -14,6 +14,11 @@
 // - case 2: a record the save was still writing when the stick went (named in the note, not restorable) is
 //   not adopted; the one whole record is.
 // - case 3: no note, no offer.
+// - case 4: the save was undone in another Seabass, or something was saved over it, while the offer stands
+//   here (#600): the press refuses, before the question and after the yes to it, the newer work stays, and
+//   the offer goes.
+// - case 5: a note that cannot be read: the press refuses and the offer stays; it goes through once the note
+//   reads again, also when it names an undo's own copy besides.
 
 #include <QCoreApplication>
 #include <QSignalSpy>
@@ -25,6 +30,7 @@
 #include <iostream>
 #include <iterator>
 #include <string>
+#include <vector>
 
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
@@ -98,6 +104,28 @@ void closeOn(const Stick &stick)
     auto *registry = EditSessionRegistry::instance();
     registry->closeSession(registry->libraryIdForPath(pathToQString(stick.pioneer)));
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+}
+
+// Presses Undo Last Save, or says yes to its question, and waits for what it says.
+QVariantMap press(LibraryEditSession *session, bool yes = false)
+{
+    QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+    if (yes) {
+        session->undoLastSaveOverAsked();
+    } else {
+        session->undoLastSave();
+    }
+    if (finished.isEmpty()) {
+        const bool ended = finished.wait(seabass::tests::HangLimitMs);
+        assert(ended && "the undo finishes");
+    }
+    return finished.takeFirst().at(0).toMap();
+}
+
+void note(const Stick &stick, const std::vector<std::string> &ids)
+{
+    const bool written = seabass::infrastructure::backup::noteSaveInProgress(pathToUtf8(stick.backups), ids);
+    assert(written && "the note is written");
 }
 }  // namespace
 
@@ -246,6 +274,69 @@ int main(int argc, char **argv)
         assert(!session->canUndo() && !session->interruptedSave() && "a stick with no note offers no Undo");
         closeOn(stick);
         std::cout << "case 3 (no note, no offer) OK\n";
+    }
+
+    // ---- 4. undone, or saved over, in another Seabass: the press looks again (#600) --------------------
+    for (const bool savedOver : {false, true}) {
+        for (const bool afterTheQuestion : {false, true}) {
+            Stick stick(scratch / "STICK-four");
+            note(stick, {stick.first, stick.second});
+            LibraryEditSession *session = openOn(stick);
+            assert(session->canUndo() && session->interruptedSave());
+            if (afterTheQuestion) {
+                assert(!press(session).value("undoQuestion").toString().isEmpty() && "it asks first");
+                assert(session->canUndo());
+            }
+            // There: that save undone and another one finished, or another
+            // one made over it and cut off in turn.
+            write(stick.pdb, "pdb of newer work");
+            write(stick.anlz, "anlz of newer work");
+            if (savedOver) {
+                FilesystemBackupStore store(pathToUtf8(stick.backups), pathToUtf8(stick.root));
+                note(stick, {store.backup({pathToUtf8(stick.pdb)}, "another-save").id});
+            } else {
+                seabass::infrastructure::backup::clearSaveInProgress(pathToUtf8(stick.backups));
+            }
+            const QVariantMap said = press(session, afterTheQuestion);
+            const QString error = said.value("error").toString();
+            std::cout << "  case 4 said: " << error.toStdString() << "\n";
+            assert(read(stick.pdb) == "pdb of newer work" && read(stick.anlz) == "anlz of newer work");
+            assert(said.value("undoQuestion").toString().isEmpty() && "no question a yes could answer");
+            assert(error.contains(QStringLiteral("did not restore anything"))
+                   && error.contains(QStringLiteral("undone in another Seabass"))
+                   && error.contains(QStringLiteral("Open the stick again")) && "what, why and what next");
+            assert(!session->canUndo() && !session->interruptedSave() && "and it is not offered any more");
+            closeOn(stick);
+        }
+    }
+    std::cout << "case 4 (undone or saved over in another Seabass: the press refuses, newer work stays) OK\n";
+
+    // ---- 5. a note that cannot be read: refused, still offered --------------------------------------------
+    {
+        Stick stick(scratch / "STICK-five");
+        note(stick, {stick.first, stick.second});
+        LibraryEditSession *session = openOn(stick);
+        const fs::path file = seabass::infrastructure::backup::interruptedSaveNote(pathToUtf8(stick.backups));
+        fs::remove(file);
+        fs::create_directory(file);
+        const QVariantMap said = press(session);
+        const QString error = said.value("error").toString();
+        std::cout << "  case 5 said: " << error.toStdString() << "\n";
+        assert(said.value("undoQuestion").toString().isEmpty());
+        assert(error.contains(QStringLiteral("could not read its note")) && error.contains(QStringLiteral("plug it in again")));
+        assert(read(stick.pdb) == "pdb as the interrupted save left it");
+        assert(session->canUndo() && session->interruptedSave() && "still offered");
+        fs::remove(file);
+        note(stick, {stick.first, stick.second, "20990101T000000-copy-of-an-undo"});
+        QVariantMap undone = press(session);
+        if (!undone.value("undoQuestion").toString().isEmpty()) {
+            undone = press(session, true);
+        }
+        assert(undone.value("error").toString().isEmpty());
+        assert(read(stick.pdb) == "pdb before the save" && read(stick.anlz) == "anlz before the save");
+        assert(!session->canUndo());
+        closeOn(stick);
+        std::cout << "case 5 (a note that cannot be read: refused and still offered) OK\n";
     }
 
     std::cout << "adopt_interrupted_save_test: all passed\n";

@@ -2671,11 +2671,17 @@ void LibraryEditSession::onSaveFinished()
         m_lastBackups.clear();
         m_undoFingerprints.clear();
     } else if (result.undoNewerWork) {
-        // The stick holds work written since that save: the undo can
-        // never go through now, so it is no longer offered.
+        // The stick holds work written since that save, or that save was
+        // undone or saved over in another Seabass (#600): the undo can
+        // never go through now, so it is no longer offered, and nothing is
+        // left for Carry On to put back.
         m_lastBackups.clear();
         m_undoFingerprints.clear();
         m_interruptedSave = false;
+        m_cutOffWrites = {};
+        m_undoWasCutOff = false;
+        m_cutOff.reset();
+        m_carryOnKept.clear();
     } else if (!undoRan && !m_savingUndo && !nothingRun
                && (m_savingHalf == SaveHalf::Second || m_carryOn == CarryOn::Saving) && (finished || madeBackups)) {
         // The second half of one click, in, or failed with its own way
@@ -3692,6 +3698,7 @@ void LibraryEditSession::undoLastSave()
         m_stickLabel.isEmpty() ? QString() : QStringLiteral("USB Stick ") + m_stickLabel);
     if (m_interruptedSave) {
         restore->compareAfterCutOff(m_cutOffWrites, m_undoWasCutOff);
+        restore->onlyWhileNoted();
     }
     // After a finished save it asks about a library another program changed
     // during that save (#514), about damaged files (#519), and about a file
