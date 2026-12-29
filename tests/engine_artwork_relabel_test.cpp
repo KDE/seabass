@@ -408,7 +408,24 @@ int main()
         assert(proof.error.empty());
         assert(proof.linkedTracks == 2 && proof.copied == 1 && proof.renamed == 1 && proof.couldNotCompare == 1);
         std::string error;
-        assert(countImportedArtworkLinks(pathToUtf8(db), "C", &error) == 1);
+        // The first song's link, and the row the second song left, which
+        // the step keeps and renames with the rest. No link to A is left.
+        assert(countImportedArtworkLinks(pathToUtf8(db), "C", &error) == 2);
+        assert(countImportedArtworkLinks(pathToUtf8(db), "A", &error) == 0);
+        const auto hashOf = [&](int track) {
+            sqlite3 *read = nullptr;
+            assert(sqlite3_open_v2(pathToUtf8(db).c_str(), &read, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
+            sqlite3_stmt *stmt = nullptr;
+            assert(sqlite3_prepare_v2(read, "SELECT albumArtId FROM Track WHERE id = ?;", -1, &stmt, nullptr) == SQLITE_OK);
+            sqlite3_bind_int(stmt, 1, track);
+            assert(sqlite3_step(stmt) == SQLITE_ROW);
+            const std::int64_t art = sqlite3_column_int64(stmt, 0);
+            sqlite3_finalize(stmt);
+            sqlite3_close(read);
+            return albumArt(db).at(art).hash;
+        };
+        assert(hashOf(1) == "image://fileart//media/C/PIONEER/Artwork/00001/one.jpg" && "a link still, by the new name");
+        assert(hashOf(2).size() == 20 && "a copy of its own, named by its hash");
         std::cout << "case 6 (a picture that does not read in rekordbox's list: the link stays one) OK\n";
     }
 

@@ -49,6 +49,7 @@
 #include "gui/stick_jobs.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/engine/engine_artwork.hpp"
 #include "infrastructure/engine/engine_open_for_reading.hpp"
 #include "infrastructure/engine/engine_pending_journals.hpp"
 #include "infrastructure/local/app_data_directory.hpp"
@@ -1234,6 +1235,18 @@ int coversByAnotherName(const fs::path &stick, const std::string &label)
     }
     sqlite3_close(db);
     return count;
+}
+
+// The fixture's cover links name STICK. As a player leaves them on `stick`,
+// they name that stick: a link to any other is not a restore's or a copy's to
+// rename, as the picture with its number may be another song's (#641).
+void coversGoByTheStick(const fs::path &stick, const std::string &label)
+{
+    std::string error;
+    const int renamed = seabass::infrastructure::engine::relabelImportedArtworkLinks(
+        seabass::pathToUtf8(stick / "Engine Library" / "Database2" / "m.db"), "STICK", label, &error);
+    expect(renamed > 1000 && coversByAnotherName(stick, label) == 0, "the covers go by the stick they are on",
+           std::to_string(renamed) + " renamed " + error);
 }
 
 // The restore of `archive` onto `target`, held at its first step.
@@ -3687,6 +3700,7 @@ void aCopyKeepsReadersOffTheStickItReplaces()
     fs::copy(fs::path(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "anonymized_library" / "engine" / "Database2",
              f.stickA / "Engine Library" / "Database2", fs::copy_options::recursive, ec);
     expect(!ec, "stick A has an Engine library", ec.message());
+    coversGoByTheStick(f.stickA, "STICKA");
     listTheSticks({f.stickA, f.stickB});
     EditSessionRegistry *registry = EditSessionRegistry::instance();
     const QString source = pathToQString(f.stickA);
@@ -4008,6 +4022,7 @@ void aRestoreChecksTheLibraryItWrote()
     fs::copy(fixtureDatabase, f.stickA / "Engine Library" / "Database2", fs::copy_options::recursive, ec);
     expect(!ec && fs::exists(f.stickA / "Engine Library" / "Database2" / "m.db"), "stick A has an Engine library",
            ec.message());
+    coversGoByTheStick(f.stickA, "STICKA");
     letGo = true;
     letRestoreGo = true;
     StickBackupController *backup = f.open(f.stickA, "STICKA");
