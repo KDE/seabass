@@ -2425,6 +2425,32 @@ std::optional<RestoreExtraStamp> extraStampOf(const fs::path &targetRoot, const 
     return stamp;
 }
 
+// The stamps of a list of extras. A path is looked up as it is first: two
+// names that differ only in case are two files on some drives. Then as the
+// same file under another spelling.
+class SeenStamps
+{
+public:
+    explicit SeenStamps(const std::map<std::string, RestoreExtraStamp> &stamps) : m_exact(stamps)
+    {
+        for (const auto &[path, stamp] : stamps) {
+            m_bySpelling[normalizedPathKey(path)] = stamp;
+        }
+    }
+    const RestoreExtraStamp *of(const std::string &path) const
+    {
+        if (const auto exact = m_exact.find(path); exact != m_exact.end()) {
+            return &exact->second;
+        }
+        const auto other = m_bySpelling.find(normalizedPathKey(path));
+        return other == m_bySpelling.end() ? nullptr : &other->second;
+    }
+
+private:
+    std::map<std::string, RestoreExtraStamp> m_exact;
+    std::map<std::string, RestoreExtraStamp> m_bySpelling;
+};
+
 RestoreExtras extrasAsSeen(const fs::path &targetRoot, const std::vector<std::string> &extras)
 {
     RestoreExtras seen;
@@ -2494,12 +2520,7 @@ std::vector<std::string> newLogsBeside(const fs::path &targetRoot, const std::ve
 // counted, only what is in it, and a file that went since is no loss.
 std::size_t extrasNotSeen(const fs::path &targetRoot, const std::vector<std::string> &extras, const RestoreExtras &confirmed)
 {
-    std::map<std::string, std::optional<RestoreExtraStamp>> seen;
-    for (const std::string &path : confirmed.paths) {
-        const auto stamp = confirmed.stamps.find(path);
-        seen[normalizedPathKey(path)] =
-            stamp == confirmed.stamps.end() ? std::nullopt : std::optional<RestoreExtraStamp>(stamp->second);
-    }
+    const SeenStamps seen(confirmed.stamps);
     std::size_t count = 0;
     for (const std::string &extra : extras) {
         std::error_code ec;
@@ -2507,8 +2528,8 @@ std::size_t extrasNotSeen(const fs::path &targetRoot, const std::vector<std::str
         if (fs::is_directory(status) || status.type() == fs::file_type::not_found) {
             continue;
         }
-        const auto before = seen.find(normalizedPathKey(extra));
-        if (before == seen.end() || !before->second || extraStampOf(targetRoot, extra) != before->second) {
+        const RestoreExtraStamp *before = seen.of(extra);
+        if (!before || extraStampOf(targetRoot, extra) != *before) {
             ++count;
         }
     }
@@ -3136,10 +3157,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         // A file that was there at the stop but looks different now was
         // changed since (a player wrote its library, a computer its
         // music): it is kept as well, and named apart.
-        std::map<std::string, RestoreExtraStamp> stampAtStop;
-        for (const auto &[path, stamp] : options.removableExtraStamps) {
-            stampAtStop[normalizedPathKey(path)] = stamp;
-        }
+        const SeenStamps stampAtStop(options.removableExtraStamps);
         std::vector<std::string> kept;
         std::set<std::string> changed;
         std::vector<std::string> removable;
@@ -3149,10 +3167,9 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                 kept.push_back(extra);
                 continue;
             }
-            const auto before = stampAtStop.find(key);
-            if (before != stampAtStop.end()) {
+            if (const RestoreExtraStamp *before = stampAtStop.of(extra)) {
                 const auto now = stampOf(extra);
-                if (!now || !(*now == before->second)) {
+                if (!now || !(*now == *before)) {
                     kept.push_back(extra);
                     changed.insert(extra);
                     continue;
