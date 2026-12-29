@@ -62,6 +62,7 @@
 #include "domain/rekordbox_baseline.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/changes/restore_metadata_change.hpp"
+#include "infrastructure/backup/interrupted_save.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
@@ -178,6 +179,30 @@ public:
 
 private:
     fs::path m_record;
+};
+
+// A rekordbox playlist that declares no backup, and after which the stick
+// takes no note of a further one (a folder in its place).
+class NoNoteAfterPlaylist : public CreatePlaylistChange
+{
+public:
+    NoNoteAfterPlaylist(const QString &rekordbox, const QString &engine, fs::path note)
+        : CreatePlaylistChange(rekordbox, engine, "Made in Seabass", QStringList{QStringLiteral("rekordbox")})
+        , m_note(std::move(note))
+    {
+    }
+    std::vector<BackupTarget> filesToBackup(SaveContext &) const override { return {}; }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        const ChangeOutcome outcome = CreatePlaylistChange::apply(ctx);
+        std::error_code ec;
+        fs::remove(m_note, ec);
+        fs::create_directories(m_note / "in the way");
+        return outcome;
+    }
+
+private:
+    fs::path m_note;
 };
 
 void reportError(const SaveLoopResult &result, const char *what)
@@ -453,6 +478,27 @@ int main(int argc, char **argv)
         std::cout << "case 10 (a record that cannot be looked at: warned, not written over) OK\n";
     }
 #endif
+
+    // 10b. The record's own backup comes after the commit, and the stick
+    //      does not take the note of it: the save has landed and says so,
+    //      with a warning; the record stays as it was (#589).
+    {
+        const Planted p = plantedStick(fixture, "ledger_no_note", testing::FixtureSequence);
+        const fs::path note = infrastructure::backup::interruptedSaveNote(
+            pathToUtf8(pathFromUtf8(testing::stickRootOf(p.stick)) / "Seabass" / "backups"));
+        const SaveLoopResult saved = testing::saveChanges(
+            {std::make_shared<NoNoteAfterPlaylist>(p.stick.pioneerPath(), p.stick.enginePath(), note)},
+            p.stick.pioneerPath(), p.stick.enginePath());
+        reportError(saved, "save");
+        std::cout << "  warning: " << saved.warning.toStdString() << "\n";
+        assert(saved.error.isEmpty() && saved.appliedIds.size() == 1 && "the save stands");
+        assert(testing::pdbSequence(p.stick) > testing::FixtureSequence && "it moved export.pdb");
+        assert(saved.warning.contains(QStringLiteral("could not be moved on with this save")));
+        assert(!saved.warning.contains(QStringLiteral("did not go on")));
+        assert(testing::fileBytes(testing::baselineFileOf(p.stick)) == p.bytes && "the record is as it was");
+        fs::remove_all(note);
+        std::cout << "case 10b (no note for the record's own backup: warned, the save stands) OK\n";
+    }
 
     // 11. A record nothing vouches for (no log), and a save without Engine,
     //     which cannot compare the two: it records what it wrote and does

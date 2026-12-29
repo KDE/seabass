@@ -30,6 +30,8 @@
 #include "gui/edit/save_loop.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/sleep_inhibitor.hpp"
+#include "infrastructure/backup/interrupted_save.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 #include "engine_information_fixture.hpp"
@@ -452,6 +454,55 @@ int main()
         assert(result.backups[0].backupDir == pathToQString(root / "Seabass" / "backups"));
         assert(fs::exists(root / "Seabass" / "seabass.log"));
         std::cout << "case 5 (backupOnce dedups and feeds undo) OK\n";
+    }
+
+    // 5b. A change needs a second record and the stick does not take the
+    //     note of it: nothing of that change is written, what the change
+    //     before it wrote goes back, and the message says what to do (#589).
+    {
+        Log log;
+        CancellationToken token;
+        const fs::path earlier = pioneer / "rekordbox" / "earlier.dat";
+        const fs::path later = pioneer / "rekordbox" / "later.dat";
+        std::ofstream(earlier, std::ios::binary | std::ios::trunc) << "earlier";
+        std::ofstream(later, std::ios::binary | std::ios::trunc) << "later";
+        const fs::path note = seabass::infrastructure::backup::interruptedSaveNote(
+            pathToUtf8(root / "Seabass" / "backups"));
+        fs::remove(note);  // the loop alone leaves the one of the save above
+        const auto write = [](const fs::path &file) {
+            assert(seabass::infrastructure::writeFileDurablyAtomic(pathToUtf8(file), "written"));
+        };
+        const auto bytes = [](const fs::path &file) {
+            std::ifstream in(file, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(in), {});
+        };
+        bool laterWritten = false;
+        SaveContext ctx(token, noProgress, {}, rb, {});
+        std::vector<std::shared_ptr<PendingChange>> changes = {
+            std::make_shared<FakeChange>("a", Behavior::Ok, log, [&](SaveContext &c) {
+                c.backupOnce(pathToUtf8(earlier), "earlier");
+                write(earlier);
+            }),
+            std::make_shared<FakeChange>("b", Behavior::Ok, log, [&](SaveContext &c) {
+                assert(bytes(earlier) == "written");
+                fs::remove(note);
+                fs::create_directories(note / "in the way");  // a folder where the note has to go
+                c.backupOnce(pathToUtf8(later), "later");
+                laterWritten = true;
+                write(later);
+            }),
+        };
+        const auto result = runSaveLoop(changes, ctx);
+        std::cout << "  says: " << result.error.toStdString() << "\n";
+        assert(!laterWritten && result.failedId == "b" && result.appliedIds.isEmpty() && result.rolledBack);
+        assert(result.error.contains(QStringLiteral("could not be written to the stick"))
+               && result.error.contains(QStringLiteral("The save did not go on"))
+               && result.error.contains(QStringLiteral("then save again")));
+        assert(bytes(earlier) == "earlier" && bytes(later) == "later" && result.backups.empty());
+        fs::remove_all(note);
+        fs::remove(earlier);
+        fs::remove(later);
+        std::cout << "case 5b (no note for a second record: the save goes back) OK\n";
     }
 
     // 6. shared<T>() creates a per-save resource once and hands the same

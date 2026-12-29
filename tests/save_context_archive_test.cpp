@@ -18,6 +18,7 @@
 #include <cassert>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <set>
@@ -265,18 +266,45 @@ int main()
     }
 #endif
 
-    // Case 5: a note the stick will not take is said in the log, and the
-    // backup is still made.
+    // Case 5: a note the stick will not take stops the save before it
+    // writes what the record is of: cut off without it, no Undo would be
+    // offered (#589). The log says it too.
     {
         const fs::path stick = freshStick(scratch, "no-note");
         const fs::path rb = stick / "PIONEER" / "rekordbox";
         const fs::path note = seabass::infrastructure::backup::interruptedSaveNote(seabass::pathToUtf8(backupsOf(stick)));
         fs::create_directories(note / "in the way");  // a folder where the note has to go
         SaveContext ctx(CancellationToken(), noProgress, {}, seabass::gui::pathToQString(stick / "PIONEER"), QString());
-        assert(ctx.backupOnce(seabass::pathToUtf8(rb / "export.pdb"), "Cues"));
-        assert(recordIds(stick).size() == 2);  // the record, and the folder in the note's place
+        const auto thrownBy = [](const std::function<void()> &run) {
+            try {
+                run();
+            } catch (const std::exception &e) {
+                return std::string(e.what());
+            }
+            return std::string();
+        };
+        const std::string next = seabass::pathToUtf8(rb / "exportExt.pdb");
+        {
+            // The undo copy made before the first change: its record goes again.
+            SaveContext upfront(CancellationToken(), noProgress, {}, seabass::gui::pathToQString(stick / "PIONEER"),
+                                QString());
+            assert(!thrownBy([&] { upfront.backupAllNow({{next, "Cues"}}); }).empty());
+            assert(!upfront.hasBackup());
+            assert(recordIds(stick).size() == 1);  // the folder in the note's place
+        }
+        const std::string said = thrownBy([&] { ctx.backupOnce(seabass::pathToUtf8(rb / "export.pdb"), "Cues"); });
+        assert(said.find("Undo Last Save") != std::string::npos
+               && said.find("could not be written to the stick") != std::string::npos);
         assert(stickLog(stick).find("could not note the save in progress in") != std::string::npos);
-        std::cout << "case 5 (a note that cannot be written is logged, the backup stands) OK\n";
+        // Nor does the next file go into the same record without a note.
+        assert(thrownBy([&] { ctx.backupOnce(next, "Cues"); }) == said);
+        assert(thrownBy([&] { ctx.backupAllNow({{next, "Cues"}}); }) == said);
+        // The stick takes it again: noted, and backed up.
+        fs::remove_all(note);
+        assert(ctx.backupOnce(next, "Cues"));
+        assert(seabass::infrastructure::backup::interruptedSaveRecords(seabass::pathToUtf8(backupsOf(stick)))
+               == std::vector<std::string>{ctx.backupIdOf(next)});
+        std::cout << "case 5 (a note that cannot be written stops the save, and is logged) OK\n";
     }
 
     // Case 6: releasing space when the stick is tight takes an earlier
