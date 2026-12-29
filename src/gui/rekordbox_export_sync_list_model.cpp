@@ -1180,6 +1180,9 @@ RekordboxExportSyncListModel::OwnTick RekordboxExportSyncListModel::needsOwnTick
     if (std::holds_alternative<TrackToRemove>(*row.edit) || std::holds_alternative<PlaylistDelete>(*row.edit)) {
         return OwnTick::TakesOut;
     }
+    if (const auto *tag = std::get_if<domain::TagEdit>(&*row.edit)) {
+        return domain::tagTakesOut(*tag) ? OwnTick::TakesOut : OwnTick::No;
+    }
     // By what is written, not by the reason: a cue row has one for all the
     // changes of its track.
     if (const auto *cues = std::get_if<CueEdit>(&*row.edit)) {

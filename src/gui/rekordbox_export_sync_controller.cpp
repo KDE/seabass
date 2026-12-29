@@ -1328,13 +1328,14 @@ RecordPlan recordPlanOf(const std::vector<Row> &rows, const RekordboxExportSyncA
 // applied nor declined: a record that could not say who changed what still
 // cannot (RekordboxBaseline::authorUnknown). Not cues and analysis, whose
 // writes a record has always had, and not the one question about the
-// genres nothing recorded (#368): left open it is asked again, and says
-// nothing about who changed what else.
+// genres nothing recorded (#368) or a My Tag (#369), which has a record of
+// its own: left open it is asked again, and says nothing about who changed
+// what else.
 bool leavesOpen(const std::vector<Row> &rows, const RecordPlan &record)
 {
     const auto open = [&](const std::string &key) {
         return key.rfind("cue:", 0) != 0 && key.rfind("analysis:", 0) != 0 && key != domain::UnrecordedGenresItemKey
-            && !record.applied.count(key) && !record.declined.count(key);
+            && !domain::isTagItemKey(key) && !record.applied.count(key) && !record.declined.count(key);
     };
     // That question's answers carry their tracks' own keys.
     std::set<int> genreQuestions;
