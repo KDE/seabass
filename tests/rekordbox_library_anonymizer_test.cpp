@@ -1079,6 +1079,76 @@ int main()
         std::cout << "case 21 (a linked file inside the library is not copied into the export) OK\n";
     }
 
+    // A colour renamed in rekordbox and a word typed as a key are the
+    // person's own too (#598), and what a removed key left behind its
+    // table's last row. The usual names stay. The number each track has in
+    // rekordbox's own database ties the exports of one library together: it
+    // becomes the track's id, and a track that had none still has none.
+    {
+        using namespace seabass::infrastructure::rekordbox;
+        const fs::path real = seabass::pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "anonymized_library"
+            / "rekordbox" / "rekordbox" / "export.pdb";
+        std::string bytes;
+        {
+            std::ifstream in(real, std::ios::binary);
+            bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
+        const auto swap = [&bytes](const std::string &from, const std::string &to) {
+            const std::size_t at = bytes.find(from);
+            assert(from.size() == to.size() && at != std::string::npos && bytes.find(from, at + 1) == std::string::npos);
+            bytes.replace(at, to.size(), to);
+            return at;
+        };
+        swap("\x0f" "Orange", "\x0f" "Sunset");
+        swap("\x09" "Red", "\x09" "Zoe");
+        swap("\x09" "Abm", "\x09" "Zed");
+        const std::size_t lastKey = swap("\x09" "10A", "\x09" "10A");
+        const std::string leftover = "Leftoverword";
+        assert(bytes.substr(lastKey + 40, leftover.size()) == std::string(leftover.size(), '\0'));
+        bytes.replace(lastKey + 40, leftover.size(), leftover);
+
+        const auto before = trackLibraryNumbers(bytes);
+        assert(before.size() > 2 && before[0].number != 0 && before[0].number != before[0].trackId);
+        writeU32LE(bytes, before[1].at, 0);
+
+        const fs::path src = root / "own-words-source";
+        const fs::path dst = root / "own-words-dest";
+        writeFile(src / "rekordbox" / "export.pdb", bytes);
+        const std::vector<std::string> planted = {"key.name", "color.name", "track.masterContentId"};
+        assert(exportPdbFieldsWithOtherTexts(seabass::pathToUtf8(src / "rekordbox" / "export.pdb")) == planted);
+
+        const auto result = anonymizeRekordboxLibrary(seabass::pathToUtf8(src), seabass::pathToUtf8(dst));
+        assert(result.errorMessage.empty() && result.rowsNotAnonymized.empty());
+        const fs::path exported = dst / "rekordbox" / "export.pdb";
+        std::string after;
+        {
+            std::ifstream in(exported, std::ios::binary);
+            after.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
+        for (const std::string &word : {std::string("Sunset"), std::string("\x09" "Zoe"), std::string("\x09" "Zed"), leftover}) {
+            assert(after.find(word) == std::string::npos && "a word of the person's own is gone");
+        }
+        int keys = 0;
+        int colours = 0;
+        int replaced = 0;
+        for (const KeyOrColourName &row : keyAndColourNames(after)) {
+            assert(row.name.has_value());
+            ++(row.isKey ? keys : colours);
+            const bool ours = row.name->rfind(row.isKey ? "Key" : "Col", 0) == 0;
+            replaced += ours ? 1 : 0;
+        }
+        assert(keys == 31 && colours == 8 && "no row is lost");
+        assert(replaced == 3 && "the usual names stay as they are");
+        const auto numbers = trackLibraryNumbers(after);
+        assert(numbers.size() == before.size());
+        for (std::size_t i = 0; i < numbers.size(); ++i) {
+            assert(numbers[i].trackId == before[i].trackId);
+            assert(numbers[i].number == (i == 1 ? 0 : numbers[i].trackId));
+        }
+        assert(exportPdbFieldsWithOtherTexts(seabass::pathToUtf8(exported)).empty());
+        std::cout << "case 22 (own key and colour names, and rekordbox's own track numbers, are replaced) OK\n";
+    }
+
     std::cout << "all cases passed\n";
     return 0;
 }

@@ -133,4 +133,10 @@ RekordboxAnonymizationResult anonymizeRekordboxLibrary(
     bool keepWaveforms = false,
     application::ProgressReporter &reporter = application::NullProgressReporter::instance());
 
+// What an export.pdb still holds that the above should have replaced:
+// "key.name" and "color.name" for a name that is neither usual nor one of
+// ours, "track.masterContentId" for a track's number in rekordbox's own
+// database (#598). Throws when the file cannot be read.
+std::vector<std::string> exportPdbFieldsWithOtherTexts(const std::string &exportPdbPath);
+
 }  // namespace seabass::infrastructure::rekordbox

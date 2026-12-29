@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -209,6 +210,27 @@ std::vector<std::string> analysisFileSetKeys(const std::string &analyzePath);
 // Anonymized fixtures carry none of this: the anonymizer zeroes the heap
 // these bodies live in. Throws if export.pdb cannot be read.
 std::vector<std::string> deletedTrackFilePaths(const std::string &pioneerRoot);
+
+// One present row of export.pdb's key or colour table. `name` is not there
+// when it could not be read.
+struct KeyOrColourName
+{
+    bool isKey = false;
+    std::size_t rowAt = 0;  // where the row begins in the file
+    std::optional<std::string> name;
+};
+std::vector<KeyOrColourName> keyAndColourNames(const std::string &exportPdbBytes);
+
+// The number each present track of export.pdb has in rekordbox's own
+// database (masterContentId), 0 for one Seabass added: where it stands, and
+// the id of the track. Both throw on bytes that do not parse.
+struct TrackLibraryNumber
+{
+    std::size_t at = 0;
+    std::uint32_t number = 0;
+    std::uint32_t trackId = 0;
+};
+std::vector<TrackLibraryNumber> trackLibraryNumbers(const std::string &exportPdbBytes);
 
 // Looks up a single track's ANLZ .EXT path by its export.pdb track id.
 // Returns nullopt if no track with that id exists, or it has no

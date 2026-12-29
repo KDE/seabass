@@ -64,13 +64,15 @@ const std::vector<std::string> knownDirtyFixtureFiles = {
     "rekordbox/rekordbox/export.pdb",
 };
 
-// And the two databases of that export have texts and ids today's
-// anonymizer takes out (#598): the library's own id, the names of the
-// overview folders after it, tags, comments and an ISRC.
+// And the databases of that export have texts and ids today's anonymizer
+// takes out (#598): the library's own id, the names of the overview folders
+// after it, tags, comments, an ISRC, and in export.pdb the numbers its
+// tracks have in rekordbox's own database.
 const std::vector<std::string> knownKeptTexts = {
     "engine/Database2/m.db still holds what",
     "engine/Database2/OverviewData still holds what",
     "rekordbox/rekordbox/exportLibrary.db still holds what",
+    "rekordbox/rekordbox/export.pdb still holds what",
 };
 
 // Problems other than the known baseline, which are the ones a case is
@@ -342,6 +344,23 @@ int main(int argc, char **argv)
         });
         assert(mentions(unread, "exportLibrary.db could not be looked through"));
         assert(!mentions(unread, pathToUtf8(root)) && "nor the folder it is in");
+        // A key and a colour in export.pdb the same way.
+        const auto inExportPdb = [&](const std::string &usual, const std::string &own) {
+            return problemsWith(pdb, [&] {
+                std::string bytes;
+                {
+                    std::ifstream in(pdb, std::ios::binary);
+                    bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+                }
+                const std::size_t at = bytes.find(usual);
+                assert(at != std::string::npos && usual.size() == own.size());
+                bytes.replace(at, own.size(), own);
+                std::ofstream(pdb, std::ios::binary | std::ios::trunc) << bytes;
+            });
+        };
+        assert(mentions(inExportPdb("\x09" "Abm", "\x09" "Zed"), "key.name"));
+        assert(mentions(inExportPdb("\x0f" "Orange", "\x0f" "Sunset"), "color.name"));
+        assert(!mentions(inExportPdb("\x0f" "Orange", "\x0f" "Colour"), "color.name") && "as the anonymizer cuts it");
         std::cout << "case 3i (a text in a column that may hold none is refused, the column named) OK\n";
     }
 
