@@ -114,6 +114,13 @@ void moveTime(const fs::path &file, std::chrono::seconds by)
 // As a player stores a pad: in place, same size, another time.
 void rewriteInPlace(const fs::path &file)
 {
+    // The sticks here may share the fixture's analysis files (hard links,
+    // fixture_copy.hpp). A case that comes within two seconds of the one
+    // before would find the time that one gave the file, and no change.
+    fs::path own = file;
+    own += ".own";
+    fs::copy_file(file, own);
+    fs::rename(own, file);
     std::fstream io(file, std::ios::binary | std::ios::in | std::ios::out);
     io.seekg(-1, std::ios::end);
     const char last = static_cast<char>(io.get());
