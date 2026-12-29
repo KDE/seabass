@@ -514,7 +514,7 @@ std::string stickLabelForArtwork(const std::string &stickRoot)
 }
 
 int relabelImportedArtworkLinks(const std::string &databaseFile, const std::string &oldLabel,
-                                const std::string &newLabel, std::string *error)
+                                const std::string &newLabel, std::string *error, const std::set<std::string> &leave)
 {
     if (!isMountableLabel(oldLabel) || !isMountableLabel(newLabel)) {
         *error = "a cover link can only be renamed from one stick name to another, not from \"" + oldLabel
@@ -549,8 +549,8 @@ int relabelImportedArtworkLinks(const std::string &databaseFile, const std::stri
     int renamed = 0;
     for (const LinkRow &row : rows) {
         const auto at = mountedLabelIn(row.hash);
-        if (row.hash.compare(at->first, at->second, newLabel) == 0) {
-            continue;  // already spelled the new name
+        if (leave.count(row.hash) != 0 || row.hash.compare(at->first, at->second, newLabel) == 0) {
+            continue;  // or already spelled the new name
         }
         const std::string hash = row.hash.substr(0, at->first) + newLabel + row.hash.substr(at->first + at->second);
         sqlite3_reset(update);
@@ -1482,7 +1482,7 @@ bool tracksOnLinksTo(sqlite3 *handle, const std::string &label, std::vector<std:
 
 LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPath, const std::string &oldLabel,
                                              const std::string &newLabel, std::uint64_t freeBytes,
-                                             std::uint64_t marginBytes)
+                                             std::uint64_t marginBytes, const SourceHasPicture &sourceHasPicture)
 {
     LabelProofArtwork result;
     const std::string db = pathToUtf8(databaseFile(engineLibraryPath));
@@ -1510,6 +1510,8 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
     // that is not a link to the old label.
     std::vector<ArtworkEntry> entries;
     std::set<std::string> images;
+    // Links whose number has a picture here that is not the source's (#641).
+    std::set<std::string> notTheSources;
     for (const auto &[trackId, reference] : linked) {
         ArtworkEntry entry;
         entry.trackId = trackId;
@@ -1517,12 +1519,21 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
         entry.reference = reference;
         entry.imageOnStick = imageOnStickFor(reference, stickRoot);
         std::error_code ec;
-        if (entry.imageOnStick.empty() || !fs::is_regular_file(pathFromUtf8(entry.imageOnStick), ec)
-            || !isImageARepairCanName(pathFromUtf8(entry.imageOnStick))) {
+        if (entry.imageOnStick.empty() || !fs::is_regular_file(pathFromUtf8(entry.imageOnStick), ec)) {
             continue;  // renamed below, the one thing left that a player can follow
         }
+        const std::uintmax_t size = fs::file_size(pathFromUtf8(entry.imageOnStick), ec);
+        if (ec || !sourceHasPicture
+            || !sourceHasPicture(pathToGenericUtf8(pathFromUtf8(entry.imageOnStick).lexically_relative(pathFromUtf8(stickRoot))),
+                                 size)) {
+            notTheSources.insert(reference);
+            continue;
+        }
+        if (!isImageARepairCanName(pathFromUtf8(entry.imageOnStick))) {
+            continue;  // renamed below, as one whose picture is not here
+        }
         if (images.insert(entry.imageOnStick).second) {
-            result.bytesNeeded += fs::file_size(pathFromUtf8(entry.imageOnStick), ec);
+            result.bytesNeeded += size;
         }
         entries.push_back(std::move(entry));
     }
@@ -1555,11 +1566,15 @@ LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPat
         }
     }
     // Every link row, also the ones no track points at any more: a
-    // library that names the old stick nowhere.
-    if (relabelImportedArtworkLinks(db, oldLabel, newLabel, &result.error) < 0) {
+    // library that names the old stick nowhere, except where the number has
+    // another picture here.
+    if (relabelImportedArtworkLinks(db, oldLabel, newLabel, &result.error, notTheSources) < 0) {
         return result;
     }
-    result.renamed = static_cast<int>(left.size());
+    result.otherPicture = static_cast<int>(std::count_if(left.begin(), left.end(), [&](const auto &link) {
+        return notTheSources.count(link.second) != 0;
+    }));
+    result.renamed = static_cast<int>(left.size()) - result.otherPicture;
     return result;
 }
 

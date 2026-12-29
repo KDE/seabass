@@ -1258,6 +1258,25 @@ int main()
         assert(isStoredCoverFile(f.target, coverOf(f.target, tracks[1])));
         assert(coverOf(f.target, tracks[2]).hash == "image://fileart//media/C/PIONEER/Artwork/00001/cover2.jpg");
 
+        // A picture with that number on the drive that is not the backup's:
+        // the drive's own rekordbox library has it (#641). Not copied, and
+        // the link not renamed to it either.
+        Fixture p("labelproof-other-picture");
+        const std::vector<std::int64_t> own = plantPlayerCoverLinks(p.stick, "STICK", 3, 2);
+        assert(BackupStick::execute(p.backup).status == BackupOutcomeStatus::Complete);
+        writeFile(p.target / "PIONEER" / "Artwork" / "00001" / "cover2.jpg",
+                  std::string("\xFF\xD8\xFF", 3) + "ANOTHER SONG", 1'700'000'200);
+        options = p.restore;
+        options.targetLabel = "C";
+        summary = RestoreStickBackup::execute(options);
+        assert(summary.coversCopied == 2 && summary.coverLinksRenamed == 0 && summary.coverLinksUnknown == 1);
+        assert(coverLinksSentence(summary)
+               == "2 covers copied into the Engine library, 0 renamed to C. 1 cover was left as before, because nothing on "
+                  "this drive says which picture belongs to the song. Library Health > Cover Art looks for them in "
+                  "rekordbox's own list and in the songs themselves.");
+        assert(isStoredCoverFile(p.target, coverOf(p.target, own[0])));
+        assert(coverOf(p.target, own[2]).hash == "image://fileart//media/STICK/PIONEER/Artwork/00001/cover2.jpg");
+
         // A restore onto a target whose library is already the backup's,
         // byte for byte (one restored before this was done, as WS_NEW
         // was): nothing to write, and the covers are still made

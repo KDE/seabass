@@ -252,7 +252,8 @@ int main()
 
     // 5. Label-proof: on a stick called C, the links to A whose image
     //    is here become stored covers; the one whose image is gone is
-    //    renamed; nothing else moves. Without room, nothing is copied
+    //    renamed, and one whose number has a picture here that is not A's
+    //    stays (#641); nothing else moves. Without room, nothing is copied
     //    and every link is renamed.
     for (const bool room : {true, false}) {
         const fs::path stick = root / (room ? "proof" : "noroom") / "C";
@@ -260,7 +261,7 @@ int main()
         fs::copy(pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "anonymized_library" / "engine",
                  stick / "Engine Library", fs::copy_options::recursive);
         const fs::path proofDb = stick / "Engine Library" / "Database2" / "m.db";
-        std::int64_t withImage1 = 0, withImage2 = 0, without = 0;
+        std::int64_t withImage1 = 0, withImage2 = 0, without = 0, notOurs = 0;
         {
             sqlite3 *handle = nullptr;
             assert(sqlite3_open(pathToUtf8(proofDb).c_str(), &handle) == SQLITE_OK);
@@ -270,21 +271,27 @@ int main()
             exec(handle, "UPDATE Track SET albumArtId = " + std::to_string(withImage1) + " WHERE id = 1;");
             exec(handle, "UPDATE Track SET albumArtId = " + std::to_string(withImage2) + " WHERE id = 2;");
             exec(handle, "UPDATE Track SET albumArtId = " + std::to_string(without) + " WHERE id = 3;");
+            notOurs = plant(handle, "image://fileart//media/A/PIONEER/Artwork/00001/theirs.jpg", true);
+            exec(handle, "UPDATE Track SET albumArtId = " + std::to_string(notOurs) + " WHERE id = 5;");
             sqlite3_close(handle);
         }
-        for (const char *name : {"one.jpg", "two.jpg"}) {
+        for (const char *name : {"one.jpg", "two.jpg", "theirs.jpg"}) {
             const fs::path image = stick / "PIONEER" / "Artwork" / "00001" / name;
             fs::create_directories(image.parent_path());
             std::ofstream(image, std::ios::binary) << "\xFF\xD8\xFF" << name;
         }
         const std::map<std::int64_t, Row> rowsBefore = albumArt(proofDb);
+        const auto sourceHas = [](const std::string &picture, std::uint64_t size) {
+            return size == 3 + 7
+                && (picture == "PIONEER/Artwork/00001/one.jpg" || picture == "PIONEER/Artwork/00001/two.jpg");
+        };
         const LabelProofArtwork proof = makeArtworkLinksLabelProof(pathToUtf8(stick / "Engine Library"), "A", "C",
-                                                                   room ? 0 : 80, room ? 0 : 64);
+                                                                   room ? 0 : 80, room ? 0 : 64, sourceHas);
         if (!proof.error.empty()) {
             std::cerr << proof.error << "\n";
         }
         assert(proof.error.empty());
-        assert(proof.linkedTracks == 3);
+        assert(proof.linkedTracks == 4 && proof.otherPicture == 1);
         assert(proof.bytesNeeded == 2 * (3 + 7));
         assert(proof.noRoom == !room);
         assert(proof.copied == (room ? 2 : 0));
@@ -317,9 +324,9 @@ int main()
             assert(artOf(1) == withImage1 && artOf(2) == withImage2);
             assert(!fs::exists(stick / "Engine Library" / "Artwork") || fs::is_empty(stick / "Engine Library" / "Artwork"));
         }
-        assert(artOf(3) == without);
+        assert(artOf(3) == without && artOf(5) == notOurs);
         assert(rowsAfter.at(without).hash == "image://fileart//media/C/PIONEER/Artwork/00001/gone.jpg");
-        assert(countImportedArtworkLinks(pathToUtf8(proofDb), "A", &error) == 0 && "no row names A any more");
+        assert(countImportedArtworkLinks(pathToUtf8(proofDb), "A", &error) == 1 && "only the one with another picture here");
         for (const auto &[id, row] : rowsBefore) {
             if (id != withImage1 && id != withImage2 && id != without) {
                 assert(rowsAfter.at(id) == row && "the library's other rows are untouched");

@@ -1135,7 +1135,12 @@ std::string coverLinksSentence(const RestoreSummary &summary)
         return {};
     }
     return std::to_string(summary.coversCopied) + " covers copied into the Engine library, "
-           + std::to_string(summary.coverLinksRenamed) + " renamed to " + summary.coverLinksLabel + ".";
+           + std::to_string(summary.coverLinksRenamed) + " renamed to " + summary.coverLinksLabel + "."
+           + (summary.coverLinksUnknown == 0 ? std::string()
+              : (summary.coverLinksUnknown == 1 ? std::string(" 1 cover was")
+                                                : " " + std::to_string(summary.coverLinksUnknown) + " covers were")
+                  + " left as before, because nothing on this drive says which picture belongs to the song. Library Health > "
+                    "Cover Art looks for them in rekordbox's own list and in the songs themselves.");
 }
 
 std::string extrasStayReason(const BackupManifest &manifest)
@@ -2237,9 +2242,27 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
         // Still writing, as far as the steps a page shows go: a write,
         // and one that only some restores make.
         report(RestoreProgress::Phase::Writing);
+        // The backup's own pictures, looked up by name and size: on a drive
+        // that had a rekordbox library of its own, one the backup does not
+        // hold is that library's (#641). Without case, as FAT has names.
+        const auto lowered = [](std::string name) {
+            std::transform(name.begin(), name.end(), name.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            return name;
+        };
+        std::map<std::string, std::uint64_t> pictures;
+        for (const ManifestRow &row : opened.manifest->rows) {
+            if (std::string name = lowered(row.path); row.kind == ManifestRow::Kind::File && name.starts_with("pioneer/artwork/")) {
+                pictures.emplace(std::move(name), row.size);
+            }
+        }
+        const auto backupHas = [&](const std::string &name, std::uint64_t size) {
+            const auto picture = pictures.find(lowered(name));
+            return picture != pictures.end() && picture->second == size;
+        };
         const engine::LabelProofArtwork proof = engine::makeArtworkLinksLabelProof(
             seabass::pathToUtf8(targetDatabase.parent_path().parent_path()), opened.manifest->stickLabel,
-            options.targetLabel, freeBytesAtTarget(), options.freeSpaceMarginBytes);
+            options.targetLabel, freeBytesAtTarget(), options.freeSpaceMarginBytes, backupHas);
         if (!proof.error.empty()) {
             summary.warnings.push_back("the Engine library's covers still depend on the name "
                                        + opened.manifest->stickLabel + ": " + proof.error);
@@ -2259,6 +2282,7 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
             }
             summary.coversCopied = proof.copied;
             summary.coverLinksRenamed = proof.renamed;
+            summary.coverLinksUnknown = proof.otherPicture;
             summary.coverLinksLabel = options.targetLabel;
             if (proof.noRoom) {
                 summary.warnings.push_back(

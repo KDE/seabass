@@ -250,6 +250,9 @@ struct RestoreSummary
     // could not be copied. coverLinksLabel is empty when nothing was done.
     int coversCopied = 0;
     int coverLinksRenamed = 0;
+    // And the ones left as they are, because this drive has a picture under
+    // their number that is not the backup's (#641).
+    int coverLinksUnknown = 0;
     std::string coverLinksLabel;
 };
 

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -284,11 +285,11 @@ std::string stickLabelForArtwork(const std::string &stickRoot);
 // Engine's import writes these as blobs holding text, and a blob stays a
 // blob. Rows holding an image, rows naming a file by hash, and links to
 // any other label are not touched; neither is a row already spelled
-// `newLabel`. Returns how many rows were rewritten, or -1 with *error
+// `newLabel`, nor one in `leave`. Returns how many rows were rewritten, or -1 with *error
 // set (error must not be null). A database that is not there is an
 // error, never created.
 int relabelImportedArtworkLinks(const std::string &databaseFile, const std::string &oldLabel,
-                                const std::string &newLabel, std::string *error);
+                                const std::string &newLabel, std::string *error, const std::set<std::string> &leave = {});
 
 // What making a library's player links label-proof did.
 struct LabelProofArtwork
@@ -300,6 +301,10 @@ struct LabelProofArtwork
     // And the ones still on a link, renamed to the new label: the image
     // was not on the stick, was no image, or there was no room.
     int renamed = 0;
+    // And the ones left on it because the picture this stick has under
+    // their number is not the source's (#641): renamed, the link would show
+    // another song's cover.
+    int otherPicture = 0;
     // What the images to copy take up, and whether the stick lacked it,
     // in which case nothing was copied and every link was renamed.
     std::uint64_t bytesNeeded = 0;
@@ -310,9 +315,16 @@ struct LabelProofArtwork
     std::string error;
 };
 
+// Whether the stick a library was backed up from had this picture
+// ("PIONEER/Artwork/00001/a5_m.jpg", from the stick's root) of this size, so
+// that the one here is that one. rekordbox numbers pictures per export, and
+// a stick restored onto can have its own under the same numbers. Unset: not
+// known, so nothing is copied.
+using SourceHasPicture = std::function<bool(const std::string &relativePath, std::uint64_t size)>;
+
 // For a library put on a stick whose label is not the one its player
 // links name (a restore or a clone onto a stick called something else):
-// every track on a link to `oldLabel` whose image this stick holds gets it
+// every track on a link to `oldLabel` whose image, the source's own, this stick holds gets it
 // copied into the library's own storage by repairArtwork(), so the cover
 // no longer depends on any label. Only those tracks are handed to the
 // repair; no other row is looked at. What cannot be copied, and every
@@ -323,7 +335,7 @@ struct LabelProofArtwork
 // own m.db, the copy first.
 LabelProofArtwork makeArtworkLinksLabelProof(const std::string &engineLibraryPath, const std::string &oldLabel,
                                              const std::string &newLabel, std::uint64_t freeBytes,
-                                             std::uint64_t marginBytes);
+                                             std::uint64_t marginBytes, const SourceHasPicture &sourceHasPicture);
 
 // How many AlbumArt rows are such links to `label`, read-only. -1 with
 // *error set when the database cannot be read (error must not be null).
