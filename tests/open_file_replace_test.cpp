@@ -1273,6 +1273,46 @@ int main()
             check(stamp.mayBeWritten() == !old && since == (old ? ContentStamp::Since::Same : ContentStamp::Since::CannotTell),
                   what + (old ? ": not in doubt" : ": in doubt"));
         }
+        // The same for a database a failed save puts back: what it holds once
+        // it is let go of is put over only where the caller knows it (#543).
+        for (const bool known : {true, false}) {
+            const Stick stick("held_as_it_is_put_back");
+            const fs::file_time_type time = std::chrono::floor<std::chrono::seconds>(fs::file_time_type::clock::now());
+            infrastructure::fileTimeHooksForTesting() = {[&](const fs::path &path, fs::file_time_type real) {
+                return path == stick.db ? time : real;
+            }, {}};
+            bool open = true;
+            const auto has = [&](const std::string &path) { return open && pathFromUtf8(path) == stick.db; };
+            infrastructure::whoHasOpenForTesting() = [&](const std::string &path) -> std::optional<infrastructure::FileHolders> {
+                using infrastructure::FileHolders;
+                return has(path) ? FileHolders{FileHolders::Answer::Others, {{4242, "Engine DJ"}}} : FileHolders{FileHolders::Answer::Nobody, {}};
+            };
+            infrastructure::fileIsUnreadableForTesting() = has;
+            infrastructure::DatabasePutBack back;
+            back.target = stick.db;
+            back.stickGone = [] { return false; };
+            int asked = 0;
+            back.known = [&](const std::string &) {
+                ++asked;
+                return std::optional<bool>(known);
+            };
+            // Asked right after the first look, which found it held.
+            back.asLastSeen = [&](std::string &) {
+                open = false;
+                return true;
+            };
+            std::string failure;
+            std::function<MayReplace()> stillSame;
+            const auto prepared = infrastructure::settleForPutBack(back, failure, stillSame);
+            const MayReplace may = stillSame();
+            infrastructure::fileIsUnreadableForTesting() = nullptr;
+            infrastructure::whoHasOpenForTesting() = nullptr;
+            infrastructure::fileTimeHooksForTesting() = {};
+            const std::string what = std::string("held as it is to be put back, what it holds ") + (known ? "known" : "not known");
+            check(prepared == infrastructure::PutBackPrepared::Ready && !open, what + ": the precondition: let go of after the first look");
+            check(may == (known ? MayReplace::Yes : MayReplace::CannotTell), what + (known ? ": it is put back" : ": nothing is put over it"));
+            check(asked > 0, what + ": the caller was asked");
+        }
         for (const When when : {When::AfterALook, When::BeforeAQuestion}) {
             const Stick stick("let_go_between_stamp");
             const std::string theirs = oneByteOther(stick);
