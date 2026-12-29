@@ -11,6 +11,7 @@
 #include <limits>
 #include <filesystem>
 #include <set>
+#include <system_error>
 
 #include "application/path_key.hpp"
 #include "gui/edit/changes/kept_analysis_save.hpp"
