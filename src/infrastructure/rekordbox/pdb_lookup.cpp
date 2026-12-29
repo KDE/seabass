@@ -416,6 +416,50 @@ std::optional<std::string> textIfReadable(Pdb::device_sql_string_t *text)
 
 }  // namespace
 
+std::vector<ListedName> listedNames(const std::string &exportPdbBytes)
+{
+    const auto listOf = [](Pdb::page_type_t type) -> std::optional<ListedName::List> {
+        switch (type) {
+        case Pdb::PAGE_TYPE_ARTISTS:
+            return ListedName::List::Artist;
+        case Pdb::PAGE_TYPE_ALBUMS:
+            return ListedName::List::Album;
+        case Pdb::PAGE_TYPE_GENRES:
+            return ListedName::List::Genre;
+        case Pdb::PAGE_TYPE_LABELS:
+            return ListedName::List::Label;
+        case Pdb::PAGE_TYPE_PLAYLIST_TREE:
+            return ListedName::List::Playlist;
+        default:
+            return std::nullopt;
+        }
+    };
+    std::vector<ListedName> names;
+    forEachPresentRow(
+        exportPdbBytes, [&](Pdb::page_type_t type) { return listOf(type).has_value(); },
+        [&](Pdb::page_type_t type, Pdb::row_ref_t &row, std::size_t, std::size_t) {
+            ListedName found;
+            found.list = *listOf(type);
+            try {
+                if (auto *artist = dynamic_cast<Pdb::artist_row_t *>(row.body())) {
+                    found.name = textIfReadable(artist->name());
+                } else if (auto *album = dynamic_cast<Pdb::album_row_t *>(row.body())) {
+                    found.name = textIfReadable(album->name());
+                } else if (auto *genre = dynamic_cast<Pdb::genre_row_t *>(row.body())) {
+                    found.name = textIfReadable(genre->name());
+                } else if (auto *label = dynamic_cast<Pdb::label_row_t *>(row.body())) {
+                    found.name = textIfReadable(label->name());
+                } else if (auto *playlist = dynamic_cast<Pdb::playlist_tree_row_t *>(row.body())) {
+                    found.name = textIfReadable(playlist->name());
+                }
+            } catch (const std::exception &) {
+                found.name.reset();
+            }
+            names.push_back(found);
+        });
+    return names;
+}
+
 std::vector<ExportRecordText> exportRecordTexts(const std::string &exportPdbBytes)
 {
     constexpr std::uint16_t RowSubtype = 0x0280;

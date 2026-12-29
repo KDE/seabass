@@ -47,6 +47,8 @@ bool isUsualHistoryName(const std::string &name);
 bool isReplacedKeyName(const std::string &name);
 bool isReplacedColourName(const std::string &name);
 bool isReplacedHistoryName(const std::string &name);
+// The same for any other name there: `word` and a number, cut.
+bool isNumberedAndCut(const std::string &text, const std::string &word);
 
 // "table.column" of every column with a text in it that may not stay.
 std::vector<std::string> columnsWithOtherTexts(LibraryDatabase kind, const LibraryDatabaseAccess &database);

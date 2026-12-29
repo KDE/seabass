@@ -74,17 +74,6 @@ bool isNumbered(const std::string &text, std::string_view word)
                        [](char c) { return c >= '0' && c <= '9'; });
 }
 
-// "Key 012" as far as it fitted where it was written: "Key 0", "Key", "K".
-bool isNumberedAndCut(const std::string &text, const std::string &word)
-{
-    if (text.size() <= word.size()) {
-        return !text.empty() && word.compare(0, text.size(), text) == 0;
-    }
-    return text.compare(0, word.size() + 1, word + " ") == 0
-        && std::all_of(text.begin() + static_cast<std::ptrdiff_t>(word.size()) + 1, text.end(),
-                       [](char c) { return c >= '0' && c <= '9'; });
-}
-
 bool isTitle(const std::string &text) { return isHashed(text, "Track"); }
 bool isComment(const std::string &text) { return isHashed(text, "Comment"); }
 bool isTrackAlbum(const std::string &text) { return isHashed(text, "Album"); }
@@ -356,6 +345,16 @@ bool isUsualHistoryName(const std::string &name)
 {
     static const std::regex form("HISTORY [0-9]{3,}");
     return name.empty() || std::regex_match(name, form);
+}
+// "Key 012" as far as it fitted where it was written: "Key 0", "Key", "K".
+bool isNumberedAndCut(const std::string &text, const std::string &word)
+{
+    if (text.size() <= word.size()) {
+        return !text.empty() && word.compare(0, text.size(), text) == 0;
+    }
+    return text.compare(0, word.size() + 1, word + " ") == 0
+        && std::all_of(text.begin() + static_cast<std::ptrdiff_t>(word.size()) + 1, text.end(),
+                       [](char c) { return c >= '0' && c <= '9'; });
 }
 bool isReplacedKeyName(const std::string &name) { return isNumberedAndCut(name, "Key"); }
 bool isReplacedColourName(const std::string &name) { return isNumberedAndCut(name, "Colour"); }

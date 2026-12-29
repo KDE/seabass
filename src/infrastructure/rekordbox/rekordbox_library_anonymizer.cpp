@@ -1019,6 +1019,25 @@ std::vector<std::string> exportPdbFieldsWithOtherTexts(const std::string &export
             break;
         }
     }
+    struct NameList
+    {
+        ListedName::List list;
+        const char *word;  // what the anonymizer calls everything in it
+        const char *field;
+        bool other = false;
+    };
+    NameList lists[] = {{ListedName::List::Artist, "Artist", "artist.name"},
+                        {ListedName::List::Album, "Album", "album.name"},
+                        {ListedName::List::Genre, "Genre", "genre.name"},
+                        {ListedName::List::Label, "Label", "label.name"},
+                        {ListedName::List::Playlist, "Playlist", "playlist.name"}};
+    for (const ListedName &row : listedNames(bytes)) {
+        for (NameList &list : lists) {
+            if (list.list == row.list && !(row.name && (row.name->empty() || isNumberedAndCut(*row.name, list.word)))) {
+                list.other = true;
+            }
+        }
+    }
     const std::vector<TrackLibraryNumber> numbers = trackLibraryNumbers(bytes);
     const std::vector<ExportRecordText> records = exportRecordTexts(bytes);
     std::vector<std::string> found;
@@ -1033,6 +1052,11 @@ std::vector<std::string> exportPdbFieldsWithOtherTexts(const std::string &export
     }
     if (history) {
         found.push_back("history.name");
+    }
+    for (const NameList &list : lists) {
+        if (list.other) {
+            found.push_back(list.field);
+        }
     }
     if (std::any_of(numbers.begin(), numbers.end(),
                     [](const TrackLibraryNumber &track) { return track.number != 0 && track.number != track.trackId; })) {

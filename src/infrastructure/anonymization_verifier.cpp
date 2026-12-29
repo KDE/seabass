@@ -399,6 +399,15 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
         }
         return relative == "." ? std::string("the export root") : pathToGenericUtf8(relative);
     };
+    // Without what was thrown: it can name the folder this is in. Once a file,
+    // whichever check met it first.
+    const auto failUnread = [&](const fs::path &file) {
+        const std::string what = shownPath(file) + " could not be looked through for names, so nobody can say what it still "
+            "holds. Make the export again. If it says so again, please report it.";
+        if (std::find(result.problems.begin(), result.problems.end(), what) == result.problems.end()) {
+            fail(what);
+        }
+    };
 
     // Names the line and not the path: this report is pasted too.
     const auto checkManifest = [&](const fs::path &path) {
@@ -504,8 +513,8 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
                         fail(shownPath(tagPdb) + " may still hold the number of the rekordbox database it came from: "
                              + "it has a row of an unknown kind where that number stands");
                     }
-                } catch (const std::exception &e) {
-                    warn("could not look for the database number in " + shownPath(tagPdb) + ": " + e.what());
+                } catch (const std::exception &) {
+                    failUnread(tagPdb);
                 }
             }
             const fs::path mirror = catalog / "exportLibrary.db";
@@ -514,8 +523,8 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
                     if (!isNeutralDatabaseNumber(onelibrary::oneLibraryTagDatabaseNumber(pathToUtf8(mirror)))) {
                         fail(shownPath(mirror) + stillHolds);
                     }
-                } catch (const std::exception &e) {
-                    warn("could not look for the database number in " + shownPath(mirror) + ": " + e.what());
+                } catch (const std::exception &) {
+                    failUnread(mirror);
                 }
             }
         }
@@ -744,9 +753,7 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
         try {
             found = columns();
         } catch (const std::exception &) {
-            // Not what was thrown: it can name the folder this is in.
-            fail(shownPath(database) + " could not be looked through for names, so nobody can say what it still holds. "
-                 "Make the export again. If it says so again, please report it.");
+            failUnread(database);
             return;
         }
         std::string listed;
