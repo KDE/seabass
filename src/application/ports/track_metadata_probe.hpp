@@ -54,6 +54,17 @@ struct FileMetadata
     std::optional<domain::Mp3LeadIn> mp3LeadIn;
 };
 
+// What a probe found, and whether finding nothing was an answer.
+struct MetadataLook
+{
+    std::optional<FileMetadata> metadata;
+    // The file was there and read without an error, and has no playing
+    // length: the same bytes will have none next time either. False when
+    // it could not be opened or a read failed, which says nothing about
+    // the file, and whenever `metadata` is there.
+    bool noLength = false;
+};
+
 // Port for reading a file's own metadata, for tracks that either aren't
 // in any catalog (the unreferenced-file cleanup) or whose catalog row
 // left fields empty -- Engine leaves `Track.length` NULL until it has
@@ -82,6 +93,10 @@ public:
     // with no tags still yields a duration and bitrate, with title and
     // artist left empty.
     virtual std::optional<FileMetadata> read(const std::string &absoluteFilePath) = 0;
+
+    // read(), for a caller that remembers "no length" too. A probe that
+    // cannot tell it from a failed read never says it.
+    virtual MetadataLook look(const std::string &absoluteFilePath) { return {read(absoluteFilePath), false}; }
 };
 
 // Always answers "don't know". Used when the build has no TagLib, so

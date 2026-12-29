@@ -99,12 +99,24 @@ class CountingProbe : public seabass::application::TrackMetadataProbe
 public:
     std::optional<FileMetadata> answer;
     int calls = 0;
+    bool saysNoLength = false;
     std::optional<FileMetadata> read(const std::string &) override
     {
         ++calls;
         return answer;
     }
+    seabass::application::MetadataLook look(const std::string &file) override
+    {
+        auto found = read(file);
+        return {found, !found && saysNoLength};
+    }
 };
+
+void setBack(const std::string &file, std::chrono::seconds by)
+{
+    const fs::path path = seabass::pathFromUtf8(file);
+    fs::last_write_time(path, fs::last_write_time(path) - by);
+}
 
 }  // namespace
 
@@ -608,6 +620,84 @@ int main(int argc, char **argv)
         MetadataCache fromElsewhere(seabass::pathToUtf8(root16));
         assert(fromElsewhere.lookup(accented).has_value());
         std::cout << "case 16 (a file with an accent in its name is found again) OK\n";
+    }
+
+    // Case 17: a file with no playing length is searched for one once. The
+    // rate, the lead-in and the length share that one search, the next pass
+    // makes none, and nothing takes the entry for a length of 0.
+    {
+        using namespace std::chrono_literals;
+        const fs::path root17 = root / "case17";
+        const std::string stick = seabass::pathToUtf8(root17);
+        const std::string file = writeFile(root17 / "Contents" / "damaged.mp3", std::string(4000, '\0'));
+        setBack(file, 1h);
+        CountingProbe probe;
+        probe.saysNoLength = true;
+        {
+            CachedSampleRates rates(stick, probe);
+            assert(!rates.rateOf(file) && !rates.leadInOf(file) && !rates.lengthOf(file));
+            assert(probe.calls == 1 && "one search for all three");
+            assert(rates.save());
+        }
+        {
+            MetadataCache cache(stick);
+            assert(cache.knownNoLength(file));
+            assert(!cache.lookup(file) && !cache.lookupByPathOnly(file) && "no length is not a length of 0");
+            const auto leadIn = cache.lookupLeadIn(file);
+            assert(leadIn && leadIn->mp3LeadInRead && !leadIn->mp3LeadIn && "nor is its start read again");
+            CachedSampleRates rates(stick, probe);
+            assert(!rates.rateOf(file) && !rates.leadInOf(file) && !rates.lengthOf(file));
+            assert(probe.calls == 1 && "the next pass asks nothing");
+        }
+        // The same size at another time: another file, asked again.
+        setBack(file, 1h);
+        {
+            assert(!MetadataCache(stick).knownNoLength(file));
+            CountingProbe mended;
+            mended.answer = sample();
+            CachedSampleRates rates(stick, mended);
+            assert(rates.lengthOf(file) == 266.376 && mended.calls == 1);
+            assert(rates.rateOf(file) == 44100.0 && mended.calls == 2 && "the entry takes the new answer");
+            assert(rates.lengthOf(file) == 266.376 && mended.calls == 2 && "and the length comes from it");
+            assert(rates.save());
+        }
+        assert(!MetadataCache(stick).knownNoLength(file) && MetadataCache(stick).lookup(file));
+
+        // A read that failed is no answer: asked again every time.
+        const std::string unread = writeFile(root17 / "Contents" / "unread.mp3", "unread");
+        setBack(unread, 1h);
+        CountingProbe failing;
+        CachedSampleRates rates(stick, failing);
+        assert(!rates.lengthOf(unread) && !rates.lengthOf(unread) && failing.calls == 2);
+        // Nor is it kept of a file written just now, or changed meanwhile.
+        const std::string fresh = writeFile(root17 / "Contents" / "fresh.mp3", "fresh");
+        MetadataCache cache(stick);
+        cache.storeNoLength(fresh, MetadataCache::statOf(fresh));
+        assert(!cache.knownNoLength(fresh));
+        const auto before = MetadataCache::statOf(unread);
+        setBack(unread, 1h);
+        cache.storeNoLength(unread, before);
+        assert(!cache.knownNoLength(unread) && !cache.dirty());
+        // A length the unchanged file once gave stays.
+        cache.storeNoLength(file, MetadataCache::statOf(file));
+        assert(!cache.knownNoLength(file) && cache.lookup(file));
+        std::cout << "case 17 (a file without a length is searched once, and again when it changed) OK\n";
+    }
+
+    // Case 18: only this version's word that there is no length is taken.
+    {
+        using namespace std::chrono_literals;
+        const fs::path root18 = root / "case18";
+        const std::string file = writeFile(root18 / "Contents" / "damaged.mp3", "damaged");
+        setBack(file, 1h);
+        const auto known = [&](const std::string &value) {
+            writeFile(root18 / "Seabass" / "caches" / "metadata.jsonl",
+                      "{\"path\":\"Contents/damaged.mp3\",\"size\":\"" + currentSizeBytes(file) + "\",\"mtime\":\""
+                          + currentMtimeSeconds(file) + "\",\"duration\":\"0.000000\",\"nolength\":\"" + value + "\"}\n");
+            return MetadataCache(seabass::pathToUtf8(root18)).knownNoLength(file);
+        };
+        assert(known("1") && !known("0"));
+        std::cout << "case 18 (no length by another version is asked again) OK\n";
     }
 
     fs::remove_all(root);

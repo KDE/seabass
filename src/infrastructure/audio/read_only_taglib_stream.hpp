@@ -4,9 +4,11 @@
 
 #pragma once
 
+#include <cstddef>
 #include <filesystem>
 
 #include <taglib/taglib.h>
+#include <taglib/tbytevector.h>
 #include <taglib/tfilestream.h>
 
 namespace seabass::infrastructure::audio
@@ -44,8 +46,36 @@ public:
 
     TagLib::IOStream *get() { return &m_stream; }
 
+    // Whether the file opened and every read so far gave what the file
+    // has. TagLib takes a read the stick refused for the end of the file
+    // and says nothing.
+    bool readWell() const { return m_stream.isOpen() && !m_stream.cutShort; }
+
 private:
-    TagLib::FileStream m_stream;
+#if TAGLIB_MAJOR_VERSION >= 2
+    using BlockLength = std::size_t;
+#else
+    using BlockLength = unsigned long;
+#endif
+
+    class Stream : public TagLib::FileStream
+    {
+    public:
+        using TagLib::FileStream::FileStream;
+
+        TagLib::ByteVector readBlock(BlockLength length) override
+        {
+            TagLib::ByteVector block = TagLib::FileStream::readBlock(length);
+            if (block.size() < length && tell() < this->length()) {
+                cutShort = true;
+            }
+            return block;
+        }
+
+        bool cutShort = false;
+    };
+
+    Stream m_stream;
 };
 
 }  // namespace seabass::infrastructure::audio

@@ -399,7 +399,8 @@ void realStage(LibraryCatalogCache::Detail stage, const std::string &format, con
         }
         application::completeTracks(tracks, cancel, progress);
         // The lengths the Tracks stage left out: every file the cache did
-        // not know is probed now (and cached for the next insertion).
+        // not know is probed now (and cached for the next insertion),
+        // unless the Cues stage above has just asked TagLib about it.
         // Rows the Tracks stage filled already have a length and are not
         // looked at again here.
         infrastructure::audio::fillTrackDurations(tracks, path, application::DurationFill::Complete, cancel);

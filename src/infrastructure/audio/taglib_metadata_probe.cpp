@@ -11,7 +11,9 @@
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
+#include <atomic>
 #include <filesystem>
+#include <utility>
 
 #include <taglib/wavproperties.h>
 #include <taglib/mp4properties.h>
@@ -46,9 +48,21 @@ bool durationIsEstimated(TagLib::AudioProperties *properties)
     return mpeg != nullptr && mpeg->xingHeader() == nullptr;
 }
 
+std::atomic<std::uint64_t> filesOpened{0};
+
 }  // namespace
 
+std::uint64_t tagLibProbesForTesting()
+{
+    return filesOpened.load();
+}
+
 std::optional<application::FileMetadata> TagLibMetadataProbe::read(const std::string &absoluteFilePath)
+{
+    return look(absoluteFilePath).metadata;
+}
+
+application::MetadataLook TagLibMetadataProbe::look(const std::string &absoluteFilePath)
 {
     // readAudioProperties = true, Average style: Accurate would scan the
     // whole file, which on a USB stick costs far more than it buys --
@@ -68,9 +82,12 @@ std::optional<application::FileMetadata> TagLibMetadataProbe::read(const std::st
     // fs::path's c_str() is the wchar_t* its other constructor takes.
     const std::filesystem::path path = longPathSafe(pathFromUtf8(absoluteFilePath));
     ReadOnlyTagLibStream stream(path);
+    if (stream.get()->isOpen()) {
+        ++filesOpened;
+    }
     TagLib::FileRef file(stream.get(), true, TagLib::AudioProperties::Average);
     if (file.isNull() || file.file() == nullptr || !file.file()->isValid()) {
-        return std::nullopt;
+        return {std::nullopt, stream.readWell()};
     }
 
     application::FileMetadata metadata;
@@ -95,7 +112,7 @@ std::optional<application::FileMetadata> TagLibMetadataProbe::read(const std::st
         // with no duration at all), so report it the same way as a file
         // that could not be opened rather than handing back a Track-
         // shaped object full of zeroes that reads as real data.
-        return std::nullopt;
+        return {std::nullopt, stream.readWell()};
     }
 
     metadata.durationSeconds = lengthMs / 1000.0;
@@ -111,7 +128,7 @@ std::optional<application::FileMetadata> TagLibMetadataProbe::read(const std::st
         fillMp3LeadIn(metadata, absoluteFilePath);
     }
 
-    return metadata;
+    return {std::move(metadata), false};
 }
 
 void fillMp3LeadIn(application::FileMetadata &metadata, const std::string &absoluteFilePath)

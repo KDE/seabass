@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <iterator>
 #include <filesystem>
 #include <system_error>
@@ -83,16 +84,18 @@ std::optional<long long> parseLongLong(const std::string &text)
     return value;
 }
 
-struct FileStat
-{
-    long long sizeBytes = 0;
-    long long mtimeSeconds = 0;
-    bool ok = false;
-};
+// The value of "nolength". Raise it when a later build finds a length in
+// files an earlier one found none in (another TagLib, say): what the
+// earlier one wrote is then not taken, and those files are searched again.
+constexpr const char *NoLengthVersion = "1";
 
-FileStat statFile(const std::string &utf8Path)
+// A file written less than this ago may be written once more within the
+// same step of its time (2 s on FAT, a second as it is kept here).
+constexpr long long SettledSeconds = 4;
+
+MetadataCache::FileStat statFile(const std::string &utf8Path)
 {
-    FileStat out;
+    MetadataCache::FileStat out;
     // As DurationCache's own statFile(): on Windows a std::string path is
     // read in the ANSI code page, and bytes that are not UTF-8 throw,
     // which reads as "no such file".
@@ -301,12 +304,15 @@ MetadataCache::MetadataCache(std::string stickRoot)
         if (auto leadIn = fields->find("mp3leadin"); leadIn != fields->end()) {
             parseLeadIn(leadIn->second, metadata);
         }
-        // No duration is only good for an entry that holds a lead-in.
-        if (*parsedDuration == 0.0 && !metadata.mp3LeadInRead) {
+        const auto none = fields->find("nolength");
+        const bool noLength = *parsedDuration == 0.0 && none != fields->end() && none->second == NoLengthVersion;
+        // No duration is only good for an entry that holds a lead-in, or
+        // says that there is none.
+        if (*parsedDuration == 0.0 && !metadata.mp3LeadInRead && !noLength) {
             continue;
         }
 
-        m_entries[normalizeSeparators(path->second)] = Entry{std::move(metadata), *parsedSize, *parsedMtime};
+        m_entries[normalizeSeparators(path->second)] = Entry{std::move(metadata), *parsedSize, *parsedMtime, noLength};
     }
 }
 
@@ -347,7 +353,7 @@ std::optional<application::FileMetadata> MetadataCache::lookupByPathOnly(const s
 {
     auto found = lookupLeadIn(absoluteFilePath, false);
     if (found && found->durationSeconds <= 0.0) {
-        return std::nullopt;  // a lead-in alone
+        return std::nullopt;  // a lead-in alone, or no length at all
     }
     return found;
 }
@@ -356,7 +362,7 @@ std::optional<application::FileMetadata> MetadataCache::lookup(const std::string
 {
     auto found = lookupLeadIn(absoluteFilePath, true);
     if (found && found->durationSeconds <= 0.0) {
-        return std::nullopt;  // a lead-in alone
+        return std::nullopt;  // a lead-in alone, or no length at all
     }
     return found;
 }
@@ -374,7 +380,50 @@ void MetadataCache::store(const std::string &absoluteFilePath, const application
     if (!current.ok) {
         return;
     }
-    m_entries[key] = Entry{metadata, current.sizeBytes, current.mtimeSeconds};
+    // A lead-in alone leaves it known that the unchanged file has no length.
+    const auto had = m_entries.find(key);
+    const bool noLength = metadata.durationSeconds <= 0.0 && had != m_entries.end() && had->second.noLength
+        && had->second.sizeBytes == current.sizeBytes && had->second.mtimeSeconds == current.mtimeSeconds;
+    m_entries[key] = Entry{metadata, current.sizeBytes, current.mtimeSeconds, noLength};
+    m_dirty = true;
+}
+
+MetadataCache::FileStat MetadataCache::statOf(const std::string &absoluteFilePath)
+{
+    return statFile(absoluteFilePath);
+}
+
+bool MetadataCache::knownNoLength(const std::string &absoluteFilePath) const
+{
+    const auto it = m_entries.find(relativeKey(absoluteFilePath));
+    if (it == m_entries.end() || !it->second.noLength) {
+        return false;
+    }
+    const FileStat current = statFile(absoluteFilePath);
+    return current.ok && current.sizeBytes == it->second.sizeBytes && current.mtimeSeconds == it->second.mtimeSeconds;
+}
+
+void MetadataCache::storeNoLength(const std::string &absoluteFilePath, const FileStat &before)
+{
+    const std::string key = relativeKey(absoluteFilePath);
+    const FileStat current = statFile(absoluteFilePath);
+    if (key.empty() || !current.ok || current != before) {
+        return;
+    }
+    const long long now =
+        std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()).time_since_epoch().count();
+    if (now - current.mtimeSeconds < SettledSeconds) {
+        return;
+    }
+    Entry entry{{}, current.sizeBytes, current.mtimeSeconds, true};
+    if (const auto had = m_entries.find(key); had != m_entries.end() && had->second.sizeBytes == current.sizeBytes
+        && had->second.mtimeSeconds == current.mtimeSeconds) {
+        if (had->second.noLength || had->second.metadata.durationSeconds > 0.0) {
+            return;  // known, or it had a length once: that one stays
+        }
+        entry.metadata = had->second.metadata;
+    }
+    m_entries[key] = std::move(entry);
     m_dirty = true;
 }
 
@@ -404,6 +453,9 @@ bool MetadataCache::save()
                                 {"mtime", toText(entry.mtimeSeconds)}};
         if (entry.metadata.mp3LeadInRead) {
             fields["mp3leadin"] = leadInText(entry.metadata.mp3LeadIn);
+        }
+        if (entry.noLength) {
+            fields["nolength"] = NoLengthVersion;
         }
         out += writeFlatObject(fields);
         out += "\n";

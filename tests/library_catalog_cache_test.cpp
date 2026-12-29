@@ -30,6 +30,9 @@
 #include "application/use_cases/open_stick_backup.hpp"
 #include "domain/matching_policy.hpp"
 #include "gui/library_catalog_cache.hpp"
+#ifdef SEABASS_TEST_HAVE_PROBE
+#include "infrastructure/audio/taglib_metadata_probe.hpp"
+#endif
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/file_holders.hpp"
 #include "infrastructure/paths/file_times.hpp"
@@ -1714,6 +1717,64 @@ void engineSampleRateCases(const std::filesystem::path &fixture)
     cache.invalidate("engine", engine);
     fs::remove_all(stick);
 }
+
+// A damaged song: Engine lists it with a cue, and there is no length to be
+// found in it. TagLib searches such a file to its end, so one full read
+// asks it once, for the rate, the lead-in and the length together, and the
+// next full read not at all, until the file changes.
+void songWithoutLengthCases(const std::filesystem::path &fixture)
+{
+    namespace fs = std::filesystem;
+    using seabass::domain::Track;
+    using seabass::infrastructure::audio::tagLibProbesForTesting;
+    const fs::path stick = seabass::testing::scratchRoot() / "library_catalog_cache_test_no_length";
+    fs::remove_all(stick);
+    fs::create_directories(stick);
+    fs::copy(fixture / "engine", stick / "Engine Library", fs::copy_options::recursive);
+    const std::string engine = seabass::pathToUtf8(stick / "Engine Library");
+    // The one audio file of this copy, row 17's, which has a hot cue.
+    const fs::path song = stick / "Engine Library" / "Contents" / "a074e2.mp3";
+    fs::create_directories(song.parent_path());
+    {
+        std::ofstream out(song, std::ios::binary);
+        out << std::string(50000, '\0');
+    }
+    const auto writtenHoursAgo = [&song](int hours) {
+        fs::last_write_time(song, fs::file_time_type::clock::now() - std::chrono::hours(hours));
+    };
+    writtenHoursAgo(3);
+
+    LibraryCatalogCache cache(LibraryCatalogCache::realStageForTesting(), LibraryCatalogCache::realMtimeForTesting());
+    const auto fullRead = [&] {
+        cache.invalidate("engine", engine);
+        const auto tracks = cache.tracksFor("engine", engine, Detail::Full);
+        const auto it = std::find_if(tracks.begin(), tracks.end(), [](const Track &t) { return t.sourceId == "17"; });
+        assert(it != tracks.end());
+        return *it;
+    };
+    std::uint64_t before = tagLibProbesForTesting();
+    const Track first = fullRead();
+    assert(tagLibProbesForTesting() - before == 1 && "one search for the rate, the lead-in and the length");
+    assert(!first.durationIsProbed && first.fileSizeBytes == 50000 && "no length, and the file is there");
+
+    before = tagLibProbesForTesting();
+    const Track second = fullRead();
+    assert(tagLibProbesForTesting() == before && "the next read searches nothing");
+    assert(second.durationSeconds == first.durationSeconds && !second.durationIsProbed);
+    assert(second.fileSizeBytes == first.fileSizeBytes);
+    assert(second.cues.size() == first.cues.size() && second.cues[0].positionMs == first.cues[0].positionMs);
+
+    // The song is copied onto the stick again, whole this time.
+    seabass::test_fixture::mp3::writeMp3(song, 40, true, 48000);
+    writtenHoursAgo(2);
+    before = tagLibProbesForTesting();
+    const Track whole = fullRead();
+    assert(tagLibProbesForTesting() - before == 1 && "a changed file is asked again, once for all three");
+    assert(whole.durationSeconds > 0.0);
+    std::cout << "stage 20 (a song without a length is searched once, and again when it changed) OK\n";
+    cache.invalidate("engine", engine);
+    fs::remove_all(stick);
+}
 #endif
 
 // Browsing a full stick backup (#258): an Engine row with cues but no
@@ -2276,6 +2337,7 @@ int main(int argc, char **argv)
         damagedCatalogCases(seabass::pathFromUtf8(argv[1]));
 #ifdef SEABASS_TEST_HAVE_PROBE
         engineSampleRateCases(seabass::pathFromUtf8(argv[1]));
+        songWithoutLengthCases(seabass::pathFromUtf8(argv[1]));
 #else
         std::cout << "SKIP engineSampleRateCases: this build has no metadata probe\n";
 #endif

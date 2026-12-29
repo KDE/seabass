@@ -39,6 +39,13 @@ namespace seabass::infrastructure::local
 // lookupByPathOnly() miss it, so nothing takes it for the file's tags or
 // length. An older Seabass skips the line (it refuses a zero duration).
 //
+// An entry with a duration of 0 and "nolength" says that the file was
+// searched and has no playing length (a damaged or cut-off song), so that
+// it is not searched to its end at every read of the library. It answers
+// only knownNoLength(); lookup() and lookupByPathOnly() miss it. An older
+// Seabass skips the line, or takes only the lead-in when it has one, and
+// drops the field when it writes the file: the song is searched once more.
+//
 // Paths are stored RELATIVE to the stick root, so a cache written on
 // Linux under /media/me/STICK still reads on Windows under H:\ -- the
 // same stick gets mounted at a different place on every machine, and an
@@ -78,7 +85,28 @@ public:
     // without a duration unless it carries a lead-in (mp3LeadInRead).
     void store(const std::string &absoluteFilePath, const application::FileMetadata &metadata) override;
 
-    // True when store() has added or changed anything since load.
+    // A file's size and time, as an entry keeps them. Not ok: not there,
+    // or it cannot be asked.
+    struct FileStat
+    {
+        long long sizeBytes = 0;
+        long long mtimeSeconds = 0;
+        bool ok = false;
+        bool operator==(const FileStat &) const = default;
+    };
+    static FileStat statOf(const std::string &absoluteFilePath);
+
+    // Whether the file, as it is now, was searched before and has no
+    // playing length. False says only that this is not known.
+    bool knownNoLength(const std::string &absoluteFilePath) const;
+
+    // Records that the file has no playing length, keeping a lead-in the
+    // entry holds. `before` is statOf() from before the search. Refused
+    // when the file is another one by now, or was written so short a time
+    // ago that one more write could leave its size and time as they are.
+    void storeNoLength(const std::string &absoluteFilePath, const FileStat &before);
+
+    // True when anything was added or changed since load.
     bool dirty() const { return m_dirty; }
 
     // Writes the cache back atomically. Returns false when the stick is
@@ -95,6 +123,7 @@ private:
         application::FileMetadata metadata;
         long long sizeBytes = 0;
         long long mtimeSeconds = 0;
+        bool noLength = false;
     };
 
     // Empty when the path is not under the stick root (nothing outside

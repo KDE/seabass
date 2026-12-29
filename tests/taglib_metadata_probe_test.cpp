@@ -146,6 +146,20 @@ int main()
         std::cout << "case 6 (an unreadable file is not stored as looked) OK\n";
     }
 
+    // Case 7: look() tells a file without a length, which may be
+    // remembered, from one that could not be opened, which may not.
+    {
+        writeBytes(root / "zeros.mp3", std::vector<unsigned char>(50000, 0));
+        const auto zeros = probe.look(seabass::pathToUtf8(root / "zeros.mp3"));
+        assert(!zeros.metadata && zeros.noLength);
+        const auto gone = probe.look(seabass::pathToUtf8(root / "gone.mp3"));
+        assert(!gone.metadata && !gone.noLength);
+        writeMp3(root / "whole.mp3", 40, true);
+        const auto whole = probe.look(seabass::pathToUtf8(root / "whole.mp3"));
+        assert(whole.metadata && !whole.noLength);
+        std::cout << "case 7 (no length is told from a file that cannot be read) OK\n";
+    }
+
     fs::remove_all(root);
     std::cout << "all taglib_metadata_probe_test cases passed\n";
     return 0;

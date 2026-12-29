@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 #include "application/ports/track_metadata_probe.hpp"
@@ -37,7 +38,12 @@ class TagLibMetadataProbe : public application::TrackMetadataProbe
 {
 public:
     std::optional<application::FileMetadata> read(const std::string &absoluteFilePath) override;
+    application::MetadataLook look(const std::string &absoluteFilePath) override;
 };
+
+// Tests: how many files the probe has opened with TagLib so far, in this
+// process.
+std::uint64_t tagLibProbesForTesting();
 
 // The bits a sample of a lossless file has, as its container says (WAV,
 // AIFF, FLAC, an Apple Lossless M4A); 0 for any other file and for one

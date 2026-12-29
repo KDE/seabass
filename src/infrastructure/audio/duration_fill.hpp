@@ -5,7 +5,9 @@
 #pragma once
 
 #include <filesystem>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "application/ports/track_duration_probe.hpp"
@@ -16,6 +18,8 @@
 
 #ifdef SEABASS_HAVE_TAGLIB
 #include "infrastructure/audio/taglib_duration_probe.hpp"
+#include "infrastructure/audio/taglib_metadata_probe.hpp"
+#include "infrastructure/local/cached_sample_rates.hpp"
 #endif
 #ifdef SEABASS_HAVE_QT_AUDIO
 #include "infrastructure/audio/qt_multimedia_duration_probe.hpp"
@@ -44,6 +48,40 @@ auto withDurationProbe(Use &&use)
     application::NullTrackDurationProbe probe;
 #endif
     return use(static_cast<application::TrackDurationProbe &>(probe));
+}
+
+// withDurationProbe() for the files of the stick at `stickRoot`. With
+// TagLib, what the stick's metadata cache knows of an unchanged file is
+// taken first: the read of Engine's cues has just asked TagLib about the
+// same files, and one it finds no length in is searched to its end every
+// time it is asked. A file without a length found here is remembered there.
+template<typename Use>
+auto withStickDurationProbe([[maybe_unused]] const std::string &stickRoot, Use &&use)
+{
+#if defined(SEABASS_HAVE_TAGLIB)
+    class KnownFirst : public application::TrackDurationProbe
+    {
+    public:
+        explicit KnownFirst(local::CachedSampleRates &known) : m_known(known) {}
+        std::optional<double> durationSeconds(const std::string &file) override { return m_known.lengthOf(file); }
+
+    private:
+        local::CachedSampleRates &m_known;
+    };
+    TagLibMetadataProbe tagLib;
+    local::CachedSampleRates known(stickRoot, tagLib);
+    KnownFirst probe(known);
+    try {
+        auto result = use(static_cast<application::TrackDurationProbe &>(probe));
+        known.save();
+        return result;
+    } catch (...) {
+        known.save();
+        throw;
+    }
+#else
+    return withDurationProbe(std::forward<Use>(use));
+#endif
 }
 
 // The one place that decides which TrackDurationProbe a composition root
@@ -80,8 +118,9 @@ fillTrackDurations(std::vector<domain::Track> &tracks, const std::string &librar
                    application::DurationFill fill = application::DurationFill::Complete,
                    application::CancellationToken cancel = application::CancellationToken::none())
 {
-    local::DurationCache cache(paths::stickRootForCatalogPath(libraryPath));
-    return withDurationProbe([&](application::TrackDurationProbe &probe) {
+    const std::string stickRoot = paths::stickRootForCatalogPath(libraryPath);
+    local::DurationCache cache(stickRoot);
+    return withStickDurationProbe(stickRoot, [&](application::TrackDurationProbe &probe) {
         try {
             auto result = application::fillMissingDurations(tracks, probe, &cache, fill, cancel);
             // A read-only or full stick costs only a re-probe next time,
@@ -109,8 +148,9 @@ inline application::VerifyCachedDurationsResult verifyTrackDurations(
     if (unverifiedPaths.empty()) {
         return {};
     }
-    local::DurationCache cache(paths::stickRootForCatalogPath(libraryPath));
-    return withDurationProbe([&](application::TrackDurationProbe &probe) {
+    const std::string stickRoot = paths::stickRootForCatalogPath(libraryPath);
+    local::DurationCache cache(stickRoot);
+    return withStickDurationProbe(stickRoot, [&](application::TrackDurationProbe &probe) {
         try {
             auto result = application::verifyCachedDurations(tracks, unverifiedPaths, probe, cache, cancel);
             cache.save();

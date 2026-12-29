@@ -16,6 +16,7 @@
 
 #include "application/ports/track_metadata_probe.hpp"
 #include "domain/mp3_lead_in.hpp"
+#include "infrastructure/audio/mp3_lead_in_reader.hpp"
 #include "infrastructure/audio/playback_timeline.hpp"
 #ifdef SEABASS_HAVE_TAGLIB
 #include "infrastructure/audio/exact_sample_count.hpp"
@@ -33,6 +34,10 @@ namespace seabass::infrastructure::local
 // once, with the answer stored in the cache. save() writes the cache
 // back; a caller calls it at the end of its pass, also when the pass
 // ends early, since what was probed stays true.
+//
+// A file the probe finds no length in (a damaged or cut-off song) is
+// searched to its end for one, so that is remembered too, and the probe is
+// not asked about it again until the file changes.
 //
 // The cache is loaded on the first question, so a pass that asks nothing
 // does not read it. An entry with no rate (a missing "samplerate" field
@@ -72,7 +77,21 @@ public:
         return rate;
     }
 
-    // The same, then the start of the file itself, as the Engine cue writer
+    // The playing length in seconds, from what the questions above and
+    // below had cached for the unchanged file, or from the probe. A length
+    // is not stored here: the caller has DurationCache for it. That there
+    // is none is, and is no answer here either.
+    std::optional<double> lengthOf(const std::string &absoluteFilePath)
+    {
+        loadCache();
+        if (const auto cached = m_cache->lookup(absoluteFilePath)) {
+            return cached->durationSeconds;
+        }
+        const auto read = ask(absoluteFilePath);
+        return read && read->durationSeconds > 0.0 ? std::optional<double>(read->durationSeconds) : std::nullopt;
+    }
+
+    // rateOf(), then the start of the file itself, as the Engine cue writer
     // asks: what a reader whose cues are written back asks with, so both
     // take one rate (#433).
     std::optional<double> rateOrStartOf(const std::string &absoluteFilePath)
@@ -94,21 +113,27 @@ public:
     // whatever the probe or the cache already held for the file, or on
     // its own (MetadataCache: an entry with a lead-in and no length), so
     // the next pass does not read the file again. A read that finds no
-    // lead-in is not cached: it may be a read that failed.
+    // lead-in is not cached, as it may be a read that failed, except for a
+    // file known to have no length, where the two are told apart.
     std::optional<domain::Mp3LeadIn> leadInOf(const std::string &absoluteFilePath)
     {
         loadCache();
         if (const auto cached = m_cache->lookupLeadIn(absoluteFilePath); cached && cached->mp3LeadInRead) {
             return cached->mp3LeadIn;
         }
-        ++m_probes;
-        const auto read = m_probe.read(absoluteFilePath);
+        const auto read = ask(absoluteFilePath);
         if (read && read->mp3LeadInRead) {
             m_cache->store(absoluteFilePath, *read);
             return read->mp3LeadIn;
         }
-        const auto direct = audio::leadInOfTrack(absoluteFilePath);
-        if (direct) {
+        audio::Mp3LeadInLook start;
+        if (!read && m_cache->knownNoLength(absoluteFilePath)) {
+            start = audio::lookForMp3LeadIn(absoluteFilePath);
+        } else {
+            start.leadIn = audio::leadInOfTrack(absoluteFilePath);
+            start.looked = start.leadIn.has_value();
+        }
+        if (start.looked) {
             application::FileMetadata entry;
             if (read && read->durationSeconds > 0.0) {
                 entry = *read;
@@ -116,10 +141,10 @@ public:
                 entry = *known;
             }
             entry.mp3LeadInRead = true;
-            entry.mp3LeadIn = direct;
+            entry.mp3LeadIn = start.leadIn;
             m_cache->store(absoluteFilePath, entry);
         }
-        return direct;
+        return start.leadIn;
     }
 
     // The same for a pass that must not stat every file: the cached
@@ -143,14 +168,29 @@ public:
     std::size_t probes() const { return m_probes; }
 
 private:
+    // The probe's answer, without the probe for a file known to have no
+    // length. Only with the cache loaded.
+    std::optional<application::FileMetadata> ask(const std::string &absoluteFilePath)
+    {
+        if (m_cache->knownNoLength(absoluteFilePath)) {
+            return std::nullopt;
+        }
+        ++m_probes;
+        const MetadataCache::FileStat before = MetadataCache::statOf(absoluteFilePath);
+        application::MetadataLook found = m_probe.look(absoluteFilePath);
+        if (found.noLength) {
+            m_cache->storeNoLength(absoluteFilePath, before);
+        }
+        return std::move(found.metadata);
+    }
+
     std::optional<double> uncheckedRateOf(const std::string &absoluteFilePath)
     {
         loadCache();
         if (const auto cached = m_cache->lookup(absoluteFilePath); cached && cached->sampleRate > 0) {
             return static_cast<double>(cached->sampleRate);
         }
-        ++m_probes;
-        const auto read = m_probe.read(absoluteFilePath);
+        const auto read = ask(absoluteFilePath);
         if (!read) {
             return std::nullopt;
         }
