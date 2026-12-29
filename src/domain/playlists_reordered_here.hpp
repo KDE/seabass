@@ -60,7 +60,8 @@ ReorderedHere orderAskedAbout(const ReorderedHere &note, const std::vector<std::
 // and `id`'s tracks there from `before` to `after`; the record had `recorded`
 // and has what it took. The save's own change is noted, taken or not, with
 // the order `before` unless that is still Seabass's and an older one is
-// noted. An order taken that no save made is rekordbox's: nothing left to
+// noted. Put back to the noted one while rekordbox may have `before` too, that
+// is noted. An order taken that no save made is rekordbox's: nothing left to
 // note.
 void noteReorderedHere(RekordboxBaseline &record, std::uint32_t id, std::uint64_t sequenceBefore,
                        std::uint64_t sequenceAfter, const std::vector<std::string> &before,
