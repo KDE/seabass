@@ -147,6 +147,36 @@ TestCase {
         controllerFixture.storeRawSetting("showPlayCount", before);
     }
 
+    // What the Delete key does in Browse (#564): asks until told otherwise,
+    // and again for a stored value it does not know.
+    function test_the_delete_key_asks_by_default_and_the_answer_persists() {
+        const before = controllerFixture.storeRawSetting("deleteKeyAction", undefined);
+        const fresh = createTemporaryObject(freshSettingsComponent, testCase);
+        compare(fresh.deleteKeyAction, "ask");
+        fresh.deleteKeyAction = "remove";
+        compare(createTemporaryObject(freshSettingsComponent, testCase).deleteKeyAction, "remove");
+        fresh.deleteKeyAction = "wipe";
+        compare(fresh.deleteKeyAction, "ask", "not one of the answers");
+        controllerFixture.storeRawSetting("deleteKeyAction", "wipe");
+        compare(createTemporaryObject(freshSettingsComponent, testCase).deleteKeyAction, "ask");
+        controllerFixture.storeRawSetting("deleteKeyAction", before);
+    }
+    function test_the_delete_key_is_chosen_here() {
+        settings.deleteKeyAction = "remove";
+        const page = make(900, 700);
+        const buttons = {ask: findChild(page, "deleteKeyAsk"), remove: findChild(page, "deleteKeyRemove"),
+                         "delete": findChild(page, "deleteKeyDelete")};
+        for (const action in buttons) {
+            verify(buttons[action] !== null, action);
+            compare(buttons[action].checked, action === "remove", action);
+        }
+        for (const action of ["delete", "ask"]) {
+            buttons[action].click();
+            compare(settings.deleteKeyAction, action);
+            compare(buttons[action].checked, true);
+        }
+    }
+
     // The checkbox shows the setting and changes it; the line under it
     // says why the number is not to be trusted.
     function test_the_play_count_checkbox_toggles_the_setting() {

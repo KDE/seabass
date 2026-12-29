@@ -472,11 +472,6 @@ TestCase {
                "clear of what lies over the list's end");
         keyClick(Qt.Key_PageUp);
         compare(selectedId(t), "1");
-        // Not a key of the list's (yet): nothing happens.
-        keyClick(Qt.Key_Delete);
-        compare(selectedId(t), "1");
-        compare(t.list.count, 60);
-        compare(findChild(t.page, "playlistEditMessage").visible, false);
         compare(t.page.trackPanelOpen, false);
     }
 
