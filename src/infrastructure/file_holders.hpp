@@ -129,7 +129,9 @@ bool openWithoutSharingRefused(const std::string &path);
 
 // The same open, where it can also fail for another reason than sharing: then
 // it does not tell whether anybody has the file. One that is not there,
-// nobody has. Off Windows never CannotTell, unless the test hook says so.
+// nobody has. A damaged one is Free: no wait and no other look would tell
+// more, and a person may have said yes to replacing it (#295). Off Windows
+// always Free, unless a test hook answers.
 enum class OpenAlone { Free, Refused, CannotTell };
 OpenAlone openWithoutSharing(const std::string &path);
 
@@ -154,7 +156,11 @@ std::function<std::optional<FileHolders>(const std::string &path)> &whoHasOpenFo
 // that open was refused. Still counted by opensWithoutSharing().
 std::function<std::optional<bool>(const std::string &path)> &openWithoutSharingForTesting();
 
-// Whether openWithoutSharing() can't tell about `path`.
-std::function<bool(const std::string &path)> &openWithoutSharingCannotTellForTesting();
+// The Windows error openWithoutSharing() fails with for `path`; 0: none.
+std::function<std::uint32_t(const std::string &path)> &openWithoutSharingErrorForTesting();
+
+// Whether this Windows error says that the file or the disk is damaged, not
+// that something is in the way.
+bool isDamageError(std::uint32_t windowsError);
 
 }  // namespace seabass::infrastructure

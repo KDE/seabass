@@ -340,11 +340,44 @@ bool openWithoutSharingRefused(const std::string &path)
     return openWithoutSharing(path) == OpenAlone::Refused;
 }
 
-std::function<bool(const std::string &path)> &openWithoutSharingCannotTellForTesting()
+std::function<std::uint32_t(const std::string &path)> &openWithoutSharingErrorForTesting()
 {
-    static std::function<bool(const std::string &path)> hook;
+    static std::function<std::uint32_t(const std::string &path)> hook;
     return hook;
 }
+
+// By number, so that the tests can ask off Windows too.
+bool isDamageError(std::uint32_t windowsError)
+{
+    switch (windowsError) {
+    case 23:  // ERROR_CRC
+    case 27:  // ERROR_SECTOR_NOT_FOUND
+    case 30:  // ERROR_READ_FAULT
+    case 1117:  // ERROR_IO_DEVICE
+    case 1392:  // ERROR_FILE_CORRUPT
+    case 1393:  // ERROR_DISK_CORRUPT
+        return true;
+    default:
+        return false;
+    }
+}
+
+namespace
+{
+OpenAlone openAloneByError(std::uint32_t windowsError)
+{
+    switch (windowsError) {
+    case 32:  // ERROR_SHARING_VIOLATION
+    case 33:  // ERROR_LOCK_VIOLATION
+        return OpenAlone::Refused;
+    case 2:  // ERROR_FILE_NOT_FOUND
+    case 3:  // ERROR_PATH_NOT_FOUND
+        return OpenAlone::Free;
+    default:
+        return isDamageError(windowsError) ? OpenAlone::Free : OpenAlone::CannotTell;
+    }
+}
+}  // namespace
 
 OpenAlone openWithoutSharing(const std::string &path)
 {
@@ -356,8 +389,10 @@ OpenAlone openWithoutSharing(const std::string &path)
             return *refused ? OpenAlone::Refused : OpenAlone::Free;
         }
     }
-    if (const auto &hook = openWithoutSharingCannotTellForTesting(); hook && hook(path)) {
-        return OpenAlone::CannotTell;
+    if (const auto &hook = openWithoutSharingErrorForTesting()) {
+        if (const std::uint32_t error = hook(path)) {
+            return openAloneByError(error);
+        }
     }
 #if defined(_WIN32)
     // Shared with nobody, so refused while anybody has it open. A folder, a
@@ -366,11 +401,7 @@ OpenAlone openWithoutSharing(const std::string &path)
     HANDLE h = CreateFileW(longPathSafe(pathFromUtf8(path)).c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
                            nullptr);
     if (h == INVALID_HANDLE_VALUE) {
-        const DWORD error = GetLastError();
-        if (error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION) {
-            return OpenAlone::Refused;
-        }
-        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? OpenAlone::Free : OpenAlone::CannotTell;
+        return openAloneByError(GetLastError());
     }
     CloseHandle(h);
 #else

@@ -1277,9 +1277,7 @@ std::string damageReading(const std::string &path)
         CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) {
         const DWORD error = GetLastError();
-        const bool damage = error == ERROR_CRC || error == ERROR_SECTOR_NOT_FOUND || error == ERROR_READ_FAULT || error == ERROR_IO_DEVICE
-            || error == ERROR_FILE_CORRUPT || error == ERROR_DISK_CORRUPT;
-        return damage ? "it does not open (" + std::system_category().message(static_cast<int>(error)) + ")" : std::string();
+        return isDamageError(error) ? "it does not open (" + std::system_category().message(static_cast<int>(error)) + ")" : std::string();
     }
     CloseHandle(h);
 #endif

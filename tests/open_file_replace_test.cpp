@@ -18,6 +18,7 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -1531,27 +1532,40 @@ int main()
         }
     }
     // Whether another program has it open can't be told: that is not nobody.
-    for (const bool removes : {true, false}) {
-        const Stick stick("open_or_not_untold");
-        const fs::path song = stick.root / "Contents" / "Song.mp3";
-        fs::create_directories(song.parent_path());
-        if (!removes) {
-            write(song, "before");
+    // But a damaged file goes, by the list damageReading() has too (#295).
+    for (const std::uint32_t error : {5u /* ERROR_ACCESS_DENIED */, 23u, 27u, 30u, 1117u, 1392u, 1393u}) {
+        const bool damaged = error != 5;
+        check(infrastructure::isDamageError(error) == damaged, "damage or not: Windows error " + std::to_string(error));
+        for (const bool removes : {true, false}) {
+            const Stick stick("open_or_not_untold");
+            const fs::path song = stick.root / "Contents" / "Song.mp3";
+            fs::create_directories(song.parent_path());
+            if (!removes) {
+                write(song, "before");
+            }
+            const std::string what = std::string("undo ") + (removes ? "removes" : "puts back")
+                                     + " a song whose open alone fails with " + std::to_string(error) + ": ";
+            const SaveLoopResult saved = stick.save({std::make_shared<ScriptedChange>("writes", "engine", pathToUtf8(song), [&](SaveContext &) {
+                write(song, "after!");
+                return ChangeOutcome::success();
+            })});
+            check(saved.error.isEmpty() && !saved.backups.empty(), what + "saved: " + saved.error.toStdString());
+            infrastructure::openWithoutSharingErrorForTesting() = [&](const std::string &path) {
+                return pathFromUtf8(path) == song ? error : 0u;
+            };
+            const SaveLoopResult undone = stick.save({std::make_shared<RestoreBackupsChange>(saved.backups)});
+            infrastructure::openWithoutSharingErrorForTesting() = nullptr;
+            if (damaged) {
+                check(undone.error.isEmpty() && (removes ? !fs::exists(song) : read(song) == "before"),
+                      what + "a damaged one goes: " + undone.error.toStdString());
+                continue;
+            }
+            check(fs::exists(song) && read(song) == "after!" && undone.error.contains("Song.mp3"),
+                  what + "it stays, and is named: " + undone.error.toStdString());
+            const SaveLoopResult again = stick.save({std::make_shared<RestoreBackupsChange>(saved.backups)});
+            check(again.error.isEmpty() && (removes ? !fs::exists(song) : read(song) == "before"),
+                  what + "once it can be told, the undo goes through: " + again.error.toStdString());
         }
-        const std::string what = std::string("undo ") + (removes ? "removes" : "puts back") + " a song, open or not can't be told: ";
-        const SaveLoopResult saved = stick.save({std::make_shared<ScriptedChange>("writes", "engine", pathToUtf8(song), [&](SaveContext &) {
-            write(song, "after!");
-            return ChangeOutcome::success();
-        })});
-        check(saved.error.isEmpty() && !saved.backups.empty(), what + "saved: " + saved.error.toStdString());
-        infrastructure::openWithoutSharingCannotTellForTesting() = [&](const std::string &path) { return pathFromUtf8(path) == song; };
-        const SaveLoopResult undone = stick.save({std::make_shared<RestoreBackupsChange>(saved.backups)});
-        infrastructure::openWithoutSharingCannotTellForTesting() = nullptr;
-        check(fs::exists(song) && read(song) == "after!" && undone.error.contains("Song.mp3"),
-              what + "it stays, and is named: " + undone.error.toStdString());
-        const SaveLoopResult again = stick.save({std::make_shared<RestoreBackupsChange>(saved.backups)});
-        check(again.error.isEmpty() && (removes ? !fs::exists(song) : read(song) == "before"),
-              what + "once it can be told, the undo goes through: " + again.error.toStdString());
     }
     for (const char *name : {"new.db", "new.db-wal", "Song.mp3"}) {
         // One the stick refuses to remove is not told as one to put back.
