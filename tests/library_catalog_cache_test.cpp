@@ -957,6 +957,53 @@ void rememberedCountCases()
     std::cout << "stage 16 (a count is made once per catalog state, after a look at the token) OK\n";
 }
 
+// Engine rows whose cover links name another stick have the covers of
+// rekordbox's lists beside them (#644): a new export.pdb or exportLibrary.db
+// makes the kept Engine list old, m.db unchanged. A library whose links name
+// the stick itself does not depend on them, and is not read again.
+void coversByRekordboxsListCase(const std::filesystem::path &fixture)
+{
+    namespace fs = std::filesystem;
+    // The fixture's links name STICK.
+    for (const bool ownLinks : {false, true}) {
+        const fs::path root =
+            seabass::testing::scratchRoot() / "library_catalog_cache_test_covers" / (ownLinks ? "STICK" : "OTHER");
+        fs::remove_all(root);
+        fs::create_directories(root);
+        fs::copy(fixture / "rekordbox", root / "PIONEER", fs::copy_options::recursive);
+        fs::copy(fixture / "engine", root / "Engine Library", fs::copy_options::recursive);
+        const std::string engine = seabass::pathToUtf8(root / "Engine Library");
+        int reads = 0;
+        const auto realStage = LibraryCatalogCache::realStageForTesting();
+        LibraryCatalogCache cache(
+            [&](Detail stage, const std::string &format, const std::string &path,
+                std::vector<seabass::domain::Track> &tracks, LibraryCatalogCache::StageNotes &notes,
+                seabass::application::ProgressReporter &progress, CancellationToken cancel) {
+                reads += stage == Detail::Tracks ? 1 : 0;
+                realStage(stage, format, path, tracks, notes, progress, std::move(cancel));
+            },
+            LibraryCatalogCache::realMtimeForTesting());
+        assert(!cache.tracksFor("engine", engine, Detail::Tracks).empty() && reads == 1);
+        cache.tracksFor("engine", engine, Detail::Tracks);
+        assert(reads == 1 && "nothing changed: kept");
+        int expected = 1;
+        for (const char *list : {"export.pdb", "exportLibrary.db"}) {
+            const fs::path file = root / "PIONEER" / "rekordbox" / list;
+            fs::last_write_time(file, fs::last_write_time(file) + std::chrono::seconds(10));
+            expected += ownLinks ? 0 : 1;
+            assert(cache.heldStamp("engine", engine).held == ownLinks);
+            cache.tracksFor("engine", engine, Detail::Tracks);
+            if (reads != expected) {
+                std::cerr << "FAIL case 644: after a new " << list << " Engine was read " << reads << " times, want "
+                          << expected << "\n";
+            }
+            assert(reads == expected);
+        }
+        fs::remove_all(root);
+    }
+    std::cout << "case 644 (Engine's list is read again when rekordbox's lists its covers came from change) OK\n";
+}
+
 // A commit another program leaves in a database's -wal, the file itself as
 // it was: the next read has it (#422). First with the writer still open,
 // so the commit is never checkpointed into the file while the cache looks;
@@ -2356,6 +2403,7 @@ int main(int argc, char **argv)
     browsedBackupSampleRateCase();
     if (argc > 1) {
         commitInTheLogCases(seabass::pathFromUtf8(argv[1]));
+        coversByRekordboxsListCase(seabass::pathFromUtf8(argv[1]));
         heldCatalogCases(seabass::pathFromUtf8(argv[1]));
         lookFailedCase();
         analysisFileFreshnessCases(seabass::pathFromUtf8(argv[1]));

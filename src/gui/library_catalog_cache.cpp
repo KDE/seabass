@@ -91,7 +91,16 @@ LibraryCatalogCache::CatalogStamp realMtime(const std::string &format, const std
 {
     const fs::path file = LibraryCatalogCache::catalogFile(format, path);
     const auto time = infrastructure::toSystemClock(seabass::infrastructure::lastWriteTime(file));
-    return {time, infrastructure::StickDatabaseStamp::ofRead(file)};
+    LibraryCatalogCache::CatalogStamp stamp{time, infrastructure::StickDatabaseStamp::ofRead(file)};
+    if (format == "engine") {
+        const std::string pioneer =
+            pathToUtf8(pathFromUtf8(infrastructure::paths::normalStickRootForCatalogPath(path)) / "PIONEER");
+        for (const char *list : {"rekordbox", "onelibrary"}) {
+            stamp.covers.push_back(
+                infrastructure::StickDatabaseStamp::ofRead(LibraryCatalogCache::catalogFile(list, pioneer)));
+        }
+    }
+    return stamp;
 }
 
 // The analysis files a cue pass over `tracks` reads: each row's .DAT and
@@ -317,6 +326,7 @@ void realStage(LibraryCatalogCache::Detail stage, const std::string &format, con
         tracks = reader->readTracks();
         const auto *engine = dynamic_cast<const infrastructure::engine::LibdjinteropEngineReader *>(reader.get());
         notes.enginePlaylistsUnread = engine != nullptr ? engine->playlistsUnread() : std::string();
+        notes.coversFromRekordbox = engine != nullptr && engine->coversFromRekordbox();
         notes.damage = rekordbox != nullptr ? rekordbox->damage() : domain::CatalogDamage{};
         // Every GUI scan goes through here, so this is the one place the
         // lengths neither catalog recorded get filled in -- duplicate
@@ -689,7 +699,7 @@ std::optional<size_t> LibraryCatalogCache::heldInScope(const std::string &format
     const auto it = m_entries.find(keyFor(format, path));
     // Not while a refresh puts new playlists on the tracks: the count is
     // by playlist, and the old ones are on their way out.
-    if (it == m_entries.end() || it->second.stage == 0 || it->second.refreshing || it->second.mtime != currentMtime
+    if (it == m_entries.end() || it->second.stage == 0 || it->second.refreshing || !it->second.isOf(currentMtime)
         || it->second.readSettings != readSettings) {
         return std::nullopt;
     }
@@ -763,7 +773,7 @@ std::optional<size_t> LibraryCatalogCache::plannedUnits(const std::string &forma
         // one the plan did not count; the bar then runs on past it, as for
         // a catalog file that changes between plan and read.
         if (it != m_entries.end() && it->second.readSettings == readSettings
-            && (it->second.refreshing || it->second.mtime == currentMtime)) {
+            && (it->second.refreshing || it->second.isOf(currentMtime))) {
             // A pass another thread is in is planned like one still to run:
             // tracksFor() waits for it and shows its progress on the
             // caller's bar as it goes (#67), so the bar neither stalls
@@ -943,7 +953,7 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksOnce(const st
         Entry &entry = m_entries[key];
         // An entry a refresh is putting new playlists on is neither served
         // nor read again until it is done: waited for below, like a pass.
-        bool fresh = !entry.refreshing && entry.stage > 0 && entry.mtime == currentMtime
+        bool fresh = !entry.refreshing && entry.stage > 0 && entry.isOf(currentMtime)
                      && entry.readSettings == readSettings;
         bool cuesVouchedFor = true;
         if (fresh && analysisCheckDueLocked(entry)) {
@@ -1408,7 +1418,7 @@ LibraryCatalogCache::HeldStamp LibraryCatalogCache::heldStamp(const std::string 
         return stamp;
     }
     const Entry &entry = it->second;
-    if (entry.stage == 0 || entry.passInFlight != 0 || entry.refreshing || entry.mtime != fileNow
+    if (entry.stage == 0 || entry.passInFlight != 0 || entry.refreshing || !entry.isOf(fileNow)
         || entry.readSettings != readSettings) {
         return stamp;
     }

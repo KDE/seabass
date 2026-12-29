@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <atomic>
 #include <condition_variable>
@@ -138,6 +139,9 @@ public:
         // (LibdjinteropEngineReader::playlistsUnread()), empty when the
         // playlists were read.
         std::string enginePlaylistsUnread;
+        // The Engine rows have covers looked up in rekordbox's lists on the
+        // stick, so they are as old as those too (CatalogStamp::covers).
+        bool coversFromRekordbox = false;
     };
 
     // One pass of a staged read. For Detail::Tracks, `tracks` arrives
@@ -179,6 +183,10 @@ public:
     {
         std::chrono::system_clock::time_point mtime;
         std::optional<infrastructure::StickDatabaseStamp> files;
+        // For Engine, export.pdb and exportLibrary.db beside it (#644). Not
+        // part of ==: only an entry whose covers came from there goes by
+        // them (Entry::isOf()).
+        std::vector<infrastructure::StickDatabaseStamp> covers;
 
         CatalogStamp() = default;
         // Implicit, so a test's MtimeFn can still answer a time alone.
@@ -547,6 +555,15 @@ private:
         // committing, a refresh going in), so a HeldStamp can tell the
         // entry it saw from one that changed since.
         std::uint64_t revision = 0;
+
+        // Whether it was read from the files `now` stamps.
+        bool isOf(const CatalogStamp &now) const
+        {
+            return mtime == now
+                && (!notes.coversFromRekordbox
+                    || std::equal(mtime.covers.begin(), mtime.covers.end(), now.covers.begin(), now.covers.end(),
+                                  [](const auto &was, const auto &is) { return was.sameAsFarAsRead(is); }));
+        }
     };
 
     // A remembered countTracks(): valid while the catalog file keeps
