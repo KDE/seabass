@@ -715,29 +715,24 @@ int main()
     }
     }
 
-    // 2b. Whose pages differ from the save's copy, as its own log tells: SQLite
-    //     checkpoints that log into m.db by itself (#543).
+    // 2b. Whether each page that differs from the save's copy is one its own
+    //     log holds: SQLite checkpoints that log into m.db by itself (#543).
     {
-        using infrastructure::PagesFrom;
-        const auto named = [](PagesFrom from) {
-            return std::string(from == PagesFrom::OurLog ? "ours" : from == PagesFrom::Elsewhere ? "theirs" : "both or unsure");
-        };
         const fs::path dir = testing::scratchRoot() / "seabass_changed_by_others_pages";
         fs::remove_all(dir);
         const fs::path db = newEngineLibrary(dir / "Engine Library", "wal");
         const fs::path wal = pathFromUtf8(pathToUtf8(db) + "-wal");
         const fs::path copy = dir / "copy.db";
         fs::copy_file(db, copy);
-        const auto is = [&](PagesFrom expected, const std::string &what) {
-            const PagesFrom from = infrastructure::whereChangedPagesAreFrom(db, copy);
-            check(from == expected, "changed pages, " + what + ": " + named(from));
+        const auto is = [&](bool ours, const std::string &what) {
+            check(infrastructure::onlyItsLogChanged(db, copy) == ours, "changed pages, " + what + (ours ? ": all its log's" : ": not told to be its log's"));
         };
         const auto flipLastByte = [&] {
             std::string bytes = read(db);
             bytes.back() = static_cast<char>(bytes.back() ^ 0x55);
             writeInPlace(db, bytes);
         };
-        is(PagesFrom::BothOrUnsure, "with no log to tell by");
+        is(false, "with no log to tell by");
         sqlite3 *ours = open(db);
         const auto run = [&](const char *sql) {
             const bool done = sqlite3_exec(ours, sql, nullptr, nullptr, nullptr) == SQLITE_OK;
@@ -745,27 +740,34 @@ int main()
         };
         run("UPDATE Track SET title = 'ours' WHERE id = 1;");
         check(read(db) == read(copy), "changed pages: our write is only in the log");
-        is(PagesFrom::OurLog, "none differs");
+        is(true, "none differs");
         flipLastByte();
-        is(PagesFrom::Elsewhere, "one written by another program");
+        is(false, "one written by another program");
         flipLastByte();
         run("PRAGMA wal_checkpoint(PASSIVE);");
         check(read(db) != read(copy), "changed pages: our checkpoint wrote m.db");
-        is(PagesFrom::OurLog, "our own checkpoint");
+        is(true, "our own checkpoint");
         flipLastByte();
-        is(PagesFrom::BothOrUnsure, "our own checkpoint and another program's write");
+        is(false, "our own checkpoint and another program's write");
         flipLastByte();
         {
             // Its end belongs to neither.
             const std::string bytes = read(db);
             fs::resize_file(db, bytes.size() - 100);
-            is(PagesFrom::BothOrUnsure, "a length that is no number of pages");
+            is(false, "a length that is no number of pages");
             writeInPlace(db, bytes);
         }
         // The log is started over: what it held before is in m.db alone.
         run("UPDATE Track SET artist = 'ours' WHERE id = 1;");
-        is(PagesFrom::BothOrUnsure, "a log started over since");
+        is(false, "a log started over since");
         check(fs::file_size(wal) > 0, "changed pages: with something in it");
+        sqlite3_close(ours);
+        // A connection that closes takes its log in and removes it, and the
+        // next one's log starts anew: it knows nothing of what went in.
+        check(!fs::exists(wal), "changed pages: the log went with its connection");
+        ours = open(db);
+        run("UPDATE Track SET title = 'ours again' WHERE id = 1;");
+        is(false, "a connection's that closed before the log's");
         sqlite3_close(ours);
         std::error_code ec;
         fs::remove_all(dir, ec);

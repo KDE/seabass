@@ -1738,8 +1738,7 @@ infrastructure::ContentStamp::Known SaveContext::knownContent(const std::string 
         }
         return hashOfCopy(*copy) == whole
                || (path.ends_with(".db")
-                   && infrastructure::whereChangedPagesAreFrom(pathFromUtf8(path), pathFromUtf8(copy->copy))
-                          == infrastructure::PagesFrom::OurLog);
+                   && infrastructure::onlyItsLogChanged(pathFromUtf8(path), pathFromUtf8(copy->copy)));
     };
 }
 
@@ -3343,13 +3342,10 @@ void SaveContext::WaitWatch::noteMayBeChanged(const Stamp &database)
     if (!m_ctx.changedByOthers(database.path)) {
         m_ctx.m_onlyMayHaveChanged.insert(key);
     }
-    // Pages of Seabass's log in it, and the log has to stay: moved away, it
-    // would leave those without the rest.
-    const Checkpoint *copy = m_ctx.saveCopyOf(key);
-    if (copy && infrastructure::whereChangedPagesAreFrom(pathFromUtf8(database.path), pathFromUtf8(copy->copy))
-                    == infrastructure::PagesFrom::Elsewhere) {
-        return;
-    }
+    // Its log stays, and that is said: only a write known to be theirs says
+    // that Seabass's log is of an older database. Pages the log doesn't hold
+    // may be of an earlier connection of Seabass's, which took its own log in
+    // as it closed.
     for (Stamp &log : m_stamps) {
         log.heldAlone = log.heldAlone || (log.path != database.path && databaseOf(log.path) == database.path);
     }

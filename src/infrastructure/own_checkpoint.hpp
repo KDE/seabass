@@ -9,20 +9,15 @@
 namespace seabass::infrastructure
 {
 
-// Who wrote the pages of a database that differ from an earlier copy of it,
-// as the -wal of Seabass's own beside it tells (#543). SQLite checkpoints a
-// log into its database by itself, so a database that changed under a log of
-// Seabass's may hold nothing but Seabass's own pages.
-enum class PagesFrom {
-    OurLog,       // each is a page the log holds, or none differs
-    Elsewhere,    // none is
-    BothOrUnsure  // some are, or it can't be told: treat the log as in use
-};
-
-// `copy`: the database from before the log's first frame. Unsure as well
-// where the log was started over since, as what it held before is gone, and
-// where a rollback journal lies beside the database. Reads both files, page
-// by page; an encrypted database is compared as it lies on the stick.
-PagesFrom whereChangedPagesAreFrom(const std::filesystem::path &database, const std::filesystem::path &copy);
+// Whether every page of a database that differs from an earlier copy of it is
+// one its log holds, so that Seabass's own log beside it accounts for all of
+// it (#543). SQLite checkpoints a log into its database by itself.
+//
+// No says nothing about whose the others are: a connection of Seabass's that
+// closes takes its log in and removes it, and the next one starts a new log
+// that knows nothing of those pages. No as well where it can't be told, and
+// where a rollback journal lies beside the database. Reads both files, page by
+// page; an encrypted database is compared as it lies on the stick.
+bool onlyItsLogChanged(const std::filesystem::path &database, const std::filesystem::path &copy);
 
 }  // namespace seabass::infrastructure

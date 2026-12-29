@@ -62,9 +62,7 @@ std::optional<Log> readLog(std::ifstream &in, std::uint64_t size)
     }
     Log log;
     log.pageSize = bigEndian(header, 8);
-    // The checkpoint count: above 0 the log was started over, over frames
-    // that may be in the database.
-    if (log.pageSize < 512 || log.pageSize > 65536 || (log.pageSize & (log.pageSize - 1)) != 0 || bigEndian(header, 12) != 0) {
+    if (log.pageSize < 512 || log.pageSize > 65536 || (log.pageSize & (log.pageSize - 1)) != 0) {
         return std::nullopt;
     }
     std::vector<std::pair<std::uint32_t, std::uint64_t>> uncommitted;
@@ -90,7 +88,7 @@ std::optional<Log> readLog(std::ifstream &in, std::uint64_t size)
 
 }  // namespace
 
-PagesFrom whereChangedPagesAreFrom(const fs::path &database, const fs::path &copy)
+bool onlyItsLogChanged(const fs::path &database, const fs::path &copy)
 {
     const auto beside = [&database](const char *suffix) { return longPathSafe(pathFromUtf8(pathToUtf8(database) + suffix)); };
     std::error_code ec;
@@ -98,26 +96,24 @@ PagesFrom whereChangedPagesAreFrom(const fs::path &database, const fs::path &cop
     const std::uint64_t was = ec ? 0 : fs::file_size(longPathSafe(copy), ec);
     const std::uint64_t logSize = ec ? 0 : fs::file_size(beside("-wal"), ec);
     if (ec) {
-        return PagesFrom::BothOrUnsure;
+        return false;
     }
     const std::uint64_t journal = fs::file_size(beside("-journal"), ec);
     if ((!ec && journal > 0) || (ec && ec != std::errc::no_such_file_or_directory)) {
-        return PagesFrom::BothOrUnsure;
+        return false;
     }
     std::ifstream now(longPathSafe(database), std::ios::binary);
     std::ifstream before(longPathSafe(copy), std::ios::binary);
     std::ifstream frames(beside("-wal"), std::ios::binary);
     const std::optional<Log> log = readLog(frames, logSize);
     if (!log || size < was || size % log->pageSize != 0 || was % log->pageSize != 0) {
-        return PagesFrom::BothOrUnsure;
+        return false;
     }
-    bool ours = false;
-    bool others = false;
     std::vector<char> page(log->pageSize);
     std::vector<char> old(log->pageSize);
-    for (std::uint64_t at = 0; at < size && !(ours && others); at += log->pageSize) {
+    for (std::uint64_t at = 0; at < size; at += log->pageSize) {
         if (!readAt(now, at, page) || (at < was && !readAt(before, at, old))) {
-            return PagesFrom::BothOrUnsure;
+            return false;
         }
         if (at < was && page == old) {
             continue;
@@ -126,14 +122,16 @@ PagesFrom whereChangedPagesAreFrom(const fs::path &database, const fs::path &cop
         if (const auto held = log->pages.find(static_cast<std::uint32_t>(at / log->pageSize + 1)); held != log->pages.end()) {
             for (const std::uint64_t where : held->second) {
                 if (!readAt(frames, where, old)) {
-                    return PagesFrom::BothOrUnsure;
+                    return false;
                 }
                 inLog = inLog || page == old;
             }
         }
-        (inLog ? ours : others) = true;
+        if (!inLog) {
+            return false;
+        }
     }
-    return ours && others ? PagesFrom::BothOrUnsure : others ? PagesFrom::Elsewhere : PagesFrom::OurLog;
+    return true;
 }
 
 }  // namespace seabass::infrastructure
