@@ -26,6 +26,7 @@
 #include "gui/edit/unfinished_restores.hpp"
 #include "gui/future_result.hpp"
 #include "gui/stick_events.hpp"
+#include "gui/target_refusal.hpp"
 #include "gui/write_guard.hpp"
 #include "infrastructure/engine/engine_restore_check.hpp"
 #include "infrastructure/stick_job_gate.hpp"
@@ -123,28 +124,6 @@ infrastructure::system::StickHardwareInfo readSourceStick(const QString &root, c
         return reader(root);
     }
     return infrastructure::system::readStickHardwareInfo(root.toStdString(), label.toStdString());
-}
-
-// Why nothing may be written to the stick that is at the target's place now:
-// a copy with nothing left over deletes what the source does not have, so
-// not onto a stick that was put there after the target was picked (#626),
-// nor onto one that can't be told to be the one that was.
-QString targetRefusal(const application::StickIdentity &picked, const application::StickIdentity &there,
-                      const QString &label)
-{
-    const QString name = label.isEmpty() ? QStringLiteral("the USB stick you picked") : QStringLiteral("USB stick ") + label;
-    if (picked.isAnotherThan(there)) {
-        return QStringLiteral("Another stick is where %1 was. The target was not touched. Put %1 back in and start "
-                              "again, or go back to the stick list and pick the stick that is there.")
-            .arg(name);
-    }
-    if (picked.isInDoubtAgainst(there)) {
-        return QStringLiteral("Seabass could not make sure that the stick that is there now is %1. The target was not "
-                              "touched. Go back to the stick list, plug the stick in again if it is not listed, and "
-                              "start from there.")
-            .arg(name);
-    }
-    return {};
 }
 }  // namespace
 
@@ -495,7 +474,8 @@ void CloneStickController::start(bool exact)
         return;
     }
     if (const QString refusal =
-            targetRefusal(m_target, EditSessionRegistry::instance()->stickIdentityAt(m_targetRoot), m_targetLabel);
+            targetRefusal(m_target, EditSessionRegistry::instance()->stickIdentityAt(m_targetRoot), m_targetLabel,
+                          TargetPickedIn::StickList);
         !refusal.isEmpty()) {
         setErrorMessage(refusal);
         emit actionFeedback(refusal, true);
@@ -590,7 +570,7 @@ void CloneStickController::start(bool exact)
     };
     // On the worker, asked of the system itself: the list may not have heard yet.
     const auto targetRefusalNow = [picked = m_target, root = m_targetRoot, label = m_targetLabel] {
-        return targetRefusal(picked, EditSessionRegistry::freshStickIdentityAt(root), label);
+        return targetRefusal(picked, EditSessionRegistry::freshStickIdentityAt(root), label, TargetPickedIn::StickList);
     };
     options.targetRefusal = [targetRefusalNow] { return targetRefusalNow().toStdString(); };
     options.targetIdentity = m_targetIdAtRead.toStdString();

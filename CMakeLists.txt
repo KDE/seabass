@@ -5493,6 +5493,7 @@ if(TARGET seabass_edit)
     add_executable(stick_backup_swapped_test
         src/gui/clone_stick_controller.cpp
         src/gui/stick_backup_controller.cpp
+        src/gui/restore_stick_backup_controller.cpp
         src/gui/backup_changelog_text.cpp
         src/gui/library_fingerprint_reader.cpp
         src/gui/sleep_inhibitor.cpp

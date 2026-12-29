@@ -26,6 +26,7 @@
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/removable_media_locator.hpp"
 #include "application/ports/removable_media_monitor.hpp"
+#include "application/stick_identity.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "domain/transfer_estimate.hpp"
 #include "gui/edit/direct_write_hold.hpp"
@@ -317,6 +318,9 @@ private:
     // restore() compares the drive it is about to write against these.
     QString m_analyzedTargetRoot;
     QString m_analyzedTargetIdentifier;
+    // The same drive as the system tells sticks apart: asked for again by the
+    // run itself, before it writes and before it removes (#626).
+    application::StickIdentity m_analyzedTarget;
     // Set by restoreAnyway() for exactly one restore() call.
     bool m_targetChangeConfirmed = false;
     DirectWriteHold m_writeHold;
