@@ -126,6 +126,7 @@
 #include <sqlite3.h>
 
 #include "engine_chain_check.hpp"
+#include "leave_out_unticked.hpp"
 #include "engine_change_fixture.hpp"
 #include "rekordbox_baseline_fixture.hpp"
 #include "application/sync_analysis_policy.hpp"
@@ -872,7 +873,7 @@ void testSaveUndoSave()
     RekordboxExportSyncController controller;
     analyze(controller, stick);
     assertGoldenProposal(controller);
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.errorMessage().isEmpty());
     assert(controller.stagedCount() == 24);
     LibraryEditSession *session = sessionOf(stick);
@@ -925,7 +926,7 @@ void testSaveUndoSave()
     std::cout << "undo: m.db and the record as before save 1, the 24 rows again OK\n";
 
     // Save 2: the same Engine as save 1.
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.stagedCount() == 24);
     waitForSave(session, controller, false);
     assert(controller.proposalEmpty() && controller.rows()->rowCount() == 0);
@@ -968,7 +969,7 @@ void testInSync()
         assert(controller.hasBaseline() && controller.proposalEmpty());
         assert(!controller.canStage() && "nothing ticked and nothing to decline: nothing to stage");
         LibraryEditSession *session = sessionOf(stick);
-        controller.stageSelected();
+        seabass::testing::stageLeavingOut(controller);
         assert(session->pendingCount() == 0 && "a press stages nothing");
         controller.rememberExport();
         assert(session->pendingCount() == 0 && !session->writing() && "the record is there already");
@@ -1192,8 +1193,8 @@ void testInSync()
     assert(recorded.isEmpty() && "an undo is not a record saved");
     std::cout << "insync: Undo Last Save takes the first record away again OK\n";
 
-    // Not in sync, every row unticked: Stage Selected records what was
-    // left (declined), and the page is told so, the save counting nothing.
+    // Not in sync, every row unticked: nothing to stage. Left out, that is
+    // recorded, and the page is told so, the save counting nothing.
     {
         const auto other = makeStick("t73_insync_declined", "m-before-R3.db", "rekordbox-baseline-export40.tsv.gz");
         RekordboxExportSyncController page;
@@ -1204,7 +1205,9 @@ void testInSync()
             page.setSectionIncluded(QString::fromLatin1(section), false);
         }
         assert(page.checkedCount() == 0);
-        assert(page.canStage() && "nothing ticked, but the rows left unticked are recorded as declined");
+        assert(!page.canStage() && "nothing ticked and nothing decided");
+        seabass::testing::leaveOutUnticked(page);
+        assert(page.canStage() && "nothing ticked, but the rows left out are recorded");
         page.stageSelected();
         LibraryEditSession *otherSession = sessionOf(other);
         assert(otherSession->pendingCount() == 1 && "the record alone");
@@ -1254,7 +1257,7 @@ void testInSync()
         assert(page.hasBaseline() && !page.canStage());
         page.resolveConflict(row, false);
         assert(page.checkedCount() == 0 && page.canStage() && "an empty answer the record settles is staged");
-        page.stageSelected();
+        seabass::testing::stageLeavingOut(page);
         LibraryEditSession *bothSession = sessionOf(both);
         assert(bothSession->pendingCount() == 1 && "the record alone");
         QSignalSpy said(&page, &RekordboxExportSyncController::recordSaved);
@@ -1349,7 +1352,7 @@ void testRemembered()
         assert(row >= 0 && "a rating Seabass wrote that rekordbox has otherwise asks");
         assert(rowOf(page, ratingKey, Section::RestoresToRekordbox) < 0);
         page.resolveConflict(row, false);
-        page.stageSelected();
+        seabass::testing::stageLeavingOut(page);
         assert(page.errorMessage().isEmpty());
         waitForSave(sessionOf(stick), page, false);
         const auto after = recorded();
@@ -1368,7 +1371,7 @@ void testRemembered()
         assert(rowOf(page, ratingKey, Section::Conflicts) < 0 && "not asked again");
         const int row = rowOf(page, ratingKey, Section::RestoresToRekordbox);
         assert(row >= 0 && page.rows()->rows()[static_cast<std::size_t>(row)].included);
-        page.stageSelected();
+        seabass::testing::stageLeavingOut(page);
         assert(page.errorMessage().isEmpty());
         waitForSave(sessionOf(stick), page, false);
         assert(rekordboxRowOf(stick, "B01").rating == 5);
@@ -1383,7 +1386,7 @@ void testRemembered()
         analyze(page, stick);
         assert(rowOf(page, ratingKey, Section::RestoresToRekordbox) < 0 && rowOf(page, ratingKey, Section::Conflicts) < 0);
         assert(rowOf(page, "rating:" + b02, Section::MetadataToEngine) >= 0);
-        page.stageSelected();
+        seabass::testing::stageLeavingOut(page);
         assert(page.errorMessage().isEmpty());
         waitForSave(sessionOf(stick), page, false);
         const auto after = recorded();
@@ -1425,7 +1428,7 @@ void testRemembered()
                 assert(r.header.key != key && "level: nothing offered for B01");
             }
         }
-        page.stageSelected();
+        seabass::testing::stageLeavingOut(page);
         assert(page.errorMessage().isEmpty());
         waitForSave(sessionOf(stick), page, false);
         const auto after = recorded();
@@ -1629,7 +1632,7 @@ AnalysisRun runSyncWith(const std::string &name, std::optional<std::pair<bool, b
         }
     }
     assertGoldenProposal(controller, conflicts);
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.errorMessage().isEmpty());
     assert(controller.stagedCount() == 24);
     LibraryEditSession *session = sessionOf(run.stick);
@@ -2141,7 +2144,7 @@ DiffersRun runDiffers(const std::string &name, bool grids, bool waveforms, B01Sh
     if (beforeStage) {
         beforeStage(run.stick);
     }
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.errorMessage().isEmpty());
     run.summary = waitForSave(sessionOf(run.stick), controller, false);
     run.after = analysisRows(run.stick.db);
@@ -2380,7 +2383,7 @@ void testAnalysisConflict()
                                   .arg(title))
                && "named on the page");
         assert(conflictKeys(controller).empty() && "nothing compared, nothing asked");
-        controller.stageSelected();
+        seabass::testing::stageLeavingOut(controller);
         assert(controller.errorMessage().isEmpty());
         const QStringList pending = sessionOf(stick)->pendingDescriptions();
         for (const QString &line : pending) {
@@ -2469,7 +2472,7 @@ void testAnalysisConflict()
         analyze(controller, stick);
         assert((conflictKeys(controller) == std::set<std::string>{gridKey}) && "the ledger's grid, locked: asked");
         answer(controller, gridKey, false);
-        controller.stageSelected();
+        seabass::testing::stageLeavingOut(controller);
         waitForSave(sessionOf(stick), controller, false);
         std::map<std::string, std::string> answers;
         {
@@ -2510,7 +2513,7 @@ void testAnalysisConflict()
         const auto gridBefore = analysisRows(stick.db).at(b01)[BeatData];
         analyze(controller, stick);
         assert((conflictKeys(controller) == std::set<std::string>{gridKey}) && "unlocked since: asked again");
-        controller.stageSelected();
+        seabass::testing::stageLeavingOut(controller);
         const QVariantMap open = waitForSave(sessionOf(stick), controller, false);
         assert(analysisRows(stick.db).at(b01)[BeatData] == gridBefore && "left open: the ledger's grid stays");
         (void)open;
@@ -2570,7 +2573,7 @@ void testAnalysisConflict()
         assert((conflictKeys(controller) == std::set<std::string>{gridKey, waveformKey}));
         answer(controller, gridKey, false);
         answer(controller, waveformKey, false);
-        controller.stageSelected();
+        seabass::testing::stageLeavingOut(controller);
         assert(controller.errorMessage().isEmpty());
         waitForSave(sessionOf(stick), controller, false);
         const auto answers = answersIn();
@@ -2583,7 +2586,7 @@ void testAnalysisConflict()
         analyze(controller, stick);
         assert(conflictKeys(controller).empty() && "answered, and nothing changed since");
         assert(controller.checkedCount() == 24);
-        controller.stageSelected();
+        seabass::testing::stageLeavingOut(controller);
         const QVariantMap kept = waitForSave(sessionOf(stick), controller, false);
         std::cout << "  remembered, notes: \"" << kept.value("notes").toString().toStdString() << "\"\n";
         assert(!kept.value("notes").toString().contains(QStringLiteral("conflict"))
@@ -4014,7 +4017,7 @@ void testFolderRenameWithEmptyPlaylist()
         std::cout << "  lists: " << row.kind.toStdString() << " " << listed.back() << "\n";
     }
     assert(listed == std::vector<std::string>{"rename Old Folder to T73 Folder"} && "the folder's rename, nothing else");
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.errorMessage().isEmpty());
     waitForSave(sessionOf(stick), controller, false);
     assert(controller.rows()->rowCount() == 0 && "nothing left after the save");
@@ -4100,7 +4103,7 @@ void testReusedId()
             assert(!controller.rows()->rows()[static_cast<std::size_t>(del)].included);
             assert(controller.rows()->rows()[static_cast<std::size_t>(create)].included);
         }
-        controller.stageSelected();
+        seabass::testing::stageLeavingOut(controller);
         assert(controller.errorMessage().isEmpty());
         waitForSave(sessionOf(stick), controller, false);
 
@@ -4247,7 +4250,7 @@ void testReusedInRenamedFolder()
     }
     assert(record->tracks.size() >= 11 && "with the four playlist rows, 15 Engine changes");
     assert(sameList(want, got));
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.errorMessage().isEmpty());
     LibraryEditSession *session = sessionOf(stick);
     int deleteAt = -1;
@@ -4362,7 +4365,7 @@ void testCreateInRenamedFolder()
         "[x] put into T73 Folder 2/T73 Inner: " + b07->pathKey + " after (first)",
     };
     assert(sameList(want, got));
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.errorMessage().isEmpty());
     LibraryEditSession *session = sessionOf(stick);
     int createAt = -1;
@@ -4467,7 +4470,7 @@ void testDeleteUnderUntickedRename()
     assert(!controller.rows()->rows()[static_cast<std::size_t>(rename)].included);
     assert(controller.rows()->rows()[static_cast<std::size_t>(del)].included && "the delete ticks apart");
 
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.errorMessage().isEmpty());
     LibraryEditSession *session = sessionOf(stick);
     const auto &pending = session->pendingChanges();
@@ -4591,7 +4594,7 @@ void testDeleteUnderChainedRenames()
                 assert(row.included && "the delete ticks apart from both renames");
             }
         }
-        controller.stageSelected();
+        seabass::testing::stageLeavingOut(controller);
         assert(controller.errorMessage().isEmpty());
         LibraryEditSession *session = sessionOf(stick);
         std::string staged;
@@ -4691,7 +4694,7 @@ void testDeleteBesideRenamedFolder(bool withCreate)
         want.insert("[x] put into T73 Folder 2/T73 Top: " + b07->pathKey + " after (first)");
     }
     assert(sameList(want, got));
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.errorMessage().isEmpty());
     LibraryEditSession *session = sessionOf(stick);
     std::string staged;
@@ -4816,7 +4819,7 @@ void testCreateInConflictedFolder()
 
     controller.resolveAllConflicts(false);
     assert(innerRowsTicked(controller) == 0 && "answered Leave: they stay out");
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.errorMessage().isEmpty());
     LibraryEditSession *session = sessionOf(stick);
     for (const auto &change : session->pendingChanges()) {
@@ -4929,7 +4932,7 @@ void testReusedAfterPulledRename()
         "[x] put into T73 Other/T73 Fresh: " + b07->pathKey + " after (first)",
     };
     assert(sameList(want, got));
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.errorMessage().isEmpty());
     LibraryEditSession *session = sessionOf(stick);
     const std::string reusedKey = "reused:" + std::to_string(freshId) + ":T73 Folder/T73 Old";
@@ -5069,7 +5072,7 @@ void testFolderDeleteWithUntickedMoveOut()
         std::cerr << "FAIL: unticking the move out of \"T73 Old Home\" leaves the folder's delete ticked\n";
     }
 
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.errorMessage().isEmpty());
     LibraryEditSession *session = sessionOf(stick);
     for (std::size_t i = 0; i < session->pendingChanges().size(); ++i) {
@@ -5155,7 +5158,7 @@ void testFolderDeleteHoldingEngineOwn()
             }
         }
         assert(refused && "a refusal names what the folder holds");
-        controller.stageSelected();
+        seabass::testing::stageLeavingOut(controller);
         LibraryEditSession *session = sessionOf(stick);
         for (const auto &change : session->pendingChanges()) {
             assert(change->description().indexOf(QStringLiteral("Delete")) < 0);
@@ -5191,7 +5194,7 @@ void testFolderDeleteHoldingEngineOwn()
             std::cout << "  lists: " << row << "\n";
         }
         assert(sameList(want, got));
-        controller.stageSelected();
+        seabass::testing::stageLeavingOut(controller);
         assert(controller.errorMessage().isEmpty());
         LibraryEditSession *session = sessionOf(stick);
         // Made after the analysis: what the plan could not see.
@@ -5264,7 +5267,7 @@ void testReusedAtAPathEngineHas()
         }
     }
     assert(deleteListed && "the old playlist's delete, ticked");
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.errorMessage().isEmpty());
     waitForSave(sessionOf(stick), controller, false);
 
@@ -5361,7 +5364,7 @@ void testKindChangedRefused()
             assert(refusals == 2 && "the next analysis refuses again");
             break;
         }
-        controller.stageSelected();
+        seabass::testing::stageLeavingOut(controller);
         assert(controller.errorMessage().isEmpty() && !sessionOf(stick)->pendingChanges().empty());
         waitForSave(sessionOf(stick), controller, false);
         for (const auto &row : testing::sqlRows(stick.db, "SELECT p.id, p.title, p.parentListId FROM Playlist p ORDER BY p.id;")) {
@@ -6076,7 +6079,7 @@ void testOwnSaves()
         RekordboxExportSyncController page;
         analyze(page, stick);
         assert(page.conflictCount() == 1 && page.checkedCount() == 1);
-        page.stageSelected();
+        seabass::testing::stageLeavingOut(page);
         waitForSave(sessionOf(stick), page, false);
         assert(recordNow(stick).authorUnknown && "one question open: not in step");
         assert(page.conflictCount() == 1 && page.checkedCount() == 0);
@@ -6084,7 +6087,7 @@ void testOwnSaves()
         const auto at = std::find_if(rows.begin(), rows.end(), [](const Row &row) { return row.conflict.has_value(); });
         assert(at != rows.end() && at->header.key == "playlist:7");
         page.resolveConflict(static_cast<int>(at - rows.begin()), true);
-        page.stageSelected();
+        seabass::testing::stageLeavingOut(page);
         waitForSave(sessionOf(stick), page, false);
         assert(page.proposalEmpty() && !recordNow(stick).authorUnknown && "answered: in step");
         assert(look(stick, "answered").empty());
@@ -6381,7 +6384,7 @@ void testOwnSaves()
             save(stick, create("Only In rekordbox"), {QStringLiteral("rekordbox")});
             RekordboxExportSyncController page;
             analyze(page, stick);
-            page.stageSelected();
+            seabass::testing::stageLeavingOut(page);
             waitForSave(sessionOf(stick), page, false);
             assert(page.checkedCount() == 0 && "the new playlist went in");
         } else {
@@ -6578,7 +6581,7 @@ void testOwnSaves()
         analyze(page, stick);
         const Keys open = tickedKeys(page);
         assert(open.size() == 1);
-        page.stageSelected();
+        seabass::testing::stageLeavingOut(page);
         waitForSave(sessionOf(stick), page, false);
         assert(page.proposalEmpty() && badgeOf(stick).empty() && fileBytes(recordOf(stick)) != record);
         waitForSave(sessionOf(stick), page, true);
@@ -6745,7 +6748,7 @@ void testRenamedFolderWithTracks()
     sayBadgeAndPage("the folder renamed in rekordbox", stick, page);
     assert(page.rows()->rowCount() == 1 && tickedKeys(page) == std::vector<std::string>{"playlist:4"});
     assert(page.rows()->rows()[0].kind == QStringLiteral("renamePlaylist"));
-    page.stageSelected();
+    seabass::testing::stageLeavingOut(page);
     waitForSave(sessionOf(stick), page, false);
     sayBadgeAndPage("saved", stick, page);
     assert(page.proposalEmpty() && page.rows()->rowCount() == 0);
@@ -6802,7 +6805,7 @@ void testNewFolderAtTheOldName()
         for (const auto &key : tickedKeys(page)) {
             std::cout << "  ticked: " << key << "\n";
         }
-        page.stageSelected();
+        seabass::testing::stageLeavingOut(page);
         waitForSave(sessionOf(stick), page, false);
         sayBadgeAndPage("saved", stick, page);
         auto facts = engineFacts(stick.engine);
@@ -6863,7 +6866,7 @@ void testArchivedAndStartedAnew()
         for (const auto &key : tickedKeys(page)) {
             std::cout << "  ticked: " << key << "\n";
         }
-        page.stageSelected();
+        seabass::testing::stageLeavingOut(page);
         waitForSave(sessionOf(stick), page, false);
         sayBadgeAndPage("saved", stick, page);
         const auto facts = engineFacts(stick.engine);
@@ -6963,7 +6966,7 @@ void testRenamesAnsweredBackwards()
         for (const auto &key : tickedKeys(page)) {
             std::cout << "  ticked: " << key << "\n";
         }
-        page.stageSelected();
+        seabass::testing::stageLeavingOut(page);
         waitForSave(sessionOf(stick), page, false);
         const auto facts = engineFacts(stick.engine);
         for (const auto &[what, value] : facts) {
@@ -7030,7 +7033,7 @@ void testFolderMadeAgainForARenamePulledAhead()
     for (const auto &key : tickedKeys(page)) {
         std::cout << "  ticked: " << key << "\n";
     }
-    page.stageSelected();
+    seabass::testing::stageLeavingOut(page);
     waitForSave(sessionOf(stick), page, false);
     const auto facts = engineFacts(stick.engine);
     for (const auto &[what, value] : facts) {
@@ -7160,7 +7163,7 @@ void testSeabassAddedChain()
         if (!mineKey.empty() && !groupKey.empty()) {
             answer(page, mineKey, !keep);
             answer(page, groupKey, !keep);
-            page.stageSelected();
+            seabass::testing::stageLeavingOut(page);
             assert(page.errorMessage().isEmpty());
             waitForSave(sessionOf(stick), page, false);
             const auto facts = engineFacts(stick.engine);
@@ -7282,7 +7285,7 @@ void testPutBackWhileExportOpen()
         otherOffered = otherOffered || (row.included && row.header.key.rfind("member:" + std::to_string(otherId) + ":", 0) == 0);
     }
     expect(otherOffered, "the other change is still open at the Sync");
-    page.stageSelected();
+    seabass::testing::stageLeavingOut(page);
     assert(page.errorMessage().isEmpty());
     waitForSave(sessionOf(stick), page, false);
     const auto afterSync = local::readRekordboxBaseline(stick.root, &error);
@@ -7466,7 +7469,7 @@ void testGenreMark()
         analyze(page, stick);
         assert(!rowIn(Section::Conflicts) && !rowIn(Section::MetadataToEngine) && !rowIn(Section::EngineOwnKept)
                && "nothing offered for B01's genre");
-        page.stageSelected();
+        seabass::testing::stageLeavingOut(page);
         assert(page.errorMessage().isEmpty());
         waitForSave(session, page, false);
     };

@@ -36,11 +36,11 @@
 // 8. An order difference on a run without a record is no question: a
 //    playlist saved onto Engine, its record taken away and two of its
 //    Engine members swapped gives Engine rekordbox's order, checked, every
-//    move under the playlist's order item. A save that leaves them
-//    unticked records rekordbox's order with every member, so the next
-//    analysis keeps Engine's order as its own.
-// 9. Only what the user unticked is declined: the new playlist's create
-//    unticked takes its members with it, and the record declines the
+//    move under the playlist's order item. Left out, it is counted and not
+//    listed, can be shown and offered again, and Undo leaves it out again.
+//    8b. What a save leaves unticked is offered by the next sync (#570).
+// 9. Only what the user left out is declined: the new playlist's create
+//    left out takes its members with it, and the record declines the
 //    create alone. When rekordbox later changes the playlist (its declined
 //    state no longer matches) the create comes back ticked, and so do its
 //    members.
@@ -123,6 +123,7 @@
 #include "gui/edit/save_context.hpp"
 #include "engine_change_fixture.hpp"
 #include "engine_rates_fixture.hpp"
+#include "leave_out_unticked.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/save_loop.hpp"
@@ -729,7 +730,7 @@ void testSmallSave(const fs::path &fixture)
     }
     assert(!declinedKey.empty());
 
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     if (!controller.errorMessage().isEmpty()) {
         std::cerr << controller.errorMessage().toStdString() << "\n";
     }
@@ -1132,7 +1133,7 @@ void testOrderOnFirstRun(const fs::path &fixture)
         memberKeys.push_back(std::get<seabass::domain::MembershipEdit>(*rowsOf(controller)[static_cast<std::size_t>(m)].edit).pathKey);
     }
     assert(memberKeys.size() >= 3);
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.errorMessage().isEmpty());
     saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
 
@@ -1191,10 +1192,10 @@ void testOrderOnFirstRun(const fs::path &fixture)
     }
     assert(takes == 2 && puts == 2);
 
-    // Saved with every question unanswered and every change unticked:
-    // only the record is written.
+    // Saved with every question unanswered and every change left out: only
+    // the record is written.
     uncheckAll();
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.errorMessage().isEmpty());
     assert(session->pendingCount() == 1);
     saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
@@ -1208,16 +1209,88 @@ void testOrderOnFirstRun(const fs::path &fixture)
     assert(controller.hasBaseline());
     assert(orderRows(seabass::domain::EngineUpdateReason::NoBaselineOrder) == 0);
     assert(orderRows(seabass::domain::EngineUpdateReason::BothChanged) == 0);
-    bool keptAsEngines = false;
-    for (const auto &row : rowsOf(controller)) {
-        keptAsEngines = keptAsEngines
-            || (row.section == Section::EngineOwnKept
-                && row.header.reasonText
-                    == "Engine DJ changed the order of \"" + playlistPath + "\" after Seabass last recorded the stick");
+    const std::string orderKey = seabass::domain::orderItemKey(pdbId);
+    assert(!keysListed(controller).count(orderKey) && "left out, and not said to be Engine's own change");
+
+    // In the one place that counts it, and from there offered again: listed
+    // with the rest, still left out until the DJ says otherwise.
+    const int leftOut = controller.keptOutCount();
+    assert(leftOut > 1 && !controller.keptOutShown() && !controller.canStage());
+    controller.showKeptOut();
+    waitUntilIdle(controller);
+    assert(controller.errorMessage().isEmpty() && controller.keptOutShown() && controller.checkedCount() == 0);
+    assert(!controller.canStage() && "to look is no change");
+    int order = -1;
+    for (std::size_t i = 0; i < rowsOf(controller).size(); ++i) {
+        const Row &row = rowsOf(controller)[i];
+        if (row.header.key == orderKey) {
+            assert(row.keptOut && !row.included);
+            order = static_cast<int>(i);
+        }
     }
-    assert(keptAsEngines);
-    std::cout << "case 8 (an order without a record: rekordbox's, checked; left unticked, recorded as rekordbox "
-                 "has it, then Engine's own) OK\n";
+    assert(order >= 0 && orderRows(seabass::domain::EngineUpdateReason::NoBaselineOrder) == 4);
+    controller.setKeptOut(order, false);
+    assert(controller.canStage() && "offered again: the save records it");
+    controller.stageSelected();
+    assert(session->pendingCount() == 1 && "the record alone");
+    saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
+    assert(controller.keptOutCount() == leftOut - 1 && !controller.keptOutShown());
+    assert(orderRows(seabass::domain::EngineUpdateReason::NoBaselineOrder) == 4 && "offered, by the next sync too");
+    assert(controller.checkedCount() == 0 && "and never ticked over what may be Engine's own by now");
+
+    // Undo Last Save leaves it out again.
+    saveAndWait(session, controller, [](LibraryEditSession *, RekordboxExportSyncController &c) { c.undoLastOperation(); });
+    assert(controller.keptOutCount() == leftOut && !keysListed(controller).count(orderKey));
+    std::cout << "case 8 (an order without a record: rekordbox's, checked; left out, counted, shown and offered "
+                 "again) OK\n";
+}
+
+// 8b. One row ticked and saved settles that row alone (#570): every other
+//     one is offered by the next sync, question or not.
+void testUntickedIsOfferedAgain(const fs::path &fixture)
+{
+    const auto stick = testing::makeEngineChangeStick(fixture, "export_sync_unticked_again");
+    testing::giveRowsASampleRate(stick.engine);  // no cues without a rate (#433)
+    RekordboxExportSyncController controller;
+    analyze(controller, stick);
+    assert(controller.errorMessage().isEmpty());
+    LibraryEditSession *session = sessionOf(stick);
+    const auto open = [&] {
+        std::set<std::string> keys;
+        for (const Row &row : rowsOf(controller)) {
+            if (row.section == Section::Conflicts || RekordboxExportSyncListModel::writable(row.section)) {
+                keys.insert(row.header.key);
+            }
+        }
+        return keys;
+    };
+    for (int save = 0; save < 2; ++save) {
+        std::set<std::string> before = open();
+        const int cue = firstRow(controller, Section::CuesToEngine);
+        assert(cue >= 0);
+        for (const char *section : {"playlists", "tracksToAdd", "tracksToRemove", "membership", "metadataToEngine",
+                                    "cuesToEngine", "restoresToRekordbox"}) {
+            controller.setSectionIncluded(QString::fromLatin1(section), false);
+        }
+        assert(save == 0 || !controller.canStage());
+        controller.setIncluded(cue, true);
+        assert(controller.checkedCount() == 1);
+        before.erase(rowsOf(controller)[static_cast<std::size_t>(cue)].header.key);
+        controller.stageSelected();
+        assert(controller.errorMessage().isEmpty());
+        const QVariantMap summary =
+            saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
+        assert(summary.value("error").toString().isEmpty() && summary.value("written").toInt() == 1);
+        const std::set<std::string> after = open();
+        for (const auto &key : before) {
+            if (!after.count(key)) {
+                std::cerr << "FAIL: " << key << " is not offered again after save " << save + 1 << "\n";
+            }
+        }
+        assert(after == before);
+        assert(controller.keptOutCount() == 0 && "nobody left anything out");
+    }
+    std::cout << "case 8b (one row saved, every other one offered again, twice) OK\n";
 }
 
 // 9. See the top of the file.
@@ -1249,14 +1322,14 @@ void testDeclinedByDependency(const fs::path &fixture)
         assert(!included(controller, m));
     }
     assert(controller.checkedCount() == 0);
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.errorMessage().isEmpty());
     assert(session->pendingCount() == 1 && "only the record");
     saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
 
     auto baseline = testing::readBaseline(stick);
     assert(baseline);
-    assert(baseline->declined.count(createKey) == 1 && "the create the user unticked is declined");
+    assert(baseline->declined.count(createKey) == 1 && "the create the user left out is declined");
     int membersDeclined = 0;
     for (const auto &key : memberItems) {
         membersDeclined += static_cast<int>(baseline->declined.count(key));
@@ -1295,7 +1368,7 @@ void testDeclinedByDependency(const fs::path &fixture)
         return std::get<seabass::domain::MembershipEdit>(*rowsOf(controller)[static_cast<std::size_t>(row)].edit);
     };
     const seabass::domain::MembershipEdit lastMember = memberAt(back.back());
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.errorMessage().isEmpty());
     saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
     baseline = testing::readBaseline(stick);
@@ -1322,7 +1395,7 @@ void testDeclinedByDependency(const fs::path &fixture)
     const seabass::domain::MembershipEdit second = memberAt(left[1]);
     assert(second.afterPathKey == memberAt(left[0]).pathKey && memberAt(left[0]).afterPathKey.empty());
     controller.setIncluded(left[1], true);
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.errorMessage().isEmpty());
     saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
     const auto tracks = testing::rootPlaylistTracks(stick.db, second.playlistPath);
@@ -1498,7 +1571,7 @@ void testReusedPlaylistId(const fs::path &fixture, ReusedSave how)
     for (const char *section : sections) {
         controller.setSectionIncluded(QString::fromLatin1(section), false);
     }
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.errorMessage().isEmpty());
     saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
     auto baseline = testing::readBaseline(stick);
@@ -1680,7 +1753,7 @@ void testReusedPlaylistId(const fs::path &fixture, ReusedSave how)
         }
         return count;
     };
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.errorMessage().isEmpty());
     // The staging order: the old playlist's delete directly before the new
     // one's create, whenever both are ticked.
@@ -1816,7 +1889,7 @@ void testReusedPlaylistId(const fs::path &fixture, ReusedSave how)
                          "that member's decline kept for this playlist) OK\n";
             return;
         }
-        controller.stageSelected();
+        seabass::testing::stageLeavingOut(controller);
         assert(controller.errorMessage().isEmpty());
     }
     const QVariantMap summary =
@@ -1998,7 +2071,7 @@ void testCancelUnits(const fs::path &fixture)
         assert(controller.checkedCount() == 0);
     };
     const auto stagedChanges = [](RekordboxExportSyncController &controller, const testing::EngineChangeStick &stick) {
-        controller.stageSelected();
+        seabass::testing::stageLeavingOut(controller);
         if (!controller.errorMessage().isEmpty()) {
             std::cerr << controller.errorMessage().toStdString() << "\n";
         }
@@ -2147,6 +2220,8 @@ void testCancelUnits(const fs::path &fixture)
             assert(!addRow(again).included
                    && addRow(again).header.reason == seabass::domain::EngineUpdateReason::DeletionsUnread);
             untickAll(again);
+            assert(!again.hasBaseline());
+            again.setKeptOut(firstRow(again, Section::TracksToAdd), true);
             bool cues = false;
             for (std::size_t i = 0; i < rowsOf(again).size() && !cues; ++i) {
                 if (rowsOf(again)[i].section == Section::CuesToEngine && rowsOf(again)[i].fromConflictUid < 0) {
@@ -2165,8 +2240,7 @@ void testCancelUnits(const fs::path &fixture)
             sessionOf(stick)->unstageAll(sessionOf(stick)->pendingIds());
             RekordboxExportSyncController next;
             analyze(next, stick);
-            assert(!addRow(next).included
-                   && addRow(next).header.reasonText.rfind("You deleted this track or left it out in an earlier Sync.", 0) == 0);
+            assert(firstRow(next, Section::TracksToAdd) < 0 && next.keptOutCount() > 0);
             const auto lostLines = [&] {
                 return seabass::infrastructure::local::readRekordboxBaselineMore(pathFromUtf8(testing::stickRootOf(stick)))
                     .countedLines(seabass::infrastructure::local::DeletionsLostKind)
@@ -2181,9 +2255,20 @@ void testCancelUnits(const fs::path &fixture)
             assert(rest.error.isEmpty());
             sessionOf(stick)->unstageAll(sessionOf(stick)->pendingIds());
 
-            // Lost again, and nothing the person wants: left out as it is
-            // offered, with a record on the stick. That can be saved, writes
-            // the record alone, and settles it. Undo takes it back.
+            // Offered again: the note still says it was deleted.
+            RekordboxExportSyncController shown;
+            analyze(shown, stick);
+            shown.showKeptOut();
+            waitUntilIdle(shown);
+            assert(addRow(shown).keptOut && !shown.canStage());
+            shown.setKeptOut(firstRow(shown, Section::TracksToAdd), false);
+            const auto offered = testing::saveChanges(stagedChanges(shown, stick), stick.pioneerPath(), stick.enginePath());
+            assert(offered.error.isEmpty());
+            sessionOf(stick)->unstageAll(sessionOf(stick)->pendingIds());
+
+            // Lost again, with a record on the stick. Undecided, there is
+            // nothing to save. Left out, that can be saved, writes the record
+            // alone, and settles it. Undo takes it back.
             const auto before = seabass::infrastructure::local::deletedTracks(pathFromUtf8(testing::stickRootOf(stick)));
             assert(before.size() == 1);
             std::ofstream(companion, std::ios::binary | std::ios::trunc) << "damaged";
@@ -2192,6 +2277,8 @@ void testCancelUnits(const fs::path &fixture)
             assert(!addRow(alone).included
                    && addRow(alone).header.reason == seabass::domain::EngineUpdateReason::DeletionsUnread);
             assert(std::none_of(rowsOf(alone).begin(), rowsOf(alone).end(), [](const Row &row) { return row.included; }));
+            assert(!alone.canStage() && "nothing decided");
+            alone.setKeptOut(firstRow(alone, Section::TracksToAdd), true);
             assert(alone.canStage() && "leaving it out is worth a save");
             const auto recordAlone = stagedChanges(alone, stick);
             assert(recordAlone.size() == 1 && "the record, and nothing else");
@@ -2202,7 +2289,7 @@ void testCancelUnits(const fs::path &fixture)
             assert(lostLines() == 0 && noted.size() == 1 && noted[0].stickRelativePath == before[0].stickRelativePath);
             RekordboxExportSyncController settled;
             analyze(settled, stick);
-            assert(!addRow(settled).included && !settled.canStage() && "said once, not asked again");
+            assert(firstRow(settled, Section::TracksToAdd) < 0 && !settled.canStage() && "said once, not asked again");
             const auto undone = testing::undoSave(savedAlone, stick.pioneerPath(), stick.enginePath());
             assert(undone.error.isEmpty());
             std::ifstream companionNow(companion, std::ios::binary);
@@ -2483,6 +2570,33 @@ void testPlacesFollowTheirTrack()
     tick("track:a", true);
     tick("playlist:7", false);
     assert(ticked() == (Keys{"track:a", "member:8:a"}) && "the folder of a playlist unticked by hand");
+
+    // Left out: unticked with its places, and no "all" takes it. A tick of
+    // its own does, and what was chosen can be chosen again.
+    {
+        const auto rowOf = [&model](const std::string &key) {
+            for (std::size_t i = 0; i < model.rows().size(); ++i) {
+                if (model.rows()[i].header.key == key) {
+                    return static_cast<int>(i);
+                }
+            }
+            return -1;
+        };
+        fresh();
+        tick("track:a", true);
+        assert(model.setKeptOut(rowOf("track:a"), true) && !model.setKeptOut(rowOf("track:a"), true));
+        assert(ticked().empty());
+        model.setSectionIncluded(Section::TracksToAdd, true);
+        assert(ticked() == (Keys{"track:b", "member:7:b", "playlist:3", "playlist:7"}));
+        const auto chosen = model.choices();
+        assert(chosen.keptOut == Keys{"track:a"});
+        fresh();
+        model.choose(chosen);
+        assert(ticked() == (Keys{"track:b", "member:7:b", "playlist:3", "playlist:7"}));
+        assert(model.rows()[static_cast<std::size_t>(rowOf("track:a"))].keptOut);
+        tick("track:a", true);
+        assert(ticked() == both && !model.rows()[static_cast<std::size_t>(rowOf("track:a"))].keptOut);
+    }
 
     // All new tracks at once.
     fresh();
@@ -2831,7 +2945,7 @@ void testChangedSinceChosen()
 
 // 20. #425: such a row is unticked by the page, not by the DJ: the record of
 //     the next save must not hold it as declined, or it would never be
-//     offered again. One the DJ unticks is still recorded.
+//     offered again. One the DJ leaves out is recorded.
 void testMarkedIsNotDeclined(const fs::path &fixture)
 {
     const auto stick = testing::makeEngineChangeStick(fixture, "export_sync_marked_not_declined");
@@ -2853,7 +2967,7 @@ void testMarkedIsNotDeclined(const fs::path &fixture)
         controller.setSectionIncluded(QString::fromLatin1(section), false);
     }
     assert(controller.checkedCount() == 0);
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.errorMessage().isEmpty());
     LibraryEditSession *session = sessionOf(stick);
     assert(session->pendingCount() == 1 && "only the record");
@@ -2862,7 +2976,7 @@ void testMarkedIsNotDeclined(const fs::path &fixture)
     const auto baseline = testing::readBaseline(stick);
     assert(baseline);
     std::cout << "  declined: " << baseline->declined.size() << "\n";
-    assert(!baseline->declined.empty() && "what the DJ unticked is recorded");
+    assert(!baseline->declined.empty() && "what the DJ left out is recorded");
     assert(baseline->declined.count(createKey) == 0 && "the marked row is not");
     for (const auto &key : members) {
         assert(baseline->declined.count(key) == 0 && "nor what went with it");
@@ -2936,7 +3050,7 @@ void testEmptyAnswerWithARecord(const fs::path &fixture)
                                 "cuesToEngine", "restoresToRekordbox"}) {
         controller.setSectionIncluded(QString::fromLatin1(section), false);
     }
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     LibraryEditSession *session = sessionOf(stick);
     const QVariantMap first =
         saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
@@ -2991,7 +3105,7 @@ void testEmptyAnswerWithARecord(const fs::path &fixture)
     assert(canStageChanged.size() > 0 && "taking the answer back is told");
     assert(!controller.canStage());
     controller.resolveConflict(row, rekordboxSide);
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(session->pendingCount() == 0 && "nothing staged for it");
     std::cout << "case 8 (canStageChanged follows ticks and answers; an empty answer to playlists sharing a path "
                  "is nothing to stage) OK\n";
@@ -3048,7 +3162,7 @@ void testDamagedEngineRow(const fs::path &fixture)
     assert(healthy.size() == 1 && !healthy[0][0].empty());
     assert(testing::sqlExec(stick.db, "UPDATE PerformanceData SET quickCues = substr(quickCues, 1, 14)" + where));
 
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.errorMessage().isEmpty());
     LibraryEditSession *session = sessionOf(stick);
     const QVariantMap summary =
@@ -3145,7 +3259,7 @@ void testReusedAtASharedPath(const fs::path &fixture)
         }
     }
     assert(controller.checkedCount() == 0);
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
     auto baseline = testing::readBaseline(stick);
     assert(baseline);
@@ -3236,7 +3350,7 @@ void testReusedAtASharedPath(const fs::path &fixture)
         controller.setSectionIncluded(QString::fromLatin1(section), false);
     }
     controller.setIncluded(del, true);
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.errorMessage().isEmpty());
     const QVariantMap saved =
         saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
@@ -3312,7 +3426,7 @@ void testUnsureReuse(const fs::path &fixture, UnsureSave how)
     for (const char *section : sections) {
         controller.setSectionIncluded(QString::fromLatin1(section), false);
     }
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.errorMessage().isEmpty());
     saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
     auto baseline = testing::readBaseline(stick);
@@ -3435,7 +3549,7 @@ void testUnsureReuse(const fs::path &fixture, UnsureSave how)
         assert(conflict >= 0 && "a conflict under the id");
         controller.resolveConflict(conflict, rekordboxSide);
     }
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.errorMessage().isEmpty());
 
     // The staging order: rekordbox's side deletes the old playlist directly
@@ -3523,7 +3637,7 @@ void testUnsureReuse(const fs::path &fixture, UnsureSave how)
         }
         assert(createOffered && "the create offered again, ticked");
         assert(adds == static_cast<int>(rekordboxKeys.size()) && "with every track's add");
-        controller.stageSelected();
+        seabass::testing::stageLeavingOut(controller);
         assert(controller.errorMessage().isEmpty());
         const QVariantMap summary =
             saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
@@ -3686,7 +3800,7 @@ void testAnalysisOffSaid(const fs::path &fixture)
             engineIds.push_back(engine.sourceId);
         }
         assert(engineIds.size() == 3 && "the fixture proposes cues for three analysed tracks");
-        controller.stageSelected();
+        seabass::testing::stageLeavingOut(controller);
         assert(controller.errorMessage().isEmpty());
         return engineIds;
     };
@@ -3718,7 +3832,7 @@ void testAnalysisOffSaid(const fs::path &fixture)
                    == QStringLiteral("2 tracks this sync writes to Engine get no beat grid or waveform from "
                                      "rekordbox, because copying beat grids and waveforms is off in Preferences, "
                                      "under Cues & Grids."));
-            controller.stageSelected();
+            seabass::testing::stageLeavingOut(controller);
             assert(controller.errorMessage().isEmpty());
             assert(controller.analysisOffNote() == stagedThree && "staged again, three");
         }
@@ -3854,7 +3968,7 @@ void testSlashNameCreate(const fs::path &fixture)
         }
     }
     assert(offered == wanted);
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     if (!controller.errorMessage().isEmpty()) {
         std::cerr << controller.errorMessage().toStdString() << "\n";
     }
@@ -3986,7 +4100,7 @@ void testOneLibraryRatingOfferedPast(RekordboxExportSyncController &controller, 
     assert(otherRow >= 0 && "rekordbox's new rating of the other track goes to Engine");
     controller.setIncluded(otherRow, true);
     assert(controller.checkedCount() == 1 && "only the other track's rating is saved");
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.errorMessage().isEmpty() && session->pendingCount() >= 1);
     const QVariantMap summary =
         saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
@@ -4096,7 +4210,7 @@ void testOneLibraryRatingSinceRead(const fs::path &fixture, RatingSince since)
     analyze(controller, stick);
     assert(controller.errorMessage().isEmpty());
     untickAll();
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     LibraryEditSession *session = sessionOf(stick);
     const auto save = [&]() {
         return saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
@@ -4265,7 +4379,7 @@ void testOneLibraryRatingSinceRead(const fs::path &fixture, RatingSince since)
         controller.setIncluded(row, true);
     }
     assert(controller.checkedCount() == 1);
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.errorMessage().isEmpty() && session->pendingCount() >= 1);
 
     // Between the page's read and Save.
@@ -4577,7 +4691,7 @@ void testGenreSync(const fs::path &fixture)
     }
     assert(answers >= 1 && ours && "every track of the question, ours among them");
     assert(controller.checkedCount() == answers);
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.errorMessage().isEmpty());
     LibraryEditSession *session = sessionOf(stick);
     bool described = false;
@@ -4710,7 +4824,7 @@ void testGenreKeptEngine(const fs::path &fixture)
     assert(stillTicked == 11 && "one track unticked, the rest stay");
     controller.resolveConflict(findRow(d::UnrecordedGenresItemKey), false);
     assert(controller.checkedCount() == 0);
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.errorMessage().isEmpty());
     LibraryEditSession *session = sessionOf(stick);
     const QVariantMap summary = saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) {
@@ -4911,7 +5025,7 @@ void testGenreLeavesAnalysisAlone(const fs::path &fixture)
             controller.setIncluded(static_cast<int>(i), true);
         }
     }
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     assert(controller.errorMessage().isEmpty());
     LibraryEditSession *session = sessionOf(stick);
     const QVariantMap summary = saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) {
@@ -4967,7 +5081,7 @@ void testGenreLeavesAnalysisAlone(const fs::path &fixture)
                 page.setIncluded(static_cast<int>(i), true);
             }
         }
-        page.stageSelected();
+        seabass::testing::stageLeavingOut(page);
         assert(page.errorMessage().isEmpty());
         std::cout << "  copying off: \"" << page.analysisOffNote().toStdString() << "\"\n";
         assert(page.analysisOffNote().isEmpty() && "a genre is no analysis left uncopied");
@@ -5164,7 +5278,7 @@ void testOpenGenreQuestionLetsTheRecordMoveOn(const fs::path &fixture)
             }
         }
         assert(unticked > 0);
-        controller.stageSelected();
+        seabass::testing::stageLeavingOut(controller);
         assert(controller.errorMessage().isEmpty());
         const QVariantMap summary = saveAndWait(sessionOf(stick), controller,
                                                 [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
@@ -5360,7 +5474,7 @@ void testTwinRowAnswer(const fs::path &fixture)
     }
     need(shared >= 0, "the two playlists of one path are asked about");
     controller.resolveConflict(shared, true);
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     need(controller.errorMessage().isEmpty(), "staged: " + controller.errorMessage().toStdString());
     LibraryEditSession *session = sessionOf(stick);
     const QVariantMap summary = saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) {
@@ -5545,7 +5659,7 @@ void testDamagedPdbEntry(const fs::path &fixture)
 
     // What is ticked saves, and Engine keeps the track.
     const std::size_t engineBefore = engineTracks.size();
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     LibraryEditSession *session = sessionOf(stick);
     const QVariantMap saved =
         saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
@@ -5654,6 +5768,7 @@ std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::pa
         {"testProposalTicksAndAnswers", [&] { testProposalTicksAndAnswers(fixture); }},
         {"testSmallSave", [&] { testSmallSave(fixture); }},
         {"testOrderOnFirstRun", [&] { testOrderOnFirstRun(fixture); }},
+        {"testUntickedIsOfferedAgain", [&] { testUntickedIsOfferedAgain(fixture); }},
         {"testDeclinedByDependency", [&] { testDeclinedByDependency(fixture); }},
         {"testMarkedIsNotDeclined", [&] { testMarkedIsNotDeclined(fixture); }},
         {"testCancelUnits", [&] { testCancelUnits(fixture); }},

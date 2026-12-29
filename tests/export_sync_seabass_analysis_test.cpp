@@ -62,6 +62,7 @@
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 
 #include "engine_change_fixture.hpp"
+#include "leave_out_unticked.hpp"
 #include "nothing_else_running.hpp"
 #include "progress_wait.hpp"
 #include "rekordbox_baseline_fixture.hpp"
@@ -462,7 +463,7 @@ int main(int argc, char **argv)
     };
     analyze();
     untickAll();
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     require(controller.errorMessage().isEmpty(), "the record is staged");
     require(saveNow().value("error").toString().isEmpty(), "the record is saved");
     require(testing::readBaseline(stick).has_value(), "the stick has a record");
@@ -667,7 +668,7 @@ int main(int argc, char **argv)
                     name + " has rekordbox's grid, its cue on the same beat");
         };
         const auto syncNow = [&]() {
-            controller.stageSelected();
+            seabass::testing::stageLeavingOut(controller);
             require(controller.errorMessage().isEmpty(), "staged: " + controller.errorMessage().toStdString());
         };
         const auto savedNow = [&]() {
@@ -854,8 +855,7 @@ int main(int argc, char **argv)
     // (b) and (c): the save, every other tick as the page set it.
     onlyOurRatings();
     // But s four's far move: the person ticks it and takes the tick away
-    // again, a "no" of their own. (Left as the page offered it, it would
-    // stay offered, #448: the copied lane checks that.)
+    // again. That is no "no" either (#570): it stays offered.
     controller.setIncluded(moveRowIndex("s four.wav"), true);
     controller.setIncluded(moveRowIndex("s four.wav"), false);
     require(!moveRowOf("s four.wav")->included && moveRowOf("s four.wav")->touched, "s four's move unticked by the person");
@@ -875,7 +875,7 @@ int main(int argc, char **argv)
             cueWhenRecorded = hotCueOf("s one.wav");
         }
     });
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     require(controller.errorMessage().isEmpty(), "staged: " + controller.errorMessage().toStdString());
     const QVariantMap saved = saveNow();
     // The page reads the stick again after every save and undo: done before
@@ -933,11 +933,11 @@ int main(int argc, char **argv)
             "the log says why");
     {
         const auto record = testing::readBaseline(stick);
-        require(record && record->declined.count(domain::cueGridMoveItemKey(keyOf("s four.wav"))) == 1,
-                "s four's move the person unticked is remembered");
+        require(record && record->declined.count(domain::cueGridMoveItemKey(keyOf("s four.wav"))) == 0,
+                "s four's move the person unticked is not recorded as declined");
     }
 
-    // The move the person unticked: the grid is a question the next time.
+    // The move the person unticked is offered the next time.
     waitUntilIdle(controller);
     const std::string pdbAsSaved = [&] {
         std::ifstream in(pdbFile, std::ios::binary);
@@ -950,8 +950,9 @@ int main(int argc, char **argv)
         require(rows.commit(), "export.pdb takes it");
     }
     analyze();
-    require(gridQuestionOf("s four.wav") && moveRowOf("s four.wav") == nullptr,
-            "s four's grid is a question once the person unticked its move");
+    require(!gridQuestionOf("s four.wav") && moveRowOf("s four.wav") != nullptr
+                && !moveRowOf("s four.wav")->included,
+            "s four's move is offered again, unticked, after the person unticked it");
     require(!gridQuestionOf("s one.wav") && moveRowOf("s one.wav") == nullptr, "s one is settled");
 
     // (f) Undo Last Save: m.db and the record as before. It refuses over
@@ -979,7 +980,7 @@ int main(int argc, char **argv)
     analyze();
     require(moveRowOf("s one.wav") && moveRowOf("s one.wav")->included, "s one's move offered again, ticked");
     onlyOurRatings();
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     require(controller.errorMessage().isEmpty(), "staged again");
     {
         domain::CuePoint cue;
@@ -1031,7 +1032,7 @@ int main(int argc, char **argv)
     analyze();
     require(moveRowOf("s one.wav") && moveRowOf("s one.wav")->included, "s one's move offered once more");
     onlyOurRatings();
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     const fs::path recordFile = local::cueOriginsFile(stick.root, keyOf("s one.wav"));
     fs::create_directories(recordFile);
     require(saveNow().value("error").toString().isEmpty(), "the sync is saved");
@@ -1091,7 +1092,7 @@ int main(int argc, char **argv)
                 "with a kept record damaged, the grid is a question");
         // Not answered, it is not written either.
         onlyOurRatings();
-        controller.stageSelected();
+        seabass::testing::stageLeavingOut(controller);
         require(saveNow().value("error").toString().isEmpty(), "the sync is saved");
         waitUntilIdle(controller);
         invalidate();
@@ -1244,7 +1245,7 @@ int main(int argc, char **argv)
                                                    + controller.introText().toStdString());
             onlyOurRatings();
             controller.resolveAllConflicts(false);
-            controller.stageSelected();
+            seabass::testing::stageLeavingOut(controller);
             require(controller.errorMessage().isEmpty(), "staged: " + controller.errorMessage().toStdString());
             if (breakAfterStaging) {
                 unfinishRow(unreadable);

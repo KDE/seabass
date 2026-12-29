@@ -73,6 +73,7 @@
 // Before sqlite3.h (engine_change_fixture.hpp), as in
 // rekordbox_export_sync_controller_test.cpp.
 #include "onelibrary_rows_fixture.hpp"
+#include "leave_out_unticked.hpp"
 
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
@@ -397,7 +398,7 @@ void testPlannerAfterRestore(const fs::path &fixture)
                                 "cuesToEngine", "restoresToRekordbox"}) {
         controller.setSectionIncluded(QString::fromLatin1(section), false);
     }
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     LibraryEditSession *session = sessionOf(stick);
     {
         QSignalSpy finished(session, &LibraryEditSession::saveFinished);

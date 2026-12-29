@@ -342,6 +342,12 @@ TestCase {
             property bool scanCancellable: false
             property int checkedCount: 0
             property int conflictCount: 1
+            property int keptOutCount: 0
+            property bool keptOutShown: false
+            property var kept: []
+            property int showCalls: 0
+            function setKeptOut(row, out) { kept = kept.concat([[row, out]]); }
+            function showKeptOut() { ++showCalls; }
             property int openAnswerCount: 1
             property int stagedCount: 0
             property int scanCurrent: 0
@@ -526,6 +532,33 @@ TestCase {
                     name + " after the answers");
         }
         foldEverySectionAndBack(page);
+    }
+
+    // "Leave Out" on a row, and the one line that counts what was left out.
+    function test_leaveOutIsARowsOwnButton() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase,
+                                           {rows: stickFixture.handBuiltExportSyncRows()});
+        const page = createTemporaryObject(pageComponent, testCase, {controller: fake});
+        verify(page !== null);
+        waitForRendering(page);
+        const at = page.controller.rows.rowSections().indexOf("playlists");
+        verify(at >= 0);
+        const button = findChild(rowItem(page, at), "keepOutButton");
+        verify(button !== null && button.visible);
+        compare(button.text, "Leave Out");
+        mouseClick(button);
+        compare(fake.kept, [[at, true]]);
+        const line = findChild(page, "keptOutRow");
+        compare(line.visible, false, "nothing is left out");
+        fake.keptOutCount = 1;
+        verify(line.visible);
+        compare(findChild(page, "keptOutText").text, "1 change is left out until rekordbox changes it.");
+        fake.keptOutCount = 3;
+        compare(findChild(page, "keptOutText").text, "3 changes are left out until rekordbox changes them.");
+        mouseClick(findChild(page, "showKeptOutButton"));
+        compare(fake.showCalls, 1);
+        fake.keptOutShown = true;
+        compare(findChild(page, "showKeptOutButton").visible, false);
     }
 
     function test_everySectionFoldsAndUnfoldsOnHandBuiltRows() {

@@ -30,7 +30,7 @@ namespace
 {
 
 const std::string StickRoot = "/stick/";
-const std::string Since = " after Seabass last recorded the stick (export 15132, recorded at 14204)";
+const std::string Since = ", and that is not synced yet";
 
 std::string stickRelative(const std::string &filePath)
 {
@@ -1639,6 +1639,54 @@ void testLeftOpenWithoutARecord()
         }
         return out.empty() ? std::string(" nothing") : out;
     };
+    // Every row left out instead ("Leave Out"): none is listed any more, not
+    // as Engine's own either, each is counted as left out, and all of them
+    // are offered again from there.
+    for (const auto &[what, w] : cases) {
+        const EngineUpdateProposal p = plan(w, std::nullopt);
+        std::set<std::string> offered;
+        std::map<std::string, std::string> out;
+        const auto before = openRows(p);
+        for (const auto &c : p.conflicts) {
+            offered.insert(c.heldWhileOpen.begin(), c.heldWhileOpen.end());
+        }
+        eachRow(p, [&](const EngineUpdateItemHeader &h) {
+            offered.insert(h.key);
+            for (const auto &item : h.cueItems) {
+                offered.insert(item.key);
+            }
+            if (h.conflict || (!before.count(h.key) && h.key != newKey)) {
+                return;
+            }
+            if (h.cueItems.empty()) {
+                out[h.key] = h.rekordboxState;
+            }
+            for (const auto &item : h.cueItems) {
+                out[item.key] = item.rekordboxState;
+            }
+        });
+        RekordboxBaseline record =
+            nextBaseline(nullptr, w.rekordbox, w.rekordboxPlaylists, 15132, offered, {}, out, stickRelative, lowerKey);
+        settleItemOrigins(record, nullptr, {}, offered, nullptr);
+        settleLeftOpen(record, nullptr, askedWithoutRecord(p), {}, out, p.leftOpenSettled);
+        const auto next = plan(w, record);
+        std::set<std::string> listed;
+        eachRow(next, [&](const EngineUpdateItemHeader &h) { listed.insert(h.key); });
+        const std::set<std::string> counted(next.keptOut.begin(), next.keptOut.end());
+        for (const auto &[key, state] : out) {
+            if (listed.count(key) || !counted.count(key)) {
+                std::cerr << "FAIL left out without a record, " << what << ": " << key
+                          << (listed.count(key) ? " is listed\n" : " is not counted\n");
+                ++failed;
+            }
+        }
+        const auto again = plan(w, offeringAgain(record, next.keptOut));
+        if (openRows(again) != before) {
+            std::cerr << "FAIL left out without a record, " << what << ", offered again: was" << text(before) << ", is"
+                      << text(openRows(again)) << "\n";
+            ++failed;
+        }
+    }
     for (auto &[what, w] : cases) {
         EngineUpdateProposal p = plan(w, std::nullopt);
         const auto before = openRows(p);
@@ -6264,7 +6312,7 @@ int main()
         assert(p.conflicts.size() == 1 && p.conflicts[0].header.key == "rating:music/c.mp3");
         assert(p.conflicts[0].header.reason == EngineUpdateReason::BothChanged);
         assert(p.conflicts[0].header.reasonText
-               == "Both sides changed the rating since Seabass last recorded the stick (rekordbox 5 stars, Engine DJ "
+               == "Both sides changed the rating since they were last the same (rekordbox 5 stars, Engine DJ "
                   "2 stars, recorded 3 stars)");
         assert(p.conflicts[0].rekordboxSide == "Set the rating in Engine DJ to 5 stars (rekordbox's)");
         assert(p.conflicts[0].engineSide == "Keep Engine DJ's 2 stars");
@@ -7069,8 +7117,8 @@ int main()
         assert(c.header.key == "cue:hot:1:music/a.mp3" && c.header.conflict && !c.header.checkedByDefault);
         assert(c.header.reason == EngineUpdateReason::BothChanged);
         assert(c.header.reasonText
-               == "Pad 1: rekordbox 0:20.000, Engine DJ 0:30.000; both sides changed it since Seabass last recorded the "
-                  "stick (recorded 0:10.000)");
+               == "Pad 1: rekordbox 0:20.000, Engine DJ 0:30.000; both sides changed it since they were last the "
+                  "same (recorded 0:10.000)");
         assert(c.rekordboxSide == "Set pad 1 in Engine DJ to 0:20.000, rekordbox's position");
         assert(c.engineSide == "Keep pad 1 in Engine DJ at 0:30.000");
         assert(c.rekordboxChoice.size() == 1 && c.engineChoice.empty());
@@ -7765,8 +7813,8 @@ int main()
         assert(p.cuesToRekordbox.empty() && p.cuesToEngine.empty() && p.conflicts.size() == 1);
         assert(p.conflicts[0].header.reason == EngineUpdateReason::BothChanged);
         assert(p.conflicts[0].header.reasonText
-               == "Pad 6 is a loop on rekordbox and a cue on Engine DJ (0:30.251); both sides changed it since Seabass "
-                  "last recorded the stick (recorded empty)");
+               == "Pad 6 is a loop on rekordbox and a cue on Engine DJ (0:30.251); both sides changed it since they "
+                  "were last the same (recorded empty)");
         std::cout << "an empty rekordbox pad never beats an Engine DJ cue OK\n";
     }
 

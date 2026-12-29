@@ -93,6 +93,7 @@
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "scratch_path.hpp"
+#include "leave_out_unticked.hpp"
 
 // After the project's headers: the fixture includes sqlite3.h, which defines
 // as macros names sqlcipher_dyn.hpp (through the OneLibrary writer) declares.
@@ -1079,7 +1080,7 @@ void exportSyncCase(const fs::path &fixture)
         return;
     }
     controller.setIncluded(cueRow, true);
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     if (!controller.errorMessage().isEmpty()) {
         fail(caseName, "stage: " + controller.errorMessage().toStdString());
         return;
@@ -1314,7 +1315,7 @@ void exportAllCase(const fs::path &fixture)
                            + std::to_string(shifted) + " onto a shifted Engine row");
         return;
     }
-    controller.stageSelected();
+    seabass::testing::stageLeavingOut(controller);
     if (!controller.errorMessage().isEmpty()) {
         fail(caseName, "stage: " + controller.errorMessage().toStdString());
         return;
