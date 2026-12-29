@@ -2159,9 +2159,10 @@ public:
             return {};
         }
         const bool ok = sqlite3_exec(db,
-                                     "INSERT OR REPLACE INTO AlbumArt (id, hash, albumArt) VALUES "
-                                     "(99998, '/PIONEER/Artwork/00001/seabass-test-cover.png', NULL); "
-                                     "UPDATE Track SET albumArtId = 99998;",
+                                     ("INSERT OR REPLACE INTO AlbumArt (id, hash, albumArt) VALUES "
+                                      "(99998, 'image://fileart//media/" + seabass::pathToUtf8(root.filename())
+                                      + "/PIONEER/Artwork/00001/seabass-test-cover.png', NULL); "
+                                        "UPDATE Track SET albumArtId = 99998;").c_str(),
                                      nullptr, nullptr, nullptr)
             == SQLITE_OK;
         sqlite3_close(db);
