@@ -16,6 +16,7 @@
 #include "infrastructure/stick_backup/sqlite_db_set.hpp"
 #include "infrastructure/stick_backup/stick_tree_walker.hpp"
 #include "infrastructure/system/stick_hardware_info.hpp"
+#include "infrastructure/stick_backup/library_catalog_mtime.hpp"
 
 namespace seabass::application
 {
@@ -42,6 +43,12 @@ bool newerThan(std::int64_t a, std::int64_t b)
     return a > 0 && b > 0 && a > b + MtimeToleranceSeconds;
 }
 
+// The same between a backup and a stick, which were read at different times.
+bool newerThanReadBefore(std::int64_t a, std::int64_t b)
+{
+    return newerThan(a, b) && !infrastructure::stick_backup::canBeClockShift(a - b);
+}
+
 // One that was cancelled and kept, or lacks files, was written last without
 // holding the newest library: never up to date, and never newer than a stick.
 bool isComplete(const StickBackupDescription &backup)
@@ -63,7 +70,7 @@ std::int64_t libraryDate(const StickBackupDescription &backup)
 bool holdsNewerLibrary(const StickBackupAdviceInput &input, const StickBackupDescription &backup)
 {
     return newerThan(libraryDate(backup), input.catalogModifiedAtUnix)
-        && newerThan(backup.catalogModifiedAtUnix, input.catalogModifiedAtUnix);
+        && newerThanReadBefore(backup.catalogModifiedAtUnix, input.catalogModifiedAtUnix);
 }
 
 const StickBackupDescription *firstByIdentifier(const StickBackupAdviceInput &input,
@@ -212,7 +219,7 @@ int rankAmongEquals(const StickBackupAdviceInput &input, const std::vector<const
     if (std::find(held.begin(), held.end(), &backup) != held.end()) {
         return 1;
     }
-    if (!isComplete(backup) || !newerThan(backup.catalogModifiedAtUnix, input.catalogModifiedAtUnix)) {
+    if (!isComplete(backup) || !newerThanReadBefore(backup.catalogModifiedAtUnix, input.catalogModifiedAtUnix)) {
         return 0;
     }
     const bool beforeOneHeld = std::any_of(held.begin(), held.end(), [&backup](const StickBackupDescription *other) {
@@ -477,7 +484,7 @@ StickBackupAdvice adviseDiskBackup(const StickBackupAdviceInput &input, const St
     } else if (!holdsThisLibrary(input, *candidate.backup)
                && (input.catalogModifiedAtUnix == 0
                    || (newerThan(libraryDate(*candidate.backup), input.catalogModifiedAtUnix)
-                       && !newerThan(input.catalogModifiedAtUnix, candidate.backup->catalogModifiedAtUnix)))) {
+                       && !newerThanReadBefore(input.catalogModifiedAtUnix, candidate.backup->catalogModifiedAtUnix)))) {
         // When the stick's library was last written is not known, or it was
         // before the backup was made, and the times of the library files do
         // not say which of the two came later.

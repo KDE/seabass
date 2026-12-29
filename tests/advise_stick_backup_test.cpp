@@ -138,6 +138,19 @@ void theNewestWorkIsNotWrittenOver()
     input.backups.clear();
     input.peers = second;
     assert(adviseStickBackup(input).updateSource.kind == Kind::Stick);
+
+    // The same file, read an hour or five and three quarters of it earlier.
+    input.backups = {RestoreStickBackup::describe(options.archivePath)};
+    input.peers.clear();
+    for (const std::int64_t shift : {3600, 3602, 3598, 20'700}) {
+        input.catalogModifiedAtUnix = input.backups[0].catalogModifiedAtUnix - shift;
+        advice = adviseStickBackup(input);
+        assert(advice.state == StickBackupAdvice::State::Outdated && advice.updateSource.kind == Kind::None && advice.newerUnknown);
+    }
+    for (const std::int64_t later : {3000, 54'000}) {
+        input.catalogModifiedAtUnix = input.backups[0].catalogModifiedAtUnix - later;
+        assert(adviseStickBackup(input).state == StickBackupAdvice::State::BehindBackup);
+    }
     fs::remove_all(root);
 }
 

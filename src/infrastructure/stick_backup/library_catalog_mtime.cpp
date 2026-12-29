@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <optional>
 #include <system_error>
@@ -56,12 +57,7 @@ std::int64_t libraryCatalogModifiedAt(const fs::path &stickRoot)
     return newest;
 }
 
-namespace
-{
-
-// Not of a time to come, and not 1 January, wherever the player thinks it is,
-// unless that is the last New Year's Day.
-bool canBeRight(std::int64_t unix, std::int64_t now)
+bool canBeTimeOfChange(std::int64_t unix, std::int64_t now)
 {
     using namespace std::chrono;
     constexpr std::int64_t HourSeconds = 60 * 60;
@@ -69,9 +65,11 @@ bool canBeRight(std::int64_t unix, std::int64_t now)
     if (unix > now + DaySeconds) {
         return false;
     }
+    // The last New Year's Day is a day like any other.
     if (unix > now - 366 * DaySeconds) {
         return true;
     }
+    // Wherever the player thinks it is.
     for (const std::int64_t shift : {-14 * HourSeconds, std::int64_t(0), 14 * HourSeconds}) {
         const year_month_day date(floor<days>(sys_seconds(seconds(unix + shift))));
         if (date.month() == January && date.day() == day(1)) {
@@ -80,6 +78,20 @@ bool canBeRight(std::int64_t unix, std::int64_t now)
     }
     return true;
 }
+
+bool canBeClockShift(std::int64_t apart)
+{
+    constexpr std::int64_t QuarterHourSeconds = 15 * 60;
+    constexpr std::int64_t LargestShiftSeconds = 14 * 60 * 60;
+    constexpr std::int64_t FatStepSeconds = 2;
+    const std::int64_t size = std::llabs(apart);
+    const std::int64_t rest = size % QuarterHourSeconds;
+    return size <= LargestShiftSeconds + FatStepSeconds
+        && (rest <= FatStepSeconds || QuarterHourSeconds - rest <= FatStepSeconds);
+}
+
+namespace
+{
 
 std::int64_t changedAtOf(const std::vector<fs::path> &files,
                          const std::function<std::optional<std::int64_t>(const fs::path &)> &timeOf, std::int64_t now)
@@ -90,7 +102,7 @@ std::int64_t changedAtOf(const std::vector<fs::path> &files,
         if (!time) {
             continue;
         }
-        if (canBeRight(*time, now)) {
+        if (canBeTimeOfChange(*time, now)) {
             newest = std::max(newest, *time);
         } else if (file.extension() != ".db-wal" && file.filename() != engine::HistoryDbName) {
             return 0;
