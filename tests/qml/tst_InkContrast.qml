@@ -181,6 +181,41 @@ TestCase {
         compare(unreadableOnTheRestorePage(), "", "under 3:1");
     }
 
+    // The time left is the line people look at while they wait, and it
+    // stood grey on the overlay's dimmed grey (#578). It has to read at
+    // 4.5:1, the floor for small text, and still be quieter than the count
+    // above it.
+    function busyRemainingContrasts() {
+        const holder = createTemporaryObject(busyComponent, appWindow);
+        verify(holder !== null);
+        const overlay = holder.overlay;
+        overlay.total = 100;
+        overlay.estimate.clockMs = 0;
+        for (let i = 1; i <= 13; ++i) {
+            overlay.estimate.clockMs = i * 1000;
+            overlay.current = i;
+        }
+        verify(overlay.etaText.length > 0, "an estimate to look at");
+        waitForRendering(holder);
+        const image = grabImage(holder);
+        const remaining = findText(overlay, function(t) { return t === overlay.etaText; });
+        const count = findText(overlay, function(t) { return t === "13 / 100"; });
+        verify(remaining !== null && count !== null, "the time left and the count are on the overlay");
+        return {remaining: inkContrast(image, holder, remaining), count: inkContrast(image, holder, count)};
+    }
+
+    function test_busyOverlayTimeLeftIsReadable() {
+        for (const on of [false, true]) {
+            chooseSystemTheme(on);
+            const r = busyRemainingContrasts();
+            const where = on ? "system theme" : "Kelp";
+            verify(r.remaining >= 4.5, where + ": the time left reads at " + r.remaining.toFixed(2) + ":1, under 4.5:1");
+            verify(r.remaining < r.count, where + ": the time left (" + r.remaining.toFixed(2)
+                   + ":1) is quieter than the count (" + r.count.toFixed(2) + ":1)");
+        }
+        chooseSystemTheme(false);
+    }
+
     function test_busyOverlayLabelIsReadable() {
         const ratio = busyLabelContrast();
         verify(ratio >= 3.0, "the busy overlay's label reads at " + ratio.toFixed(2) + ":1, under 3:1");
