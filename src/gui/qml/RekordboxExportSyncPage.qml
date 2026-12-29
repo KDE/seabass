@@ -934,9 +934,10 @@ Page {
                 visible: !root.controller.keptOutShown
                 text: "Show Them"
                 enabled: root.idle
-                ToolTip.visible: hovered
+                ToolTip.visible: showKeptOutHover.hovered
                 ToolTip.text: "List them with the rest. Offer Again on a row takes it back in"
                 onClicked: root.controller.showKeptOut()
+                HoverHandler { id: showKeptOutHover }
             }
         }
 
@@ -1372,10 +1373,11 @@ Page {
                                         font.pointSize: Theme.fontSmall
                                         enabled: root.idle
                                         text: row.keptOut ? "Offer Again" : "Leave Out"
-                                        ToolTip.visible: hovered
+                                        ToolTip.visible: keepOutHover.hovered
                                         ToolTip.text: row.keptOut ? "Take this back in: the next sync offers it again"
                                                                   : "Leave this out until rekordbox changes it"
                                         onClicked: root.controller.setKeptOut(row.modelRow, !row.keptOut)
+                                        HoverHandler { id: keepOutHover }
                                     }
                                     IconToolButton {
                                         objectName: "expandButton"
