@@ -763,7 +763,12 @@ Page {
             const track = root.pendingNewPlaylistTrack;
             root.pendingNewPlaylistTrack = null;
             root.pendingNewPlaylistName = "";
-            if (scanController.playlistNames.indexOf(playlist) < 0) {
+            if (scanController.playlistNames.indexOf(playlist) >= 0) {
+                return;
+            }
+            if (track.tracks !== undefined) {
+                root.addTracksToPlaylist(playlist, track.tracks, "");
+            } else {
                 root.addTrackToPlaylist(playlist, track.filePath, track.title, -1, "");
             }
         }
@@ -4696,6 +4701,13 @@ Page {
             scanController.tracks.selectOnly(row.sourceId);
         }
     }
+    // The drag of a selected row is of all that are selected.
+    function takeSelectedAlong(row) {
+        root.selectForAction(row);
+        if (scanController.tracks.selectedCount > 1) {
+            trackDrag.takeAlong(scanController.tracks.selectedTracks());
+        }
+    }
     function openRowMenu(row) {
         root.selectForAction(row);
         root.openMenuOf(row, row);
@@ -5523,10 +5535,11 @@ Page {
     // small note above the drop point that holds for dropNoteHold and
     // fades. An overlay, so nothing moves, and it takes no click.
     property int dropNoteHold: 1200
-    // The note waiting for its add to be staged: text, playlist, filePath,
-    // and the drop point `at`. The controller's signals are the answer: it
-    // shows when the add is staged, and is forgotten on a question, a
-    // refusal or a new drag. The timer is only a 10 s backstop.
+    // The note waiting for its add to be staged: text (of the number of
+    // tracks), playlist, files, and the drop point `at`. The controller's
+    // signals are the answer: it shows when the add is staged, and is
+    // forgotten on a question, a refusal or a new drag. The timer is only a
+    // 10 s backstop.
     property var awaitedDropNote: null
     Timer {
         id: dropNoteWait
@@ -5572,14 +5585,18 @@ Page {
     }
     function showAwaitedDropNote() {
         const note = root.awaitedDropNote;
-        if (note === null || root.playlistEditController.isAdditionStaged(note.playlist, note.filePath) !== true
-            || (note.moveFrom.length > 0
-                && root.playlistEditController.isRemovalStaged(note.moveFrom, note.filePath) !== true)) {
+        if (note === null) {
+            return;
+        }
+        const count = note.files.filter(file => root.playlistEditController.isAdditionStaged(note.playlist, file) === true
+            && (note.moveFrom.length === 0
+                || root.playlistEditController.isRemovalStaged(note.moveFrom, file) === true)).length;
+        if (count === 0) {
             return;
         }
         root.awaitedDropNote = null;
         dropNoteWait.stop();
-        root.showDropNote(note.text, note.at);
+        root.showDropNote(note.text(count), note.at);
     }
     function showDropNote(text, at) {
         dropNote.text = text;
@@ -7947,7 +7964,7 @@ Page {
                             }
                         }
                         onPressAndHold: root.openRowMenu(trackDelegate)
-                        onDragStarting: root.selectForAction(trackDelegate)
+                        onDragStarting: root.takeSelectedAlong(trackDelegate)
                     }
 
                     // The page's column geometry, which the header row
@@ -8043,7 +8060,7 @@ Page {
                                         root.doubleClickRow(trackDelegate, mouse.modifiers);
                                     }
                                 }
-                                onDragStarting: root.selectForAction(trackDelegate)
+                                onDragStarting: root.takeSelectedAlong(trackDelegate)
                             }
                         }
 
@@ -8703,8 +8720,15 @@ Page {
                             drag.accepted = false;
                         }
                     }
+                    // Several get no place in the list: those the playlist
+                    // shown lacks go to its end, and none is moved in it.
+                    readonly property bool takesSeveral: trackDrag.several && root.shownPlaylist.length > 0
+                        && trackDrag.missingFrom(root.shownPlaylist).length > 0
                     onDropped: (drop) => {
-                        if (dropGap.release()) {
+                        if (trackDropArea.takesSeveral) {
+                            trackDrag.dropOn(root.shownPlaylist, root.dropSourceFor(root.shownPlaylist));
+                            drop.accept(Qt.CopyAction);
+                        } else if (dropGap.release()) {
                             drop.accept(Qt.MoveAction);
                         }
                     }
@@ -8784,7 +8808,7 @@ Page {
                     parent: trackListView
                     anchors.fill: parent
                     rowHeight: root.rowHeight
-                    draggedTrack: trackDropArea.containsDrag ? trackDropArea.drag.source : null
+                    draggedTrack: trackDropArea.containsDrag && !trackDrag.several ? trackDropArea.drag.source : null
                     draggedIndex: draggedTrack && draggedTrack.sourceId !== undefined
                         ? scanController.tracks.indexOfSourceId(draggedTrack.sourceId) : -1
                     playlist: root.shownPlaylist
@@ -9246,9 +9270,12 @@ Page {
             : playlistSidebarList.hoveredDropTarget.length > 0
             ? (playlistSidebarList.hoveredDropTarget === root.springOpened
                ? qsTr("Opened \"%1\": drop it where it goes").arg(root.springOpened)
-               : trackDrag.playlistNames.indexOf(playlistSidebarList.hoveredDropTarget) >= 0
+               : trackDrag.missingFrom(playlistSidebarList.hoveredDropTarget).length === 0
                ? qsTr("Already in \"%1\"").arg(playlistSidebarList.hoveredDropTarget)
                : qsTr("Drop to add to \"%1\"").arg(playlistSidebarList.hoveredDropTarget))
+            : trackDrag.several && trackDropArea.containsDrag && root.shownPlaylist.length > 0
+            ? (trackDropArea.takesSeveral ? qsTr("Drop to add at the end of \"%1\"").arg(root.shownPlaylist)
+                                          : qsTr("Drag one track at a time to change the order"))
             : dropGap.gapIndex < 0 && dropGap.hovering && dropGap.applies && dropGap.toIndexFor(dropGap.pending) >= 0
             ? (dropGap.addsTrack ? qsTr("Hold to add it here") : qsTr("Hold to move it here"))
             : dropGap.gapIndex < 0 && root.springOpened.length > 0
@@ -9261,10 +9288,19 @@ Page {
         // once the add is staged (the controller looks the playlist up
         // first, and may refuse or ask instead).
         onChosenAtDrop: (moved, playlist) => {
+            // Of several the number staged by this drop: not one that waited
+            // to be added before.
+            const files = !trackDrag.several ? [trackDrag.filePath]
+                : trackDrag.missingFrom(playlist).map(track => track.filePath)
+                    .filter(file => root.playlistEditController.isAdditionStaged(playlist, file) !== true);
+            const title = trackDrag.title;
+            const text = trackDrag.several
+                ? count => (count === 1 ? (moved ? qsTr("1 track moved to \"%1\"") : qsTr("1 track added to \"%1\""))
+                                        : (moved ? qsTr("%1 tracks moved to \"%2\"") : qsTr("%1 tracks added to \"%2\""))
+                                            .arg(count)).arg(playlist)
+                : () => (moved ? qsTr("\"%1\" moved to \"%2\"") : qsTr("\"%1\" added to \"%2\"")).arg(title).arg(playlist);
             root.awaitedDropNote = {
-                text: moved ? qsTr("\"%1\" moved to \"%2\"").arg(trackDrag.title).arg(playlist)
-                            : qsTr("\"%1\" added to \"%2\"").arg(trackDrag.title).arg(playlist),
-                playlist: playlist, filePath: trackDrag.filePath, moveFrom: moved ? trackDrag.moveFrom : "",
+                text: text, playlist: playlist, files: files, moveFrom: moved ? trackDrag.moveFrom : "",
                 at: trackDrag.mapToItem(root, trackDrag.Drag.hotSpot.x, trackDrag.Drag.hotSpot.y)};
             dropNoteWait.restart();
         }
@@ -9317,8 +9353,11 @@ Page {
         if (trackDrag.targetIndex >= 0) {
             root.settle(trackDrag.targetIndex);
         }
-        if (!root.addTrackToPlaylist(playlist, trackDrag.filePath, trackDrag.title, trackDrag.targetIndex,
-                                     moveFrom ?? "")) {
+        const asked = trackDrag.several
+            ? root.addTracksToPlaylist(playlist, trackDrag.missingFrom(playlist), moveFrom ?? "")
+            : root.addTrackToPlaylist(playlist, trackDrag.filePath, trackDrag.title, trackDrag.targetIndex,
+                                      moveFrom ?? "");
+        if (!asked) {
             // Refused at once: nothing was staged, nothing to say.
             root.forgetAwaitedDropNote();
             root.settled();

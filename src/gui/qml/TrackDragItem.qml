@@ -48,6 +48,24 @@ Rectangle {
     property string streamingSource: ""
     property var playlistNames: []
 
+    // ---- Several tracks (#564) ----
+    // All that are dragged, the one above among them, each with filePath,
+    // title and playlistNames; empty for one track. Set by takeAlong().
+    property var tracks: []
+    readonly property bool several: card.tracks.length > 1
+    // The dragged tracks `playlist` does not have: those a drop adds.
+    function missingFrom(playlist) {
+        return (card.several ? card.tracks : [card]).filter(track => (track.playlistNames ?? []).indexOf(playlist) < 0);
+    }
+    // The playlists that have every one of them.
+    function playlistsOfAll() {
+        return card.several ? card.playlistNames.filter(name => card.missingFrom(name).length === 0) : card.playlistNames;
+    }
+    // Between arm() and start(): the row's track is one of these.
+    function takeAlong(tracks) {
+        card.tracks = tracks.filter(track => card.canDrag(track));
+    }
+
     property string keyNotation: "camelot"
 
     // What letting go here would do, said on the card while it is dragged
@@ -74,9 +92,10 @@ Rectangle {
     // Where in the target playlist the track lands, when it was let go at
     // a place in the list (from 0); -1, at the end, as for a playlist row.
     readonly property int targetIndex: internal.targetIndex
-    // The playlist it was dropped on holds the track already.
-    readonly property bool alreadyInTarget: internal.targetPlaylist.length > 0
-        && card.playlistNames.indexOf(internal.targetPlaylist) >= 0
+    // The playlist it was dropped on holds the track already; of several,
+    // every one.
+    readonly property int missingInTarget: card.missingFrom(internal.targetPlaylist).length
+    readonly property bool alreadyInTarget: internal.targetPlaylist.length > 0 && card.missingInTarget === 0
 
     signal addChosen(string playlist)
     signal moveChosen(string playlist, string fromPlaylist)
@@ -98,12 +117,14 @@ Rectangle {
     }
 
     // The track as one map, the contract's fields only: what the page's
-    // draggedTrack holds.
+    // draggedTrack holds. Of several, the playlists that have them all, and
+    // the tracks.
     function asMap() {
-        return {sourceId: card.sourceId, filePath: card.filePath, title: card.title, artist: card.artist,
+        const one = {sourceId: card.sourceId, filePath: card.filePath, title: card.title, artist: card.artist,
                 durationSeconds: card.durationSeconds, bpm: card.bpm, key: card.key,
                 artworkPath: card.artworkPath, fallbackArtworkPath: card.fallbackArtworkPath,
-                streamingSource: card.streamingSource, playlistNames: card.playlistNames};
+                streamingSource: card.streamingSource, playlistNames: card.playlistsOfAll()};
+        return card.several ? Object.assign(one, {tracks: card.tracks}) : one;
     }
 
     // A press on a row that may turn into a drag: take the row's track and
@@ -116,6 +137,7 @@ Rectangle {
         fadeOut.stop();
         internal.phase = "idle";
         card.armedFrom = from;
+        card.tracks = [];
         card.sourceId = track.sourceId || "";
         card.filePath = track.filePath || "";
         card.title = track.title || "";
@@ -433,18 +455,29 @@ Rectangle {
                     Layout.fillWidth: true
                 }
             }
+            Label {
+                textFormat: Text.PlainText
+                objectName: "dragCount"
+                visible: card.several
+                text: qsTr("%1 tracks").arg(card.tracks.length)
+                font.bold: true
+                color: Theme.accent
+            }
             KeyBadge {
+                visible: !card.several
                 keyName: card.key
                 notation: card.keyNotation
             }
             Label {
                 textFormat: Text.PlainText
                 objectName: "dragBpm"
+                visible: !card.several
                 text: card.bpm > 0 ? card.formatBpm(card.bpm) : "-"
             }
             Label {
                 textFormat: Text.PlainText
                 objectName: "dragDuration"
+                visible: !card.several
                 text: card.formatDuration(card.durationSeconds)
             }
         }
@@ -462,8 +495,13 @@ Rectangle {
         Label {
             textFormat: Text.PlainText
             objectName: "dropAlreadyInLabel"
-            visible: card.confirming && card.alreadyInTarget
-            text: qsTr("Already in \"%1\"").arg(card.targetPlaylist)
+            visible: card.confirming && (card.alreadyInTarget
+                                         || (card.several && card.missingInTarget < card.tracks.length))
+            text: !card.several ? qsTr("Already in \"%1\"").arg(card.targetPlaylist)
+                : card.alreadyInTarget
+                ? qsTr("All %1 are already in \"%2\"").arg(card.tracks.length).arg(card.targetPlaylist)
+                : qsTr("%1 of %2 are already in \"%3\" and stay as they are")
+                    .arg(card.tracks.length - card.missingInTarget).arg(card.tracks.length).arg(card.targetPlaylist)
             Layout.alignment: Qt.AlignRight
         }
 
@@ -476,7 +514,9 @@ Rectangle {
             Button {
                 objectName: "dropAddButton"
                 visible: !card.alreadyInTarget
-                text: qsTr("Add to \"%1\"").arg(card.targetPlaylist)
+                text: !card.several ? qsTr("Add to \"%1\"").arg(card.targetPlaylist)
+                    : card.missingInTarget === 1 ? qsTr("Add 1 Track to \"%1\"").arg(card.targetPlaylist)
+                    : qsTr("Add %1 Tracks to \"%2\"").arg(card.missingInTarget).arg(card.targetPlaylist)
                 highlighted: true
                 ToolTip.visible: hovered
                 ToolTip.delay: 400
@@ -492,10 +532,13 @@ Rectangle {
             Button {
                 objectName: "dropMoveButton"
                 visible: card.moveFrom.length > 0 && !card.alreadyInTarget
-                text: qsTr("Move to \"%1\"").arg(card.targetPlaylist)
+                text: !card.several ? qsTr("Move to \"%1\"").arg(card.targetPlaylist)
+                    : card.missingInTarget === 1 ? qsTr("Move 1 Track to \"%1\"").arg(card.targetPlaylist)
+                    : qsTr("Move %1 Tracks to \"%2\"").arg(card.missingInTarget).arg(card.targetPlaylist)
                 ToolTip.visible: hovered
                 ToolTip.delay: 400
-                ToolTip.text: qsTr("Add to \"%1\" and take it out of \"%2\"").arg(card.targetPlaylist).arg(card.moveFrom)
+                ToolTip.text: (card.several ? qsTr("Add to \"%1\" and take them out of \"%2\"")
+                                            : qsTr("Add to \"%1\" and take it out of \"%2\"")).arg(card.targetPlaylist).arg(card.moveFrom)
                     + "\n" + (Qt.platform.os === "osx" ? qsTr("Hold \u2318 to move without popup")
                                                          : qsTr("Hold Ctrl to move without popup"))
                 onClicked: {
@@ -507,7 +550,8 @@ Rectangle {
             }
             Button {
                 objectName: "dropMoveToEndButton"
-                visible: card.alreadyInTarget
+                // The order of several is not changed by a drag yet.
+                visible: card.alreadyInTarget && !card.several
                 text: qsTr("Move to the end")
                 ToolTip.visible: hovered
                 ToolTip.delay: 400
