@@ -38,7 +38,9 @@ void moveTagLinksAtTheEnd(SaveContext &ctx, const std::string &pioneerRoot,
                           const std::vector<std::pair<std::string, std::string>> &removedToKept,
                           const std::string &label);
 
-// The same for rows that are deleted with none in their place.
+// For rows that are deleted with none in their place. Given after they were
+// removed: they count unless the change is rolled back, also when it is
+// skipped.
 void removeTagLinksAtTheEnd(SaveContext &ctx, const std::string &pioneerRoot, const std::set<std::uint32_t> &removedIds,
                             const std::string &label);
 
