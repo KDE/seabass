@@ -18,6 +18,10 @@
 // - A lock that ends is waited out; one that stays fails the read with the
 //   words the pages show. The full read does not go on without playlists.
 // - A list whose chain has no end comes by id.
+// - Songs of the playlists that do not read at all: the full read says so.
+// - A playlist is deleted by its id in one transaction, and what a save asks
+//   of a list without an end does not crash.
+// - A track that goes while its grid is looked at lets no other grid in.
 // - Engine 1.x: every playlist's songs, not only the first one's.
 
 #include <algorithm>
@@ -28,6 +32,7 @@
 #include <functional>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -37,10 +42,13 @@
 #include <djinterop/track_snapshot.hpp>
 #include <sqlite3.h>
 
+#include "application/use_cases/carry_cues_to_new_grid.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
+#include "unread_engine_playlists_fixture.hpp"
 
 namespace fs = std::filesystem;
 using namespace seabass;
@@ -357,12 +365,198 @@ void testReads(const fs::path &folder, engine_schema schema, const std::string &
     duringARead("full read", [](const std::string &root) { return membershipsOfFullRead(root); });
     duringARead("listing", [](const std::string &root) { return listedPaths(root); });
 
-    // A list and a level whose last one names a next that is not there.
-    must(library.file, "UPDATE PlaylistEntity SET nextEntityId = 99999 WHERE nextEntityId = 0 AND listId = (SELECT id FROM "
-                       "Playlist WHERE title = 'Late / Night');"
-                       "UPDATE Playlist SET nextListId = 99999 WHERE nextListId = 0 AND parentListId = 0;");
+    // A list and a level without a last one, whose rows name each other the
+    // other way round than by id.
+    const auto idOf = [&](const std::string &title) {
+        return std::to_string(number(library.file, "SELECT id FROM Playlist WHERE title = '" + title + "'"));
+    };
+    const std::string late = idOf("Late / Night");
+    const std::string sets = idOf("Sets");
+    const std::string first = std::to_string(number(library.file, "SELECT id FROM Playlist WHERE title LIKE '%Gone%'"));
+    must(library.file, "UPDATE PlaylistEntity SET nextEntityId = CASE WHEN nextEntityId = 0 THEN (SELECT min(id) FROM "
+                       "PlaylistEntity WHERE listId = " + late + ") ELSE 99999 END WHERE listId = " + late + ";"
+                       "UPDATE Playlist SET nextListId = 99999 WHERE id = " + first + ";"
+                       "UPDATE Playlist SET nextListId = " + first + " WHERE id = " + sets + ";"
+                       "UPDATE Playlist SET nextListId = " + sets + " WHERE title = 'Last';");
     check(listedPaths(library.root) == paths, name + ": a level without an end comes by id");
     check(membershipsOf(library.root) == expected, name + ": and so does a list");
+    // What a save asks and does there: libdjinterop read past the end.
+    check(engine::engineTracksInAnyPlaylist(library.root).size() == 5, name + ": the songs of a list without an end are in a playlist");
+    const std::int64_t held = number(library.file, "SELECT trackId FROM PlaylistEntity WHERE listId = " + late + " LIMIT 1");
+    check(!errorOf([&] { (void)engine::removeEngineTracks(library.root, {held}); }).empty()
+              && number(library.file, "SELECT count(*) FROM Track") == 5,
+          name + ": and are not removed from the library");
+    check(engine::deleteEnginePlaylistById(library.root, std::stoll(late)) == 1
+              && number(library.file, "SELECT count(*) FROM PlaylistEntity WHERE listId = " + late) == 0,
+          name + ": and that list can be deleted");
+}
+
+// Rows that do not fit together are read as libdjinterop reads them.
+void testOddRows(const fs::path &folder, engine_schema schema, const std::string &name)
+{
+    const Library library = makeLibrary(folder, schema);
+    const std::string last = std::to_string(number(library.file, "SELECT id FROM Playlist WHERE title = 'Last'"));
+    // The first two of "Last" both name the third as their next, and "Peak"
+    // is in a folder that is gone.
+    must(library.file, "UPDATE PlaylistEntity SET nextEntityId = (SELECT id FROM PlaylistEntity WHERE listId = " + last
+                           + " ORDER BY id LIMIT 1 OFFSET 2) WHERE id = (SELECT min(id) FROM PlaylistEntity WHERE listId = " + last
+                           + ");"
+                             "UPDATE Playlist SET parentListId = 4711 WHERE title = 'Peak';");
+    Rows expected;
+    std::vector<std::string> paths;
+    {
+        auto db = djinterop::engine::load_database(library.root);
+        for (const djinterop::playlist &playlist : db.root_playlists()) {
+            walk(library.file, playlist, {}, 0, expected, paths);
+        }
+    }
+    expected = sortedByTrack(std::move(expected));
+    check(paths == std::vector<std::string>{"Été \"Gone\"", "Sets", "Sets/", "Last"} && expected.size() == 7,
+          name + ": the odd library is the one meant: " + std::to_string(expected.size()));
+    check(membershipsOf(library.root) == expected, name + ": two rows with one next, and a parent that is gone, as libdjinterop has them");
+    check(listedPaths(library.root) == paths, name + ": in the listing too");
+}
+
+// The songs of the playlists do not read, for another reason than a lock. In
+// a folder whose name has the words of one.
+void testUnread(const fs::path &folder, engine_schema schema, const std::string &name)
+{
+    const Library library = makeLibrary(folder / "BUSY locked journal", schema);
+    const testing::UnreadEnginePlaylists damage(library.file);
+    engine::LibdjinteropEngineReader reader(library.root);
+    std::size_t tracks = 0;
+    std::size_t inPlaylists = 0;
+    const std::string error = errorOf([&] {
+        for (const domain::Track &track : reader.readTracks()) {
+            ++tracks;
+            inPlaylists += track.playlists.size();
+        }
+    });
+    check(error.empty() && tracks == 5 && inPlaylists == 0, name + ": the tracks read without their playlists: " + error);
+    check(!reader.playlistsUnread().empty() && reader.playlistsUnread().find("being written") == std::string::npos,
+          name + ": and the reader says so, and why: " + reader.playlistsUnread());
+    const std::string alone = errorOf([&] { (void)membershipsOf(library.root); });
+    check(!alone.empty() && alone.find("being written") == std::string::npos,
+          name + ": the read of the playlists alone fails: " + alone);
+    check(listedPaths(library.root).size() == 6, name + ": their names read");
+}
+
+void testDelete(const fs::path &folder, engine_schema schema, const std::string &name)
+{
+    const auto treeOfTheWriter = [](const std::string &sql) {
+        return sql.rfind("SELECT id, title, parentListId, nextListId FROM Playlist;", 0) == 0;
+    };
+    const auto idOf = [](const Library &library, const std::string &title) {
+        return number(library.file, "SELECT id FROM Playlist WHERE title = '" + title + "'");
+    };
+    const std::string gone = "DELETE FROM PlaylistEntity WHERE listId = (SELECT id FROM Playlist WHERE title LIKE '%Gone%');"
+                             "DELETE FROM Playlist WHERE title LIKE '%Gone%';";
+    {
+        // Another playlist goes right after the ids are read. The delete by
+        // rows never reads them that way; the walk did, and crashed.
+        const Library library = makeLibrary(folder / "beside", schema);
+        const std::int64_t last = idOf(library, "Last");
+        const AfterStatement hook(readsPlaylistIds, [&] { (void)Other(library.file).run(gone); });
+        const std::string error = errorOf([&] {
+            check(engine::deleteEnginePlaylistById(library.root, last) == 1, name + ": one playlist is deleted");
+        });
+        check(error.empty() && idOf(library, "Last") == -1, name + ": while another one goes: " + error);
+    }
+    const Library library = makeLibrary(folder / "alone", schema);
+    {
+        bool changed = true;
+        const AfterStatement hook(treeOfTheWriter, [&] { changed = Other(library.file).run(gone); });
+        check(engine::deleteEnginePlaylistById(library.root, idOf(library, "Last")) == 1, name + ": it is deleted by its id");
+        check(hook.ran() && !changed, name + ": nobody else writes between the look and the delete");
+    }
+    const std::int64_t sets = idOf(library, "Sets");
+    check(engine::deleteEnginePlaylistById(library.root, sets) == 4, name + ": a folder goes with what is in it");
+    check(number(library.file, "SELECT count(*) FROM Playlist") == 1
+              && number(library.file, "SELECT count(*) FROM PlaylistEntity WHERE listId NOT IN (SELECT id FROM Playlist)") == 0
+              && number(library.file, "SELECT count(*) FROM PlaylistEntity") == 2
+              && number(library.file, "SELECT nextListId FROM Playlist") == 0,
+          name + ": the other playlist is whole and the last of its level");
+    check(engine::deleteEnginePlaylistById(library.root, sets) == 0, name + ": once more, and nothing is left to delete");
+
+    // Two without a title in one folder: each goes by its own id.
+    const Library untitled = makeLibrary(folder / "untitled", schema);
+    must(untitled.file, "UPDATE Playlist SET title = NULL WHERE title IN ('Peak', '');");
+    const std::int64_t second = number(untitled.file, "SELECT max(id) FROM Playlist WHERE title IS NULL");
+    const std::string error = errorOf([&] {
+        check(engine::deleteEnginePlaylistById(untitled.root, second) == 1, name + ": the second one without a title is deleted");
+    });
+    check(error.empty() && number(untitled.file, "SELECT count(*) FROM Playlist WHERE title IS NULL") == 1
+              && number(untitled.file, "SELECT count(*) FROM Playlist WHERE id = " + std::to_string(second)) == 0,
+          name + ": and the first one stays: " + error);
+}
+
+// A track goes while its grid and cue points are looked at for another grid,
+// after each statement in turn. Never an answer that lets that grid in.
+void testTrackGoes(const fs::path &folder)
+{
+    const fs::path whole = folder / "whole";
+    fs::create_directories(whole);
+    std::string id;
+    {
+        auto db = djinterop::engine::create_database(pathToUtf8(whole), djinterop::engine::latest_v2_schema);
+        djinterop::track_snapshot snapshot;
+        snapshot.relative_path = "../Contents/grid.flac";
+        snapshot.title = "Grid";
+        snapshot.bpm = 120.0;
+        snapshot.sample_rate = 44100.0;
+        snapshot.sample_count = 44100ull * 118;
+        snapshot.duration = std::chrono::milliseconds(118000);
+        snapshot.beatgrid = {{0, 0.0}, {236, 236 * 22050.0}};
+        snapshot.hot_cues.assign(8, std::nullopt);
+        snapshot.hot_cues[0] = djinterop::hot_cue{"Drop", 20 * 22050.0, djinterop::engine::standard_pad_colors::pad_1};
+        id = std::to_string(db.create_track(snapshot).id());
+    }
+    std::vector<domain::Beat> beats;
+    for (int n = 0; n < 230; ++n) {
+        domain::Beat beat;
+        beat.timeMs = 250.0 + 500.0 * n;  // half a beat from Engine's
+        beats.push_back(beat);
+    }
+    using application::GridOverCues;
+    const auto answerOf = [&](const std::string &root) {
+        engine::LibdjinteropEngineCueWriter writer(root);
+        return application::gridOverRowsCues(writer, id, {}, beats);
+    };
+    const auto copyTo = [&](const std::string &where) {
+        fs::create_directories(folder / where);
+        fs::copy(whole / "Database2", folder / where / "Database2", fs::copy_options::recursive);
+        return folder / where;
+    };
+    check(answerOf(pathToUtf8(copyTo("kept"))) == GridOverCues::OffTheBeat, "the other grid would take the cue point off its beat");
+    int goesIn = 0;
+    int cannotTell = 0;
+    int went = 0;
+    for (int after = 0; after < 1000; ++after) {
+        const fs::path copy = copyTo("after" + std::to_string(after));
+        int seen = 0;
+        bool deleted = false;
+        bool ran = false;
+        {
+            const AfterStatement hook([&](const std::string &) { return seen++ == after; },
+                                      [&] {
+                                          deleted = Other(pathToUtf8(copy / "Database2" / "m.db"))
+                                                        .run("DELETE FROM Track WHERE id = " + id + ";");
+                                      });
+            const GridOverCues answer = answerOf(pathToUtf8(copy));
+            ran = hook.ran();
+            goesIn += answer == GridOverCues::GoesIn ? 1 : 0;
+            cannotTell += answer == GridOverCues::CannotTell ? 1 : 0;
+        }
+        went += deleted ? 1 : 0;
+        std::error_code ec;
+        fs::remove_all(copy, ec);
+        if (!ran) {
+            break;
+        }
+    }
+    check(went > 5 && cannotTell > 0, "the track went after " + std::to_string(went) + " of the statements, " + std::to_string(cannotTell)
+              + " times too early to tell");
+    check(goesIn == 0, "and never was the other grid let in: " + std::to_string(goesIn));
 }
 
 void testLocks(const fs::path &folder)
@@ -452,6 +646,13 @@ int main()
     fs::remove_all(scratch, ec);
     testReads(scratch / "engine2", djinterop::engine::latest_v2_schema, "Engine 2.x");
     testReads(scratch / "engine3", djinterop::engine::latest_v3_schema, "Engine 3.x");
+    for (const auto &[schema, name, folder] :
+         {std::tuple{djinterop::engine::latest_v2_schema, "Engine 2.x", "2"}, std::tuple{djinterop::engine::latest_v3_schema, "Engine 3.x", "3"}}) {
+        testOddRows(scratch / "odd" / folder, schema, name);
+        testUnread(scratch / "unread" / folder, schema, name);
+        testDelete(scratch / "delete" / folder, schema, name);
+    }
+    testTrackGoes(scratch / "track");
     testLocks(scratch / "locks");
     testEngine1(scratch / "engine1");
     fs::remove_all(scratch, ec);
