@@ -1152,7 +1152,8 @@ int main(int argc, char **argv)
         restorer.warmKeptCounts(pioneer, engine);
         require(waitUntil([&] { return restorer.keptOriginalOf(pioneer, engine, fileOf("t one.wav")) == "both"; }),
                 "2c: warmed again");
-        require(keptRecordsCachedForTesting(stick.root) > 0, "2c: remembered again");
+        // The answer may still be one that was given before they were forgotten.
+        require(waitUntil([&] { return keptRecordsCachedForTesting(stick.root) > 0; }), "2c: remembered again");
         forgetKeptRecordsUnder(stick.root);
         require(keptRecordsCachedForTesting(stick.root) == 0, "2c: forgotten by its root");
         restorer.warmKeptCounts(pioneer, engine);
