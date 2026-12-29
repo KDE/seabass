@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <system_error>
+#include <type_traits>
 #include <utility>
 
 #include "application/path_key.hpp"
@@ -21,7 +22,9 @@ namespace
 template<typename Number>
 std::optional<Number> numberIn(const std::string &text)
 {
+    static_assert(std::is_integral_v<Number>);
     Number value = 0;
+    // charconv-ok: Number is an integer, asserted above (no_float_charconv_test cannot see a template's type)
     const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
     if (result.ec != std::errc() || result.ptr != text.data() + text.size()) {
         return std::nullopt;
