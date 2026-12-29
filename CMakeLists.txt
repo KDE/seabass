@@ -782,6 +782,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/rekordbox/legacy_memory_list_audit.cpp
     src/infrastructure/rekordbox/pdb_lookup.cpp
     src/infrastructure/rekordbox/pdb_row_writer.cpp
+    src/infrastructure/anonymization_text_columns.cpp
     src/infrastructure/rekordbox/rekordbox_cue_writer.cpp
     src/infrastructure/stick_backup/archive_compactor.cpp
     src/infrastructure/stick_backup/backup_manifest.cpp
