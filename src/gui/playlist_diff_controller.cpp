@@ -274,9 +274,18 @@ void PlaylistDiffController::scan(const QString &rekordboxPath, const QString &e
                     // memberships are all a diff needs, and this stage is
                     // the quick one.
                     Catalog catalog;
-                    catalog.tracks = LibraryCatalogCache::instance().tracksFor(
+                    LibraryCatalogCache::StagedTracks read = LibraryCatalogCache::instance().stagedTracksFor(
                         format, path, LibraryCatalogCache::Detail::Tracks,
                         application::NullProgressReporter::instance(), cancel);
+                    // Without its playlists there is nothing of it to
+                    // compare, and none would look like "missing" (#647).
+                    if (!read.enginePlaylistsUnread.empty()) {
+                        LibraryCatalogCache::instance().invalidate(format, path);
+                        result.failures << enginePlaylistsUnreadMessage(
+                            read.enginePlaylistsUnread, QStringLiteral("its playlists are not in this comparison"));
+                        continue;
+                    }
+                    catalog.tracks = std::move(read.tracks);
                     // The order the players list the playlists in (#350).
                     // A tree that cannot be read leaves the names by name,
                     // and says so.

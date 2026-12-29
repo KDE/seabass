@@ -43,6 +43,7 @@
 #include "fixture_copy.hpp"
 #include "progress_wait.hpp"
 #include "scratch_path.hpp"
+#include "unread_engine_playlists_fixture.hpp"
 
 using seabass::gui::PlaylistDiffController;
 using seabass::gui::PlaylistDiffRowModel;
@@ -493,6 +494,46 @@ void testPlaylistsInThePlayersOrder(const fs::path &fixture, const fs::path &scr
     std::cout << "testPlaylistsInThePlayersOrder OK\n";
 }
 
+// #647: the songs in Engine's playlists do not read. Engine is left out and
+// the page says why, never "missing" or a stick without playlists.
+void testEnginePlaylistsUnread(const fs::path &fixture, const fs::path &scratch)
+{
+    const fs::path stick = scratch / "unread-stick";
+    fs::remove_all(stick);
+    fs::create_directories(stick);
+    std::error_code copyError;
+    seabass::testing::copyPioneerFixture(fixture / "rekordbox", stick / "PIONEER", copyError);
+    assert(!copyError);
+    fs::copy(fixture / "engine", stick / "Engine Library", fs::copy_options::recursive);
+    const QString pioneer = seabass::gui::pathToQString(stick / "PIONEER");
+    const QString engineLibrary = seabass::gui::pathToQString(stick / "Engine Library");
+    seabass::testing::UnreadEnginePlaylists damage(seabass::pathToUtf8(stick / "Engine Library" / "Database2" / "m.db"));
+
+    PlaylistDiffController both;
+    both.scan(pioneer, engineLibrary);
+    waitUntilIdle(both);
+    if (!both.errorMessage().contains(QStringLiteral("playlists of this stick's Engine Library could not be read"))) {
+        std::cerr << "unread playlists: " << both.errorMessage().toStdString() << "\n";
+    }
+    assert(both.errorMessage().contains(QStringLiteral("playlists of this stick's Engine Library could not be read")));
+    assert((both.formats() == QStringList{QStringLiteral("rekordbox"), QStringLiteral("onelibrary")}));
+    assert(!both.playlistNamesA().isEmpty());
+
+    PlaylistDiffController alone;
+    alone.scan(QString(), engineLibrary);
+    waitUntilIdle(alone);
+    assert(alone.formats().isEmpty() && alone.playlistNamesA().isEmpty());
+    assert(alone.errorMessage().contains(QStringLiteral("could not be read")));
+
+    // Read again, as the text says: the unread one was not kept.
+    damage.putBack();
+    alone.scan(QString(), engineLibrary);
+    waitUntilIdle(alone);
+    assert(alone.errorMessage().isEmpty());
+    assert(alone.formats() == QStringList{QStringLiteral("engine")} && !alone.playlistNamesA().isEmpty());
+    std::cout << "Engine's playlists that do not read are said, not missing: ok\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -638,6 +679,7 @@ int main(int argc, char **argv)
     testPercentInANameIsText();
     testPairedTracksChildIsItsEnginePlaylist(fixture, scratch);
     testPlaylistsInThePlayersOrder(fixture, scratch);
+    testEnginePlaylistsUnread(fixture, scratch);
 
     std::cout << "playlist_diff_controller_test: ok\n";
     return 0;

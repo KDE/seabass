@@ -5672,7 +5672,7 @@ if(TARGET seabass_edit)
         tests/playlist_diff_controller_test.cpp
     )
     target_include_directories(playlist_diff_controller_test PRIVATE src tests)
-    target_link_libraries(playlist_diff_controller_test PRIVATE seabass_gui_stick_events_testing seabass_edit Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Test)
+    target_link_libraries(playlist_diff_controller_test PRIVATE seabass_gui_stick_events_testing seabass_edit Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Test SQLite::SQLite3)
     add_test(NAME playlist_diff_controller_test COMMAND playlist_diff_controller_test
         ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
     set_tests_properties(playlist_diff_controller_test PROPERTIES LABELS "integration"
