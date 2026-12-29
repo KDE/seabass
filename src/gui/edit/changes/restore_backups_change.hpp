@@ -146,11 +146,13 @@ private:
     // the songs stay on the stick (leaveSongs()) and everything else goes
     // back; Carry On's put-back refuses. The offer stays. `read`: the stamps
     // of the libraries looked at so far; one still as it was is not read again.
+    // m_unread is set to the ones that did not read.
     using LibrariesRead = std::map<std::string, infrastructure::StickDatabaseStamp>;
     std::optional<ChangeOutcome> refusalOverOtherLibraries(SaveContext &ctx, LibrariesRead &read);
     // From here on the undo leaves its songs where they are, and with them
     // what that save made for them beside one of `databases`: the analysis
-    // files and covers there, which that library may name.
+    // files and covers there, which that library may name. Called again, it
+    // starts anew; without databases nothing is left.
     void leaveSongs(const std::vector<std::string> &databases);
     // Whether the undo leaves `file` just as it is.
     bool untouched(const std::string &file) const;
@@ -195,10 +197,11 @@ private:
     // Path keys of what could not be copied before the restores, damaged:
     // never passed as proven.
     std::set<std::string> m_uncopied;
-    // Path keys of the files leaveSongs() leaves, and how many songs they are.
+    std::vector<std::string> m_unread;  // databases, by the last look at the other libraries
+    // Path keys of the files leaveSongs() leaves, and the songs among them.
     std::set<std::string> m_left;
     std::set<std::string> m_untouched;  // those of them that no record puts back either
-    std::size_t m_songsLeft = 0;
+    std::vector<std::string> m_songsLeft;
 
     std::vector<UndoableBackup> m_backups;
     std::optional<UndoFingerprints> m_after;

@@ -1005,6 +1005,29 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverNewerWork(SaveCont
 // does not read. No path key looks like it.
 const std::string SongsStayFor = "songs stay for ";
 
+// The first three of these files, each with its folder on the stick, and how
+// many more there are.
+static QString namesAndFolders(const std::vector<std::string> &files, const std::string &stickRoot)
+{
+    constexpr std::size_t Named = 3;
+    QStringList named;
+    for (std::size_t i = 0; i < files.size() && i < Named; ++i) {
+        const std::filesystem::path file = pathFromUtf8(files[i]);
+        std::filesystem::path folder = file.parent_path();
+        if (const auto onStick = folder.lexically_relative(pathFromUtf8(stickRoot)); !stickRoot.empty() && !onStick.empty()
+            && *onStick.begin() != "..") {
+            folder = onStick;
+        }
+        named << QStringLiteral("\u201c%1\u201d in %2").arg(QString::fromStdString(pathToUtf8(file.filename())),
+                                                           QString::fromStdString(pathToGenericUtf8(folder)));
+    }
+    QString text = named.join(QStringLiteral(", "));
+    if (files.size() > Named) {
+        text += QStringLiteral(" and %1 more, every one in the log").arg(files.size() - Named);
+    }
+    return text;
+}
+
 std::map<std::string, std::string> RestoreBackupsChange::songsTakenAway() const
 {
     std::map<std::string, std::string> songs;
@@ -1032,10 +1055,15 @@ bool RestoreBackupsChange::untouched(const std::string &file) const
 
 void RestoreBackupsChange::leaveSongs(const std::vector<std::string> &databases)
 {
-    const std::map<std::string, std::string> songs = songsTakenAway();
-    m_songsLeft = songs.size();
-    for (const auto &[key, file] : songs) {
+    m_left.clear();
+    m_untouched.clear();
+    m_songsLeft.clear();
+    if (databases.empty()) {
+        return;
+    }
+    for (const auto &[key, file] : songsTakenAway()) {
         m_left.insert(key);
+        m_songsLeft.push_back(file);
     }
     // PIONEER for rekordbox and OneLibrary, Engine Library for Engine: their
     // databases are two folders down.
@@ -1044,6 +1072,10 @@ void RestoreBackupsChange::leaveSongs(const std::vector<std::string> &databases)
         folders.push_back(application::normalizedPathKey(pathToUtf8(pathFromUtf8(database).parent_path().parent_path())));
     }
     std::set<std::string> putBack;
+    // Where a file goes back to that the save moved aside: what is there now
+    // has to go, or the move back finds its place taken.
+    std::set<std::string> movedBackTo;
+    std::set<std::string> beside;
     for (const UndoableBackup &backup : m_backups) {
         infrastructure::backup::FilesystemBackupStore store(backup.backupDir.toStdString());
         for (const application::BackupRecord &record : store.list()) {
@@ -1053,15 +1085,23 @@ void RestoreBackupsChange::leaveSongs(const std::vector<std::string> &databases)
             for (const std::string &file : record.filePaths) {
                 putBack.insert(application::normalizedPathKey(file));
             }
+            for (const auto &[from, to] : record.movedPaths) {
+                movedBackTo.insert(application::normalizedPathKey(from));
+            }
             for (const std::string &file : record.absentPaths) {
                 const std::string key = application::normalizedPathKey(file);
                 if ((infrastructure::isAnalysisFilePath(file) || key.find("/artwork/") != std::string::npos)
                     && std::any_of(folders.begin(), folders.end(), [&](const std::string &folder) {
                            return key.starts_with(folder + "/");  // path-ok: a file's place under a folder of the stick
                        })) {
-                    m_left.insert(key);
+                    beside.insert(key);
                 }
             }
+        }
+    }
+    for (const std::string &key : beside) {
+        if (!movedBackTo.contains(key)) {
+            m_left.insert(key);
         }
     }
     // Written again by a later part of that save: that is taken back, so it
@@ -1075,6 +1115,7 @@ void RestoreBackupsChange::leaveSongs(const std::vector<std::string> &databases)
 std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverOtherLibraries(SaveContext &ctx, LibrariesRead &read)
 {
     namespace fs = std::filesystem;
+    m_unread.clear();
     const std::map<std::string, std::string> songs = songsTakenAway();
     if (songs.empty()) {
         return std::nullopt;
@@ -1241,6 +1282,7 @@ std::optional<ChangeOutcome> RestoreBackupsChange::refusalOverOtherLibraries(Sav
         databases.push_back(pathToUtf8(library->database));
         allAllowed = allAllowed && m_allowedOver.contains(SongsStayFor + databases.back());
     }
+    m_unread = databases;
     const QString last = names.takeLast();
     const QString what = names.isEmpty() ? last : QStringLiteral("%1 and %2").arg(names.join(QStringLiteral(", ")), last);
     const bool one = songs.size() == 1;
@@ -1646,6 +1688,19 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
     if (!newerWork || ctx.undoRefusal() == SaveContext::UndoRefusal::AskFirst) {
         if (auto refusal = refusalOverOtherLibraries(ctx, otherLibraries)) {
             return std::move(*refusal);
+        }
+        // One that did not read when the person was asked reads now, and does
+        // not list the songs: nothing is left on its account. With none left
+        // that doesn't read, the songs go as in any undo, and so are compared
+        // like the rest.
+        std::sort(m_unread.begin(), m_unread.end());
+        std::sort(songsStayFor.begin(), songsStayFor.end());
+        if (m_unread != songsStayFor) {
+            ctx.log().record("undo: " + std::to_string(songsStayFor.size() - m_unread.size())
+                             + " of the libraries the songs were to stay for can be read now and list none of them");
+            leaveSongs(m_unread);
+            ctx.setUndoRefusal(SaveContext::UndoRefusal::None);
+            newerWork = refusalOverNewerWork(ctx);
         }
     }
     if (newerWork) {
@@ -2067,16 +2122,18 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
                                             "under the name it was set aside with."));
     }
 
-    if (m_songsLeft > 0) {
-        const bool one = m_songsLeft == 1;
+    if (!m_songsLeft.empty()) {
+        const bool one = m_songsLeft.size() == 1;
         ctx.addSummaryNote(
             (one ? QStringLiteral("One song that save copied stays on the stick, because Seabass could not read every library there "
-                                  "to see whether it is used.")
+                                  "to see whether it is used: %1. If you don't want it, you can delete it there with a file manager.")
                  : QStringLiteral("%1 songs that save copied stay on the stick, because Seabass could not read every library there "
-                                  "to see whether they are used.").arg(m_songsLeft))
-            + QStringLiteral(" Once every library reads, Clean Up Duplicates shows the files that no library uses "
-                             "and can remove %1.").arg(one ? QStringLiteral("it") : QStringLiteral("them")));
-        ctx.log().record("undo: " + std::to_string(m_songsLeft) + " song(s) that save copied stay on the stick");
+                                  "to see whether they are used: %2. If you don't want them, you can delete them there with a file "
+                                  "manager.").arg(m_songsLeft.size()))
+                .arg(namesAndFolders(m_songsLeft, stickRootOfBackups())));
+        for (const std::string &file : m_songsLeft) {
+            ctx.log().record("undo: stays on the stick, copied by that save: " + file);
+        }
     }
 
     // One that read again by the time it was replaced was copied right then,
@@ -2116,7 +2173,7 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
             (plural ? QStringLiteral("Seabass couldn't read %1 any more while undoing, so it couldn't keep copies of them.")
                     : QStringLiteral("Seabass couldn't read %1 any more while undoing, so it couldn't keep a copy of it."))
                 .arg(names)
-            + (kept == 0 && m_songsLeft == 0 ? QStringLiteral(" The undo went on, and everything is as it was before that save.")
+            + (kept == 0 && m_songsLeft.empty() ? QStringLiteral(" The undo went on, and everything is as it was before that save.")
                          : QStringLiteral(" The undo went on."))
             + QStringLiteral(" The stick may be failing: copy your music off it and use another one."));
     }
