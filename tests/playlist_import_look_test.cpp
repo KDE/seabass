@@ -31,6 +31,7 @@
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "pulled_stick.hpp"
 #include "scratch_path.hpp"
+#include "unread_engine_playlists_fixture.hpp"
 
 using namespace seabass;
 using namespace seabass::gui;
@@ -329,6 +330,49 @@ int main(int argc, char **argv)
         assert(!look.refusal.empty() && !look.section);
         fs::remove_all(broken.root);
         std::cout << "case 10 (a library that cannot be read: refused) OK\n";
+    }
+
+    // 10b. The songs in Engine's playlists do not read (#643): the look is
+    //      refused, and so is an import into a playlist, which would put in
+    //      again what is there. One into no playlist goes on.
+    {
+        const testing::EngineChangeStick unread =
+            testing::makeEngineChangeStick(pathFromUtf8(argv[1]), "playlist_import_look_unread");
+        testing::UnreadEnginePlaylists damage(unread.db);
+        const auto said = [](const std::string &refusal) {
+            if (refusal.find("playlists of this stick's Engine Library could not be read") == std::string::npos
+                || refusal.find("nothing was imported") == std::string::npos) {
+                std::cerr << "case 10b: refusal \"" << refusal << "\"\n";
+                assert(false);
+            }
+        };
+        const PlaylistImportLook look = lookForPlaylists(requestFor(unread, {pathToUtf8(crate)}), never);
+        assert(!look.section);
+        said(look.refusal);
+        ImportRequest request = requestFor(unread, {pathToUtf8(crate)});
+        request.date = "2026-12-29";
+        const PreparedImport without = prepareTrackImport(request, never);
+        assert(without.refusal.empty() && !without.staged.changes.empty());
+        ImportPlaylist into;
+        into.path = "Unread";
+        into.titles = {"Unread"};
+        into.create = true;
+        request.playlist = into;
+        const PreparedImport dropped = prepareTrackImport(request, never);
+        said(dropped.refusal);
+        assert(dropped.staged.changes.empty());
+        request.playlist.reset();
+        into.sources = std::vector<std::string>{pathToUtf8(crate / "nothing.wav")};
+        request.foundPlaylists = {into};
+        const PreparedImport found = prepareTrackImport(request, never);
+        said(found.refusal);
+        assert(found.staged.changes.empty());
+        // Said to try again: what was read is not kept.
+        damage.putBack();
+        const PlaylistImportLook again = lookForPlaylists(requestFor(unread, {pathToUtf8(crate)}), never);
+        assert(again.refusal.empty() && again.section);
+        fs::remove_all(unread.root);
+        std::cout << "case 10b (Engine's playlists that do not read: refused, never taken for empty) OK\n";
     }
 
     // 11. A stick Seabass never wrote (no Seabass/backups): looked at

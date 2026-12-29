@@ -560,15 +560,29 @@ void fillDurations(std::vector<Track> &tracks, const std::string &libraryPath)
     }
 }
 
-std::vector<Track> scanPath(std::unique_ptr<LibraryReader> reader, const std::string &libraryPath)
+std::vector<Track> scanPath(LibraryReader &reader, const std::string &libraryPath)
 {
     seabass::cli::TerminalProgressReporter progress;
-    reader->setProgressReporter(progress);
+    reader.setProgressReporter(progress);
 
-    ScanLibrary useCase(*reader);
+    ScanLibrary useCase(reader);
     auto tracks = useCase.execute();
     fillDurations(tracks, libraryPath);
     return tracks;
+}
+
+std::vector<Track> scanPath(std::unique_ptr<LibraryReader> reader, const std::string &libraryPath)
+{
+    return scanPath(*reader, libraryPath);
+}
+
+// Engine's tracks were read and its playlists were not (#643). `consequence`
+// finishes "..., so ".
+std::string enginePlaylistsUnreadText(const std::string &why, const std::string &consequence)
+{
+    return "The songs in the playlists of this stick's Engine Library could not be read (" + why + "), so " + consequence
+        + ". Try again; if it says the same, that library is damaged: restore the stick from a backup, or export your "
+          "playlists to it again from Engine DJ.";
 }
 
 // scanPath for an Engine library, with Engine's cues at each file's own
@@ -623,14 +637,18 @@ std::string engineCuesUnplaceable(seabass::infrastructure::engine::LibdjinteropE
     }
 }
 
-std::vector<Track> scanEnginePath(const std::string &enginePath)
+// `playlistsUnread`, when given, gets why its playlists did not read.
+std::vector<Track> scanEnginePath(const std::string &enginePath, std::string *playlistsUnread = nullptr)
 {
     EngineFileRates files(enginePath);
     auto &rates = files.rates;
-    auto reader = std::make_unique<seabass::infrastructure::engine::LibdjinteropEngineReader>(enginePath);
-    reader->setSampleRateSource(files.source());
-    reader->setLeadInSource([&rates](const std::string &file) { return rates.leadInOf(file); });
-    std::vector<Track> tracks = scanPath(std::move(reader), enginePath);
+    seabass::infrastructure::engine::LibdjinteropEngineReader reader(enginePath);
+    reader.setSampleRateSource(files.source());
+    reader.setLeadInSource([&rates](const std::string &file) { return rates.leadInOf(file); });
+    std::vector<Track> tracks = scanPath(reader, enginePath);
+    if (playlistsUnread != nullptr) {
+        *playlistsUnread = reader.playlistsUnread();
+    }
     Console::verbose("sample rates probed: " + std::to_string(rates.probes()));
     return tracks;
 }
@@ -1744,11 +1762,9 @@ int runSyncAfterExportCommand(const std::optional<std::string> &rekordboxPathArg
         engineReader.setLeadInSource([&rates](const std::string &file) { return rates.leadInOf(file); });
         engineTracks = engineReader.readTracks();
         if (!engineReader.playlistsUnread().empty()) {
-            throw std::runtime_error("The songs in the playlists of this stick's Engine Library could not be read ("
-                                     + engineReader.playlistsUnread()
-                                     + "), so nothing was compared: every song would look as if it had been taken out in "
-                                       "Engine. Try again; if it says the same, that library is damaged: restore the stick "
-                                       "from a backup, or export your playlists to it again from Engine DJ.");
+            throw std::runtime_error(enginePlaylistsUnreadText(
+                engineReader.playlistsUnread(),
+                "nothing was compared: every song would look as if it had been taken out in Engine"));
         }
         Console::verbose("sample rates probed: " + std::to_string(rates.probes()));
 
@@ -3705,7 +3721,12 @@ int runExportXmlCommand(bool wantRekordbox, bool wantEngine, const std::optional
                 *resolved.rekordboxPath);
         }
         if (resolved.enginePath) {
-            engineRows = scanEnginePath(*resolved.enginePath);
+            std::string playlistsUnread;
+            engineRows = scanEnginePath(*resolved.enginePath, &playlistsUnread);
+            if (!playlistsUnread.empty()) {
+                throw std::runtime_error(enginePlaylistsUnreadText(
+                    playlistsUnread, "no XML was written: its playlists would have been missing from it"));
+            }
         }
     } catch (const std::exception &e) {
         Console::error(e.what());

@@ -119,6 +119,7 @@
 #include "few_songs_fixture.hpp"
 #include "nothing_else_running.hpp"
 #include "unlookable.hpp"
+#include "unread_engine_playlists_fixture.hpp"
 #include <djinterop/djinterop.hpp>
 #include <djinterop/engine/v3/engine_library.hpp>
 
@@ -487,6 +488,28 @@ int main(int argc, char **argv)
     for (const auto &track : plan.going) {
         goingPlaces.insert(placeOf(track.filePath, a.root));
     }
+
+    // The songs in Engine's playlists do not read, on A or on B (#643): said,
+    // and nothing prepared. A's playlist has its tracks in the rekordbox
+    // libraries, which went in Engine's place; B's would have looked empty.
+    for (const bool onA : {true, false}) {
+        const std::string which = onA ? "A" : "B";
+        testing::UnreadEnginePlaylists damage(onA ? a.db : b.db);
+        const PlaylistExportRequest request = requestFor(a, b, playlist, probe, tags);
+        const PreparedPlaylistExport unread = prepare(request, b);
+        expect(unread.refusal.find(onA ? "playlists of this stick's Engine Library could not be read"
+                                       : "playlists of the other stick's Engine Library could not be read")
+                       != std::string::npos
+                   && unread.refusal.find(onA ? "was not exported" : "nothing was exported") != std::string::npos,
+               which + "'s Engine playlists do not read: refused, not \"" + unread.refusal + "\"");
+        expect(unread.rows.empty() && !unread.staged && unread.staging.changes.empty(),
+               which + "'s Engine playlists do not read: nothing is prepared");
+        damage.putBack();
+        const PreparedPlaylistExport again = prepare(request, b);
+        expect(again.refusal.empty() && again.rows.size() == 4,
+               which + "'s Engine playlists read again: prepared, not \"" + again.refusal + "\"");
+    }
+    std::cout << "Engine's playlists that do not read: no export done\n";
 
     const auto loseTheFour = [&] {
         std::vector<DeleteTracksChange::Entry> entries;

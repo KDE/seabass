@@ -38,6 +38,7 @@
 #include "gui/qt_path.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/stick_catalogs.hpp"
+#include "gui/unsupported_schema.hpp"
 #include "infrastructure/cleanup/audio_file_walk.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/engine/engine_library_layout.hpp"
@@ -956,11 +957,27 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
                            + "), so its playlist cannot be exported with any confidence.";
         return prepared;
     }
+    // Not another library's version of it either (#643).
+    if (!source.enginePlaylistsUnread.empty()) {
+        prepared.refusal = enginePlaylistsUnreadMessage(source.enginePlaylistsUnread,
+                                                        QStringLiteral("what belongs in the playlist is not known for sure "
+                                                                       "and it was not exported"))
+                               .toStdString();
+        return prepared;
+    }
     const StickCatalogRead target = readAllStickCatalogs(targetLibrary, quiet, cancel);
     cancel.throwIfCancelled();
     if (!target.failed.empty()) {
         prepared.refusal = "The other stick has a library that could not be read (" + joined(target.failed)
                            + "). A track belongs in every library of a stick, so nothing is exported.";
+        return prepared;
+    }
+    if (!target.enginePlaylistsUnread.empty()) {
+        prepared.refusal = enginePlaylistsUnreadMessage(target.enginePlaylistsUnread,
+                                                        QStringLiteral("which tracks the playlist has there already is not "
+                                                                       "known and nothing was exported"),
+                                                        QStringLiteral("the other stick's"))
+                               .toStdString();
         return prepared;
     }
     const std::vector<std::string> present = target.catalogs.present();

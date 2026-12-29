@@ -52,6 +52,7 @@
 // After the rest: sqlcipher_dyn.hpp has constants sqlite3.h would replace.
 #include "engine_rates_fixture.hpp"
 #include "moved_grid_fixture.hpp"
+#include "unread_engine_playlists_fixture.hpp"
 
 int seabassCliMain(int argc, char **argv);
 
@@ -1087,6 +1088,27 @@ void letPlayerAnalyseRowsSwapped()
     check(keptFiles() == 3, "the three others are marked, each analysis kept: " + std::to_string(keptFiles()));
 }
 
+// #643: the songs in Engine's playlists do not read. The XML would have been
+// written without those playlists; none is, and the reason is said.
+void exportXmlPlaylistsUnread()
+{
+    Stick stick;
+    stick.bothLibraries();
+    const fs::path xml = testing::scratchRoot() / "export-xml-unread.xml";
+    std::error_code ec;
+    fs::remove(xml, ec);
+    testing::UnreadEnginePlaylists damage(stick.mdb);
+    const Run unread = runCli(stick, {"export-xml", "--out", pathToUtf8(xml)});
+    check(unread.exitCode != 0 && unread.said.find("playlists of this stick's Engine Library could not be read") != std::string::npos
+              && unread.said.find("no XML was written") != std::string::npos,
+          "it stops and says why");
+    check(!fs::exists(xml), "and writes no XML");
+    damage.putBack();
+    const Run whole = runCli(stick, {"export-xml", "--out", pathToUtf8(xml)});
+    check(whole.exitCode == 0 && fs::exists(xml), "with the playlists read it is written");
+    fs::remove(xml, ec);
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -1122,6 +1144,7 @@ int main(int argc, char **argv)
         {"let_player_analyse_locked", letPlayerAnalyseLocked},
         {"let_player_analyse_moved_then_waveform", letPlayerAnalyseMovedThenWaveform},
         {"let_player_analyse_rows_swapped", letPlayerAnalyseRowsSwapped},
+        {"export_xml_playlists_unread", exportXmlPlaylistsUnread},
     };
     const char *ignored = std::getenv("SEABASS_IGNORE_REMOVABLE_MEDIA");
     if (ignored == nullptr || std::string(ignored) != "1") {

@@ -299,6 +299,10 @@ struct PlannedImport
 PlannedImport planTrackImportFor(const ImportRequest &request, const application::CancellationToken &cancel,
                                  const ImportProgressSink &progress = {});
 
+// Why nothing goes into a playlist of this stick: the songs in Engine's did
+// not read, and none in them would look like none (#643). Empty when they did.
+std::string playlistsUnreadRefusal(const StickCatalogRead &read);
+
 // From what was dropped to the changes of one save: the offered folders
 // are walked, each file's tags read, the stick's libraries and audio
 // files read, the plan made (domain::planTrackImport) and its imports

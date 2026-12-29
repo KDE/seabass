@@ -213,6 +213,10 @@ PlaylistImportLook lookForPlaylists(const ImportRequest &request, const applicat
         look.refusal = planned.refusal;
         return look;
     }
+    if (std::string unread = playlistsUnreadRefusal(planned.read); !unread.empty()) {
+        look.refusal = std::move(unread);
+        return look;
+    }
     const StickPlaylists stick = stickPlaylistsOf(planned);
     if (!stick.error.empty()) {
         look.refusal = stick.error;

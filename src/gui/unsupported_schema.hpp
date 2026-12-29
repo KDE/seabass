@@ -293,13 +293,15 @@ inline QString userFacingReadError(const QString &what, ReadSite site = ReadSite
 
 // Engine's tracks were read and its playlists were not (#643): every track
 // then looks as if the DJ had taken it out of them. `consequence` finishes
-// "..., so ": what was not done for that reason.
-inline QString enginePlaylistsUnreadMessage(const std::string &why, const QString &consequence)
+// "..., so ": what was not done for that reason. `whose`: the stick, where a
+// page has two.
+inline QString enginePlaylistsUnreadMessage(const std::string &why, const QString &consequence,
+                                            const QString &whose = QStringLiteral("this stick's"))
 {
-    return QStringLiteral("The songs in the playlists of this stick's Engine Library could not be read (%1), so %2. "
+    return QStringLiteral("The songs in the playlists of %3 Engine Library could not be read (%1), so %2. "
                           "Nothing was changed. Try again; if it says the same, that library is damaged: restore the "
                           "stick from a backup, or export your playlists to it again from Engine DJ.")
-        .arg(QString::fromStdString(why), consequence);
+        .arg(QString::fromStdString(why), consequence, whose);
 }
 
 // #232 S7c: the pages that only read the stick say a pull as one. Once

@@ -34,6 +34,7 @@
 #include "gui/edit/save_context.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_catalogs.hpp"
+#include "gui/unsupported_schema.hpp"
 #include "infrastructure/cleanup/audio_file_walk.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
@@ -466,6 +467,11 @@ PlannedImport planOn(const ImportRequest &request, const application::Cancellati
         }
         prepared.refusal = "This stick has a library that could not be read (" + names
                            + "). A track belongs in every library of a stick, so nothing is imported.";
+        return planned;
+    }
+    // Without a playlist to put them in, the tracks can go in all the same.
+    if (!read.enginePlaylistsUnread.empty() && (request.playlist || !request.foundPlaylists.empty())) {
+        prepared.refusal = playlistsUnreadRefusal(read);
         return planned;
     }
     const std::vector<std::string> present = read.catalogs.present();
@@ -971,6 +977,17 @@ PlannedImport planTrackImportFor(const ImportRequest &request, const application
     PlannedImport planned = planOn(request, cancel, bar);
     bar.end(ImportProgress::Step::Check);
     return planned;
+}
+
+std::string playlistsUnreadRefusal(const StickCatalogRead &read)
+{
+    if (read.enginePlaylistsUnread.empty()) {
+        return {};
+    }
+    return enginePlaylistsUnreadMessage(read.enginePlaylistsUnread,
+                                        QStringLiteral("which tracks its playlists have already is not known and nothing was "
+                                                       "imported"))
+        .toStdString();
 }
 
 PreparedImport prepareTrackImport(const ImportRequest &request, const application::CancellationToken &cancel,

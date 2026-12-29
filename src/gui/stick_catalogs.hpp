@@ -30,6 +30,11 @@ struct StickCatalogRead
     // For those of `failed` whose database could not even be looked at:
     // "<path>: <why>".
     std::vector<std::string> unlookable;
+    // Why the songs in Engine's playlists did not read, empty when they did
+    // (LibraryCatalogCache::StagedTracks::enginePlaylistsUnread, #643). Its
+    // tracks are whole, so it is not among `failed`: who takes "in no
+    // playlist" for a fact asks this one. The next call reads them again.
+    std::string enginePlaylistsUnread;
 };
 
 // The formats whose database is on the stick, or may be: rekordbox, engine,

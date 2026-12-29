@@ -64,7 +64,12 @@ StickCatalogRead readAllStickCatalogsAt(const std::string &libraryPath, LibraryC
     auto read = [&](const char *format, const std::string &path,
                     std::optional<std::vector<domain::Track>> &into) {
         try {
-            into = LibraryCatalogCache::instance().tracksFor(format, path, detail, progress, cancel);
+            auto staged = LibraryCatalogCache::instance().stagedTracksFor(format, path, detail, progress, cancel);
+            into = std::move(staged.tracks);
+            if (!staged.enginePlaylistsUnread.empty()) {
+                result.enginePlaylistsUnread = std::move(staged.enginePlaylistsUnread);
+                LibraryCatalogCache::instance().invalidate(format, path);
+            }
         } catch (const application::OperationCancelled &) {
             throw;  // a cancelled scan is not a failed catalog
         } catch (const std::exception &) {
