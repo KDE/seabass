@@ -1533,6 +1533,22 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
         return summary;
     }
 
+    // The very folder this began on. A stick pulled on the way can leave its
+    // mount point as an empty folder, or another stick can come there: what
+    // is written from then on is on the computer's own disk, or on that
+    // stick (#308).
+    const infrastructure::paths::FolderIdentity targetAtStart = infrastructure::paths::folderIdentityOf(options.targetRoot);
+    const auto targetGone = [&]() {
+        return targetAtStart.known && !(infrastructure::paths::folderIdentityOf(options.targetRoot) == targetAtStart);
+    };
+    const auto endWithTargetGone = [&summary]() {
+        summary.status = RestoreSummary::Status::Failed;
+        summary.message = "the drive disappeared after " + std::to_string(summary.filesWritten)
+                          + " files were restored; the files already restored are complete. Reconnect it and "
+                            "restore again to continue where this left off.";
+        return summary;
+    };
+
     RestoreProgress progress;
     auto report = [&](RestoreProgress::Phase phase) {
         progress.phase = phase;
@@ -1627,18 +1643,22 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     }
     std::string refusal;
     const TargetLook beforeWriting = lookAtTarget(options, refusal);
-    if (beforeWriting == TargetLook::Gone) {
-        summary.message = "The drive went before anything was written. Reconnect it and restore again.";
-        return summary;
-    }
     if (beforeWriting == TargetLook::Another) {
         summary.notTheTarget = true;
         summary.message = refusal;
         return summary;
     }
+    // The mount point can stay as an empty folder.
+    if (beforeWriting == TargetLook::Gone || targetGone()) {
+        summary.message = "The drive went before anything was written. Reconnect it and restore again.";
+        return summary;
+    }
     removeRecordTheBackupLacks(options.targetRoot, plan, setsHeldOnTarget, summary);
 
     for (const PlannedEntry &dir : plan.directories) {
+        if (targetGone()) {
+            return endWithTargetGone();
+        }
         fs::path target = options.targetRoot / dir.relative;
         if (!fs::is_directory(target, ec)) {
             if (fs::create_directories(longPathSafe(target), ec) && !ec) {
@@ -1738,6 +1758,10 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
             }
             continue;
         }
+        if (targetGone()) {
+            reporter.finish();
+            return endWithTargetGone();
+        }
         progress.currentFile = file.name;
         fs::path destination = options.targetRoot / file.relative;
         fs::create_directories(longPathSafe(destination.parent_path()), ec);
@@ -1836,15 +1860,11 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
             }
             // A yanked stick would otherwise produce one error per
             // remaining file: stop at the first error whose target is gone.
-            if (!fs::is_directory(options.targetRoot, ec)) {
+            if (targetGone() || !fs::is_directory(options.targetRoot, ec)) {
                 ec.clear();
                 reporter.finish();
                 flushDirectories();
-                summary.status = RestoreSummary::Status::Failed;
-                summary.message = "the drive disappeared after " + std::to_string(summary.filesWritten)
-                                  + " files were restored; the files already restored are complete. Reconnect it and "
-                                    "restore again to continue where this left off.";
-                return summary;
+                return endWithTargetGone();
             }
         } else {
             ++summary.filesWritten;
@@ -1853,6 +1873,9 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
         passFile(file);
     }
     reporter.finish();
+    if (targetGone()) {
+        return endWithTargetGone();
+    }
     // Before anything below can remove an extra or report a result: the
     // renames above are not durable until their directories are.
     flushDirectories();
@@ -2157,6 +2180,9 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     }
     ec.clear();
 
+    if (targetGone()) {
+        return endWithTargetGone();
+    }
     if (options.libraryCheck) {
         report(RestoreProgress::Phase::Checking);
         try {
@@ -2166,6 +2192,10 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
         }
     }
 
+    // Never "Restored" about a stick that is not there.
+    if (targetGone()) {
+        return endWithTargetGone();
+    }
     // A restore that put back files the backup only holds part of has
     // not restored the library, whatever the counts say. It is the one
     // thing the page must not report as a clean Restored.

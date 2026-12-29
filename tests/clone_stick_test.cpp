@@ -252,6 +252,34 @@ int main()
         std::cout << "case 2d (an exact restore asks again before it removes more than was confirmed) OK\n";
     }
 
+    // ---- The stick is pulled and its mount point stays (#308): the restore stops ----
+    for (const bool atTheLastFile : {false, true}) {
+        Fixture f("pulled");
+        assert(CloneStick::execute(f.options).status == CloneStickOutcome::Status::Cloned);
+        const fs::path stick = f.root / "stick";
+        const fs::path away = f.root / "stick-pulled";
+        fs::create_directories(stick);
+        RestoreOptions restore;
+        restore.archivePath = f.archive;
+        restore.targetRoot = stick;
+        restore.targetLabel = "SOURCE";
+        bool pulled = false;
+        restore.onProgress = [&](const RestoreProgress &progress) {
+            if (progress.phase == RestoreProgress::Phase::Writing && !pulled
+                && progress.filesDone == (atTheLastFile ? progress.filesTotal : 1)) {
+                pulled = true;
+                fs::rename(stick, away);
+                fs::create_directories(stick);
+            }
+        };
+        const RestoreSummary summary = RestoreStickBackup::execute(restore);
+        assert(pulled);
+        assert(summary.status == RestoreSummary::Status::Failed);
+        assert(summary.message.find("the drive disappeared") == 0);
+        assert(fs::is_empty(stick) && "nothing is written into the empty mount point");
+        std::cout << "case 2e (pulled, its mount point stays: the restore stops) OK\n";
+    }
+
     // ---- Cancel during the backup step: partial backup kept, target untouched ----
     {
         Fixture f("cancel");

@@ -3,10 +3,14 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 #include <cstdlib>
 #include <cstring>
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#endif
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -86,6 +90,32 @@ fs::path homeDirectory()
     return fs::path(".");
 }
 }  // namespace
+
+FolderIdentity folderIdentityOf(const fs::path &folder) noexcept
+{
+    FolderIdentity identity;
+#if defined(_WIN32)
+    HANDLE handle = ::CreateFileW(infrastructure::longPathSafe(folder).c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                  nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (handle != INVALID_HANDLE_VALUE) {
+        BY_HANDLE_FILE_INFORMATION info;
+        if (::GetFileInformationByHandle(handle, &info)) {
+            identity.device = info.dwVolumeSerialNumber;
+            identity.node = (static_cast<std::uint64_t>(info.nFileIndexHigh) << 32) | info.nFileIndexLow;
+            identity.known = true;
+        }
+        ::CloseHandle(handle);
+    }
+#else
+    struct stat info;
+    if (::stat(folder.c_str(), &info) == 0 && S_ISDIR(info.st_mode)) {
+        identity.device = static_cast<std::uint64_t>(info.st_dev);
+        identity.node = static_cast<std::uint64_t>(info.st_ino);
+        identity.known = true;
+    }
+#endif
+    return identity;
+}
 
 std::string stickRootForCatalogPath(const std::string &catalogPath)
 {

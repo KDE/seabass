@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <string>
 
@@ -35,6 +36,18 @@ namespace seabass::infrastructure::paths
 {
 
 namespace fs = std::filesystem;
+
+// Which folder is at a path right now: its volume and its number there. An
+// empty mount point left by a pulled stick is another folder than the
+// stick's was (#308).
+struct FolderIdentity
+{
+    std::uint64_t device = 0;
+    std::uint64_t node = 0;
+    bool known = false;  // false: the folder could not be looked at
+    bool operator==(const FolderIdentity &) const = default;
+};
+FolderIdentity folderIdentityOf(const fs::path &folder) noexcept;
 
 // ---- on the stick -------------------------------------------------
 // A catalog path is the "PIONEER" or "Engine Library" folder; the stick
