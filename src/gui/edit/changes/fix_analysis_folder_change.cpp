@@ -31,19 +31,6 @@ std::string exportPdbOf(const std::string &pioneerRoot)
     return pathToUtf8(pathFromUtf8(pioneerRoot) / "rekordbox" / "export.pdb");
 }
 
-bool there(const std::string &file)
-{
-    std::error_code missing;
-    return fs::symlink_status(pathFromUtf8(file), missing).type() != fs::file_type::not_found;
-}
-
-std::string sibling(const std::string &dat, const char *extension)
-{
-    return dat.substr(0, dat.size() - 3) + extension;
-}
-
-const char *const Extensions[] = {"DAT", "EXT", "2EX"};
-
 }  // namespace
 
 FixAnalysisFolderChange::FixAnalysisFolderChange(QString pioneerRoot, std::vector<AnalysisFolderFix> fixes)
@@ -103,27 +90,8 @@ std::vector<BackupTarget> FixAnalysisFolderChange::filesToBackup(SaveContext &ct
     // is replaced is kept as well (#551, 4).
     const auto names = libraryRowsNaming(pioneer);
     for (const auto &fix : m_fixes) {
-        for (const char *extension : Extensions) {
-            const std::string old = pathToUtf8(pathFromUtf8(root) / pathFromUtf8(sibling(fix.oldDat, extension).substr(1)));
-            if (there(old)) {
-                targets.push_back({old, Label});
-            }
-        }
-        const AnalysisFolderPlace place = placeForAnalysis(root, fix.trackPath, fix.oldDat, names);
-        if (place.targetDat.empty()) {
-            continue;
-        }
-        for (const char *extension : Extensions) {
-            const std::string from = pathToUtf8(pathFromUtf8(root) / pathFromUtf8(sibling(fix.oldDat, extension).substr(1)));
-            const std::string to = pathToUtf8(pathFromUtf8(root) / pathFromUtf8(sibling(place.targetDat, extension).substr(1)));
-            std::error_code ec;
-            const auto size = fs::file_size(pathFromUtf8(from), ec);
-            if (there(to)) {
-                targets.push_back({to, Label});
-            } else if (!ec) {
-                targets.push_back({to, Label, true, static_cast<std::uint64_t>(size)});
-            }
-        }
+        const auto more = analysisMoveBackups(root, fix.oldDat, placeForAnalysis(root, fix.trackPath, fix.oldDat, names), Label);
+        targets.insert(targets.end(), more.begin(), more.end());
     }
     return targets;
 }

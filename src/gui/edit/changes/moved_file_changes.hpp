@@ -111,6 +111,10 @@ public:
 
 private:
     bool has(const std::string &format) const;
+    // "/Contents/..." of the file the rows are pointed at; empty when it is
+    // not on the stick.
+    std::string newStickPath() const;
+    std::string analysisToCarry(const std::string &newStickPath) const;
     // The stick root the ledgers and kept analyses are keyed under, and
     // the keys the rows' old paths have there (not the new one).
     std::string stickRoot() const;

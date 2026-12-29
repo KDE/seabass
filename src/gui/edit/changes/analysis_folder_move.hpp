@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "gui/edit/pending_change.hpp"
 #include "domain/track.hpp"
 
 #include <QString>
@@ -78,6 +79,13 @@ struct AnalysisFolderPlace
 // writes nothing.
 AnalysisFolderPlace placeForAnalysis(const std::string &stickRoot, const std::string &trackPath, const std::string &oldDat,
                                      const std::function<bool(const std::string &)> &rowNames);
+
+// What a move of the set `oldDat` to `place` backs up: the old files, kept
+// for Undo, and the files at the new place, an existing one kept as well, a
+// new one noted absent with the room it takes beside the old ones (#551,
+// condition 4). Paths absolute, on the stick at `stickRoot`.
+std::vector<BackupTarget> analysisMoveBackups(const std::string &stickRoot, const std::string &oldDat,
+                                              const AnalysisFolderPlace &place, const std::string &label);
 
 // Whether `analyzePath` is in the folder `trackPath` gives (case does not
 // count). False for a path that cannot be held in analysis files.

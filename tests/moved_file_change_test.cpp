@@ -38,7 +38,9 @@
 #include "application/use_cases/scan_library.hpp"
 #include "domain/moved_files.hpp"
 #include "domain/track.hpp"
+#include "gui/edit/changes/analysis_folder_move.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
+#include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/copy_analysis_change.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/changes/moved_file_changes.hpp"
@@ -562,6 +564,19 @@ int main(int argc, char **argv)
         const std::string newRekordboxPath = pathToUtf8(rekordboxFile);
         const std::string oldEnginePath = engineFinding.expectedPath;
         const std::string newEnginePath = pathToUtf8(engineFile);
+        // The analysis the rows name, which the relink carries to the folder
+        // the new path gives (#551), and its bytes for Undo.
+        std::string oldDat;
+        for (const auto &r : rekordboxFinding.rows) {
+            if (r.format == "rekordbox") {
+                oldDat = r.analysisFile;
+            }
+        }
+        const std::string newStickPath = "/" + application::stickRelativePathOf(newRekordboxPath, pathToUtf8(stick));
+        assert(!oldDat.empty() && !analysisInItsFolder(oldDat, newStickPath) && "its analysis is in the old path's folder");
+        const fs::path oldDatFile = stick / pathFromUtf8(oldDat.substr(1));
+        const std::string oldDatBytes = testing::fileBytes(oldDatFile);
+        assert(!oldDatBytes.empty());
 
         // A longer path, a shorter one, or one that is not ASCII, is
         // refused before anything is staged; the Engine row takes any
@@ -624,6 +639,17 @@ int main(int argc, char **argv)
             assert(key(r.filePath) != key(oldEnginePath));
         }
         assert(pointed == 2 && "both rekordbox catalogs' rows point at the new path");
+        std::string newDat;
+        for (const auto &r : after) {
+            if (key(r.filePath) == key(newRekordboxPath)) {
+                assert(analysisInItsFolder(r.analysisFile, newStickPath) && "and at analysis in the folder it gives");
+                assert(newDat.empty() || newDat == r.analysisFile);
+                newDat = r.analysisFile;
+            }
+        }
+        assert(fs::is_regular_file(stick / pathFromUtf8(newDat.substr(1))) && "which is there");
+        assert(anlzNamesPlace(testing::fileBytes(stick / pathFromUtf8(newDat.substr(1))), newStickPath) && "naming the new path");
+        assert(!fs::exists(oldDatFile) && "the old analysis went, as no row names it");
         assert(enginePointed == 1 && "and Engine's at its own");
         assert(fs::is_regular_file(rekordboxFile) && fs::is_regular_file(engineFile) && "the files were not moved");
         {
@@ -666,6 +692,13 @@ int main(int argc, char **argv)
             assert(key(r.filePath) != key(newRekordboxPath) && key(r.filePath) != key(newEnginePath));
         }
         assert(restored == 2 && engineRestored == 1 && "undo put every row back");
+        for (const auto &r : f.readAll()) {
+            if (key(r.filePath) == key(oldRekordboxPath) && r.format == "rekordbox") {
+                assert(r.analysisFile == oldDat && "and the analysis they named");
+            }
+        }
+        assert(testing::fileBytes(oldDatFile) == oldDatBytes && "the old analysis back byte for byte");
+        assert(!fs::exists(stick / pathFromUtf8(newDat.substr(1))) && "the new one taken away");
         std::cout << "case 4 (repair B points every catalog at the file, exactly, and undoes) OK\n";
     }
 

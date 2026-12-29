@@ -18,6 +18,7 @@
 #include "application/path_key.hpp"
 #include "application/use_cases/find_accent_respellings.hpp"
 #include "application/use_cases/plan_engine_update.hpp"
+#include "gui/edit/changes/analysis_folder_move.hpp"
 #include "gui/edit/changes/analysis_ledger_record.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/copy_analysis_change.hpp"
@@ -495,6 +496,33 @@ bool RelinkMovedFileChange::has(const std::string &format) const
     return false;
 }
 
+// The analysis set a relink carries to the folder the new path gives
+// (#551): the one export.pdb's row names, else OneLibrary's, when it is not
+// in that folder already. Players look for it there, so a track relinked
+// with its analysis left behind plays without waveform or beat grid. Empty
+// when there is none to carry.
+std::string RelinkMovedFileChange::analysisToCarry(const std::string &newStickPath) const
+{
+    std::string dat;
+    for (const char *format : {"rekordbox", "onelibrary"}) {
+        for (const auto &row : m_finding.rows) {
+            if (dat.empty() && row.format == format && !row.analysisFile.empty()) {
+                dat = row.analysisFile;
+            }
+        }
+    }
+    if (dat.empty() || newStickPath.empty() || analysisInItsFolder(dat, newStickPath)) {
+        return {};
+    }
+    return dat;
+}
+
+std::string RelinkMovedFileChange::newStickPath() const
+{
+    const std::string relative = application::stickRelativePathOf(m_file.filePath, stickRoot());
+    return relative.empty() ? std::string() : "/" + relative;
+}
+
 std::vector<BackupTarget> RelinkMovedFileChange::filesToBackup(SaveContext &ctx) const
 {
     (void)ctx;
@@ -532,6 +560,21 @@ std::vector<BackupTarget> RelinkMovedFileChange::filesToBackup(SaveContext &ctx)
         }
         if (const std::string grids = beatGridLedgerFileOf(root); existsAt(grids)) {
             targets.push_back({grids, RelinkLabel, true});
+        }
+    }
+    // The analysis carried to the new path's folder: the old files and the
+    // new ones, as the analysis folder repair backs them up.
+    if ((has("rekordbox") || has("onelibrary")) && !pioneer.empty()) {
+        const std::string path = newStickPath();
+        if (const std::string dat = analysisToCarry(path); !dat.empty()) {
+            try {
+                const auto more = analysisMoveBackups(
+                    root, dat, placeForAnalysis(root, path, dat, libraryRowsNaming(pioneer)), RelinkLabel);
+                targets.insert(targets.end(), more.begin(), more.end());
+            } catch (const std::exception &) {
+                // apply() looks again, and leaves the analysis where it is
+                // when it cannot tell.
+            }
         }
     }
     return targets;
@@ -803,10 +846,37 @@ ChangeOutcome RelinkMovedFileChange::apply(SaveContext &ctx)
         }
     }
     std::string engineWriteRoot;
+    // The analysis, to the folder the new path gives (#551): its new files
+    // written and flushed before any row names them, the rows pointed at
+    // the file and at them in the same edit, the old files removed after
+    // the commit, where no row names them. One that cannot go there stays,
+    // and the relink goes on without it.
+    std::string oldDat;
+    std::string newDat;
     try {
+        const std::string path = newStickPath();
+        if (const std::string dat = (has("rekordbox") || has("onelibrary")) ? analysisToCarry(path) : std::string();
+            !dat.empty()) {
+            const AnalysisFolderPlace place = placeForAnalysis(root, path, dat, libraryRowsNaming(pioneer));
+            const std::string folder = dat.substr(0, dat.find_last_of('/'));  // path-ok: a stick path, slashes
+            if (has("rekordbox") && place.targetDat.size() != dat.size()) {
+                carried.push_back("its analysis stays in " + folder + (place.why.empty() ? std::string() : " (" + place.why + ")"));
+            } else if (writeAnalysisAtPlace(ctx, label, root, path, dat, place, AnalysisMoveChoice::LeaveConflict)) {
+                oldDat = dat;
+                newDat = place.targetDat;
+            } else {
+                carried.push_back("its analysis stays in " + folder + " (" + place.why + ")");
+            }
+        }
         if (const auto rows = spellings.find("rekordbox"); rows != spellings.end()) {
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, label);
             infrastructure::rekordbox::PdbRowWriter pdb(exportPdbOf(session.writeRoot()));
+            std::set<uint32_t> namingOld;
+            if (!oldDat.empty()) {
+                for (const uint32_t id : pdb.trackIdsNamingAnalysisFile(oldDat)) {
+                    namingOld.insert(id);
+                }
+            }
             const std::string stored = rekordboxPathOnStick(pioneer, newPath);
             if (stored.empty()) {
                 // relinkRefusalFor() said so at scan time; checked again
@@ -841,6 +911,12 @@ ChangeOutcome RelinkMovedFileChange::apply(SaveContext &ctx)
                                            "works for every catalog.")
                                 .arg(QString::fromStdString(newPath), QString::fromStdString(refusal)));
                     }
+                    if (namingOld.contains(id) && !pdb.setTrackAnalyzePath(id, newDat, &refusal)) {
+                        return ChangeOutcome::failure(
+                            QStringLiteral("export.pdb cannot be pointed at the analysis of %1 in %2: %3.")
+                                .arg(QString::fromStdString(newPath), QString::fromStdString(newDat),
+                                     QString::fromStdString(refusal)));
+                    }
                     ++pointed;
                 }
             }
@@ -861,6 +937,10 @@ ChangeOutcome RelinkMovedFileChange::apply(SaveContext &ctx)
                 }
                 if (found < listed) {
                     return vanished(QStringLiteral("OneLibrary"), spelling, found, listed);
+                }
+                if (!oldDat.empty()) {
+                    // A row naming another set keeps it.
+                    writer.setAnalysisPathOfTrack(newPath, oldDat, newDat);
                 }
                 pointed += found;
             }
@@ -884,6 +964,10 @@ ChangeOutcome RelinkMovedFileChange::apply(SaveContext &ctx)
     }
     if (pointed == 0) {
         return ChangeOutcome::skip();
+    }
+    if (!oldDat.empty()) {
+        queueOldAnalysisRemoval(ctx, label, root, oldDat, id());
+        carried.push_back("its analysis moved to " + newDat.substr(0, newDat.find_last_of('/')));  // path-ok: a stick path
     }
     // What Seabass keeps of the track by its path goes with it, as far as
     // it can: never at the cost of the relink.

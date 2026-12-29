@@ -201,6 +201,36 @@ std::vector<MisplacedAnalysis> findMisplacedAnalysis(const std::string &stickRoo
     return found;
 }
 
+std::vector<BackupTarget> analysisMoveBackups(const std::string &stickRoot, const std::string &oldDat,
+                                              const AnalysisFolderPlace &place, const std::string &label)
+{
+    // The backup's names as the rest of the save spells them: the root
+    // joined with the stick path, no long-path prefix.
+    const auto named = [&](const std::string &stickPath) {
+        return seabass::pathToUtf8(seabass::pathFromUtf8(stickRoot) / seabass::pathFromUtf8(stickPath.substr(1)));
+    };
+    std::vector<BackupTarget> targets;
+    for (const char *extension : Extensions) {
+        const std::string from = sibling(oldDat, extension);
+        std::error_code ec;
+        const auto size = fs::file_size(onStick(stickRoot, from), ec);
+        if (!ec) {
+            targets.push_back({named(from), label});
+        }
+        if (place.targetDat.empty()) {
+            continue;
+        }
+        const std::string to = sibling(place.targetDat, extension);
+        std::error_code toEc;
+        if (fs::is_regular_file(onStick(stickRoot, to), toEc)) {
+            targets.push_back({named(to), label});
+        } else if (!ec) {
+            targets.push_back({named(to), label, true, static_cast<std::uint64_t>(size)});
+        }
+    }
+    return targets;
+}
+
 bool analysisInItsFolder(const std::string &analyzePath, const std::string &trackPath)
 {
     try {
