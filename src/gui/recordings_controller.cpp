@@ -173,6 +173,17 @@ std::vector<std::string> RecordingListModel::includedPaths() const
     return out;
 }
 
+std::vector<application::Recording> RecordingListModel::includedRecordings() const
+{
+    std::vector<application::Recording> out;
+    for (std::size_t i = 0; i < m_rows.size(); ++i) {
+        if (m_included[i]) {
+            out.push_back(m_rows[i]);
+        }
+    }
+    return out;
+}
+
 int RecordingListModel::includedCount() const
 {
     return static_cast<int>(std::count(m_included.begin(), m_included.end(), true));
@@ -240,7 +251,7 @@ std::vector<RecordingListModel::HeaderState> headerStates(const std::vector<appl
     return states;
 }
 
-RecordingsRunResult runTask(QString stickRootQt, std::vector<std::string> paths,
+RecordingsRunResult runTask(QString stickRootQt, std::vector<application::Recording> recordings,
                             std::shared_ptr<RecordingsProgressRelay> relay, application::CancellationToken cancel,
                             application::RecordingDeleteHooks hooks)
 {
@@ -258,7 +269,7 @@ RecordingsRunResult runTask(QString stickRootQt, std::vector<std::string> paths,
         // No full stick backup, no pending-deletions entry and no copy, on
         // purpose: see the class comment in recordings_controller.hpp.
         result.report = application::deleteRecordings(
-            stickRoot, paths, cancel,
+            stickRoot, recordings, cancel,
             [&relay](const application::RecordingsProgress &p) {
                 emit relay->progressed(p.fileIndex, p.fileCount, QString::fromUtf8(p.fileName));
             },
@@ -272,6 +283,7 @@ RecordingsRunResult runTask(QString stickRootQt, std::vector<std::string> paths,
                     break;
                 case Status::DeleteFailed:
                 case Status::Refused:
+                case Status::Changed:
                 case Status::Vanished:
                     log.record("recordings: " + o.path + " not deleted: " + o.reason);
                     break;
@@ -304,7 +316,7 @@ RecordingsController::RecordingsController(QObject *parent) : QObject(parent)
     connect(&m_rerun, &PulledTaskRerun::carryOnChanged, this, &RecordingsController::carryOnChanged);
     connect(&m_rerun, &PulledTaskRerun::backWithProblems, this, &RecordingsController::setError);
     connect(&m_rerun, &PulledTaskRerun::rerunNow, this, [this] {
-        if (busy() || m_rerunPaths.empty()) {
+        if (busy() || m_rerunRecordings.empty()) {
             return;
         }
         m_rerun.begin(rerunWhat(), {rerunStick()});
@@ -430,7 +442,7 @@ void RecordingsController::load(const QString &stickLabel, const QString &rekord
         // Another stick on the page: nothing of the last one runs again.
         if (!m_replanning && !m_carryingOn) {
             m_rerun.cancel();
-            m_rerunPaths.clear();
+            m_rerunRecordings.clear();
         }
         emit stickRootChanged();
     }
@@ -508,9 +520,11 @@ void RecordingsController::onListed()
         // What the user ticked and is still listed, ticked again; nothing
         // goes until the user deletes.
         if (m_listed) {
-            for (const std::string &path : m_rerunPaths) {
-                const int row = rowOf(qtPathFromUtf8(path));
-                if (row >= 0) {
+            for (const application::Recording &ticked : m_rerunRecordings) {
+                const int row = rowOf(qtPathFromUtf8(ticked.path));
+                // Another recording under that name was not ticked (#632).
+                if (row >= 0 && m_model.recordingAt(row).sizeBytes == ticked.sizeBytes
+                    && m_model.recordingAt(row).modifiedUnix == ticked.modifiedUnix) {
                     m_model.setData(m_model.index(row), true, RecordingListModel::IncludedRole);
                 }
             }
@@ -523,8 +537,8 @@ void RecordingsController::onListed()
         // failed (the stick gone again) deletes nothing.
         int ticked = 0;
         if (m_listed) {
-            for (const std::string &path : m_rerunPaths) {
-                const int row = rowOf(qtPathFromUtf8(path));
+            for (const application::Recording &before : m_rerunRecordings) {
+                const int row = rowOf(qtPathFromUtf8(before.path));
                 if (row >= 0) {
                     m_model.setData(m_model.index(row), true, RecordingListModel::IncludedRole);
                     ++ticked;
@@ -601,8 +615,19 @@ void RecordingsController::startDelete(bool again)
         refused();
         return;
     }
-    std::vector<std::string> paths = m_model.includedPaths();
-    if (paths.empty()) {
+    std::vector<application::Recording> recordings = m_model.includedRecordings();
+    if (again) {
+        // As the user ticked them before the pull, not as they are listed
+        // now: another recording under a ticked name stays, and is said (#632).
+        for (application::Recording &recording : recordings) {
+            for (const application::Recording &ticked : m_rerunRecordings) {
+                if (ticked.path == recording.path) {
+                    recording = ticked;
+                }
+            }
+        }
+    }
+    if (recordings.empty()) {
         refused();
         return;
     }
@@ -634,7 +659,7 @@ void RecordingsController::startDelete(bool again)
     }
 
     if (!again) {
-        m_rerunPaths = paths;
+        m_rerunRecordings = recordings;
         m_rerun.begin(rerunWhat(), {rerunStick()});
     } else {
         m_rerun.started();
@@ -642,7 +667,7 @@ void RecordingsController::startDelete(bool again)
     setError({});
     m_cancel = application::CancellationToken();
     m_filesDone = 0;
-    m_filesTotal = static_cast<int>(paths.size());
+    m_filesTotal = static_cast<int>(recordings.size());
     m_currentItem.clear();
     m_working = true;
     m_deleteRoot = stickRoot();
@@ -663,9 +688,9 @@ void RecordingsController::startDelete(bool again)
 
     auto keepAwake = SleepInhibitor::hold(QStringLiteral("Deleting recordings from a USB stick"));
     m_runWatcher.setFuture(QtConcurrent::run(
-        [keepAwake, root = stickRoot(), paths = std::move(paths), relay, cancel = m_cancel,
+        [keepAwake, root = stickRoot(), recordings = std::move(recordings), relay, cancel = m_cancel,
          hooks = deleteHooks()]() mutable {
-            return runTask(root, std::move(paths), relay, cancel, std::move(hooks));
+            return runTask(root, std::move(recordings), relay, cancel, std::move(hooks));
         }));
 }
 
@@ -690,7 +715,8 @@ void RecordingsController::onRunFinished()
         using S = RecordingOutcome::Status;
         // A recording that was not deleted says nothing in `error`; a
         // vanished one may be the pull itself.
-        if (o.status == S::DeleteFailed || o.status == S::Refused || o.status == S::Vanished) {
+        if (o.status == S::DeleteFailed || o.status == S::Refused || o.status == S::Changed
+            || o.status == S::Vanished) {
             cleanRun = false;
         }
     }
@@ -727,7 +753,8 @@ void RecordingsController::onRunFinished()
     using Status = RecordingOutcome::Status;
     QStringList failures;
     for (const auto &o : report.outcomes) {
-        if (o.status == Status::DeleteFailed || o.status == Status::Refused || o.status == Status::Vanished) {
+        if (o.status == Status::DeleteFailed || o.status == Status::Refused || o.status == Status::Changed
+            || o.status == Status::Vanished) {
             failures << QStringLiteral("%1 (%2)").arg(QString::fromUtf8(o.fileName), QString::fromUtf8(o.reason));
         }
     }

@@ -95,6 +95,10 @@ public:
     Q_INVOKABLE QVariantMap get(int row) const;
     void setAllIncluded(bool included);
     std::vector<std::string> includedPaths() const;
+    // The ticked rows as they were listed: a delete compares each file with
+    // its row (#632).
+    std::vector<application::Recording> includedRecordings() const;
+    const application::Recording &recordingAt(int row) const { return m_rows[static_cast<std::size_t>(row)]; }
     int includedCount() const;
     std::uint64_t includedBytes() const;
 
@@ -314,7 +318,7 @@ private:
     // once that stick is back (#232): planned from a fresh listing, and
     // only for the recordings the user ticked that are still there.
     PulledTaskRerun m_rerun;
-    std::vector<std::string> m_rerunPaths;  // what the user ticked for the run that waits
+    std::vector<application::Recording> m_rerunRecordings;  // what the user ticked, as listed, for the run that waits
     bool m_replanning = false;              // the fresh listing for a run again is under way
     bool m_carryingOn = false;              // the fresh listing for "Carry on" is under way
     bool m_listing = false;
