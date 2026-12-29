@@ -281,10 +281,12 @@ Page {
         function onActionFeedback(message, isError) {
             messagePopup.show(message, isError);
         }
-        function onTargetChangedSinceAnalysis(targetRoot, exact) {
+        function onTargetChangedSinceAnalysis(targetRoot) {
             targetChangedDialog.targetRoot = targetRoot;
-            targetChangedDialog.exact = exact;
             targetChangedDialog.open();
+        }
+        function onConfirmAgain(targetRoot) {
+            root.confirmAgain(targetRoot);
         }
         function onDriveMounted(mountPoint) {
             for (var i = 0; i < root.disks.length; ++i) {
@@ -337,35 +339,42 @@ Page {
 
     // The drive at the restore target is not the one the preview was
     // worked out for: swapped between the preview and the confirm. Nothing
-    // has been written. Cancel is the default (destructive puts the
-    // highlight, and Return, on it); going on is allowed for someone who
-    // knows they re-plugged the same stick and its identity read differently.
+    // has been written, and nothing is written from here: the drive that is
+    // there now is looked at, and restored onto only once its own name and
+    // numbers were confirmed (#631).
     MessageDialog {
         id: targetChangedDialog
         objectName: "targetChangedDialog"
         property string targetRoot: ""
-        property bool exact: false
         severity: SeabassDialog.Warning
-        destructive: true
         title: "This is not the drive you previewed"
         headline: "The drive at " + targetChangedDialog.targetRoot + " is not the one the restore was worked out "
             + "for. It may have been unplugged and another one put in its place."
-        detailText: "Nothing has been written. Cancel, check which stick is plugged in, and preview the restore "
-            + "again. Restore anyway only if you are sure this is the drive you mean to overwrite."
-        acceptText: "Restore Anyway"
+        detailText: "Nothing has been written. Check which stick is plugged in, then let Seabass look at it. After "
+            + "that, check the drive and the numbers on this page and restore again."
+        acceptText: "Look Again"
         rejectText: "Cancel"
-        acceptObjectName: "restoreAnywayButton"
+        acceptObjectName: "lookAgainButton"
         rejectObjectName: "cancelChangedTargetButton"
-        onAccepted: {
-            root.restoreStarted = true;
-            root.reportDismissed = false;
-            root.controller.restoreAnyway(targetChangedDialog.targetRoot, targetChangedDialog.exact);
+        onAccepted: root.controller.analyze(targetChangedDialog.targetRoot)
+    }
+
+    // Files came onto the drive after the number was confirmed, so nothing was
+    // restored: asked again, with the number as it is now (#631).
+    function confirmAgain(targetRoot) {
+        if (root.selectedDisk === null || root.selectedDisk.mountPoint !== targetRoot) {
+            return;
         }
+        root.restoreStarted = false;
+        confirmDialog.askedAgain = true;
+        confirmDialog.open();
     }
 
     TypedConfirmDialog {
         id: confirmDialog
         objectName: "confirmDialog"
+        property bool askedAgain: false
+        onClosed: confirmDialog.askedAgain = false
         title: "Restore onto " + (root.selectedDisk ? root.selectedDisk.label : "") + "?"
         confirmTarget: root.selectedDisk ? (root.selectedDisk.label.length > 0 ? root.selectedDisk.label : "(untitled)") : ""
         needsTypedConfirmation: root.needsTypedConfirmation
@@ -422,6 +431,17 @@ Page {
             Label { Layout.fillWidth: true; elide: Text.ElideMiddle; font.family: Theme.dataFamily; text: root.chosenFileName + "  ·  " + root.friendlyTimestamp(root.info.createdAt) }
             Label { text: "Mode"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
             Label { text: root.exact ? "Exact restore" : "Overlay (keeps other files)" }
+        }
+        SelectableText {
+            objectName: "askedAgainNote"
+            visible: confirmDialog.askedAgain
+            Layout.fillWidth: true
+            Layout.bottomMargin: 8
+            wrapMode: TextEdit.WordWrap
+            color: Theme.warnIcon
+            text: "Nothing was restored yet: files were added to " + confirmDialog.confirmTarget
+                + ", or changed there, after you confirmed. The number above is how it is now. If those files matter, "
+                + "press Cancel and copy them somewhere else first."
         }
     }
 

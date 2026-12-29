@@ -16,6 +16,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <utility>
 
 #include "gui/stick_backup_paths.hpp"
 #include "gui/edit/edit_session_registry.hpp"
@@ -397,6 +398,7 @@ void RestoreStickBackupController::onAnalyzeFinished(const std::shared_ptr<Analy
             preview["extrasStay"] = QString::fromStdString(p.extrasStay);
         }
         m_preview = preview;
+        m_previewExtras = p.extrasSeen;
         if (result->targetGiven) {
             m_analyzedTargetRoot = result->targetRoot;
             m_analyzedTargetIdentifier = result->targetIdentifier;
@@ -410,6 +412,11 @@ void RestoreStickBackupController::onAnalyzeFinished(const std::shared_ptr<Analy
     }
     emit archiveInfoChanged();
     emit previewChanged();
+    // The number is new: the restore that stopped for it asks again (#631).
+    const QString askAgain = std::exchange(m_confirmAgainFor, {});
+    if (!askAgain.isEmpty() && result && result->targetRoot == askAgain && result->preview.error.empty()) {
+        emit confirmAgain(askAgain);
+    }
 }
 
 void RestoreStickBackupController::applyProgress(const RestoreProgress &progress)
@@ -443,14 +450,7 @@ void RestoreStickBackupController::applyProgress(const RestoreProgress &progress
 
 void RestoreStickBackupController::restore(const QString &targetRoot, bool exact)
 {
-    // Consumed first, before anything can return. restoreAnyway() confirms
-    // exactly the call it makes, and a confirmation that survived an early
-    // return below -- "Still busy" while an analyze or a mount was running
-    // -- would be picked up by some later restore(), after the user had
-    // swapped sticks, and skip the one check that would have caught it.
-    const bool confirmed = m_targetChangeConfirmed;
-    m_targetChangeConfirmed = false;
-
+    m_confirmAgainFor.clear();
     if (busy() || m_archivePath.isEmpty() || targetRoot.isEmpty()) {
         emit actionFeedback(QStringLiteral("Still busy. Try again once the current operation finishes."), true);
         return;
@@ -467,12 +467,12 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     // empty): there is nothing to tell them apart with, and warning on
     // every restore to such a drive would teach the user to click through
     // the warning.
-    if (!confirmed) {
+    {
         const QString identifierNow = QString::fromStdString(
             infrastructure::system::readStickHardwareInfo(targetRoot.toStdString(), std::string()).stickIdentifier);
         const bool sameDrive = targetRoot == m_analyzedTargetRoot && identifierNow == m_analyzedTargetIdentifier;
         if (!sameDrive) {
-            emit targetChangedSinceAnalysis(targetRoot, exact);
+            emit targetChangedSinceAnalysis(targetRoot);
             return;
         }
     }
@@ -482,7 +482,12 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     const QString targetId = EditSessionRegistry::instance()->libraryIdForPath(targetRoot);
     const QString archiveId = m_archiveInfo.value("identifier").toString();
     if (auto refusal = m_writeHold.acquire({targetId, archiveId}, QString(),
-                                          [this, targetRoot, exact] { restore(targetRoot, exact); })) {
+                                          [this, targetRoot, exact, confirmed = m_previewExtras] {
+                                              // What was confirmed, also when the drive
+                                              // was looked at again since (#631).
+                                              m_previewExtras = confirmed;
+                                              restore(targetRoot, exact);
+                                          })) {
         if (refusal->showsLockedDialog()) {
             emit lockRefused(refusal->holder, m_writeHold.refusedLibraryId());
 
@@ -510,6 +515,9 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     options.targetRoot = pathFromQString(targetRoot);
     m_restoreTarget = targetRoot;
     options.exact = exact;
+    if (exact) {
+        options.confirmedExtras = m_previewExtras;
+    }
     options.cancel = m_cancel;
     options.libraryCheck = infrastructure::engine::checkRestoredEngineLibrary;
     // The label the drive carries, from the same list the page picked it
@@ -526,8 +534,7 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     // The writing takes a while, and so does the comparing before it: asked
     // on the worker, of the system itself. Of a drive that is gone the
     // restore itself says so (lookAtTarget()).
-    options.targetRefusal = [picked = confirmed ? EditSessionRegistry::instance()->stickIdentityAt(targetRoot)
-                                                : m_analyzedTarget,
+    options.targetRefusal = [picked = m_analyzedTarget,
                              targetRoot, label = QString::fromStdString(options.targetLabel)] {
         return targetRefusal(picked, EditSessionRegistry::freshStickIdentityAt(targetRoot), label, TargetPickedIn::DriveList)
             .toStdString();
@@ -561,15 +568,6 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
         result->summary = RestoreStickBackup::execute(options);
         return result;
     }));
-}
-
-void RestoreStickBackupController::restoreAnyway(const QString &targetRoot, bool exact)
-{
-    // Consumed by exactly the next restore() call, which is this one. A
-    // later restore() -- including the retry after a lock refusal --
-    // checks the drive again.
-    m_targetChangeConfirmed = true;
-    restore(targetRoot, exact);
 }
 
 void RestoreStickBackupController::cancel()
@@ -624,6 +622,14 @@ void RestoreStickBackupController::onRestoreFinished()
     if (!result->refusal.isEmpty()) {
         setErrorMessage(result->refusal);
         emit actionFeedback(result->refusal, true);
+        return;
+    }
+    if (result->summary.extrasNotConfirmed > 0) {
+        // Files came onto the drive after the number was shown. Nothing was
+        // written: the drive is looked at again, and then the page asks again
+        // with the new number (confirmAgain()).
+        m_confirmAgainFor = m_restoreTarget;
+        analyze(m_restoreTarget);
         return;
     }
     applySummary(result->summary);

@@ -7,7 +7,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -57,6 +59,21 @@ struct RestoreProgress
 // open.
 using RestoredLibraryCheck = std::function<std::optional<std::vector<std::string>>(const std::filesystem::path &targetRoot)>;
 
+// What on a target is not in the backup, as a look at it found it: every
+// path (stick-relative, files and folders), and the size and time of each
+// file. A preview's is what the person is shown the number of (#631).
+struct RestoreExtras
+{
+    struct Stamp
+    {
+        std::uint64_t size = 0;
+        std::int64_t mtimeUnix = 0;
+        bool operator==(const Stamp &) const = default;
+    };
+    std::set<std::string> paths;
+    std::map<std::string, Stamp> stamps;
+};
+
 struct RestoreOptions
 {
     std::filesystem::path archivePath;
@@ -68,6 +85,18 @@ struct RestoreOptions
     // was picked (#626); empty: it is. Asked right before the first write, and
     // again before an exact restore removes anything.
     std::function<std::string()> targetRefusal;
+    // Exact only. Set: what the person confirmed the removal of
+    // (RestorePreview::extrasSeen). When the target holds a file that is not
+    // in the backup and not in this, or that changed since, nothing is
+    // written and RestoreSummary::extrasNotConfirmed says how many (#631).
+    std::optional<RestoreExtras> confirmedExtras;
+    // Those stay instead, named in RestoreSummary::extrasKept: a clone,
+    // whose first half took too long to ask again.
+    bool keepUnconfirmedExtras = false;
+    // Preview only. Set: what counts as extra is what this stick does not
+    // have, not what the backup lacks. A clone's backup is brought up to
+    // this stick before anything is removed (#631).
+    std::filesystem::path extrasMissingFrom;
     CancellationToken cancel = CancellationToken::none();
     std::function<void(const RestoreProgress &)> onProgress;
     RestoredLibraryCheck libraryCheck;
@@ -105,6 +134,7 @@ struct RestorePreview
     // On the target, not in the backup (removed only in exact mode). Without
     // the databases that are held back, which no restore removes.
     std::size_t extras = 0;
+    RestoreExtras extrasSeen;  // those `extras`: RestoreOptions::confirmedExtras
     std::vector<std::pair<std::string, std::string>> rejected;  // entry name, reason
     bool targetHasEngineLibrary = false;
     std::uint64_t freeBytesAtTarget = 0;
@@ -199,6 +229,9 @@ struct RestoreSummary
     std::size_t filesHeldBack = 0;
     std::size_t directoriesCreated = 0;
     std::size_t extrasRemoved = 0;
+    // See RestoreOptions::confirmedExtras and keepUnconfirmedExtras.
+    std::size_t extrasNotConfirmed = 0;
+    std::vector<std::string> extrasKept;
     std::uint64_t bytesWritten = 0;
     std::vector<std::pair<std::string, std::string>> rejected;
     std::vector<std::string> writeErrors;
@@ -249,6 +282,11 @@ public:
     // file directly inside the directory, named .zip.
     static int countArchives(const std::filesystem::path &directory);
     static RestorePreview preview(const RestoreOptions &options);
+    // What the target has that the stick at `stickRoot` has not, without a
+    // backup to plan from: a first clone. Empty when that stick cannot be
+    // read.
+    static RestoreExtras extrasMissingFrom(const std::filesystem::path &stickRoot, const std::filesystem::path &targetRoot,
+                                           const CancellationToken &cancel);
     static RestoreSummary execute(const RestoreOptions &options, ProgressReporter &reporter = NullProgressReporter::instance());
 };
 

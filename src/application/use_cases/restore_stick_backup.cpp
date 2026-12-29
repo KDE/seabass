@@ -1215,6 +1215,135 @@ int RestoreStickBackup::countArchives(const fs::path &directory)
     return count;
 }
 
+namespace {
+// The size and time of a regular file among the extras, or nothing.
+std::optional<RestoreExtras::Stamp> extraStampOf(const fs::path &targetRoot, const std::string &extra)
+{
+    std::error_code ec;
+    const fs::path onStick = longPathSafe(targetRoot / seabass::pathFromUtf8(extra));
+    if (!fs::is_regular_file(fs::symlink_status(onStick, ec)) || ec) {
+        return std::nullopt;
+    }
+    RestoreExtras::Stamp stamp;
+    stamp.size = fs::file_size(onStick, ec);
+    if (ec) {
+        return std::nullopt;
+    }
+    const auto mtime = fs::last_write_time(onStick, ec);
+    if (ec) {
+        return std::nullopt;
+    }
+    stamp.mtimeUnix = toUnixSeconds(mtime);
+    return stamp;
+}
+
+RestoreExtras extrasAsSeen(const fs::path &targetRoot, const std::vector<std::string> &extras)
+{
+    RestoreExtras seen;
+    for (const std::string &extra : extras) {
+        seen.paths.insert(extra);
+        if (const auto stamp = extraStampOf(targetRoot, extra)) {
+            seen.stamps[extra] = *stamp;
+        }
+    }
+    return seen;
+}
+
+// The databases this run writes over the target's: their old logs go with
+// them, and are no extras.
+std::set<std::string> setsWritten(const RestorePlan &plan, const std::set<std::string> &setsKept)
+{
+    std::set<std::string> mains;
+    for (const PlannedEntry &file : plan.files) {
+        if (file.databaseMember && file.setMainPath == file.name && !file.unchanged && setsKept.count(file.name) == 0) {
+            mains.insert(file.name);
+        }
+    }
+    return mains;
+}
+
+// Takes out of `extras` the files the person did not see when they confirmed
+// (one that came since, or whose size or time is another now), with the
+// database they belong to and the folders they are in, and returns those
+// files. A folder is not one of them, only what is in it, and a file that
+// went since is no loss.
+std::vector<std::string> takeUnconfirmed(const fs::path &targetRoot, std::vector<std::string> &extras,
+                                         const RestoreExtras &confirmed)
+{
+    std::map<std::string, RestoreExtras::Stamp> seen;
+    for (const auto &[path, stamp] : confirmed.stamps) {
+        seen[normalizedPathKey(path)] = stamp;
+    }
+    std::vector<std::string> unseen;
+    std::set<std::string> databases;
+    for (const std::string &extra : extras) {
+        std::error_code ec;
+        const fs::file_status status = fs::symlink_status(longPathSafe(targetRoot / seabass::pathFromUtf8(extra)), ec);
+        if (fs::is_directory(status) || status.type() == fs::file_type::not_found) {
+            continue;
+        }
+        const auto before = seen.find(normalizedPathKey(extra));
+        const auto now = extraStampOf(targetRoot, extra);
+        if (before != seen.end() && now && *now == before->second) {
+            continue;
+        }
+        unseen.push_back(extra);
+        std::string database = extra;
+        for (const std::string_view log : {"-wal", "-journal"}) {
+            if (database.ends_with(log)) {
+                database.resize(database.size() - log.size());
+            }
+        }
+        databases.insert(database);
+    }
+    if (unseen.empty()) {
+        return unseen;
+    }
+    const std::vector<std::string> before = extras;
+    dropSetsFromExtras(extras, databases);
+    std::erase_if(extras, [&unseen](const std::string &extra) {
+        return std::find(unseen.begin(), unseen.end(), extra) != unseen.end();
+    });
+    const std::set<std::string> left(extras.begin(), extras.end());
+    std::erase_if(extras, [&](const std::string &extra) {
+        return std::any_of(before.begin(), before.end(), [&](const std::string &path) {
+            return left.count(path) == 0 && path.size() > extra.size() && path.compare(0, extra.size() + 1, extra + "/") == 0;
+        });
+    });
+    return unseen;
+}
+
+// The paths of the stick at `root` in place of the backup's, for telling
+// what a target has that this stick has not. As they were when it cannot be
+// read.
+void countAgainstStick(RestorePlan &plan, const fs::path &root, const CancellationToken &cancel)
+{
+    const TreeWalk walk = walkStickTree(root, cancel);
+    if (!walk.rootError.empty() || walk.cancelled) {
+        return;
+    }
+    plan.backupPaths.clear();
+    plan.backupDirectories.clear();
+    for (const TreeEntry &entry : walk.entries) {
+        plan.backupPaths.insert(entry.relativePath);
+        if (entry.isDirectory) {
+            plan.backupDirectories.insert(entry.relativePath);
+        }
+    }
+}
+}  // namespace
+
+RestoreExtras RestoreStickBackup::extrasMissingFrom(const fs::path &stickRoot, const fs::path &targetRoot,
+                                                    const CancellationToken &cancel)
+{
+    RestorePlan plan;
+    countAgainstStick(plan, stickRoot, cancel);
+    if (plan.backupPaths.empty()) {
+        return {};  // nothing is known of the stick, so nothing is known to be missing from it
+    }
+    return extrasAsSeen(targetRoot, extrasOnTarget(targetRoot, plan));
+}
+
 RestorePreview RestoreStickBackup::preview(const RestoreOptions &options)
 {
     RestorePreview preview;
@@ -1241,9 +1370,13 @@ RestorePreview RestoreStickBackup::preview(const RestoreOptions &options)
     preview.rejected = plan.rejected;
     std::error_code ec;
     if (fs::is_directory(options.targetRoot, ec)) {
+        if (!options.extrasMissingFrom.empty()) {
+            countAgainstStick(plan, options.extrasMissingFrom, options.cancel);
+        }
         std::vector<std::string> extras = extrasOnTarget(options.targetRoot, plan);
         dropSetsFromExtras(extras, setsLeftAlone(plan));
         preview.extras = extras.size();
+        preview.extrasSeen = extrasAsSeen(options.targetRoot, extras);
         preview.extrasStay = extrasStayReason(*opened.manifest);
         preview.targetHasEngineLibrary = fs::exists(engine::engineMainDatabasePath(options.targetRoot), ec);
         preview.freeBytesAtTarget = availableBytes(options.targetRoot);
@@ -1466,6 +1599,24 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
                                    "the backup, but " + extrasStayReason(*opened.manifest) + ", so Seabass cannot tell whether the "
                                    "database needs it. To get the backup's database, restore onto another, empty drive. If you only "
                                    "have this one, back it up first, then empty it and restore again.");
+    }
+    // Only what the person was asked about is removed (#631): with more on the
+    // target by now, it is for them to say so again. Before anything is
+    // written, so that a no leaves the target as it was.
+    if (options.exact && options.confirmedExtras) {
+        dropSetsFromExtras(extras, setsKept);
+        // The old log of a database this run writes goes with the old
+        // database (writeEntry()): it is no extra.
+        dropSetsFromExtras(extras, setsWritten(plan, setsKept));
+        std::vector<std::string> unseen = takeUnconfirmed(options.targetRoot, extras, *options.confirmedExtras);
+        if (options.keepUnconfirmedExtras) {
+            summary.extrasKept = std::move(unseen);
+        } else if (!unseen.empty()) {
+            summary.extrasNotConfirmed = unseen.size();
+            summary.message = "files that are not in the backup were added to the drive, or changed on it, after they "
+                              "were counted; nothing was changed. Look at the new number and restore again";
+            return summary;
+        }
     }
     // Nothing is written before this, the record's removal included: a
     // restore cancelled by now leaves the stick as it was.
@@ -1900,6 +2051,17 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
             return summary;
         }
         report(RestoreProgress::Phase::Removing);
+        // The restore can take an hour: a file that is another one by now was
+        // not on the list (#631).
+        if (options.confirmedExtras) {
+            for (std::string &extra : takeUnconfirmed(options.targetRoot, extras, *options.confirmedExtras)) {
+                if (!options.keepUnconfirmedExtras) {
+                    summary.warnings.push_back(extra + " was kept: it changed while the restore ran. Remove it by hand "
+                                                       "if it should go");
+                }
+                summary.extrasKept.push_back(std::move(extra));
+            }
+        }
         // Files first, then directories deepest-first so they are empty.
         std::sort(extras.begin(), extras.end(), [](const std::string &a, const std::string &b) { return a.size() > b.size(); });
         for (const std::string &extra : extras) {
