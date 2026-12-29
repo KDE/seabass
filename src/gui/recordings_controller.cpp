@@ -171,7 +171,7 @@ RecordingsRunResult runTask(QString stickRootQt, std::vector<application::Record
     RecordingsRunResult result;
     try {
         const fs::path stickRoot = pathFromQString(stickRootQt);
-        const BackgroundReads::Pause noOtherRead(pathToUtf8(stickRoot));
+        const BackgroundReads::Pause noOtherRead(pathToUtf8(stickRoot), cancel);
         // The lock every other writer on this stick takes (stick_locks.hpp):
         // a sync or a save from another Seabass instance must contend with
         // this, even though none of them touches these folders, because
@@ -205,6 +205,10 @@ RecordingsRunResult runTask(QString stickRootQt, std::vector<application::Record
                     break;
             }
         }
+    } catch (const application::OperationCancelled &) {
+        // While it waited for the reads: nothing was deleted.
+        result.report.cancelled = true;
+        result.report.requested = static_cast<int>(paths.size());
     } catch (const std::exception &e) {
         result.error = QString::fromUtf8(e.what());
     }

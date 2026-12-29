@@ -53,6 +53,9 @@ struct SaveLoopResult
     // read files' marks as this save left them.
     StickChange changedBefore;
     std::optional<ReadMarks> readAs;
+    // The save loop ran, so something may have been written, and gone back
+    // again; false for a save refused before it. Filled by the session.
+    bool loopBegan = false;
     // The stick was gone when the save ended, which had begun to write.
     bool cutOff = false;
     // Bytes freed by releasing old automatic backups after this save,

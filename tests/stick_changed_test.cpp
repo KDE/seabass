@@ -26,6 +26,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -33,6 +34,7 @@
 #include <vector>
 
 #include "engine_change_fixture.hpp"
+#include "gui/async_request.hpp"
 #include "gui/edit/changes/owned_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/edit_session_registry.hpp"
@@ -177,25 +179,33 @@ private:
 };
 
 // The log a player leaves beside m.db, with a write in it that m.db does
-// not have: made on a copy, whose own log is taken.
-void leaveLog(const testing::EngineChangeStick &stick, const fs::path &scratch)
+// not have: made on a copy, whose own log is taken. `more`: the player goes
+// on writing to the log it left before.
+void leaveLog(const testing::EngineChangeStick &stick, const fs::path &scratch, bool more = false)
 {
     const fs::path side = scratch / "side.db";
-    for (const char *suffix : {"", "-wal", "-shm"}) {
-        fs::remove(pathFromUtf8(pathToUtf8(side) + suffix));
+    const fs::path sideLog = pathFromUtf8(pathToUtf8(side) + "-wal");
+    std::error_code ec;
+    const auto had = more ? fs::file_size(sideLog, ec) : 0;
+    if (!more) {
+        for (const char *suffix : {"", "-wal", "-shm"}) {
+            fs::remove(pathFromUtf8(pathToUtf8(side) + suffix));
+        }
+        fs::copy_file(pathFromUtf8(stick.db), side);
     }
-    fs::copy_file(pathFromUtf8(stick.db), side);
     sqlite3 *handle = nullptr;
     check(sqlite3_open(pathToUtf8(side).c_str(), &handle) == SQLITE_OK
+              && sqlite3_db_config(handle, SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, 1, nullptr) == SQLITE_OK
               && sqlite3_exec(handle,
-                              "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; "
-                              "UPDATE Track SET timeLastPlayed = 1 WHERE id = 1;",
+                              more ? "PRAGMA wal_autocheckpoint=0; UPDATE Track SET rating = 60 WHERE id = 6;"
+                                   : "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; "
+                                     "UPDATE Track SET timeLastPlayed = 1 WHERE id = 1;",
                               nullptr, nullptr, nullptr)
                   == SQLITE_OK,
           "a player writes");
-    fs::copy_file(pathFromUtf8(pathToUtf8(side) + "-wal"), pathFromUtf8(stick.db + "-wal"),
-                  fs::copy_options::overwrite_existing);
-    sqlite3_close(handle);
+    sqlite3_close(handle);  // and leaves its log
+    check(!ec && fs::file_size(sideLog, ec) > had && !ec, "precondition: there is more in the log");
+    fs::copy_file(sideLog, pathFromUtf8(stick.db + "-wal"), fs::copy_options::overwrite_existing);
 }
 
 // A read of m.db that stays open, at a moment the test picks: until it is
@@ -253,6 +263,28 @@ private:
     std::atomic<bool> m_stopped{false};
     std::atomic<bool> m_on{false};
     std::atomic<int> m_times{0};
+};
+
+// Its write ends in an exception.
+class ThrowsWhileWriting : public gui::PendingChange
+{
+public:
+    explicit ThrowsWhileWriting(testing::EngineChangeStick stick) : m_stick(std::move(stick)) {}
+    QString id() const override { return QStringLiteral("test:throws"); }
+    QString description() const override { return QStringLiteral("a change that breaks off"); }
+    QString unit() const override { return QStringLiteral("things"); }
+    QStringList formatsTouched() const override { return {QStringLiteral("engine")}; }
+    std::vector<gui::BackupTarget> filesToBackup(gui::SaveContext &) const override
+    {
+        gui::BackupTarget target;
+        target.file = m_stick.db;
+        target.label = "test";
+        return {target};
+    }
+    gui::ChangeOutcome apply(gui::SaveContext &) override { throw std::runtime_error("the write broke off"); }
+
+private:
+    testing::EngineChangeStick m_stick;
 };
 
 struct Case
@@ -372,105 +404,6 @@ int main(int argc, char **argv)
         }
     }
 
-    // A read nobody asked for, the stick list's badge or the cache's reading
-    // ahead, has m.db open when the write begins (#639): the write stops it
-    // and waits for it, and it is asked for again afterwards. One that does
-    // not listen is waited for until Cancel, or until the stick is pulled.
-    {
-        HeldRead held;
-        LibraryCatalogCache cache(
-            [&held](LibraryCatalogCache::Detail stage, const std::string &format, const std::string &path,
-                    std::vector<domain::Track> &tracks, LibraryCatalogCache::StageNotes &notes,
-                    application::ProgressReporter &progress, application::CancellationToken cancel) {
-                if (format == "engine") {
-                    held.read(cancel);
-                }
-                LibraryCatalogCache::realStageForTesting()(stage, format, path, tracks, notes, progress, cancel);
-            },
-            LibraryCatalogCache::realMtimeForTesting());
-        LibraryCatalogCache::setInstanceForTesting(&cache);
-        const auto quiet = [&cache] {
-            cache.waitUntilPrefetchIdle();
-            check(gui::RunningReads::instance().waitForAll(std::chrono::minutes(5)), "nothing reads the stick");
-        };
-        for (const std::string how : {"save", "undo", "cancel", "pull"}) {
-            std::cout << "== a read is on, " << how << "\n";
-            const auto stick = testing::makeEngineChangeStick(pathFromUtf8(argv[1]), "stick_changed_held_" + how);
-            const QString root = gui::pathToQString(stick.root);
-            check(media.openFolder(root).isEmpty(), "the folder is listed");
-            const QString id = media.libraryIdForMountPoint(root);
-            LibraryEditSession *session =
-                registry->openSession(id, QStringLiteral("GIG"), stick.pioneerPath(), stick.enginePath());
-            readAll(stick);
-            check(session->stage(testing::syncOntoEngine(stick)), "a change is staged");
-            const bool undo = how == "undo";
-            if (undo) {
-                const QString error = errorOf(session, [&] { session->save(); });
-                check(error.isEmpty(), "saved " + error.toStdString());
-                quiet();
-            }
-            const auto before = everyFile(stick);
-            // Read anew: what the cache holds needs no file.
-            cache.invalidateEveryCatalogOn(testing::stickRootOf(stick));
-            const bool listens = how == "save" || undo;
-            held.arm(stick.db, listens);
-            if (undo) {
-                cache.prefetch("engine", stick.engineUtf8());
-            } else {
-                media.refreshSyncNeeded();
-            }
-            check(held.waitUntilOn(), "precondition: m.db is open for a read");
-            const int asked = held.times();
-
-            QVariantMap summary;
-            if (listens) {
-                summary = summaryOf(session, [&] { undo ? session->undoLastSave() : session->save(); });
-                check(!held.on(), "the read was over by the end");
-                check(held.wasStopped(), "stopped by the write");
-            } else {
-                summary = summaryOf(session, [&] {
-                    session->save();
-                    QTimer::singleShot(500, session, [session, how, root, &held] {
-                        check(session->writing() && held.on(), "the save waits for the read");
-                        if (how == "cancel") {
-                            session->cancelWrite();
-                        } else {
-                            gui::StickEvents::instance().announceStickGone(root);
-                        }
-                    });
-                });
-                check(held.on(), "precondition: the read is still on");
-                check(everyFile(stick) == before, "nothing was written");
-            }
-            const QString error = summary.value(QStringLiteral("error")).toString();
-            if (how == "save") {
-                check(error.isEmpty() && !session->dirty(), "saved " + error.toStdString());
-                check(everyFile(stick) != before, "and it wrote");
-            } else if (undo) {
-                check(error.isEmpty(), "undone " + error.toStdString());
-                check(everyFile(stick) != before, "and it wrote");
-            } else if (how == "cancel") {
-                check(error.isEmpty() && summary.value(QStringLiteral("cancelled")).toBool(), "cancelled " + error.toStdString());
-                check(session->dirty() && !session->writing(), "still staged");
-            } else {
-                check(error.contains(QStringLiteral("taken out before anything was written")), "not saved: " + error.toStdString());
-                check(session->dirty() && !session->writing(), "still staged");
-            }
-            held.release();
-            if (how == "cancel") {
-                check(QTest::qWaitFor([&] { return held.times() > asked; }, 60000), "the badge is asked for again");
-            }
-            quiet();
-            registry->dropChangedStick();
-            session->discard();
-            registry->closeSession(id);
-            media.closeFolder(root);
-        }
-        QCoreApplication::processEvents();
-        quiet();
-        LibraryCatalogCache::setInstanceForTesting(nullptr);
-    }
-
     // Every save that landed has the badge read the stick again, and the
     // next save meets that read (#639).
     {
@@ -494,11 +427,14 @@ int main(int argc, char **argv)
 
     // A player's log beside m.db, and the stick list's look folds it in. A
     // page that read with the log there has read all that is in m.db now. One
-    // that read before it has not, and the save says so.
-    for (const bool readWithIt : {true, false}) {
-        std::cout << "== a player's log folded in by the stick list, " << (readWithIt ? "read" : "not read") << " by the page\n";
+    // that read before it, or before the player wrote more into it, has not,
+    // and the save says so.
+    for (const std::string page : {"read", "unread", "half_read"}) {
+        const bool readWithIt = page != "unread";
+        const bool more = page == "half_read";
+        std::cout << "== a player's log folded in by the stick list, " << page << " by the page\n";
         const auto stick = testing::makeEngineChangeStick(pathFromUtf8(argv[1]),
-                                                          std::string("stick_changed_log_") + (readWithIt ? "read" : "unread"));
+                                                          "stick_changed_log_" + page);
         const fs::path log = pathFromUtf8(stick.db + "-wal");
         const QString root = gui::pathToQString(stick.root);
         check(media.openFolder(root).isEmpty(), "the folder is listed");
@@ -518,6 +454,9 @@ int main(int argc, char **argv)
                   "another connection is open");
             readAll(stick);
             sqlite3_close(other);
+            if (more) {
+                leaveLog(stick, scratch, true);
+            }
         } else {
             readAll(stick);
             leaveLog(stick, scratch);
@@ -531,7 +470,7 @@ int main(int argc, char **argv)
         check(gui::RunningReads::instance().waitForAll(std::chrono::minutes(5)), "the stick list has looked");
         check(!fs::exists(log) && testing::fileBytes(pathFromUtf8(stick.db)) != was, "precondition: it folded the log in");
         const QString error = errorOf(session, [&] { session->save(); });
-        if (readWithIt) {
+        if (readWithIt && !more) {
             check(error.isEmpty() && !session->dirty(), "saved " + error.toStdString());
         } else {
             check(error.contains(QStringLiteral("the Engine DJ library has") + since), "not saved: " + error.toStdString());
@@ -858,6 +797,117 @@ int main(int argc, char **argv)
         const QString error = errorOf(session, [&] { session->save(); });
         check(error.isEmpty(), "saved " + error.toStdString());
         registry->closeSession(QStringLiteral("pulled"));
+    }
+
+    // A read nobody asked for, the stick list's badge or the cache's reading
+    // ahead, has m.db open when the write begins (#639): the write stops it
+    // and waits for it, and it is asked for again afterwards. One that does
+    // not listen is waited for until Cancel, until the stick is pulled, or
+    // until Seabass quits. Last of all, as there is no way back from quitting.
+    {
+        HeldRead held;
+        LibraryCatalogCache cache(
+            [&held](LibraryCatalogCache::Detail stage, const std::string &format, const std::string &path,
+                    std::vector<domain::Track> &tracks, LibraryCatalogCache::StageNotes &notes,
+                    application::ProgressReporter &progress, application::CancellationToken cancel) {
+                if (format == "engine") {
+                    held.read(cancel);
+                }
+                LibraryCatalogCache::realStageForTesting()(stage, format, path, tracks, notes, progress, cancel);
+            },
+            LibraryCatalogCache::realMtimeForTesting());
+        LibraryCatalogCache::setInstanceForTesting(&cache);
+        const auto quiet = [&cache] {
+            cache.waitUntilPrefetchIdle();
+            check(gui::RunningReads::instance().waitForAll(std::chrono::minutes(5)), "nothing reads the stick");
+        };
+        for (const std::string how : {"save", "undo", "throws", "cancel", "pull", "quit"}) {
+            std::cout << "== a read is on, " << how << "\n";
+            const auto stick = testing::makeEngineChangeStick(pathFromUtf8(argv[1]), "stick_changed_held_" + how);
+            const QString root = gui::pathToQString(stick.root);
+            check(media.openFolder(root).isEmpty(), "the folder is listed");
+            const QString id = media.libraryIdForMountPoint(root);
+            LibraryEditSession *session =
+                registry->openSession(id, QStringLiteral("GIG"), stick.pioneerPath(), stick.enginePath());
+            readAll(stick);
+            if (how == "throws") {
+                check(session->stage(std::make_unique<ThrowsWhileWriting>(stick)), "a change is staged");
+            } else {
+                check(session->stage(testing::syncOntoEngine(stick)), "a change is staged");
+            }
+            const bool undo = how == "undo";
+            if (undo) {
+                const QString error = errorOf(session, [&] { session->save(); });
+                check(error.isEmpty(), "saved " + error.toStdString());
+                quiet();
+            }
+            const auto before = everyFile(stick);
+            // Read anew: what the cache holds needs no file.
+            cache.invalidateEveryCatalogOn(testing::stickRootOf(stick));
+            const bool listens = how == "save" || how == "throws" || undo;
+            held.arm(stick.db, listens);
+            if (undo) {
+                cache.prefetch("engine", stick.engineUtf8());
+            } else {
+                media.refreshSyncNeeded();
+            }
+            check(held.waitUntilOn(), "precondition: m.db is open for a read");
+            const int asked = held.times();
+
+            QVariantMap summary;
+            if (listens) {
+                summary = summaryOf(session, [&] { undo ? session->undoLastSave() : session->save(); });
+                check(!held.on(), "the read was over by the end");
+                check(held.wasStopped(), "stopped by the write");
+            } else {
+                summary = summaryOf(session, [&] {
+                    session->save();
+                    QTimer::singleShot(500, session, [session, how, root, &held] {
+                        check(session->writing() && held.on(), "the save waits for the read");
+                        if (how == "cancel") {
+                            session->cancelWrite();
+                        } else if (how == "quit") {
+                            gui::AsyncWorkers::instance().beginShutdown();
+                        } else {
+                            gui::StickEvents::instance().announceStickGone(root);
+                        }
+                    });
+                });
+                check(held.on(), "precondition: the read is still on");
+                check(everyFile(stick) == before, "nothing was written");
+            }
+            const QString error = summary.value(QStringLiteral("error")).toString();
+            if (how == "save") {
+                check(error.isEmpty() && !session->dirty(), "saved " + error.toStdString());
+                check(everyFile(stick) != before, "and it wrote");
+            } else if (undo) {
+                check(error.isEmpty(), "undone " + error.toStdString());
+                check(everyFile(stick) != before, "and it wrote");
+            } else if (how == "cancel") {
+                check(error.isEmpty() && summary.value(QStringLiteral("cancelled")).toBool(), "cancelled " + error.toStdString());
+                check(session->dirty() && !session->writing(), "still staged");
+            } else if (how == "throws") {
+                check(error.contains(QStringLiteral("the write broke off")), "not saved: " + error.toStdString());
+            } else if (how == "quit") {
+                check(error.contains(QStringLiteral("Seabass is quitting")), "not saved: " + error.toStdString());
+                check(session->dirty() && !session->writing(), "still staged");
+            } else {
+                check(error.contains(QStringLiteral("taken out before anything was written")), "not saved: " + error.toStdString());
+                check(session->dirty() && !session->writing(), "still staged");
+            }
+            held.release();
+            if (how == "cancel" || how == "throws") {
+                check(QTest::qWaitFor([&] { return held.times() > asked; }, 60000), "the badge is asked for again");
+            }
+            quiet();
+            registry->dropChangedStick();
+            session->discard();
+            registry->closeSession(id);
+            media.closeFolder(root);
+        }
+        QCoreApplication::processEvents();
+        quiet();
+        LibraryCatalogCache::setInstanceForTesting(nullptr);
     }
 
     registry->setMediaController(nullptr);

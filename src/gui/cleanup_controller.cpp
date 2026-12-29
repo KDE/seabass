@@ -677,7 +677,7 @@ PendingDeletionApplyResult runDeletePendingTask(QString format, QString path,
     }
     try {
         fs::path stickRoot = pathFromQString(path).parent_path();
-        const BackgroundReads::Pause noOtherRead(pathToUtf8(stickRoot));
+        const BackgroundReads::Pause noOtherRead(pathToUtf8(stickRoot), cancel);
         // The same lock file every other writer takes (stick_locks.hpp),
         // not a spelling of its own: a CLI sync or a save from another
         // Seabass instance must contend with this deletion.
@@ -902,7 +902,7 @@ StaleBackupsPruneResult runPruneStaleBackupsTask(QString path, std::set<std::str
     try {
         const std::string stickRoot = infrastructure::paths::stickRootForCatalogPath(path.toStdString());
         const std::string backupDir = infrastructure::backup::backupDirForStickRoot(stickRoot);
-        const BackgroundReads::Pause noOtherRead(stickRoot);
+        const BackgroundReads::Pause noOtherRead(stickRoot, cancel);
         // The same lock every other writer takes: a save from another
         // Seabass makes and reads records in this folder.
         infrastructure::backup::StickWriteLock lock(
@@ -931,6 +931,10 @@ StaleBackupsPruneResult runPruneStaleBackupsTask(QString path, std::set<std::str
                 log.record("cleanup: failed to delete backup from an earlier save -> " + record.id);
             }
         }
+    } catch (const application::OperationCancelled &) {
+        // While it waited for the reads: nothing was deleted.
+        result.cancelled = true;
+        result.total = static_cast<int>(shown.size());
     } catch (const infrastructure::backup::StickBusyError &e) {
         result.errorMessage = QString::fromStdString(e.what());
     } catch (const std::exception &e) {

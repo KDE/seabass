@@ -687,6 +687,7 @@ void LibraryEditSession::save()
             const StickReadMarks::NotForAPage forThisSave;
             loopBegan = true;
             result = runSaveLoop(changes, ctx);
+            result.loopBegan = true;
             markReadAs(result, changed, readFrom, stickRoot);
             // While the stick is still held, so that nobody else's write is
             // taken for this save's.
@@ -697,6 +698,7 @@ void LibraryEditSession::save()
             }
         } catch (const std::exception &e) {
             result.error = QString::fromStdString(e.what());
+            result.loopBegan = loopBegan;
             if (loopBegan && !result.readAs) {
                 // Whatever it had written by then is this save's too.
                 markReadAs(result, changed, readFrom, stickRoot);
@@ -857,6 +859,8 @@ void LibraryEditSession::onSaveFinished()
         // The save failed and went back whole: nothing on the stick
         // changed, and every change is still pending.
         {"rolledBack", result.rolledBack},
+        // Not there, or false: refused before anything could be written.
+        {"loopBegan", result.loopBegan},
         // Not saved because something else wrote to the stick: the window
         // has a dialog for it, and the page shows no summary.
         {"stickChanged", result.changedBefore.any()},
