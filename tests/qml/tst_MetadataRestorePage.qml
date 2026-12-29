@@ -461,6 +461,16 @@ TestCase {
                             "open this page again", "restore the stick from a backup"]) {
             verify(label.text.indexOf(said) >= 0, said + ": " + label.text);
         }
+        const compared = findChild(page, "analysisUnreadableCatalogsLabel");
+        verify(compared && !compared.visible, "nothing was compared yet");
+
+        // Compared now: named once, not in a second banner.
+        controller.analysesChosen = true;
+        tryVerify(() => !controller.busy, 60000, "the stick must be compared");
+        compare(controller.errorMessage, "");
+        verify(controller.analysesChosen);
+        compare(controller.analysisCatalogsUnreadable.length, 0, "named already");
+        verify(label.visible && !compared.visible);
     }
 
     // The real-scale case: every track of the committed anonymized library

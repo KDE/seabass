@@ -33,7 +33,8 @@
 //    out of it too, said in the same message; ticked by hand it goes.
 // 12. With a library on the stick unread (#661) its tracks are listed, and only
 //    a tick by hand restores them; OneLibrary's own rating and comment stay,
-//    also where it can be read again at the save.
+//    also where it can be read again at the save; and one that fails only when
+//    the beat grids are compared is named too.
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -589,6 +590,20 @@ void withALibraryUnread(const fs::path &fixture, const fs::path &scratch, gui::E
     }
     leftToThePerson("engine");
 
+    // Read for the list, and not for the comparison.
+    {
+        const std::string what = "12, compared";
+        restore.scan(libraryPath);
+        waitFor([&] { return !restore.busy(); }, what + ": the scan");
+        UnreadLibrary unread(root, "engine", scratch / "unread-aside");
+        restore.setAnalysesChosen(true);
+        waitFor([&] { return !restore.busy(); }, what + ": the comparison");
+        check(restore.analysesChosen() && restore.catalogsUnreadable().isEmpty()
+                  && restore.analysisCatalogsUnreadable() == QStringList{QStringLiteral("engine")},
+              what + ": Engine is named: " + restore.analysisCatalogsUnreadable().join(QLatin1Char(',')).toStdString());
+        restore.setAnalysesChosen(false);
+        check(restore.analysisCatalogsUnreadable().isEmpty(), what + ": and not without the choice");
+    }
     restore.unstageAll();
 }
 

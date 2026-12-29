@@ -40,6 +40,8 @@ struct MetadataRestoreAnalysisResult
     std::vector<domain::MetadataRestoreProposal> proposals;
     // The sticks with a beat grid in the backup, to pick one of.
     std::vector<infrastructure::local::MetadataStore::AnalysisStick> sticks;
+    // As MetadataRestoreTaskResult has it, of the comparison's own read.
+    QStringList catalogsUnreadable;
     // The stick's tracks it was compared with, and from which backup: for
     // measuring a grid again (MetadataRestoreGridMeasure).
     std::shared_ptr<const std::vector<domain::Track>> stickTracks;
@@ -123,6 +125,9 @@ class MetadataRestoreController : public QObject
     // rows only they listed are missing from the proposals, and the page
     // says which before the save rather than the log saying so after it.
     Q_PROPERTY(QStringList catalogsUnreadable READ catalogsUnreadable NOTIFY analysisChanged)
+    // And those of them that failed only when the beat grids and waveforms were
+    // compared, which reads the stick again (#661).
+    Q_PROPERTY(QStringList analysisCatalogsUnreadable READ analysisCatalogsUnreadable NOTIFY analysisChanged)
     Q_PROPERTY(RestoreProposalListModel *proposals READ proposals CONSTANT)
     Q_PROPERTY(bool hasScanned READ hasScanned NOTIFY analysisChanged)
     Q_PROPERTY(int stickTrackCount READ stickTrackCount NOTIFY analysisChanged)
@@ -198,6 +203,7 @@ public:
     QString currentPhase() const { return m_currentPhase; }
     QString errorMessage() const { return m_errorMessage; }
     QStringList catalogsUnreadable() const { return m_catalogsUnreadable; }
+    QStringList analysisCatalogsUnreadable() const { return m_analysisCatalogsUnreadable; }
     RestoreProposalListModel *proposals() { return &m_model; }
     bool hasScanned() const { return m_hasScanned; }
     int stickTrackCount() const { return m_stickTrackCount; }
@@ -383,6 +389,7 @@ private:
     QString m_currentPhase;
     QString m_errorMessage;
     QStringList m_catalogsUnreadable;
+    QStringList m_analysisCatalogsUnreadable;
     bool m_analysesChosen = false;
     // The last scan's, for the rows the analyses add to its list.
     domain::RecordedIdsByLabel m_recordedIdsByLabel;

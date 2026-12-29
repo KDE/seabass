@@ -720,6 +720,21 @@ int main(int argc, char **argv)
         }
         assert(seabass::gui::unreadLibraryNames({"engine", "onelibrary", "rekordbox"})
                == QStringLiteral("DeviceLibrary, OneLibrary and Engine DJ"));
+
+        // The comparison reads the stick again: a library it could not read
+        // counts for the cues it adds, and no longer without them.
+        MetadataRestoreProposal listed = withFiles("Later.mp3", backedUp, Cues{});
+        listed.cuesOffered = true;
+        listed.cues = backedUp;
+        listed.cuesOnlyTo = {MetadataRestoreProposal::rowKey(listed.stickTrack.catalogRows[1])};
+        MetadataRestoreProposal later = rekordboxLost(listed);
+        later.leaveOutUnread({"onelibrary"});
+        RestoreProposalListModel model;
+        model.setProposals({listed});
+        model.setAnalysisOffers({later});
+        assert(model.proposals()[0].cannotCompare());
+        model.setAnalysisOffers({});
+        assert(model.proposals()[0].cuesOffered && !model.proposals()[0].cannotCompare());
         std::cout << "case 13 (a track that cannot be compared says why, and what next) OK\n";
     }
 

@@ -262,6 +262,9 @@ MetadataRestoreAnalysisResult runAnalysisTask(QString libraryPath, int stickTrac
         auto stickTracks = std::make_shared<const std::vector<domain::Track>>(filesOf(read.catalogs));
         result.stickTracks = stickTracks;
         result.from = from;
+        for (const auto &name : read.failed) {
+            result.catalogsUnreadable << QString::fromStdString(name);
+        }
         MetadataStore store;
         if (store.analysisTablesFromNewerBuild()) {
             result.errorMessage = QString::fromUtf8(MetadataStore::NewerAnalysisTables);
@@ -290,6 +293,7 @@ MetadataRestoreAnalysisResult runAnalysisTask(QString libraryPath, int stickTrac
             }
             progress.tick(i);
             MetadataRestoreProposal &proposal = matched[i];
+            proposal.leaveOutUnread(read.failed);
             std::int64_t rowId = 0;
             try {
                 rowId = std::stoll(proposal.storedId);
@@ -634,6 +638,7 @@ void MetadataRestoreController::applyScanResult(MetadataRestoreTaskResult result
     m_analysesChosen = false;
     m_analysesRefused.clear();
     m_analysesRefusedCount = 0;
+    m_analysisCatalogsUnreadable.clear();
     m_recordedIdsByLabel = result.recordedIdsByLabel;
     // Once, over the whole set: which stick an unstamped row belongs to
     // depends on every stick the store recorded under its label.
@@ -916,6 +921,9 @@ void MetadataRestoreController::applyAnalysisResult(MetadataRestoreAnalysisResul
     m_analysisSticks = std::move(result.sticks);
     m_analysisTracks = std::move(result.stickTracks);
     m_analysisFrom = std::move(result.from);
+    // One the list could not read either is named already.
+    m_analysisCatalogsUnreadable = std::move(result.catalogsUnreadable);
+    m_analysisCatalogsUnreadable.removeIf([this](const QString &name) { return m_catalogsUnreadable.contains(name); });
     m_offers++;
     m_measureAgain.clear();
     m_gridMeasure.cancel();
@@ -967,6 +975,7 @@ void MetadataRestoreController::clearAnalysisOffers()
     m_model.setAnalysisOffers({});
     m_analysesRefused.clear();
     m_analysesRefusedCount = 0;
+    m_analysisCatalogsUnreadable.clear();
     refreshScope();
     noteAnalysisChanged();
 }

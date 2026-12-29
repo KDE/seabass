@@ -629,6 +629,7 @@ void MetadataRestoreProposal::joinCuesOf(const MetadataRestoreProposal &later)
     dropCuesOfTheAnalysis();
     const auto before = std::make_shared<const MetadataRestoreProposal>(*this);
     takeCueSide(*this, later);
+    librariesUnread.insert(later.librariesUnread.begin(), later.librariesUnread.end());
     if (before->cuesOffered) {
         if (before->cuesOnlyTo.empty()) {
             // For every row, and still: what each of them takes is decided
@@ -656,6 +657,7 @@ void MetadataRestoreProposal::dropCuesOfTheAnalysis()
         const PadAnswer answered = answer;
         const std::vector<PadDifference> asked = padsThatDiffer();
         takeCueSide(*this, *before);
+        librariesUnread = before->librariesUnread;
         // An answer given meanwhile stands too, where it was the same question.
         if (cuesOffered && sameQuestion(asked, padsThatDiffer(), closeMs(cuesToleranceMs))) {
             answer = answered;

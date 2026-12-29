@@ -511,6 +511,22 @@ Page {
             }
         }
 
+        // One that could be read for the list, and not for the comparison.
+        WarningBanner {
+            objectName: "analysisUnreadableCatalogsLabel"
+            visible: controller.analysisCatalogsUnreadable.length > 0 && !controller.busy
+            text: {
+                const names = [];
+                for (let i = 0; i < controller.analysisCatalogsUnreadable.length; i++) {
+                    names.push(FormatLabels.label(controller.analysisCatalogsUnreadable[i]));
+                }
+                const joined = names.join(" and ");
+                return joined + " could not be read when the beat grids and waveforms were compared, so none are "
+                    + "offered for " + joined + " below. Close any other program that uses the stick, then turn "
+                    + "\"Beat grids and waveforms\" off and on again.";
+            }
+        }
+
         // Said before the save, not discovered in the log afterwards.
         // A page that silently declines to write a field teaches the DJ
         // that the field is unreliable; one that says which format
