@@ -24,6 +24,11 @@ another becomes what the anonymizer writes (#598): the number each track has
 in rekordbox's database, the ids of the Engine library, the label of the
 stick in the links of covers.
 
+tests/fixtures/cue-offsets has seven click tracks among a hundred rows of a
+real library. Those get names made from their ids, alike in export.pdb,
+exportLibrary.db and m.db and as long as they were; what had one name still
+has one. The click tracks and the playlists, which are made up, stay.
+
 In every library fixture, the number of the rekordbox database it came from
 becomes 1 where there is one and stays 0 where there is none (#596): each
 track's master_db_id in export.pdb, masterDbId and myTagMasterDBID in
@@ -34,6 +39,7 @@ is replaced only when what it holds, apart from what was meant to change,
 reads back as before. Needs SQLCipher.
 """
 
+import hashlib
 import importlib.util
 import os
 import pathlib
@@ -48,6 +54,8 @@ sys.dont_write_bytecode = True
 TOOLS = pathlib.Path(__file__).resolve().parent
 FIXTURES = TOOLS.parent / "tests" / "fixtures"
 ANONYMIZED = FIXTURES / "anonymized_library"
+CUE_OFFSETS = FIXTURES / "cue-offsets/stick"
+CLICK = "beats-"
 NEUTRAL = 1
 # This library is there for its -wal: a copy of it that is opened without one
 # is another test. Three transactions, as rekordbox left them.
@@ -108,6 +116,7 @@ class Text:
         else:
             raise ValueError("no string here")
         self.wide = kind == 0x90
+        self.room = (self.end - self.start) // (2 if self.wide else 1)
         if self.end < self.start or self.end > bound:
             raise ValueError("a string past the end of its row")
 
@@ -116,8 +125,7 @@ class Text:
         return raw.decode("utf-16-le", "replace") if self.wide else raw.decode("latin-1")
 
     def write(self, data, text):
-        room = (self.end - self.start) // (2 if self.wide else 1)
-        fitted = text[:room].ljust(room)
+        fitted = text[:self.room].ljust(self.room)
         raw = fitted.encode("utf-16-le" if self.wide else "ascii")
         data[self.start:self.start + len(raw)] = raw
 
@@ -164,7 +172,7 @@ def name_header(data, kind, row):
 def is_name_placeholder(text, word):
     """What placeholder() writes, or the start of it where the field is short."""
     text = text.rstrip()
-    return bool(re.fullmatch(word + r" \d+", text)) or (word + " ").startswith(text)
+    return bool(re.fullmatch("(?:%s |%s)" % (word, word[0]) + r"\d+", text)) or (word + " ").startswith(text)
 
 
 class Names:
@@ -225,13 +233,19 @@ def clean_deleted_track(data, row, bound, stems):
     return [(row, row + TRACK_HEADER)] + [(t.at, t.end) for t in texts.values()]
 
 
+def track_path(data, row, bound):
+    return Text(data, row + u16(data, row + TRACK_STRINGS + 2 * FILE_PATH), bound).read(data)
+
+
 def string_extent(data, at, bound):
     return (at, Text(data, at, bound).end)
 
 
-def clean_texts(data, told):
+def clean_texts(data, told, made_up=(), files=()):
     """Everything readable in an export.pdb that no present row needs, the
-    names in those that do, and in a track what EMPTIED says."""
+    names in those that do, and in a track what EMPTIED says. The present
+    names of the kinds in made_up stay, and so do deleted rows of a track in
+    files, by path, which are called as its present row is."""
     names = Names(data)
     stems = {}
     for kind, base in list(data_pages(data)):
@@ -255,13 +269,15 @@ def clean_texts(data, told):
                         if at >= row + TRACK_HEADER:
                             keep.append(string_extent(data, at, bound))
                             text = Text(data, at, bound)
-                            if slot in EMPTIED and text.read(data).strip():
+                            # "1" as the message says nothing; what an
+                            # export has there is empty all the same.
+                            if slot in EMPTIED and text.read(data).strip() and not (files and HARMLESS.fullmatch(text.read(data))):
                                 text.write(data, "")
                                 told["emptied"] += 1
                 elif kind in WORDS:
                     at = name_at(data, kind, row)
                     text = Text(data, at, bound)
-                    if not is_name_placeholder(text.read(data), WORDS[kind]):
+                    if kind not in made_up and not is_name_placeholder(text.read(data), WORDS[kind]):
                         text.write(data, names.next(kind))
                         told["names"] += 1
                     keep += [(row, row + name_header(data, kind, row)), (at, text.end)]
@@ -275,7 +291,10 @@ def clean_texts(data, told):
                 continue
             before = bytes(data[row:bound])
             try:
-                if kind == TRACKS:
+                if kind == TRACKS and track_path(data, row, bound) in files:
+                    keep += [(row, row + TRACK_HEADER)] + [
+                        string_extent(data, row + u16(data, row + TRACK_STRINGS + 2 * slot), bound) for slot in range(TRACK_STRING_COUNT)]
+                elif kind == TRACKS:
                     keep += clean_deleted_track(data, row, bound, stems)
                 elif kind in WORDS:
                     at = name_at(data, kind, row)
@@ -565,6 +584,191 @@ def clean_one_library(path, scratch, texts, check):
     return True
 
 
+# --- cue-offsets ----------------------------------------------------------
+
+class NewNames:
+    """What every row of cue-offsets is called, from its id on. Of the old
+    text only the length and which rows share it go in, so what this makes of
+    a cleaned library is the same again."""
+
+    TABLES = {GENRES: "genre", ARTISTS: "artist", ALBUMS: "album"}
+    ID_AT = {GENRES: 0, ARTISTS: 4, ALBUMS: 12}
+
+    def __init__(self, data):
+        self.places = []  # (Text, what it becomes)
+        self.names = {}  # (kind, id) -> name
+        self.tracks = {}  # id -> what its texts become, by slot
+        self.ids = {}  # the path a track had -> its id
+        rows = [(kind, row, base + PAGE) for kind, base in data_pages(data) for row, present in slots(data, base) if present]
+        # Numbered by length: a name of two letters has one place for it.
+        called, counted = {}, {}
+        for kind, row, bound in rows:
+            if kind not in self.TABLES:
+                continue
+            text = Text(data, name_at(data, kind, row), bound)
+            old = text.read(data)
+            word = WORDS[kind] + " " if len(old) >= len(WORDS[kind]) + 4 else WORDS[kind][0]
+            if (kind, old) not in called:
+                number = counted[kind, len(old)] = counted.get((kind, len(old)), -1) + 1
+                called[kind, old] = word + str(number).zfill(len(old) - len(word))
+            identity = u32(data, row + self.ID_AT[kind])
+            self.names[kind, identity] = called[kind, old]
+            self.places.append((text, called[kind, old]))
+        folders, titles = {}, {}
+        for kind, row, bound in rows:
+            if kind != TRACKS:
+                continue
+            identity = u32(data, row + TRACK_ID)
+            texts = {slot: Text(data, row + u16(data, row + TRACK_STRINGS + 2 * slot), bound)
+                     for slot in (COMMENT, TITLE, FILE_NAME, FILE_PATH)}
+            old = {slot: text.read(data) for slot, text in texts.items()}
+            new = dict(old)
+            if not old[FILE_NAME].startswith(CLICK):
+                stem = hashlib.sha1(b"cue-offsets %d" % identity).hexdigest()[:6]
+                folder, file = old[FILE_PATH].rsplit("/", 1)
+                if file != old[FILE_NAME]:
+                    self.stop("a path does not end in the name of its file")
+                end = file[file.rindex("."):]
+                new[FILE_NAME] = stem.ljust(len(file) - len(end), "0") + end
+                number = folders.setdefault(folder, len(folders))
+                new[FILE_PATH] = "/Contents/%s/%s" % (str(number).zfill(len(folder) - len("/Contents/")), new[FILE_NAME])
+                if old[TITLE] not in titles:
+                    room = texts[TITLE].room
+                    titles[old[TITLE]] = (stem + " Track")[:room].rstrip().ljust(room, "0")
+                new[TITLE] = titles[old[TITLE]]
+                if old[COMMENT].strip():
+                    room = texts[COMMENT].room
+                    new[COMMENT] = (stem + " Comment")[:room].rstrip().ljust(room, "0")
+            self.places += [(texts[slot], new[slot]) for slot in texts]
+            self.ids[old[FILE_PATH]] = self.ids[new[FILE_PATH]] = identity
+            new[ARTISTS] = self.names.get((ARTISTS, u32(data, row + 0x44)), "")
+            self.tracks[identity] = new
+        # What a track was before rekordbox wrote it anew.
+        for kind, base in data_pages(data):
+            for row, present in slots(data, base):
+                if kind != TRACKS or present:
+                    continue
+                try:
+                    texts = {slot: Text(data, row + u16(data, row + TRACK_STRINGS + 2 * slot), base + PAGE)
+                             for slot in (COMMENT, TITLE, FILE_NAME, FILE_PATH)}
+                    identity = self.ids.get(texts[FILE_PATH].read(data))
+                except (ValueError, IndexError, struct.error):
+                    continue
+                if identity is not None:
+                    for slot, text in texts.items():
+                        self.places.append((text, self.tracks[identity][slot].ljust(text.room, "0")
+                                            if text.read(data).strip() else text.read(data)))
+        for text, new in self.places:
+            if len(new) != text.room and new != text.read(data):
+                self.stop("a text would not keep its length")
+        if len({new[FILE_PATH] for new in self.tracks.values()}) != len(self.tracks) \
+                or len(set(titles.values())) != len(titles) or len({(k, n) for (k, _), n in called.items()}) != len(called):
+            self.stop("two names would become one")
+
+    @staticmethod
+    def stop(why):
+        raise SystemExit("cue-offsets: %s; nothing was written" % why)
+
+
+def clean_cue_offsets(scratch, check):
+    pdb = CUE_OFFSETS / "PIONEER/rekordbox/export.pdb"
+    mirror = CUE_OFFSETS / "PIONEER/rekordbox/exportLibrary.db"
+    engine = CUE_OFFSETS / "Engine Library/Database2/m.db"
+    cleaned = {}
+
+    before = pdb.read_bytes()
+    data = bytearray(before)
+    new = NewNames(data)
+    for text, name in new.places:
+        text.write(data, name)
+    clean_texts(data, {"names": 0, "deleted": 0, "dropped": 0, "freed": 0, "emptied": 0}, {PLAYLISTS}, {track[FILE_PATH] for track in new.tracks.values()})
+    changing = EMPTIED | {COMMENT, TITLE, FILE_NAME, FILE_PATH}
+    if live_rows(before, changing) != live_rows(data, changing) or deleted_files(before) != deleted_files(data):
+        new.stop("export.pdb would read back differently")
+    if data != before:
+        cleaned[pdb] = bytes(data)
+
+    # The databases, by the ids and the paths that export.pdb has.
+    work = scratch / "cue-offsets"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir()
+    copy = work / mirror.name
+    shutil.copyfile(mirror, copy)
+
+    def plain(name):
+        why = tool("check-fixture-deidentified").decrypt_sqlcipher(copy, work / name)
+        if why:
+            new.stop(why)
+        db = sqlite3.connect(work / name)
+        db.text_factory = decoded
+        return db
+
+    old = plain("before.db")
+    updates = []
+    for identity, title, path, file, comment in old.execute("SELECT content_id, title, path, fileName, djComment FROM content"):
+        track = new.tracks[identity]
+        if new.ids.get(path) != identity:
+            new.stop("exportLibrary.db has a track that export.pdb has not")
+        wanted = (track[TITLE], track[FILE_PATH], track[FILE_NAME], track[COMMENT] if comment else comment)
+        if wanted != (title, path, file, comment):
+            updates.append("UPDATE content SET title = '%s', path = '%s', fileName = '%s' WHERE content_id = %d"
+                           % (*wanted[:3], identity))
+            if comment:
+                updates.append("UPDATE content SET djComment = '%s' WHERE content_id = %d" % (wanted[3], identity))
+    for kind, table in NewNames.TABLES.items():
+        for identity, name in old.execute("SELECT %s_id, name FROM %s" % (table, table)):
+            if new.names[kind, identity] != name:
+                updates.append("UPDATE %s SET name = '%s' WHERE %s_id = %d" % (table, new.names[kind, identity], table, identity))
+    was = contents(old)
+    old.close()
+    if updates:
+        db = tool("make-mytag-fixture").Database(copy)
+        for update in updates + ["VACUUM", "PRAGMA wal_checkpoint(TRUNCATE)"]:
+            db.run(update)
+        db.close()
+        now = plain("after.db")
+        changing = {"content": {"title", "path", "fileName", "djComment"}, "genre": {"name"}, "artist": {"name"}, "album": {"name"}}
+        if without(was, changing) != without(contents(now), changing):
+            new.stop("exportLibrary.db would read back differently")
+        now.close()
+        cleaned[mirror] = copy.read_bytes()
+
+    copy = work / engine.name
+    shutil.copyfile(engine, copy)
+    db = sqlite3.connect(copy)
+    db.text_factory = decoded
+    was = contents(db)
+    changed = False
+    for row_id, path, file, title, artist, comment, edited in db.execute(
+            "SELECT id, path, filename, title, artist, comment, lastEditTime FROM Track").fetchall():
+        if not path.startswith("../") or path[2:] not in new.ids:
+            new.stop("m.db has a track that export.pdb has not")
+        track = new.tracks[new.ids[path[2:]]]
+        wanted = (".." + track[FILE_PATH], track[FILE_NAME], track[TITLE], track[ARTISTS] if artist else artist,
+                  track[COMMENT] if comment else comment)
+        if wanted != (path, file, title, artist, comment):
+            changed = True
+            db.execute("UPDATE Track SET path = ?, filename = ?, title = ?, artist = ?, comment = ? WHERE id = ?", (*wanted, row_id))
+            # A trigger of Engine's puts the time of today there.
+            db.execute("UPDATE Track SET lastEditTime = ? WHERE id = ?", (edited, row_id))
+    db.commit()
+    if changed:
+        db.execute("VACUUM")
+        changing = {"Track": {"path", "filename", "title", "artist", "comment"}}
+        if without(was, changing) != without(contents(db), changing):
+            new.stop("m.db would read back differently")
+    db.close()
+    if changed:
+        cleaned[engine] = copy.read_bytes()
+
+    for path, data in cleaned.items():
+        print("%s: names made from the ids of its rows" % path.relative_to(FIXTURES))
+    if not check:
+        for path, data in cleaned.items():
+            replace(path, data)
+    return bool(cleaned)
+
+
 def main():
     if sys.argv[1:] not in ([], ["--check"]):
         raise SystemExit("usage: clean-library-fixtures.py [--check]")
@@ -572,6 +776,7 @@ def main():
     changed = False
     with tempfile.TemporaryDirectory() as scratch:
         scratch = pathlib.Path(scratch)
+        changed |= clean_cue_offsets(scratch, check)
         for path in sorted(FIXTURES.rglob("*")):
             texts = ANONYMIZED in path.parents
             if path.suffix == ".pdb" and not path.name.startswith("exportExt"):

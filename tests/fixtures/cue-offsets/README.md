@@ -13,7 +13,12 @@ row is never judged, it has no lead-in), and `PIONEER/USBANLZ` keeps only the
 seven click tracks' analysis folders. The other catalog rows point at files
 that are not here, as on any stick whose files were moved.
 
-rekordbox's side is untouched, and it is a measurement: rekordbox's first
+Those other rows, about a hundred, have names made from their ids, alike in
+all three databases and as long as the ones they had
+(`tools/clean-library-fixtures.py`, 29 December 2026). The click tracks and
+the playlists are as they were.
+
+rekordbox's side of the click tracks is untouched, and it is a measurement: rekordbox's first
 beat against Engine's own agrees with Seabass's lead-in model within 1.2 ms
 on all six MP3 classes.
 

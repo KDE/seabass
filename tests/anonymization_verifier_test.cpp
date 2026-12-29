@@ -29,6 +29,8 @@
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <regex>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -37,6 +39,7 @@
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/generated/rekordbox_pdb.h"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/little_endian.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
@@ -52,6 +55,123 @@ using namespace seabass;
 
 namespace
 {
+
+// Whether a name in a test library is one that nobody called anything: what
+// the anonymizer and the tools that made the libraries write, whole or cut to
+// the room it had, or a name made up for a test, by how it begins. A test
+// library with other made-up names adds them here.
+bool isMadeUpName(const std::string &name)
+{
+    static const std::regex numbered(
+        "(Artist|Album|Genre|Label|Playlist|Track|File) [0-9]+x*|(Al|Ar|Ge|Pl|Tr|Fi|A|G)[0-9]+x*"
+        "|[0-9a-f]{1,6}( (T(r(a(ck?)?)?)?|C(o(m(m(e(nt?)?)?)?)?)?|Album|Genre|Label)?)?0*|0[0-9]+|x+|[PQF][0-9]{1,2}A?");
+    static const char *const cut[] = {"Artist ", "Album ", "Genre ", "Label ", "Playlist "};
+    static const char *const madeUp[] = {
+        "beats-", "Seabass ", "CUE Analysis Playlist", "probe50", "UnknownArtist", "UnknownAlbum", "Duplicate Song", "folderA",
+        "folderB", "Test Artist", "Test Label ", "Test Ambient", "Test Electro", "Test House", "Test Techno", "Tone ",
+        "New Composer", "New Original", "New Remixer", "Nouvel ", "T\xC3\xABst \xC3\x9Cn\xC3\xAF" "code ", "set-", "T73"};
+    return std::regex_match(name, numbered)
+        || std::any_of(std::begin(cut), std::end(cut), [&](const std::string &word) { return word.rfind(name, 0) == 0; })
+        || std::any_of(std::begin(madeUp), std::end(madeUp), [&](const std::string &start) { return name.rfind(start, 0) == 0; });
+}
+
+// The same for a text of a library: a name, a file's name or a whole path.
+bool isMadeUp(std::string text)
+{
+    static const std::regex end("\\.([A-Za-z0-9]{2,4}|missing)$");
+    text.erase(text.find_last_not_of(' ') + 1);
+    std::stringstream parts(text);
+    const bool isPath = text.find("Contents/") != std::string::npos;
+    std::string part;
+    while (std::getline(parts, part, isPath ? '/' : '\0')) {
+        part = std::regex_replace(part, end, "");
+        if (!part.empty() && !(isPath && (part == ".." || part == "Contents")) && !isMadeUpName(part)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Every name, title, comment and path that a present row of the file has.
+std::vector<std::string> textsOfExportPdb(const fs::path &file)
+{
+    namespace rb = infrastructure::rekordbox;
+    using Pdb = rekordbox_pdb_t;
+    std::vector<std::string> texts;
+    std::ifstream in(file, std::ios::binary);
+    kaitai::kstream ks(&in);
+    Pdb pdb(false, &ks);
+    for (const auto &table : *pdb.tables()) {
+        rb::forEachDataPage(*table, [&](Pdb::page_t *page) {
+            for (const auto &group : *page->row_groups()) {
+                for (const auto &row : *group->rows()) {
+                    if (!row->present()) {
+                        continue;
+                    }
+                    auto *body = row->body();
+                    if (auto *track = dynamic_cast<Pdb::track_row_t *>(body)) {
+                        for (auto *text : {track->title(), track->filename(), track->file_path(), track->comment(),
+                                           track->isrc(), track->texter(), track->mix_name()}) {
+                            texts.push_back(rb::sqlText(text));
+                        }
+                    } else if (auto *artist = dynamic_cast<Pdb::artist_row_t *>(body)) {
+                        texts.push_back(rb::sqlText(artist->name()));
+                    } else if (auto *album = dynamic_cast<Pdb::album_row_t *>(body)) {
+                        texts.push_back(rb::sqlText(album->name()));
+                    } else if (auto *genre = dynamic_cast<Pdb::genre_row_t *>(body)) {
+                        texts.push_back(rb::sqlText(genre->name()));
+                    } else if (auto *label = dynamic_cast<Pdb::label_row_t *>(body)) {
+                        texts.push_back(rb::sqlText(label->name()));
+                    } else if (auto *playlist = dynamic_cast<Pdb::playlist_tree_row_t *>(body)) {
+                        texts.push_back(rb::sqlText(playlist->name()));
+                    }
+                }
+            }
+        });
+    }
+    return texts;
+}
+
+// The same of an exportLibrary.db, `file` being a copy: SQLite writes beside
+// a database it reads.
+std::vector<std::string> textsOfOneLibrary(const fs::path &file)
+{
+    namespace onelibrary = infrastructure::onelibrary;
+    onelibrary::SqlCipherLibrary lib;
+    onelibrary::SqlCipherDb db(lib, pathToUtf8(file), /*readOnly=*/false);
+    db.exec("PRAGMA key = '" + onelibrary::deriveOneLibraryKey() + "';");
+    std::vector<std::string> texts;
+    for (const char *column : {"title FROM content", "fileName FROM content", "path FROM content", "djComment FROM content",
+                               "isrc FROM content", "name FROM artist", "name FROM album", "name FROM genre", "name FROM label",
+                               "name FROM playlist"}) {
+        onelibrary::SqlCipherStatement rows(db, std::string("SELECT ") + column);
+        while (rows.step()) {
+            texts.push_back(rows.columnIsNull(0) ? std::string() : rows.columnText(0));
+        }
+    }
+    return texts;
+}
+
+// And of an m.db, a copy as well.
+std::vector<std::string> textsOfEngine(const fs::path &file)
+{
+    sqlite3 *db = nullptr;
+    assert(sqlite3_open(pathToUtf8(file).c_str(), &db) == SQLITE_OK);
+    std::vector<std::string> texts;
+    for (const char *column : {"title FROM Track", "artist FROM Track", "album FROM Track", "genre FROM Track", "comment FROM Track",
+                               "label FROM Track", "composer FROM Track", "remixer FROM Track", "filename FROM Track",
+                               "path FROM Track", "title FROM Playlist"}) {
+        sqlite3_stmt *rows = nullptr;
+        assert(sqlite3_prepare_v2(db, (std::string("SELECT ") + column).c_str(), -1, &rows, nullptr) == SQLITE_OK);
+        while (sqlite3_step(rows) == SQLITE_ROW) {
+            const auto *text = reinterpret_cast<const char *>(sqlite3_column_text(rows, 0));
+            texts.emplace_back(text ? text : "");
+        }
+        sqlite3_finalize(rows);
+    }
+    sqlite3_close(db);
+    return texts;
+}
 
 bool mentions(const std::vector<std::string> &problems, const std::string &needle)
 {
@@ -642,6 +762,47 @@ int main(int argc, char **argv)
         assert(waveform.has_value() && waveform->empty());
         assert(other.has_value() && !other->empty());
         std::cout << "case 14 (waveform bytes in an analysis file are not swept as text, other sections are) OK\n";
+    }
+
+    // No library in tests/fixtures has a name out of a real one (#563, #598):
+    // each is public the moment it is pushed. It says which file and how
+    // many, never the name.
+    {
+        assert(isMadeUp("Artist 012") && isMadeUp("Albu") && isMadeUp("/Contents/a1b2c3.mp3") && isMadeUp("beats-A.wav"));
+        assert(!isMadeUp("Wintersport") && !isMadeUp("808 State"));
+        assert(!isMadeUp("/Contents/Wintersport/a1b2c3.mp3") && !isMadeUp("a1b2c3.mp3 Remix"));
+        int libraries = 0;
+        bool clean = true;
+        for (const auto &entry : fs::recursive_directory_iterator(fixture.parent_path())) {
+            const fs::path &file = entry.path();
+            const std::string name = pathToUtf8(file.filename());
+            const bool isPdb = file.extension() == ".pdb" && name.rfind("exportExt", 0) != 0;
+            const bool isEngine = name == "m.db" || (name.rfind("m-", 0) == 0 && file.extension() == ".db");
+            if (!isPdb && !isEngine && name != "exportLibrary.db") {
+                continue;
+            }
+            const fs::path there = root / "library";
+            fs::remove_all(there);
+            fs::create_directories(there);
+            fs::copy_file(file, there / name);
+            if (const fs::path log = file.parent_path() / "exportLibrary.db-wal"; !isPdb && !isEngine && fs::exists(log)) {
+                fs::copy_file(log, there / "exportLibrary.db-wal");
+            }
+            const auto texts = isPdb ? textsOfExportPdb(there / name)
+                : isEngine           ? textsOfEngine(there / name)
+                                     : textsOfOneLibrary(there / name);
+            assert(!texts.empty());
+            const auto real = std::count_if(texts.begin(), texts.end(), [](const std::string &text) { return !isMadeUp(text); });
+            if (real > 0) {
+                std::cerr << pathToUtf8(file) << " has " << real << " names or texts that look like a real library's. See "
+                          << "tools/clean-library-fixtures.py; made-up ones go on the list in isMadeUpName().\n";
+                clean = false;
+            }
+            ++libraries;
+        }
+        assert(libraries >= 28 && "the fixtures were found");
+        assert(clean);
+        std::cout << "case 15 (no test library has a name out of a real one) OK\n";
     }
 
     fs::remove_all(root, ec);
