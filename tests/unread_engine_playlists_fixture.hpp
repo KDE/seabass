@@ -48,7 +48,7 @@ public:
         require(!db.fail(), "the page is written");
         require(number(m_rows) < 0, "the table does not read any more");
         require(namesToo || number("SELECT count(title) FROM Playlist") > 0, "the playlists do");
-        require(number("SELECT count(title) FROM Track") > 0, "and so do the tracks");
+        require(number("SELECT count(path) FROM Track") > 0, "and so do the tracks");
     }
 
     void putBack()
