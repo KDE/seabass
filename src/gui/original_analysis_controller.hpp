@@ -174,6 +174,7 @@ private:
     QString m_countingPlaylist;
     std::optional<AnalysisRestoreRequest> m_countNext;
     AnalysisRestoreRequest m_counting;
+    application::CancellationToken m_countCancel;
     // Catalog path to stick identity, and the paths each warmed stick was
     // loaded by.
     mutable std::map<QString, QString> m_stickIds;

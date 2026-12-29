@@ -151,6 +151,7 @@ OriginalAnalysisController::~OriginalAnalysisController()
     // endProcess()'s own bound (#198). One let go finishes on the pool and
     // writes only the process's caches, which take its answer or drop it.
     m_cancel.cancel();
+    m_countCancel.cancel();
     for (auto &[id, cancel] : m_warmCancels) {
         cancel.cancel();
     }
@@ -171,6 +172,12 @@ void OriginalAnalysisController::onStickRemoved(const QString &libraryId)
     if (const auto cancel = m_warmCancels.find(libraryId); cancel != m_warmCancels.end()) {
         cancel->second.cancel();
         m_warmCancels.erase(cancel);
+    }
+    if (m_counting.stickId == libraryId.toStdString()) {
+        m_countCancel.cancel();
+    }
+    if (m_countNext && m_countNext->stickId == libraryId.toStdString()) {
+        m_countNext.reset();
     }
     forgetKeptAnalysisNames(libraryId.toStdString());
     // By its root too, which the names may not know (never listed).
@@ -268,7 +275,8 @@ void OriginalAnalysisController::refreshKeptCount(const QString &rekordboxPath, 
     }
     m_countingPlaylist = playlist;
     m_counting = request;
-    m_countWatcher.setFuture(runRead([request, cancel = m_cancel]() { return countKeptOriginals(request, cancel); }));
+    m_countCancel = application::CancellationToken();
+    m_countWatcher.setFuture(runRead([request, cancel = m_countCancel]() { return countKeptOriginals(request, cancel); }));
 }
 
 QString OriginalAnalysisController::stickIdFor(const QString &rekordboxPath, const QString &enginePath) const

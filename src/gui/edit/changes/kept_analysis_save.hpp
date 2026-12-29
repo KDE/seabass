@@ -174,8 +174,10 @@ struct KeptAnalysisNames
     // whose original it gives back without reading the stick.
     std::set<std::string> rekordboxWithEngine;
 };
+// `cancel` as for relistKeptAnalysisNames(), where they are not known yet.
 std::shared_ptr<const KeptAnalysisNames> keptAnalysisNamesOf(const std::string &stickId,
-                                                             const std::filesystem::path &stickRoot);
+                                                             const std::filesystem::path &stickRoot,
+                                                             const application::CancellationToken *cancel = nullptr);
 // The names listed afresh, kept unless a change was noted meanwhile.
 // `cancel`, where given, is asked between the records read: a warm told to
 // stop (the stick pulled, the app quitting) ends with the next one

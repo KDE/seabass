@@ -15,6 +15,9 @@
 //    does.
 // 2b. With a count held in its read as well as a warm, the two share the
 //    one moment: the close takes one, not one each.
+// 2c. The stick goes while its warm reads the libraries, after the names
+//     were listed: the warm does not list them again.
+// 2d. The same for a count.
 // 3. Once the app is shutting down the controller does not wait at all.
 //
 // A watchdog releases the read after WatchdogSeconds, so that a destructor
@@ -41,6 +44,8 @@
 #include "gui/async_request.hpp"
 #include "gui/edit/changes/kept_analysis_save.hpp"
 #include "gui/edit/edit_session_registry.hpp"
+#include "gui/library_catalog_cache.hpp"
+#include "gui/media_controller.hpp"
 #include "gui/original_analysis_controller.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -235,6 +240,49 @@ int main(int argc, char **argv)
         read.release();
         require(gui::AsyncWorkers::instance().waitForAll(seabass::tests::HangLimit), "2b: both ended once released");
         std::cout << "case 2b (a held count and a held warm share the one moment, " << took << " s) OK\n";
+    }
+
+    // 2c, 2d. The stick goes while its libraries are read. What was
+    //         forgotten with it is not listed again by the reader.
+    read.release();
+    fs::create_directories(root / "PIONEER" / "rekordbox");
+    touch(root / "PIONEER" / "rekordbox" / "export.pdb");
+    for (const bool warm : {true, false}) {
+        const std::string which = warm ? "2c: the warm" : "2d: the count";
+        const QString libraryId = gui::EditSessionRegistry::instance()->libraryIdForPath(rekordboxPath);
+        const auto known = [&] {
+            return gui::keptOriginalFromCache(libraryId.toStdString(), root, "any") != gui::KeptOriginal::Unknown;
+        };
+        gui::forgetKeptAnalysisNames(libraryId.toStdString());
+        HeldRead libraries;
+        gui::LibraryCatalogCache cache(
+            gui::LibraryCatalogCache::ScanFn([&libraries](const std::string &, const std::string &, application::ProgressReporter &,
+                                                          application::CancellationToken) {
+                libraries.enter();
+                return std::vector<domain::Track>{};
+            }),
+            [](const std::string &, const std::string &) { return std::chrono::system_clock::time_point{}; });
+        gui::LibraryCatalogCache::setInstanceForTesting(&cache);
+        {
+            gui::OriginalAnalysisController controller;
+            gui::MediaController media;
+            gui::EditSessionRegistry::instance()->setMediaController(&media);
+            if (warm) {
+                controller.warmKeptCounts(rekordboxPath, QString());
+            } else {
+                controller.refreshKeptCount(rekordboxPath, QString(), QStringLiteral("Any"));
+            }
+            require(libraries.waitEntered(1, seabass::tests::HangLimit), which + " reads the libraries");
+            require(known(), which + " listed the names first");
+            emit media.stickRemoved(libraryId, QStringLiteral("STICK"));
+            require(!known(), which + ": the names go with the stick");
+            libraries.release();
+            require(gui::AsyncWorkers::instance().waitForAll(seabass::tests::HangLimit), which + " ends");
+            require(!known(), which + " does not bring the names back");
+            gui::EditSessionRegistry::instance()->setMediaController(nullptr);
+        }
+        gui::LibraryCatalogCache::setInstanceForTesting(nullptr);
+        std::cout << "case " << which << " of a stick that went brings nothing back OK\n";
     }
 
     // 3. Shutting down: no wait at all.

@@ -648,7 +648,7 @@ int countKeptOriginals(const AnalysisRestoreRequest &request, const application:
     }
     // Nothing kept on the stick: nothing else is read.
     const fs::path stickRoot = pathFromUtf8(infrastructure::paths::normalStickRootForCatalogPath(libraryPath));
-    if (keptAnalysisNamesOf(stickIdOr(request.stickId, stickRoot), stickRoot)->rekordbox.empty()) {
+    if (keptAnalysisNamesOf(stickIdOr(request.stickId, stickRoot), stickRoot, &cancel)->rekordbox.empty()) {
         return 0;
     }
     const StickPlaylist stick = readPlaylist(request, false, cancel);
@@ -656,7 +656,7 @@ int countKeptOriginals(const AnalysisRestoreRequest &request, const application:
         return -1;
     }
     const std::string id = stickIdOr(request.stickId, stick.root);
-    const auto names = keptAnalysisNamesOf(id, stick.root);
+    const auto names = keptAnalysisNamesOf(id, stick.root, &cancel);
     const std::uint64_t namesVersion = keptAnalysisVersion(id);
     // Analyse again's only: an Engine entry alone is Beat Grids &
     // Waveforms', restored there. Without rekordbox's libraries nothing
@@ -702,7 +702,7 @@ void warmKeptCounts(const AnalysisRestoreRequest &request, const application::Ca
     // The stick's names for this root, listed when the listing above was
     // for another spelling of it: a fresh stick's root reset lands here,
     // before the version is captured, so it cannot invalidate the capture.
-    keptAnalysisNamesOf(id, root);
+    keptAnalysisNamesOf(id, root, &cancel);
     // Captured after the listing, held through the row loop: a forget
     // meanwhile (a stick swap) makes the notes below stale, and
     // noteKeptAnalysisPlaylist() drops them.

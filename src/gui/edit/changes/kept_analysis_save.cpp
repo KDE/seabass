@@ -511,6 +511,12 @@ std::shared_ptr<const KeptAnalysisNames> relistKeptAnalysisNames(const std::stri
         }
         version = stick.version;
     }
+    // Asked after the version is taken: a stick that goes has its readers
+    // told to stop first and its names forgotten then, so a listing that
+    // begins after that ends here, and does not bring them back.
+    if (cancel) {
+        cancel->throwIfCancelled();
+    }
     auto names = listNames(root, cancel);
     std::lock_guard lock(cache.mutex);
     StickNames &stick = cache.byStick[stickId];
@@ -559,7 +565,8 @@ void noteKeptAnalysisPlaylist(const std::string &stickId, const fs::path &root, 
     stick.playlists[playlist] = std::move(names);
 }
 
-std::shared_ptr<const KeptAnalysisNames> keptAnalysisNamesOf(const std::string &stickId, const fs::path &stickRoot)
+std::shared_ptr<const KeptAnalysisNames> keptAnalysisNamesOf(const std::string &stickId, const fs::path &stickRoot,
+                                                             const application::CancellationToken *cancel)
 {
     NameCache &cache = nameCache();
     const std::string id = stickId.empty() ? "root:" + rootKey(stickRoot) : stickId;
@@ -570,7 +577,7 @@ std::shared_ptr<const KeptAnalysisNames> keptAnalysisNamesOf(const std::string &
             return found->second.names;
         }
     }
-    return relistKeptAnalysisNames(id, stickRoot);
+    return relistKeptAnalysisNames(id, stickRoot, cancel);
 }
 
 void noteKeptAnalysisFilesChanged(const fs::path &stickRoot, const std::set<std::string> &files)
