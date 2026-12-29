@@ -208,7 +208,7 @@ RecordingsRunResult runTask(QString stickRootQt, std::vector<application::Record
     } catch (const application::OperationCancelled &) {
         // While it waited for the reads: nothing was deleted.
         result.report.cancelled = true;
-        result.report.requested = static_cast<int>(paths.size());
+        result.report.requested = static_cast<int>(recordings.size());
     } catch (const std::exception &e) {
         result.error = QString::fromUtf8(e.what());
     }
