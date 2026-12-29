@@ -52,13 +52,17 @@ TestCase {
     // Browse on a fresh copy of the fixture, read, showing the top-level
     // playlist with the most tracks, picked as the sidebar picks it
     // (remembered) or as a restore does (`remember` false: not remembered).
-    function browse(remember) {
+    // `prepare` changes the copy before it is read.
+    function browse(remember, prepare) {
         const stick = stickFixture.stickCopy(testCase.fixtureRoot);
         verify(stick.length > 0, "the fixture must copy");
         // The fixture's rekordbox has two top-level playlists called
         // "Playlist": a drag within the top level would be refused when it
         // is dropped (#384), so the second gets a title of its own.
         verify(stickFixture.tellRekordboxTwinsApart(stick) > 0, "the rekordbox twins get titles of their own");
+        if (prepare !== undefined) {
+            prepare(stick);
+        }
         const pioneer = stick + "/PIONEER";
         const stack = createTemporaryObject(stackComponent, testCase);
         const page = stack.push(browseComponent, {rekordboxPath: pioneer, enginePath: stick + "/Engine Library",
@@ -307,6 +311,114 @@ TestCase {
         if (data.remember) {
             compare(realAppSettings.lastPlaylistName, "Box400/" + t.playlist, "the next visit opens it there");
         }
+    }
+
+    // Shows `playlist` with `count` tracks and gives their files, in order.
+    function openPlaylist(t, playlist, count) {
+        t.page.selectPlaylist(t.scan.playlistNames.indexOf(playlist) + 1, playlist, false);
+        tryCompare(t.list, "count", count, 30000);
+        const files = [];
+        for (let i = 0; i < count; ++i) {
+            files.push(trackRow(t, i).filePath);
+        }
+        return files;
+    }
+    function clickTrack(t, index, modifiers) {
+        const row = trackRow(t, index);
+        const at = grabPoint(row);
+        mouseClick(row, at.x, at.y, Qt.LeftButton, modifiers ?? Qt.NoModifier);
+    }
+    // A real drag of track row `from` onto the sidebar row `name`, and the
+    // card's Move.
+    function moveToPlaylistByDrag(t, from, name, text) {
+        pointerToTheTracks(t);
+        const before = t.session.pendingCount;
+        const target = playlistRow(t, name);
+        const row = trackRow(t, from);
+        const start = grabPoint(row);
+        mousePress(row, start.x, start.y, Qt.LeftButton);
+        for (let i = 1; i <= 4; ++i) {
+            mouseMove(row, start.x - 6 * i, start.y + 2 * i, 0, Qt.LeftButton);
+        }
+        const at = target.mapToItem(row, target.width / 2, target.height / 2);
+        for (let i = 4; i >= 0; --i) {
+            mouseMove(row, at.x + 12 * i + 1, at.y + 6 * i, 0, Qt.LeftButton);
+        }
+        mouseRelease(row, at.x + 1, at.y, Qt.LeftButton);
+        const card = findChild(t.page, "trackDragItem");
+        tryCompare(card, "confirming", true);
+        const move = findChild(card, "dropMoveButton");
+        verify(waitForPolish(findChild(card, "dropChoices")), "the card's buttons are laid out");
+        verify(move.visible, "Move is offered");
+        compare(move.text, text);
+        move.clicked();
+        tryCompare(card, "visible", false);
+        staged(t, before, "the move");
+    }
+
+    // Several tracks at once (#564), with nothing stood in for: selected,
+    // removed with the key, kept again from the menu, then dragged into
+    // another playlist, and what the stick has after Save.
+    function test_severalTracksRemovedKeptAndMoved() {
+        const actionBefore = realAppSettings.deleteKeyAction;
+        realAppSettings.deleteKeyAction = "ask";
+        try {
+            removeKeepAndMoveSeveral();
+        } finally {
+            realAppSettings.deleteKeyAction = actionBefore;
+        }
+    }
+    function removeKeepAndMoveSeveral() {
+        const from = "Several 564";
+        const to = "Crate 564";
+        const t = browse(false, (stick) => {
+            // Both hold the first track.
+            compare(stickFixture.plantPlaylist(stick, from, ["rekordbox", "onelibrary"], 6).length, 6);
+            compare(stickFixture.plantPlaylist(stick, to, ["rekordbox", "onelibrary"], 1).length, 1);
+        });
+        // Not to open the playlist the drag rests on.
+        t.sidebar.springLoadDelay = 60000;
+        const edits = t.page.playlistEditController;
+        const files = openPlaylist(t, from, 6);
+        const chosen = files.slice(1, 4);
+        const others = files.filter(file => chosen.indexOf(file) < 0);
+        const leaving = () => files.filter(file => edits.isRemovalStaged(from, file));
+        pointerToTheTracks(t);
+
+        clickTrack(t, 1);
+        clickTrack(t, 3, Qt.ShiftModifier);
+        compare(t.scan.tracks.selectedCount, 3);
+        compare(t.session.pendingCount, 0);
+        keyClick(Qt.Key_Delete);
+        const dialog = findChild(t.page, "deleteKeyDialog");
+        tryCompare(dialog, "opened", true);
+        compare(dialog.headline, "Take 3 tracks out of \"" + from + "\"?");
+        findChild(dialog, "deleteKeyRemoveButton").clicked();
+        tryCompare(dialog, "visible", false);
+        staged(t, 0, "the removal");
+        compare(leaving(), chosen);
+        compare(t.list.count, 6, "shown, struck through, until Save");
+
+        const at = trackRow(t, 2);
+        mouseClick(at, grabPoint(at).x, grabPoint(at).y, Qt.RightButton);
+        const menu = findChild(t.page, "tracksMenu");
+        tryCompare(menu, "opened", true);
+        const item = findChild(menu, "tracksRemoveItem");
+        compare(item.text, "Keep 3 Tracks in \"" + from + "\"");
+        waitForRendering(item);
+        mouseClick(item);
+        tryCompare(menu, "visible", false);
+        tryCompare(t.session, "pendingCount", 0, 10000);
+        compare(leaving(), []);
+        compare(t.scan.tracks.selectedCount, 3, "still selected");
+
+        moveToPlaylistByDrag(t, 2, to, "Move 3 Tracks to \"" + to + "\"");
+        compare(leaving(), chosen);
+        compare(files.filter(file => edits.isAdditionStaged(to, file)), chosen);
+        saveAndReread(t);
+        compare(t.page.shownPlaylist, from);
+        compare(openPlaylist(t, from, 3), others);
+        compare(openPlaylist(t, to, 4), [files[0]].concat(chosen), "at its end, in the order of the list");
     }
 
     // The row selected when Save is pressed is still selected (#564), also
