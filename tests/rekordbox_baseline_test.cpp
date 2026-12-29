@@ -438,11 +438,12 @@ void testNextBaseline()
     assert(next.findTrack(Three) && "the added track is there");
 
     // "Peak" renamed (applied) with rekordbox's order; "New" (unresolved)
-    // taken out; "Warmup" (declined delete) put back, empty, after them.
+    // taken out; "Warmup" (declined delete) put back, with its track, after
+    // them.
     assert(next.playlists.size() == 2);
     assert(next.playlists[0].id == 11 && next.playlists[0].path == "Peak Time");
     assert((next.playlists[0].members == Members{Two, One, Three}));
-    assert(next.playlists[1].id == 12 && next.playlists[1].path == "Warmup" && next.playlists[1].members.empty());
+    assert(next.playlists[1].id == 12 && next.playlists[1].path == "Warmup" && next.playlists[1].members == Members{Two});
     assert(!next.findPlaylist(13));
 
     // The two new declines, and the earlier decline of an item kept again;
@@ -528,6 +529,28 @@ void testKeepOrder()
                                                 stickRelative, lowerKey);
     assert((kept.findPlaylist(11)->members == Members{One, Two, Three}));
     std::cout << "keepPreviousItems (a playlist's order, its members left alone) OK\n";
+}
+
+// #570: a deleted playlist left open is recorded with its tracks, without the
+// one the same save took out of both libraries.
+void testDeletedPlaylistLeftOpen()
+{
+    NextInput in = nextInput();
+    for (auto &playlist : in.previous.playlists) {
+        if (playlist.id == 12) {
+            playlist.members = {Two, One};
+        }
+    }
+    std::erase_if(in.now, [](const Track &track) { return track.sourceId == "1"; });
+    const std::set<std::string> offered{"playlist:12", "track:" + One};
+    const auto next = [&](const std::set<std::string> &applied) {
+        return nextBaseline(&in.previous, in.now, in.playlists, 200, offered, applied, {}, stickRelative, lowerKey);
+    };
+    const RekordboxBaseline open = next({});
+    assert(open.findTrack(One) && open.findPlaylist(12) && (open.findPlaylist(12)->members == Members{Two, One}));
+    const RekordboxBaseline removed = next({"track:" + One});
+    assert(!removed.findTrack(One) && removed.findPlaylist(12) && removed.findPlaylist(12)->members == Members{Two});
+    std::cout << "a deleted playlist left open keeps its tracks in the record (#570) OK\n";
 }
 
 // #99: rekordbox gave "Warmup"'s id 12 to a new playlist, "Fresh",
@@ -986,6 +1009,7 @@ int main()
     testLookups();
     testItemKeys();
     testNextBaseline();
+    testDeletedPlaylistLeftOpen();
     testKeepMemberOrder();
     testKeepOrder();
     testKeepValueDeclined();

@@ -1317,8 +1317,13 @@ void keepPlaylist(RekordboxBaseline &next, const RekordboxBaseline *previous, st
     });
     if (it == next.playlists.end()) {
         if (before) {
+            // With its tracks, or the next plan takes Engine's copy for one
+            // that was changed there. Not those this save removed: tracks
+            // are kept before playlists, so next has the others.
             BaselinePlaylist restored = *before;
-            restored.members.clear();
+            std::erase_if(restored.members, [&](const std::string &member) {
+                return previous->findTrack(member) != nullptr && next.findTrack(member) == nullptr;
+            });
             next.playlists.push_back(std::move(restored));
         }
         return;
