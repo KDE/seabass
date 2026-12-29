@@ -3852,6 +3852,13 @@ add_executable(windows_drive_acceptance_test tests/windows_drive_acceptance_test
 target_include_directories(windows_drive_acceptance_test PRIVATE src)
 add_test(NAME windows_drive_acceptance_test COMMAND windows_drive_acceptance_test)
 
+# What the elevated Windows format script compares before it wipes, and
+# what its answers mean. Where there is a PowerShell, the script also runs,
+# with every disk command replaced by a stand-in.
+add_executable(windows_format_script_test tests/windows_format_script_test.cpp)
+target_include_directories(windows_format_script_test PRIVATE src)
+add_test(NAME windows_format_script_test COMMAND windows_format_script_test)
+
 add_executable(format_usb_stick_test
     tests/format_usb_stick_test.cpp
 )

@@ -367,6 +367,39 @@ void checkHalfFormatted()
         }
         assert(runs == (started ? 1 : 2));
     }
+    // #630: swapped while the permission prompt was open. The format changed
+    // nothing and says so; the page lists the drive that is there now, drops
+    // the pick, and the message stays.
+    {
+        static std::atomic<bool> swapped{false};
+        swapped = false;
+        seabass::infrastructure::media::setStandInSticksForTesting([]() {
+            DetectedStick disk;
+            disk.devicePath = "/dev/cutdisk1";
+            disk.wholeDiskPath = "/dev/cutdisk";
+            disk.label = swapped ? "OTHER" : "CUT";
+            disk.capacityBytes = 32ull << 30;
+            disk.identity.label = disk.label;
+            disk.identity.filesystemUuid = swapped ? "OTHER-0002" : "CUT-0001";
+            disk.identity.capacityBytes = disk.capacityBytes;
+            return std::vector<DetectedStick>{disk};
+        });
+        FormatUsbController::setFormatTaskForTesting([] {
+            swapped = true;
+            seabass::gui::FormatUsbTaskResult result;
+            result.errorMessage = QStringLiteral("Nothing was formatted: not the one you chose");
+            return result;
+        });
+        FormatUsbController controller;
+        int wentAway = 0;
+        QObject::connect(&controller, &FormatUsbController::chosenDriveWentAway, [&wentAway] { ++wentAway; });
+        assert(waitUntil([&] { return !controller.disks().isEmpty(); }));
+        controller.chooseDrive(QStringLiteral("/dev/cutdisk"));
+        controller.format(QStringLiteral("/dev/cutdisk"), QStringLiteral("fat32"), QStringLiteral("CUT"));
+        assert(waitUntil([&] { return wentAway > 0; }) && "the drives are listed again after the refusal");
+        assert(controller.disks().first().toMap().value("label").toString() == QStringLiteral("OTHER"));
+        assert(controller.errorMessage() == QStringLiteral("Nothing was formatted: not the one you chose"));
+    }
     FormatUsbController::setFormatTaskForTesting({});
     seabass::infrastructure::media::setStandInSticksForTesting({});
     std::cout << "format page: a format cut once begun says half formatted, pick again OK\n";

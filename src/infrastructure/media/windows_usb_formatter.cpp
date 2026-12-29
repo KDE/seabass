@@ -23,6 +23,7 @@
 #include <sstream>
 #include <string>
 
+#include "infrastructure/media/windows_format_script.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 namespace seabass::infrastructure::media
@@ -47,22 +48,6 @@ std::optional<int> parseDiskNumber(const std::string &wholeDiskPath)
         return std::nullopt;
     }
     return std::stoi(digits);
-}
-
-// Escapes a string for embedding inside a single-quoted PowerShell string
-// literal -- PowerShell's own escaping rule for that quoting style is
-// simply doubling any embedded single quote.
-std::string escapePowerShellSingleQuoted(const std::string &s)
-{
-    std::string escaped;
-    escaped.reserve(s.size());
-    for (char c : s) {
-        if (c == '\'') {
-            escaped.push_back('\'');
-        }
-        escaped.push_back(c);
-    }
-    return escaped;
 }
 
 // Under the user's temp directory, whose path carries the user's name:
@@ -98,13 +83,13 @@ std::optional<std::uint64_t> WindowsUsbFormatter::maxSizeFor(domain::UsbFilesyst
     return std::nullopt;
 }
 
-bool WindowsUsbFormatter::format(const std::string &wholeDiskPath, domain::UsbFilesystem fsType,
+bool WindowsUsbFormatter::format(const application::DiskToFormat &disk, domain::UsbFilesystem fsType,
                                   const std::string &volumeLabel, std::string &errorMessage,
                                   application::FormatState &state, application::ProgressReporter &progress)
 {
-    auto diskNumber = parseDiskNumber(wholeDiskPath);
+    auto diskNumber = parseDiskNumber(disk.wholeDiskPath);
     if (!diskNumber) {
-        errorMessage = "Internal error: not a recognized Windows physical drive path (" + wholeDiskPath + ")";
+        errorMessage = "Internal error: not a recognized Windows physical drive path (" + disk.wholeDiskPath + ")";
         return false;
     }
 
@@ -112,51 +97,13 @@ bool WindowsUsbFormatter::format(const std::string &wholeDiskPath, domain::UsbFi
 
     const std::filesystem::path scriptPath = tempFilePath(".ps1");
     const std::filesystem::path resultPath = tempFilePath(".result.txt");
-    // Inside the script the result path is text in a single-quoted
-    // PowerShell literal; the script itself is written with a UTF-8 byte
-    // order mark so PowerShell reads that text as UTF-8 rather than in
-    // the ANSI code page.
-    const std::string resultPathLiteral = escapePowerShellSingleQuoted(pathToUtf8(resultPath));
-    const std::string fsName = fsType == domain::UsbFilesystem::Fat32 ? "FAT32" : "exFAT";
-
     {
+        // Written with a UTF-8 byte order mark so PowerShell reads the label
+        // and the result path in it as UTF-8 rather than in the ANSI code
+        // page.
         std::ofstream script(scriptPath, std::ios::binary);
-        script << "\xEF\xBB\xBF";
-        script << "$ErrorActionPreference = 'Stop'\n";
-        script << "try {\n";
-        script << "    Clear-Disk -Number " << *diskNumber << " -RemoveData -RemoveOEM -Confirm:$false\n";
-        // Set-Disk, not Initialize-Disk: Clear-Disk removes the
-        // partitions but leaves the disk INITIALIZED (still GPT if it
-        // was GPT before), so Initialize-Disk always fails afterwards
-        // with "the disk has already been initialized" -- discovered by
-        // running this against real hardware, after Clear-Disk had
-        // already destroyed the previous layout. Set-Disk changes the
-        // partition style of an already-initialized disk directly and is
-        // what actually enforces this feature's "always MBR" promise.
-        script << "    Set-Disk -Number " << *diskNumber << " -PartitionStyle MBR\n";
-        // -AssignDriveLetter matters as much as the format itself here.
-        // Without it Windows creates the partition but assigns no drive
-        // letter, so a *successful* format hands the user a stick they
-        // cannot open: it doesn't appear in Explorer, and this app's own
-        // WindowsRemovableMediaLocator can't see it either -- detect()
-        // reports devicePath empty, mounted false, and falls back to the
-        // hardware model ("ASolid USB") instead of the volume label that
-        // was just written. Confirmed on real hardware for both
-        // filesystems; the drive letter had to be assigned by hand
-        // afterwards to make the stick usable again.
-        //
-        // Unlike Linux, there's no separate mount step afterwards that
-        // could recover this (see WindowsRemovableMediaMounter::mount(),
-        // which only confirms a letter Windows already assigned) -- so if
-        // it isn't requested here, nothing else will do it.
-        script << "    $partition = New-Partition -DiskNumber " << *diskNumber
-               << " -UseMaximumSize -AssignDriveLetter\n";
-        script << "    Format-Volume -Partition $partition -FileSystem " << fsName << " -NewFileSystemLabel '"
-               << escapePowerShellSingleQuoted(volumeLabel) << "' -Confirm:$false | Out-Null\n";
-        script << "    Set-Content -Path '" << resultPathLiteral << "' -Value 'OK'\n";
-        script << "} catch {\n";
-        script << "    Set-Content -Path '" << resultPathLiteral << "' -Value ('ERROR: ' + $_.Exception.Message)\n";
-        script << "}\n";
+        script << "\xEF\xBB\xBF"
+               << windowsFormatScript(*diskNumber, disk, fsType, volumeLabel, pathToUtf8(resultPath));
     }
 
     // The wide call, because the script path is in the parameters.
@@ -183,10 +130,14 @@ bool WindowsUsbFormatter::format(const std::string &wholeDiskPath, domain::UsbFi
         return false;
     }
 
-    // The elevated script is running: its first step, Clear-Disk, wipes
-    // the disk, so a failure from here on counts as begun.
+    // The elevated script is running: from here on only its own word that it
+    // stopped before Clear-Disk says that the disk is as it was.
     state = application::FormatState::Begun;
     ::WaitForSingleObject(execInfo.hProcess, INFINITE);
+    DWORD exitCode = 1;
+    if (!::GetExitCodeProcess(execInfo.hProcess, &exitCode)) {
+        exitCode = 1;
+    }
     ::CloseHandle(execInfo.hProcess);
     progress.finish();
     std::filesystem::remove(scriptPath, removeEc);
@@ -197,11 +148,10 @@ bool WindowsUsbFormatter::format(const std::string &wholeDiskPath, domain::UsbFi
     resultFile.close();
     std::filesystem::remove(resultPath, removeEc);
 
-    if (result == "OK") {
-        return true;
-    }
-    errorMessage = result.empty() ? "Formatting failed for an unknown reason (no result reported)." : result;
-    return false;
+    const WindowsFormatOutcome outcome = windowsFormatOutcome(result, exitCode);
+    state = outcome.state;
+    errorMessage = outcome.errorMessage;
+    return outcome.ok;
 }
 
 }  // namespace seabass::infrastructure::media

@@ -61,7 +61,7 @@ class FakeFormatter : public UsbFormatter
 public:
     std::optional<std::uint64_t> fat32Limit;
     bool formatCalled = false;
-    std::string lastWholeDiskPath;
+    DiskToFormat lastDisk;
     UsbFilesystem lastFs = UsbFilesystem::Fat32;
     std::string lastLabel;
     bool formatShouldSucceed = true;
@@ -74,7 +74,7 @@ public:
     {
         return fs == UsbFilesystem::Fat32 ? fat32Limit : std::nullopt;
     }
-    bool format(const std::string &wholeDiskPath, UsbFilesystem fs, const std::string &volumeLabel,
+    bool format(const DiskToFormat &disk, UsbFilesystem fs, const std::string &volumeLabel,
                 std::string &errorMessage, FormatState &state, ProgressReporter &progress) override
     {
         formatCalled = true;
@@ -84,7 +84,7 @@ public:
             errorMessage = "fake refusal at the first step";
             return false;
         }
-        lastWholeDiskPath = wholeDiskPath;
+        lastDisk = disk;
         lastFs = fs;
         lastLabel = volumeLabel;
         progress.start("test", 0);
@@ -227,7 +227,7 @@ int main()
         bool ok =
             useCase.execute("/dev/sdb", locator.disks.front().identity, UsbFilesystem::ExFat, "MYLABEL", error, NullProgressReporter::instance());
         assert(ok);
-        assert(formatter.lastWholeDiskPath == "/dev/sdb");
+        assert(formatter.lastDisk.wholeDiskPath == "/dev/sdb");
         assert(formatter.lastFs == UsbFilesystem::ExFat);
         assert(formatter.lastLabel == "MYLABEL");
         std::cout << "case 5 (successful format passes exact args) OK\n";
@@ -352,6 +352,38 @@ int main()
                                NullProgressReporter::instance()));
         assert(formatter.formatCalled);
         std::cout << "case 11 (the stick that is still the stick is formatted) OK\n";
+    }
+
+    // The formatter is told who the disk is, not only where: on Windows it
+    // compares again after the permission prompt (#630). Of a stick with two
+    // partitions, the filesystem that was compared is the one handed on.
+    {
+        FakeLocator locator;
+        auto first = makeKnownDisk("/dev/sdb", 32ULL * 1024 * 1024 * 1024, "BOOT", "AAAA1111");
+        first.identity.hardwareSerial = "SER1";
+        auto second = makeKnownDisk("/dev/sdb", 32ULL * 1024 * 1024 * 1024, "DATA", "BBBB2222");
+        second.identity.hardwareSerial = "SER1";
+        locator.disks = {first, second};
+        FakeMounter mounter;
+        FakeFormatter formatter;
+        FormatUsbStick useCase(locator, mounter, formatter);
+
+        std::string error;
+        assert(useCase.execute("/dev/sdb", second.identity, UsbFilesystem::ExFat, "LABEL", error,
+                               NullProgressReporter::instance()));
+        assert(formatter.lastDisk.hardwareSerial == "SER1");
+        assert(formatter.lastDisk.filesystemUuid == "BBBB2222");
+        assert(formatter.lastDisk.capacityBytes == 32ULL * 1024 * 1024 * 1024);
+        assert(!formatter.lastDisk.hasNoPartitions);
+
+        auto blank = makeDisk("/dev/sdb", 16ULL * 1024 * 1024 * 1024);
+        blank.hasNoFilesystem = true;
+        locator.disks = {blank};
+        assert(useCase.execute("/dev/sdb", blank.identity, UsbFilesystem::ExFat, "LABEL", error,
+                               NullProgressReporter::instance()));
+        assert(formatter.lastDisk.hardwareSerial.empty());
+        assert(formatter.lastDisk.hasNoPartitions && "a blank drive has to be blank still when it is wiped");
+        std::cout << "case 11b (the formatter is told who the disk is) OK\n";
     }
 
     // One disk, two partitions: every locator reports it twice under one

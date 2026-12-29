@@ -336,7 +336,10 @@ void FormatUsbController::applyDisks(const std::vector<application::DetectedStic
         // Through the error channel on purpose: the page paints
         // statusMessage in the success colour, and "something else is in
         // that port now" is the opposite of a success.
-        setErrorMessage(QStringLiteral("The drive you picked is no longer there, so nothing is selected."));
+        // A format that just failed for it has said more, and stays.
+        if (m_errorMessage.isEmpty() || m_errorMessage != m_formatError) {
+            setErrorMessage(QStringLiteral("The drive you picked is no longer there, so nothing is selected."));
+        }
         emit chosenDriveWentAway();
     }
 }
@@ -479,8 +482,14 @@ void FormatUsbController::onFormatFinished()
         return;
     }
     if (!result.errorMessage.isEmpty()) {
+        m_formatError = result.errorMessage;
         setErrorMessage(result.errorMessage);
         emit actionFeedback(result.errorMessage, true);
+        // A drive that came or went during the format was not listed
+        // (refresh() waits while busy), and the message may ask to pick the
+        // drive again (#630).
+        m_disksAsk.dropOlder();
+        refresh();
         return;
     }
     // Nothing of the half-restored library is left to finish (#232).

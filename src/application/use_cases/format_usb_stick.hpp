@@ -76,6 +76,11 @@ public:
                 target = &disk;
             }
             if (sameDrive(chosen, disk.identity, disk.capacityBytes)) {
+                // This entry stands for the disk from here on: its
+                // filesystem UUID is the one that was compared.
+                if (!isTheDriveThatWasChosen) {
+                    target = &disk;
+                }
                 isTheDriveThatWasChosen = true;
             }
         }
@@ -119,7 +124,14 @@ public:
         // The formatter says when it reaches a step that changes the disk;
         // a failure after that may leave the drive half formatted (#232),
         // and the caller says so and makes the drive be picked again.
-        if (!m_formatter.format(wholeDiskPath, fs, volumeLabel, errorMessage, m_formatState, progress)) {
+        DiskToFormat diskToFormat;
+        diskToFormat.wholeDiskPath = wholeDiskPath;
+        diskToFormat.hardwareSerial =
+            target->identity.hardwareSerial.empty() ? chosen.hardwareSerial : target->identity.hardwareSerial;
+        diskToFormat.filesystemUuid = target->identity.filesystemUuid;
+        diskToFormat.capacityBytes = target->capacityBytes;
+        diskToFormat.hasNoPartitions = target->hasNoFilesystem;
+        if (!m_formatter.format(diskToFormat, fs, volumeLabel, errorMessage, m_formatState, progress)) {
             // Known gone only when the system no longer lists the disk at
             // all; a disk still listed may have failed for any reason.
             m_driveGone = true;

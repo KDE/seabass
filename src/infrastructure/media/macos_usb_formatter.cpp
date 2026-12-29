@@ -19,10 +19,11 @@ std::optional<std::uint64_t> MacUsbFormatter::maxSizeFor(domain::UsbFilesystem) 
     return std::nullopt;
 }
 
-bool MacUsbFormatter::format(const std::string &wholeDiskPath, domain::UsbFilesystem fsType,
+bool MacUsbFormatter::format(const application::DiskToFormat &disk, domain::UsbFilesystem fsType,
                              const std::string &volumeLabel, std::string &errorMessage,
                              application::FormatState &state, application::ProgressReporter &progress)
 {
+    const std::string &wholeDiskPath = disk.wholeDiskPath;
     // FormatUsbStick has already matched wholeDiskPath against a fresh
     // detect(). This checks again, against the drive itself, that it is a
     // whole removable disk: eraseDisk on anything else destroys data this
