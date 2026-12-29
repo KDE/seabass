@@ -238,14 +238,17 @@ public:
     // path is a playlist of other titles is left alone, which
     // stagedWithNote says; without them, and the libraries holding two
     // that read the same, the edit is refused (#324).
+    // A track staged to leave the playlist already is left as it is: that
+    // removal may be half of a move, and a plain one in its place would
+    // outlive the move taken back.
     Q_INVOKABLE bool removeFromPlaylist(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
                                         const QString &filePath, const QString &title, const QStringList &titles = {});
     // The same for several tracks ({filePath, title} each): one look at the
     // stick, and staged together or not at all (#564).
     // Of a track that is staged into `playlist` the add is taken back, of a
     // move the whole move (movesTakenBack): a removal beside it would leave
-    // the track in neither playlist. It is taken out as well only where the
-    // stick has it there.
+    // the track in neither playlist. It is taken out as well only when the
+    // library shown has it there.
     Q_INVOKABLE bool removeTracksFromPlaylist(const QString &rekordboxPath, const QString &enginePath,
                                               const QString &playlist, const QVariantList &tracks,
                                               const QStringList &titles = {});
@@ -298,7 +301,8 @@ public:
     // would leave the track in neither playlist. (keepInPlaylist() takes
     // back the removal alone, and the track is in both.)
     Q_INVOKABLE void keepOutOfPlaylist(const QString &playlist, const QString &filePath);
-    // The same for several tracks ({filePath, title} each), told once.
+    // The same for several tracks ({filePath, title} each), told once, and
+    // movesTakenBack where some were moves.
     Q_INVOKABLE void keepTracksOutOfPlaylist(const QString &playlist, const QVariantList &tracks);
     // The staged add into `playlist` is half of a move: keepOutOfPlaylist()
     // also keeps the track where it was.
@@ -311,6 +315,7 @@ public:
                                     const QString &filePath, const QString &title, int toIndex,
                                     const QStringList &titles = {});
     Q_INVOKABLE void keepPositionInPlaylist(const QString &playlist, const QString &filePath);
+    Q_INVOKABLE void keepPositionsInPlaylist(const QString &playlist, const QVariantList &tracks);
     Q_INVOKABLE bool isMoveStaged(const QString &playlist, const QString &filePath) const;
     // Tracks staged into `playlist` less those staged out of it: what its
     // count becomes at Save.
@@ -319,6 +324,7 @@ public:
     Q_INVOKABLE bool isPlaylistEdited(const QString &playlist) const;
     Q_INVOKABLE void keepPlaylist(const QString &playlist);
     Q_INVOKABLE void keepInPlaylist(const QString &playlist, const QString &filePath);
+    Q_INVOKABLE void keepTracksInPlaylist(const QString &playlist, const QVariantList &tracks);
     Q_INVOKABLE bool isPlaylistStaged(const QString &playlist) const;
     Q_INVOKABLE bool isRemovalStaged(const QString &playlist, const QString &filePath) const;
     // Save takes the track out of `playlist` in the library shown: its
@@ -784,8 +790,13 @@ private:
     // The ids of the staged adds of these files into `playlist`, by file.
     std::map<QString, QString> addsStagedInto(const QString &playlist, const PlaylistTracks &tracks) const;
     // These taken back in one step with the removals that belong to them.
-    // Whether one of them was a move.
-    bool takeBackAdds(const std::map<QString, QString> &adds);
+    // How many of them were moves.
+    std::size_t takeBackAdds(const std::map<QString, QString> &adds);
+    // Those of `ids` that are staged taken back in one step, told once.
+    void takeBackStaged(const QStringList &ids);
+    // `tracks` less those staged out of `playlist` and not added to it
+    // again since.
+    PlaylistTracks withoutLeaving(const QString &playlist, const PlaylistTracks &tracks) const;
     // `tracks` without those `refusal` has a reason against. Asked for by
     // the page, one such refuses them all: the reason is the error, with
     // "none is <done>" for several, and nothing is returned. Kept ones made
@@ -1091,6 +1102,8 @@ private:
     bool addedSince(const Edit &removal) const;
     // Reaches the library shown (any, when the page has not said which).
     bool reachesShown(const Edit &edit) const;
+    // The files of those that are staged, in that order.
+    QVariantMap filesByPlaylist(const std::vector<Edit> &edits) const;
     // Every rename staged: its change id, the name Browse lists the
     // playlist by, the new path, and the path on the stick: `from`, unless
     // another playlist has that path (domain::PlaylistNames).

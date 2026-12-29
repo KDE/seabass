@@ -283,6 +283,12 @@ QString trackEditUnknown(const QString &playlist, const OnlyPlaylist &only)
         .arg(playlist);
 }
 
+QString movesStayText(const QString &playlist, std::size_t moves)
+{
+    return moves == 1 ? QStringLiteral("What was to move to \"%1\" stays where it is.").arg(playlist)
+                      : QStringLiteral("%1 tracks that were to move to \"%2\" stay where they are.").arg(moves).arg(playlist);
+}
+
 // The tracks of `playlist` in every library on the stick, and what
 // deleting them comes to. From the catalogs as Browse has them (the cache
 // LibraryCatalogCache keeps, at its tracks-and-playlists stage), so a
@@ -3203,7 +3209,10 @@ void PlaylistEditController::keepOutOfPlaylist(const QString &playlist, const QS
 
 void PlaylistEditController::keepTracksOutOfPlaylist(const QString &playlist, const QVariantList &tracks)
 {
-    takeBackAdds(addsStagedInto(playlist, tracksOf(tracks)));
+    const std::size_t moves = takeBackAdds(addsStagedInto(playlist, tracksOf(tracks)));
+    if (moves > 0 && !m_replaying) {
+        emit movesTakenBack(movesStayText(playlist, moves));
+    }
     takeBackUnneededCreate(playlist);
 }
 
@@ -3221,34 +3230,72 @@ std::map<QString, QString> PlaylistEditController::addsStagedInto(const QString 
     return adds;
 }
 
-bool PlaylistEditController::takeBackAdds(const std::map<QString, QString> &adds)
+std::size_t PlaylistEditController::takeBackAdds(const std::map<QString, QString> &adds)
 {
-    if (adds.empty()) {
-        return false;
-    }
     QStringList ids;
     for (const auto &[file, id] : adds) {
         ids << id;
     }
-    bool moved = false;
+    std::set<QString> moved;
     for (const auto &[id, request] : m_requests) {
         const auto add = request.moveTo.isEmpty() ? adds.end() : adds.find(request.file);
         if (add != adds.end() && m_staged.count(id) > 0
             && add->second == AddToPlaylistChange::idFor(request.moveTo.toStdString(), request.file.toStdString())) {
             ids << id;
-            moved = true;
+            moved.insert(request.file);
         }
     }
+    takeBackStaged(ids);
+    return moved.size();
+}
+
+void PlaylistEditController::takeBackStaged(const QStringList &ids)
+{
+    QStringList staged;
     for (const QString &id : ids) {
-        m_staged.erase(id);
+        if (m_staged.erase(id) > 0) {
+            staged << id;
+        }
+    }
+    if (staged.isEmpty()) {
+        return;
     }
     if (m_session) {
-        m_session->unstageAll(ids);
+        m_session->unstageAll(staged);
     }
     forgetUnstagedNewPlaylists();
     ++m_pendingRevision;
     emit pendingChanged();
-    return moved;
+}
+
+PlaylistEditController::PlaylistTracks PlaylistEditController::withoutLeaving(const QString &playlist,
+                                                                              const PlaylistTracks &tracks) const
+{
+    // The last removal of each file and its last add, looked up once for
+    // all the tracks.
+    const QStringList names = namesOf(playlist);
+    const auto last = [&](const std::vector<Edit> &edits) {
+        std::map<QString, std::uint64_t> sequences;
+        for (const Edit &e : edits) {
+            if (names.contains(e.playlist) && m_staged.count(e.id) > 0) {
+                std::uint64_t &sequence = sequences[e.file];
+                sequence = std::max(sequence, e.sequence);
+            }
+        }
+        return sequences;
+    };
+    const std::map<QString, std::uint64_t> out = last(m_removals);
+    PlaylistTracks staying = tracks;
+    if (out.empty()) {
+        return staying;
+    }
+    const std::map<QString, std::uint64_t> in = last(m_additions);
+    std::erase_if(staying, [&](const PlaylistTrack &track) {
+        const auto leaves = out.find(track.filePath);
+        const auto again = in.find(track.filePath);
+        return leaves != out.end() && (again == in.end() || again->second < leaves->second);
+    });
+    return staying;
 }
 
 bool PlaylistEditController::isMovedInto(const QString &playlist, const QString &filePath) const
@@ -3280,28 +3327,27 @@ void PlaylistEditController::takeBackUnneededCreate(const QString &playlist)
 
 QVariantMap PlaylistEditController::pendingAdditions() const
 {
-    QVariantMap additions;
-    for (const Edit &a : m_additions) {
-        if (m_staged.count(a.id) > 0) {
-            QStringList files = additions.value(a.playlist).toStringList();
-            files << a.file;
-            additions[a.playlist] = files;
-        }
-    }
-    return additions;
+    return filesByPlaylist(m_additions);
 }
 
 QVariantMap PlaylistEditController::pendingRemovals() const
 {
-    QVariantMap removals;
-    for (const Edit &r : m_removals) {
-        if (m_staged.count(r.id) > 0) {
-            QStringList files = removals.value(r.playlist).toStringList();
-            files << r.file;
-            removals[r.playlist] = files;
+    return filesByPlaylist(m_removals);
+}
+
+QVariantMap PlaylistEditController::filesByPlaylist(const std::vector<Edit> &edits) const
+{
+    std::map<QString, QStringList> files;
+    for (const Edit &e : edits) {
+        if (m_staged.count(e.id) > 0) {
+            files[e.playlist] << e.file;
         }
     }
-    return removals;
+    QVariantMap byPlaylist;
+    for (const auto &[playlist, some] : files) {
+        byPlaylist.insert(playlist, some);
+    }
+    return byPlaylist;
 }
 
 bool PlaylistEditController::reachesShown(const Edit &edit) const
@@ -3457,6 +3503,18 @@ void PlaylistEditController::keepPositionInPlaylist(const QString &playlist, con
     for (const QString &name : namesOf(playlist)) {
         unstage(MoveInPlaylistChange::idFor(name.toStdString(), filePath.toStdString()));
     }
+}
+
+void PlaylistEditController::keepPositionsInPlaylist(const QString &playlist, const QVariantList &tracks)
+{
+    const PlaylistTracks kept = tracksOf(tracks);
+    QStringList ids;
+    for (const QString &name : namesOf(playlist)) {
+        for (const PlaylistTrack &track : kept) {
+            ids << MoveInPlaylistChange::idFor(name.toStdString(), track.filePath.toStdString());
+        }
+    }
+    takeBackStaged(ids);
 }
 
 bool PlaylistEditController::isMoveStaged(const QString &playlist, const QString &filePath) const
@@ -4099,14 +4157,22 @@ bool PlaylistEditController::requestRemoval(const QString &rekordboxPath, const 
         return false;
     }
     const std::optional<domain::PlaylistPath> path = stickTitlesOf(playlist, titles);
+    const std::string onStickAs = stickPathOf(playlist).toStdString();
+    // Taken back before this one's turn, by the same key pressed twice: what
+    // was only staged to be added has nothing more to be taken out.
+    const std::map<QString, QString> addsAsked = addsStagedInto(playlist, tracks);
     const auto stage = [=, this](const PlaylistWhereabouts &where) {
         if (const QString refusal = going(); !refusal.isEmpty()) {
             setErrorMessage(refusal);
             return;
         }
-        const std::map<QString, QString> adds = addsStagedInto(playlist, tracks);
-        PlaylistTracks onStick = tracks;
-        if (!adds.empty()) {
+        PlaylistTracks onStick = withoutLeaving(playlist, tracks);
+        if (onStick.empty()) {
+            m_replayNothingNeeded = true;
+            return;
+        }
+        const std::map<QString, QString> adds = addsStagedInto(playlist, onStick);
+        if (!adds.empty() || !addsAsked.empty()) {
             std::set<std::string> there;
             if (!where.having.isEmpty()) {
                 if (!where.tracks) {
@@ -4120,16 +4186,31 @@ bool PlaylistEditController::requestRemoval(const QString &rekordboxPath, const 
                                         .arg(playlist));
                     return;
                 }
+                // As the list shows it: in another library alone, the person
+                // sees only the add, and only that is taken back.
+                const std::string library = shown.toStdString();
+                const auto listedThere = [&](const domain::Track &row) {
+                    return row.format == library
+                        && std::any_of(row.playlists.begin(), row.playlists.end(), [&](const auto &membership) {
+                               return membership.name == onStickAs;  // path-ok: removalFrom refuses two of this path
+                           });
+                };
                 const domain::PlaylistTracksDeletion &plan = where.tracks->plan;
                 for (const auto *some : {&plan.going, &plan.staying, &plan.unsure}) {
                     for (const domain::TrackInNoPlaylist &track : *some) {
-                        there.insert(application::normalizedPathKey(track.filePath));
+                        if (library.empty() || std::any_of(track.rows.begin(), track.rows.end(), listedThere)) {
+                            there.insert(application::normalizedPathKey(track.filePath));
+                        }
                     }
                 }
             }
+            // One added again after it was staged out leaves by that removal
+            // once the add is gone.
             std::erase_if(onStick, [&](const PlaylistTrack &track) {
-                return adds.count(track.filePath) > 0
-                    && there.count(application::normalizedPathKey(track.filePath.toStdString())) == 0;
+                const bool wasAdded = adds.count(track.filePath) > 0 || addsAsked.count(track.filePath) > 0;
+                return wasAdded
+                    && (isRemovalStaged(playlist, track.filePath)
+                        || there.count(application::normalizedPathKey(track.filePath.toStdString())) == 0);
             });
         }
         if (!onStick.empty()) {
@@ -4147,17 +4228,17 @@ bool PlaylistEditController::requestRemoval(const QString &rekordboxPath, const 
             }
             sayOthersStay(playlist, out->only.others, onStick.size());
         }
-        if (takeBackAdds(adds) && !m_replaying) {
-            emit movesTakenBack(QStringLiteral("What was to move to \"%1\" stays where it is.").arg(playlist));
+        if (const std::size_t moves = takeBackAdds(adds); moves > 0 && !m_replaying) {
+            emit movesTakenBack(movesStayText(playlist, moves));
         }
         takeBackUnneededCreate(playlist);
     };
     // What it holds on the stick is only read where that matters: every
     // catalog is read for it.
-    if (addsStagedInto(playlist, tracks).empty()) {
-        lookUp(rekordboxPath, enginePath, stickPathOf(playlist).toStdString(), stage);
+    if (addsAsked.empty()) {
+        lookUp(rekordboxPath, enginePath, onStickAs, stage);
     } else {
-        lookUpWithTracks(rekordboxPath, enginePath, stickPathOf(playlist).toStdString(), path, stage);
+        lookUpWithTracks(rekordboxPath, enginePath, onStickAs, path, stage);
     }
     return true;
 }
@@ -5754,7 +5835,7 @@ QString PlaylistEditController::takeBackMovesInto(const QString &playlist)
     }
     m_session->unstageAll(ids);
     forgetUnstagedNewPlaylists();
-    const QString said = QStringLiteral("What was to move to \"%1\" stays where it is.").arg(playlist);
+    const QString said = movesStayText(playlist, 1);
     if (m_replaying) {
         for (qsizetype i = 0; i < ids.size(); ++i) {
             m_replayRefusals << said;
@@ -5788,6 +5869,18 @@ void PlaylistEditController::keepInPlaylist(const QString &playlist, const QStri
     for (const QString &name : namesOf(playlist)) {
         unstage(RemoveFromPlaylistChange::idFor(name.toStdString(), filePath.toStdString()));
     }
+}
+
+void PlaylistEditController::keepTracksInPlaylist(const QString &playlist, const QVariantList &tracks)
+{
+    const PlaylistTracks kept = tracksOf(tracks);
+    QStringList ids;
+    for (const QString &name : namesOf(playlist)) {
+        for (const PlaylistTrack &track : kept) {
+            ids << RemoveFromPlaylistChange::idFor(name.toStdString(), track.filePath.toStdString());
+        }
+    }
+    takeBackStaged(ids);
 }
 
 bool PlaylistEditController::isPlaylistStaged(const QString &playlist) const
