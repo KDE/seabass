@@ -2193,9 +2193,17 @@ MovedPlaylistsNow movedPlaylistsNow(const QString &pioneerRoot, const QString &e
                                : f == "rekordbox" ? std::filesystem::exists(pathFromUtf8(exportPdbOf(pioneer)))
                                                   : infrastructure::onelibrary::OneLibraryCueWriter::existsFor(pioneer);
             if (there) {
-                catalogs.push_back({format, LibraryCatalogCache::instance().tracksFor(
-                                                format, f == "engine" ? engine : pioneer, LibraryCatalogCache::Detail::Tracks,
-                                                application::NullProgressReporter::instance(), cancel)});
+                const std::string &path = f == "engine" ? engine : pioneer;
+                auto read = LibraryCatalogCache::instance().stagedTracksFor(
+                    format, path, LibraryCatalogCache::Detail::Tracks, application::NullProgressReporter::instance(), cancel);
+                // Engine's songs without their playlists: every playlist
+                // would look empty there, and none moved (#647).
+                if (!read.enginePlaylistsUnread.empty()) {
+                    LibraryCatalogCache::instance().invalidate(format, path);
+                    now.unknown = true;
+                    return now;
+                }
+                catalogs.push_back({format, std::move(read.tracks)});
             }
         }
         // Folded as the check folds them.

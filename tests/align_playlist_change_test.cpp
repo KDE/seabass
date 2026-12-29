@@ -65,6 +65,7 @@
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "scratch_path.hpp"
+#include "unread_engine_playlists_fixture.hpp"
 
 // After the project's headers: sqlcipher_dyn.hpp (through the OneLibrary
 // writer) declares names sqlite3.h defines as macros.
@@ -3850,6 +3851,44 @@ int movedInSomeLibraries(const fs::path &pdbFixtures, const fs::path &olFixture)
             check(result.notes.join(QLatin1Char('|')).contains(QStringLiteral("\"Crate\" is not in the same folder in every library any more")),
                   "moved before Save: and why: " + result.notes.join(QLatin1Char('|')).toStdString());
             check(!s.engineHas("Crate"), "moved before Save: no second Crate");
+            fs::remove_all(s.root);
+        }
+        // Moved like that, and at Save the songs in Engine's playlists do not
+        // read (#647): it cannot tell, so the row waits. Every playlist of
+        // Engine's looked empty, and none moved.
+        {
+            CrateStick s(asks, "apart_unread_at_save");
+            s.engineHolds("Crate", {A02});
+            const auto row = s.followFrom({"Crate"}, "rekordbox");
+            s.moveInEngine("Crate", "F");
+            const auto now = [&s] {
+                return movedPlaylistsNow(pathToQString(s.pioneer), pathToQString(s.engine), application::CancellationToken{});
+            };
+            const auto held = [&](const MovedPlaylistsNow &found) {
+                return heldBackFromFollowing(PairedPlaylists::read(pathToQString(s.pioneer), pathToQString(s.engine)), "Crate",
+                                             [&]() -> const MovedPlaylistsNow & { return found; });
+            };
+            testing::UnreadEnginePlaylists damage(pathToUtf8(s.engine / "Database2" / "m.db"));
+            const MovedPlaylistsNow unread = now();
+            check(unread.unknown && unread.moved.empty() && unread.apart.empty(), "unread at Save: it cannot tell what was moved");
+            check(held(unread).contains(QStringLiteral("could not check whether")),
+                  "unread at Save: the row is held: " + held(unread).toStdString());
+            // The row itself, as the save calls it.
+            check(row != nullptr, "unread at Save: Crate's row was there");
+            if (row) {
+                application::CancellationToken token;
+                SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, pathToQString(s.engine));
+                row->beforeSave(ctx);
+                const ChangeOutcome outcome = row->apply(ctx);
+                check(outcome.ok && outcome.leftAlone && outcome.reason == LeftAloneReason::ChangedSinceStaged,
+                      "unread at Save: the row is left alone: " + outcome.error.toStdString());
+                check(ctx.summaryNotes().join(QLatin1Char('|')).contains(QStringLiteral("could not check whether")),
+                      "unread at Save: and the summary says why: " + ctx.summaryNotes().join(QLatin1Char('|')).toStdString());
+            }
+            // Read again, not kept.
+            damage.putBack();
+            const MovedPlaylistsNow read = now();
+            check(!read.unknown && read.moved.size() == 1, "unread at Save: told as moved once they read");
             fs::remove_all(s.root);
         }
         // Only the id says it is the paired one, as with a new Engine
