@@ -103,8 +103,8 @@ public:
     Slot present(std::uint32_t type, std::size_t idAt, std::uint32_t id) const
     {
         const std::size_t page = lastPage(type);
-        const std::uint32_t slots = get(page + 24, 3) & 0x1fff;
-        for (std::uint32_t i = 0; i < slots; ++i) {
+        const std::uint32_t places = get(page + 24, 3) & 0x1fff;
+        for (std::uint32_t i = 0; i < places; ++i) {
             const Slot slot = slotOf(page, i);
             if ((get(slot.presentAt, 2) >> slot.bit & 1) && get(slot.row + idAt) == id) {
                 return slot;
@@ -170,13 +170,13 @@ private:
     {
         const std::size_t page = lastPage(type);
         const std::uint32_t counts = get(page + 24, 3);
-        const std::uint32_t slots = counts & 0x1fff;
+        const std::uint32_t places = counts & 0x1fff;
         const std::uint32_t offset = (get(page + 30, 2) + 3) & ~3u;
-        assert(40 + offset + row.size() + (slots / 16 + 1) * 36 <= pageLength() && "the page is full: addPage()");
-        const std::size_t groupEnd = page + pageLength() - (slots / 16) * 36;
-        put(groupEnd - 6 - 2 * (slots % 16), offset, 2);
-        put(groupEnd - 4, get(groupEnd - 4, 2) | 1u << (slots % 16), 2);
-        put(page + 24, (slots + 1) | ((counts >> 13) + 1) << 13, 3);
+        assert(40 + offset + row.size() + (places / 16 + 1) * 36 <= pageLength() && "the page is full: addPage()");
+        const std::size_t groupEnd = page + pageLength() - (places / 16) * 36;
+        put(groupEnd - 6 - 2 * (places % 16), offset, 2);
+        put(groupEnd - 4, get(groupEnd - 4, 2) | 1u << (places % 16), 2);
+        put(page + 24, (places + 1) | ((counts >> 13) + 1) << 13, 3);
         put(page + 30, offset + static_cast<std::uint32_t>(row.size()), 2);
         bytes.replace(page + 40 + offset, row.size(), row);
         return page + 40 + offset;

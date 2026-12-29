@@ -97,6 +97,11 @@
 //     back, each choice stages once, a refused tick stays unticked, a save
 //     writes what is counted, and what a cancelled one did not reach stays
 //     ticked and staged (testTickIsStaging; argv[2] "tick").
+// 28. #369, #570: My Tags by the same rules: one that takes tracks or a
+//     playlist out of Engine is not one of the safe ones, nor is the question
+//     about the whole folder answered with them (testMyTagsAsTheAppRuns); and
+//     on a stick, one ticked, one not and one left out, saved
+//     (testMyTagsSaved; argv[2] "mytags" runs both).
 // The other cases stage by hand (setStageByHandForTesting).
 //
 // argv[1]: tests/fixtures/anonymized_library.
@@ -135,6 +140,7 @@
 #include "engine_change_fixture.hpp"
 #include "engine_rates_fixture.hpp"
 #include "leave_out_unticked.hpp"
+#include "mytag_fixture.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/save_loop.hpp"
@@ -5309,10 +5315,17 @@ void testOpenGenreQuestionLetsTheRecordMoveOn(const fs::path &fixture)
         auto unsure = *record;
         unsure.authorUnknown = true;
         testing::plantBaseline(stick, unsure);
+        // The My Tags are open too (#369): their list does not read.
+        const fs::path marks = seabass::infrastructure::paths::stickEngineMyTags(root);
+        fs::create_directories(marks.parent_path());
+        std::ofstream(marks, std::ios::binary) << "something else\n";
         seabass::gui::LibraryCatalogCache::instance().invalidateEveryCatalogOn(testing::stickRootOf(stick));
         RekordboxExportSyncController controller;
         analyze(controller, stick);
         assert(controller.errorMessage().isEmpty());
+        assert(std::any_of(rowsOf(controller).begin(), rowsOf(controller).end(), [](const Row &row) {
+            return row.section == Section::Conflicts && d::isTagItemKey(row.header.key);
+        }) && "the My Tags are open");
         int asked = -1;
         for (std::size_t i = 0; i < rowsOf(controller).size(); ++i) {
             const Row &row = rowsOf(controller)[i];
@@ -5343,7 +5356,7 @@ void testOpenGenreQuestionLetsTheRecordMoveOn(const fs::path &fixture)
         const auto after = testing::readBaseline(stick);
         assert(after);
         std::cout << "  page save: authorUnknown " << after->authorUnknown << "\n";
-        assert(!after->authorUnknown && "the open genre question leaves nothing open");
+        assert(!after->authorUnknown && "the open genre question and the My Tags leave nothing open");
     }
     std::cout << "case 24 (#368: the genre question left open is nothing to sync; the record moves on to the "
                  "export, and knows who changed what again) OK\n";
@@ -6072,6 +6085,209 @@ public:
     }
 };
 
+// 28.
+void testMyTagsAsTheAppRuns()
+{
+    namespace d = seabass::domain;
+    using Keys = std::set<std::string>;
+    const AsTheAppRuns live;
+    const auto tag = [](const std::string &name, int adds, int takes, std::vector<std::string> needs = {}) {
+        d::TagEdit edit;
+        edit.tag = {"Genre", name};
+        edit.header.key = d::tagItemKey(edit.tag);
+        edit.header.dependsOn = std::move(needs);
+        edit.header.checkedByDefault = true;
+        edit.add.resize(static_cast<std::size_t>(adds));
+        edit.remove.resize(static_cast<std::size_t>(takes));
+        return edit;
+    };
+    const auto keyOf = [](const std::string &name) { return d::tagItemKey({"Genre", name}); };
+    d::TagEdit category;
+    category.category = true;
+    category.tag = {"Genre", {}};
+    category.renamedFrom = d::MyTagName{"Style", {}};
+    category.header.key = d::tagCategoryItemKey("Style");
+    category.header.checkedByDefault = true;
+    d::TagEdit gone = tag("Gone", 0, 0);
+    gone.header.key = d::deletedTagItemKey(gone.tag);
+    gone.deletes = true;
+    gone.tracksInEngine = 3;
+    // Two that swap names, one of them with a track to take out.
+    d::TagEdit left = tag("Left", 1, 0, {category.header.key, keyOf("Right")});
+    left.renamedFrom = d::MyTagName{"Style", "Right"};
+    d::TagEdit right = tag("Right", 0, 1, {category.header.key, keyOf("Left")});
+    right.renamedFrom = d::MyTagName{"Style", "Left"};
+    d::EngineUpdateProposal proposal;
+    proposal.tags = {category, tag("Adds", 2, 0), tag("Both", 1, 1), gone, left, right};
+    // The player lost the whole folder: asked, with the row that makes it again.
+    d::TagEdit whole;
+    whole.header.key = d::TagFolderItemKey;
+    whole.header.checkedByDefault = true;
+    whole.folderOf = {tag("Adds", 2, 0)};
+    d::EngineUpdateConflict question;
+    question.header = whole.header;
+    question.header.conflict = true;
+    question.header.checkedByDefault = false;
+    question.rekordboxChoice.push_back(whole);
+    proposal.conflicts.push_back(question);
+
+    RekordboxExportSyncListModel model;
+    const auto rowAt = [&](const std::string &key, bool conflict = false) {
+        for (std::size_t i = 0; i < model.rows().size(); ++i) {
+            if (model.rows()[i].header.key == key && (model.rows()[i].section == Section::Conflicts) == conflict) {
+                return static_cast<int>(i);
+            }
+        }
+        return -1;
+    };
+    const auto ticked = [&] {
+        Keys keys;
+        for (const Row &row : model.rows()) {
+            if (row.included) {
+                keys.insert(row.header.key);
+            }
+        }
+        return keys;
+    };
+    const auto counted = [&](const char *what) { return model.safeCounts().value(QString::fromLatin1(what)).toInt(); };
+    const auto fresh = [&] { model.setProposal(proposal, "/stick"); };
+
+    fresh();
+    assert(ticked().empty() && "nothing is ticked when the list opens");
+    std::cout << "  My Tags: safe " << counted("safe") << ", removals " << counted("removals") << "\n";
+    assert(counted("safe") == 2 && counted("removals") == 3);
+    assert(model.includeSafe());
+    assert(ticked() == (Keys{category.header.key, keyOf("Adds")}));
+    const int asked = rowAt(d::TagFolderItemKey, true);
+    assert(asked >= 0 && model.rows()[static_cast<std::size_t>(asked)].resolvedSide.isEmpty() && "still a question");
+
+    // By hand: with the folder it is in and the other of the swap, and each
+    // goes with what it needs.
+    fresh();
+    model.setIncluded(rowAt(keyOf("Left")), true);
+    assert(ticked() == (Keys{category.header.key, keyOf("Left"), keyOf("Right")}));
+    model.setIncluded(rowAt(category.header.key), false);
+    assert(ticked().empty());
+    model.setIncluded(rowAt(gone.header.key), true);
+    assert(ticked() == Keys{gone.header.key});
+
+    // Unticked it is offered with the safe ones again; left out it is not.
+    fresh();
+    model.setIncluded(rowAt(keyOf("Adds")), true);
+    model.setIncluded(rowAt(keyOf("Adds")), false);
+    assert(ticked().empty() && counted("left") == 2);
+    assert(model.setKeptOut(rowAt(keyOf("Adds")), true) && counted("safe") == 1);
+    assert(model.includeSafe() && ticked() == Keys{category.header.key});
+    assert(model.setKeptOut(rowAt(keyOf("Adds")), false) && counted("safe") == 2 && counted("left") == 1);
+
+    // The question: rekordbox's side ticks its row, taken back it is open.
+    fresh();
+    assert(model.resolveConflict(rowAt(d::TagFolderItemKey, true), true));
+    const int answer = rowAt(d::TagFolderItemKey);
+    assert(answer >= 0 && model.rows()[static_cast<std::size_t>(answer)].included);
+    assert(model.clearResolution(rowAt(d::TagFolderItemKey, true)));
+    assert(rowAt(d::TagFolderItemKey) < 0 && ticked().empty());
+    std::cout << "case 28 (#369, #570: My Tags that take something out are ticked one by one, and the folder's "
+                 "question stays one) OK\n";
+}
+
+// 28, on a stick: exportExt.pdb of another export, its tags given to two
+// tracks both libraries have.
+void testMyTagsSaved(const fs::path &fixture)
+{
+    namespace d = seabass::domain;
+    const AsTheAppRuns live;
+    const auto stick = testing::makeEngineChangeStick(fixture, "export_sync_my_tags");
+    testing::levelImportCounter(stick);
+    const fs::path rekordbox = stick.pioneer / "rekordbox";
+    // OneLibrary has no tags here, which would be a difference of its own.
+    for (const char *file : {"exportLibrary.db", "exportLibrary.db-wal", "exportLibrary.db-shm"}) {
+        fs::remove(rekordbox / file);
+    }
+    fs::copy_file(fixture / ".." / "mytags" / "export1" / "PIONEER" / "rekordbox" / "exportExt.pdb",
+                  rekordbox / "exportExt.pdb");
+    std::vector<std::uint32_t> tracks;
+    {
+        const std::string root = pathToUtf8(stick.root);
+        const auto keyOf = [&](const d::Track &track) {
+            return seabass::application::normalizedPathKey(
+                seabass::application::stickRelativePathOf(track.filePath, root));
+        };
+        std::map<std::string, int> inEngine;
+        for (const auto &track : seabass::infrastructure::engine::LibdjinteropEngineReader(stick.engineUtf8()).readTracks()) {
+            ++inEngine[keyOf(track)];
+        }
+        const auto all = seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readTracks();
+        std::map<std::string, int> inRekordbox;
+        for (const auto &track : all) {
+            ++inRekordbox[keyOf(track)];
+        }
+        for (const auto &track : all) {
+            const auto id = static_cast<std::uint32_t>(std::stoul(track.sourceId));
+            // 1 to 3 have tags in that file already.
+            if (tracks.size() < 2 && id > 3 && inRekordbox[keyOf(track)] == 1 && inEngine[keyOf(track)] == 1) {
+                tracks.push_back(id);
+            }
+        }
+    }
+    assert(tracks.size() == 2);
+    {
+        testing::ExportExtFile ext(rekordbox / "exportExt.pdb");
+        ext.tagTrack(tracks[0], 2382471205u);  // Ta18x
+        ext.tagTrack(tracks[1], 2382471205u);
+        ext.tagTrack(tracks[0], 1374247041u);  // Ta09x
+        ext.tagTrack(tracks[1], 2226801761u);  // Tag 015
+        ext.save();
+    }
+    const std::string ticked = d::tagItemKey({"Ca01x", "Ta18x"});
+    const std::string unticked = d::tagItemKey({"Ca04xxx", "Ta09x"});
+    const std::string leftOut = d::tagItemKey({"Ca01x", "Tag 015"});
+
+    RekordboxExportSyncController controller;
+    analyze(controller, stick);
+    assert(controller.errorMessage().isEmpty());
+    const auto rowOf = [&](const std::string &key) {
+        for (std::size_t i = 0; i < rowsOf(controller).size(); ++i) {
+            if (rowsOf(controller)[i].header.key == key) {
+                return static_cast<int>(i);
+            }
+        }
+        return -1;
+    };
+    const auto lists = [&](const std::string &title) {
+        return testing::sqlScalar(stick.db, "SELECT count(*) FROM Playlist WHERE title = '" + title + "'");
+    };
+    const auto saveTicked = [&] {
+        assert(controller.checkedCount() == 1);
+        assert(seabass::tests::waitUntil([&] { return controller.stagedCount() == 1; }));
+        QTest::qWait(20);
+        const QVariantMap summary = saveAndWait(sessionOf(stick), controller,
+                                                [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
+        assert(summary.value("error").toString().isEmpty());
+        assert(controller.errorMessage().isEmpty());
+    };
+    assert(rowOf(ticked) >= 0 && rowOf(unticked) >= 0 && rowOf(leftOut) >= 0 && "the three My Tags are offered");
+    assert(controller.checkedCount() == 0);
+    controller.setKeptOut(rowOf(leftOut), true);
+    controller.setIncluded(rowOf(ticked), true);
+    saveTicked();
+    assert(lists("Ta18x") == 1 && lists("Ta09x") == 0 && lists("Tag 015") == 0 && "only the ticked one is written");
+    assert(rowOf(ticked) < 0 && "that one is done");
+    assert(rowOf(unticked) >= 0 && !included(controller, rowOf(unticked)) && "the unticked one is offered again");
+    assert(rowOf(leftOut) < 0 && controller.keptOutCount() == 1 && "the one left out is not");
+
+    controller.setIncluded(rowOf(unticked), true);
+    saveTicked();
+    assert(lists("Ta18x") == 1 && lists("Ta09x") == 1 && lists("Tag 015") == 0);
+    assert(rowOf(unticked) < 0 && controller.keptOutCount() == 1);
+
+    controller.showKeptOut();
+    waitUntilIdle(controller);
+    assert(rowOf(leftOut) >= 0 && rowsOf(controller)[static_cast<std::size_t>(rowOf(leftOut))].keptOut && "shown again");
+    std::cout << "case 28 (#369, #570: of three My Tags the ticked one is written, the other offered again, the one "
+                 "left out not) OK\n";
+}
+
 // 27.
 void testTickIsStaging(const fs::path &fixture)
 {
@@ -6342,6 +6558,8 @@ std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::pa
         {"testPlacesFollowTheirTrack", [&] { testPlacesFollowTheirTrack(); }},
         {"testNothingTickedAtOpening", [&] { testNothingTickedAtOpening(); }},
         {"testTickIsStaging", [&] { testTickIsStaging(fixture); }},
+        {"testMyTagsAsTheAppRuns", [&] { testMyTagsAsTheAppRuns(); }},
+        {"testMyTagsSaved", [&] { testMyTagsSaved(fixture); }},
         {"testChangedSinceChosen", [&] { testChangedSinceChosen(); }},
         {"testMetadataWords", [&] { testMetadataWords(); }},
         {"testProposalTicksAndAnswers", [&] { testProposalTicksAndAnswers(fixture); }},
@@ -6467,6 +6685,11 @@ int main(int argc, char **argv)
         }
         if (which == "opening") {
             testNothingTickedAtOpening();
+            return 0;
+        }
+        if (which == "mytags") {
+            testMyTagsAsTheAppRuns();
+            testMyTagsSaved(fixture);
             return 0;
         }
         if (which == "tick") {
