@@ -6,6 +6,8 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <optional>
 
 namespace seabass::infrastructure::stick_backup
 {
@@ -20,5 +22,17 @@ namespace seabass::infrastructure::stick_backup
 // between two copies of a library is about. 0 when none of them exist
 // or can be stat'ed. Unix seconds; FAT keeps them at 2 s resolution.
 std::int64_t libraryCatalogModifiedAt(const std::filesystem::path &stickRoot);
+
+// The same for telling which of two copies is the newer one: 0, not known,
+// once a database has a time that cannot be right. A player without a clock
+// stamps what it writes with 1 January of a year long gone (the XDJ-RX2: 2017),
+// and the DJ's newest work looked older than any backup of it. `now`: when it
+// was looked at, in Unix seconds.
+std::int64_t libraryChangedAt(const std::filesystem::path &stickRoot, std::int64_t now);
+
+// Of whatever holds those files: `timeOf` has the time of one by its path on
+// the stick, or nothing where it is not there.
+std::int64_t libraryChangedAt(const std::function<std::optional<std::int64_t>(const std::filesystem::path &)> &timeOf,
+                              std::int64_t now);
 
 }  // namespace seabass::infrastructure::stick_backup

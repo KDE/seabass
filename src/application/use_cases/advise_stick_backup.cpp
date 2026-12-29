@@ -301,7 +301,10 @@ StickBackupAdvice adviseDiskBackup(const StickBackupAdviceInput &input, const St
                    || newerThan(candidate.backup->createdAtUnix, input.catalogModifiedAtUnix))) {
         advice.state = StickBackupAdvice::State::Outdated;
         advice.detail = "The last backup of this library is not complete.";
-    } else if (isComplete(*candidate.backup) && newerThan(candidate.backup->createdAtUnix, input.catalogModifiedAtUnix)) {
+    } else if (isComplete(*candidate.backup) && newerThan(candidate.backup->createdAtUnix, input.catalogModifiedAtUnix)
+               && newerThan(candidate.backup->libraryChangedAtUnix, input.catalogModifiedAtUnix)) {
+        // Made later is not enough: a cue set on a player may leave the dates
+        // of the databases as they were, and then the stick has the newer one.
         advice.state = StickBackupAdvice::State::BehindBackup;
         advice.detail = "The backup holds a newer copy of this library than the stick.";
     } else {

@@ -289,7 +289,7 @@ void BackupAdvisorController::startNext()
                     LibraryCatalogCache::instance().prefetch(format, path.toStdString());
                 }
             }
-            facts.catalogModifiedAtUnix = stick_backup::libraryCatalogModifiedAt(root);
+            facts.catalogModifiedAtUnix = stick_backup::libraryChangedAt(root, QDateTime::currentSecsSinceEpoch());
         }
         if (!directory.empty()) {
             result->backups = application::RestoreStickBackup::describeAll(directory);

@@ -38,6 +38,7 @@
 #include "infrastructure/stick_backup/archive_journal.hpp"
 #include "infrastructure/stick_backup/archive_recovery.hpp"
 #include "infrastructure/stick_backup/archive_updater.hpp"
+#include "infrastructure/stick_backup/library_catalog_mtime.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
 #include "infrastructure/stick_backup/restore_path_sanitizer.hpp"
 #include "infrastructure/stick_backup/sqlite_db_set.hpp"
@@ -1189,6 +1190,12 @@ StickBackupDescription RestoreStickBackup::describe(const fs::path &archivePath)
             description.databaseFingerprints.emplace_back(row.path, row.extra);
         }
     }
+    description.libraryChangedAtUnix = infrastructure::stick_backup::libraryChangedAt(
+        [&opened](const fs::path &file) -> std::optional<std::int64_t> {
+            const ManifestRow *row = opened.manifest->findRow(pathToGenericUtf8(file));
+            return row == nullptr ? std::nullopt : std::optional<std::int64_t>(row->mtimeUnix);
+        },
+        description.createdAtUnix);
     return description;
 }
 

@@ -168,6 +168,7 @@ struct StickBackupDescription
     std::string stickIdentifier;
     infrastructure::stick_backup::BackupStatus status = infrastructure::stick_backup::BackupStatus::Complete;
     std::int64_t createdAtUnix = 0;
+    std::int64_t libraryChangedAtUnix = 0;  // of the library in it, stick_backup::libraryChangedAt(); 0: not known
     std::size_t entries = 0;      // files + directories in the backup
     std::uint64_t archiveBytes = 0;  // size of the .zip on disk
     std::string libraryFingerprint;  // domain::LibraryFingerprint::serialize(), empty for older backups
