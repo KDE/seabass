@@ -271,6 +271,30 @@ QString spokenLibraries(const QStringList &libraries)
     return names.join(QStringLiteral(", ")) + QStringLiteral(" and ") + last;
 }
 
+// The adds of this save that got their file into no library, for the delete
+// of a playlist with its tracks (#587). Files by their normalizedPathKey.
+struct AddsNotTaken
+{
+    struct Add
+    {
+        QString id;
+        bool gone = false;  // the playlist is not on the stick any more
+    };
+    // Each add stands here until it got somewhere, by its playlist.
+    std::map<std::string, std::map<std::string, Add>> adds;
+    // The other halves of moves, left alone for that.
+    std::map<std::string, std::set<QString>> removals;
+    std::set<std::string> deletedPlaylists;  // by this save
+    // Changes whose own sentence is left out: one was said of the track.
+    std::set<QString> said;
+};
+
+AddsNotTaken &addsNotTaken(SaveContext &ctx)
+{
+    static const std::string key = "playlist-edits:adds-not-taken";
+    return ctx.sharedForWholeSave<AddsNotTaken>(key, [] { return std::make_unique<AddsNotTaken>(); });
+}
+
 // What a playlist edit left alone in a library because of what the node
 // at its path is there (a folder, or a playlist holding others), for the
 // save's summary: said once the save has landed with the change in it, so
@@ -298,7 +322,7 @@ void noteLeftAlone(SaveContext &ctx, const QString &changeId, const QString &sen
             // Once, however many tracks of one playlist it is said for.
             std::set<QString> told;
             for (const auto &[id, said] : landed->notes) {
-                if (after.appliedIds.contains(id) && told.insert(said).second) {
+                if (after.appliedIds.contains(id) && !addsNotTaken(ctx).said.contains(id) && told.insert(said).second) {
                     ctx.addSummaryNote(said);
                 }
             }
@@ -4217,6 +4241,7 @@ ChangeOutcome DeletePlaylistChange::apply(SaveContext &ctx)
                            "(its menu, Keep this playlist), open Browse Library again, then delete it from its row.")
                 .arg(QString::fromStdString(m_playlist)));
     }
+    addsNotTaken(ctx).deletedPlaylists.insert(m_playlist);
     const std::string pioneer = m_pioneerRoot.toStdString();
     int deleted = 0;
     // Left alone for what the node is there: a folder, or a playlist
@@ -4742,14 +4767,6 @@ struct AddsApplied
 };
 const std::string AddsAppliedKey = "playlist-edits:adds-applied";
 
-// The playlists that did not take a file this save was to add to them, by
-// its normalizedPathKey. Each add stands here until it got somewhere (#587).
-struct AddsNotTaken
-{
-    std::map<std::string, std::set<std::string>> playlists;
-};
-const std::string AddsNotTakenKey = "playlist-edits:adds-not-taken";
-
 // The removals of moves left alone because the add did not get there, for
 // the save's summary: one sentence for all the tracks of one move.
 struct NotMoved
@@ -4782,7 +4799,7 @@ void noteNotMoved(SaveContext &ctx, const QString &changeId, const QString &titl
         for (const auto &[move, tracks] : landed->tracks) {
             QStringList titles;
             for (const auto &[id, title] : tracks) {
-                if (after.appliedIds.contains(id)) {
+                if (after.appliedIds.contains(id) && !addsNotTaken(ctx).said.contains(id)) {
                     titles << title;
                 }
             }
@@ -4807,18 +4824,33 @@ void noteNotMoved(SaveContext &ctx, const QString &changeId, const QString &titl
 }
 }  // namespace
 
-std::optional<std::string> AddToPlaylistChange::notTakenBy(SaveContext &ctx, const std::string &filePath, const std::string &except)
+std::optional<AddToPlaylistChange::NotTaken> AddToPlaylistChange::notTakenBy(SaveContext &ctx, const std::string &filePath,
+                                                                             const std::string &except)
 {
-    const auto *adds = ctx.sharedForWholeSaveIfPresent<AddsNotTaken>(AddsNotTakenKey);
-    if (adds == nullptr) {
+    AddsNotTaken &all = addsNotTaken(ctx);
+    const std::string key = application::normalizedPathKey(filePath);
+    const auto of = all.adds.find(key);
+    if (of == all.adds.end()) {
         return std::nullopt;
     }
-    const auto of = adds->playlists.find(application::normalizedPathKey(filePath));
-    if (of == adds->playlists.end()) {
-        return std::nullopt;
+    std::optional<NotTaken> meantFor;
+    for (const auto &[playlist, add] : of->second) {
+        if (playlist != except && !all.deletedPlaylists.contains(playlist) && !meantFor) {
+            meantFor = NotTaken{playlist, add.gone};
+        }
     }
-    const auto playlist = std::find_if(of->second.begin(), of->second.end(), [&except](const std::string &one) { return one != except; });
-    return playlist == of->second.end() ? std::nullopt : std::optional<std::string>(*playlist);
+    // The delete says it of the track, or takes it along: "add it to that
+    // playlist again" is no advice then. Another reason than a playlist
+    // that is gone is said by the add alone.
+    for (const auto &[playlist, add] : of->second) {
+        if (!meantFor || (add.gone && (playlist == meantFor->playlist || all.deletedPlaylists.contains(playlist)))) {
+            all.said.insert(add.id);
+        }
+    }
+    if (const auto removals = all.removals.find(key); removals != all.removals.end()) {
+        all.said.insert(removals->second.begin(), removals->second.end());
+    }
+    return meantFor;
 }
 
 ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
@@ -4830,10 +4862,8 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
     if (m_importLeftOut) {
         return ChangeOutcome::leaveAlone();
     }
-    std::set<std::string> &notTaken =
-        ctx.sharedForWholeSave<AddsNotTaken>(AddsNotTakenKey, [] { return std::make_unique<AddsNotTaken>(); })
-            .playlists[application::normalizedPathKey(m_filePath)];
-    notTaken.insert(m_playlist);
+    std::map<std::string, AddsNotTaken::Add> &notTaken = addsNotTaken(ctx).adds[application::normalizedPathKey(m_filePath)];
+    notTaken[m_playlist] = {id(), false};
     QStringList libraries;
     RowsNotTold notTold;
     try {
@@ -5299,6 +5329,9 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
                       QStringLiteral("\"%1\" was not added to \"%2\" in %3: there it is a folder, not a playlist.")
                           .arg(m_title, QString::fromStdString(m_playlist), spokenLibraries(folders)));
     }
+    if (const auto add = notTaken.find(m_playlist); add != notTaken.end()) {
+        add->second.gone = !gone.isEmpty() && folders.isEmpty() && childNotes.isEmpty() && notTold.beside.empty();
+    }
     for (const auto &why : childNotes) {
         ctx.log().record("playlist-add: \"" + m_filePath + "\" not added to \"" + m_playlist + "\" there: "
                          + why.toStdString());
@@ -5414,6 +5447,7 @@ ChangeOutcome RemoveFromPlaylistChange::apply(SaveContext &ctx)
             (in.contains(library) ? wanted : stays) << library;
         }
         if (!stays.isEmpty()) {
+            addsNotTaken(ctx).removals[application::normalizedPathKey(m_filePath)].insert(id());
             noteNotMoved(ctx, id(), m_title, m_playlist, m_moveTo, stays);
         }
         if (wanted.isEmpty()) {

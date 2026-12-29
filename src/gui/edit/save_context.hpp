@@ -748,7 +748,8 @@ public:
     // AskFirst: files after a cut-off run that match none of Seabass's own
     // states but may be its own (undoAsk()); the undo goes on over them
     // only after a yes (#413).
-    enum class UndoRefusal { None, RecordsGone, StickGone, NewerWork, CannotCheck, AskFirst };
+    // StickFull: not even its note could be written (#591).
+    enum class UndoRefusal { None, RecordsGone, StickGone, NewerWork, CannotCheck, AskFirst, StickFull };
     void setUndoRefusal(UndoRefusal why) { m_undoRefusal = why; }
     void setUndoAsk(UndoAsked asked) { m_undoAsk = std::move(asked); }
     // The undo goes on over files the person said yes to (#413).

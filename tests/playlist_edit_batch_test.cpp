@@ -2982,7 +2982,45 @@ int main(int argc, char **argv)
         }
         const std::string said = kept.size() == 1 ? "\"Tone A03\" was not deleted with \"Q1\"" : "2 tracks were not deleted with \"Q1\"";
         check((notes.find(said) != std::string::npos) == gone, what + ": the summary");
-        check((notes.find("that playlist is no longer on the stick") != std::string::npos) == gone, what + ": and why");
+        check((notes.find("to go to \"F1/F1A\", which is no longer on the stick") != std::string::npos) == gone, what + ": and why");
+        // Once of each track, not by the add and the removal as well.
+        check(notes.find("was not added to") == std::string::npos && notes.find("not taken out of") == std::string::npos,
+              what + ": said once");
+    }
+    // The other playlist deleted in the same save: the track goes, as the
+    // page shows it, whichever of the two comes first, also where that one
+    // goes with its tracks too. Nothing says that it stays.
+    for (const std::string how : {"added behind the delete", "added before it", "both with their tracks"}) {
+        const std::string what = "25, " + how;
+        const Stick stick = makeStick(pdbFixtures, olFixture);
+        const auto entry = planTrackDelete(stick.pioneer, stick.engine, QString::fromStdString(stick.file("a03"))).entry;
+        const auto deleteOf = [&](const std::string &playlist, const std::vector<std::string> &titles) {
+            auto change = std::make_shared<DeletePlaylistChange>(stick.pioneer, stick.engine, playlist, everyLibrary);
+            change->onlyOf(domain::PlaylistPath::of(titles));
+            return change;
+        };
+        const auto tracksOf = [&](const std::string &playlist) {
+            return std::shared_ptr<PendingChange>(DeleteTracksChange::forPlaylist(stick.pioneer, stick.engine, playlist, {entry}));
+        };
+        const std::shared_ptr<PendingChange> add = std::make_shared<AddToPlaylistChange>(
+            stick.pioneer, stick.engine, "F1/F1A", stick.file("a03"), QStringLiteral("Tone A03"), everyLibrary);
+        std::vector<std::shared_ptr<PendingChange>> changes{deleteOf("F1/F1A", {"F1", "F1A"})};
+        changes.insert(how == "added before it" ? changes.begin() : changes.end(), add);
+        changes.push_back(deleteOf("Q1", {"Q1"}));
+        changes.push_back(tracksOf("Q1"));
+        if (how == "both with their tracks") {
+            changes.push_back(tracksOf("F1/F1A"));
+        }
+        const application::CancellationToken token;
+        SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, stick.engine);
+        const SaveLoopResult result = runSaveLoop(changes, ctx);
+        const std::string notes = result.notes.join(QLatin1Char(' ')).toStdString();
+        std::cout << "  " << what << " says: " << notes << std::endl;
+        check(result.error.isEmpty(), what + ": " + result.error.toStdString());
+        check(listedIn(stick, "a03").isEmpty(), what + ": it is gone");
+        check(listedIn(stick, "a01").size() == 3, what + ": one not named stays");
+        check(notes.find("was not deleted") == std::string::npos && notes.find("was not added to") == std::string::npos,
+              what + ": nothing says that it stays");
     }
     std::cout << "case 25 (moved away from a playlist deleted with its tracks) OK" << std::endl;
 

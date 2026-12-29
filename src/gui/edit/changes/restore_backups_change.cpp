@@ -1094,17 +1094,18 @@ ChangeOutcome RestoreBackupsChange::refusalWithoutNote(SaveContext &ctx) const
             return std::move(*pull);
         }
     }
-    ctx.setUndoRefusal(SaveContext::UndoRefusal::CannotCheck);
+    const bool full = ctx.noteFoundStickFull();
+    ctx.setUndoRefusal(full ? SaveContext::UndoRefusal::StickFull : SaveContext::UndoRefusal::CannotCheck);
     ctx.log().record("undo: stopped before it wrote anything, its note could not be written");
     const QString why = QStringLiteral("the note Seabass needs to finish it, should it be cut off, could not be written to the "
-                                       "stick. Nothing was changed.");
+                                       "stick%1. Nothing was changed.")
+                            .arg(full ? QStringLiteral(", which is full") : QString());
     if (m_keepWrittenTimes) {
         return ChangeOutcome::failure(why);
     }
     return ChangeOutcome::failure(QStringLiteral("Undo Last Save stopped: ") + why
-                                  + (ctx.noteFoundStickFull()
-                                         ? QStringLiteral(" Make room on the stick, then press Undo Last Save again.")
-                                         : QStringLiteral(" Check that the stick can be written to, then press Undo Last Save again.")));
+                                  + (full ? QStringLiteral(" Make room on the stick, then press Undo Last Save again.")
+                                          : QStringLiteral(" Check that the stick can be written to, then press Undo Last Save again.")));
 }
 
 void RestoreBackupsChange::beforeSave(SaveContext &ctx)

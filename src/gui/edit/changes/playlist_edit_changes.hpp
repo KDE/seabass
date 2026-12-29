@@ -905,10 +905,18 @@ public:
     // The import stages its adds in one batch with what places them.
     bool restagedGoesLast() const override { return !m_forImport; }
 
-    // The playlist an add of this save was to put the file into, other than
-    // `except`, and could in no library: gone since it was staged, say. Who
-    // put the track there did not mean to delete it (#587).
-    static std::optional<std::string> notTakenBy(SaveContext &ctx, const std::string &filePath, const std::string &except);
+    // The playlist an add of this save was to put the file into, and could in
+    // no library: gone since it was staged, say. Who put the track there did
+    // not mean to delete it (#587). Not `except`, whose tracks are deleted,
+    // and none that this save deletes itself. For the delete of a
+    // playlist's tracks, once each other edit had its turn: it says of the
+    // track what there is to say, the add and the removal of a move don't.
+    struct NotTaken
+    {
+        std::string playlist;
+        bool gone = false;  // it is not on the stick any more
+    };
+    static std::optional<NotTaken> notTakenBy(SaveContext &ctx, const std::string &filePath, const std::string &except);
 
     std::optional<int> toIndex() const { return m_toIndex; }
     const std::string &playlist() const { return m_playlist; }

@@ -598,6 +598,7 @@ ChangeOutcome DeleteTracksChange::deleteTogether(SaveContext &ctx, const std::ve
         QStringList leftAlone;
         QStringList notTaken;  // moved or added to a playlist that did not take them
         std::set<std::string> meantForPlaylists;
+        bool meantForGone = true;
         infrastructure::NameListings namesListed;  // nothing is written before the loop ends
         std::vector<std::pair<DeleteTracksChange *, const Entry *>> all;
         for (DeleteTracksChange *one : together) {
@@ -694,10 +695,11 @@ ChangeOutcome DeleteTracksChange::deleteTogether(SaveContext &ctx, const std::ve
             if (listed) {
                 ctx.log().record(std::string(Label) + ": \"" + e.filePath + "\" is in a playlist now, left alone");
             } else if (const auto meantFor = AddToPlaylistChange::notTakenBy(ctx, e.filePath, m_playlist)) {
-                ctx.log().record(std::string(Label) + ": \"" + e.filePath + "\" left alone: this save was to add it to \"" + *meantFor
-                                 + "\", which did not take it");
+                ctx.log().record(std::string(Label) + ": \"" + e.filePath + "\" left alone: this save was to add it to \""
+                                 + meantFor->playlist + "\", which did not take it");
                 notTaken << QString::fromStdString(e.title.empty() ? e.filePath : e.title);
-                meantForPlaylists.insert(*meantFor);
+                meantForPlaylists.insert(meantFor->playlist);
+                meantForGone = meantForGone && meantFor->gone;
             } else {
                 doomed.push_back(std::move(r));
             }
@@ -719,9 +721,12 @@ ChangeOutcome DeleteTracksChange::deleteTogether(SaveContext &ctx, const std::ve
             const QString where = meantForPlaylists.size() == 1
                 ? QStringLiteral("\"%1\"").arg(QString::fromStdString(*meantForPlaylists.begin()))
                 : QStringLiteral("other playlists");
+            const QString why = !meantForGone ? (one ? QStringLiteral(", and this save could not add it there. ")
+                                                     : QStringLiteral(", and this save could not add them there. "))
+                : meantForPlaylists.size() == 1 ? QStringLiteral(", which is no longer on the stick. ")
+                                                : QStringLiteral(", which are no longer on the stick. ");
             ctx.addSummaryNote(what + (one ? QStringLiteral(" was not deleted") : QStringLiteral(" were not deleted")) + with
-                               + QStringLiteral(": this save was to add ") + (one ? QStringLiteral("it") : QStringLiteral("them"))
-                               + QStringLiteral(" to ") + where + QStringLiteral(", and could not. ")
+                               + (one ? QStringLiteral(": it was to go to ") : QStringLiteral(": they were to go to ")) + where + why
                                + (one ? QStringLiteral("It is in no playlist now: add it to one, or delete it, in Browse Library.")
                                       : QStringLiteral("They are in no playlist now: add them to one, or delete them, in Browse Library.")));
         }

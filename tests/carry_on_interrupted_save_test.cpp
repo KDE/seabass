@@ -1150,6 +1150,33 @@ int main(int argc, char **argv)
         std::cout << "case 6b (not read, or not in time: said so) done\n";
     }
 
+    // ---- 6c. its own note does not fit, and the other has gone meanwhile: said with what to do (#591) ----
+    if (runs(1)) {
+        Stick stick(scratch / "six-c");
+        LibraryEditSession *session = open(QStringLiteral("lib-s5-six-c"), stick);
+        check(pullMidSave(session, stick), "case 6c: the pull leaves an interrupted save");
+        pulled = false;
+        session->setStickPresent(true, QStringLiteral("hardware"));
+        const std::vector<int> before = stick.lines();
+        LibraryEditSession::setCarryOnNoteReadForTesting([note = infrastructure::backup::interruptedSaveNote(session->stickBackupDir())] {
+            std::error_code ec;
+            fs::remove(note, ec);
+        });
+        infrastructure::setDurableStepFailureForTests([](const std::string &path, infrastructure::DurableStep) {
+            return path.find(".save-in-progress") != std::string::npos ? ENOSPC : 0;
+        });
+        const std::string error = carryOn(session).value("error").toString().toStdString();
+        infrastructure::setDurableStepFailureForTests(nullptr);
+        LibraryEditSession::setCarryOnNoteReadForTesting(nullptr);
+        check(error.find("could not be written to the stick, which is full. Nothing was changed. Make room on the stick and press "
+                         "Carry On again") != std::string::npos
+                  && error.find("plugged in") == std::string::npos,
+              "case 6c: it says that the stick is full: " + error);
+        check(stick.lines() == before && session->pendingCount() == 1, "case 6c: nothing is written, the change stays staged");
+        session->discard();
+        std::cout << "case 6c (Carry On on a full stick: said so) done\n";
+    }
+
     // ---- 7. the note names other records: refused ------------------------------------------------------
     if (runs(1)) {
         Stick stick(scratch / "seven");

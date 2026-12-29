@@ -1566,6 +1566,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     }
     result.undoRecordsGone = ctx.undoRefusal() == SaveContext::UndoRefusal::RecordsGone;
     result.undoStickGone = ctx.undoRefusal() == SaveContext::UndoRefusal::StickGone;
+    result.undoStickFull = ctx.undoRefusal() == SaveContext::UndoRefusal::StickFull;
     result.undoNewerWork = ctx.undoRefusal() == SaveContext::UndoRefusal::NewerWork;
     if (ctx.undoRefusal() == SaveContext::UndoRefusal::AskFirst) {
         result.undoAsk = ctx.undoAsk();

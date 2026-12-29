@@ -2188,8 +2188,10 @@ int main()
     // 32. The stick does not take the undo's own note. After a save that
     //     finished no note names its backups: nothing is changed, as an undo
     //     cut off would not be offered again. After a cut-off save the note
-    //     that is there names them all, and the undo goes on (#591).
-    for (const std::string what : {"finished", "finished, full", "finished, damaged", "another save's", "one of two", "cut off"}) {
+    //     that is there names them all, and the undo goes on (#591). So does
+    //     what Carry On puts back first.
+    for (const std::string what : {"finished", "finished, full", "finished, damaged", "another save's", "one of two", "cut off",
+                                   "put back first", "put back first, full"}) {
         const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_without_its_note");
         const bool damagedToo = what == "finished, damaged";
         const std::unique_ptr<DamagedDbStick> damaged = damagedToo ? std::make_unique<DamagedDbStick>(scratch.path) : nullptr;
@@ -2203,14 +2205,15 @@ int main()
             noted = {"20200101T000000-another"};
         } else if (what == "one of two") {
             noted = {saved.pdbRecord};
-        } else if (what == "cut off") {
+        } else if (what == "cut off" || what == "put back first") {
             noted = {saved.pdbRecord, saved.anlzRecord};
         }
         if (!noted.empty() && !backup::noteSaveInProgress(backupDir, noted)) {
             std::cerr << "FAILED: case 32, " << what << ": the note could not be planted" << std::endl;
             return 1;
         }
-        const int why = what == "finished, full" ? ENOSPC : EIO;
+        const int why = what.ends_with(", full") ? ENOSPC : EIO;
+        const bool forCarryOn = what.starts_with("put back first");
         int refused = 0;
         seabass::infrastructure::setDurableStepFailureForTests(
             [&](const std::string &path, seabass::infrastructure::DurableStep) {
@@ -2220,13 +2223,23 @@ int main()
                 ++refused;
                 return why;
             });
-        const SaveLoopResult result = runUndo(saved.pioneer, backups);
+        const SaveLoopResult result = [&] {
+            if (!forCarryOn) {
+                return runUndo(saved.pioneer, backups);
+            }
+            CancellationToken token;
+            SaveContext ctx(token, application::NullProgressReporter::instance(), {}, seabass::gui::pathToQString(saved.pioneer), {});
+            const auto restore = std::make_shared<RestoreBackupsChange>(backups);
+            restore->keepWrittenTimes();
+            return runSaveLoop({restore}, ctx);
+        }();
         seabass::infrastructure::setDurableStepFailureForTests(nullptr);
-        const bool goesOn = what == "cut off";
+        const bool goesOn = what == "cut off" || what == "put back first";
         const bool pdbAsMeant = read(saved.pdb) == (goesOn ? "pdb-before" : "pdb-after");
         const bool anlzAsMeant = read(saved.anlz) == (goesOn ? "anlz-before" : "anlz-after");
         const bool dbAsMeant = !damaged || damaged->untouched(scratch.path);
         const bool said = goesOn ? result.error.isEmpty()
+            : forCarryOn         ? result.undoStickFull && result.error.contains(QStringLiteral("stick, which is full. Nothing was changed"))
                                  : result.error.contains(QStringLiteral("Nothing was changed"))
                 && result.error.contains(QStringLiteral("then press Undo Last Save again"))
                 && result.error.contains(why == ENOSPC ? QStringLiteral("Make room on the stick")

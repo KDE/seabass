@@ -28,6 +28,8 @@ struct SaveLoopResult
     // because the stick was not there to read them (SaveContext::undoRefusal).
     bool undoRecordsGone = false;
     bool undoStickGone = false;
+    // The stick was too full for the undo's own note (#591).
+    bool undoStickFull = false;
     // Undo Last Save refused over work written on the stick since its save
     // (the offer goes). #413.
     bool undoNewerWork = false;

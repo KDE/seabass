@@ -2934,9 +2934,9 @@ void LibraryEditSession::onSaveFinished()
         endCarryOn(why.isEmpty()
                        ? QString()
                        : QStringLiteral("Seabass could not first put back what the save that did not finish had "
-                                        "written: %1. Check that the stick is plugged in and press Carry On again, "
-                                        "or discard your changes")
-                             .arg(why),
+                                        "written: %1. %2 and press Carry On again, or discard your changes")
+                             .arg(why, result.undoStickFull ? QStringLiteral("Make room on the stick")
+                                                            : QStringLiteral("Check that the stick is plugged in")),
                    result.cancelled || m_cancelRequested, restored);
         return;
     }
