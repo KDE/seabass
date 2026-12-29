@@ -276,9 +276,10 @@ public:
                             const std::function<std::string(size_t index)> &placeholder, int *rowsLeftAlone);
 
     // Puts each present track's own id in place of the number it has in
-    // rekordbox's own database (masterContentId), which is the same in
-    // every export of one library. A 0 stays: Seabass added that track.
-    // Returns how many were changed.
+    // rekordbox's own database (masterContentId), and NeutralDatabaseNumber
+    // in place of that database's: both are the same in every export of one
+    // library. A 0 stays: Seabass added that track. Returns how many tracks
+    // were changed.
     int overwriteTrackLibraryNumbers();
 
     // For every playlist_entry row currently pointing at oldTrackId:

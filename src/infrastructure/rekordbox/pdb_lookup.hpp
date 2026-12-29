@@ -104,12 +104,15 @@ struct UsualName
 std::vector<UsualName> usualNames(const std::string &exportPdbBytes);
 
 // The number each present track of export.pdb has in rekordbox's own
-// database (masterContentId), 0 for one Seabass added: where it stands, and
-// the id of the track. Both throw on bytes that do not parse.
+// database (masterContentId), and the number of that database (masterDbId,
+// #596), both 0 for one Seabass added: where they stand, and the id of the
+// track. Both functions throw on bytes that do not parse.
 struct TrackLibraryNumber
 {
     std::size_t at = 0;
     std::uint32_t number = 0;
+    std::size_t databaseAt = 0;
+    std::uint32_t database = 0;
     std::uint32_t trackId = 0;
 };
 std::vector<TrackLibraryNumber> trackLibraryNumbers(const std::string &exportPdbBytes);

@@ -309,7 +309,7 @@ bool AnonymizationSummary::succeeded() const
     // of two checks happens to catch it.
     // A failed verification is a failed export: no zip was written.
     return anyAttempted && !anyFailed && !verificationFailed && outputError.empty()
-        && unanonymizableFilesLeftBehind.empty() && rowsNotAnonymized.empty();
+        && engineTracksRefused == 0 && unanonymizableFilesLeftBehind.empty() && rowsNotAnonymized.empty();
 }
 
 AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> &rekordboxRoot,
@@ -397,6 +397,25 @@ AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> 
         summary.unanonymizableFilesLeftBehind.insert(summary.unanonymizableFilesLeftBehind.end(),
                                                      result.unremovedUnanonymizableFiles.begin(),
                                                      result.unremovedUnanonymizableFiles.end());
+    }
+
+    // Before anything is written about the export: a track the Engine
+    // anonymizer could not read keeps its cue names, which the check below
+    // does not read back, and a library that failed is still here as it was
+    // copied. The reason of a failure names files by their full path, which
+    // is for the screen and not for a manifest somebody sends (#298, #598).
+    if (summary.engineTracksRefused > 0 || !summary.rekordboxError.empty() || !summary.engineError.empty()) {
+        if (summary.engineTracksRefused > 0) {
+            summary.outputError = "The export was not written, because " + std::to_string(summary.engineTracksRefused)
+                + " track(s) in the Engine library could not be anonymized. The first reason: "
+                + summary.engineFirstRefusalReason + ". Please report this with these lines.";
+        } else {
+            summary.outputError = "The export was not written, because a library could not be anonymized. The reason is "
+                                  "below. Try again once that is solved; if it stays, please report this with these "
+                                  "lines.";
+        }
+        infrastructure::removeTreeDeepestFirst(outputPath);
+        return summary;
     }
 
     std::uintmax_t rekordboxBytes = infrastructure::directoryTreeSizeBytes(outputPath / "rekordbox");

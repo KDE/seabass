@@ -276,6 +276,7 @@ std::vector<UsualName> usualNames(const std::string &exportPdbBytes)
 std::vector<TrackLibraryNumber> trackLibraryNumbers(const std::string &exportPdbBytes)
 {
     constexpr std::size_t NumberAt = 0x14;
+    constexpr std::size_t DatabaseAt = 0x18;
     constexpr std::size_t TrackIdAt = 0x48;
     std::vector<TrackLibraryNumber> numbers;
     forEachPresentRow(
@@ -285,6 +286,7 @@ std::vector<TrackLibraryNumber> trackLibraryNumbers(const std::string &exportPdb
                 throw std::runtime_error("a track's row runs past the end of its page");
             }
             numbers.push_back({rowAt + NumberAt, readU32LE(exportPdbBytes, rowAt + NumberAt),
+                               rowAt + DatabaseAt, readU32LE(exportPdbBytes, rowAt + DatabaseAt),
                                readU32LE(exportPdbBytes, rowAt + TrackIdAt)});
         });
     return numbers;

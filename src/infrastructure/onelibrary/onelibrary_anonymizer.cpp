@@ -258,6 +258,13 @@ OneLibraryAnonymizationResult anonymizeOneLibraryDatabase(const std::string &dbP
                     + " WHERE myTagMasterDBID <> 0");
         }
 
+        // And which one each track came from (#596). A 0 stays: it is a
+        // track Seabass added.
+        if (contentColumns.count("masterDbId")) {
+            db.exec("UPDATE content SET masterDbId = " + std::to_string(NeutralDatabaseNumber)
+                    + " WHERE masterDbId <> 0");
+        }
+
         // --- identifiers and the remaining free-text columns ---
         //
         // isrc names the exact commercial recording, so it undoes the
@@ -308,6 +315,13 @@ std::vector<std::string> oneLibraryColumnsWithOtherTexts(const std::string &dbPa
         SqlCipherStatement stmt(db, "SELECT count(*) FROM content WHERE masterContentId NOT IN (0, content_id)");
         if (stmt.step() && stmt.columnInt64(0) > 0) {
             found.push_back("content.masterContentId");
+        }
+    }
+    if (columnsOf(db, "content").count("masterDbId")) {
+        SqlCipherStatement stmt(db, "SELECT count(*) FROM content WHERE masterDbId NOT IN (0, "
+                                    + std::to_string(NeutralDatabaseNumber) + ")");
+        if (stmt.step() && stmt.columnInt64(0) > 0) {
+            found.push_back("content.masterDbId");
         }
     }
     return found;

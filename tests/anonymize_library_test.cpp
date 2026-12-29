@@ -14,6 +14,7 @@
 #include <string>
 
 #include <djinterop/djinterop.hpp>
+#include <sqlite3.h>
 
 #include "application/use_cases/anonymize_library.hpp"
 #include "infrastructure/rekordbox/generated/rekordbox_pdb.h"
@@ -366,8 +367,10 @@ int main()
         std::cout << "case 2 (rekordbox only: engine catalog never attempted or written) OK\n";
     }
 
-    // A real failure in one catalog is reflected in succeeded() and the
-    // manifest, without crashing the other catalog's run.
+    // A real failure in one catalog is reflected in succeeded(), without
+    // crashing the other catalog's run, and nothing is written: what was
+    // copied of that catalog is still as it was, and the reason names a
+    // file of this computer by its full path.
     {
         fs::path outDir = root / "out_bad_rekordbox";
         AnonymizeLibrary useCase;
@@ -379,7 +382,38 @@ int main()
         assert(!summary.rekordboxError.empty());
         assert(summary.engineError.empty());
         assert(summary.engineTracksAnonymized == 1);  // the working catalog still completed
+        assert(summary.outputZipPath.empty() && summary.outputError.find("not written") != std::string::npos);
+        assert(!fs::exists(outDir) && !fs::exists(root / "out_bad_rekordbox.zip"));
         std::cout << "case 3 (one catalog failing doesn't stop the other, and succeeded() reflects it) OK\n";
+    }
+
+    // An Engine track whose cues cannot be read keeps their names, which no
+    // check reads back: no export either.
+    {
+        const fs::path damaged = root / "damaged_source" / "Engine Library";
+        fs::create_directories(damaged.parent_path());
+        {
+            auto db = djinterop::engine::create_database(seabass::pathToUtf8(damaged));
+            djinterop::track_snapshot snapshot;
+            snapshot.title = "Real Engine Title";
+            snapshot.relative_path = "../Contents/damaged.mp3";
+            db.create_track(snapshot);
+        }
+        sqlite3 *handle = nullptr;
+        assert(sqlite3_open(seabass::pathToUtf8(damaged / "Database2" / "m.db").c_str(), &handle) == SQLITE_OK);
+        assert(sqlite3_exec(handle, "UPDATE PerformanceData SET quickCues = x'00000040FFFFFFFFFFFFFFFF';", nullptr, nullptr,
+                            nullptr)
+               == SQLITE_OK);
+        assert(sqlite3_changes(handle) == 1);
+        sqlite3_close(handle);
+        const fs::path outDir = root / "out_damaged";
+        const auto summary = AnonymizeLibrary().execute(std::nullopt, seabass::pathToUtf8(damaged), seabass::pathToUtf8(outDir),
+                                                        AnonymizationOptions{});
+        assert(summary.engineError.empty() && summary.engineTracksRefused == 1);
+        assert(!summary.succeeded() && summary.outputZipPath.empty());
+        assert(summary.outputError.find("1 track(s) in the Engine library could not be anonymized") != std::string::npos);
+        assert(!fs::exists(outDir) && !fs::exists(root / "out_damaged.zip"));
+        std::cout << "case 3a (an Engine track whose cues cannot be read: no export, and it says why) OK\n";
     }
 
     // A file that could not be removed is a failed export, on its own.

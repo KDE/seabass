@@ -939,6 +939,10 @@ std::vector<std::string> exportPdbFieldsWithOtherTexts(const std::string &export
                     [](const TrackLibraryNumber &track) { return track.number != 0 && track.number != track.trackId; })) {
         found.push_back("track.masterContentId");
     }
+    if (std::any_of(numbers.begin(), numbers.end(),
+                    [](const TrackLibraryNumber &track) { return !isNeutralDatabaseNumber(track.database); })) {
+        found.push_back("track.masterDbId");
+    }
     return found;
 }
 

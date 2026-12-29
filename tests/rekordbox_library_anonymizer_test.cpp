@@ -875,11 +875,16 @@ int main()
         const auto before = trackLibraryNumbers(bytes);
         assert(before.size() > 2 && before[0].number != 0 && before[0].number != before[0].trackId);
         writeU32LE(bytes, before[1].at, 0);
+        // And the number of that database itself (#596).
+        for (std::size_t i = 0; i < before.size(); ++i) {
+            writeU32LE(bytes, before[i].databaseAt, i == 1 ? 0 : 0x71963C5A);
+        }
 
         const fs::path src = root / "own-words-source";
         const fs::path dst = root / "own-words-dest";
         writeFile(src / "rekordbox" / "export.pdb", bytes);
-        const std::vector<std::string> planted = {"key.name", "color.name", "history.name", "track.masterContentId"};
+        const std::vector<std::string> planted = {"key.name", "color.name", "history.name", "track.masterContentId",
+                                                  "track.masterDbId"};
         assert(exportPdbFieldsWithOtherTexts(seabass::pathToUtf8(src / "rekordbox" / "export.pdb")) == planted);
 
         const auto result = anonymizeRekordboxLibrary(seabass::pathToUtf8(src), seabass::pathToUtf8(dst));
@@ -914,6 +919,7 @@ int main()
         for (std::size_t i = 0; i < numbers.size(); ++i) {
             assert(numbers[i].trackId == before[i].trackId);
             assert(numbers[i].number == (i == 1 ? 0 : numbers[i].trackId));
+            assert(numbers[i].database == (i == 1 ? 0 : seabass::infrastructure::NeutralDatabaseNumber));
         }
         assert(exportPdbFieldsWithOtherTexts(seabass::pathToUtf8(exported)).empty());
 

@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <iostream>
+#include <map>
 #include <string>
 #include <algorithm>
 #include <vector>
@@ -158,6 +159,9 @@ int main(int argc, char **argv)
         // the same in every export; 0 for one Seabass added.
         handle.db.exec("UPDATE content SET masterContentId = 77000000 + content_id");
         handle.db.exec("UPDATE content SET masterContentId = 0 WHERE content_id = (SELECT MAX(content_id) FROM content)");
+        // And the number of that database (#596).
+        handle.db.exec("UPDATE content SET masterDbId = 1905671258 WHERE masterContentId <> 0");
+        handle.db.exec("UPDATE content SET masterDbId = 0 WHERE masterContentId = 0");
         handle.db.exec("UPDATE property SET myTagMasterDBID = 1905671258");
     }
     assert(oneLibraryTagDatabaseNumber(seabass::pathToUtf8(db)) == 1905671258);
@@ -220,11 +224,61 @@ int main(int argc, char **argv)
         };
         assert(count("SELECT count(*) FROM content WHERE masterContentId = 0") == 1);
         assert(count("SELECT count(*) FROM content WHERE masterContentId NOT IN (0, content_id)") == 0);
+        assert(count("SELECT count(*) FROM content WHERE masterDbId = 0") == 1 && "a track Seabass added says so");
+        assert(count("SELECT count(*) FROM content WHERE masterDbId NOT IN (0, 1)") == 0);
         assert(count("SELECT count(*) FROM history WHERE history_id = 9001") == 1 && "the row stays, without its name");
         assert(count("SELECT count(*) FROM key WHERE name IS NOT NULL") > 0 && "a key that reads as one stays");
         assert(count("SELECT count(*) FROM color WHERE name IS NOT NULL") > 0 && "and so does a colour of rekordbox's own");
         assert(count("SELECT count(*) FROM menuItem WHERE name IS NOT NULL") > 0 && "and what the player's menu says");
         std::cout << "case 3 (every planted secret is gone from every column of every table) OK\n";
+    }
+
+    // Of the libraries of the tests, which hold what real ones do, no column
+    // is emptied but the ones meant to be: one that is and is not on this
+    // list is something for somebody to look at.
+    {
+        const std::vector<std::string> meantToBeEmptied = {
+            "content.isrc", "content.subtitle", "content.kuvoDeliveryComment", "content.contentLink", "artist.nameForSearch",
+            "album.nameForSearch", "property.deviceName", "history.name", "hotCueBankList.name",
+        };
+        const auto filled = [](const fs::path &file) {
+            std::map<std::string, std::int64_t> rows;
+            Db handle(file, true);
+            for (const auto &table : tablesOf(handle.db)) {
+                for (const auto &column : columnsOf(handle.db, table)) {
+                    const std::string name = "\"" + column + "\"";
+                    SqlCipherStatement s(handle.db, "SELECT count(*) FROM \"" + table + "\" WHERE typeof(" + name
+                                                        + ") IN ('text', 'blob') AND length(CAST(" + name + " AS BLOB)) > 0");
+                    if (s.step() && s.columnInt64(0) > 0) {
+                        rows[table + "." + column] = s.columnInt64(0);
+                    }
+                }
+            }
+            return rows;
+        };
+        const fs::path fixtures = fixture.parent_path().parent_path().parent_path().parent_path();
+        for (const char *name : {"anonymized_library/rekordbox/rekordbox", "one_stick_two_catalogs/rekordbox/rekordbox",
+                                 "testshark_t73/stick/PIONEER/rekordbox"}) {
+            const fs::path copy = root / "whole" / "exportLibrary.db";
+            fs::remove_all(copy.parent_path());
+            fs::create_directories(copy.parent_path());
+            fs::copy_file(fixtures / seabass::pathFromUtf8(name) / "exportLibrary.db", copy);
+            const auto before = filled(copy);
+            assert(before.count("content.path") == 1);
+            assert(anonymizeOneLibraryDatabase(seabass::pathToUtf8(copy)).errorMessage.empty());
+            const auto after = filled(copy);
+            bool onlyMeant = true;
+            for (const auto &[column, rows] : before) {
+                const auto left = after.find(column);
+                if ((left == after.end() || left->second < rows)
+                    && std::find(meantToBeEmptied.begin(), meantToBeEmptied.end(), column) == meantToBeEmptied.end()) {
+                    std::cerr << name << ": the export lost what was in " << column << "\n";
+                    onlyMeant = false;
+                }
+            }
+            assert(onlyMeant);
+        }
+        std::cout << "case 3b (only what is meant to be is emptied) OK\n";
     }
 
     // A schema that grows a text column nobody scrubbed should be loud
