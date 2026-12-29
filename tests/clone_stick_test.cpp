@@ -259,6 +259,43 @@ int main()
         std::cout << "case 2d (an exact restore asks again before it removes more than was confirmed) OK\n";
     }
 
+    // ---- Pulled while the extras go (#631): what stayed on the stick is not counted ----
+    for (const bool mountPointStays : {false, true}) {
+        Fixture f("pulled-removing");
+        assert(CloneStick::execute(f.options).status == CloneStickOutcome::Status::Cloned);
+        const fs::path away = f.root / "target-pulled";
+        for (const char *name : {"extra-1.txt", "extra-2.txt", "extra-3.txt"}) {
+            writeFile(f.target / name, "not in the backup", 1'700'000'100);
+        }
+        RestoreOptions restore;
+        restore.archivePath = f.archive;
+        restore.targetRoot = f.target;
+        restore.targetLabel = "SOURCE";
+        restore.exact = true;
+        int asked = 0;
+        restoreBeforeRemovingExtraHookForTesting = [&](const fs::path &) {
+            if (++asked == 2) {
+                fs::rename(f.target, away);
+                if (mountPointStays) {
+                    fs::create_directories(f.target);
+                }
+            }
+        };
+        const RestoreSummary summary = RestoreStickBackup::execute(restore);
+        restoreBeforeRemovingExtraHookForTesting = nullptr;
+        assert(asked == 2 && "nothing more is removed");
+        assert(summary.status == RestoreSummary::Status::Failed);
+        assert(summary.driveRemoved);
+        assert(summary.extrasRemoved == 1);
+        int left = 0;
+        for (const char *name : {"extra-1.txt", "extra-2.txt", "extra-3.txt"}) {
+            left += fs::exists(away / name) ? 1 : 0;
+        }
+        assert(left == 2);
+        assert(mountPointStays ? fs::is_empty(f.target) : !fs::exists(f.target));
+        std::cout << "case 2e (pulled while the extras go: the run ends as a pull) OK\n";
+    }
+
     // ---- Cancel during the backup step: partial backup kept, target untouched ----
     {
         Fixture f("cancel");

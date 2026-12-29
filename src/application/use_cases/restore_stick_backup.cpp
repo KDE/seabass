@@ -2978,6 +2978,15 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                                                         options.targetIsStick ? options.targetRoot : fs::path(), madeEc);
     };
 
+    // Whether the very folder this began on went, also where a mount point
+    // or another stick is in its place.
+    const infrastructure::paths::FolderIdentity targetAtStart = infrastructure::paths::folderIdentityOf(options.targetRoot);
+    const auto targetGone = [&] {
+        std::error_code goneEc;
+        return targetAtStart.known ? !(infrastructure::paths::folderIdentityOf(options.targetRoot) == targetAtStart)
+                                   : !fs::is_directory(longPathSafe(options.targetRoot), goneEc);
+    };
+
     std::map<std::string, const ManifestRow *> rowsByPath;
     for (const ManifestRow &row : opened.manifest->rows) {
         rowsByPath.emplace(row.path, &row);
@@ -3959,10 +3968,23 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             }
             // A directory goes only if it is empty by now, which the
             // deepest-first order above has seen to.
+            // removeEntry() says yes to a name that is not there, which is
+            // every name once the drive went: only what was there and goes
+            // while the drive stays was removed (#631).
+            std::error_code thereEc;
+            const bool wasThere = fs::symlink_status(longPathSafe(target), thereEc).type() != fs::file_type::not_found;
+            if (restoreBeforeRemovingExtraHookForTesting) {
+                restoreBeforeRemovingExtraHookForTesting(target);
+            }
             std::string failure;
-            const bool removed = infrastructure::removeEntry(target, failure);
+            const bool removed = !targetGone() && infrastructure::removeEntry(target, failure);
+            if (targetGone()) {
+                reporter.finish();
+                driveGone(0);  // the files were flushed before anything was removed
+                return summary;
+            }
             if (removed) {
-                ++summary.extrasRemoved;
+                summary.extrasRemoved += wasThere ? 1 : 0;
             } else {
                 summary.warnings.push_back(extra + ": could not remove: " + failure);
             }
@@ -3988,6 +4010,11 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                     }
                 }
             }
+        }
+        if (targetGone()) {
+            reporter.finish();
+            driveGone(0);
+            return summary;
         }
     }
 

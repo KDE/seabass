@@ -604,6 +604,10 @@ inline std::function<void(const std::filesystem::path &)> restorePutBackHookForT
 // test throws ArchiveIoError from it to stand for the backup's drive gone.
 inline std::function<void()> restoreArchiveReadForTesting;
 
+// Test hook: called with each file or folder an exact restore is about to
+// remove. A test takes the target away there, as a pulled stick does.
+inline std::function<void(const std::filesystem::path &)> restoreBeforeRemovingExtraHookForTesting;
+
 // Test seam: restore as on a Mac, whose FAT32 and exFAT keep two names that
 // differ only in how an accent is stored as one (#478). Off a Mac only.
 inline bool keepsTwoSpellingsAsOneForTesting = false;
