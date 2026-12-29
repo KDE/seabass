@@ -28,6 +28,7 @@
 #include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/engine/libdjinterop_engine_library_creator.hpp"
 #include "read_stops.hpp"
+#include "folder_link.hpp"
 
 namespace
 {
@@ -1558,19 +1559,26 @@ int main()
             assert(findMadeOnTarget(made).refusal.find("m.db") != std::string::npos);
             assert(!removeMadeOnTarget(made, findMadeOnTarget(made).present).empty() && fs::is_directory(database) && "a folder for a file: refused");
         }
-        {
-            const auto made = leave(100);
-            fs::remove(database);
-            fs::create_symlink(stick / "PIONEER", database);
-            assert(findMadeOnTarget(made).refusal.find("m.db") != std::string::npos);
-            assert(!removeMadeOnTarget(made, findMadeOnTarget(made).present).empty() && fs::is_symlink(database) && fs::exists(stick / "PIONEER")
-                   && "a link in place of a file: refused, nothing followed");
-        }
-        {
-            const auto made = leave(100);
-            fs::create_directory_symlink(stick / "PIONEER", library / "link");
-            assert(findMadeOnTarget(made).refusal.find("link") != std::string::npos);
-            assert(!removeMadeOnTarget(made, findMadeOnTarget(made).present).empty() && untouched() && "a link inside a made folder: refused");
+        // Both as a whole, so that nothing is left half done: the block
+        // after them builds the stick anew, as each of these does.
+        if (seabass::testing::diskHoldsNoLinks(root)) {
+            std::cout << "case (#232 S4b: a Carry On): a link in place of a file and one inside a made folder "
+                         "NOT CHECKED here: this disk holds no links\n";
+        } else {
+            {
+                const auto made = leave(100);
+                fs::remove(database);
+                fs::create_symlink(stick / "PIONEER", database);
+                assert(findMadeOnTarget(made).refusal.find("m.db") != std::string::npos);
+                assert(!removeMadeOnTarget(made, findMadeOnTarget(made).present).empty() && fs::is_symlink(database) && fs::exists(stick / "PIONEER")
+                       && "a link in place of a file: refused, nothing followed");
+            }
+            {
+                const auto made = leave(100);
+                fs::create_directory_symlink(stick / "PIONEER", library / "link");
+                assert(findMadeOnTarget(made).refusal.find("link") != std::string::npos);
+                assert(!removeMadeOnTarget(made, findMadeOnTarget(made).present).empty() && untouched() && "a link inside a made folder: refused");
+            }
         }
         {
             // Only what the user was shown may go: a folder of the copy's
