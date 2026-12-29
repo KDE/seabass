@@ -1492,7 +1492,11 @@ void testMovedCuesStayUndecided()
         expect(p.cuesToEngine.empty() && p.cuesToRekordbox.empty() && p.conflicts.empty(),
                what + ", left out: not offered after the move");
         expect(p.declinedSuppressed.size() == 1, what + ", left out: still counted as left out");
-        expect(record.declined.size() == 1, what + ", left out: one answer, not two");
+        // Beside it the record has where the pads moved with the grid were
+        // (#560), which is no answer.
+        const auto answers = std::count_if(record.declined.begin(), record.declined.end(),
+                                           [](const auto &entry) { return parseItemKey(entry.first).has_value(); });
+        expect(answers == 1, what + ", left out: one answer, not two");
     };
     CuePoint memory;
     memory.kind = CuePoint::Kind::Memory;
