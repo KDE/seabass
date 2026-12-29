@@ -160,8 +160,9 @@ bool retryWhileOpen(const std::string &path, const std::function<bool()> &attemp
 // `mayRemove` says so if given, asked before every try as a replace asks its
 // `mayReplace`; without it the size and time do. A program that opens, writes
 // and closes it within the milliseconds between that and the removal is not
-// seen. `failure` stays empty where no try was made: lastReplaceNote() and
-// whyNotWritten() say why then.
+// seen, nor is, at the first try with no `mayRemove`, one that wrote it before
+// and only closes it then (FAT and exFAT under Windows). `failure` stays empty
+// where no try was made: lastReplaceNote() and whyNotWritten() say why then.
 bool removeWhileOpen(const std::string &path, std::string &failure, const std::function<MayReplace()> &mayRemove = {});
 
 // `attempt` (to read `path`) at once, and only when that fails through

@@ -1341,7 +1341,9 @@ int main()
     // The undo copy waits for export.pdb, and m.db is let go of meanwhile
     // with nothing written: only its time moved. A small save has read
     // nothing of m.db that would tell that from a write, so it may stop; it
-    // has written nothing then. Not every look or question comes.
+    // has written nothing then. Not every look or question comes. It does not
+    // always stop: at least one save that saw the time move goes through.
+    int savedAfterLettingGo = 0;
     for (const When when : {When::AfterALook, When::BeforeAQuestion}) {
         for (int nth = 1; nth <= 3; ++nth) {
             const Stick stick("let_go_between_undo_copy");
@@ -1367,8 +1369,10 @@ int main()
             check(result.error.isEmpty() ? ran && read(stick.db) == "after"
                                          : engineDj.letGo() && !ran && stick.before() && result.error.contains("m.db was changed by another program"),
                   what + "saved, or stopped with nothing written: " + result.error.toStdString());
+            savedAfterLettingGo += engineDj.letGo() && result.error.isEmpty() ? 1 : 0;
         }
     }
+    check(savedAfterLettingGo > 0, "noted before the undo copy waited, nothing written: at least one is saved");
     // Through a save: the commit of a scratch copy, and the write of a
     // change. Let go of without a write the time moves as well, and that is
     // no change (#521): the save goes through.
