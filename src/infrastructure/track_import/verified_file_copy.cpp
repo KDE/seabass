@@ -54,6 +54,16 @@ std::optional<hashing::Sha256Digest> hashOf(const PosixArchiveFile &file, std::v
     return hasher.finish();
 }
 
+// The buffer a file of `bytes` is read through: no larger than the file, as
+// a megabyte made for every small one is most of the work in a build
+// without optimisation. Never empty, whatever the file grows to meanwhile.
+std::vector<std::byte> bufferFor(std::uint64_t bytes, std::size_t atMost = std::size_t{1} << 20)
+{
+    constexpr std::size_t AtLeast = 4096;
+    return std::vector<std::byte>(
+        static_cast<std::size_t>(std::clamp<std::uint64_t>(bytes, AtLeast, std::max(atMost, AtLeast))));
+}
+
 // Whether something is under `path`, a dangling link included. nullopt
 // when the filesystem would not say (no permission, a stick being
 // pulled): "could not ask" is not "nothing there".
@@ -173,9 +183,9 @@ FileCopyResult copy(const fs::path &source, const fs::path &destination, const F
             return fail("could not read the modification time of " + sourceName);
         }
 
-        std::vector<std::byte> buffer(std::max<std::size_t>(options.chunkSize, 4096));
         const PosixArchiveFile in(longPathSafe(source), PosixArchiveFile::OpenMode::ReadOnly);
         const std::uint64_t size = in.size();
+        std::vector<std::byte> buffer = bufferFor(size, options.chunkSize);
         hashing::Sha256 hasher;
         bool cancelled = false;
         {
@@ -522,7 +532,7 @@ std::string fileMatches(const fs::path &path, std::uint64_t bytes, const hashing
         if (file.size() != bytes) {
             return name + " on the stick is not the size it was copied at";
         }
-        std::vector<std::byte> buffer(std::size_t{1} << 20);
+        std::vector<std::byte> buffer = bufferFor(bytes);
         const auto found = hashOf(file, buffer, application::CancellationToken{});
         if (!found || *found != sha256) {
             return name + " on the stick does not hold the bytes it was copied with";
@@ -549,7 +559,7 @@ FileCopyResult takeWaitingFile(const fs::path &source, const fs::path &waiting, 
         if (ec) {
             return result;
         }
-        std::vector<std::byte> buffer(std::size_t{1} << 20);
+        std::vector<std::byte> buffer;
         std::optional<hashing::Sha256Digest> read;
         std::uint64_t size = 0;
         {
@@ -561,6 +571,7 @@ FileCopyResult takeWaitingFile(const fs::path &source, const fs::path &waiting, 
                     return result;
                 }
             }
+            buffer = bufferFor(size);
             read = hashOf(in, buffer, cancel);
         }
         if (!read) {

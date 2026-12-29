@@ -37,8 +37,10 @@ bool filesHaveSameBytes(const std::string &absolutePathA, const std::string &abs
     if (!inA || !inB) {
         return false;
     }
-    std::vector<char> bufferA(1 << 20);
-    std::vector<char> bufferB(1 << 20);
+    // No larger than the files: they are made anew for every two songs.
+    const auto piece = static_cast<std::size_t>(std::min<std::uintmax_t>(sizeA, 1 << 20));
+    std::vector<char> bufferA(piece);
+    std::vector<char> bufferB(piece);
     std::uintmax_t compared = 0;
     while (compared < sizeA) {
         const auto chunk = static_cast<std::streamsize>(
