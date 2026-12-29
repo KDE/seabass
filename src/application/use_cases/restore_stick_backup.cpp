@@ -2587,6 +2587,30 @@ void removeRecordTheBackupLacks(const fs::path &targetRoot, const RestorePlan &p
     }
 }
 
+// What is at the target's place at a look before the first write or before the
+// extras go. A target that went is not another stick: asked for its number it
+// tells none, and one that comes at that very moment is not looked at.
+enum class TargetLook {
+    TheOnePicked,
+    Gone,
+    Another,
+};
+
+TargetLook lookAtTarget(const RestoreOptions &options, std::string &refusal)
+{
+    if (!options.targetRefusal) {
+        return TargetLook::TheOnePicked;
+    }
+    refusal = options.targetRefusal();
+    std::error_code ec;
+    if (!fs::is_directory(longPathSafe(options.targetRoot), ec)
+        // A mount point that stayed after its stick went.
+        || (!refusal.empty() && options.targetIsStick && !infrastructure::paths::isStickRoot(options.targetRoot, ec))) {
+        return TargetLook::Gone;
+    }
+    return refusal.empty() ? TargetLook::TheOnePicked : TargetLook::Another;
+}
+
 RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &reporter, RunFailures &failures)
 {
     RestoreSummary summary;
@@ -2759,6 +2783,17 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             report(RestoreProgress::Phase::Comparing);
         });
     bar.toWrite = plan.bytesToWrite;
+    const auto goneUntouched = [&summary, &options] {
+        summary.stickUntouched = true;
+        summary.stillPartlyRestored = options.targetPartlyRestored;
+        summary.driveRemoved = true;
+        summary.message = options.targetPartlyRestored
+                              ? "The drive went before anything more was written. It is still only partly "
+                                "restored from the restore that stopped earlier: reconnect it and carry on, or "
+                                "restore again."
+                              : "The drive went before anything was written. Reconnect it and restore again.";
+        return summary;
+    };
     if (!comparedAll) {
         summary.stickUntouched = true;
         summary.stillPartlyRestored = options.targetPartlyRestored;
@@ -2769,12 +2804,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                                     "restored from the restore that stopped earlier. Restore again to finish it"
                                   : "cancelled; nothing was changed";
         } else {
-            summary.driveRemoved = true;
-            summary.message = options.targetPartlyRestored
-                                  ? "The drive went before anything more was written. It is still only partly "
-                                    "restored from the restore that stopped earlier: reconnect it and carry on, or "
-                                    "restore again."
-                                  : "The drive went before anything was written. Reconnect it and restore again.";
+            return goneUntouched();
         }
         return summary;
     }
@@ -2880,7 +2910,12 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         summary.status = RestoreSummary::Status::Cancelled;
         return untouched("cancelled");
     }
-    if (const std::string refusal = options.targetRefusal ? options.targetRefusal() : std::string(); !refusal.empty()) {
+    std::string refusal;
+    const TargetLook beforeWriting = lookAtTarget(options, refusal);
+    if (beforeWriting == TargetLook::Gone) {
+        return goneUntouched();
+    }
+    if (beforeWriting == TargetLook::Another) {
         summary.notTheTarget = true;
         summary.stickUntouched = true;
         summary.stillPartlyRestored = options.targetPartlyRestored;
@@ -3758,7 +3793,13 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     } else if (options.exact && !extras.empty()) {
         // The writing took a while: these are the files of the stick that was
         // there before it.
-        if (options.targetRefusal && !options.targetRefusal().empty()) {
+        const TargetLook beforeRemoving = lookAtTarget(options, refusal);
+        if (beforeRemoving == TargetLook::Gone) {
+            reporter.finish();
+            driveGone(0);
+            return summary;
+        }
+        if (beforeRemoving == TargetLook::Another) {
             reporter.finish();
             summary.status = RestoreSummary::Status::Failed;
             summary.message = "Nothing was removed, as Seabass could not make sure that the stick that is there now is still "
