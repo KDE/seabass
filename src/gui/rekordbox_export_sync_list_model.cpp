@@ -9,6 +9,7 @@
 #include <unordered_set>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <set>
@@ -1281,34 +1282,45 @@ void RekordboxExportSyncListModel::tickWhatWaitsFor(const std::vector<std::strin
     }
 }
 
+namespace
+{
+
+void addCueMarkKeys(QStringList &keys, const EngineUpdateEdit &edit)
+{
+    if (const auto *meta = std::get_if<domain::MetadataEdit>(&edit)) {
+        // The one question for unrecorded genres holds one edit per
+        // track, each known by its own key: a genre left alone since
+        // marks it under that key (#368, #425).
+        if (meta->field == domain::MetadataEdit::Field::Genre) {
+            keys << q(meta->header.key);
+        }
+    } else if (const auto *cues = std::get_if<CueEdit>(&edit)) {
+        keys << QStringLiteral("cues-of|") + q(cues->pathKey);
+    } else if (const auto *move = std::get_if<domain::CueGridMoveEdit>(&edit)) {
+        keys << QStringLiteral("cues-of|") + q(move->pathKey);
+    }
+}
+
+}  // namespace
+
+void RekordboxExportSyncListModel::addMarkKeys(QStringList &keys, const domain::EngineUpdateConflict &conflict)
+{
+    keys << q(conflict.header.key);
+    for (const auto *choice : {&conflict.rekordboxChoice, &conflict.engineChoice}) {
+        for (const auto &edit : *choice) {
+            addCueMarkKeys(keys, edit);
+        }
+    }
+}
+
 QStringList RekordboxExportSyncListModel::markKeysOf(const Row &row)
 {
     QStringList keys{q(row.header.key)};
-    const auto cuesOf = [&keys](const EngineUpdateEdit &edit) {
-        if (const auto *meta = std::get_if<domain::MetadataEdit>(&edit)) {
-            // The one question for unrecorded genres holds one edit per
-            // track, each known by its own key: a genre left alone since
-            // marks it under that key (#368, #425).
-            if (meta->field == domain::MetadataEdit::Field::Genre) {
-                keys << q(meta->header.key);
-            }
-        } else if (const auto *cues = std::get_if<CueEdit>(&edit)) {
-            keys << QStringLiteral("cues-of|") + q(cues->pathKey);
-        } else if (const auto *move = std::get_if<domain::CueGridMoveEdit>(&edit)) {
-            keys << QStringLiteral("cues-of|") + q(move->pathKey);
-        }
-    };
     if (row.edit) {
-        cuesOf(*row.edit);
+        addCueMarkKeys(keys, *row.edit);
     }
     for (const auto *conflict : conflictsOf(row)) {
-        keys << q(conflict->header.key);
-        for (const auto &edit : conflict->rekordboxChoice) {
-            cuesOf(edit);
-        }
-        for (const auto &edit : conflict->engineChoice) {
-            cuesOf(edit);
-        }
+        addMarkKeys(keys, *conflict);
     }
     return keys;
 }
@@ -1678,26 +1690,297 @@ void RekordboxExportSyncListModel::showKeptOut(const std::set<std::string> &item
     announceIncluded();
 }
 
+namespace
+{
+
+// Times within a millisecond are one time: Engine stores sample offsets,
+// rekordbox whole milliseconds. The colour is carried, never compared.
+bool sameCue(const domain::CuePoint &a, const domain::CuePoint &b)
+{
+    const auto sameTime = [](double x, double y) { return std::abs(x - y) <= 1.0 + 1e-6; };
+    return a.kind == b.kind && a.isLoop == b.isLoop
+        && (a.kind != domain::CuePoint::Kind::Hot || a.hotCueNumber == b.hotCueNumber)
+        && sameTime(a.positionMs, b.positionMs) && (!a.isLoop || sameTime(a.loopEndMs, b.loopEndMs))
+        && domain::withoutTrailingNuls(a.comment) == domain::withoutTrailingNuls(b.comment);
+}
+
+bool sameCues(const std::vector<domain::CuePoint> &a, const std::vector<domain::CuePoint> &b)
+{
+    return a.size() == b.size()
+        && std::is_permutation(a.begin(), a.end(), b.begin(), b.end(), sameCue);
+}
+
+// Notes what an edit is about, as RekordboxExportSyncListModel::Seen has it.
+// Never what changes without the item itself: where a new member goes in its
+// playlist, or the rating of a track Engine does not have yet.
+struct Look
+{
+    RekordboxExportSyncListModel::Seen &seen;
+    // What the same item takes out, by playlist and track: a member taken out
+    // and put back is a move, and its new place is what was agreed to.
+    const std::set<std::pair<std::uint32_t, std::string>> &takenOut;
+
+    void add(const std::string &text)
+    {
+        seen.words += std::to_string(text.size()) + ':' + text;
+    }
+    void add(std::int64_t number) { add(std::to_string(number)); }
+    void addSorted(std::vector<std::string> texts)
+    {
+        std::sort(texts.begin(), texts.end());
+        add(static_cast<std::int64_t>(texts.size()));
+        for (const auto &text : texts) {
+            add(text);
+        }
+    }
+
+    void operator()(const TrackToAdd &e)
+    {
+        add("add track");
+        add(e.stickRelativePath);
+        add(e.rekordbox.title);
+        add(e.rekordbox.artist);
+    }
+    void operator()(const TrackToRemove &e)
+    {
+        add("remove track");
+        add(e.pathKey);
+        add(e.engine.title);
+        add(e.engine.artist);
+        add(domain::effectiveRating(e.engine.rating).value_or(0));
+        add(e.engine.comment);
+        add(e.engine.genre);
+        std::vector<std::string> lists;
+        for (const auto &membership : e.engine.playlists) {
+            lists.push_back(membership.name);
+        }
+        addSorted(std::move(lists));
+        seen.cues.push_back(e.engine.cues);
+    }
+    void operator()(const PlaylistCreate &e)
+    {
+        add(e.folder ? "create folder" : "create playlist");
+        add(e.path);
+    }
+    void operator()(const PlaylistRename &e)
+    {
+        add("rename");
+        add(e.fromPath);
+        add(e.toPath);
+        add(e.engineId);
+    }
+    void operator()(const PlaylistDelete &e)
+    {
+        add(e.folder ? "delete folder" : "delete playlist");
+        add(e.path);
+        add(e.engineId);
+        add(e.engineMembers);
+        addSorted(e.members);
+    }
+    void operator()(const MembershipEdit &e)
+    {
+        const bool adds = e.kind == MembershipEdit::Kind::Add;
+        add(adds ? "put into" : "take out of");
+        add(e.playlistPath);
+        add(e.pathKey);
+        add(e.bothOrders);
+        if (adds && takenOut.count({e.pdbId, e.pathKey})) {
+            add(e.afterPathKey);
+        }
+    }
+    void operator()(const MetadataEdit &e)
+    {
+        const bool toRekordbox = e.direction == MetadataEdit::Direction::ToRekordbox;
+        add(toRekordbox ? "to rekordbox" : "to Engine");
+        switch (e.field) {
+        case MetadataEdit::Field::Rating:
+            add("rating");
+            add(domain::effectiveRating(e.rekordbox.rating).value_or(0));
+            add(domain::effectiveRating(e.engine.rating).value_or(0));
+            add(domain::effectiveRating(e.rating).value_or(0));
+            if (toRekordbox) {
+                add(e.header.reasonText);  // names a third rating, OneLibrary's (#440)
+            }
+            break;
+        case MetadataEdit::Field::Comment:
+            add("comment");
+            add(e.rekordbox.comment);
+            add(e.engine.comment);
+            add(e.comment);
+            break;
+        case MetadataEdit::Field::Genre:
+            add("genre");
+            add(e.rekordbox.genre);
+            add(e.engine.genre);
+            add(e.genre);
+            break;
+        }
+    }
+    void operator()(const CueEdit &e)
+    {
+        add(e.plan.direction == SyncPlan::Direction::ToB ? "cues to Engine" : "cues to rekordbox");
+        seen.cues.push_back(e.plan.match.trackA.cues);
+        seen.cues.push_back(e.plan.match.trackB.cues);
+        seen.cues.push_back(e.plan.cuesToApply);
+    }
+    void operator()(const AnalysisEdit &e)
+    {
+        add(e.part == AnalysisEdit::Part::Grid ? "beat grid" : "waveform");
+        add(e.completesRow ? "whole analysis" : "part");
+        add(e.header.rekordboxState);  // of both sides
+        add(e.analysisDigest);
+    }
+    void operator()(const domain::CueGridMoveEdit &e)
+    {
+        add("cues with the beat grid");
+        add(e.header.rekordboxState);  // both grids
+        seen.cues.push_back(e.rekordbox.cues);
+        seen.cues.push_back(e.engine.cues);
+    }
+    void operator()(const domain::TagEdit &e)
+    {
+        add("my tag");
+        add(domain::tagShown(e.tag));
+        add(e.header.rekordboxState);  // its name in Engine, and the tracks that come and go
+        const auto held = [this](const domain::TagEdit &tag) {
+            std::vector<std::string> ids;
+            for (const std::int64_t id : tag.engineIds) {
+                ids.push_back(std::to_string(id));
+            }
+            addSorted(std::move(ids));
+        };
+        held(e);
+        for (const auto &tag : e.folderOf) {
+            held(tag);
+        }
+    }
+};
+
+void lookAt(RekordboxExportSyncListModel::Seen &seen, const std::vector<const EngineUpdateEdit *> &edits)
+{
+    std::set<std::pair<std::uint32_t, std::string>> takenOut;
+    for (const EngineUpdateEdit *edit : edits) {
+        if (const auto *out = std::get_if<MembershipEdit>(edit); out && out->kind == MembershipEdit::Kind::Remove) {
+            takenOut.emplace(out->pdbId, out->pathKey);
+        }
+    }
+    Look look{seen, takenOut};
+    for (const EngineUpdateEdit *edit : edits) {
+        std::visit(look, *edit);
+    }
+}
+
+}  // namespace
+
+bool RekordboxExportSyncListModel::Seen::sameAs(const Seen &other) const
+{
+    return words == other.words && std::equal(cues.begin(), cues.end(), other.cues.begin(), other.cues.end(), sameCues);
+}
+
+RekordboxExportSyncListModel::Choice RekordboxExportSyncListModel::choiceOf(const std::string &key, bool yes) const
+{
+    Choice choice;
+    choice.yes = yes;
+    std::vector<const EngineUpdateEdit *> edits;
+    for (const std::size_t at : rowsOf(key)) {
+        const Row &row = m_rows[at];
+        if (row.fromConflictUid >= 0 || !row.edit) {
+            continue;
+        }
+        edits.push_back(&*row.edit);
+        choice.markKeys << markKeysOf(row);
+    }
+    lookAt(choice.seen, edits);
+    return choice;
+}
+
+RekordboxExportSyncListModel::Choice RekordboxExportSyncListModel::choiceOf(
+    const domain::EngineUpdateConflict &conflict, bool rekordboxSide)
+{
+    Choice choice;
+    choice.yes = rekordboxSide;
+    addMarkKeys(choice.markKeys, conflict);
+    // What the edits alone may not say: every list of a path that several of
+    // rekordbox's playlists share. Not for cues, whose state is exact to the
+    // millisecond, nor for a member, whose state names its neighbour.
+    if (conflict.header.cueItems.empty() && conflict.header.key.rfind("member:", 0) != 0) {
+        choice.seen.words = conflict.header.rekordboxState;
+    }
+    for (const auto *side : {&conflict.rekordboxChoice, &conflict.engineChoice}) {
+        std::vector<const EngineUpdateEdit *> edits;
+        for (const auto &edit : *side) {
+            edits.push_back(&edit);
+        }
+        choice.seen.words += side == &conflict.rekordboxChoice ? "\nrekordbox's side\n" : "\nEngine's side\n";
+        lookAt(choice.seen, edits);
+    }
+    return choice;
+}
+
 RekordboxExportSyncListModel::Choices RekordboxExportSyncListModel::choices() const
 {
     Choices chosen;
+    const auto keep = [this](std::map<std::string, Choice> &in, const Row &row, bool yes) {
+        if (!in.count(row.header.key)) {
+            in.emplace(row.header.key, choiceOf(row.header.key, yes));
+        }
+    };
     for (const Row &row : m_rows) {
         if (row.section == Section::Conflicts) {
             if (!row.resolvedSide.isEmpty()) {
-                chosen.answers.emplace(conflictsOf(row).front()->header.key, row.resolvedSide == QLatin1String("rekordbox"));
+                for (const auto *conflict : conflictsOf(row)) {
+                    chosen.answers.emplace(conflict->header.key,
+                                           choiceOf(*conflict, row.resolvedSide == QLatin1String("rekordbox")));
+                }
             }
-        } else if (writable(row.section) && row.fromConflictUid < 0) {
+        } else if (writable(row.section) && row.fromConflictUid >= 0) {
+            if (row.touched && !row.included) {
+                chosen.outOfAnswers.insert(row.header.key);
+            }
+        } else if (writable(row.section)) {
             if (row.keptOut) {
-                chosen.keptOut.insert(row.header.key);
+                keep(chosen.keptOut, row, false);
             } else if (row.touched) {
-                chosen.ticks[row.header.key] = row.included;
+                keep(chosen.ticks, row, row.included);
             }
             if (row.waits == Row::Waits::ForWhatWent && !row.included) {
-                chosen.waiting.insert(row.header.key);
+                keep(chosen.waiting, row, true);
+            }
+            if (row.brought && row.included) {
+                keep(chosen.brought, row, true);
             }
         }
     }
     return chosen;
+}
+
+bool RekordboxExportSyncListModel::bringsMarked(std::vector<std::string> needs) const
+{
+    if (m_changed.isEmpty()) {
+        return false;
+    }
+    std::set<std::string> seen;
+    while (!needs.empty()) {
+        const std::string key = std::move(needs.back());
+        needs.pop_back();
+        if (!seen.insert(key).second) {
+            continue;
+        }
+        for (const std::size_t at : rowsOf(key)) {
+            const Row &row = m_rows[at];
+            if (row.included) {
+                continue;
+            }
+            if (row.changedSinceChosen) {
+                return true;
+            }
+            needs.insert(needs.end(), row.header.dependsOn.begin(), row.header.dependsOn.end());
+            if (const auto &one = row.header.dependsOnOneOf; !one.empty() && !anyIncluded(one)) {
+                needs.push_back(one.front());
+            }
+        }
+    }
+    return false;
 }
 
 void RekordboxExportSyncListModel::choose(const Choices &chosen)
@@ -1705,22 +1988,110 @@ void RekordboxExportSyncListModel::choose(const Choices &chosen)
     // One reset and one count: there may be thousands of them.
     beginResetModel();
     m_bulk = true;
+
+    // What is listed now, by key; a row's first one stands for its key.
+    std::map<std::string, int> rowOf;
+    std::map<std::string, const domain::EngineUpdateConflict *> questionOf;
+    std::set<QString> listed;
+    for (std::size_t i = 0; i < m_rows.size(); ++i) {
+        const Row &row = m_rows[i];
+        if (row.section == Section::Conflicts) {
+            for (const auto *conflict : conflictsOf(row)) {
+                questionOf.emplace(conflict->header.key, conflict);
+            }
+        } else if (writable(row.section) && row.fromConflictUid < 0) {
+            rowOf.emplace(row.header.key, static_cast<int>(i));
+        } else {
+            continue;
+        }
+        for (const QString &key : markKeysOf(row)) {
+            listed.insert(key);
+        }
+    }
+    // First what is about something else now: marked, and not chosen again.
+    QStringList changed;
+    const auto look = [&](const std::map<std::string, Choice> &kept, bool questions) {
+        std::set<std::string> same;
+        for (const auto &[key, choice] : kept) {
+            const auto row = rowOf.find(key);
+            const auto question = questionOf.find(key);
+            if (questions ? question != questionOf.end() && choiceOf(*question->second, choice.yes).seen.sameAs(choice.seen)
+                          : row != rowOf.end() && choiceOf(key, choice.yes).seen.sameAs(choice.seen)) {
+                same.insert(key);
+            } else if (row != rowOf.end() && m_rows[static_cast<std::size_t>(row->second)].keptOutBefore) {
+                // Left out by an earlier save, until rekordbox changes it.
+            } else if (row != rowOf.end() || question != questionOf.end()) {
+                changed << q(key);
+            } else {
+                // Cues are listed by the first that differs: under another
+                // key now, but of the same track.
+                for (const QString &mark : choice.markKeys) {
+                    if (listed.count(mark)) {
+                        changed << mark;
+                    }
+                }
+            }
+        }
+        return same;
+    };
+    const std::set<std::string> sameAnswers = look(chosen.answers, true);
+    const std::set<std::string> sameTicks = look(chosen.ticks, false);
+    const std::set<std::string> sameKeptOut = look(chosen.keptOut, false);
+    const std::set<std::string> sameWaiting = look(chosen.waiting, false);
+    look(chosen.brought, false);
+    if (!changed.isEmpty()) {
+        m_changed.add(changed);
+        applyChangedMarks();
+    }
+    // And what would bring one of those along: found as it is chosen.
+    QStringList bringing;
+
     std::vector<std::pair<int, bool>> answers;
     for (const Row &row : m_rows) {
         // What a save found changed on the stick waits to be chosen anew.
         if (row.section != Section::Conflicts || row.changedSinceChosen) {
             continue;
         }
-        const auto answer = chosen.answers.find(conflictsOf(row).front()->header.key);
-        if (answer != chosen.answers.end()) {
-            answers.emplace_back(row.uid, answer->second);
+        // One row may stand for several, fewer now than when it was answered,
+        // but never for one that was not.
+        const auto conflicts = conflictsOf(row);
+        const auto answered = std::find_if(conflicts.begin(), conflicts.end(), [&](const auto *conflict) {
+            return chosen.answers.count(conflict->header.key) != 0;
+        });
+        if (answered == conflicts.end()) {
+            continue;
+        }
+        const bool rekordboxSide = chosen.answers.at((*answered)->header.key).yes;
+        std::vector<std::string> needs;
+        const bool all = std::all_of(conflicts.begin(), conflicts.end(), [&](const auto *conflict) {
+            const auto answer = chosen.answers.find(conflict->header.key);
+            const auto &choice = rekordboxSide ? conflict->rekordboxChoice : conflict->engineChoice;
+            needs.insert(needs.end(), conflict->header.dependsOn.begin(), conflict->header.dependsOn.end());
+            for (const auto &edit : choice) {
+                const auto &header = headerOf(edit);
+                needs.insert(needs.end(), header.dependsOn.begin(), header.dependsOn.end());
+            }
+            return answer != chosen.answers.end() && answer->second.yes == rekordboxSide
+                && sameAnswers.count(conflict->header.key);
+        });
+        if (!all || bringsMarked(std::move(needs))) {
+            bringing << q(conflicts.front()->header.key);
+        } else {
+            answers.emplace_back(row.uid, rekordboxSide);
         }
     }
     for (const auto &[uid, rekordboxSide] : answers) {
         resolveConflict(rowIndexOfUid(uid), rekordboxSide);
     }
-    // No row comes or goes from here on. A row's first one stands for its key.
-    std::map<std::string, int> rowOf;
+    if (!chosen.outOfAnswers.empty()) {
+        for (std::size_t i = 0; i < m_rows.size(); ++i) {
+            if (m_rows[i].fromConflictUid >= 0 && m_rows[i].included && chosen.outOfAnswers.count(m_rows[i].header.key)) {
+                setIncluded(static_cast<int>(i), false);
+            }
+        }
+    }
+    // No row comes or goes from here on, but the answers' rows moved these.
+    rowOf.clear();
     for (std::size_t i = 0; i < m_rows.size(); ++i) {
         if (writable(m_rows[i].section) && m_rows[i].fromConflictUid < 0) {
             rowOf.emplace(m_rows[i].header.key, static_cast<int>(i));
@@ -1729,10 +2100,14 @@ void RekordboxExportSyncListModel::choose(const Choices &chosen)
     // What was unticked first: a tick may bring what it needs, and brings
     // nothing the person said no to.
     for (const bool included : {false, true}) {
-        for (const auto &[key, ticked] : chosen.ticks) {
+        for (const std::string &key : sameTicks) {
             const auto row = rowOf.find(key);
-            if (ticked != included || row == rowOf.end()
+            if (chosen.ticks.at(key).yes != included || row == rowOf.end()
                 || (included && m_rows[static_cast<std::size_t>(row->second)].changedSinceChosen)) {
+                continue;
+            }
+            if (included && bringsMarked({key})) {
+                bringing << q(key);
                 continue;
             }
             setIncluded(row->second, included);
@@ -1743,18 +2118,22 @@ void RekordboxExportSyncListModel::choose(const Choices &chosen)
                 }
             }
         }
-        for (const auto &key : chosen.keptOut) {
+        for (const std::string &key : sameKeptOut) {
             if (const auto row = rowOf.find(key); !included && row != rowOf.end()) {
                 setKeptOut(row->second, true);
             }
         }
     }
-    for (const auto &key : chosen.waiting) {
+    for (const std::string &key : sameWaiting) {
         for (const std::size_t at : rowsOf(key)) {
             if (Row &row = m_rows[at]; !row.included && !row.keptOut) {
                 row.waits = Row::Waits::ForWhatWent;
             }
         }
+    }
+    if (!bringing.isEmpty()) {
+        m_changed.add(bringing);
+        showChangedMarks();
     }
     m_bulk = false;
     endResetModel();

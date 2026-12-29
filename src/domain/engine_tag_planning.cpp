@@ -643,6 +643,7 @@ private:
         edit.tag = list.tag;
         edit.deletes = true;
         edit.tracksInEngine = static_cast<int>(members.size());
+        edit.engineIds.assign(members.begin(), members.end());
         edit.header.key = deletedTagItemKey(list.tag);
         edit.header.reason = known ? EngineUpdateReason::RekordboxRemoved : EngineUpdateReason::OriginUnknown;
         edit.header.reasonText = known ? "rekordbox no longer has this My Tag"

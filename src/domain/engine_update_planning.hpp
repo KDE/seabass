@@ -341,6 +341,9 @@ struct PlaylistDelete
     std::int64_t engineId = 0;
     bool folder = false;
     int engineMembers = 0;
+    // The tracks Engine has in it, by pathKey: a yes to the delete was about
+    // these and no others (#651).
+    std::vector<std::string> members;
 };
 
 // One entry of an Engine playlist. Proposals list a playlist's removes
@@ -368,6 +371,10 @@ struct MembershipEdit
     // puts there. When that earlier add stays out, its own place counts
     // (PlacesLeftOut).
     std::string afterPathKey;
+    // A move of the playlist's order (order:<id>) only: a hash of the whole
+    // order on both sides. The same moves may come of other orders, and a
+    // tick was for these (#651).
+    std::string bothOrders;
 };
 
 // The adds that stay out of their playlists (unticked, or left out at an
@@ -546,6 +553,7 @@ struct TagEdit
     bool make = false;     // Engine has no playlist for it yet
     bool deletes = false;  // rekordbox no longer has it
     int tracksInEngine = 0;  // of one to delete
+    std::vector<std::int64_t> engineIds;  // those tracks, by Engine's Track.id
     std::vector<TagMember> add;
     std::vector<TagMember> remove;
     // The whole folder made again after the player lost it: each tag in it, as

@@ -6,8 +6,9 @@ import QtQuick
 import QtQuick.Controls
 import SeabassGui
 
-// The line under a row that a save left alone, because the stick had
-// changed since the row was chosen (#425): why it is back in the list and
+// The line under a row that a save left alone, or that Sync after Rekordbox
+// Export read again (#651), because the stick had changed since the row was
+// chosen (#425): why it is back in the list and
 // not ticked. One wording for every page. The page sets `visible` from the
 // row's changedSinceChosen, and gives it its width.
 Label {
@@ -23,5 +24,5 @@ Label {
     HoverHandler { id: noteHover }
     ToolTip.visible: noteHover.hovered
     ToolTip.delay: 400
-    ToolTip.text: "The save left it alone. This is what the stick holds now, so look at it once more before you choose it."
+    ToolTip.text: "Seabass left it alone. This is what the stick holds now, so look at it once more before you choose it."
 }

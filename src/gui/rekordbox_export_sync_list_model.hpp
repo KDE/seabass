@@ -121,7 +121,8 @@ public:
         // add); {} for a row without one.
         PlayTrackRole,
         // A save left this row's change alone because the stick had
-        // changed since it was chosen (#425): not ticked, and neither its
+        // changed since it was chosen (#425), or the list was read again and
+        // the row is about something else now (#651): not ticked, and neither its
         // section's checkbox nor a side for all takes it, until it is
         // ticked, or answered, on its own. Ticked through a row that needs
         // it, it still says so.
@@ -274,17 +275,44 @@ public:
     // The rows an earlier save left out, shown again: `items` are theirs
     // (EngineUpdateProposal::keptOut).
     void showKeptOut(const std::set<std::string> &items);
+    // What a row was about when it was chosen: what rekordbox and Engine
+    // held, and what the save would have written. Cues apart from the rest:
+    // times within a millisecond are one time, and their colour is no part
+    // of it.
+    struct Seen
+    {
+        std::string words;
+        std::vector<std::vector<domain::CuePoint>> cues;
+        bool sameAs(const Seen &other) const;
+    };
+    struct Choice
+    {
+        bool yes = false;  // ticked; of a question: rekordbox's side
+        Seen seen;
+        QStringList markKeys;  // markKeysAt()'s, of the row as it was
+    };
     // What the person chose, by key, to choose it again in the same list
-    // made anew.
+    // made anew. A question's answer is held for every conflict it answers.
     struct Choices
     {
-        std::map<std::string, bool> ticks;
-        std::map<std::string, bool> answers;  // true: rekordbox's side
-        std::set<std::string> keptOut;
-        std::set<std::string> waiting;  // to come with what they need
+        std::map<std::string, Choice> ticks;
+        std::map<std::string, Choice> answers;
+        // The rows of an answer unticked by hand: one track's genre out of a
+        // question about many.
+        std::set<std::string> outOfAnswers;
+        std::map<std::string, Choice> keptOut;
+        std::map<std::string, Choice> waiting;  // to come with what they need
+        std::map<std::string, Choice> brought;  // ticked only for a row that needs them
     };
     Choices choices() const;
+    // Chooses that again, but only where the row is still about the same
+    // (#651). Any other is left as the list opened, marked as changed since
+    // it was chosen, and so is one whose tick or answer would bring such a
+    // row along: an old answer never goes to something nobody has seen.
     void choose(const Choices &choices);
+    // The row's item (its key), or a question, as it is now.
+    Choice choiceOf(const std::string &key, bool yes) const;
+    static Choice choiceOf(const domain::EngineUpdateConflict &conflict, bool rekordboxSide);
     // False for a row that is not a conflict, or a side nothing can be
     // written for while the other side can (a refusal: both empty).
     bool resolveConflict(int row, bool rekordboxSide);
@@ -444,6 +472,10 @@ private:
     // An answer's new rows ticked, as setIncluded would one by one.
     void includeAnswerRows(const std::vector<int> &uids);
     static QStringList markKeysOf(const Row &row);
+    static void addMarkKeys(QStringList &keys, const domain::EngineUpdateConflict &conflict);
+    // Whether what needs `needs` would bring along a marked row that is not
+    // ticked.
+    bool bringsMarked(std::vector<std::string> needs) const;
     // Which rows show the mark, no tick touched: a marked row may be
     // ticked, through one that needs it.
     void showChangedMarks();

@@ -1726,6 +1726,7 @@ private:
         del.folder = b.folder;
         if (const auto members = eMembers.find(b.path); members != eMembers.end()) {
             del.engineMembers = static_cast<int>(members->second.size());
+            del.members = members->second;
         }
         del.header = makeHeader(reusedPlaylistItemKey(b.id, b.path), true, false, EngineUpdateReason::RekordboxRemoved,
                                 "Delete " + quoted(b.path) + " from " + engineName, playlistState(nullptr));
@@ -2188,6 +2189,7 @@ private:
             del.movedBy = movedBy(b);
             del.folder = false;
             del.engineMembers = static_cast<int>(em.size());
+            del.members.assign(em.begin(), em.end());
             del.header = makeHeader(reusedPlaylistItemKey(b.id, b.path), true, false,
                                     EngineUpdateReason::RekordboxRemoved, "Delete " + quoted(from) + " from " + engineName,
                                     playlistState(nullptr));
@@ -3395,7 +3397,10 @@ private:
                 del.movedBy = movedBy(*b);
                 del.folder = b->folder;
                 const auto members = eMembers.find(b->path);
-                del.engineMembers = members == eMembers.end() ? 0 : static_cast<int>(members->second.size());
+                if (members != eMembers.end()) {
+                    del.engineMembers = static_cast<int>(members->second.size());
+                    del.members = members->second;
+                }
                 const std::set<std::string> engineSet = members == eMembers.end()
                     ? std::set<std::string>()
                     : std::set<std::string>(members->second.begin(), members->second.end());
@@ -3985,6 +3990,7 @@ private:
                             auto deps = std::move(edit->header.dependsOn);
                             edit->header = makeHeader(edit->header.key, ticked, false, orderReason, orderText, orderState,
                                                       std::move(deps));
+                            edit->bothOrders = engineUpdateStateHash(orderStateOf(rm) + "in Engine " + orderStateOf(em));
                         }
                         removes.push_back(std::move(remove));
                         adds.push_back(std::move(add));

@@ -3129,6 +3129,7 @@ int main()
         assert(p.playlistsToDelete.size() == 1);
         const auto &del = p.playlistsToDelete[0];
         assert(del.path == "T73 Delete Me" && del.pdbId == 2 && !del.folder && del.engineMembers == 2);
+        assert(del.members.size() == 2 && del.members[0] != del.members[1] && "and which they are (#651)");
         assert(del.header.key == "reused:2:T73 Delete Me" && del.header.checkedByDefault && !del.header.conflict);
         assert(!parseItemKey(del.header.key) && "the plan's own key, outside the file's grammar");
         assert(del.header.dependsOn.empty());
@@ -6233,6 +6234,7 @@ int main()
         for (const auto &m : q.membership) {
             assert(m.header.key == "order:1" && m.header.checkedByDefault && !m.header.conflict);
             assert(m.header.reason == EngineUpdateReason::NoBaselineOrder);
+            assert(!m.bothOrders.empty() && m.bothOrders == q.membership.front().bothOrders && "one order, on every move (#651)");
             assert(m.header.reasonText
                    == "1 track sits at the top in rekordbox and at the bottom in Engine DJ; Engine DJ takes rekordbox's "
                       "order");

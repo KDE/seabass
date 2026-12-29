@@ -547,7 +547,8 @@ void deleted()
     stick.tags.erase(10);
     stick.rekordbox = {{"a", {}}, {"b", {11}}, {"c", {}}};
     auto proposal = stick.plan();
-    require(proposal.tags.size() == 1 && proposal.tags[0].deletes && proposal.tags[0].tag == House && proposal.conflicts.empty(),
+    require(proposal.tags.size() == 1 && proposal.tags[0].deletes && proposal.tags[0].tag == House && proposal.conflicts.empty()
+                && static_cast<int>(proposal.tags[0].engineIds.size()) == proposal.tags[0].tracksInEngine,
             "5: its tracks are the recorded ones: ticked");
     require(tagEditSummary(proposal.tags[0]) == "playlist deleted, with 2 tracks in it", "5: as shown");
     Stick more = stick;

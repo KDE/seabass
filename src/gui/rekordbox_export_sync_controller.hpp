@@ -289,7 +289,7 @@ private:
     QPointer<LibraryEditSession> m_connectedSession;
     bool m_showKeptOut = false;
     // What was chosen before showKeptOut(), or is still staged after a save:
-    // chosen again in the next list.
+    // chosen again in the next list, where it is still about the same (#651).
     std::optional<RekordboxExportSyncListModel::Choices> m_choices;
     // What recordSaved() says once the save rememberExport() started lands.
     QString m_rememberedText;

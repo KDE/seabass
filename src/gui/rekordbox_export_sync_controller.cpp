@@ -2142,29 +2142,34 @@ RekordboxExportSyncListModel::Choices RekordboxExportSyncController::stillStaged
             if (staged) {
                 waiting.insert(row.fromConflictUid);
             }
-        } else if (staged && !row.brought) {
+        } else if (staged && !row.brought && !left.ticks.count(row.header.key)) {
             // What was only brought along comes with what needs it.
-            left.ticks[row.header.key] = true;
+            left.ticks.emplace(row.header.key, m_model.choiceOf(row.header.key, true));
         }
     }
     for (const Row &row : m_model.rows()) {
         // An answer that writes nothing is in the record alone.
         if (row.section == Section::Conflicts && !row.resolvedSide.isEmpty()
             && (waiting.count(row.uid) || (recordWaits && !answeredByARow.count(row.uid)))) {
-            left.answers.emplace(RekordboxExportSyncListModel::conflictsOf(row).front()->header.key,
-                                 row.resolvedSide == QLatin1String("rekordbox"));
+            for (const auto *conflict : RekordboxExportSyncListModel::conflictsOf(row)) {
+                left.answers.emplace(conflict->header.key,
+                                     RekordboxExportSyncListModel::choiceOf(
+                                         *conflict, row.resolvedSide == QLatin1String("rekordbox")));
+            }
         }
     }
     const RekordboxExportSyncListModel::Choices all = m_model.choices();
-    for (const auto &[key, ticked] : all.ticks) {
-        if (!ticked) {
-            left.ticks.emplace(key, false);
+    for (const auto &[key, tick] : all.ticks) {
+        if (!tick.yes) {
+            left.ticks.emplace(key, tick);
         }
     }
     if (recordWaits) {
         left.keptOut = all.keptOut;
     }
     left.waiting = all.waiting;
+    left.brought = all.brought;
+    left.outOfAnswers = all.outOfAnswers;
     return left;
 }
 

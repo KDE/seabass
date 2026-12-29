@@ -102,6 +102,11 @@
 //     about the whole folder answered with them (testMyTagsAsTheAppRuns); and
 //     on a stick, one ticked, one not and one left out, saved, and a new one
 //     under the old name of another (testMyTagsSaved; argv[2] "mytags" runs both).
+// 29. #651: read again, the list gives a tick, an answer or a no back only to
+//     what it was given for, for every kind of row; what changed on either
+//     side is marked and not chosen (testOldAnswersOnNewValues), also after a
+//     save that wrote nothing (testOldAnswerAfterASaveThatWroteNothing;
+//     argv[2] "oldanswers" runs both).
 // The other cases stage by hand (setStageByHandForTesting).
 //
 // argv[1]: tests/fixtures/anonymized_library.
@@ -2784,7 +2789,7 @@ void testPlacesFollowTheirTrack()
         model.setSectionIncluded(Section::TracksToAdd, true);
         assert(ticked() == (Keys{"track:b", "member:7:b", "playlist:3", "playlist:7"}));
         const auto chosen = model.choices();
-        assert(chosen.keptOut == Keys{"track:a"});
+        assert(chosen.keptOut.size() == 1 && chosen.keptOut.count("track:a"));
         fresh();
         model.choose(chosen);
         assert(ticked() == (Keys{"track:b", "member:7:b", "playlist:3", "playlist:7"}));
@@ -6998,6 +7003,427 @@ void testTickIsStaging(const fs::path &fixture)
     std::cout << "case 27 (#570: a tick is the staging, a save writes what is ticked and offers the rest again) OK\n";
 }
 
+// 29. #651: the list read again gives back only what is still about the same.
+//     One value moved on either side: that row is not chosen, and marked;
+//     every other one keeps its tick, its answer or its no.
+void testOldAnswersOnNewValues()
+{
+    namespace d = seabass::domain;
+    const AsTheAppRuns live;
+    const auto header = [](const std::string &key, std::vector<std::string> needs = {}, bool conflict = false) {
+        d::EngineUpdateItemHeader h;
+        h.key = key;
+        h.dependsOn = std::move(needs);
+        h.conflict = conflict;
+        return h;
+    };
+    const auto hot = [](int pad, double at) {
+        d::CuePoint cue;
+        cue.kind = d::CuePoint::Kind::Hot;
+        cue.hotCueNumber = pad;
+        cue.positionMs = at;
+        return cue;
+    };
+    const auto words = [&](const std::string &key, d::MetadataEdit::Field field) {
+        d::MetadataEdit m;
+        m.header = header(key);
+        m.field = field;
+        m.rekordbox.title = m.engine.title = "Tone";
+        m.rekordbox.rating = m.rating = 2;
+        m.engine.rating = 4;
+        m.rekordbox.comment = m.comment = "warm up";
+        m.engine.comment = "late";
+        m.rekordbox.genre = m.genre = "House";
+        m.engine.genre = "Techno";
+        return m;
+    };
+    const auto cues = [&](const std::string &key, const std::string &track) {
+        d::CueEdit c;
+        c.header = header(key);
+        c.header.cueItems = {d::CueItemState{key, "state"}};
+        c.pathKey = track;
+        c.plan.direction = d::SyncPlan::Direction::ToB;
+        c.plan.match.trackA.cues = {hot(1, 1000.0), hot(2, 2000.0)};
+        c.plan.match.trackB.cues = {hot(1, 5000.0)};
+        c.plan.cuesToApply = c.plan.match.trackA.cues;
+        return c;
+    };
+    const auto place = [&](const std::string &key, const std::string &list, const std::string &track,
+                           d::MembershipEdit::Kind kind, std::vector<std::string> needs = {}) {
+        d::MembershipEdit m;
+        m.header = header(key, std::move(needs));
+        m.playlistPath = list;
+        m.pathKey = track;
+        m.kind = kind;
+        return m;
+    };
+    const auto question = [&](const std::string &key, d::EngineUpdateEdit rekordboxSide) {
+        d::EngineUpdateConflict c;
+        c.header = header(key, {}, true);
+        c.rekordboxSide = "Take rekordbox's";
+        c.engineSide = "Keep Engine's";
+        c.rekordboxChoice.push_back(std::move(rekordboxSide));
+        return c;
+    };
+    using Field = d::MetadataEdit::Field;
+    using Kind = d::MembershipEdit::Kind;
+
+    d::EngineUpdateProposal first;
+    first.conflicts = {question("rating:q", words("rating:q", Field::Rating)),
+                       question("comment:q", words("comment:q", Field::Comment)),
+                       question("genre:q", words("genre:q", Field::Genre)), question("cue:q", cues("cue:q", "q"))};
+    first.conflicts[3].header.cueItems = {d::CueItemState{"cue:q", "state"}};
+    d::PlaylistDelete asked;
+    asked.header = header("playlist:9");
+    asked.path = "Asked";
+    asked.engineMembers = 2;
+    asked.members = {"m1", "m2"};
+    first.conflicts.push_back(question("playlist:9", asked));
+    d::PlaylistCreate create;
+    create.header = header("playlist:7");
+    create.path = "New";
+    first.playlistsToCreate = {create};
+    d::PlaylistRename rename;
+    rename.header = header("playlist:3");
+    rename.fromPath = "Old name";
+    rename.toPath = "New name";
+    first.playlistsToRename = {rename};
+    d::PlaylistDelete gone = asked;
+    gone.header = header("playlist:4");
+    gone.path = "Gone";
+    first.playlistsToDelete = {gone};
+    d::TagEdit tag;
+    tag.header = header("tag:t");
+    tag.header.rekordboxState = "make";
+    tag.tag = {"Mood", "Dark"};
+    d::TagEdit tagGone = tag;
+    tagGone.header.key = "tag-gone:t";
+    tagGone.deletes = true;
+    tagGone.tracksInEngine = 1;
+    tagGone.engineIds = {11};
+    first.tags = {tag, tagGone};
+    d::TrackToRemove removal;
+    removal.header = header("track:r");
+    removal.pathKey = "r";
+    removal.engine.title = "Tone R";
+    removal.engine.cues = {hot(1, 1000.0)};
+    first.tracksToRemove = {removal};
+    first.membership = {place("member:7:y", "New", "y", Kind::Add, {"playlist:7"}),
+                        place("member:5:x", "Five", "x", Kind::Add), place("member:5:z", "Five", "z", Kind::Remove),
+                        place("order:6", "Six", "o", Kind::Remove), place("order:6", "Six", "o", Kind::Add)};
+    first.metadataToEngine = {words("rating:p", Field::Rating), words("comment:p", Field::Comment),
+                              words("genre:p", Field::Genre), words("rating:no", Field::Rating),
+                              words("rating:out", Field::Rating)};
+    first.cuesToEngine = {cues("cue:p", "p")};
+
+    const auto at = [](const RekordboxExportSyncListModel &model, const std::string &key, bool asks) {
+        for (std::size_t i = 0; i < model.rows().size(); ++i) {
+            const Row &row = model.rows()[i];
+            if (row.header.key == key && row.fromConflictUid < 0 && (row.section == Section::Conflicts) == asks) {
+                return static_cast<int>(i);
+            }
+        }
+        return -1;
+    };
+    const std::vector<std::string> ticked{"playlist:3", "playlist:4", "tag:t", "tag-gone:t", "track:r", "member:7:y",
+                                          "member:5:x", "member:5:z", "order:6", "rating:p", "comment:p", "genre:p",
+                                          "cue:p"};
+    const std::vector<std::string> answered{"rating:q", "comment:q", "genre:q", "cue:q", "playlist:9"};
+    // Chooses in `model`, reads `second` in its place, and checks that all is
+    // chosen again but `lost`, which is marked instead.
+    const auto readAgain = [&](const std::string &what, const d::EngineUpdateProposal &second,
+                               const std::set<std::string> &lost) {
+        RekordboxExportSyncListModel model;
+        model.setProposal(first, "/stick");
+        for (const std::string &key : ticked) {
+            assert(model.setIncluded(at(model, key, false), true));
+        }
+        // Ticked and unticked: a no of the person's.
+        model.setIncluded(at(model, "rating:no", false), true);
+        model.setIncluded(at(model, "rating:no", false), false);
+        assert(model.setKeptOut(at(model, "rating:out", false), true));
+        for (const std::string &key : answered) {
+            // Engine's side of the rating, as the finding has it.
+            assert(model.resolveConflict(at(model, key, true), key != "rating:q"));
+        }
+        const RekordboxExportSyncListModel::Choices chosen = model.choices();
+        model.setProposal(second, "/stick");
+        model.choose(chosen);
+        bool good = true;
+        const auto expect = [&](const std::string &key, bool isChosen, const Row &row) {
+            const bool shouldBe = !lost.count(key);
+            if (isChosen != shouldBe || row.changedSinceChosen == shouldBe) {
+                std::cerr << "FAIL: " << what << ": " << key << (isChosen ? " chosen again" : " not chosen")
+                          << (row.changedSinceChosen ? ", marked\n" : ", not marked\n");
+                good = false;
+            }
+        };
+        for (const std::string &key : ticked) {
+            if (const int i = at(model, key, false); i >= 0) {
+                expect(key, model.rows()[static_cast<std::size_t>(i)].included, model.rows()[static_cast<std::size_t>(i)]);
+            }
+        }
+        for (const std::string &key : answered) {
+            const Row &row = model.rows()[static_cast<std::size_t>(at(model, key, true))];
+            expect(key, row.resolvedSide == (key == "rating:q" ? QStringLiteral("engine") : QStringLiteral("rekordbox")), row);
+        }
+        const Row &no = model.rows()[static_cast<std::size_t>(at(model, "rating:no", false))];
+        assert(!no.included);
+        expect("rating:no", no.touched, no);
+        const Row &out = model.rows()[static_cast<std::size_t>(at(model, "rating:out", false))];
+        assert(!out.included);
+        expect("rating:out", out.keptOut, out);
+        // What was brought along comes with what needs it, and not alone.
+        const Row &brought = model.rows()[static_cast<std::size_t>(at(model, "playlist:7", false))];
+        assert(brought.included == !lost.count("member:7:y"));
+        assert(good);
+        // Nor does "Keep Engine's for the rest" or a section's tick take one.
+        model.resolveAllConflicts(false, true);
+        model.setSectionIncluded(Section::MetadataToEngine, true);
+        for (const std::string &key : answered) {
+            assert(!lost.count(key) || model.rows()[static_cast<std::size_t>(at(model, key, true))].resolvedSide.isEmpty());
+        }
+        for (const std::string &key : {std::string("rating:p"), std::string("comment:p"), std::string("genre:p")}) {
+            assert(!lost.count(key) || !model.rows()[static_cast<std::size_t>(at(model, key, false))].included);
+        }
+    };
+
+    readAgain("nothing changed", first, {});
+    const auto moved = [&](const std::string &what, const std::set<std::string> &lost,
+                           const std::function<void(d::EngineUpdateProposal &)> &change) {
+        d::EngineUpdateProposal second = first;
+        change(second);
+        readAgain(what, second, lost);
+    };
+    const auto wordsOf = [](d::EngineUpdateConflict &c) -> d::MetadataEdit & {
+        return std::get<d::MetadataEdit>(c.rekordboxChoice.front());
+    };
+    moved("a rating, exported again", {"rating:q"}, [&](auto &p) { wordsOf(p.conflicts[0]).rekordbox.rating = 5; });
+    moved("a rating, Engine's", {"rating:q"}, [&](auto &p) { wordsOf(p.conflicts[0]).engine.rating = 1; });
+    moved("a comment", {"comment:q"}, [&](auto &p) { wordsOf(p.conflicts[1]).rekordbox.comment = "peak"; });
+    moved("a genre", {"genre:q"}, [&](auto &p) { wordsOf(p.conflicts[2]).engine.genre = "Dub"; });
+    moved("ratings on offer", {"rating:p", "rating:no", "rating:out"}, [](auto &p) {
+        for (auto &m : p.metadataToEngine) {
+            m.rekordbox.rating = m.rating = 5;
+        }
+    });
+    moved("a comment on offer", {"comment:p"}, [](auto &p) { p.metadataToEngine[1].engine.comment = "peak"; });
+    moved("a genre on offer", {"genre:p"}, [](auto &p) { p.metadataToEngine[2].engine.genre = "Dub"; });
+
+    // A cue: the same within a millisecond and in any colour, and no longer
+    // when it moved, on either side.
+    const auto cuesOf = [](d::EngineUpdateConflict &c) -> d::CueEdit & {
+        return std::get<d::CueEdit>(c.rekordboxChoice.front());
+    };
+    moved("a cue read a sample off, in another colour", {}, [&](auto &p) {
+        for (d::CueEdit *c : {&cuesOf(p.conflicts[3]), &p.cuesToEngine[0]}) {
+            c->header.cueItems.front().rekordboxState = "rounded the other way";
+            c->plan.match.trackA.cues[0].positionMs += 0.9;
+            c->plan.match.trackA.cues[0].color = "#ff0000";
+            c->plan.match.trackB.cues[0].color = "#00ff00";
+            c->plan.cuesToApply[0].positionMs += 0.9;
+        }
+        p.conflicts[3].header.cueItems.front().rekordboxState = "rounded the other way";
+        p.conflicts[3].header.rekordboxState = "rounded the other way";
+    });
+    moved("a hot cue moved in rekordbox", {"cue:q"},
+          [&](auto &p) { cuesOf(p.conflicts[3]).plan.match.trackA.cues[1].positionMs = 2400.0; });
+    moved("a hot cue moved in Engine", {"cue:p"},
+          [](auto &p) { p.cuesToEngine[0].plan.match.trackB.cues[0].positionMs = 5400.0; });
+    {
+        // Listed by the first cue that differs: another key, the same track.
+        d::EngineUpdateProposal second = first;
+        second.cuesToEngine = {cues("cue:p2", "p")};
+        RekordboxExportSyncListModel model;
+        model.setProposal(first, "/stick");
+        model.setIncluded(at(model, "cue:p", false), true);
+        const auto chosen = model.choices();
+        model.setProposal(second, "/stick");
+        model.choose(chosen);
+        const Row &row = model.rows()[static_cast<std::size_t>(at(model, "cue:p2", false))];
+        assert(!row.included && row.changedSinceChosen && "known by its track");
+    }
+
+    moved("a rename to another name", {"playlist:3"}, [](auto &p) { p.playlistsToRename[0].toPath = "Third name"; });
+    moved("as many tracks, but others", {"playlist:4", "playlist:9"}, [](auto &p) {
+        p.playlistsToDelete[0].members = {"m1", "m3"};
+        std::get<d::PlaylistDelete>(p.conflicts[4].rekordboxChoice.front()).members = {"m1", "m3"};
+    });
+    moved("its tracks in another order", {}, [](auto &p) { p.playlistsToDelete[0].members = {"m2", "m1"}; });
+    moved("a playlist's order", {"order:6"}, [](auto &p) { p.membership[4].afterPathKey = "n"; });
+    moved("the same moves of another order", {"order:6"}, [](auto &p) {
+        p.membership[3].bothOrders = p.membership[4].bothOrders = "another";
+    });
+    moved("a new track's neighbour", {}, [](auto &p) { p.membership[1].afterPathKey = "n"; });
+    moved("an id of another playlist", {"member:5:x", "member:5:z"}, [](auto &p) {
+        p.membership[1].playlistPath = p.membership[2].playlistPath = "Another";
+    });
+    moved("what a tick brings", {"member:7:y"}, [](auto &p) { p.playlistsToCreate[0].path = "Newer"; });
+    moved("a track to remove, with cues set since", {"track:r"},
+          [&](auto &p) { p.tracksToRemove[0].engine.cues.push_back(hot(2, 9000.0)); });
+    moved("a My Tag", {"tag:t"}, [](auto &p) { p.tags[0].header.rekordboxState = "make, with another track"; });
+    moved("a My Tag to delete, as many tracks", {"tag-gone:t"}, [](auto &p) { p.tags[1].engineIds = {12}; });
+
+    // A question that is a plain offer now, under the same key: not ticked,
+    // and marked.
+    {
+        d::EngineUpdateProposal second = first;
+        second.conflicts.erase(second.conflicts.begin());
+        second.metadataToEngine.push_back(words("rating:q", Field::Rating));
+        RekordboxExportSyncListModel model;
+        model.setProposal(first, "/stick");
+        model.resolveConflict(at(model, "rating:q", true), true);
+        const auto chosen = model.choices();
+        model.setProposal(second, "/stick");
+        model.choose(chosen);
+        const Row &row = model.rows()[static_cast<std::size_t>(at(model, "rating:q", false))];
+        assert(!row.included && row.changedSinceChosen);
+        // Ticked by hand, it is chosen, and stays so in the list after that.
+        assert(model.setIncluded(at(model, "rating:q", false), true));
+        const auto again = model.choices();
+        model.setProposal(second, "/stick");
+        model.choose(again);
+        const Row &now = model.rows()[static_cast<std::size_t>(at(model, "rating:q", false))];
+        assert(now.included && !now.changedSinceChosen);
+    }
+    // One track unticked in the answer for many stays unticked.
+    {
+        d::EngineUpdateProposal genres;
+        d::EngineUpdateConflict both = question(d::UnrecordedGenresItemKey, words("genre:1", Field::Genre));
+        both.rekordboxChoice.push_back(words("genre:2", Field::Genre));
+        genres.conflicts = {both};
+        RekordboxExportSyncListModel model;
+        model.setProposal(genres, "/stick");
+        const auto rowOf = [&model](const std::string &key) {
+            for (std::size_t i = 0; i < model.rows().size(); ++i) {
+                if (model.rows()[i].header.key == key) {
+                    return static_cast<int>(i);
+                }
+            }
+            return -1;
+        };
+        assert(model.resolveConflict(0, true) && model.checkedCount() == 2);
+        assert(model.setIncluded(rowOf("genre:2"), false));
+        const auto chosen = model.choices();
+        model.setProposal(genres, "/stick");
+        model.choose(chosen);
+        assert(model.checkedCount() == 1 && model.rows()[static_cast<std::size_t>(rowOf("genre:1"))].included);
+    }
+    // A question for several tracks: one gone, the others are still answered;
+    // one more, and nobody has answered for that.
+    {
+        const auto imported = [&](const std::string &track) {
+            d::TrackToRemove r;
+            r.header = header("track:" + track);
+            r.pathKey = track;
+            r.engine.title = track;
+            d::PlaylistMembership in;
+            in.name = "Lost";
+            r.engine.playlists = {in};
+            d::EngineUpdateConflict c = question("track:" + track, r);
+            c.header.reason = d::EngineUpdateReason::NoBaselineImportedRow;
+            return c;
+        };
+        d::EngineUpdateProposal three;
+        three.conflicts = {imported("a"), imported("b"), imported("c")};
+        d::EngineUpdateProposal fewer;
+        fewer.conflicts = {imported("b"), imported("c")};
+        d::EngineUpdateProposal more;
+        more.conflicts = {imported("0"), imported("a"), imported("b"), imported("c")};
+        for (const bool grows : {false, true}) {
+            RekordboxExportSyncListModel model;
+            model.setProposal(three, "/stick");
+            assert(model.rows().size() == 1 && model.rows()[0].group.size() == 3);
+            assert(model.resolveConflict(0, true));
+            const auto chosen = model.choices();
+            model.setProposal(grows ? more : fewer, "/stick");
+            model.choose(chosen);
+            assert(model.rows()[0].group.size() == (grows ? 4u : 2u));
+            assert(model.rows()[0].resolvedSide.isEmpty() == grows && model.rows()[0].changedSinceChosen == grows);
+            assert(model.checkedCount() == (grows ? 0 : 2));
+        }
+    }
+    std::cout << "case 29 (#651: an answer is given again only to what it was given for) OK\n";
+}
+
+// 29b. #651, through the page: a save that writes nothing, and one of two
+//     things chosen has changed on the stick by then. The list read afterwards
+//     asks about that one again and stages the other.
+void testOldAnswerAfterASaveThatWroteNothing(const fs::path &fixture)
+{
+    const AsTheAppRuns live;
+    const auto stick = testing::makeEngineChangeStick(fixture, "export_sync_old_answer");
+    testing::giveRowsASampleRate(stick.engine);  // no cues without a rate (#433)
+    RekordboxExportSyncController controller;
+    analyze(controller, stick);
+    assert(controller.errorMessage().isEmpty());
+    LibraryEditSession *session = sessionOf(stick);
+
+    // Tracks to take out of Engine, the fewest that are asked about as one.
+    int asked = -1;
+    for (std::size_t i = 0; i < rowsOf(controller).size(); ++i) {
+        const Row &row = rowsOf(controller)[i];
+        if (!row.group.empty()
+            && (asked < 0 || row.group.size() < rowsOf(controller)[static_cast<std::size_t>(asked)].group.size())) {
+            asked = static_cast<int>(i);
+        }
+    }
+    assert(asked >= 0);
+    const std::string group = rowsOf(controller)[static_cast<std::size_t>(asked)].header.key;
+    const auto &removal = std::get<seabass::domain::TrackToRemove>(
+        rowsOf(controller)[static_cast<std::size_t>(asked)].group.front().rekordboxChoice.front());
+    const std::string engineId = removal.engine.sourceId;
+    const int tracks = static_cast<int>(rowsOf(controller)[static_cast<std::size_t>(asked)].group.size());
+    controller.resolveConflict(asked, true);
+    const int cue = firstRow(controller, Section::CuesToEngine);
+    assert(cue >= 0);
+    const std::string cueKey = rowsOf(controller)[static_cast<std::size_t>(cue)].header.key;
+    controller.setIncluded(cue, true);
+    const int chosen = controller.checkedCount();
+    assert(chosen > tracks);
+    assert(seabass::tests::waitUntil([&] { return controller.stagedCount() == chosen; }));
+
+    const bool set =
+        testing::sqlExec(stick.db, "UPDATE Track SET comment = 'Written since' WHERE id = " + engineId + ";");
+    assert(set);
+    (void)set;
+    std::vector<std::unique_ptr<PendingChange>> changes;
+    changes.push_back(std::make_unique<StopsFirst>());
+    for (const auto &change : session->pendingChanges()) {
+        changes.push_back(std::make_unique<Forwarded>(change, false));
+    }
+    assert(session->replaceAll(QStringLiteral("rekordbox-export-sync"), std::move(changes)));
+    const QVariantMap summary =
+        saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
+    assert(summary.value("written").toInt() == 0);
+    assert(seabass::tests::waitUntil([&] { return controller.stagedCount() == controller.checkedCount(); }));
+
+    const auto rowAt = [&](const std::string &key) {
+        for (std::size_t i = 0; i < rowsOf(controller).size(); ++i) {
+            if (rowsOf(controller)[i].header.key == key) {
+                return static_cast<int>(i);
+            }
+        }
+        return -1;
+    };
+    const int again = rowAt(group);
+    assert(again >= 0);
+    std::cout << "  " << chosen << " chosen, " << controller.checkedCount() << " chosen again\n";
+    assert(rowsOf(controller)[static_cast<std::size_t>(again)].resolvedSide.isEmpty() && "not answered for the person");
+    assert(rowsOf(controller)[static_cast<std::size_t>(again)].changedSinceChosen && "and it says why");
+    assert(rowAt(cueKey) >= 0 && included(controller, rowAt(cueKey)) && "what did not change keeps its tick");
+    for (const Row &row : rowsOf(controller)) {
+        assert(!row.included || !row.edit || !std::holds_alternative<seabass::domain::TrackToRemove>(*row.edit));
+    }
+    // Answered on what the stick holds now, it is staged as before.
+    controller.resolveConflict(again, true);
+    assert(!rowsOf(controller)[static_cast<std::size_t>(rowAt(group))].changedSinceChosen);
+    assert(controller.checkedCount() == chosen);
+    assert(seabass::tests::waitUntil([&] { return controller.stagedCount() == chosen; }));
+    session->discard();
+    std::cout << "case 29b (#651: a save that wrote nothing gives no old answer to a new value) OK\n";
+}
+
 std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::path &fixture)
 {
     std::vector<std::pair<std::string, std::function<void()>>> cases{
@@ -7008,6 +7434,8 @@ std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::pa
         {"testNothingTickedAtOpening", [&] { testNothingTickedAtOpening(); }},
         {"testSafeOnesClearNoPad", [&] { testSafeOnesClearNoPad(); }},
         {"testTickIsStaging", [&] { testTickIsStaging(fixture); }},
+        {"testOldAnswersOnNewValues", [&] { testOldAnswersOnNewValues(); }},
+        {"testOldAnswerAfterASaveThatWroteNothing", [&] { testOldAnswerAfterASaveThatWroteNothing(fixture); }},
         {"testMyTagsAsTheAppRuns", [&] { testMyTagsAsTheAppRuns(); }},
         {"testMyTagsSaved", [&] { testMyTagsSaved(fixture); }},
         {"testChangedSinceChosen", [&] { testChangedSinceChosen(); }},
@@ -7149,6 +7577,11 @@ int main(int argc, char **argv)
         }
         if (which == "tick") {
             testTickIsStaging(fixture);
+            return 0;
+        }
+        if (which == "oldanswers") {
+            testOldAnswersOnNewValues();
+            testOldAnswerAfterASaveThatWroteNothing(fixture);
             return 0;
         }
         if (which == "marked") {
