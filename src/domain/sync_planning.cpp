@@ -554,8 +554,13 @@ std::pair<SyncPlan::Reason, std::string> describeHotDifference(const HotDifferen
         return {SyncPlan::Reason::LoopEndsDiffer, text};
     }
     const auto side = [&](const std::string &label, const CuePoint *cue, bool hasPad, const CuePoint *other,
-                          const CuePoint *ownLoop) {
+                          const CuePoint *ownLoop, const CuePoint *otherLoop) {
         if (cue != nullptr) {
+            // #516: a hot cue beside a loop, where the other side holds a
+            // loop there too: the loop is part of what the pad holds.
+            if (!cue->isLoop && ownLoop != nullptr && otherLoop != nullptr) {
+                return label + " " + position(*cue) + " and loop " + loopSpan(*ownLoop);
+            }
             return label + " " + position(*cue);
         }
         if (!hasPad) {
@@ -573,8 +578,8 @@ std::pair<SyncPlan::Reason, std::string> describeHotDifference(const HotDifferen
         if (i > 0) {
             text += "; ";
         }
-        text += "Pad " + std::to_string(pair.pad) + ": " + side(labelA, pair.a, pair.aHasPad, pair.b, pair.aLoop) + ", "
-            + side(labelB, pair.b, pair.bHasPad, pair.a, pair.bLoop);
+        text += "Pad " + std::to_string(pair.pad) + ": " + side(labelA, pair.a, pair.aHasPad, pair.b, pair.aLoop, pair.bLoop) + ", "
+            + side(labelB, pair.b, pair.bHasPad, pair.a, pair.bLoop, pair.aLoop);
     }
     if (difference.differ.size() > shown) {
         text += "; and " + pluralPads(difference.differ.size() - shown);
@@ -2330,7 +2335,13 @@ SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
         const Track &scannedX = aIsEngine ? original.trackB : original.trackA;
         const Track &scannedE = aIsEngine ? original.trackA : original.trackB;
         std::string pairNote;    // a write's moves, on the row
-        std::string answerNote;  // Engine's answer's moves, in the question
+        struct AnswerMove {
+            int pad;
+            int free;
+            std::string span;
+            bool bothLoops;  // the question's first sentence names both loops
+        };
+        std::vector<AnswerMove> answerMoves;  // Engine's answer's moves, in the question
         std::vector<int> noRoom;
         const auto separate = [&](std::vector<CuePoint> &write, bool say) {
             for (int pad = 1; pad <= FreePadCount; ++pad) {
@@ -2367,10 +2378,9 @@ SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
                         + " in " + other + " goes onto pad " + std::to_string(free) + ": pad " + std::to_string(pad)
                         + " gets " + std::string(product_names::kEngineDj) + "'s hot cue.";
                 } else {
-                    answerNote += std::string(answerNote.empty() ? "" : ", and ")
-                        + std::string(product_names::kEngineDj) + "'s loop on pad " + std::to_string(pad) + " "
-                        + movedSpan + " goes onto pad " + std::to_string(free) + " in " + other + ", as pad "
-                        + std::to_string(pad) + " gets " + std::string(product_names::kEngineDj) + "'s hot cue";
+                    answerMoves.push_back({pad, free, movedSpan,
+                                           loopOn(scannedX.cues, pad) != nullptr
+                                               && loopOn(scannedE.cues, pad) != nullptr});
                 }
             }
         };
@@ -2470,11 +2480,6 @@ SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
             (aIsEngine ? result.cuesIfAWins : result.cuesIfBWins) = std::move(engineWins);
             (aIsEngine ? result.cuesIfBWins : result.cuesIfAWins) = std::move(otherWins);
         }
-        if (!answerNote.empty()) {
-            const char last = result.reasonText.empty() ? '.' : result.reasonText.back();
-            result.reasonText += std::string(last == '?' || last == '.' ? " " : ". ") + "If "
-                + std::string(product_names::kEngineDj) + " wins, " + answerNote + ".";
-        }
         result.engineLoopsLeftOut = loopPads.leftOut;
         const PadSides padSides{x, aIsEngine ? match.trackA : match.trackB, scannedX, scannedE};
         // A row writing onto Engine moves nothing on the other side: no
@@ -2509,13 +2514,25 @@ SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
         if (result.needsChoice) {
             // #516: a pad's first difference is a cue, so compareHotCues
             // never reached its loops. Where both sides hold a different
-            // loop there, each answer loses one of them: name both.
-            const std::string engineName(product_names::kEngineDj);
+            // loop there, each answer loses one of them: say so, unless the
+            // text names that pad already.
+            const auto named = [&](int pad) {
+                const std::string needle = "ad " + std::to_string(pad);
+                for (std::size_t at = result.reasonText.find(needle); at != std::string::npos;
+                     at = result.reasonText.find(needle, at + 1)) {
+                    const std::size_t end = at + needle.size();
+                    if (at > 0 && (result.reasonText[at - 1] == 'P' || result.reasonText[at - 1] == 'p')
+                        && (end >= result.reasonText.size()
+                            || !std::isdigit(static_cast<unsigned char>(result.reasonText[end])))) {
+                        return true;
+                    }
+                }
+                return false;
+            };
             for (int pad = 1; pad <= FreePadCount; ++pad) {
                 const CuePoint *xLoop = loopOn(scannedX.cues, pad);
                 const CuePoint *eLoop = loopOn(scannedE.cues, pad);
-                if (xLoop == nullptr || eLoop == nullptr || sameCuePlace(*xLoop, *eLoop, tolerance.ms)
-                    || result.reason == SyncPlan::Reason::LoopEndsDiffer) {
+                if (xLoop == nullptr || eLoop == nullptr || sameCuePlace(*xLoop, *eLoop, tolerance.ms)) {
                     continue;
                 }
                 const bool compared = std::any_of(loopPads.comparedWith.begin(), loopPads.comparedWith.end(),
@@ -2528,17 +2545,34 @@ SyncPlan planOnce(const SyncMatch &original, bool askWhenTempoUnsure)
                         return c.isLoop && c.hotCueNumber != loop.hotCueNumber && sameCuePlace(c, loop, tolerance.ms);
                     });
                 };
-                if (compared || elsewhere(scannedE.cues, *xLoop) || elsewhere(scannedX.cues, *eLoop)) {
+                if (compared || elsewhere(scannedE.cues, *xLoop) || elsewhere(scannedX.cues, *eLoop)
+                    || (result.reason == SyncPlan::Reason::LoopEndsDiffer && named(pad))) {
                     continue;
                 }
-                const auto span = [](const CuePoint &loop) {
-                    return formatCuePosition(loop.positionMs) + " to " + formatCuePosition(loop.loopEndMs);
-                };
                 const char last = result.reasonText.empty() ? '.' : result.reasonText.back();
-                result.reasonText += std::string(last == '?' || last == '.' ? " " : ". ") + "Pad " + std::to_string(pad)
-                    + " holds a different loop on each side (" + other + " " + span(*xLoop) + ", " + engineName + " "
-                    + span(*eLoop) + "), and each side's cues replace the other's loop.";
+                result.reasonText += std::string(last == '?' || last == '.' ? " " : ". ") + "On pad "
+                    + std::to_string(pad) + ", each side's cues take the other's loop off.";
             }
+        }
+        if (!answerMoves.empty()) {
+            std::string answerNote;
+            for (const AnswerMove &move : answerMoves) {
+                const std::string pad = std::to_string(move.pad);
+                const std::string free = std::to_string(move.free);
+                const std::string engineName(product_names::kEngineDj);
+                answerNote += std::string(answerNote.empty() ? "" : ", and ");
+                if (move.bothLoops) {
+                    answerNote += std::string("its loop") + (answerMoves.size() > 1 ? " on pad " + pad : std::string())
+                        + " goes onto pad " + free + " in " + other + ", as pad " + pad + " gets " + engineName
+                        + "'s hot cue";
+                } else {
+                    answerNote += engineName + "'s loop on pad " + pad + " " + move.span + " goes onto pad " + free
+                        + " in " + other + ", as pad " + pad + " gets " + engineName + "'s hot cue";
+                }
+            }
+            const char last = result.reasonText.empty() ? '.' : result.reasonText.back();
+            result.reasonText += std::string(last == '?' || last == '.' ? " " : ". ") + "If "
+                + std::string(product_names::kEngineDj) + " wins, " + answerNote + ".";
         }
         result.padPairs = padPairsOf((aIsEngine ? original.trackB : original.trackA).cues);
     } else if (result.reason == SyncPlan::Reason::PadsDiffer) {

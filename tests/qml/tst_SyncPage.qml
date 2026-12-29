@@ -1533,8 +1533,9 @@ TestCase {
             + "there; rekordbox's cues put the pad 3 loop on Engine DJ as its loop 1, over Engine DJ's");
         has("Kein Platz", "Engine DJ's cues put the hot cue there and take the loop off rekordbox, so it stays on "
             + "Engine DJ only");
-        has("Verschoben", "If Engine DJ wins, Engine DJ's loop on pad 1 (2:30.000 to 2:32.000) goes onto pad 2 in "
-            + "rekordbox, as pad 1 gets Engine DJ's hot cue.");
+        has("Verschoben", "Engine DJ 0:10.000 and loop (2:30.000 to 2:32.000). On pad 1, each side's cues take the "
+            + "other's loop off. If Engine DJ wins, its loop goes onto pad 2 in rekordbox, as pad 1 gets Engine "
+            + "DJ's hot cue.");
         has("Leeres Pad", "Pad 1 loop goes onto pad 3 in rekordbox: Engine DJ's hot cue 1 goes there.");
         // Opened, every question's panel starts with its reason in full.
         for (let i = 0; i < list.count; ++i) {
