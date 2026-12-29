@@ -128,6 +128,12 @@ TestCase {
             }
             stick = sharedStick;
         }
+        // A tick stages (#570), and the session outlives the page: what the
+        // test before this one left there is not this one's.
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"));
+        if (session !== null && session.pendingCount > 0) {
+            session.discard();
+        }
         const page = createTemporaryObject(pageComponent, testCase,
             {rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
         verify(page !== null, "the page must instantiate");
@@ -226,13 +232,23 @@ TestCase {
         const intro = findChild(page.header, "introLabel");
         tryVerify(() => intro.visible, 2000, "the header unfolds at the top");
         compare(intro.text, "No earlier record of this stick. What rekordbox has and Engine DJ lacks is taken as added "
-                + "in rekordbox and is selected; what Engine DJ has and rekordbox lacks is left for you to decide. "
+                + "in rekordbox and is offered; what Engine DJ has and rekordbox lacks is left for you to decide. "
                 + "Anything you leave undecided stays as it is and is asked again next time.");
         verify(intro.visible);
         compare(findChild(page.header, "conflictFigure").value, "960");
-        compare(findChild(page.header, "checkedFigure").value, "952");
+        // Nothing is ticked at opening, and nothing waits to be saved (#570).
+        compare(findChild(page.header, "checkedFigure").value, "0");
         compare(findChild(page.header, "checkedFigure").label, "selected");
-        compare(findChild(page.header, "stageButton").text, "Stage Selected");
+        compare(page.controller.stagedCount, 0);
+        const safe = page.controller.safeCounts.safe;
+        verify(safe > 0 && safe <= 952, "of the 952 offered: " + safe);
+        compare(findChild(page.header, "safeButton").text, "All the safe ones (" + safe + ")");
+        compare(findChild(page.header, "safeButton").enabled, true);
+        compare(findChild(page.header, "selectNoneButton").enabled, false, "nothing is selected");
+        const said = findChild(page.header, "selectionLabel");
+        verify(said.visible);
+        compare(said.text.indexOf("Sync Engine writes what you select. The rest stays as it is and is offered again at "
+                                  + "the next sync."), 0, said.text);
         // What the three directions mean, one line each, the chip as rows
         // show it.
         const chips = [];
@@ -303,18 +319,50 @@ TestCase {
         const page = openOnAFreshCopy();
         const check = findChild(sectionHeader(page, "membership"), "sectionCheck_membership");
         verify(check.visible);
-        compare(check.checked, true, "every membership row starts ticked");
-        mouseClick(check);
-        compare(page.controller.sectionCheckedCounts["membership"], 0);
-        compare(page.controller.checkedCount, 952 - 925);
-        compare(findChild(page.header, "checkedFigure").value, String(952 - 925));
-        compare(check.checked, false);
+        compare(check.checked, false, "no row starts ticked");
         mouseClick(check);
         compare(page.controller.sectionCheckedCounts["membership"], 925);
-        compare(page.controller.checkedCount, 952);
+        // And the new playlist 14 of them go into.
+        compare(page.controller.checkedCount, 925 + 1);
+        compare(findChild(page.header, "checkedFigure").value, String(925 + 1));
         compare(check.checked, true);
+        mouseClick(check);
+        compare(page.controller.sectionCheckedCounts["membership"], 0);
+        compare(page.controller.checkedCount, 0, "nor the playlist, which would be empty");
+        compare(check.checked, false);
         // No section-wide box where a tick writes nothing.
         compare(findChild(sectionHeader(page, "conflicts"), "sectionCheck_conflicts").visible, false);
+    }
+
+    // The two buttons for the whole page (#570), and that a tick stages.
+    function test_allTheSafeOnesAndNone() {
+        const page = openOnAFreshCopy();
+        const safeButton = findChild(page.header, "safeButton");
+        const none = findChild(page.header, "selectNoneButton");
+        const left = safeButton.x;
+        const height = page.header.height;
+        mouseClick(safeButton);
+        compare(page.controller.errorMessage, "");
+        verify(page.controller.checkedCount >= page.controller.safeCounts.safe);
+        compare(page.controller.safeCounts.left, 0);
+        compare(page.controller.sectionCheckedCounts["tracksToRemove"] || 0, 0, "no removal is one of them");
+        compare(page.controller.conflictCount, 960, "and no question is answered");
+        compare(safeButton.enabled, false);
+        compare(safeButton.tip, "All of them are selected");
+        tryVerify(() => page.controller.stagedCount === page.controller.checkedCount, 5000, "staged as it is ticked");
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(page.rekordboxPath));
+        verify(session.dirty);
+        const save = findChild(page, "saveButton");
+        tryVerify(() => save.visible && save.enabled, 5000, "Sync Engine is offered");
+        waitForRendering(page);
+        compare(safeButton.x, left, "the buttons stay where they are");
+        compare(page.header.height, height, "and so does the list");
+        verify(none.enabled);
+        mouseClick(none);
+        compare(page.controller.checkedCount, 0);
+        tryCompare(session, "dirty", false, 5000, "leaving asks nothing");
+        compare(page.controller.stagedCount, 0);
+        compare(none.enabled, false);
     }
 
     function test_uncheckingTheNewPlaylistUnticksItsMembers() {
@@ -324,10 +372,12 @@ TestCase {
         compare(rowData(page, create, "title"), "Playlist 01");
         const members = rowsDependingOn(page, rowData(page, create, "key"));
         compare(members.length, 14);
-        for (const m of members) {
-            compare(rowData(page, m, "included"), true);
-        }
         const check = findChild(rowItem(page, create), "rowCheck");
+        mouseClick(check);
+        compare(rowData(page, create, "included"), true);
+        for (const m of members) {
+            compare(rowData(page, m, "included"), true, "member " + m + " comes with its playlist");
+        }
         mouseClick(check);
         compare(rowData(page, create, "included"), false);
         compare(page.expandedIndex, -1, "the box takes its own click; the row stays closed");
@@ -469,7 +519,7 @@ TestCase {
         verify(clear.enabled);
         mouseClick(clear);
         compare(page.controller.conflictCount, 960);
-        compare(page.controller.checkedCount, 952);
+        compare(page.controller.checkedCount, 0);
         compare(rowData(page, 0, "resolvedSide"), "");
     }
 
@@ -549,7 +599,7 @@ TestCase {
         tryCompare(bar, "height", Theme.tightSpacing, 2000);
         compare(legend.visible, false);
         verify(page.header.height < fullHeader - 40, "folded " + page.header.height + ", was " + fullHeader);
-        for (const name of ["checkedFigure", "conflictFigure", "stageButton", "breadcrumb"]) {
+        for (const name of ["checkedFigure", "conflictFigure", "safeButton", "breadcrumb"]) {
             const control = findChild(page.header, name);
             verify(control.visible, name + " stays");
             const top = control.mapToItem(page, 0, 0).y;
@@ -569,23 +619,19 @@ TestCase {
     // The new playlist and its members, staged on the page and saved
     // through the host's floating button, which says "Sync Engine".
     // #178: copying switched off (as initTestCase leaves it), the cues for
-    // Engine staged (the fixture adds no track; a cue write is a track the
+    // Engine selected (the fixture adds no track; a cue write is a track the
     // save writes to Engine too): the page says how many get none of
     // rekordbox's analysis and where the switch is, with no link and no
-    // dashes. Switched on while staged, the line says to stage again;
-    // unstaged, it goes.
-    function test_copyingOffIsSaidWhenStaged() {
+    // dashes. A part switched on is no longer said to be off (the save
+    // copies it); with nothing selected the line goes.
+    function test_copyingOffIsSaidWhenSelected() {
         const page = openOnAFreshCopy();
-        for (const name of ["playlists", "tracksToAdd", "tracksToRemove", "membership", "metadataToEngine",
-                            "cuesToEngine", "restoresToRekordbox"]) {
-            page.controller.setSectionIncluded(name, false);
-        }
         const note = findChild(page, "analysisOffNote");
         verify(note !== null);
-        compare(note.visible, false, "nothing staged, nothing said");
+        compare(note.visible, false, "nothing selected, nothing said");
         page.controller.setSectionIncluded("cuesToEngine", true);
         verify(page.controller.checkedCount > 0, "the fixture has cues for Engine DJ");
-        mouseClick(findChild(page.header, "stageButton"));
+        tryVerify(() => page.controller.stagedCount === page.controller.checkedCount, 5000);
         compare(page.controller.errorMessage, "");
         // The fixture's cue rows onto Engine are 17 tracks rekordbox analysed.
         compare(note.text, "17 tracks this sync writes to Engine get no beat grid or waveform from rekordbox, "
@@ -595,14 +641,12 @@ TestCase {
         verify(note.text.indexOf("-") < 0 && note.text.indexOf("\u2013") < 0 && note.text.indexOf("\u2014") < 0,
                "no dashes on screen");
         realAppSettings.copyBeatGridsOnSync = true;
-        compare(note.text, "Copying beat grids was switched on after this was staged: stage again for the 17 "
-                + "tracks this sync writes to Engine to get rekordbox's beat grids. 17 tracks this sync writes to "
-                + "Engine get no waveform from rekordbox, because copying waveforms is off in Preferences, under "
-                + "Cues & Grids.");
+        compare(note.text, "17 tracks this sync writes to Engine get no waveform from rekordbox, because copying "
+                + "waveforms is off in Preferences, under Cues & Grids.");
         realAppSettings.copyBeatGridsOnSync = false;
         compare(note.text.indexOf("is off in Preferences, under Cues & Grids.") > 0, true, "off again, said off again");
-        mouseClick(findChild(page.header, "unstageAllButton"));
-        compare(page.controller.stagedCount, 0);
+        mouseClick(findChild(page.header, "selectNoneButton"));
+        tryCompare(page.controller, "stagedCount", 0, 5000);
         compare(page.controller.analysisOffNote, "");
         compare(note.visible, false);
     }
@@ -679,10 +723,6 @@ TestCase {
         // Saves to the stick: on a copy of its own, so the shared one the
         // other tests read stays as the fixture made it.
         const page = openOnAFreshCopy(false, true);
-        for (const name of ["playlists", "tracksToAdd", "tracksToRemove", "membership", "metadataToEngine",
-                            "cuesToEngine", "restoresToRekordbox"]) {
-            page.controller.setSectionIncluded(name, false);
-        }
         compare(page.controller.checkedCount, 0);
         const create = createRow(page);
         const members = rowsDependingOn(page, rowData(page, create, "key"));
@@ -693,12 +733,9 @@ TestCase {
         compare(page.controller.checkedCount, 15);
         compare(findChild(page.header, "checkedFigure").value, "15");
 
-        mouseClick(findChild(page.header, "stageButton"));
         compare(page.controller.errorMessage, "");
-        compare(page.controller.stagedCount, 15);
-        compare(findChild(page.header, "stageButton").text, "Stage Selected Again");
-        compare(findChild(rowItem(page, create), "stagedLabel").visible, true);
-        compare(findChild(page.header, "unstageAllButton").visible, true);
+        tryCompare(page.controller, "stagedCount", 15, 5000);
+        compare(findChild(page.header, "selectNoneButton").enabled, true);
         const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(page.rekordboxPath));
         verify(session !== null);
         compare(session.editorOwner, "rekordbox-export-sync");
@@ -748,13 +785,12 @@ TestCase {
         compare(heldOut, 1, "the one track with a hot cue and a loop on a pad is held out");
         compare(page.controller.sectionCounts["engineOnlyPlaylists"], 17);
         compare(page.controller.sectionCounts["playlists"], 0);
-        compare(page.controller.sectionCounts["membership"], 0);
+        compare(page.controller.sectionCounts["membership"], 925 - 14, "the rest is offered again");
         compare(findChild(page.header, "introLabel").text,
                 "Compared with how this stick looked when Seabass last saved it, export 15132.");
         compare(page.firstSection, "conflicts");
-        // Nothing left to write or decide but the conflicts: no bar, and
-        // the first line still asks.
-        compare(findChild(page.header, "overview").visible, false);
+        // What was not selected is offered again, and the bar shows it.
+        compare(findChild(page.header, "overview").visible, true);
         compare(page.controller.proposalEmpty, false);
         const undo = findChild(page.header, "undoLastSaveButton");
         verify(undo.visible, "Undo is offered");
@@ -762,18 +798,19 @@ TestCase {
         const dialog = findChild(page, "summaryDialog");
         verify(dialog !== null, "the lookup reaches the host's summary dialog");
         verify(!dialog.visible, "no summary dialog over a save that landed whole");
-        // The record is there and nothing is selected: the conflicts left
-        // need an answer first. Stage Selected is not offered for nothing,
-        // and says why on hover (#97).
+        // Nothing is selected anew. With all the safe ones selected, their
+        // button has nothing left to do and says so on hover (#97).
         compare(page.controller.checkedCount, 0);
         compare(page.controller.canStage, false);
-        const stage = findChild(page.header, "stageButton");
-        verify(stage.visible);
-        compare(stage.enabled, false, "nothing to stage");
-        compare(stage.tip, "Nothing is selected. Tick the rows to stage, or answer a conflict.");
+        const safe = findChild(page.header, "safeButton");
+        verify(safe.visible);
+        page.controller.includeSafe();
+        compare(safe.enabled, false, "nothing left to select");
+        compare(safe.tip, "All of them are selected");
         // One synthetic move is sometimes never delivered (seen on Qt 6.12
         // under Xvfb), so the move is repeated until the hover lands.
-        tryVerify(() => { mouseMove(stage); return findChild(page.header, "stageSlot").tipShown; }, 2000, "the disabled button says why on hover");
+        tryVerify(() => { mouseMove(safe); return findChild(page.header, "safeSlot").tipShown; }, 2000, "the disabled button says why on hover");
+        page.controller.selectNone();
         if (screenshotDir && screenshotDir.length > 0) {
             listOf(page).positionViewAtBeginning();
             // At the top the header unfolds; the picture waits for all of it.
@@ -823,7 +860,7 @@ TestCase {
             property string introText: ""
             property string tracksLeftOutNote: ""
             readonly property var legendTexts: ({})
-            property int stageCalls: 0
+            property int chooseCalls: 0
             property int rememberCalls: 0
             signal scanCancelled()
             signal recordSaved(string text)
@@ -836,8 +873,9 @@ TestCase {
             function resolveAllConflicts() {}
             function keepEngineForTheRest() {}
             function clearAllConflictResolutions() {}
-            function stageSelected() { stageCalls++; }
-            function unstageAll() {}
+            readonly property var safeCounts: ({safe: 0, left: 0, removals: 0, orders: 0})
+            function includeSafe() { chooseCalls++; }
+            function selectNone() { chooseCalls++; }
             function undoLastOperation() {}
             function rememberExport() { rememberCalls++; }
         }
@@ -852,7 +890,7 @@ TestCase {
         waitForRendering(page);
         compare(findChild(page.header, "explanationLabel").text,
                 "This stick is in sync: Engine already matches its rekordbox library.");
-        compare(findChild(page.header, "stageButton").visible, false, "no Stage Selected");
+        compare(findChild(page.header, "safeSlot").visible, false, "nothing to select");
         compare(findChild(page.header, "rememberRow").visible, false, "nothing to remember either");
         const save = findChild(page, "saveButton");
         verify(save === null || !save.visible, "no save");
@@ -887,7 +925,7 @@ TestCase {
         const page = createTemporaryObject(pageComponent, testCase, {controller: fake});
         verify(page !== null);
         waitForRendering(page);
-        compare(findChild(page.header, "stageButton").visible, false, "nothing to stage");
+        compare(findChild(page.header, "safeSlot").visible, false, "nothing to select");
         compare(findChild(page.header, "rememberRow").visible, false, "nor to remember");
     }
 
@@ -902,7 +940,7 @@ TestCase {
         waitForRendering(page);
         compare(findChild(page.header, "explanationLabel").text,
                 "Engine already matches this stick's rekordbox library.");
-        compare(findChild(page.header, "stageButton").visible, false, "no Stage Selected for an empty change");
+        compare(findChild(page.header, "safeSlot").visible, false, "no selecting for an empty change");
         const row = findChild(page.header, "rememberRow");
         verify(row.visible, "the page offers to remember the export");
         const remember = findChild(row, "rememberExportButton");
@@ -915,7 +953,7 @@ TestCase {
                 Math.round(findChild(page.header, "checkedFigure").mapToItem(page, 0, 0).x));
         mouseClick(remember);
         compare(fake.rememberCalls, 1);
-        compare(fake.stageCalls, 0);
+        compare(fake.chooseCalls, 0);
         fake.recordSaved("Remembered this export: 11 tracks and 3 playlists.");
         const toast = findChild(page, "savedToast");
         tryCompare(toast, "showing", true, 2000);
@@ -1126,8 +1164,8 @@ TestCase {
             function resolveAllConflicts() {}
             function keepEngineForTheRest() {}
             function clearAllConflictResolutions() {}
-            function stageSelected() {}
-            function unstageAll() {}
+            function includeSafe() {}
+            function selectNone() {}
             function undoLastOperation() {}
         }
     }

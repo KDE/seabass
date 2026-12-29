@@ -108,6 +108,12 @@ TestCase {
             }
             stick = sharedStick;
         }
+        // A tick stages (#570), and the session outlives the page: what the
+        // test before this one left there is not this one's.
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"));
+        if (session !== null && session.pendingCount > 0) {
+            session.discard();
+        }
         const page = createTemporaryObject(pageComponent, testCase,
             {rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
         verify(page !== null, "the page must instantiate");
@@ -231,7 +237,7 @@ TestCase {
             property string introText: ""
             property string tracksLeftOutNote: ""
             readonly property var legendTexts: ({})
-            property int stageCalls: 0
+            property int chooseCalls: 0
             property int rememberCalls: 0
             signal scanCancelled()
             signal recordSaved(string text)
@@ -244,8 +250,9 @@ TestCase {
             function resolveAllConflicts() {}
             function keepEngineForTheRest() {}
             function clearAllConflictResolutions() {}
-            function stageSelected() { stageCalls++; }
-            function unstageAll() {}
+            readonly property var safeCounts: ({safe: 0, left: 0, removals: 0, orders: 0})
+            function includeSafe() { chooseCalls++; }
+            function selectNone() { chooseCalls++; }
             function undoLastOperation() {}
             function rememberExport() { rememberCalls++; }
         }
@@ -368,8 +375,8 @@ TestCase {
             function resolveAllConflicts() {}
             function keepEngineForTheRest() {}
             function clearAllConflictResolutions() {}
-            function stageSelected() {}
-            function unstageAll() {}
+            function includeSafe() {}
+            function selectNone() {}
             function undoLastOperation() {}
         }
     }

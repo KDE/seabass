@@ -160,8 +160,8 @@ TestCase {
             function resolveAllConflicts() {}
             function keepEngineForTheRest() {}
             function clearAllConflictResolutions() {}
-            function stageSelected() {}
-            function unstageAll() {}
+            function includeSafe() {}
+            function selectNone() {}
             function undoLastOperation() { undoCalls++; }
         }
     }
