@@ -5470,6 +5470,55 @@ int main()
         std::cout << "no baseline: a rename guess is a conflict with two concrete choices OK\n";
     }
 
+    // A track only rekordbox's playlist holds, after that question is
+    // answered (#597): offered at the next sync after a rename, put in with
+    // the others by the create, and never taken for one Engine took out.
+    for (const bool rename : {true, false}) {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"New", 0}}), rb("2", "Music/B.mp3", {{"New", 1}}),
+                       rb("3", "Music/X.mp3", {{"New", 2}}), rb("4", "Music/C.mp3", {{"New", 3}}),
+                       rb("5", "Music/D.mp3", {{"New", 4}})};
+        w.engine = {en("e1", "Music/A.mp3", {{"Old", 0}}), en("e2", "Music/B.mp3", {{"Old", 1}}),
+                    en("e3", "Music/X.mp3"), en("e4", "Music/C.mp3", {{"Old", 2}}),
+                    en("e5", "Music/D.mp3", {{"Old", 3}})};
+        w.rekordboxPlaylists = {{"New", false, 3}};
+        w.enginePlaylists = {{"Old", false, 4}};
+        w.importKey = {{"e1", 1}, {"e2", 1}, {"e3", 1}, {"e4", 1}, {"e5", 1}};
+        const std::vector<std::string> before = engineOrder(w, "Old");
+        const auto all = std::vector<std::string>{"music/a.mp3", "music/b.mp3", "music/x.mp3", "music/c.mp3",
+                                                  "music/d.mp3"};
+
+        const auto first = answered(plan(w, std::nullopt), "playlist:3", rename);
+        assert(first.conflicts.empty());
+        World saved = w;
+        apply(saved, first);
+        const auto record = recordAfterSave(RekordboxBaseline{}, w, first);
+        const auto next = plan(saved, record);
+        for (const auto &kept : next.engineOwnKept) {
+            if (kept.playlistPath == "New") {
+                std::cerr << "FAIL (#597, " << (rename ? "rename" : "create") << "): " << kept.header.key << " \""
+                          << kept.header.reasonText << "\"\n";
+            }
+            assert(kept.playlistPath != "New");
+        }
+        assert(next.conflicts.empty());
+        if (!rename) {
+            assert(engineOrder(saved, "New") == all && engineOrder(saved, "Old") == before);
+            assert(next.membership.empty());
+            continue;
+        }
+        assert(engineOrder(saved, "New") == before);
+        assert(next.membership.size() == 1);
+        const MembershipEdit &add = next.membership[0];
+        assert(add.header.key == memberItemKey(3, "music/x.mp3") && add.kind == MembershipEdit::Kind::Add);
+        assert(add.header.checkedByDefault && add.header.reason == EngineUpdateReason::RekordboxAdded);
+        apply(saved, next);
+        assert(engineOrder(saved, "New") == all);
+        const auto last = plan(saved, recordAfterSave(record, saved, next));
+        assert(last.membership.empty() && last.conflicts.empty());
+    }
+    std::cout << "a track only rekordbox has in a playlist that may be renamed is not lost by the answer (#597) OK\n";
+
     // An Engine path two playlists share is a conflict, nothing edited.
     {
         World w;
