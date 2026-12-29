@@ -1610,10 +1610,12 @@ int main()
                                                                              : stick.root / "PIONEER" / "USBANLZ" / "P001" / "00000001") / name;
             fs::create_directories(file.parent_path());
             const std::string what = std::string("undo removes ") + name + ", written as the player lets go, time " + std::to_string(nth) + ": ";
-            const SaveLoopResult saved = stick.save({std::make_shared<ScriptedChange>("writes", "engine", pathToUtf8(file), [&](SaveContext &) {
+            const auto writes = std::make_shared<ScriptedChange>("writes", "engine", pathToUtf8(file), [&](SaveContext &) {
                 write(file, "ours, as long");
                 return ChangeOutcome::success();
-            })});
+            });
+            const bool song = std::string_view(name).ends_with(".mp3");
+            const SaveLoopResult saved = song ? stick.save(stick.withLibraries(writes)) : stick.save({writes});
             check(saved.error.isEmpty() && !saved.backups.empty(), what + "saved: " + saved.error.toStdString());
             fs::last_write_time(file, fs::file_time_type::clock::now() - 1h);
             bool removing = false;

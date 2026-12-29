@@ -4440,6 +4440,8 @@ int main(int argc, char **argv)
                 check(fs::exists(song) && stick.lines() == std::vector<int>{1, 1, 1} && session->canUndo(),
                       std::string("case 35v: nothing written, still offered, ") + press);
             }
+            // Those two presses are in it too: the yes is the next one.
+            finished.clear();
             session->undoLastSaveOverAsked();
             const QVariantMap undone = finishOne(finished);
             check(undone.value("error").toString().isEmpty() && fs::exists(song) && stick.asBefore() && !session->canUndo(),
