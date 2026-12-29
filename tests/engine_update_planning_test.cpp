@@ -1302,6 +1302,25 @@ void testSeabassReplacedCuesRound3()
                "Browse: the next Sync ticks pad 2 back and pad 3 to Engine, got" + rows(p));
     }
 
+    // Round 4: Sync Cue Points onto rekordbox keeps rekordbox's memory
+    // cues, one an export brought back too. With the cues rekordbox had
+    // before (SyncPlanChange's cuesBefore), the record leaves it out and
+    // keeps its mark, so the next Sync still offers it.
+    {
+        World wm = cuePair({hot(1, 5000), mem(60000)}, {hot(1, 5000)});
+        RekordboxBaseline removed = baselineOf(wm);
+        write(removed, {hot(1, 5000)}, {});
+        SeabassWrite sync;
+        sync.pathKey = A;
+        sync.cuesBefore = std::vector<CuePoint>{hot(1, 5000), mem(60000)};
+        sync.cues = std::vector<CuePoint>{hot(1, 5000), hot(2, 9000), mem(60000)};
+        assert(recordSeabassWrites(removed, {sync}, {}).empty());
+        expect(removed.declined.count("seabass:" + mem60) == 1, "Sync Cue Points: the memory cue's mark stays");
+        World now = cuePair({hot(1, 5000), hot(2, 9000), mem(60000)}, {hot(1, 5000), hot(2, 9000)});
+        expect(broughtBackTicked(plan(now, removed)),
+               "Sync Cue Points: the next Sync still brings it up, got" + rows(plan(now, removed)));
+    }
+
     // SHOULD 4b: a memory cue Seabass removed comes back in rekordbox. Near
     // Engine's cue point, or with Engine's pads full, Engine does not hold
     // it: the row is made and the mark stays.
@@ -1363,10 +1382,11 @@ void testSeabassReplacedCuesRound3()
 
 // A file moved on the stick, then an export from a collection that still
 // has the old path: rekordbox lists a file the stick lacks, and Engine's
-// row at the new path pairs with nothing. Without a title and an artist
-// nothing names it as that track, so its removal is offered, not ticked,
-// and the row says why. A track with one of the two, or with neither
-// while no file is missing, is removed as before.
+// row at the new path pairs with nothing. Without both a title and an
+// artist nothing names it as that track (titleArtistKey), so its removal
+// is offered, not ticked, and the row says why. Such a track while no
+// listed file is missing, or while each missing one pairs with an Engine
+// row, is removed as before; so is a tagged one.
 void testUntaggedMovedTrackRemoval()
 {
     int failed = 0;
@@ -1413,22 +1433,64 @@ void testUntaggedMovedTrackRemoval()
         }
         return nullptr;
     };
-    {
-        const auto p = plan(world("", "", true), base);
+    for (const auto &[title, artist, what] : std::vector<std::tuple<std::string, std::string, std::string>>{
+             {"", "", "no title, no artist"}, {"", "Artist", "no title, an artist"}, {"Title", "", "a title, no artist"}}) {
+        const auto p = plan(world(title, artist, true), base);
         const TrackToRemove *r = removal(p);
-        expect(r && !r->header.checkedByDefault, "no title, no artist, a listed file missing: offered unticked, got" + rows(p));
-        expect(r && r->header.reasonText.find("no title or artist") != std::string::npos,
-               "the row says why, got" + rows(p));
+        expect(r && !r->header.checkedByDefault, what + ", a listed file missing: offered unticked, got" + rows(p));
+        expect(r && r->header.reasonText.find("it has no title or no artist") != std::string::npos,
+               what + ": the row says why, got" + rows(p));
     }
-    for (const auto &[title, artist, listed, what] :
-         std::vector<std::tuple<std::string, std::string, bool, std::string>>{
-             {"", "Artist", true, "no title, an artist"},
-             {"Title", "", true, "a title, no artist"},
-             {"", "", false, "no title, no artist, no file missing"}}) {
-        const auto p = plan(world(title, artist, listed), base);
+    const auto ticked = [&](const EngineUpdateProposal &p, const std::string &what) {
         const TrackToRemove *r = removal(p);
-        expect(r && r->header.checkedByDefault && r->header.reasonText.find("no title or artist") == std::string::npos,
+        expect(r && r->header.checkedByDefault && r->header.reasonText.find("no title") == std::string::npos,
                what + ": removed as before, ticked, got" + rows(p));
+    };
+    ticked(plan(world("", "", false), base), "no title, no artist, no file missing");
+    ticked(plan(world("Title", "Artist", true), base), "tagged, a listed file missing");
+    // Minor 9: the one missing file pairs with an Engine row: it is not
+    // the moved track, and the removal stays ticked.
+    {
+        World w = world("", "", false);
+        w.missingFiles = {"Music/Other.mp3"};
+        ticked(plan(w, base), "no title, no artist, the missing file pairs with Engine's row");
+    }
+    // SHOULD 8: whether a listed file is missing is worked out once per
+    // plan, not once per such removal.
+    {
+        World many;
+        World recordedMany;
+        for (int i = 0; i < 20; ++i) {
+            const std::string name = "Music/Gone" + std::to_string(i) + ".mp3";
+            recordedMany.rekordbox.push_back(rb(std::to_string(100 + i), name));
+            many.engine.push_back(en("e" + std::to_string(100 + i), name));
+            many.engine.back().title.clear();
+            many.engine.back().artist.clear();
+            many.importKey["e" + std::to_string(100 + i)] = 14204;
+        }
+        for (int i = 0; i < 20; ++i) {
+            const std::string name = "Music/Kept" + std::to_string(i) + ".mp3";
+            recordedMany.rekordbox.push_back(rb(std::to_string(200 + i), name));
+            many.rekordbox.push_back(rb(std::to_string(200 + i), name));
+            many.engine.push_back(en("e" + std::to_string(200 + i), name));
+            many.importKey["e" + std::to_string(200 + i)] = 14204;
+        }
+        EngineUpdateInput in;
+        in.rekordbox = many.rekordbox;
+        in.engine = many.engine;
+        in.baseline = baselineOf(recordedMany);
+        in.currentSequence = 15132;
+        in.enginePdbImportKey = many.importKey;
+        in.stickRelativeOf = stickRelative;
+        in.pathKeyOf = lowerKey;
+        auto looks = std::make_shared<int>(0);
+        in.fileExists = [looks](const std::string &) {
+            ++*looks;
+            return true;
+        };
+        const auto p = EngineUpdatePlanner::plan(in);
+        expect(p.tracksToRemove.size() == 20, "20 untagged removals planned, got " + std::to_string(p.tracksToRemove.size()));
+        expect(*looks <= 20, "listed files looked at once per plan: " + std::to_string(*looks) + " looks for 20 tracks");
     }
     assert(failed == 0);
     std::cout << "untagged moved track: its removal is not ticked OK\n";

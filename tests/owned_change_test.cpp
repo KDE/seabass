@@ -80,7 +80,13 @@ std::unique_ptr<PendingChange> syncOntoRekordbox(const testing::EngineChangeStic
     domain::SyncPlan plan = padOntoEngine(EngineTrack);
     plan.match.trackA.filePath = pathToUtf8(stick.root / "Contents" / "a.mp3");
     plan.direction = domain::SyncPlan::Direction::ToA;
-    return std::make_unique<SyncPlanChange>(stick.pioneerPath(), stick.enginePath(), plan, 2);
+    // rekordbox's cues before the write: a memory cue it keeps.
+    plan.match.trackA.cues = {domain::CuePoint{domain::CuePoint::Kind::Memory, 0, 60000.0, "", ""}};
+    auto change = std::make_unique<SyncPlanChange>(stick.pioneerPath(), stick.enginePath(), plan, 2);
+    // As Sync and Sync after Rekordbox Export stage it: the save makes sure
+    // rekordbox still has those cues.
+    change->setCheckTargetAsRead(true);
+    return change;
 }
 
 bool sameWrites(const std::vector<RekordboxWrite> &a, const std::vector<RekordboxWrite> &b)
@@ -229,6 +235,25 @@ int main(int argc, char **argv)
             assert(writes[0].cues && writes[0].cues->size() == 1 && writes[0].cues->front().hotCueNumber == 1
                    && writes[0].cues->front().positionMs == 1000.0);
             assert(!writes[0].rating);
+            // What rekordbox had just before (#560): the record keeps what
+            // the write left as it was where that differs from the record.
+            if (!(writes[0].cuesBefore && writes[0].cuesBefore->size() == 1
+                  && writes[0].cuesBefore->front().positionMs == 60000.0)) {
+                std::cerr << "FAIL: a sync onto rekordbox tells the cues rekordbox had before (#560)\n";
+                std::abort();
+            }
+            {
+                // Unchecked, the staged cues may not be rekordbox's any more.
+                domain::SyncPlan plan = padOntoEngine(EngineTrack);
+                plan.match.trackA.filePath = pathToUtf8(stick.root / "Contents" / "a.mp3");
+                plan.direction = domain::SyncPlan::Direction::ToA;
+                plan.match.trackA.cues = {domain::CuePoint{domain::CuePoint::Kind::Memory, 0, 60000.0, "", ""}};
+                const auto unchecked = SyncPlanChange(stick.pioneerPath(), stick.enginePath(), plan, 2).rekordboxWrites();
+                if (unchecked.size() != 1 || unchecked[0].cuesBefore) {
+                    std::cerr << "FAIL: an unchecked sync onto rekordbox claims to know its cues before (#560)\n";
+                    std::abort();
+                }
+            }
             assert(OwnedChange(rekordboxExportSyncOwner(), syncChange(stick)).rekordboxWrites().empty()
                    && "a sync onto Engine wrote nothing on the rekordbox side");
         }

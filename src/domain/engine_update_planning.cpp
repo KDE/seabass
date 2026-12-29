@@ -460,13 +460,20 @@ private:
         return in.pathKeyOf ? in.pathKeyOf(relative) : relative;
     }
 
-    // Whether export.pdb lists a file the stick does not have.
-    bool listsFileNotOnStick() const
+    // Whether export.pdb lists a file the stick does not have whose row
+    // pairs with no Engine row (#582): a moved track's old path. Worked out
+    // once per plan.
+    std::optional<bool> unpairedFileMissing;
+    bool listsUnpairedFileNotOnStick()
     {
-        return in.fileExists && std::any_of(in.rekordbox.begin(), in.rekordbox.end(), [&](const Track &r) {
-                   const std::string relative = relativeOf(r.filePath);
-                   return !relative.empty() && !in.fileExists(relative);
-               });
+        if (!unpairedFileMissing) {
+            unpairedFileMissing =
+                in.fileExists && std::any_of(in.rekordbox.begin(), in.rekordbox.end(), [&](const Track &r) {
+                    const std::string relative = relativeOf(r.filePath);
+                    return !relative.empty() && !eByKey.count(keyOf(r)) && !in.fileExists(relative);
+                });
+        }
+        return *unpairedFileMissing;
     }
 
     const Track *engineRow(const std::string &key) const
@@ -1237,13 +1244,14 @@ private:
                     remove.header = makeHeader(itemKeyText, true, false, EngineUpdateReason::RekordboxRemoved,
                                                changer() + " removed this track" + since(), state);
                     // A file moved on the stick and an export that still has
-                    // the old path: without a title and an artist nothing
-                    // pairs this row with rekordbox's at the old one, so it
-                    // may be that track. Offered, not ticked.
-                    if (e->title.empty() && e->artist.empty() && listsFileNotOnStick()) {
+                    // the old path: without both a title and an artist
+                    // nothing pairs this row with rekordbox's at the old one
+                    // (the matcher's own rule), so it may be that track.
+                    // Offered, not ticked.
+                    if (!titleArtistKey(*e) && listsUnpairedFileNotOnStick()) {
                         remove.header.checkedByDefault = false;
-                        remove.header.reasonText += "; it has no title or artist and may be a file rekordbox lists "
-                                                    "at another path, so it is not ticked";
+                        remove.header.reasonText += "; it has no title or no artist and may be a file rekordbox "
+                                                    "lists at another path, so it is not ticked";
                     }
                     out.tracksToRemove.push_back(std::move(remove));
                 } else {

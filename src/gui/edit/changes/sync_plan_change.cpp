@@ -412,7 +412,15 @@ std::vector<RekordboxWrite> SyncPlanChange::rekordboxWrites() const
     if ((tgt.format != "rekordbox" && tgt.format != "onelibrary") || tgt.filePath.empty()) {
         return {};
     }
-    return {RekordboxWrite{tgt.filePath, m_plan.cuesToApply, std::nullopt}};
+    // With rekordbox's cues as staged where the save made sure they were
+    // still there (setCheckTargetAsRead()): a memory cue the plan keeps that
+    // an export brought back is not the write's (#560). Unchecked, nobody
+    // knows what rekordbox had, and the record goes by its own cues.
+    std::optional<std::vector<domain::CuePoint>> before;
+    if (m_checkTargetAsRead) {
+        before = tgt.cues;
+    }
+    return {RekordboxWrite{tgt.filePath, m_plan.cuesToApply, std::nullopt, std::nullopt, std::nullopt, before}};
 }
 
 std::string SyncPlanChange::logLine() const

@@ -7425,13 +7425,13 @@ void testMovedThenOldExport(bool untagged)
         removals += row.section == Section::TracksToRemove && key == "track:" + newKey ? 1 : 0;
         saysWhy = saysWhy
             || (row.section == Section::TracksToRemove
-                && row.header.reasonText.find("it has no title or artist") != std::string::npos);
+                && row.header.reasonText.find("it has no title or no artist") != std::string::npos);
         notAdded += row.section == Section::NotAdded && key == "track:" + oldKey ? 1 : 0;
     }
     expect(ticked == 0, "nothing about B03 is ticked:" + seen);
     if (untagged) {
         expect(removals == 1 && notAdded == 1, "Engine's row at the new path offered for removal, the old path not added:" + seen);
-        expect(saysWhy, "the removal says it has no title or artist (#582):" + seen);
+        expect(saysWhy, "the removal says it has no title or no artist (#582):" + seen);
     } else {
         expect(removals == 0 && notAdded == 0, "paired by title and artist, no row for B03:" + seen);
     }
