@@ -71,8 +71,9 @@ ArchiveReplaced replaceArchive(const std::filesystem::path &tempPath, const std:
 
 // Flushes the folders of `renamed`, the old and new names of a backup's files
 // just renamed. Empty when the drive took it, or cannot be asked to at all (some
-// network folders); otherwise what to tell the person about the backup, which
-// is at `archivePath` now (#576).
+// network folders); otherwise newNameNotSureText() of the backup, which is at
+// `archivePath` now (#576).
 std::string flushNewName(const std::filesystem::path &archivePath, const std::vector<std::filesystem::path> &renamed);
+std::string newNameNotSureText(bool backupIsThere, bool onThisComputersDisk);
 
 }  // namespace seabass::application

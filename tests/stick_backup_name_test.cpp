@@ -775,7 +775,8 @@ int main(int argc, char **argv)
 
         // The drive does not confirm the new name (#576): renamed all the
         // same, and said once. One that has no such flush: nothing said.
-        for (const std::errc answer : {std::errc::io_error, std::errc::invalid_argument, std::errc::operation_not_supported}) {
+        for (const std::errc answer : {std::errc::io_error, std::errc::invalid_argument, std::errc::operation_not_supported,
+                                       std::errc::permission_denied}) {
             fs::rename(b, a);
             int asked = 0;
             int warned = 0;
@@ -788,7 +789,7 @@ int main(int argc, char **argv)
             });
             const auto listening = QObject::connect(&controller, &StickBackupController::actionFeedback,
                                                     [&](const QString &message, bool isError) {
-                                                        warned += isError && message.startsWith(QStringLiteral("The backup is there")) ? 1 : 0;
+                                                        warned += isError && message.startsWith(QStringLiteral("The backup is in place")) ? 1 : 0;
                                                     });
             open();
             QObject::disconnect(listening);

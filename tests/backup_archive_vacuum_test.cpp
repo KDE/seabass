@@ -983,7 +983,8 @@ int main()
         // The drive does not confirm the new copy's name (#576): it is in
         // place all the same, and what to do is said. A drive that has no such
         // flush is no reason to say anything.
-        for (const std::errc answer : {std::errc::io_error, std::errc::invalid_argument, std::errc::operation_not_supported}) {
+        for (const std::errc answer : {std::errc::io_error, std::errc::invalid_argument, std::errc::operation_not_supported,
+                                       std::errc::permission_denied, std::errc::operation_not_permitted}) {
             std::ofstream(zipPath, std::ios::binary | std::ios::trunc) << original;
             int asked = 0;
             seabass::infrastructure::setDirectorySyncFailureForTests([&](const std::string &folder) {
@@ -1001,9 +1002,16 @@ int main()
             assert(!fs::exists(VacuumStickBackup::temporaryPathFor(zipPath)));
             assert(flushed.message.empty() == (answer != std::errc::io_error));
             assert(answer != std::errc::io_error
-                   || (flushed.message.find("The backup is there") == 0 && flushed.message.find("Eject the drive") != std::string::npos));
+                   || (flushed.message.find("The backup is in place") == 0 && flushed.message.find("Verify Backup") != std::string::npos));
         }
         fs::remove(zipPath);
+        using seabass::application::newNameNotSureText;
+        assert(newNameNotSureText(true, false).find("Eject the drive, plug it in again, then check the backup") != std::string::npos);
+        assert(newNameNotSureText(true, true).find("Restart the computer, then check the backup") != std::string::npos);
+        assert(newNameNotSureText(true, true).find("Eject") == std::string::npos);
+        for (const bool own : {true, false}) {
+            assert(newNameNotSureText(false, own).find("Plug it in again, then check the backup") != std::string::npos);
+        }
         std::cout << "case 5b (a new name the drive does not confirm: vacuumed, and said) OK\n";
     }
 

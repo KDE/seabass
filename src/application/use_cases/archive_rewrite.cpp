@@ -5,11 +5,15 @@
 #include "application/use_cases/archive_rewrite.hpp"
 
 #include <chrono>
+#include <cstdint>
+#include <optional>
 #include <set>
 #include <system_error>
 #include <thread>
 
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/file_placement.hpp"
+#include "infrastructure/local/app_data_directory.hpp"
 #include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
@@ -123,18 +127,44 @@ ManifestOpen checkBackupManifest(const infrastructure::stick_backup::Zip64Reader
 namespace
 {
 
-// The filesystem has no such flush: nothing failed, and nobody can tell more.
-bool hasNoFlush(const std::error_code &why)
+// The folder cannot be flushed: no such flush there, or one that may be
+// written in and not listed. No write was lost, and nobody can tell more.
+bool cannotBeAsked(const std::error_code &why)
 {
     return why == std::errc::invalid_argument || why == std::errc::not_supported
-        || why == std::errc::operation_not_supported || why == std::errc::function_not_supported;
+        || why == std::errc::operation_not_supported || why == std::errc::function_not_supported
+        || why == std::errc::permission_denied || why == std::errc::operation_not_permitted;
+}
+
+// On the disk with Seabass's own folder, which nobody ejects.
+bool isOnThisComputersDisk(const fs::path &archivePath)
+{
+    std::error_code ec;
+    fs::path home = infrastructure::local::appDataDirectory();
+    while (!fs::exists(home, ec) && home.has_relative_path()) {  // not made yet  // root-ok: a folder of this computer
+        home = home.parent_path();
+    }
+    const std::optional<std::uint64_t> own = infrastructure::volumeIdOf(home);
+    return own && own == infrastructure::volumeIdOf(archivePath);
 }
 
 }  // namespace
 
+std::string newNameNotSureText(bool backupIsThere, bool onThisComputersDisk)
+{
+    // What was not confirmed cannot be sent again: only a fresh look at the
+    // drive, not from this computer's memory, tells what is on it.
+    const std::string check = "then check the backup (Verify Backup on its page).";
+    if (!backupIsThere) {
+        return "The drive with the backup was gone before it confirmed that everything reached it. Plug it in again, " + check;
+    }
+    return "The backup is in place, but its drive did not confirm that everything reached it. "
+           + std::string(onThisComputersDisk ? "Restart the computer, " : "Eject the drive, plug it in again, ") + check;
+}
+
 std::string flushNewName(const fs::path &archivePath, const std::vector<fs::path> &renamed)
 {
-    // Each folder asked for itself: one that has no flush must not hide
+    // Each folder asked for itself: one that cannot be asked must not hide
     // another whose flush failed.
     std::set<fs::path> asked;
     bool failed = false;
@@ -143,17 +173,10 @@ std::string flushNewName(const fs::path &archivePath, const std::vector<fs::path
             continue;
         }
         std::error_code why;
-        failed = (!infrastructure::fsyncDirectoryContaining(seabass::pathToUtf8(file), &why) && !hasNoFlush(why)) || failed;
+        failed = (!infrastructure::fsyncDirectoryContaining(seabass::pathToUtf8(file), &why) && !cannotBeAsked(why)) || failed;
     }
-    if (!failed) {
-        return {};
-    }
-    if (infrastructure::lookAt(archivePath).isFile()) {
-        return "The backup is there, but its drive did not confirm that everything reached it. Eject the drive before you "
-               "unplug it. If it is unplugged without that, check the backup (Verify Backup on its page).";
-    }
-    return "The drive with the backup was gone before it confirmed that everything reached it. Plug it in again and check "
-           "the backup (Verify Backup on its page).";
+    return failed ? newNameNotSureText(infrastructure::lookAt(archivePath).isFile(), isOnThisComputersDisk(archivePath))
+                  : std::string();
 }
 
 ArchiveReplaced replaceArchive(const fs::path &tempPath, const fs::path &archivePath, std::string &message)

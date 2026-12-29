@@ -293,7 +293,8 @@ int main()
         // The drive does not confirm the new copy's name (#576): it is in
         // place all the same, and what to do is said. A drive that has no such
         // flush is no reason to say anything.
-        for (const std::errc answer : {std::errc::io_error, std::errc::invalid_argument, std::errc::operation_not_supported}) {
+        for (const std::errc answer : {std::errc::io_error, std::errc::invalid_argument, std::errc::operation_not_supported,
+                                       std::errc::permission_denied, std::errc::operation_not_permitted}) {
             std::ofstream(path, std::ios::binary | std::ios::trunc) << original;
             int asked = 0;
             seabass::infrastructure::setDirectorySyncFailureForTests([&](const std::string &folder) {
@@ -311,7 +312,7 @@ int main()
             assert(!fs::exists(CompactStickBackup::temporaryPathFor(path)));
             assert(flushed.message.empty() == (answer != std::errc::io_error));
             assert(answer != std::errc::io_error
-                   || (flushed.message.find("The backup is there") == 0 && flushed.message.find("Eject the drive") != std::string::npos));
+                   || (flushed.message.find("The backup is in place") == 0 && flushed.message.find("Verify Backup") != std::string::npos));
         }
         fs::remove_all(root);
         std::cout << "case 4 (on disk: preflight refusal leaves the file alone; compaction replaces atomically; stale temp cleaned; no-op afterwards) OK\n";
