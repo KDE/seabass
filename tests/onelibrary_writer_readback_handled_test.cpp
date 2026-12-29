@@ -62,8 +62,8 @@ const std::vector<Allowed> &allowed()
          "read only: asks cueFilesForPath() which analysis files to back up before the sync writes"},
         {"src/gui/edit/changes/playlist_edit_changes.cpp", "OneLibraryCueWriter writer(pioneer)",
          "read only: counts the playlists at a path and reads the playlist tree"},
-        {"src/gui/edit/changes/playlist_edit_changes.cpp", "OneLibraryCueWriter(pioneer).contentIdsForFile(",
-         "read only: asks whether a file has a row"},
+        {"src/gui/edit/changes/playlist_edit_changes.cpp", "std::optional<infrastructure::onelibrary::OneLibraryCueWriter> oneLibrary;",
+         "read only: lookForFiles() asks it whether each file has a row"},
         {"src/gui/onelibrary_cue_writer_adapter.hpp", "std::make_unique<infrastructure::onelibrary::OneLibraryCueWriter>(",
          "the adapter's fallback when no shared writer was given; the adapter rule below makes every src/ caller "
          "give it one, so only tests reach it"},
