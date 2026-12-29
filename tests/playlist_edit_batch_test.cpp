@@ -3024,6 +3024,84 @@ int main(int argc, char **argv)
     }
     std::cout << "case 25 (moved away from a playlist deleted with its tracks) OK" << std::endl;
 
+    // 26. A playlist's delete with its tracks was agreed to, and one of them
+    //     is another by the time it is staged, as many as before (#652):
+    //     refused with its name, asked by the dialog or kept over a crash.
+    //     One fewer is no reason to ask again.
+    for (const std::string how : {"asked", "kept", "kept, one fewer", "kept, as it was"}) {
+        const std::string what = "26, " + how;
+        const Stick stick = makeStick(pdbFixtures, olFixture);
+        const auto write = [&](std::vector<std::shared_ptr<PendingChange>> changes) {
+            const application::CancellationToken token;
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, stick.engine);
+            const SaveLoopResult result = runSaveLoop(changes, ctx);
+            check(result.error.isEmpty(), what + ": the stick changes: " + result.error.toStdString());
+        };
+        const auto takeOut = [&](const std::string &name, const QString &title) {
+            return std::make_shared<RemoveFromPlaylistChange>(stick.pioneer, stick.engine, "Q1", stick.file(name), title,
+                                                              everyLibrary);
+        };
+        // In every library, and in no playlist.
+        write({takeOut("a05", QStringLiteral("Tone A05"))});
+
+        PlaylistEditController edits;
+        QSignalSpy planned(&edits, &PlaylistEditController::deleteWithTracksPlanned);
+        waitStaged(edits, edits.planDeleteWithTracks(stick.pioneer, stick.engine, q1, q1Titles), what + ": planned");
+        check(planned.count() == 1, what + ": one question");
+        const QVariantMap plan = planned.first().at(0).toMap();
+        const int going = plan.value(QStringLiteral("going")).toInt();
+        const QStringList files = plan.value(QStringLiteral("files")).toStringList();
+        check(going == 4 && files.size() == 4, what + ": four tracks go");
+        check(!files.contains(QString::fromStdString(stick.file("a01"))), what + ": named from the stick's root");
+
+        const auto swap = [&] {
+            std::vector<std::shared_ptr<PendingChange>> changes;
+            if (how != "kept, as it was") {
+                changes.push_back(takeOut("a04", QStringLiteral("Tone A04")));
+            }
+            if (how == "asked" || how == "kept") {
+                changes.push_back(std::make_shared<AddToPlaylistChange>(stick.pioneer, stick.engine, "Q1", stick.file("a05"),
+                                                                        QStringLiteral("Tone A05"), everyLibrary));
+            }
+            write(std::move(changes));
+        };
+        const QString words = QStringLiteral(
+            "\"Q1\" would take \"Tone A05\" with it now, which you did not agree to: the stick has changed since. Nothing is "
+            "staged. Choose Delete playlist and its tracks again to see what would go.");
+        if (how == "asked") {
+            swap();
+            check(edits.deletePlaylistWithTracks(stick.pioneer, stick.engine, q1, going, q1Titles, files), what + ": looked up");
+            wait(edits, what);
+            check(edits.errorMessage() == words, what + ": " + edits.errorMessage().toStdString());
+            checkPending(stick, {}, what + ": nothing staged");
+            continue;
+        }
+        {
+            PlaylistEditController before;
+            waitStaged(before, before.deletePlaylistWithTracks(stick.pioneer, stick.engine, q1, going, q1Titles, files),
+                       what + ": staged");
+            check(sessionOf(stick)->pendingIds().size() == 2, what + ": the playlist and its tracks");
+        }
+        sessionOf(stick)->discard();
+        swap();
+        PlaylistEditController after;
+        QSignalSpy kept(&after, &PlaylistEditController::leftOverEditsKept);
+        check(after.keepLeftOverEdits(stick.pioneer, stick.engine), what + ": kept again");
+        check(QTest::qWaitFor([&]() { return kept.count() > 0; }, 120000), what + ": it ends");
+        const QStringList refusals = kept.first().at(2).toStringList();
+        if (how == "kept") {
+            check(kept.first().at(0).toInt() == 0 && refusals == QStringList{words},
+                  what + ": refused: " + refusals.join(QLatin1Char(' ')).toStdString());
+            checkPending(stick, {}, what + ": nothing staged");
+        } else {
+            check(kept.first().at(0).toInt() == 1 && refusals.isEmpty(),
+                  what + ": " + refusals.join(QLatin1Char(' ')).toStdString());
+            check(sessionOf(stick)->pendingIds().size() == 2, what + ": staged again");
+        }
+        sessionOf(stick)->discard();
+    }
+    std::cout << "case 26 (a delete with its tracks takes only those agreed to) OK" << std::endl;
+
     std::cout << "playlist_edit_batch_test OK, " << seedsRun << std::endl;
     return 0;
 }

@@ -323,7 +323,7 @@ TestCase {
             // answers with, as the real one reads it from the stick, and
             // the files a staged one takes.
             property var nextTracksPlan: ({libraries: ["rekordbox", "OneLibrary", "Engine DJ"], going: 12, staying: 3,
-                                           withoutFile: 0, megabytes: 340})
+                                           withoutFile: 0, megabytes: 340, files: ["Contents/a.mp3", "Contents/b.mp3"]})
             property var tracksGoing: []
             signal deleteWithTracksPlanned(var plan)
             function planDeleteWithTracks(rekordboxPath, enginePath, playlist, titles) {
@@ -331,8 +331,10 @@ TestCase {
                 deleteWithTracksPlanned(Object.assign({playlist: playlist, titles: titles}, nextTracksPlan));
                 return true;
             }
-            function deletePlaylistWithTracks(rekordboxPath, enginePath, playlist, confirmedTracks, titles) {
+            property var agreedFiles: []
+            function deletePlaylistWithTracks(rekordboxPath, enginePath, playlist, confirmedTracks, titles, files) {
                 calls.push(["deleteWithTracks", rekordboxPath, enginePath, playlist, confirmedTracks, titles]);
+                agreedFiles = files;
                 staged["p:" + playlist] = true;
                 staged["t:" + playlist] = true;
                 pendingRevision++;
@@ -1621,6 +1623,8 @@ TestCase {
         compare(JSON.stringify(fake.calls[2]), JSON.stringify(
             ["deleteWithTracks", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Peak", 12, []]),
             "with the number agreed to");
+        compare(JSON.stringify(fake.agreedFiles), JSON.stringify(["Contents/a.mp3", "Contents/b.mp3"]),
+                "and with which they are (#652)");
         tryCompare(dialog, "visible", false);
         menu.close();
         tryCompare(menu, "visible", false);

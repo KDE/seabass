@@ -355,6 +355,50 @@ std::vector<DeleteTracksChange::Entry> entriesOf(const domain::PlaylistTracksDel
     return entries;
 }
 
+// The files a playlist's delete takes with it, relative to the stick, which
+// may be mounted elsewhere when a kept edit is staged again.
+QStringList filesGoing(const domain::PlaylistTracksDeletion &plan, const QString &mountPoint)
+{
+    QStringList files;
+    for (const auto &track : plan.going) {
+        files << StagedEditsStore::relativeTo(mountPoint, QString::fromStdString(track.filePath));
+    }
+    return files;
+}
+
+// Why a playlist's tracks may not go although the user agreed to `agreed`:
+// one of them is not in it. Empty when all are.
+QString notAgreedTo(const QString &playlist, const domain::PlaylistTracksDeletion &plan, const QString &mountPoint,
+                    const QStringList &agreed)
+{
+    std::set<std::string> keys;
+    for (const QString &file : agreed) {
+        keys.insert(application::normalizedPathKey(file.toStdString()));
+    }
+    const QStringList files = filesGoing(plan, mountPoint);
+    QStringList names;
+    for (qsizetype i = 0; i < files.size(); ++i) {
+        if (!keys.count(application::normalizedPathKey(files[i].toStdString()))) {
+            const QString title = QString::fromStdString(plan.going[static_cast<std::size_t>(i)].title);
+            const QString file = files[i].section(QLatin1Char('/'), -1);  // path-ok: a file's path, for its name
+            names << QStringLiteral("\"%1\"").arg(title.isEmpty() ? file : title);
+        }
+    }
+    if (names.isEmpty()) {
+        return {};
+    }
+    constexpr qsizetype Named = 3;
+    if (names.size() > Named) {
+        const qsizetype more = names.size() - Named;
+        names = names.mid(0, Named);
+        names << QStringLiteral("%1 more").arg(more);
+    }
+    const QString last = names.takeLast();
+    return QStringLiteral("\"%1\" would take %2 with it now, which you did not agree to: the stick has changed since. "
+                          "Nothing is staged. Choose Delete playlist and its tracks again to see what would go.")
+        .arg(playlist, names.isEmpty() ? last : names.join(QStringLiteral(", ")) + QStringLiteral(" and ") + last);
+}
+
 // PlaylistEditController::lastAddPlaylist, in the settings: Browse makes
 // a controller per page, and the playlist being put together is the same
 // one after a restart.
@@ -3894,6 +3938,8 @@ bool PlaylistEditController::planDeleteWithTracks(const QString &rekordboxPath, 
         // The libraries left alone, in words, for the question to say.
         said["leftAlone"] = reach.why;
         said["going"] = static_cast<int>(plan.going.size());
+        // Handed back with the answer: which tracks were agreed to.
+        said["files"] = filesGoing(plan, mountPointFor(rekordboxPath, enginePath));
         said["staying"] = static_cast<int>(plan.staying.size());
         said["unsure"] = static_cast<int>(plan.unsure.size());
         said["twoFiles"] = static_cast<int>(std::count_if(plan.unsure.begin(), plan.unsure.end(),
@@ -3909,7 +3955,7 @@ bool PlaylistEditController::planDeleteWithTracks(const QString &rekordboxPath, 
 
 bool PlaylistEditController::deletePlaylistWithTracks(const QString &rekordboxPath, const QString &enginePath,
                                                       const QString &listed, int confirmedTracks,
-                                                      const QStringList &titles)
+                                                      const QStringList &titles, const QStringList &agreedFiles)
 {
     const QString playlist = pathListedAs(listed, titles);
     setErrorMessage({});
@@ -3939,9 +3985,17 @@ bool PlaylistEditController::deletePlaylistWithTracks(const QString &rekordboxPa
             return;
         }
         const DeleteReach reach = deleteReach(where, path);
-        // What was agreed to is a number of tracks. The stick is read
-        // again here (and again when a kept batch is staged after a
-        // crash): more tracks than that, and it is asked again instead.
+        // What was agreed to is these tracks. The stick is read again
+        // here (and again when a kept batch is staged after a crash):
+        // another one among them, or more, and it is asked again instead.
+        const QString mountPoint = mountPointFor(rekordboxPath, enginePath);
+        if (!agreedFiles.isEmpty()) {
+            if (const QString refusal = notAgreedTo(playlist, where.tracks->plan, mountPoint, agreedFiles);
+                !refusal.isEmpty()) {
+                setErrorMessage(refusal);
+                return;
+            }
+        }
         const int going = static_cast<int>(where.tracks->plan.going.size());
         if (confirmedTracks >= 0 && going > confirmedTracks) {
             setErrorMessage(QStringLiteral("\"%1\" would take %2 tracks with it now, more than the %3 you agreed to: the "
@@ -3990,8 +4044,11 @@ bool PlaylistEditController::deletePlaylistWithTracks(const QString &rekordboxPa
         m_staged.insert(deleteId);
         // One request for the two changes, kept under the playlist's
         // delete: asked again after a crash, it stages both.
-        // toIndex carries the number of tracks agreed to, title the titles.
-        record(deleteId, {QStringLiteral("deleteWithTracks"), playlist, QString(), keptTitles(playlist, titles, reach), going});
+        // toIndex carries the number of tracks agreed to, title the
+        // playlist's titles and titles the tracks' files.
+        StagedEditRequest request{QStringLiteral("deleteWithTracks"), playlist, QString(), keptTitles(playlist, titles, reach), going};
+        request.titles = filesGoing(where.tracks->plan, mountPoint).join(FolderEntriesSeparator);
+        record(deleteId, std::move(request));
         const QString movesStay = takeBackMovesInto(playlist);
         ++m_pendingRevision;
         emit pendingChanged();
@@ -6577,7 +6634,8 @@ bool PlaylistEditController::issue(const StagedEditRequest &r)
     }
     if (r.kind == QLatin1String("deleteWithTracks")) {
         return deletePlaylistWithTracks(rb, en, r.playlist, r.toIndex,
-                                        r.title.split(PlaylistFileSeparator, Qt::SkipEmptyParts));
+                                        r.title.split(PlaylistFileSeparator, Qt::SkipEmptyParts),
+                                        r.titles.split(FolderEntriesSeparator, Qt::SkipEmptyParts));
     }
     if (r.kind == QLatin1String("deleteTrack")) {
         std::vector<TrackToDelete> kept;

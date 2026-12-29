@@ -46,7 +46,9 @@ namespace seabass::gui
 //         mount point on disk
 //   anyway: an add the user confirmed past "Not in every library"
 //   toIndex: a place in the playlist; for "deleteWithTracks", the number
-//            of tracks the user agreed to let go
+//            of tracks the user agreed to let go, and `titles` their
+//            files relative to the stick, joined by U+001E, so it is
+//            refused if another one would go (#652)
 struct StagedEditRequest
 {
     QString kind;

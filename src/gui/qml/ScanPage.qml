@@ -3161,7 +3161,9 @@ Page {
         // Its titles as asked with, so what is staged is what was asked.
         property var titles: []
         property var libraries: []
+        // How many tracks go, and their files as asked with (#652).
         property int going: 0
+        property var files: []
         property int staying: 0
         // Stay because the stick cannot tell which file is meant (#473).
         property int unsure: 0
@@ -3231,12 +3233,13 @@ Page {
             return lines.join(" ") + (steps.length > 0 ? "\n" + steps : "");
         }
         standardButtons: Dialog.Ok | Dialog.Cancel
-        // With the number agreed to: more than that by the time it is
-        // staged, and the controller refuses and says so.
+        // With the tracks agreed to: another one or more than that by the
+        // time it is staged, and the controller refuses and says so.
         onAccepted: root.playlistEditController.deletePlaylistWithTracks(root.rekordboxPath, root.enginePath,
                                                                          deleteWithTracksDialog.playlist,
                                                                          deleteWithTracksDialog.going,
-                                                                         deleteWithTracksDialog.titles)
+                                                                         deleteWithTracksDialog.titles,
+                                                                         deleteWithTracksDialog.files)
     }
 
     // "..., and out of the playlists": five are named, the rest counted.
@@ -3946,6 +3949,7 @@ Page {
             deleteWithTracksDialog.titles = plan.titles ?? [];
             deleteWithTracksDialog.libraries = plan.libraries ?? [];
             deleteWithTracksDialog.going = plan.going ?? 0;
+            deleteWithTracksDialog.files = plan.files ?? [];
             deleteWithTracksDialog.staying = plan.staying ?? 0;
             deleteWithTracksDialog.unsure = plan.unsure ?? 0;
             deleteWithTracksDialog.twoFiles = plan.twoFiles ?? 0;

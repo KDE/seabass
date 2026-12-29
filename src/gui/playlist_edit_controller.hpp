@@ -208,10 +208,12 @@ public:
     // `confirmedTracks` is how many tracks the user agreed to let go (the
     // number planDeleteWithTracks said): the stick is read again, and if
     // more would go by now nothing is staged and the error says so. Below
-    // 0, any number.
+    // 0, any number. `agreedFiles`, the plan's "files", says which they
+    // are: as few as before, but another one among them, is refused as well,
+    // with its name (#652).
     Q_INVOKABLE bool deletePlaylistWithTracks(const QString &rekordboxPath, const QString &enginePath,
                                               const QString &playlist, int confirmedTracks = -1,
-                                              const QStringList &titles = {});
+                                              const QStringList &titles = {}, const QStringList &agreedFiles = {});
     // The playlist is staged to be deleted with its tracks.
     Q_INVOKABLE bool isTracksDeleteStaged(const QString &playlist) const;
     // The file is one a playlist staged so takes with it, and no add
