@@ -736,7 +736,17 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
             // row is held against it below.
             keptFollowsItsTrack(*kept, m_keptDatPaths, m_stickPath, stickRoot);
             std::error_code ec;
-            const std::uintmax_t size = fs::file_size(pathFromUtf8(m_audioFile), ec);
+            std::uintmax_t size = fs::file_size(pathFromUtf8(m_audioFile), ec);
+            if (ec) {
+                // Its one file whose name has an accent written another way
+                // (#501, #617): the rows are the track's all the same, and
+                // the size below tells whether it is the file.
+                infrastructure::paths::FolderNames folders;
+                const auto stored = infrastructure::paths::otherAccentForms(m_audioFile, stickRoot, folders);
+                if (stored.files.size() == 1 && !stored.cannotTell) {
+                    size = fs::file_size(pathFromUtf8(stored.files.front()), ec);
+                }
+            }
             if (ec || size != kept->audioFileSize) {
                 return refuse(ec ? std::string("its audio file is not on the stick")
                                  : "its audio file changed since its analysis was kept (another size), so the kept "
