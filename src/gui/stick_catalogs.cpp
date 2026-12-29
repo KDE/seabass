@@ -8,8 +8,6 @@
 #include <chrono>
 #include <filesystem>
 
-#include <QDateTime>
-
 #include "gui/library_catalog_cache.hpp"
 #include "infrastructure/paths/presence.hpp"
 #include "infrastructure/paths/file_times.hpp"
@@ -233,7 +231,8 @@ std::int64_t catalogsLastModified(const std::string &libraryPath)
     //
     // And not from a time that cannot be right: the XDJ-RX2 stamps 2017, and
     // the evening's work counted as years old (#658).
-    return infrastructure::stick_backup::libraryChangedAt(root, QDateTime::currentSecsSinceEpoch());
+    const auto now = std::chrono::system_clock::now().time_since_epoch();
+    return infrastructure::stick_backup::libraryChangedAt(root, std::chrono::duration_cast<std::chrono::seconds>(now).count());
 }
 
 }  // namespace seabass::gui
