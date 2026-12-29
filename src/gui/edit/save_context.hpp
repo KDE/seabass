@@ -170,8 +170,14 @@ public:
     // save has landed all the same.
     void noteBeforeWriting();
     // Undo Last Save, before it writes: the records it restores go into
-    // that note, so an undo that never finishes is offered again.
-    void noteUndoInProgress(std::vector<std::string> recordIds);
+    // that note, so an undo that never finishes is offered again. False
+    // when the note could not be written and the one on the stick does not
+    // name them all: cut off then, the undo would not be offered again, so
+    // it does not begin (#591). Named there already, after a save that was
+    // cut off, it may go on.
+    [[nodiscard]] bool noteUndoInProgress(std::vector<std::string> recordIds);
+    // Why the last note was not written: the stick is full.
+    bool noteFoundStickFull() const;
     // The save wrote nothing, or went back whole: the note is again what
     // it was before, an earlier interrupted save's or none.
     void noteAsBeforeSave();

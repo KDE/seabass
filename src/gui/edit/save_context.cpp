@@ -572,18 +572,28 @@ void SaveContext::noteBeforeWriting()
     if (noteSaveInProgress()) {
         return;
     }
-    if (infrastructure::meansNoRoom(m_noteFailure)) {
+    if (noteFoundStickFull()) {
         throw infrastructure::stick_backup::ArchiveDiskFullError(std::string(NoteNotWritten) + NoteNotWrittenFull);
     }
     throw std::runtime_error(NoteNotWritten);
 }
 
-void SaveContext::noteUndoInProgress(std::vector<std::string> recordIds)
+bool SaveContext::noteUndoInProgress(std::vector<std::string> recordIds)
 {
     m_undoRecords = std::move(recordIds);
-    if (hasStick()) {
-        noteSaveInProgress();
+    if (!hasStick() || noteSaveInProgress()) {
+        return true;
     }
+    const std::vector<std::string> noted =
+        infrastructure::backup::interruptedSaveRecords(infrastructure::backup::backupDirForStickRoot(stickRoot()));
+    return std::all_of(m_undoRecords.begin(), m_undoRecords.end(), [&noted](const std::string &id) {
+        return std::find(noted.begin(), noted.end(), id) != noted.end();
+    });
+}
+
+bool SaveContext::noteFoundStickFull() const
+{
+    return infrastructure::meansNoRoom(m_noteFailure);
 }
 
 void SaveContext::noteAsBeforeSave()

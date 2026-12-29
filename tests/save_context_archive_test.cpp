@@ -296,7 +296,7 @@ int main()
 
         SaveContext ctx(CancellationToken(), noProgress, {}, seabass::gui::pathToQString(stick / "PIONEER"), QString());
         ctx.spareBackupsOfThisClick({older[1]});
-        ctx.noteUndoInProgress({older[2]});
+        assert(ctx.noteUndoInProgress({older[2]}));
         ctx.backupAllNow({{pdb, "Cues"}});
         assert(ctx.backupOnce(seabass::pathToUtf8(rb / "exportExt.pdb"), "Cues"));
         assert(ctx.backupOnce(seabass::pathToUtf8(rb / "exportLibrary.db"), "Import level"));
@@ -528,7 +528,7 @@ int main()
         const auto noted = [&] { return seabass::infrastructure::backup::interruptedSaveRecords(backups); };
         SaveContext ctx(CancellationToken(), noProgress, {}, seabass::gui::pathToQString(stick / "PIONEER"), QString());
         ctx.spareBackupsOfThisClick({ids[0]});
-        ctx.noteUndoInProgress({ids[1], ids[2]});
+        assert(ctx.noteUndoInProgress({ids[1], ids[2]}));
         assert(noted() == ids);
         seabass::infrastructure::backup::StickSpace tight;
         tight.capacityBytes = 64ull << 30;

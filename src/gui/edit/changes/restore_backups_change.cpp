@@ -1085,6 +1085,28 @@ std::vector<std::string> RestoreBackupsChange::otherFilesReplaced() const
     return files;
 }
 
+// Before the first file is put back: the undo's own note is not on the
+// stick, and no other names its backups (#591).
+ChangeOutcome RestoreBackupsChange::refusalWithoutNote(SaveContext &ctx) const
+{
+    if (!m_keepWrittenTimes) {
+        if (auto pull = refusalForAPull(ctx, ctx.stickRoot())) {
+            return std::move(*pull);
+        }
+    }
+    ctx.setUndoRefusal(SaveContext::UndoRefusal::CannotCheck);
+    ctx.log().record("undo: stopped before it wrote anything, its note could not be written");
+    const QString why = QStringLiteral("the note Seabass needs to finish it, should it be cut off, could not be written to the "
+                                       "stick. Nothing was changed.");
+    if (m_keepWrittenTimes) {
+        return ChangeOutcome::failure(why);
+    }
+    return ChangeOutcome::failure(QStringLiteral("Undo Last Save stopped: ") + why
+                                  + (ctx.noteFoundStickFull()
+                                         ? QStringLiteral(" Make room on the stick, then press Undo Last Save again.")
+                                         : QStringLiteral(" Check that the stick can be written to, then press Undo Last Save again.")));
+}
+
 void RestoreBackupsChange::beforeSave(SaveContext &ctx)
 {
     ctx.noteRekordboxBaselineRecordedBySave();
@@ -1363,8 +1385,8 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
     }
     // Closed or pulled halfway, this undo is offered again (#271). With a
     // damaged file, only once the backups are checked, below.
-    if (uncopied.empty()) {
-        ctx.noteUndoInProgress(ids);
+    if (uncopied.empty() && !ctx.noteUndoInProgress(ids)) {
+        return refuse(refusalWithoutNote(ctx));
     }
     // Until the end says how the record is (logRecordInStep): the stick may
     // be pulled between two files, and the last line there is the undone
@@ -1460,7 +1482,9 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
                 return !ctx.cancel().cancelled();
             }, &refusedAt);
             if (checksOut) {
-                ctx.noteUndoInProgress(ids);
+                if (!ctx.noteUndoInProgress(ids)) {
+                    return refuse(refusalWithoutNote(ctx));
+                }
             } else {
                 if (ctx.cancel().cancelled()) {
                     return cancelledWhileChecking(ctx, m_keepWrittenTimes);

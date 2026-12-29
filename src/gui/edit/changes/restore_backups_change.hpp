@@ -155,6 +155,8 @@ private:
                                   std::chrono::milliseconds mayWait) const;
     // The stick, or its backups folder, gone: a pull, whatever the files read as.
     std::optional<ChangeOutcome> refusalForAPull(SaveContext &ctx, const std::string &stickRoot) const;
+    // The undo's own note is not on the stick (#591): nothing is put back.
+    ChangeOutcome refusalWithoutNote(SaveContext &ctx) const;
     std::string stickRootOfBackups() const;
     bool m_keepWrittenTimes = false;
     bool m_cutOffMode = false;
