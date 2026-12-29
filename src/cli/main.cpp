@@ -483,6 +483,31 @@ std::vector<Track> scanEnginePath(const std::string &enginePath)
     return tracks;
 }
 
+// The library folder a run was given must still be the one it read when its locks, backup records and log are
+// made (#308): a stick pulled while the run waited for the confirmation leaves a mount point (an fstab line, a
+// stale folder) that is empty, or another stick's folder; the Seabass folder would be made on the computer's
+// own disk. `atRead` is what the folder was when the run took its hold of it, before the question.
+static seabass::infrastructure::paths::FolderIdentity libraryAtRead(const std::string &catalogPath)
+{
+    return seabass::infrastructure::paths::folderIdentityOf(seabass::pathFromUtf8(catalogPath));
+}
+
+static void requireLibraryFolderThere(const std::string &catalogPath,
+                                      const seabass::infrastructure::paths::FolderIdentity &atRead)
+{
+    // An empty folder is what a mount point that stays leaves when the stick is pulled: a library folder
+    // always holds its catalog.
+    std::error_code ec;
+    const std::filesystem::path folder = seabass::pathFromUtf8(catalogPath);
+    // (A catalog path that is a file only has to exist.)
+    const bool there = std::filesystem::is_directory(folder, ec) ? !std::filesystem::is_empty(folder, ec)
+                                                                 : std::filesystem::exists(folder, ec);
+    const bool same = !atRead.known || seabass::infrastructure::paths::folderIdentityOf(folder) == atRead;
+    if (!there || !same) {
+        throw std::runtime_error(catalogPath + " is no longer there, or is not the folder that was read (was the stick pulled?): nothing more was changed. Put it back, and run the command again.");
+    }
+}
+
 // Last step of a scan: find duplicate tracks and, where an unambiguous
 // consolidation is possible and a CueWriter exists for this format, offer
 // to apply it (backing up first). writer/backupStore/log may be null when
@@ -502,13 +527,16 @@ std::vector<Track> scanEnginePath(const std::string &enginePath)
 // including one the rig points read-only checks at, and including a
 // reference stick nobody meant to touch. Almost every scan finds nothing
 // to consolidate, and one that does still asks before writing.
+//
+// `requireLibraryThere` is called after each yes: it throws when the
+// library is not the one that was read (#626).
 void handleDuplicates(const std::string &formatName, const std::vector<Track> &tracks, CueWriter *writer,
                        BackupStore *backupStore, OperationLog *log,
                        const std::function<std::vector<std::string>(const std::string &)> &filesToBackUpFor,
                        bool autoMode,
                        const std::function<std::vector<std::unique_ptr<seabass::infrastructure::backup::StickWriteLock>>()>
                            &acquireLocks,
-                       bool listGroups,
+                       const std::function<void()> &requireLibraryThere, bool listGroups,
                        const std::function<void(const Track &, const std::vector<seabass::domain::CuePoint> &)>
                            &afterWrite = {})
 {
@@ -583,6 +611,7 @@ void handleDuplicates(const std::string &formatName, const std::vector<Track> &t
             continue;
         }
 
+        requireLibraryThere();
         // The first write of this scan, and the first moment the stick
         // may be touched at all.
         if (locks.empty() && acquireLocks) {
@@ -1594,6 +1623,8 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
 
     // --- Phase 2: single confirmation gate ---
     size_t totalChanges = toEngine.size() + toRekordbox.size() + toOneLibrary.size();
+    const auto engineAtRead = hasEngine ? libraryAtRead(*resolved.enginePath) : seabass::infrastructure::paths::FolderIdentity{};
+    const auto rekordboxAtRead = hasRekordbox ? libraryAtRead(*resolved.rekordboxPath) : seabass::infrastructure::paths::FolderIdentity{};
     bool apply = autoMode || Console::confirm("\nApply the " + std::to_string(totalChanges) + " change(s) above?");
     if (!apply) {
         Console::info("skipped: no changes made.");
@@ -1606,6 +1637,13 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
 
     // --- Phase 3: apply ---
     try {
+        // Another stick can be there by now (#626), or none (#308).
+        if (hasEngine) {
+            requireLibraryFolderThere(*resolved.enginePath, engineAtRead);
+        }
+        if (hasRekordbox) {
+            requireLibraryFolderThere(*resolved.rekordboxPath, rekordboxAtRead);
+        }
         // The same on-stick write locks the GUI's writes hold, for every
         // catalog present (one lock when they share a stick). OneLibrary
         // lives under the rekordbox root, so it needs no lock of its own.
@@ -2247,6 +2285,9 @@ int main(int argc, char **argv)
             if (refuseIfLockedByGui(target.path, force)) {
                 continue;  // the report is out; only the consolidation offer is skipped
             }
+            const auto requireThere = [path = target.path, atRead = libraryAtRead(target.path)]() {
+                requireLibraryFolderThere(path, atRead);
+            };
             auto takeLocks = [path = target.path]() {
                 return seabass::infrastructure::backup::acquireStickLocks(
                     {seabass::infrastructure::backup::backupDirForCatalogPath(path)});
@@ -2313,8 +2354,8 @@ int main(int argc, char **argv)
                     log.record(std::string("rekordbox: OneLibrary cue mirror failed: ") + e.what());
                 }
             };
-            handleDuplicates(heading, tracks, &writer, &backupStore, &log, filesToBackUpFor, autoMode, takeLocks, verbose,
-                             mirrorCopy);
+            handleDuplicates(heading, tracks, &writer, &backupStore, &log, filesToBackUpFor, autoMode, takeLocks,
+                             requireThere, verbose, mirrorCopy);
         }
 
         bool multipleEngine = scanTargets.engineTargets.size() > 1;
@@ -2325,6 +2366,9 @@ int main(int argc, char **argv)
             if (refuseIfLockedByGui(target.path, force)) {
                 continue;
             }
+            const auto requireThere = [path = target.path, atRead = libraryAtRead(target.path)]() {
+                requireLibraryFolderThere(path, atRead);
+            };
             auto takeLocks = [path = target.path]() {
                 return seabass::infrastructure::backup::acquireStickLocks(
                     {seabass::infrastructure::backup::backupDirForCatalogPath(path)});
@@ -2340,7 +2384,8 @@ int main(int argc, char **argv)
             auto filesToBackUpFor = [engineDbFile](const std::string &) -> std::vector<std::string> {
                 return {engineDbFile};
             };
-            handleDuplicates(heading, tracks, &writer, &backupStore, &log, filesToBackUpFor, autoMode, takeLocks, verbose);
+            handleDuplicates(heading, tracks, &writer, &backupStore, &log, filesToBackUpFor, autoMode, takeLocks,
+                             requireThere, verbose);
         }
     } catch (const std::exception &e) {
         Console::error(e.what());

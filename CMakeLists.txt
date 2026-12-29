@@ -2834,6 +2834,20 @@ add_test(NAME cli_backups_clean_unfinished
             -P ${CMAKE_SOURCE_DIR}/tests/cli_backups_clean_unfinished.cmake)
 set_tests_properties(cli_backups_clean_unfinished PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 
+# #308: the CLI refuses an "Apply?" answered after the library's stick was pulled and left an empty mount
+# point. Drives the binary through a pseudo-terminal, so not on Windows.
+if(NOT WIN32)
+    add_executable(cli_library_gone_at_prompt_test tests/cli_library_gone_at_prompt_test.cpp)
+    target_include_directories(cli_library_gone_at_prompt_test PRIVATE src tests)
+    target_link_libraries(cli_library_gone_at_prompt_test PRIVATE seabass_core_testing)
+    if(NOT APPLE)
+        target_link_libraries(cli_library_gone_at_prompt_test PRIVATE util)
+    endif()
+    add_test(NAME cli_library_gone_at_prompt COMMAND cli_library_gone_at_prompt_test $<TARGET_FILE:seabass-cli>
+             ${_cli_fixture})
+    set_tests_properties(cli_library_gone_at_prompt PROPERTIES TIMEOUT 300)
+endif()
+
 seabass_cli_test(cli_help EXIT 0 ARGS --help
     EXPECT "Usage" "seabass-cli scan .--rekordbox" "seabass-cli sync --rekordbox"
            "seabass-cli sync-after-export .--rekordbox" "  sync-after-export  Compares")
