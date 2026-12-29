@@ -151,6 +151,10 @@ struct RestoreOptions
     std::string targetIdentity;
     // Its USB serial, empty when not known: tells it from an exact copy (#626).
     std::string targetSerial;
+    // Why the stick at targetRoot is not, or can't be told to be, the one that
+    // was picked (#626); empty: it is. Asked right before the first write, and
+    // again before an exact restore removes anything.
+    std::function<std::string()> targetRefusal;
     // Exact only. Set: of the files and folders on the target that are not
     // in the backup, only these may be removed (stick-relative, as an
     // earlier run's RestoreSummary::extrasFound gave them). Carrying on
@@ -354,6 +358,8 @@ struct RestoreSummary
     // mid-restore): a known situation with its own way forward, which
     // the message says, rather than a failure of the restore itself.
     bool driveRemoved = false;
+    // Failed with nothing written: `message` is what targetRefusal said.
+    bool notTheTarget = false;
     // A read of the backup failed part way (its drive went, #232), and a
     // write onto the target failed for a reason other than a full disk
     // (a stick whose mount still answers after the pull). Neither is a

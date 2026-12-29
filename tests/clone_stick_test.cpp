@@ -220,6 +220,29 @@ int main()
         std::cout << "case 5b (another target after the backup step: not touched) OK\n";
     }
 
+    // ---- And while the backup is opened and compared, or while it is written (#626) ----
+    for (const int exchangedAt : {2, 3}) {
+        Fixture f("exchanged-at-" + std::to_string(exchangedAt));
+        writeFile(f.target / "not-in-the-source.txt", "keep me", 1'700'000'100);
+        f.options.exact = true;
+        int asked = 0;
+        f.options.targetRefusal = [&]() -> std::string { return ++asked >= exchangedAt ? "Another stick is there." : ""; };
+        CloneStickOutcome outcome = CloneStick::execute(f.options);
+        assert(asked == exchangedAt);
+        assert(fs::exists(f.target / "not-in-the-source.txt"));
+        if (exchangedAt == 2) {
+            assert(outcome.status == CloneStickOutcome::Status::Refused && !outcome.restoreStarted);
+            assert(outcome.message == "Another stick is there." && !fs::exists(f.target / "Contents"));
+        } else {
+            assert(outcome.status == CloneStickOutcome::Status::RestoreFailed && outcome.restoreStarted);
+            assert(outcome.restore.extrasRemoved == 0 && outcome.message.find("Nothing was removed") == 0);
+        }
+        f.options.targetRefusal = [] { return std::string(); };
+        outcome = CloneStick::execute(f.options);
+        assert(outcome.status == CloneStickOutcome::Status::Cloned && !fs::exists(f.target / "not-in-the-source.txt"));
+        std::cout << "case 5c (another target at look " << exchangedAt << ": nothing is removed) OK\n";
+    }
+
     // ---- Target is not a directory: preview says so ----
     {
         Fixture f("notarget");

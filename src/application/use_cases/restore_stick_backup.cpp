@@ -2880,6 +2880,13 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         summary.status = RestoreSummary::Status::Cancelled;
         return untouched("cancelled");
     }
+    if (const std::string refusal = options.targetRefusal ? options.targetRefusal() : std::string(); !refusal.empty()) {
+        summary.notTheTarget = true;
+        summary.stickUntouched = true;
+        summary.stillPartlyRestored = options.targetPartlyRestored;
+        summary.message = refusal;
+        return summary;
+    }
     removeRecordTheBackupLacks(options.targetRoot, plan, setsHeldOnTarget, summary);
 
     for (const PlannedEntry &dir : plan.directories) {
@@ -3749,6 +3756,15 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                                    + " file(s) or folder(s) not in the backup were left in place, because not "
                                      "everything in the backup could be restored");
     } else if (options.exact && !extras.empty()) {
+        // The writing took a while: these are the files of the stick that was
+        // there before it.
+        if (options.targetRefusal && !options.targetRefusal().empty()) {
+            reporter.finish();
+            summary.status = RestoreSummary::Status::Failed;
+            summary.message = "Nothing was removed, as Seabass could not make sure that the stick that is there now is still "
+                              "the one you picked. The copy on that one may not be complete. Put it back in and start again.";
+            return summary;
+        }
         report(RestoreProgress::Phase::Removing);
         // Files first, then directories deepest-first so they are empty.
         std::sort(extras.begin(), extras.end(), [](const std::string &a, const std::string &b) { return a.size() > b.size(); });
