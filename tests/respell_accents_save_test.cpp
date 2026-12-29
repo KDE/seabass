@@ -5,7 +5,9 @@
 // Accents stored another way, put right in OneLibrary and Engine by one save
 // (#501): a track that no longer qualifies at the save is left out and named
 // while the others are written, export.pdb is not touched, the player's kept
-// analysis goes along, and Undo puts all of it back.
+// analysis goes along, and Undo puts all of it back. So does the note beside
+// rekordbox's kept original of whose it is (#617), where no other track can
+// be meant.
 //
 //   respell_accents_save_test <tests/fixtures/anonymized_library>
 
@@ -24,12 +26,15 @@
 #include "application/use_cases/find_accent_respellings.hpp"
 #include "engine_change_fixture.hpp"
 #include "gui/edit/changes/analysis_ledger_record.hpp"
+#include "gui/edit/changes/kept_analysis_save.hpp"
 #include "gui/edit/changes/moved_file_changes.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
+#include "infrastructure/local/kept_rekordbox_analysis_file.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
+#include "infrastructure/rekordbox/pdb_row_writer.hpp"
 
 using namespace seabass;
 namespace fs = std::filesystem;
@@ -301,6 +306,99 @@ int main(int argc, char **argv)
         check(told.find("\"" + title + "\", is damaged") != std::string::npos, "and it is told: " + told);
         std::ofstream(keptFile, std::ios::binary) << whole;
         undo(left, "damaged kept analysis");
+    }
+
+    // rekordbox's original, kept for the row's name as it was (#617).
+    {
+        using Status = infrastructure::local::KeptRekordboxAnalysisLookup::Status;
+        const auto placeOf = [&](const fs::path &file) { return "/" + pathToGenericUtf8(file.lexically_relative(stick.root)); };
+        const std::string dat = rowIn(librariesOf(stick).oneLibrary, original.oneLibrary[0].sourceId).analysisFile;
+        require(dat.size() > 1, "the row names an analysis file");
+        infrastructure::local::StickKeptRekordboxAnalysisStore originals(stick.root);
+        infrastructure::local::KeptRekordboxAnalysis own;
+        own.pathKey = key;
+        own.stickPath = placeOf(listed[0]);
+        own.audioFileSize = 100;
+        own.originalGrid = std::string(64, 'a');
+        own.files.push_back({dat, bytesOf(stick.root / pathFromUtf8(dat.substr(1))), std::nullopt, std::nullopt});
+        infrastructure::local::KeptRekordboxRecord record;
+        record.pathKey = key;
+        record.seabassGrids = {std::string(64, 'b')};
+        infrastructure::local::KeptRekordboxAnalysis renamed = own;
+        renamed.stickPath = placeOf(stored[0]);
+        const auto keptNow = [&] {
+            const auto found = originals.find(key);
+            const auto beside = originals.findRecord(key);
+            require(found.status == Status::Found && beside.record == record, "rekordbox's original is kept, its record as it was");
+            return found.entry;
+        };
+        // The repair with `note` kept: what is kept after it, and after Undo.
+        const auto repaired = [&](const infrastructure::local::KeptRekordboxAnalysis &note, bool follows, const std::string &what) {
+            originals.keep(note, record);
+            const auto result = save(stick, changeOf({items[0]}), &notes);
+            check(result.error.isEmpty() && bothHave(0, stored[0]), what + ": the name is right " + result.error.toStdString());
+            infrastructure::local::KeptRekordboxAnalysis now = keptNow();
+            check(now == (follows ? renamed : note), what + (follows ? ": the original is noted for the new name"
+                                                                     : ": the original keeps its note"));
+            if (follows) {
+                const std::string moved =
+                    rowIn(librariesOf(stick).oneLibrary, original.oneLibrary[0].sourceId).analysisFile;
+                check(moved != dat && gui::keptFollowsItsTrack(now, {moved}, placeOf(stored[0]), root)
+                          && now.files[0].datPath == moved,
+                      what + ": and found where the repair put the analysis, " + moved);
+            }
+            undo(result, what);
+            check(keptNow() == note, what + ": Undo puts the note back");
+            return notes.join(QStringLiteral(" ")).toStdString();
+        };
+        repaired(own, true, "kept for the old name");
+
+        const std::string almost = placeOf(contents / pathFromUtf8("JO\xcc\x81ga0.mp3"));
+        auto other = own;
+        other.stickPath = almost;
+        repaired(other, false, "kept of a file of almost this name");
+        other = own;
+        other.audioFileSize = 101;
+        repaired(other, false, "kept of a file of another size");
+
+        const fs::path keptOriginal = infrastructure::local::keptRekordboxAnalysisFile(stick.root, key);
+        originals.keep(own, record);
+        infrastructure::fileIsOpenForTesting() = [&](const std::string &file) { return file == pathToUtf8(keptOriginal); };
+        const auto left = save(stick, changeOf({items[0]}), &notes);
+        infrastructure::fileIsOpenForTesting() = nullptr;
+        const std::string told = notes.join(QStringLiteral(" ")).toStdString();
+        check(left.error.isEmpty() && bothHave(0, stored[0]) && keptNow() == own,
+              "an original whose note can't be written: the name is right all the same");
+        undo(left, "original left behind");
+        check(told.find("rekordbox's original analysis, kept for \"" + title + "\", ") != std::string::npos
+                  && told.find("Undo Last Save") != std::string::npos, "and it is told: " + told);
+
+        // export.pdb has a row of the key: as the note was, or another
+        // song's of almost this name.
+        const std::string whole = bytesOf(stick.pioneer / "rekordbox" / "export.pdb");
+        const auto putPdb = [&](const std::string &bytes) {
+            std::ofstream(stick.pioneer / "rekordbox" / "export.pdb", std::ios::binary) << bytes;
+        };
+        const std::vector<std::pair<std::string, bool>> spelledSo{
+            {placeOf(listed[0]), false}, {almost, false},
+            {placeOf(stored[0]), true}};
+        for (const auto &[path, follows] : spelledSo) {
+            infrastructure::rekordbox::PdbRowWriter pdbRows(pathToUtf8(stick.pioneer / "rekordbox" / "export.pdb"));
+            infrastructure::rekordbox::PdbRowWriter::NewTrack track;
+            track.pathOnStick = path;
+            track.title = "almost the same";
+            track.date = "2026-12-29";
+            pdbRows.addTrack(track);
+            require(pdbRows.commit(), "export.pdb takes a row");
+            repaired(own, follows, "with export.pdb's row for " + path);
+            putPdb(whole);
+        }
+        putPdb("not a library");
+        const std::string unread = repaired(own, false, "with an export.pdb that can't be read");
+        check(unread.find("rekordbox's original analysis, kept for \"" + title + "\", ") != std::string::npos,
+              "and it is told: " + unread);
+        putPdb(whole);
+        originals.drop(key);
     }
 
     // Nothing left of it at the save: nothing is written, and it stays to do.
