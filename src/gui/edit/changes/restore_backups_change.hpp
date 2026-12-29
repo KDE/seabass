@@ -137,12 +137,23 @@ private:
     // when the undo may go on. `librariesOnly`: asks the databases and the
     // logs beside them alone, for the second look after the copying.
     std::optional<ChangeOutcome> refusalOverNewerWork(SaveContext &ctx, bool librariesOnly = false) const;
+    // The songs the restores take from their place, by path key, as they are
+    // on the stick now.
+    std::map<std::string, std::string> songsTakenAway() const;
     // Refuses while a library on the stick that is not in the records lists a
-    // song this undo would remove, or cannot be read (#640): one made since,
-    // or changed by another program. The offer stays. `read`: the stamps of
-    // the libraries looked at so far; one still as it was is not read again.
+    // song this undo would remove (#640): one made since, or changed by
+    // another program. One that cannot be read is asked about: after a yes
+    // the songs stay on the stick (leaveSongs()) and everything else goes
+    // back; Carry On's put-back refuses. The offer stays. `read`: the stamps
+    // of the libraries looked at so far; one still as it was is not read again.
     using LibrariesRead = std::map<std::string, infrastructure::StickDatabaseStamp>;
-    std::optional<ChangeOutcome> refusalOverOtherLibraries(SaveContext &ctx, LibrariesRead &read) const;
+    std::optional<ChangeOutcome> refusalOverOtherLibraries(SaveContext &ctx, LibrariesRead &read);
+    // From here on the undo leaves its songs where they are, and with them
+    // what that save made for them beside one of `databases`: the analysis
+    // files and covers there, which that library may name.
+    void leaveSongs(const std::vector<std::string> &databases);
+    // Whether the undo leaves `file` just as it is.
+    bool untouched(const std::string &file) const;
     // The same after a cut-off run (compareAfterCutOff()), and after a finished
     // save when files do not read (#519) or could not be copied aside before
     // the undo writes (#527). A file that is
@@ -184,6 +195,10 @@ private:
     // Path keys of what could not be copied before the restores, damaged:
     // never passed as proven.
     std::set<std::string> m_uncopied;
+    // Path keys of the files leaveSongs() leaves, and how many songs they are.
+    std::set<std::string> m_left;
+    std::set<std::string> m_untouched;  // those of them that no record puts back either
+    std::size_t m_songsLeft = 0;
 
     std::vector<UndoableBackup> m_backups;
     std::optional<UndoFingerprints> m_after;

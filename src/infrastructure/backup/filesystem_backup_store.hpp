@@ -295,6 +295,10 @@ public:
     // remove though they are damaged and it has no copy of them. Another one
     // refuses it before it writes anything (#428). Without a list, any may.
     void setMayReplaceDamaged(std::set<std::string> pathKeys) { m_mayReplaceDamaged = std::move(pathKeys); }
+    // Files, by normalizedPathKey, that restore() leaves on the stick though
+    // the record says that the save made them (#640). Only added to what it
+    // keeps by itself: whatever a record holds is put back all the same.
+    void setLeaveOnStick(std::set<std::string> pathKeys) { m_leaveOnStick = std::move(pathKeys); }
     // Those of them that do not read, and the times of the ones whose time
     // tells although it is ahead of the clock: for the log beside a database
     // (DatabasePutBack::damaged, #517).
@@ -459,6 +463,7 @@ private:
     infrastructure::LibraryWatch *m_libraryWatch = nullptr;
     std::set<std::string> m_moveBackChanged;
     std::optional<std::set<std::string>> m_mayReplaceDamaged;
+    std::set<std::string> m_leaveOnStick;
     std::set<std::string> m_damaged;
     std::map<std::string, std::filesystem::file_time_type> m_timeTells;
     std::string m_lastRestoreFoundDamaged;

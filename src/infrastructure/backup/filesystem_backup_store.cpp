@@ -2295,7 +2295,11 @@ bool FilesystemBackupStore::prepareRestore(const std::string &id, PreparedRestor
     // there now is kept the same way.
     for (const std::string &recorded : manifest.absent) {
         const fs::path target = resolveRecordedPath(recorded);
-        if (keep.contains(application::normalizedPathKey(pathToUtf8(target)))) {
+        const std::string key = application::normalizedPathKey(pathToUtf8(target));
+        if (m_leaveOnStick.contains(key)) {
+            keep.insert(key);
+        }
+        if (keep.contains(key)) {
             continue;
         }
         std::error_code existsEc;
