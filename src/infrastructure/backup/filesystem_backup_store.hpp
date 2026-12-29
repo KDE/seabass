@@ -204,6 +204,8 @@ public:
         bool heldOpen = false;
         // It was to be removed: the save had created it.
         bool toRemove = false;
+        // Another program changed it, or its library, while Seabass waited.
+        bool changed = false;
     };
     const std::optional<Unwritten> &lastRestoreUnwritten() const { return m_lastRestoreUnwritten; }
     // The file a save moved that made the last restore() fail, as it is in both

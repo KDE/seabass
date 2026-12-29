@@ -1437,6 +1437,9 @@ int main()
                         ++hit;
                         check(fs::exists(file) && read(file) == theirs && !result.error.isEmpty(),
                               what + "theirs stays: " + result.error.toStdString());
+                        if (undoes && library) {
+                            check(result.error.count("another program changed") == 1, what + "said once: " + result.error.toStdString());
+                        }
                     } else {
                         check(!fs::exists(file), what + "removed before that: " + result.error.toStdString());
                     }
@@ -1446,7 +1449,7 @@ int main()
                   std::string(undoes ? "undo" : "rollback") + " of " + name + ": the other program came in between in " + std::to_string(hit));
         }
     }
-    for (const char *name : {"new.db", "Song.mp3"}) {
+    for (const char *name : {"new.db", "new.db-wal", "Song.mp3"}) {
         // One the stick refuses to remove is not told as one to put back.
         const Stick stick("removal_refused");
         const bool library = infrastructure::isLibraryFile(name);
@@ -1472,6 +1475,10 @@ int main()
                   && !undone.error.contains("could not be written")
                   && (!library || (undone.error.contains(" could not be removed: ") && undone.error.contains(reason))),
               std::string("a removal of ") + name + " refused: told: " + undone.error.toStdString());
+        if (std::string_view(name).ends_with("-wal")) {
+            check(undone.error.contains("a change log beside the Engine library could not be removed: "),
+                  "a log that stays is not told as the library: " + undone.error.toStdString());
+        }
     }
     {
         // Let go of with nothing written: removed after the wait.

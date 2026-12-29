@@ -46,6 +46,7 @@
 #include <optional>
 #include <vector>
 #include <span>
+#include <system_error>
 #include <sstream>
 #include <tuple>
 
@@ -1488,8 +1489,8 @@ FilesystemBackupStore::Unwritten FilesystemBackupStore::unwritten(const fs::path
         return {pathToUtf8(target), "the stick was taken out"};
     }
     const bool couldNotLook = notWrittenForWantOfALook();
-    return {pathToUtf8(target), whyNotWritten(), couldNotLook,
-            !couldNotLook && lastReplaceFoundFileOpen() && !lastReplaceFoundFileChanged()};
+    const bool changed = !couldNotLook && lastReplaceFoundFileChanged();
+    return {pathToUtf8(target), whyNotWritten(), couldNotLook, !couldNotLook && lastReplaceFoundFileOpen() && !changed, false, changed};
 }
 
 bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const OpenedArchive &opened,
