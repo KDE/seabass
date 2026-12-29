@@ -1465,8 +1465,18 @@ int main(int argc, char **argv)
             gui::EditSessionRegistry::setStickIdentityProbeForTesting(
                 [id](const QString &) { return gui::EditSessionRegistry::ProbedIdentity{QString::fromLatin1(id), true}; });
         };
-        // Later than what the cases before stored by more than a time zone.
-        auto at = fs::file_time_type::clock::now() + std::chrono::hours(15);
+        // What the cases before stored was backed up long ago: by more than a
+        // time zone older than what the stick has from here on.
+        {
+            sqlite3 *handle = nullptr;
+            const bool aged = sqlite3_open(pathToUtf8(local::MetadataStore::defaultDatabasePath()).c_str(), &handle) == SQLITE_OK
+                && sqlite3_exec(handle, "DELETE FROM field_dates; UPDATE tracks SET authored_at = '2025-06-01T00:00:00Z';", nullptr,
+                                nullptr, nullptr)
+                    == SQLITE_OK;
+            sqlite3_close(handle);
+            check(aged, "13: what is in the backup is of last year");
+        }
+        auto at = fs::file_time_type::clock::now() + std::chrono::hours(1);
         const auto comments = [&](const char *comment) {
             check(setEngineComment(db, comment), "13: the comment on the stick");
             at += std::chrono::minutes(1);

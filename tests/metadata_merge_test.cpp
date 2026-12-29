@@ -143,7 +143,8 @@ void onlyTheOrderIsAsked()
     assert(!orderKnown(Unknown, Older) && !orderKnown(Older, Unknown) && !orderKnown(Unknown, Unknown));
     assert(!orderKnown(Older, Older) && "a player that leaves the date of the library");
     assert(!orderKnown(Older + Hour, Older) && !orderKnown(Older, Older + 2 * Hour + 1) && "summer time, a trip");
-    assert(orderKnown(Older + 15 * Hour, Older) && "further than any time zone");
+    assert(!orderKnown(Older - 17 * Hour, Older) && "Los Angeles to Tokyo");
+    assert(orderKnown(Older + 27 * Hour, Older) && "further than any time zone");
 
     const auto comment = [](const std::string &incoming, const std::string &existing, std::int64_t at, std::int64_t there) {
         const auto weighed = weigh(at, there, [&](std::int64_t a, std::int64_t b) { return takeIncomingComment(incoming, existing, a, b); });

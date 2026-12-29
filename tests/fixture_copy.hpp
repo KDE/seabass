@@ -81,13 +81,13 @@ inline void ownAnalysisFile(const std::filesystem::path &file)
     fs::last_write_time(file, time);
 }
 
-// The library copied to `root` as one written almost two days ago: what a test
+// The library copied to `root` as one written four days ago: what a test
 // writes later is later by more than any change of time zone makes it, however
-// long the test takes, and so is a backup dated 15 hours after the library.
+// long the test takes, and so is a backup dated 40 hours after the library.
 inline void dateLibraryBack(const std::filesystem::path &root)
 {
     namespace fs = std::filesystem;
-    const auto then = fs::file_time_type::clock::now() - std::chrono::hours(40);
+    const auto then = fs::file_time_type::clock::now() - std::chrono::hours(100);
     for (const fs::path &folder : {root / "PIONEER" / "rekordbox", root / "Engine Library" / "Database2"}) {
         std::error_code ec;
         for (const fs::directory_entry &entry : fs::directory_iterator(folder, ec)) {
@@ -97,6 +97,6 @@ inline void dateLibraryBack(const std::filesystem::path &root)
         }
     }
 }
-inline constexpr std::int64_t BackedUpLaterSeconds = 15 * 3600;
+inline constexpr std::int64_t BackedUpLaterSeconds = 40 * 3600;
 
 }  // namespace seabass::testing

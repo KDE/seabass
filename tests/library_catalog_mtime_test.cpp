@@ -85,10 +85,10 @@ int main()
     writeFile(pdb, 2'000'000'000);
     assert(libraryChangedAt(root, Now) == 0);
 
-    for (const std::int64_t shift : {0, 2, 898, 3600, -3602, 20'700, 50'402}) {
+    for (const std::int64_t shift : {0, 2, 898, 3600, -3602, 20'700, 50'402, 61'200, -93'602}) {
         assert(canBeClockShift(shift));
     }
-    for (const std::int64_t change : {3, 897, 3000, -3597, 54'000}) {
+    for (const std::int64_t change : {3, 897, 3000, -3597, 97'200}) {
         assert(!canBeClockShift(change));
     }
 
