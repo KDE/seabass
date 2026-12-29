@@ -182,8 +182,9 @@ from day one.
   switch on by itself only where every move is under the same threshold.
   A track is left as it is, with the reason, when its audio file is not
   the size it was, when its rows name other analysis files than the ones
-  its original was kept from (the kept original then has no way back and
-  can only be removed in Free Up Space), when its record is missing or
+  its original was kept from (the original then stays kept; where
+  Library Health put an accent right that DeviceLibrary can't take, Undo
+  Last Save brings the way back), when its record is missing or
   damaged, or when its grid is neither the original nor one Seabass
   wrote: Seabass never writes over that; such a track is left out when
   the restore is prepared, under "Left as they are" with that reason, and

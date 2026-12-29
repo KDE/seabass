@@ -55,6 +55,14 @@ struct PlaylistFile
     std::vector<std::vector<domain::CuePoint>> deviceLibraryCues;
     std::vector<std::vector<domain::CuePoint>> oneLibraryCues;
     std::vector<std::string> analysisFiles;
+    // The same files with the name the row has for the audio file.
+    struct NamedAnalysis
+    {
+        bool deviceLibrary = false;
+        std::string filePath;
+        std::string analysisFile;
+    };
+    std::vector<NamedAnalysis> namedAnalyses;
     // The libraries that have a row that may be this file's or another's of
     // almost the same name, and no row that is surely this file's (#479).
     std::set<std::string> notTold;
@@ -167,7 +175,7 @@ StickPlaylist readPlaylist(const AnalysisRestoreRequest &request, bool full, con
         }
         for (const auto &[position, row] : listed) {
             const std::string key = application::normalizedPathKey(row->filePath);
-            if (files.emplace(key, PlaylistFile{row->filePath, row->title, row->artist, {}, std::nullopt, 0.0, {}, {}, {}, {}}).second) {
+            if (files.emplace(key, PlaylistFile{row->filePath, row->title, row->artist, {}, std::nullopt, 0.0, {}, {}, {}, {}, {}}).second) {
                 order.push_back(key);
             } else if (!whose.isRowOf(row->filePath, files.at(key).filePath).value_or(false)
                        && std::find(out.twins.begin(), out.twins.end(), row->filePath) == out.twins.end()) {
@@ -201,6 +209,7 @@ StickPlaylist readPlaylist(const AnalysisRestoreRequest &request, bool full, con
                     .push_back(row.cues);
                 if (!row.analysisFile.empty()) {
                     file->second.analysisFiles.push_back(row.analysisFile);
+                    file->second.namedAnalyses.push_back({std::string(library) == "rekordbox", row.filePath, row.analysisFile});
                 }
             }
             if (!file->second.cues) {
@@ -313,6 +322,29 @@ std::string otherAnalysisFileOf(const PlaylistFile &file, const infrastructure::
         }
     }
     return {};
+}
+
+// Whether DeviceLibrary has the kept original's files under another name of
+// the audio file than OneLibrary, which names others: Library Health put an
+// accent right there, and export.pdb can't take the name (#617).
+bool keptUnderTheOldName(const PlaylistFile &file, const infrastructure::local::KeptRekordboxAnalysis &kept)
+{
+    const auto isKept = [&](const std::string &dat) {
+        return std::any_of(kept.files.begin(), kept.files.end(), [&](const auto &set) {
+            return application::normalizedPathKey(set.datPath) == application::normalizedPathKey(dat);
+        });
+    };
+    for (const auto &old : file.namedAnalyses) {
+        if (!old.deviceLibrary || !isKept(old.analysisFile)) {
+            continue;
+        }
+        for (const auto &other : file.namedAnalyses) {
+            if (!other.deviceLibrary && other.filePath != old.filePath && !isKept(other.analysisFile)) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 // The original grids going back under the cue points as the stick has them
@@ -484,13 +516,19 @@ PreparedAnalysisRestore prepareAnalysisRestore(const AnalysisRestoreRequest &req
             continue;
         }
         // Rows that name other analysis files than the ones the original
-        // was kept from: the kept original has no way back to them (as
-        // RestoreAnalysisChange refuses it at the save).
+        // was kept from: the kept original has no way back to them as they
+        // are (RestoreAnalysisChange refuses it at the save). It may be the
+        // only one there is, so removing it is no advice.
         if (const std::string other = otherAnalysisFileOf(file, found.entry); !other.empty()) {
             prepared.leftAlone.push_back(
                 {file.filePath, "its rows name other analysis files (" + other
-                                    + ") than the ones its original was kept from, so the kept original cannot be "
-                                      "put back; it can only be removed in Free Up Space"});
+                                    + ") than the ones its original was kept from, so the original cannot be put back as "
+                                      "things are now. It stays kept"
+                                    + (keptUnderTheOldName(file, found.entry)
+                                           ? ". DeviceLibrary, which can't take the other name, still has the old one "
+                                             "and the old files. If the last save put the name right, Undo Last Save "
+                                             "brings the way back"
+                                           : "")});
             // The two share one kept original, so it is the other's.
             for (const std::string &twin : stick.twins) {
                 if (keyOf(twin, stick.root) == key) {

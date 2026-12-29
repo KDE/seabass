@@ -14,6 +14,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include "application/path_key.hpp"
 #include "application/use_cases/find_accent_respellings.hpp"
@@ -1165,18 +1166,43 @@ std::map<std::string, std::set<std::string>> spellingsNow(SaveContext &ctx, cons
     return spellings;
 }
 
+// What the songs put right have of rekordbox's kept originals after it.
+struct OriginalsAfterRespelling
+{
+    // Whose note could not be read or written, or not be told.
+    QStringList leftBehind;
+    // Whose rows name two analyses now, of which one was never kept:
+    // OneLibrary's moved with the name, export.pdb names the kept one still.
+    // Restore refuses these until Undo Last Save.
+    QStringList blocked;
+};
+
 // rekordbox's kept original notes whose it is by the spelling of the file's
 // name, and keptFollowsItsTrack() goes by that (#617): the note gets the new
 // one. Two tracks of almost one name share one kept original (#479), so only
 // where it was kept of a file spelled as this one's rows were, of its size,
 // and no library has a row of another spelling. export.pdb's may keep the old
-// one, and then the note does too. Never at the cost of the rows. Returns the
-// tracks whose note could not be read or written, or not be told.
-QStringList respellKeptRekordboxAnalyses(SaveContext &ctx, const std::string &pioneer, const std::string &engine,
-                                         const std::string &root, const std::vector<Respelled> &respelled)
+// one, and then the note does too. Never at the cost of the rows.
+OriginalsAfterRespelling respellKeptRekordboxAnalyses(SaveContext &ctx, const std::string &pioneer,
+                                                      const std::string &engine, const std::string &root,
+                                                      const std::vector<Respelled> &respelled)
 {
-    QStringList leftBehind;
+    OriginalsAfterRespelling after;
     std::optional<std::map<std::string, std::set<std::string>>> spellings;
+    const auto namesTwoAnalyses = [&](const std::string &stickPath, const infrastructure::local::KeptRekordboxAnalysis &kept) {
+        const auto *index = mayBeThere(exportPdbOf(pioneer)) ? sharedAnlzPathIndex(ctx, QString::fromStdString(pioneer)) : nullptr;
+        if (index == nullptr
+            || std::none_of(kept.files.begin(), kept.files.end(), [&](const auto &set) { return index->names(set.datPath); })) {
+            return false;
+        }
+        const std::string file = pathToUtf8(pathFromUtf8(root) / pathFromUtf8(stickPath.substr(1)));
+        const std::vector<std::string> named = sharedOneLibraryWriter(ctx, pioneer).analysisFilesOfTrack(file);
+        return std::any_of(named.begin(), named.end(), [&](const std::string &dat) {
+            return std::none_of(kept.files.begin(), kept.files.end(), [&](const auto &set) {
+                return application::normalizedPathKey(set.datPath) == application::normalizedPathKey(dat);
+            });
+        });
+    };
     for (const Respelled &one : respelled) {
         const auto say = [&](const std::string &what) {
             ctx.log().record(std::string(RespellLabel) + ": rekordbox's kept analysis of " + one.to + " " + what);
@@ -1204,7 +1230,12 @@ QStringList respellKeptRekordboxAnalyses(SaveContext &ctx, const std::string &pi
                 spellings = spellingsNow(ctx, pioneer, engine, root, keys);
             }
             if ((*spellings)[key] != std::set<std::string>{one.to}) {
-                say("keeps the old spelling: a library has another one than the new");
+                const bool blocked = namesTwoAnalyses(one.to, found.entry);
+                say(std::string("keeps the old spelling: a library has another one than the new")
+                    + (blocked ? ", and names the old analysis, so it can't be restored as things are now" : ""));
+                if (blocked) {
+                    after.blocked << one.name;
+                }
                 continue;
             }
             const auto record = store.findRecord(key);
@@ -1216,10 +1247,10 @@ QStringList respellKeptRekordboxAnalyses(SaveContext &ctx, const std::string &pi
             say("is noted for the new spelling");
         } catch (const std::exception &e) {
             say(std::string("keeps the old spelling: ") + e.what());
-            leftBehind << one.name;
+            after.leftBehind << one.name;
         }
     }
-    return leftBehind;
+    return after;
 }
 
 // `titles`, quoted, the first few of them.
@@ -1419,7 +1450,7 @@ ChangeOutcome RespellAccentsChange::apply(SaveContext &ctx)
     if (notReached > 0 && done == 0) {
         return ChangeOutcome::cancel();
     }
-    const QStringList originalsLeftBehind = respellKeptRekordboxAnalyses(ctx, pioneer, engine, root, respelled);
+    const OriginalsAfterRespelling originals = respellKeptRekordboxAnalyses(ctx, pioneer, engine, root, respelled);
     if (m_skipped > 0) {
         const QString left = m_skipped == 1
             ? QStringLiteral("1 track with an accented letter written another way was left alone. ")
@@ -1442,11 +1473,21 @@ ChangeOutcome RespellAccentsChange::apply(SaveContext &ctx)
                                           "so before this save.")
                                .arg(someOf(keptDamaged)));
     }
-    if (!originalsLeftBehind.isEmpty()) {
+    if (!originals.blocked.isEmpty()) {
+        const bool several = originals.blocked.size() > 1;
+        ctx.addSummaryNote(
+            QStringLiteral("rekordbox's original analysis, kept for %1, can't be restored as things are now, because "
+                           "DeviceLibrary keeps the old %2 and the old analysis files. %3 Undo Last Save brings the way back.")
+                .arg(several ? QStringLiteral("%1 songs (%2)").arg(QString::number(originals.blocked.size()), someOf(originals.blocked))
+                             : someOf(originals.blocked),
+                     several ? QStringLiteral("names") : QStringLiteral("name"),
+                     several ? QStringLiteral("The originals stay kept.") : QStringLiteral("The original stays kept.")));
+    }
+    if (!originals.leftBehind.isEmpty()) {
         ctx.addSummaryNote(QStringLiteral("rekordbox's original analysis, kept for %1, could not be given the new name, because "
                                           "it or a library could not be read or written. Restore original analysis may leave "
                                           "such a track alone. Undo Last Save brings the old name back.")
-                               .arg(someOf(originalsLeftBehind)));
+                               .arg(someOf(originals.leftBehind)));
     }
     return done == 0 ? ChangeOutcome::leaveAlone() : ChangeOutcome::success();
 }
