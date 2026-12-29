@@ -707,6 +707,58 @@ void aLatePullAfterFailedIoIsWaitedFor(bool archiveSide)
     restoreArchiveReadForTesting = {};
 }
 
+// Pulled, and restored again without Carry On, as after a start of Seabass
+// (#604): a song the pull cut short can have its size and time without all of
+// its content. It is found and written again, and once the restore is
+// complete no later one reads every file for it.
+void aPulledRestoreStartedAgainIsWhole()
+{
+    const std::string what = "pulled, then restored again: ";
+    Fixture f(false);
+    const QString mount = f.mount();
+    std::atomic<bool> pulled = false;
+    std::atomic<bool> compared = false;
+    // A new page each time, as after a start of Seabass.
+    const auto restoreOnce = [&]() -> QString {
+        RestoreStickBackupController page;
+        page.rerunForTesting().watchForTesting().setCheck(
+            [](const std::string &, const std::string &) { return std::vector<std::string>{}; });
+        QStringList outcomes;
+        QObject::connect(&page, &RestoreStickBackupController::outcome, &page,
+                         [&outcomes](const QString &kind, const QString &, int) { outcomes << kind; });
+        page.setArchivePath(pathToQString(f.archive));
+        page.analyze(mount);
+        spinUntil([&] { return !page.busy() && !page.preview().isEmpty(); });
+        compared = false;
+        page.restore(mount, false);
+        spinUntil([&] { return !page.busy() && !outcomes.isEmpty(); });
+        spinABit();
+        return outcomes.join(QLatin1Char(','));
+    };
+    RestoreStickBackupController::setRestoreProgressHookForTesting(
+        [&](const RestoreProgress &progress, CancellationToken &) {
+            compared = compared || progress.phase == RestoreProgress::Phase::Comparing;
+            if (progress.phase != RestoreProgress::Phase::Writing || pulled.exchange(true)) {
+                return;
+            }
+            mustHappen(seabass::testing::pullStick(f.target, f.away));
+            QMetaObject::invokeMethod(
+                qApp, [mount] { seabass::gui::StickEvents::instance().announceStickGone(mount); }, Qt::QueuedConnection);
+        });
+    const QString first = restoreOnce();
+    expect(pulled && first != QStringLiteral("done"), what + "the first one is cut off", first.toStdString());
+    f.putBack();
+    const fs::path cut = f.target / "Contents" / "Sub" / "b.mp3";
+    writeFile(cut, std::string(100'000, 'b') + std::string(200'000, '\0'));
+    fs::last_write_time(cut, fs::last_write_time(f.source / "Contents" / "Sub" / "b.mp3"));
+
+    const QString second = restoreOnce();
+    expect(second == QStringLiteral("done") && restoredWhole(f), what + "the song cut short is whole again", second.toStdString());
+    expect(compared, what + "every file was compared");
+    const QString third = restoreOnce();
+    expect(third == QStringLiteral("done") && !compared, what + "complete: the next one reads none", third.toStdString());
+}
+
 // A first run cut before it wrote anything (delta review SHOULD 5): the
 // stick waited for was not written to, and the waiting line says so
 // instead of calling it partly restored.
@@ -1256,6 +1308,7 @@ int main(int argc, char **argv)
     }
     aLatePullAfterFailedIoIsWaitedFor(true);
     aLatePullAfterFailedIoIsWaitedFor(false);
+    aPulledRestoreStartedAgainIsWhole();
     aFirstRunCutBeforeAnyWriteSaysSo();
     theRecordFollowsTheRestore(true, false);
     theRecordFollowsTheRestore(true, true);

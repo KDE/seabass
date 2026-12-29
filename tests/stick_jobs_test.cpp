@@ -3552,6 +3552,63 @@ void aStickThatDidNotTakeEverythingIsUnpluggedFirst(bool copy, bool exact)
     seabass::infrastructure::media::setStandInSticksForTesting({});
     EditSessionRegistry::setStickRootOfFolderForTesting({});
 }
+
+// A copy whose target is pulled while its last files go out, and copied to
+// again (#604): a song can have its size and time there without all of its
+// content. It is found and copied again.
+void aPulledCopyStartedAgainIsWhole()
+{
+    const std::string what = "copy, target pulled, copied again: ";
+    Fixture f;
+    listTheSticks({f.stickA, f.stickB});
+    backUpStickAToTheComputer(f);
+    const fs::path song = f.stickB / "Contents" / "a.mp3";
+    const fs::path away = f.root / "STICKB-away";
+    writeFile(song, std::string(200'000, 'b'));  // something to write
+    bool pulls = true;
+    seabass::infrastructure::setFilesystemFlushForTests(
+        [&, prefix = seabass::pathToUtf8(f.stickB)](const std::string &path, std::error_code &error) {
+            if (!pulls || path.rfind(prefix, 0) != 0) {
+                return seabass::infrastructure::FilesystemFlush::Done;
+            }
+            pulls = false;
+            std::error_code ec;
+            fs::rename(f.stickB, away, ec);
+            error = std::error_code(EIO, std::generic_category());
+            return seabass::infrastructure::FilesystemFlush::Failed;
+        });
+    const auto copyOnce = [&] {
+        auto clone = configureAClone(f, f.stickA, "STICKA", f.stickB, "STICKB");
+        clone->start(false);
+        spinUntil([&] { return !clone->busy() && !clone->result().isEmpty(); });
+        return clone->result();
+    };
+    const QVariantMap first = copyOnce();
+    expect(!pulls && !fs::exists(f.stickB) && first.value("status").toString() == QStringLiteral("restore-failed"),
+           what + "the first one is cut off", first.value("message").toString().toStdString());
+    seabass::gui::StickEvents::instance().announceStickGone(pathToQString(f.stickB));
+    std::error_code ec;
+    fs::rename(away, f.stickB, ec);
+    writeFile(song, std::string(100'000, 'a') + std::string(200'000, '\0'));
+    fs::last_write_time(song, fs::last_write_time(f.stickA / "Contents" / "a.mp3"));
+
+    const QVariantMap second = copyOnce();
+    expect(second.value("status").toString() == QStringLiteral("cloned") && second.value("filesRepaired").toInt() == 1,
+           what + "the song cut short is copied again", second.value("message").toString().toStdString());
+    const auto bytesOf = [](const fs::path &file) {
+        std::ifstream in(file, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    expect(bytesOf(song) == bytesOf(f.stickA / "Contents" / "a.mp3"), what + "and is whole");
+
+    // Complete now: the next copy reads none of them, so it does not see this.
+    writeFile(song, std::string(300'000, '#'));
+    fs::last_write_time(song, fs::last_write_time(f.stickA / "Contents" / "a.mp3"));
+    const QVariantMap third = copyOnce();
+    expect(third.value("status").toString() == QStringLiteral("cloned") && third.value("filesRepaired").toInt() == 0,
+           what + "complete: the next one does not read every file");
+    seabass::infrastructure::setFilesystemFlushForTests({});
+}
 #endif
 
 void theDjSoftwareGuardWatchesDuringABackup()
@@ -3678,6 +3735,7 @@ int main(int argc, char **argv)
         aStickThatDidNotTakeEverythingIsUnpluggedFirst(copy, true);
         aStickThatDidNotTakeEverythingIsUnpluggedFirst(copy, false);
     }
+    aPulledCopyStartedAgainIsWhole();
 #endif
     theDjSoftwareGuardWatchesDuringABackup();
     aRestoreChecksTheLibraryItWrote();
