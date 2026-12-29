@@ -1056,7 +1056,9 @@ int main(int argc, char **argv)
         session->save();
         assert(session->writing() && "the save runs");
         assert(b.setGenreForTracks(rb, en, rows, several, each) == 0);
-        assert(b.errorMessage().startsWith(QStringLiteral("No track got the genre \u201CZz Several\u201D: ")));
+        std::cout << "8g while the save writes: " << b.errorMessage().toStdString() << std::endl;
+        assert(b.errorMessage().startsWith(QStringLiteral("Not changed: Seabass is saving changes to ")));
+        assert(b.errorMessage() == session->writeRefusalText());
         assert(b.stagedGenre(files[0]) == QStringLiteral("Mine") && !b.hasStagedGenre(files[1]) && !b.hasStagedGenre(files[2]));
         assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !failed.isEmpty(); }));
         fs::remove(backups);

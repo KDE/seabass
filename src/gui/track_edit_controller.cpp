@@ -1214,11 +1214,8 @@ int TrackEditController::setGenreForTracks(const QString &rekordboxPath, const Q
                                                            : QStringLiteral("Seabass is still reading the stick. Try again in a moment."));
         return 0;
     }
+    // While a save writes this says so, and what to do.
     if (!attachSession(rekordboxPath, enginePath, true)) {
-        return 0;
-    }
-    if (m_session->writing()) {
-        setErrorMessage(QStringLiteral("No track got the genre \u201C%1\u201D: %2").arg(cleaned, m_session->writeRefusalText()));
         return 0;
     }
     const auto batchOf = [&](const QString &file) { return batch == OwnBatch ? OwnBatch + file : batch; };
