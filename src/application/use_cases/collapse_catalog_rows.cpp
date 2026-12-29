@@ -66,6 +66,7 @@ void fillGapsFrom(domain::Track &into, const domain::Track &from)
     // So are a comment and a cover one row could not read (#508).
     into.commentUnread = into.commentUnread || from.commentUnread;
     into.artworkUnread = into.artworkUnread || from.artworkUnread;
+    into.artworkElsewhere = into.artworkElsewhere || from.artworkElsewhere;
     if (!into.rating.has_value()) {
         into.rating = from.rating;
     }
@@ -364,6 +365,16 @@ std::vector<domain::Track> collapseCatalogRows(const std::vector<domain::Track> 
                                          [&](const domain::CatalogRowRef &r) { return r.format == format; });
             return it == file.catalogRows.end() ? nullptr : &*it;
         };
+        // The cover by a list of rekordbox's before Engine's, whatever the
+        // order of the rows: those name the picture for the file, and a link
+        // of Engine's may be to a number of an older export (#644).
+        for (const domain::CatalogRowRef &row : file.catalogRows) {
+            if (row.format != "engine" && !row.artworkPath.empty()) {
+                file.artworkPath = row.artworkPath;
+                break;
+            }
+        }
+        file.artworkElsewhere = file.artworkElsewhere && file.artworkPath.empty();
         const domain::CatalogRowRef *pdb = first("rekordbox");
         const domain::CatalogRowRef *plus = first("onelibrary");
         if (pdb == nullptr || plus == nullptr) {

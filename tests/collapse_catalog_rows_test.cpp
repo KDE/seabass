@@ -619,6 +619,21 @@ int main()
         artworkUnread.artworkUnread = true;
         assert(collapseCatalogRows({b, artworkUnread})[0].artworkUnread);
         assert(!collapseCatalogRows({a, b})[0].artworkUnread);
+        // #644: a cover by either list of rekordbox's before Engine's,
+        // whatever the order; Engine's where they have none.
+        Track pdb = row("rekordbox", "1", "/stick/Contents/a.mp3", "Sorry", 200.0, 256);
+        Track plus = row("onelibrary", "2", "/stick/Contents/a.mp3", "Sorry", 200.0, 256);
+        Track engine = row("engine", "3", "/stick/Contents/a.mp3", "Sorry", 200.0, 0);
+        engine.artworkPath = "/stick/engine.jpg";
+        assert(collapseCatalogRows({pdb, engine, plus})[0].artworkPath == "/stick/engine.jpg");
+        plus.artworkPath = "/stick/plus.jpg";
+        assert(collapseCatalogRows({pdb, engine, plus})[0].artworkPath == "/stick/plus.jpg");
+        assert(collapseCatalogRows({engine, plus})[0].artworkPath == "/stick/plus.jpg");
+        pdb.artworkPath = "/stick/pdb.jpg";
+        assert(collapseCatalogRows({engine, pdb, plus})[0].artworkPath == "/stick/pdb.jpg");
+        engine.artworkPath.clear();
+        engine.artworkElsewhere = true;
+        assert(!collapseCatalogRows({engine, plus})[0].artworkElsewhere);
         std::cout << "genre: first non-empty, each row keeps its own, unread kept OK\n";
     }
 
