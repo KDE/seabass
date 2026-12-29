@@ -193,6 +193,43 @@ std::string LibraryEditSession::stickBackupDir() const
     return root.empty() ? std::string() : infrastructure::backup::backupDirForStickRoot(root);
 }
 
+bool LibraryEditSession::settledElsewhere(const std::string &backupDir, const std::vector<UndoableBackup> &backups)
+{
+    const auto note = infrastructure::backup::readInterruptedSaveNote(backupDir);
+    if (note.unreadable) {
+        return false;
+    }
+    const bool named = std::all_of(backups.begin(), backups.end(), [&note](const UndoableBackup &backup) {
+        return std::find(note.ids.begin(), note.ids.end(), backup.id.toStdString()) != note.ids.end();
+    });
+    // Looked at after the note: none reads as gone on a stick that is out,
+    // and on another stick in its place.
+    return !named && std::any_of(backups.begin(), backups.end(), [](const UndoableBackup &backup) {
+        return infrastructure::backup::FilesystemBackupStore(backup.backupDir.toStdString())
+            .isRestorable(backup.id.toStdString());
+    });
+}
+
+void LibraryEditSession::forgetSaveSettledElsewhere()
+{
+    // What Carry On can put back stays with it: it looks at the note itself,
+    // and says what became of that save.
+    if (m_writing || !m_interruptedSave || m_cutOff || m_lastBackups.empty()) {
+        return;
+    }
+    const std::string backupDir = stickBackupDir();
+    if (backupDir.empty() || !settledElsewhere(backupDir, m_lastBackups)) {
+        return;
+    }
+    qCInfo(lcSave) << "session: the save that did not finish was undone or saved over elsewhere, its undo is not offered any more";
+    m_lastBackups.clear();
+    m_undoFingerprints.clear();
+    m_cutOffWrites = {};
+    m_undoWasCutOff = false;
+    m_interruptedSave = false;
+    emit canUndoChanged();
+}
+
 void LibraryEditSession::adoptInterruptedSave()
 {
     if (m_writing || !m_lastBackups.empty()) {
@@ -248,6 +285,10 @@ bool LibraryEditSession::adoptKeptSave(const std::string &backupDir)
             .isRestorable(backup.id.toStdString());
     });
     if (!anyThere) {
+        return false;
+    }
+    if (kept->interrupted && settledElsewhere(backupDir, kept->backups)) {
+        qCInfo(lcSave) << "session: the kept save that did not finish was undone or saved over elsewhere, no undo is offered for it";
         return false;
     }
     m_lastBackups = std::move(kept->backups);
@@ -3738,6 +3779,8 @@ void LibraryEditSession::setStickPresent(bool present, const QString &identitySt
     m_returnVerified = false;
     emit stickPresenceChanged();
     if (present && !elsewhere) {
+        // It may have been in another Seabass meanwhile (#600).
+        forgetSaveSettledElsewhere();
         adoptInterruptedSave();
     }
 }

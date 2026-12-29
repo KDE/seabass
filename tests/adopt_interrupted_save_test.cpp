@@ -19,6 +19,9 @@
 //   the offer goes.
 // - case 5: a note that cannot be read: the press refuses and the offer stays; it goes through once the note
 //   reads again, also when it names an undo's own copy besides.
+// - case 6: undone or saved over in another Seabass while the stick was out (#600): a session kept open and
+//   one opened again offer that undo no more, but the save the note names by now; a note that still names
+//   it, or does not read, takes no offer away.
 
 #include <QCoreApplication>
 #include <QSignalSpy>
@@ -338,6 +341,52 @@ int main(int argc, char **argv)
         closeOn(stick);
         std::cout << "case 5 (a note that cannot be read: refused and still offered) OK\n";
     }
+
+    // ---- 6. undone, or saved over, while the stick was out: not offered on its return (#600) ----------
+    for (const bool closed : {false, true}) {
+        enum class Note { Same, Gone, Other, Unreadable };
+        for (const Note then : {Note::Same, Note::Gone, Note::Other, Note::Unreadable}) {
+            Stick stick(scratch / "STICK-six");
+            note(stick, {stick.first, stick.second});
+            LibraryEditSession *session = openOn(stick);
+            assert(session->canUndo() && session->interruptedSave());
+            if (closed) {
+                closeOn(stick);
+            } else {
+                session->setStickPresent(false, QString());
+                assert(session->canUndo() && "a stick that is out takes no offer away");
+            }
+            std::string other;
+            const fs::path file = seabass::infrastructure::backup::interruptedSaveNote(pathToUtf8(stick.backups));
+            if (then == Note::Gone) {
+                fs::remove(file);
+            } else if (then == Note::Other) {
+                FilesystemBackupStore store(pathToUtf8(stick.backups), pathToUtf8(stick.root));
+                other = store.backup({pathToUtf8(stick.pdb)}, "another-save").id;
+                note(stick, {other});
+            } else if (then == Note::Unreadable) {
+                write(file, "no end of line");
+            }
+            if (closed) {
+                session = openOn(stick);
+            } else {
+                session->setStickPresent(true, QStringLiteral("hardware"));
+            }
+            const auto &records = session->lastSaveBackups();
+            assert(session->canUndo() == (then != Note::Gone) && session->interruptedSave() == (then != Note::Gone));
+            if (then == Note::Other) {
+                assert(records.size() == 1 && records.front().id.toStdString() == other && "the save noted now is offered");
+            } else {
+                assert(records.size() == (then == Note::Gone ? 0u : 2u));
+            }
+            closeOn(stick);
+            fs::remove_all(file);
+            // Nothing kept for the next round.
+            openOn(stick);
+            closeOn(stick);
+        }
+    }
+    std::cout << "case 6 (undone or saved over while the stick was out: not offered on its return) OK\n";
 
     std::cout << "adopt_interrupted_save_test: all passed\n";
     return 0;
