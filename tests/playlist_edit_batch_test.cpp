@@ -60,6 +60,7 @@
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
+#include "unread_engine_playlists_fixture.hpp"
 
 // After the project's headers: sqlcipher_dyn.hpp declares names sqlite3.h
 // defines as macros.
@@ -3101,6 +3102,42 @@ int main(int argc, char **argv)
         sessionOf(stick)->discard();
     }
     std::cout << "case 26 (a delete with its tracks takes only those agreed to) OK" << std::endl;
+
+    // 27. The songs in Engine's playlists do not read (#647): each of the
+    //     three questions before a delete says so, and none once they do.
+    {
+        const Stick stick = makeStick(pdbFixtures, olFixture);
+        PlaylistEditController edits;
+        const auto questions = [&](const std::string &what) {
+            std::vector<QVariantMap> plans{planOf(stick, edits, stick.tracks({"a01", "a02"}), what)};
+            QSignalSpy one(&edits, &PlaylistEditController::deleteTrackPlanned);
+            waitStaged(edits, edits.planDeleteTrack(stick.pioneer, stick.engine, QString::fromStdString(stick.file("a01")),
+                                                    QStringLiteral("Tone a01")),
+                       what + ": one track");
+            QSignalSpy withTracks(&edits, &PlaylistEditController::deleteWithTracksPlanned);
+            waitStaged(edits, edits.planDeleteWithTracks(stick.pioneer, stick.engine, QStringLiteral("Q1"), {QStringLiteral("Q1")}),
+                       what + ": a playlist and its tracks");
+            check(one.count() == 1 && withTracks.count() == 1, what + ": both are asked");
+            plans.push_back(one.first().at(0).toMap());
+            plans.push_back(withTracks.first().at(0).toMap());
+            return plans;
+        };
+        testing::UnreadEnginePlaylists damage(pathToUtf8(pathFromQString(stick.engine) / "Database2" / "m.db"));
+        const std::vector<QVariantMap> unread = questions("27, unread");
+        for (std::size_t i = 0; i < unread.size(); ++i) {
+            const QString said = unread[i].value(QStringLiteral("engineUnread")).toString();
+            check(said.contains(QStringLiteral("playlists of this stick's Engine Library could not be read"))
+                      && said.contains(i == 2 ? QStringLiteral("may be counted here as going") : QStringLiteral("are not named here"))
+                      && !said.contains(QStringLiteral("Nothing was changed")),
+                  "27: question " + std::to_string(i) + " says so: " + said.toStdString());
+        }
+        damage.putBack();
+        for (const QVariantMap &plan : questions("27, read again")) {
+            check(plan.contains(QStringLiteral("engineUnread")) && plan.value(QStringLiteral("engineUnread")).toString().isEmpty(),
+                  "27: read again, nothing to say");
+        }
+    }
+    std::cout << "case 27 (Engine's playlists unread before a delete) OK" << std::endl;
 
     std::cout << "playlist_edit_batch_test OK, " << seedsRun << std::endl;
     return 0;

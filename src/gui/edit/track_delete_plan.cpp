@@ -72,6 +72,7 @@ std::vector<TrackDeletePlan> planTrackDeletes(const QString &rekordboxPath, cons
         TrackDeletePlan &plan = plans.emplace_back();
         plan.entry.filePath = filePaths[static_cast<qsizetype>(i)].toStdString();
         plan.unreadable = unreadable;
+        plan.enginePlaylistsUnread = stick.enginePlaylistsUnread;
         std::vector<std::vector<std::string>> spellings;  // of each library
         for (const Library &library : libraries) {
             if (!library.tracks) {

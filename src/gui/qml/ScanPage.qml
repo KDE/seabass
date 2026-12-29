@@ -3176,6 +3176,8 @@ Page {
         // Where it stays (a folder of its name, or an Engine playlist
         // holding others), in the controller's words, or "".
         property string leftAlone: ""
+        // That Engine's playlists did not read, in the controller's words, or "".
+        property string engineUnread: ""
         function names(list) {
             return list.length <= 1 ? list.join("") : list.slice(0, -1).join(", ") + " and " + list[list.length - 1];
         }
@@ -3192,6 +3194,9 @@ Page {
             const lines = [qsTr("The playlist is deleted from %1.").arg(names(libraries))];
             if (leftAlone.length > 0) {
                 lines.push(leftAlone);
+            }
+            if (engineUnread.length > 0) {
+                lines.push(engineUnread);
             }
             if (going > 0) {
                 const size = megabytes > 0 ? qsTr(" (%1 MB)").arg(megabytes) : "";
@@ -3270,13 +3275,14 @@ Page {
         headline: qsTr("Delete \"%1\" from this stick?").arg(plan.title ?? "")
         detailText: [
             qsTr("It is taken out of %1%2.").arg(deleteWithTracksDialog.names(plan.libraries ?? [])).arg(outOf),
+            plan.engineUnread ?? "",
             ((plan.megabytes ?? 0) > 0 ? qsTr("Its file (%1 MB)").arg(plan.megabytes) : qsTr("Its file"))
                 + ((plan.twin ?? false)
                     ? qsTr(" stays for now: another track has almost the same file name, and Free Up Space keeps both files while that track is on the stick.")
                     : qsTr(" stays until you run Free Up Space.")),
             qsTr("If rekordbox still has the track, its next export can bring it back."),
             qsTr("Nothing changes until you Save.")
-        ].join(" ")
+        ].filter(text => text.length > 0).join(" ")
         acceptText: qsTr("Delete")
         destructive: true
         acceptObjectName: "deleteTrackButton"
@@ -3350,7 +3356,7 @@ Page {
         detailText: [
             (one ? qsTr("It is taken out of %1%2.") : qsTr("They are taken out of %1%2."))
                 .arg(deleteWithTracksDialog.names(plan.libraries ?? [])).arg(root.outOfPlaylistsText(plan.playlists ?? [])),
-            filesText, twinsText, twinsGoingText, doublesText,
+            plan.engineUnread ?? "", filesText, twinsText, twinsGoingText, doublesText,
             one ? qsTr("If rekordbox still has the track, its next export can bring it back.")
                 : qsTr("If rekordbox still has the tracks, its next export can bring them back."),
             one ? qsTr("Nothing changes until you Save.")
@@ -3957,6 +3963,7 @@ Page {
             deleteWithTracksDialog.withoutFile = plan.withoutFile ?? 0;
             deleteWithTracksDialog.megabytes = plan.megabytes ?? 0;
             deleteWithTracksDialog.leftAlone = plan.leftAlone ?? "";
+            deleteWithTracksDialog.engineUnread = plan.engineUnread ?? "";
             deleteWithTracksDialog.open();
         }
         function onDeleteTracksPlanned(plan) {

@@ -303,6 +303,7 @@ std::shared_ptr<const PlaylistTracksRead> readPlaylistTracks(const QString &reko
         for (const std::string &failed : stick.failed) {
             read->unreadable << QString::fromStdString(failed);
         }
+        read->enginePlaylistsUnread = stick.enginePlaylistsUnread;
         std::vector<domain::PlaylistCatalog> catalogs;
         if (stick.catalogs.rekordbox) {
             catalogs.push_back({"rekordbox", std::move(*stick.catalogs.rekordbox)});
@@ -322,6 +323,19 @@ std::shared_ptr<const PlaylistTracksRead> readPlaylistTracks(const QString &reko
         read->error = userFacingReadError(QString::fromUtf8(e.what()));
     }
     return read;
+}
+
+// What the question before a delete says where the songs in Engine's playlists
+// did not read (#647), or "": `consequence` and `also` as in
+// enginePlaylistsUnreadMessage().
+QString engineUnreadText(const std::string &why, const QString &consequence, const QString &also)
+{
+    return why.empty() ? QString() : enginePlaylistsUnreadMessage(why, consequence, QStringLiteral("this stick's"), also);
+}
+QString engineUnreadForTracks(const std::string &why)
+{
+    return engineUnreadText(why, QStringLiteral("playlists of Engine DJ's are not named here"),
+                            QStringLiteral("It is safer to cancel."));
 }
 
 // The files a plan lets go, as DeleteTracksChange takes them: each with
@@ -3947,6 +3961,10 @@ bool PlaylistEditController::planDeleteWithTracks(const QString &rekordboxPath, 
         said["cannotOpen"] = static_cast<int>(std::count_if(plan.unsure.begin(), plan.unsure.end(),
                                                             [](const domain::TrackInNoPlaylist &track) { return track.cannotOpen; }));
         said["withoutFile"] = plan.withoutFile;
+        said["engineUnread"] = engineUnreadText(where.tracks->enginePlaylistsUnread,
+                                                QStringLiteral("tracks that another playlist of Engine DJ's holds may be "
+                                                               "counted here as going"),
+                                                QStringLiteral("Save looks again, and deletes nothing while they cannot be read."));
         said["megabytes"] = static_cast<int>((bytes + 1024 * 1024 - 1) / (1024 * 1024));
         emit deleteWithTracksPlanned(said);
     });
@@ -4301,6 +4319,7 @@ bool PlaylistEditController::planDeleteTrack(const QString &rekordboxPath, const
                                  {QStringLiteral("libraries"), libraries},
                                  {QStringLiteral("playlists"), left.shown},
                                  {QStringLiteral("named"), left.named},
+                                 {QStringLiteral("engineUnread"), engineUnreadForTracks(plan.enginePlaylistsUnread)},
                                  // Beside which Free Up Space keeps the file.
                                  {QStringLiteral("twin"),
                                   anyStays(plan.entry.otherFiles,
@@ -4401,6 +4420,7 @@ bool PlaylistEditController::planDeleteTracks(const QString &rekordboxPath, cons
                                   {QStringLiteral("leftOut"), leftOut},
                                   {QStringLiteral("libraries"), libraries},
                                   {QStringLiteral("playlists"), playlists},
+                                  {QStringLiteral("engineUnread"), engineUnreadForTracks(plans.front().enginePlaylistsUnread)},
                                   {QStringLiteral("sizesUnknown"), sizesUnknown},
                                   {QStringLiteral("twins"), static_cast<int>(twins)},
                                   {QStringLiteral("twinsGoing"), static_cast<int>(withTwins.size()) - static_cast<int>(twins)},

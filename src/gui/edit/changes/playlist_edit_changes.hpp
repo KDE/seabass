@@ -56,6 +56,9 @@ struct PlaylistTracksRead
     // known, and nothing may be deleted.
     QStringList unreadable;
     QString error;
+    // Why the songs in Engine's playlists did not read, or empty (#647): the
+    // plan does not know what they hold. The save asks again, and throws.
+    std::string enginePlaylistsUnread;
 };
 
 // Where a playlist at `playlist` (its full path, "Folder/List") is on the

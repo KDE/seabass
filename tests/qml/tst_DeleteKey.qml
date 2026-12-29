@@ -506,6 +506,9 @@ TestCase {
              detail: "They are taken out of DeviceLibrary and Engine DJ. Their files stay until you run Free Up Space. "
                      + "Free Up Space keeps one of the files for now: another track has almost the same file name. "
                      + "One more selected row is a file that is counted already. " + end},
+            {tag: "Engine's playlists unread", plan: {engineUnread: "Not read, 100%1."}, headline: "Delete 3 tracks from this stick?",
+             detail: "They are taken out of DeviceLibrary and Engine DJ and out of the playlist \"P\". Not read, 100%1. "
+                     + "Their files (30 MB) stay until you run Free Up Space. " + end},
             {tag: "both of almost one name", plan: {twinsGoing: 2}, headline: "Delete 3 tracks from this stick?",
              detail: "They are taken out of DeviceLibrary and Engine DJ and out of the playlist \"P\". "
                      + "Their files (30 MB) stay until you run Free Up Space. "

@@ -1706,6 +1706,11 @@ TestCase {
              headline: "Delete \"Peak\"? None of its tracks would go with it.",
              detail: "The playlist is deleted from Engine DJ. 1 track stays on the stick: this Mac cannot open its file, "
                      + "although its folder lists it. Library Health names it. Nothing changes until you Save."},
+            {tag: "Engine's playlists unread",
+             plan: {libraries: ["OneLibrary"], going: 2, staying: 0, withoutFile: 0, megabytes: 0, engineUnread: "Not read, 100%1."},
+             headline: "Delete \"Peak\" and its 2 tracks from this stick?",
+             detail: "The playlist is deleted from OneLibrary. Not read, 100%1. 2 tracks are taken out of every library on "
+                     + "the stick, and their files are listed for Free Up Space to delete. Nothing changes until you Save."},
             {tag: "a library left alone",
              plan: {libraries: ["Engine DJ"], going: 2, staying: 0, withoutFile: 0, megabytes: 0,
                     leftAlone: "In rekordbox it is a folder, not a playlist, and it stays with everything in it."},
@@ -1812,6 +1817,8 @@ TestCase {
             {tag: "seven", plan: {libraries: ["Engine DJ"], playlists: ["A", "B", "C", "D", "E", "F", "G"], megabytes: 12},
              detail: "It is taken out of Engine DJ and out of 7 playlists: A, B, C, D, E and 2 more. "
                      + "Its file (12 MB) stays until you run Free Up Space. " + end},
+            {tag: "Engine's playlists unread", plan: {libraries: ["Engine DJ"], playlists: [], megabytes: 0, engineUnread: "Not read, 100%1."},
+             detail: "It is taken out of Engine DJ. Not read, 100%1. Its file stays until you run Free Up Space. " + end},
             {tag: "no playlist, no size", plan: {libraries: ["Engine DJ"], playlists: [], megabytes: 0},
              detail: "It is taken out of Engine DJ. Its file stays until you run Free Up Space. " + end},
             {tag: "one of two files of almost the same name", plan: {libraries: ["Engine DJ"], playlists: [], megabytes: 12, twin: true},
