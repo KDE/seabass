@@ -416,10 +416,11 @@ class HeldAndChanged
 {
 public:
     // `fromFirstAsk`: the times run from when Seabass first asks about the
-    // file, not from when this was made. For a rollback that follows: a
-    // save slowed by a loaded machine may look later than any time from
-    // the start, and a change made before Seabass looks at all is not one
-    // it can tell from its own.
+    // file, not from when this was made. For whatever Seabass still does
+    // before it looks, a rollback that follows or the new content flushed
+    // beside the file: a slow machine may look later than any time from the
+    // start, and a change made before Seabass looks at all is not one it can
+    // tell from its own.
     // `itsLog`: a log it writes as well, right before `changes`.
     // `alsoHeld`: held in the same way, for as long, and not written.
     HeldAndChanged(const fs::path &held, const fs::path &changes, std::chrono::milliseconds time = 800ms,
@@ -1845,7 +1846,7 @@ int main()
         const SaveLoopResult result = stick.save({
             change(stick.pdb, [&](SaveContext &) { return writes(stick.pdb, "pdb after"); }),
             change(stick.db, [&](SaveContext &) {
-                other = std::make_unique<HeldAndChanged>(stick.db, stick.db, time);
+                other = std::make_unique<HeldAndChanged>(stick.db, stick.db, time, true);
                 return writes(stick.db, "db after");
             }),
         });
@@ -1911,7 +1912,7 @@ int main()
             ctx.protectForThisChange(pathToUtf8(cover));
             write(cover, "a cover");
             (void)writes(stick.pdb, "pdb after");
-            other = std::make_unique<HeldAndChanged>(cover, cover);
+            other = std::make_unique<HeldAndChanged>(cover, cover, 800ms, true);
             return ChangeOutcome::failure("refused on purpose");
         })});
         other.reset();
@@ -1926,7 +1927,7 @@ int main()
         const SaveLoopResult result = stick.save({
             change(stick.db, [&](SaveContext &) { return writes(stick.db, "db after"); }),
             change(stick.pdb, [&](SaveContext &) {
-                other = std::make_unique<HeldAndChanged>(stick.pdb, stick.db);
+                other = std::make_unique<HeldAndChanged>(stick.pdb, stick.db, 800ms, true);
                 check(writes(stick.pdb, "pdb after").ok, "export.pdb is written after the wait");
                 return ChangeOutcome::failure("refused on purpose");
             }),
@@ -1945,11 +1946,11 @@ int main()
             change(stick.pdb, [&](SaveContext &ctx) {
                 ctx.protectForThisChange(pathToUtf8(stick.db));
                 (void)writes(stick.db, "db again");
-                other = std::make_unique<HeldAndChanged>(stick.pdb, fs::path());
+                other = std::make_unique<HeldAndChanged>(stick.pdb, fs::path(), 800ms, true);
                 check(writes(stick.pdb, "pdb after").ok, "export.pdb is written after the wait");
                 other.reset();
                 (void)writes(stick.db, "db at last");
-                other = std::make_unique<HeldAndChanged>(stick.db, fs::path());
+                other = std::make_unique<HeldAndChanged>(stick.db, fs::path(), 800ms, true);
                 return ChangeOutcome::failure("refused on purpose");
             }),
         });
@@ -1963,7 +1964,7 @@ int main()
         SaveLoopResult result;
         {
             std::unique_ptr<HeldAndChanged> other;
-            result = largeSave(stick, [&] { other = std::make_unique<HeldAndChanged>(stick.db, stick.db); });
+            result = largeSave(stick, [&] { other = std::make_unique<HeldAndChanged>(stick.db, stick.db, 800ms, true); });
         }
         check(read(stick.db) == "theirs", "changed before the commit of a large save, m.db stays theirs");
         leftToThem(stick, result, "the Engine library", "a large save");
@@ -2180,7 +2181,7 @@ int main()
         bool committed = true;
         // The change declares export.pdb only: nothing else watches m.db.
         const SaveLoopResult result = stick.save({change(stick.pdb, [&](SaveContext &ctx) {
-            other = std::make_unique<HeldAndChanged>(stick.db, stick.db);
+            other = std::make_unique<HeldAndChanged>(stick.db, stick.db, 800ms, true);
             committed = ctx.commitScratchCopy(pathToUtf8(scratch), pathToUtf8(stick.db));
             return ChangeOutcome::failure("refused on purpose");
         })});
@@ -2227,10 +2228,11 @@ int main()
     }
     // m.db with a log beside it: never one program's database beside the
     // other's log.
-    // The rollback case also as a save that looks late, as on a loaded
-    // machine: the other program must still be seen to have changed m.db.
+    // Each also as a save that looks late, as on a loaded machine or where a
+    // flush takes long: the other program must still be seen to have changed
+    // m.db.
     for (const auto [inRollback, lateBy] :
-         std::initializer_list<std::pair<bool, std::chrono::milliseconds>>{{false, 0ms}, {true, 0ms}, {true, 500ms}}) {
+         std::initializer_list<std::pair<bool, std::chrono::milliseconds>>{{false, 0ms}, {false, 1000ms}, {true, 0ms}, {true, 500ms}}) {
         const Stick stick("theirs_with_a_log");
         const fs::path wal = pathFromUtf8(pathToUtf8(stick.db) + "-wal");
         const fs::path shm = pathFromUtf8(pathToUtf8(stick.db) + "-shm");
@@ -2245,11 +2247,12 @@ int main()
                 std::this_thread::sleep_for(lateBy);
                 return ChangeOutcome::failure("refused on purpose");
             }
-            other = std::make_unique<HeldAndChanged>(stick.db, stick.db);
+            other = std::make_unique<HeldAndChanged>(stick.db, stick.db, 800ms, true);
+            std::this_thread::sleep_for(lateBy);
             return writes(stick.db, "db after");
         })});
         other.reset();
-        leftToThem(stick, result, "the Engine library", inRollback ? (lateBy > 0ms ? "a log, in a rollback begun late" : "a log, in the rollback") : "a log, in the write");
+        leftToThem(stick, result, "the Engine library", std::string("a log, in ") + (inRollback ? "a rollback" : "a write") + (lateBy > 0ms ? " begun late" : ""));
         check(read(stick.db) == "theirs", "m.db stays theirs");
         if (inRollback) {
             check(!fs::exists(wal), "the log put back before that is not left beside it");
@@ -3311,7 +3314,7 @@ int main()
         std::unique_ptr<HeldAndChanged> other;
         std::uint64_t waited = infrastructure::openFileWaits();
         const SaveLoopResult result = stick.save({change(stick.db, [&](SaveContext &ctx) {
-            other = std::make_unique<HeldAndChanged>(stick.db, changed ? stick.db : fs::path());
+            other = std::make_unique<HeldAndChanged>(stick.db, changed ? stick.db : fs::path(), 800ms, true);
             // Kept by the save: its finish hook still needs it.
             (void)sharedFormatWriteSession(ctx, "engine", pathToUtf8(stick.engine), 1000, "test");
             return ChangeOutcome::failure("refused on purpose");
