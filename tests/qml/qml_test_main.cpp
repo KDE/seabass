@@ -283,6 +283,37 @@ public:
         return writeLinkedImages(library) > 0 ? library : QString();
     }
 
+    // The same, with each song's cover in its own tags too.
+    Q_INVOKABLE QString libraryOnItsPlayerStickWithTaggedSongs(const QString &fromLibrary)
+    {
+        const QString library = libraryOnItsPlayerStick(fromLibrary);
+        return !library.isEmpty() && writeCoversIntoSongs(library) > 0 ? library : QString();
+    }
+
+    // The same as libraryOnItsPlayerStick(), with the fixture's rekordbox
+    // library beside it as PIONEER: it has most of the songs, names the
+    // same picture for nearly all of them, and lacks some (#641).
+    Q_INVOKABLE QString libraryBesideRekordboxOnItsPlayerStick(const QString &fromLibrary)
+    {
+        namespace fs = std::filesystem;
+        const QString library = libraryOnItsPlayerStick(fromLibrary);
+        if (library.isEmpty()) {
+            return {};
+        }
+        const fs::path stick = seabass::gui::pathFromQString(library).parent_path();
+        std::error_code ec;
+        fs::copy(seabass::gui::pathFromQString(fromLibrary).parent_path() / "rekordbox", stick / "PIONEER",
+                 fs::copy_options::recursive, ec);
+        sqlite3 *db = nullptr;
+        // As a stick has it: the songs beside the library, not inside it.
+        const bool ok = !ec
+            && sqlite3_open(seabass::pathToUtf8(stick / "Engine Library" / "Database2" / "m.db").c_str(), &db) == SQLITE_OK
+            && sqlite3_exec(db, "UPDATE Track SET path = '../' || path WHERE path LIKE 'Contents/%';", nullptr, nullptr, nullptr)
+                == SQLITE_OK;
+        sqlite3_close(db);
+        return ok ? library : QString();
+    }
+
     // A copy with `groups` more duplicate pairs beside the fixture's own:
     // "Song N" in folderA and in folderB, each pair its own length and N MB
     // big, so a Clean Up scan lists enough groups to scroll and ticking

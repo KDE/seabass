@@ -244,11 +244,15 @@ Page {
             : "";
         if (root.artworkUnreadableCount === 0) {
             const playerOnly = healthController.artworkPlayerOnlyCount;
+            const toCopy = healthController.artworkPlayerOnlyToCopyCount ?? 0;
             if (playerOnly > 0) {
                 return playerOnly + " of " + healthController.artworkTracksWithArt + " Engine tracks keep their cover "
                     + "as the path a Denon player wrote when it imported the rekordbox library. Every Denon player "
-                    + "shows them; Engine DJ on a computer does not. Seabass can copy them into the library so they "
-                    + "show everywhere."
+                    + "shows them; Engine DJ on a computer does not."
+                    + (toCopy > 0
+                        ? " Seabass can copy " + (toCopy === playerOnly ? "them" : toCopy + " of them")
+                          + " into the library so they show everywhere."
+                        : "")
                     + (root.artworkNotComparedCount > 0
                         ? " " + root.artworkNotComparedCount + " of them could not be compared with rekordbox's own list, so "
                           + "Seabass cannot tell whether each is the right cover."
@@ -261,7 +265,7 @@ Page {
         }
         let text = root.artworkUnreadableCount + " of " + healthController.artworkTracksWithArt
             + ((healthController.artworkOtherCoverCount ?? 0) > 0
-                ? " Engine tracks have a cover no player can show, or another song's."
+                ? " Engine tracks have a cover no player can show, or another picture than rekordbox has."
                 : " Engine tracks have cover art no player can show.")
             + (root.artworkCoverUnknownCount > 0
                 ? " For " + root.artworkCoverUnknownCount + " of them Seabass cannot tell which cover belongs to the song, "

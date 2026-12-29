@@ -210,6 +210,53 @@ std::optional<bool> isRekordboxPicture(const std::string &shown, const std::stri
     return compared ? std::optional<bool>(false) : std::nullopt;
 }
 
+// Whether `reference` has the number of one of these pictures.
+bool namesOneOf(std::string_view reference, const std::vector<std::string> &pictures)
+{
+    return std::any_of(pictures.begin(), pictures.end(), [picture = rekordboxPictureOf(reference)](const std::string &one) {
+        return rekordboxPictureOf(one) == picture;
+    });
+}
+
+// isRekordboxPicture() for every picture rekordbox has for a file: true when
+// it is one of them, false only when it was compared with all of them.
+std::optional<bool> isOneOf(const std::string &shown, const std::vector<std::string> &pictures)
+{
+    std::optional<bool> right = pictures.empty() ? std::nullopt : std::optional<bool>(false);
+    for (const std::string &picture : pictures) {
+        const std::optional<bool> same = isRekordboxPicture(shown, picture);
+        if (same == std::optional<bool>(true)) {
+            return true;
+        }
+        if (!same) {
+            right.reset();
+        }
+    }
+    return right;
+}
+
+// The first of them a repair can use, in its larger size when that is there.
+std::string bestOf(const std::vector<std::string> &pictures)
+{
+    for (const std::string &picture : pictures) {
+        if (std::string best = bestSizeOf(picture); !best.empty()) {
+            return best;
+        }
+    }
+    return {};
+}
+
+// What rekordbox's list has for this audio file; nothing for a song it does
+// not have, or has without a picture.
+std::vector<std::string> rekordboxPicturesOf(const ArtworkSourceByTrackFile &sources, const std::string &trackFile)
+{
+    if (sources.empty() || trackFile.empty()) {
+        return {};
+    }
+    const auto found = sources.find(artworkSourceKey(trackFile));
+    return found == sources.end() ? std::vector<std::string>() : found->second;
+}
+
 }  // namespace
 
 std::string artworkSourceKey(const std::string &trackFile)
@@ -225,9 +272,17 @@ std::string artworkSourceKey(const std::string &trackFile)
 
 int ArtworkAudit::repairable() const
 {
-    return static_cast<int>(std::count_if(unreadable.begin(), unreadable.end(), [](const ArtworkEntry &entry) {
-        return !entry.imageOnStick.empty() || entry.otherSource;
-    }));
+    return static_cast<int>(std::count_if(unreadable.begin(), unreadable.end(), hasACopy));
+}
+
+int ArtworkAudit::playerOnlyToCopy() const
+{
+    return static_cast<int>(std::count_if(playerOnly.begin(), playerOnly.end(), hasACopy));
+}
+
+bool hasACopy(const ArtworkEntry &entry)
+{
+    return !entry.imageOnStick.empty() || entry.otherSource;
 }
 
 std::string artworkFileName(std::span<const std::uint8_t> hash)
@@ -755,17 +810,12 @@ ArtworkAudit auditArtwork(const std::string &engineLibraryPath, const ArtworkSou
     // close the copy is to the track: the rekordbox catalog on this same
     // stick first, then the audio file's own tags -- which is where both
     // libraries took their copies from in the first place.
-    const auto rekordboxCoverOf = [&sources](const ArtworkEntry &entry) {
-        if (sources.empty() || entry.trackFile.empty()) {
-            return std::string();
-        }
-        const auto found = sources.find(artworkSourceKey(entry.trackFile));
-        return found == sources.end() || found->second.empty() ? std::string() : found->second.front();
-    };
-    const auto findASourceFor = [&rekordboxCoverOf, &hasOtherSource](ArtworkEntry &entry) {
-        if (const std::string cover = rekordboxCoverOf(entry); !cover.empty() && isImageARepairCanName(pathFromUtf8(cover))) {
-            entry.imageOnStick = cover;
-            return;
+    const auto findASourceFor = [&sources, &hasOtherSource](ArtworkEntry &entry) {
+        for (const std::string &cover : rekordboxPicturesOf(sources, entry.trackFile)) {
+            if (isImageARepairCanName(pathFromUtf8(cover))) {
+                entry.imageOnStick = cover;
+                return;
+            }
         }
         if (hasOtherSource) {
             entry.otherSource = hasOtherSource(entry);
@@ -919,14 +969,14 @@ ArtworkAudit auditArtwork(const std::string &engineLibraryPath, const ArtworkSou
             // here rather than at save time, so the count the page shows
             // and the button it offers are what a repair will actually do,
             // and so one odd file cannot stop a save of a thousand others.
-            const std::string cover = rekordboxCoverOf(entry);
-            // The proof that it is: rekordbox's row for this same file names
-            // the picture with that number too.
-            const bool sameNumber = !cover.empty() && rekordboxPictureOf(cover) == rekordboxPictureOf(reference);
+            const std::vector<std::string> covers = rekordboxPicturesOf(sources, entry.trackFile);
+            // The proof that it is: a row of rekordbox's for this same file
+            // names the picture with that number too.
+            const bool sameNumber = namesOneOf(reference, covers);
             // Opened only where the answer matters: not for a link to
             // another stick whose song has another picture in rekordbox.
             const bool ownLink = importedPathIsThisStickOnAPlayer(reference, stickLabel);
-            if (!numbered.empty() && (ownLink || sameNumber || cover.empty())
+            if (!numbered.empty() && (ownLink || sameNumber || covers.empty())
                 && !isImageARepairCanName(pathFromUtf8(numbered))) {
                 numbered.clear();
             }
@@ -940,22 +990,25 @@ ArtworkAudit auditArtwork(const std::string &engineLibraryPath, const ArtworkSou
             // picture for the song, that is a fault, and rekordbox's row
             // wins. With nothing to compare it with, it is said.
             if (ownLink && !numbered.empty()) {
-                const std::optional<bool> right = cover.empty() ? std::nullopt
-                    : sameNumber                                ? std::optional<bool>(true)
-                                                                : isRekordboxPicture(numbered, cover);
+                const std::optional<bool> right = sameNumber ? std::optional<bool>(true) : isOneOf(numbered, covers);
                 if (right == std::optional<bool>(false)) {
-                    if (std::string rekordboxs = bestSizeOf(cover); !rekordboxs.empty()) {
+                    if (std::string rekordboxs = bestOf(covers); !rekordboxs.empty()) {
                         entry.storage = ArtworkStorage::ImportedPathOtherCover;
                         entry.imageOnStick = std::move(rekordboxs);
                         audit.unreadable.push_back(std::move(entry));
                         continue;
                     }
                 }
-                if (right != std::optional<bool>(true)) {
-                    audit.playerOnlyNotCompared++;
-                }
                 entry.storage = ArtworkStorage::ImportedPathOnPlayer;
-                entry.imageOnStick = std::move(numbered);
+                if (right == std::optional<bool>(true)) {
+                    entry.imageOnStick = std::move(numbered);
+                } else {
+                    // Never by the number: copied into the library, a wrong
+                    // cover would be under a hash, and no later check could
+                    // tell. The one inside the song is the song's.
+                    audit.playerOnlyNotCompared++;
+                    entry.otherSource = hasOtherSource && hasOtherSource(entry);
+                }
                 audit.readableByAPlayer++;
                 audit.playerOnly.push_back(std::move(entry));
                 continue;
@@ -964,8 +1017,8 @@ ArtworkAudit auditArtwork(const std::string &engineLibraryPath, const ArtworkSou
             // song here, then the one inside it; never the number alone.
             if (sameNumber && !numbered.empty()) {
                 entry.imageOnStick = std::move(numbered);
-            } else if (!cover.empty()) {
-                entry.imageOnStick = bestSizeOf(cover);
+            } else {
+                entry.imageOnStick = bestOf(covers);
             }
             if (entry.imageOnStick.empty() && hasOtherSource) {
                 entry.otherSource = hasOtherSource(entry);

@@ -83,6 +83,12 @@ std::string ArtworkRescueSources::bytesFor(const infrastructure::engine::Artwork
         }
     }
 #endif
+    // A cover a player shows, and nobody knows whether it is the song's
+    // (#641): only the one inside the song is certain to be. A backup may
+    // keep the same doubtful one.
+    if (entry.storage == infrastructure::engine::ArtworkStorage::ImportedPathOnPlayer) {
+        return {};
+    }
     // Only a row that still knows its hash can be answered from a backup:
     // the name is the checksum, and without one there is nothing to ask
     // for. entry.reference carries it for exactly those two faults.

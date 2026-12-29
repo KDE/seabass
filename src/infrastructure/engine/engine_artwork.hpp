@@ -110,9 +110,9 @@ struct ArtworkEntry
     std::string reference;
     // The image this stick holds for it: the one the rekordbox catalog
     // beside the library has for the same audio file. For an imported path
-    // the picture it names, only when that is the one rekordbox's row names
-    // too, or when a player shows it from this very stick. Empty when there
-    // is none, and then only another source can repair the entry.
+    // the picture it names, only when that is one a rekordbox row for the
+    // file has too. Empty when there is none, and then only another source
+    // can repair the entry.
     std::string imageOnStick;
     // The track's audio file, resolved against the Engine library, which
     // is how the rekordbox side is asked about the same track.
@@ -128,6 +128,9 @@ struct ArtworkEntry
     std::optional<bool> libraryCoversInDatabase;
 };
 
+// Whether a repair has something to put in the library for this entry.
+bool hasACopy(const ArtworkEntry &entry);
+
 struct ArtworkAudit
 {
     int tracksWithArt = 0;
@@ -137,7 +140,9 @@ struct ArtworkAudit
     std::vector<ArtworkEntry> unreadable;
     // Tracks whose art a Denon player finds and Engine DJ on a computer
     // does not (ImportedPathOnPlayer). Counted among readableByAPlayer,
-    // not among the faults; each has imageOnStick set.
+    // not among the faults. One known to show the song's cover has
+    // imageOnStick set. One that could not be compared never has: only the
+    // cover inside the song (otherSource) may be copied for it.
     std::vector<ArtworkEntry> playerOnly;
     // Of those, the ones rekordbox's own list has no picture to compare
     // with: a player shows a cover, and whether it is this song's is not
@@ -160,6 +165,8 @@ struct ArtworkAudit
     std::string error;
 
     int repairable() const;
+    // How many of `playerOnly` can be copied into the library.
+    int playerOnlyToCopy() const;
 };
 
 // Reads <engineLibraryPath>/Database2/m.db read-only. Never writes.
