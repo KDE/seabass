@@ -348,6 +348,49 @@ int main(int argc, char **argv)
         assert(mentions(inExportPdb("\x09" "Abm", "\x09" "Zed"), "key.name"));
         assert(mentions(inExportPdb("\x0f" "Orange", "\x0f" "Sunset"), "color.name"));
         assert(!mentions(inExportPdb("\x0f" "Orange", "\x0f" "Colour"), "color.name") && "as the anonymizer cuts it");
+        // And one name in each list that is all placeholders, whether a track
+        // is in it or not.
+        using infrastructure::rekordbox::PdbRowWriter;
+        struct List
+        {
+            PdbRowWriter::NameTable table;
+            const char *word;
+            const char *field;
+        };
+        for (const List &list : {List{PdbRowWriter::NameTable::Artists, "Artist ", "artist.name"},
+                                 List{PdbRowWriter::NameTable::Albums, "Album ", "album.name"},
+                                 List{PdbRowWriter::NameTable::Genres, "Genre ", "genre.name"},
+                                 List{PdbRowWriter::NameTable::Labels, "Label ", "label.name"},
+                                 List{PdbRowWriter::NameTable::Playlists, "Playlist ", "playlist.name"}}) {
+            const auto withFirst = [&](const std::string &first) {
+                return problemsWith(pdb, [&] {
+                    // Something else that is refused, so there is a report either way.
+                    std::ofstream(copy / "stray.txt") << "x";
+                    PdbRowWriter writer(pathToUtf8(pdb));
+                    int leftAlone = 0;
+                    const int renamed = writer.overwriteAllNames(
+                        list.table,
+                        [&](std::size_t i) { return i == 0 ? first : list.word + std::to_string(1000 + i); }, &leftAlone);
+                    assert(renamed > 0 && leftAlone == 0);
+                    static_cast<void>(renamed);
+                    assert(writer.commit());
+                });
+            };
+            const auto planted = withFirst("Zoe");
+            assert(mentions(planted, list.field));
+            assert(!mentions(planted, "Zoe"));
+            assert(!mentions(withFirst(list.word + std::string("012")), list.field) && "what the anonymizer writes");
+            assert(!mentions(withFirst(""), list.field) && "no name");
+        }
+        fs::remove(copy / "stray.txt");
+        // A My Tag file nobody can read says nothing about what is in it.
+        const fs::path tags = copy / "rekordbox" / "rekordbox" / "exportExt.pdb";
+        std::ofstream(tags, std::ios::binary | std::ios::trunc) << std::string(64, '\x01');
+        const auto noTags = infrastructure::verifyAnonymizedExport(pathToUtf8(copy));
+        assert(!noTags.ok);
+        assert(mentions(noTags.problems, "rekordbox/rekordbox/exportExt.pdb could not be looked through"));
+        assert(!mentions(noTags.problems, pathToUtf8(root)) && !mentions(noTags.warnings, pathToUtf8(root)));
+        fs::remove(tags);
         std::cout << "case 3i (a text in a column that may hold none is refused, the column named) OK\n";
     }
 

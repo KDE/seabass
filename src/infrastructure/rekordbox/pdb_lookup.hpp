@@ -103,6 +103,17 @@ struct UsualName
 };
 std::vector<UsualName> usualNames(const std::string &exportPdbBytes);
 
+// The name in each present row of export.pdb's artists, albums, genres, labels
+// and playlists, all somebody's own (#598). `name` is not there when it could
+// not be read.
+struct ListedName
+{
+    enum class List { Artist, Album, Genre, Label, Playlist };
+    List list = List::Artist;
+    std::optional<std::string> name;
+};
+std::vector<ListedName> listedNames(const std::string &exportPdbBytes);
+
 // The number each present track of export.pdb has in rekordbox's own
 // database (masterContentId), and the number of that database (masterDbId,
 // #596), both 0 for one Seabass added: where they stand, and the id of the

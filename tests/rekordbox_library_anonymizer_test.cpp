@@ -887,8 +887,10 @@ int main()
         const fs::path src = root / "own-words-source";
         const fs::path dst = root / "own-words-dest";
         writeFile(src / "rekordbox" / "export.pdb", bytes);
-        const std::vector<std::string> planted = {"export.text", "key.name", "color.name", "history.name", "track.masterContentId",
-                                                  "track.masterDbId"};
+        const std::vector<std::string> planted = {"export.text", "key.name", "color.name", "history.name",
+                                                  // left in this library by an earlier Seabass
+                                                  "artist.name", "album.name", "genre.name", "label.name",
+                                                  "track.masterContentId", "track.masterDbId"};
         assert(exportPdbFieldsWithOtherTexts(seabass::pathToUtf8(src / "rekordbox" / "export.pdb")) == planted);
 
         const auto result = anonymizeRekordboxLibrary(seabass::pathToUtf8(src), seabass::pathToUtf8(dst));
