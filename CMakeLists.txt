@@ -1654,6 +1654,15 @@ if(UNIX)
     target_link_libraries(restore_bench PRIVATE seabass_core Threads::Threads ZLIB::ZLIB)
 endif()
 
+# An exact restore onto a drive that starts to fail half way (#524): needs
+# root for the drive, so not part of ctest. Run by tools/restore-failing-drive.sh.
+if(UNIX AND NOT APPLE)
+    add_executable(restore_failing_drive EXCLUDE_FROM_ALL tools/restore_failing_drive.cpp)
+    target_compile_options(restore_failing_drive PRIVATE ${SEABASS_TESTING_LIBRARY_OPTIONS})
+    target_include_directories(restore_failing_drive PRIVATE src tests)
+    target_link_libraries(restore_failing_drive PRIVATE seabass_core_testing Threads::Threads ZLIB::ZLIB SQLite::SQLite3)
+endif()
+
 # Benchmark for a full stick backup (BackupStick::execute), driven by
 # tools/backup-bench.sh on a loop-mounted exFAT image. Not part of ctest.
 if(UNIX)
