@@ -120,6 +120,7 @@ QVariantMap press(LibraryEditSession *session, bool yes = false)
         session->undoLastSave();
     }
     if (finished.isEmpty()) {
+        assert(session->writing() && "the press starts the undo, or answers at once");
         const bool ended = finished.wait(seabass::tests::HangLimitMs);
         assert(ended && "the undo finishes");
     }
@@ -144,8 +145,16 @@ int main(int argc, char **argv)
     seabass::testing::sandboxSettings(scratch / "config");
     QCoreApplication app(argc, argv);
 
+    // SEABASS_ADOPT_CASES ("5 6", say) runs only those cases, for a red check
+    // of one: the first that fails ends the test.
+    const QStringList only = qEnvironmentVariable("SEABASS_ADOPT_CASES").split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    for (const QString &name : only) {
+        assert(QStringList({"0", "1", "2", "3", "4", "5", "6"}).contains(name) && "SEABASS_ADOPT_CASES names a case");
+    }
+    const auto runs = [&only](const char *name) { return only.isEmpty() || only.contains(QString::fromLatin1(name)); };
+
     // ---- 0. the look at the note alone, for the start page (#553): no session, nothing written ---------
-    {
+    if (runs("0")) {
         Stick stick(scratch / "STICK-look");
         const std::string root = pathToUtf8(stick.root);
         const fs::path note = seabass::infrastructure::backup::interruptedSaveNote(pathToUtf8(stick.backups));
@@ -214,7 +223,7 @@ int main(int argc, char **argv)
     }
 
     // ---- 1. two records and a note: Undo is offered, and puts the files back -------------------------
-    {
+    if (runs("1")) {
         Stick stick(scratch / "STICK-one");
         assert(seabass::infrastructure::backup::noteSaveInProgress(pathToUtf8(stick.backups), {stick.first, stick.second}));
         LibraryEditSession *session = openOn(stick);
@@ -251,7 +260,7 @@ int main(int argc, char **argv)
     // (SaveContext::noteSaveInProgress() runs after the record is made), so
     // one it names and that is not there went since. Taking back the rest
     // would undo half the save and call it done.
-    {
+    if (runs("2")) {
         Stick stick(scratch / "STICK-two");
         assert(seabass::infrastructure::backup::noteSaveInProgress(pathToUtf8(stick.backups),
                                                                     {stick.first, "20990101T000000-gone-since", stick.second}));
@@ -272,7 +281,7 @@ int main(int argc, char **argv)
     }
 
     // ---- 3. no note, no offer ---------------------------------------------------------------------------------
-    {
+    if (runs("3")) {
         Stick stick(scratch / "STICK-three");
         LibraryEditSession *session = openOn(stick);
         assert(!session->canUndo() && !session->interruptedSave() && "a stick with no note offers no Undo");
@@ -283,6 +292,9 @@ int main(int argc, char **argv)
     // ---- 4. written on since: another save's note refuses, a missing one asks (#600) ------------------
     int round = 0;
     for (const bool savedOver : {false, true}) {
+        if (!runs("4")) {
+            break;
+        }
         for (const bool afterTheQuestion : {false, true}) {
             Stick stick(scratch / ("STICK-four-" + std::to_string(++round)));
             note(stick, {stick.first, stick.second});
@@ -324,7 +336,7 @@ int main(int argc, char **argv)
             closeOn(stick);
         }
     }
-    std::cout << "case 4 (another save's note refuses, a missing one asks, newer work stays) OK\n";
+    std::cout << (runs("4") ? "" : "not run: ") << "case 4 (another save's note refuses, a missing one asks, newer work stays) OK\n";
 
     // ---- 5. the note lost or damaged, the files as the cut-off save left them: undone --------------------
     enum class Note { Same, WithTheCopyOfAnUndo, Older, Gone, Empty, Zeros, Text, Other };
@@ -364,6 +376,9 @@ int main(int argc, char **argv)
     };
     round = 0;
     for (const Note then : {Note::WithTheCopyOfAnUndo, Note::Older, Note::Gone, Note::Empty, Note::Zeros, Note::Text}) {
+        if (!runs("5")) {
+            break;
+        }
         Stick stick(scratch / ("STICK-five-" + std::to_string(++round)));
         note(stick, {stick.first, stick.second});
         LibraryEditSession *session = openOn(stick);
@@ -382,7 +397,7 @@ int main(int argc, char **argv)
         assert(!session->canUndo());
         closeOn(stick);
     }
-    {
+    if (runs("5")) {
         Stick stick(scratch / "STICK-five-error");
         note(stick, {stick.first, stick.second});
         LibraryEditSession *session = openOn(stick);
@@ -398,11 +413,14 @@ int main(int argc, char **argv)
         assert(session->canUndo() && session->interruptedSave() && "still offered");
         closeOn(stick);
     }
-    std::cout << "case 5 (a note lost, damaged or older takes no undo away; a read error waits) OK\n";
+    std::cout << (runs("5") ? "" : "not run: ") << "case 5 (a note lost, damaged or older takes no undo away; a read error waits) OK\n";
 
     // ---- 6. the stick was out: only another save's note takes the offer away (#600) ---------------------
     round = 0;
     for (const bool closed : {false, true}) {
+        if (!runs("6")) {
+            break;
+        }
         for (const Note then : {Note::Same, Note::Older, Note::Gone, Note::Empty, Note::Text, Note::Other}) {
             Stick stick(scratch / ("STICK-six-" + std::to_string(++round)));
             note(stick, {stick.first, stick.second});
@@ -430,7 +448,7 @@ int main(int argc, char **argv)
             closeOn(stick);
         }
     }
-    std::cout << "case 6 (the stick was out: only another save's note takes the offer away) OK\n";
+    std::cout << (runs("6") ? "" : "not run: ") << "case 6 (the stick was out: only another save's note takes the offer away) OK\n";
 
     std::cout << "adopt_interrupted_save_test: all passed\n";
     return 0;
