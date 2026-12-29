@@ -384,6 +384,18 @@ void writeWavWithCover(const fs::path &file, std::uint32_t frames, std::int16_t 
     appendId3Frame(file, "APIC", body);
 }
 
+// "Don't Import" for several rows, in one call.
+bool dropSeveral(TrackImportController &controller, const QStringList &changeIds)
+{
+    bool dropped = false;
+    const bool there = QMetaObject::invokeMethod(&controller, "dropStagedTracks", Q_RETURN_ARG(bool, dropped),
+                                                 Q_ARG(QStringList, changeIds));
+    if (!there) {
+        std::cerr << "TrackImportController has no dropStagedTracks()\n";
+    }
+    return there && dropped;
+}
+
 template <typename Reader>
 std::string coverOf(Reader &&reader, const std::string &fileName)
 {
@@ -4496,6 +4508,111 @@ int main(int argc, char **argv)
         assert(rowsSession->pendingCount() == 0 && !made() && "the last row takes the batch back, the playlist too");
         assert(rowsOf("rows").isEmpty() && shown.stagedPlaylist().isEmpty());
         std::cout << "case 27 (a discard takes the rows; the first and the last of a new playlist's batch taken back) OK\n";
+
+        // 27a. Several at once (#564): one step, and what stays is as after
+        //      taking them one by one.
+        {
+            const std::vector<std::string> names{"s one.wav", "s two.wav", "s three.wav", "s four.wav"};
+            QVariantList files;
+            for (std::size_t i = 0; i < names.size(); ++i) {
+                writeWav(in / names[i], 44100, static_cast<std::int16_t>(200 + i));
+                files << pathToQString(in / names[i]);
+            }
+            files.insert(1, pathToQString(baseOnStick));
+            assert(offerRows(files, QStringLiteral("Rows Three"), true));
+            rows = rowsOf("rows");
+            assert(rows.size() == 5 && nameOfRow(rows[1]) == "r base.wav" && rowsMatchTheChanges());
+            const auto keyOf = [&](const QVariant &row) {
+                return ImportTrackChange::unitKeyFor(
+                    "/" + pathToGenericUtf8(fs::relative(
+                              pathFromUtf8(row.toMap().value("filePath").toString().toStdString()), rowsStick.root)));
+            };
+            const QString threeKey = keyOf(rows[3]);
+            const QStringList ids = idsOf(rows);
+            QSignalSpy told(rowsSession, &LibraryEditSession::pendingChanged);
+            QSignalSpy refreshed(&shown, &TrackImportController::stagedImportChanged);
+            assert(!dropSeveral(shown, {QStringLiteral("addcue:import-track:/no/such.wav")}));
+            assert(dropSeveral(shown, {ids[0], ids[1], ids[2], QStringLiteral("addcue:import-track:/no/such.wav")}));
+            assert(told.count() == 1 && refreshed.count() == 1 && "in one step");
+            assert(rowsMatchTheChanges());
+            rows = rowsOf("rows");
+            assert(rows.size() == 2 && nameOfRow(rows[0]) == "s three.wav" && nameOfRow(rows[1]) == "s four.wav");
+            assert(made() && made()->unitKeys().contains(threeKey) && "the playlist goes with the next import now");
+            // More that joins does not bring them back.
+            writeWav(in / "s five.wav", 44100, 210);
+            assert(offerRows(QVariantList{pathToQString(in / "s five.wav")}, QStringLiteral("Rows Three"), false));
+            rows = rowsOf("rows");
+            assert(rows.size() == 3 && nameOfRow(rows[0]) == "s three.wav" && nameOfRow(rows[2]) == "s five.wav");
+            // All that is left: the batch whole, the playlist too.
+            told.clear();
+            assert(dropSeveral(shown, idsOf(rows)));
+            assert(rowsSession->pendingCount() == 0 && told.count() == 1 && rowsOf("rows").isEmpty()
+                   && shown.stagedPlaylist().isEmpty());
+            // At a place of its own, the run moves without them.
+            files.clear();
+            for (int i = 0; i < 4; ++i) {
+                const fs::path file = in / ("placed " + std::to_string(i) + ".wav");
+                writeWav(file, 44100, static_cast<std::int16_t>(230 + i));
+                files << pathToQString(file);
+            }
+            assert(offerRows(files, QStringLiteral("Rows"), false, 1));
+            const QStringList placed = idsOf(rowsOf("rows"));
+            assert(placed.size() == 4 && dropSeveral(shown, {placed[0], placed[2]}));
+            bool moves = false;
+            for (const auto &change : rowsSession->pendingChanges()) {
+                if (const auto place = std::dynamic_pointer_cast<PlaceInPlaylistChange>(change)) {
+                    moves = place->files().size() == 2;
+                }
+            }
+            assert(moves && rowsMatchTheChanges() && rowsOf("rows").size() == 2);
+            shown.dropStaged();
+            assert(rowsSession->pendingCount() == 0);
+        }
+        std::cout << "case 27a (several rows taken back at once: one step, the rest as one by one) OK\n";
+
+        // 27b. And many of them do not hold up the window: once each, as
+        //      the import before is what takes long. Three times the tracks
+        //      take about three times as long, nine times where each looks
+        //      at all the others. Under a second nobody waits.
+        {
+            shown.setAnalyserForTesting(
+                [](const std::string &, const application::CancellationToken &, std::string *) {
+                    return std::shared_ptr<const ImportAnalysis>();
+                });
+            const auto dropAllButOne = [&](int count) {
+                QVariantList files;
+                for (int i = 0; i < count; ++i) {
+                    const fs::path file = in / "many" / ("many " + std::to_string(i) + ".wav");
+                    writeWav(file, 11025, static_cast<std::int16_t>(count + i));
+                    files << pathToQString(file);
+                }
+                if (!offerRows(files, QStringLiteral("Rows"), false) || shown.stagedCount() != count) {
+                    std::cerr << "case 27b: " << shown.stagedCount() << " of " << count << " staged\n";
+                    assert(false);
+                }
+                const QStringList ids = idsOf(rowsOf("rows"));
+                QSignalSpy told(rowsSession, &LibraryEditSession::pendingChanged);
+                const auto start = std::chrono::steady_clock::now();
+                const bool dropped = dropSeveral(shown, ids.mid(1));
+                const double took =
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+                assert(dropped && told.count() == 1);
+                assert(shown.stagedCount() == 1 && rowsOf("rows").size() == 1);
+                shown.dropStaged();
+                assert(rowsSession->pendingCount() == 0);
+                fs::remove_all(in / "many");
+                return took;
+            };
+            const double few = dropAllButOne(500);
+            const double many = dropAllButOne(1500);
+            std::cout << "case 27b: 500 rows taken back in " << few << " ms, 1500 in " << many << " ms\n";
+            if (many > 10000 || (many > 1000 && many > 6 * few)) {
+                std::cerr << "case 27b: taking rows back grows faster than their number\n";
+                assert(false);
+            }
+            shown.setAnalyserForTesting(nullptr);
+        }
+        std::cout << "case 27b (many rows taken back at once) OK\n";
     }
 
     // 28 and 29, on a stick of their own: the covers of a batch's rows are
@@ -8951,6 +9068,51 @@ int main(int argc, char **argv)
             }
             return made;
         };
+
+        // 43h2. Several of the folder's tracks taken back at once: a
+        //       playlist left with none goes, said once; the others stay,
+        //       tied to their next import.
+        {
+            writeWav(computer / "Sets" / "x one.wav", 44100, 220);
+            writeWav(computer / "Sets" / "x two.wav", 44100, 221);
+            writeWav(computer / "Sets" / "y one.wav", 44100, 222);
+            writeWav(computer / "Sets" / "y two.wav", 44100, 223);
+            std::ofstream(computer / "Sets" / "X Goes.m3u") << "x one.wav\nx two.wav\n";
+            std::ofstream(computer / "Sets" / "Y Stays.m3u") << "y one.wav\ny two.wav\n";
+            importFolder(computer / "Sets");
+            assert(createsPending().size() == 2);
+            std::map<std::string, std::shared_ptr<ImportTrackChange>> imports;
+            std::shared_ptr<CreatePlaylistChange> stays;
+            for (const auto &change : session->pendingChanges()) {
+                if (const auto import = std::dynamic_pointer_cast<ImportTrackChange>(change)) {
+                    imports[pathToUtf8(pathFromUtf8(import->sourceFile()).filename())] = import;
+                } else if (const auto create = std::dynamic_pointer_cast<CreatePlaylistChange>(change);
+                           create && create->playlistEdited() == QLatin1String("Y Stays")) {
+                    stays = create;
+                }
+            }
+            assert(imports.size() == 4 && stays);
+            std::string tied = "y one.wav";
+            std::string other = "y two.wav";
+            if (!stays->unitKeys().contains(imports.at(tied)->unitKeys().last())) {
+                std::swap(tied, other);
+            }
+            assert(stays->unitKeys().contains(imports.at(tied)->unitKeys().last()));
+            QSignalSpy takenBack(&controller, &TrackImportController::playlistsTakenBack);
+            QSignalSpy told(session, &LibraryEditSession::pendingChanged);
+            assert(dropSeveral(controller, {imports.at("x one.wav")->id(), imports.at("x two.wav")->id(),
+                                            imports.at(tied)->id()}));
+            assert(told.count() == 1);
+            assert(createsPending() == QStringList{QStringLiteral("Y Stays")});
+            assert(takenBack.count() == 1
+                   && takenBack.front().at(0).toStringList() == QStringList{QStringLiteral("X Goes")});
+            assert(stays->unitKeys().contains(imports.at(other)->unitKeys().last()));
+            assert(controller.stagedImport().value("rows").toList().size() == 1);
+            controller.resultClosed();
+            controller.dropStaged();
+            assert(session->pendingCount() == 0);
+        }
+        std::cout << "case 43h2 (several of a folder's tracks taken back at once) OK\n";
 
         // 43i. A save cancelled once the folder's first playlist has landed
         //      (#461 R1): that playlist is the stick's now, so more offered
