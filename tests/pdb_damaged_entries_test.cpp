@@ -93,8 +93,10 @@ const domain::Track *byTitle(const std::vector<domain::Track> &tracks, const std
 const domain::Track *byFile(const std::vector<domain::Track> &tracks, const std::string &fileName)
 {
     const auto it = std::find_if(tracks.begin(), tracks.end(), [&](const auto &t) {
-        return t.filePath.size() >= fileName.size()
-            && t.filePath.compare(t.filePath.size() - fileName.size(), fileName.size(), fileName) == 0;
+        // With forward slashes, also on Windows.
+        const std::string path = pathToGenericUtf8(pathFromUtf8(t.filePath));
+        return path.size() >= fileName.size()
+            && path.compare(path.size() - fileName.size(), fileName.size(), fileName) == 0;
     });
     return it == tracks.end() ? nullptr : &*it;
 }
