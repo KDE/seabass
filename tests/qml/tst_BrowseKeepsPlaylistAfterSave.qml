@@ -155,7 +155,12 @@ TestCase {
     // before may have left it: resting on a playlist there it brings up that
     // playlist's summary card, over the rows a press is for. The card goes
     // once the pointer has left, as it does for a person on the way here.
+    // So does what the last save said, over the middle of the list: a click
+    // there would only send it away.
     function pointerToTheTracks(t) {
+        const toast = findChild(t.page, "savedToast");
+        toast.dismiss();
+        tryCompare(toast, "visible", false);
         mouseMove(t.list, t.list.width - 40, t.list.height / 2);
         tryVerify(() => !t.sidebar.summaryShown && (t.sidebar.summaryPopup === null || !t.sidebar.summaryPopup.visible),
                   5000, "no summary card over the tracks");
@@ -425,6 +430,7 @@ TestCase {
         pointerToTheTracks(t);
         clickTrack(t, 1);
         clickTrack(t, 2, Qt.ShiftModifier);
+        compare(t.scan.tracks.selectedCount, 2);
         const second = trackRow(t, 1);
         mouseClick(second, grabPoint(second).x, grabPoint(second).y, Qt.RightButton);
         tryCompare(menu, "opened", true);
