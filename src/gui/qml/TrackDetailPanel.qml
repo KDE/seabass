@@ -262,6 +262,16 @@ Pane {
     readonly property bool trackEditable: panel.canEditTrack && panel.commentLimit.known === true
         && panel.commentLimit.editable === true
 
+    // The track's My Tags (#369), as ScanController.trackMyTags() has them;
+    // read again when a scan finds other tags. Of the page's library only:
+    // the id is another track's in the other.
+    readonly property var trackMyTags: panel.scanController !== null
+        && typeof panel.scanController.trackMyTags === "function" && panel.scanController.viewsRevision >= 0
+        && panel.trackSourceId.length > 0 && panel.trackFormat === panel.format
+        ? panel.scanController.trackMyTags(panel.trackSourceId) : ({state: "", categories: []})
+    // A tag was clicked: its tracks are wanted, by its key among the views.
+    signal myTagPicked(string key)
+
     signal closeRequested()
     // Supplied by ScanPage so the artist list can be built. Optional:
     // without it the section simply does not appear, which is what the
@@ -904,6 +914,60 @@ Pane {
                         panel.trackSourceId, panel.trackFilePath, panel.trackTitle, panel.trackArtist,
                         panel.trackArtworkPath, panel.trackCues, panel.trackFallbackArtworkPath)
                 }
+            }
+        }
+
+        // rekordbox's My Tags, by category, to read and to go by: Seabass
+        // changes none. Nothing for a track without any, as with an album.
+        ColumnLayout {
+            objectName: "trackMyTags"
+            visible: panel.trackMyTags.state === "read" || panel.trackMyTags.state === "unread"
+            Layout.fillWidth: true
+            spacing: Theme.tightSpacing
+            Label { textFormat: Text.PlainText; text: "My Tags"; color: Theme.textMuted }
+            Repeater {
+                model: panel.trackMyTags.categories
+                delegate: ColumnLayout {
+                    id: tagCategory
+                    required property var modelData
+                    objectName: "trackMyTagCategory"
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Label {
+                        textFormat: Text.PlainText
+                        objectName: "trackMyTagCategoryName"
+                        text: tagCategory.modelData.name
+                        color: Theme.textMuted
+                        font.pointSize: Theme.fontSmall
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                    }
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: Theme.tightSpacing
+                        Repeater {
+                            model: tagCategory.modelData.tags
+                            delegate: MyTagChip {
+                                required property var modelData
+                                objectName: "trackMyTag"
+                                name: modelData.name
+                                onClicked: panel.myTagPicked(modelData.key)
+                            }
+                        }
+                    }
+                }
+            }
+            // Never taken for a track without tags.
+            Label {
+                textFormat: Text.PlainText
+                objectName: "trackMyTagsUnread"
+                visible: panel.trackMyTags.state === "unread"
+                text: panel.trackMyTags.categories.length > 0 ? qsTr("Its other tags could not be read.")
+                                                              : qsTr("Could not be read.")
+                color: Theme.textMuted
+                font.pointSize: Theme.fontSmall
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
             }
         }
 

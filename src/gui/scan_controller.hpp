@@ -100,6 +100,10 @@ public:
         // of the first playlist under the folder that holds the track,
         // "Name +N" when N more do; "" everywhere else.
         FolderPlaylistRole,
+        // The names of the track's My Tags (#369) in rekordbox's order, for
+        // the list's column; says so where they could not all be read. ""
+        // for a track without any, and in a library that has none.
+        MyTagNamesRole,
         SelectedRole,
     };
 
@@ -283,8 +287,8 @@ struct ScanTaskResult
     // Only on the Tracks result: Engine rows' cover art borrowed from
     // the sibling rekordbox catalog, by sourceId.
     std::shared_ptr<const FallbackArtwork> fallbackArtwork;
-    // Only on the Tracks result: "Artists" and "Albums" of these tracks. The
-    // later results change none of the tags they are made of.
+    // Only on the Tracks result: "Artists", "Albums" and "My Tags" of these
+    // tracks. The later results change none of the tags they are made of.
     TrackViews views;
     // Only on the Tracks result: a Cues result follows.
     bool cuesPending = false;
@@ -412,12 +416,18 @@ class ScanController : public QObject
     // the list's rows serve them (TrackListModel::artworkFor). "" for a
     // playlist with no covers, whose row draws its neutral tile.
     Q_PROPERTY(QVariantMap playlistThumbnails READ playlistThumbnails NOTIFY playlistNamesChanged)
-    // The lists made of the tracks' tags (#554, TrackViews): "Artists" and
-    // "Albums", folders of views that the sidebar lists by key (viewsListed(),
+    // The lists made of the tracks' tags (#554, TrackViews): "Artists",
+    // "Albums" and, where the library has them, "My Tags" (#369), folders of views that the sidebar lists by key (viewsListed(),
     // viewRow()) and that list their tracks read only (showView()). Moves on
     // when a scan finds other names or tracks in them, not when it finds the
     // same: a save of a rating or a genre changes none of them.
     Q_PROPERTY(int viewsRevision READ viewsRevision NOTIFY viewsChanged)
+    // Whether "My Tags" is among them.
+    Q_PROPERTY(bool hasMyTags READ hasMyTags NOTIFY viewsChanged)
+    // What Browse says, once, when the last scan could not read the My Tags,
+    // or not all of them. Empty when it could, and for a library that has
+    // none.
+    Q_PROPERTY(QString myTagsUnreadNote READ myTagsUnreadNote NOTIFY playlistNamesChanged)
     Q_PROPERTY(int totalTrackCount READ totalTrackCount NOTIFY playlistNamesChanged)
     // True between the two publications of a rekordbox scan: the list is
     // there, its cue counts are not yet. Sorting by cues meanwhile sorts
@@ -506,6 +516,8 @@ public:
     QStringList collapsedPlaylistFolders() const { return m_collapsedPlaylistFolders; }
     QVariantMap playlistThumbnails() const { return m_playlistThumbnails; }
     int viewsRevision() const { return m_viewsRevision; }
+    bool hasMyTags() const { return m_views.find(myTagsKey()) != nullptr; }
+    QString myTagsUnreadNote() const;
     int totalTrackCount() const { return static_cast<int>(m_allTracks.size()); }
     bool cuesPending() const { return m_cuesPending; }
     int importNewTrackCount() const { return m_importNewShown; }
@@ -575,12 +587,24 @@ public:
     {
         return m_views.listed(open, filter);
     }
-    // One of them: {name, depth, folder, count, thumbnail, readOnlyText,
-    // orderName}; count is of the tracks, or of the names in a folder. {} for
-    // a key there is no more.
-    Q_INVOKABLE QVariantMap viewRow(const QString &key) const;
     // The key the view has now (TrackViews::current()), "" for none.
     Q_INVOKABLE QString currentView(const QString &key) const { return m_views.current(key); }
+    // One of them: {name, depth, folder, count, thumbnail, readOnlyText,
+    // orderName, myTags}; count is of the tracks, or of the names in a folder.
+    // {} for a key there is no more. `myTags`: [{key, name, category}], the tags that make up the key
+    // (viewWith()), empty for any other view.
+    Q_INVOKABLE QVariantMap viewRow(const QString &key) const;
+    // The key of the view `shown` with that of `key` added, for the tracks
+    // that have both My Tags, or taken out again where it is one of them (""
+    // when none is left); `key` alone where the two do not go together, as an
+    // artist and a tag. One key to viewRow() and showView().
+    Q_INVOKABLE QString viewWith(const QString &shown, const QString &key) const { return m_views.with(shown, key); }
+    // The My Tags of a track of this scan, for its details: {state,
+    // categories: [{name, tags: [{name, key}]}]}. state is "" where the
+    // library has no My Tags, "none" for a track without any, "read", and
+    // "unread" where they could not all be read: `categories` then holds those
+    // that could. key is the tag's among the views.
+    Q_INVOKABLE QVariantMap trackMyTags(const QString &sourceId) const;
     // The tracks of a view, read only as a folder's: no staged edit shows in
     // it. In its own order ("playlist"), album by album and file by file. An
     // unknown key, or a folder's, lists nothing. filterByPlaylist(),
@@ -673,7 +697,8 @@ public:
     // while renames are staged and taken back (#370 R4-S3).
     Q_INVOKABLE QString playlistNameInScan(const QString &shown) const { return scannedPlaylistName(shown); }
 
-    // Matches against title, artist, album or genre, case-insensitive substring. Empty
+    // Matches against title, artist, album, genre or the name of a My Tag,
+    // case-insensitive substring. Empty
     // clears the search.
     Q_INVOKABLE void search(const QString &query);
 

@@ -12,7 +12,7 @@ PreferencesCategory {
     id: root
     key: "display"
     title: PreferencesCategories.display
-    settings: ["useSystemTheme", "keyNotation", "hideStreamingTracks", "showPlayCount", "deleteKeyAction"]
+    settings: ["useSystemTheme", "keyNotation", "hideStreamingTracks", "showPlayCount", "showMyTags", "deleteKeyAction"]
 
     // Not offered for now: "Match System Theme" is broken (the
     // Material palette it switches to does not carry the app's own
@@ -138,6 +138,27 @@ PreferencesCategory {
             color: Theme.textMuted
             text: "A Plays column in Browse Library. Each player counts plays its own way, and the "
                 + "counters on a stick are not kept in step, so the number is a rough guide at best."
+        }
+    }
+
+    ColumnLayout {
+        spacing: Theme.scaled(6)
+        Subtitle { text: "My Tags" }
+        SeabassCheckBox {
+            objectName: "showMyTagsCheckBox"
+            Layout.leftMargin: root.settingIndent
+            text: "Show My Tags in the track list"
+            checked: root.appSettingsController.showMyTags
+            onToggled: root.appSettingsController.showMyTags = checked
+        }
+        Label {
+            textFormat: Text.PlainText
+            Layout.leftMargin: root.settingIndent
+            Layout.fillWidth: true
+            wrapMode: Text.WordWrap
+            color: Theme.textMuted
+            text: "A My Tags column in Browse Library, for libraries exported from rekordbox with them. "
+                + "The track details always show a track's tags."
         }
     }
 

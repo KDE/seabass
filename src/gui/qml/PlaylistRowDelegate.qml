@@ -56,6 +56,8 @@ Rectangle {
     // An icon in the cover's place, for a row that is no playlist and has
     // no covers to show (Browse's Own Recordings).
     property string iconName: ""
+    // The keys held at the click that picks the row, set before picked().
+    property int pickModifiers: Qt.NoModifier
     signal picked()
     // The playlist tree (PlaylistListView): the depth the row sits at, one
     // indent step per level, and whether it is a folder (a chevron at the
@@ -144,7 +146,14 @@ Rectangle {
         anchors.fill: parent
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.RightButton
-        onClicked: mouse => mouse.button === Qt.RightButton ? root.contextRequested() : root.picked()
+        onClicked: mouse => {
+            if (mouse.button === Qt.RightButton) {
+                root.contextRequested();
+                return;
+            }
+            root.pickModifiers = mouse.modifiers;
+            root.picked();
+        }
         onPressAndHold: root.contextRequested()
         onPressed: root.summaryDismissed()
         // Passed on, so the list still scrolls.

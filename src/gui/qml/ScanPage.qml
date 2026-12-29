@@ -291,6 +291,18 @@ Page {
     readonly property var viewInfo: root.viewShown && scanController.viewsRevision >= 0
         ? scanController.viewRow(root.shownView) : ({})
     readonly property string viewLabel: root.viewInfo.name ?? ""
+    // The My Tags the list is narrowed to (#369), [{key, name, category}]:
+    // the tracks that have all of them. Empty for any other list.
+    readonly property var shownMyTags: Array.from(root.viewInfo.myTags ?? [])
+    // `key` as the sidebar gives it: "" when the last tag was taken out,
+    // which is all the tracks again.
+    function showViewOrAll(key) {
+        if (key.length > 0) {
+            root.showView(key);
+        } else {
+            root.selectPlaylist(0, "");
+        }
+    }
     // The view shown when the stick was asked to be read again, shown again
     // if the new list still has it; dropped as summaryPageToKeep is.
     property string viewToKeep: ""
@@ -6380,6 +6392,7 @@ Page {
     readonly property bool showPlayCount: root.appSettingsController.showPlayCount === true
     readonly property real fullTierWidth: 620 - (root.showPlayCount ? 0 : root.playsColumnWidth + root.trackColumnSpacing)
         + (root.playlistColumnShown ? root.folderColumnWidth + root.trackColumnSpacing : 0)
+        + (root.myTagsColumnShown ? root.myTagsColumnWidth + root.trackColumnSpacing : 0)
         + root.detailsColumnWidth + root.trackColumnSpacing
     readonly property int browseTier: browseColumn.width >= root.fullTierWidth ? 2 : (browseColumn.width >= 340 ? 1 : 0)
 
@@ -6646,6 +6659,12 @@ Page {
     readonly property bool playlistColumnShown: root.folderListShown
         || (scanController.importNamesPlaylists === true && root.shownPlaylist.length === 0 && !root.folderShown
             && !root.viewShown && !root.showingRecordings)
+
+    // The My Tags column (#369): asked for in Preferences, and only where the
+    // library has them.
+    readonly property bool myTagsColumnShown: root.appSettingsController.showMyTags === true
+        && scanController.hasMyTags === true
+    readonly property real myTagsColumnWidth: Theme.scaled(140)
 
     // The rest of the track list's column geometry, read by the header row
     // and by every row under it, so the two cannot disagree. They used to
@@ -7019,7 +7038,8 @@ Page {
                     }
                     Layout.minimumWidth: Math.min(shownWidth, Math.max(Theme.scaled(40), Math.min(headerControlsRow.searchRoom,
                         Math.ceil(searchHint.advanceWidth) + leftPadding + Theme.tightSpacing)))
-                    placeholderText: "Search title, artist, album, or genre..."
+                    placeholderText: scanController.hasMyTags ? "Search title, artist, album, genre, tag..."
+                                                              : "Search title, artist, album, or genre..."
                     accessibleName: "Search tracks"
                     clearText: "Clear search"
                     clearObjectName: "searchClearButton"
@@ -7602,7 +7622,8 @@ Page {
                     Layout.topMargin: Theme.tightSpacing
                     Layout.bottomMargin: Theme.tightSpacing
                     placeholderText: "Filter this list..."
-                    accessibleName: "Filter playlists, artists and albums"
+                    accessibleName: scanController.hasMyTags ? "Filter playlists, artists, albums and tags"
+                                                             : "Filter playlists, artists and albums"
                     clearText: "Clear playlist filter"
                     clearObjectName: "playlistFilterClearButton"
                 }
@@ -7658,6 +7679,20 @@ Page {
                     text: scanController.namesUnreadNote
                 }
 
+                // My Tags that did not read (#369): said here, once, and
+                // not as a warning, since nothing else is amiss.
+                IconLabel {
+                    objectName: "myTagsUnreadNotice"
+                    visible: scanController.myTagsUnreadNote.length > 0
+                    Layout.fillWidth: true
+                    Layout.leftMargin: Theme.tightSpacing
+                    Layout.rightMargin: Theme.tightSpacing
+                    Layout.bottomMargin: Theme.tightSpacing
+                    color: Theme.textMuted
+                    wrapMode: Text.WordWrap
+                    text: scanController.myTagsUnreadNote
+                }
+
                 PlaylistListView {
                     id: playlistSidebarList
                     objectName: "playlistList"
@@ -7673,7 +7708,7 @@ Page {
                         && !root.viewShown ? "all" : ""
                     shownFolder: root.shownFolder
                     shownView: root.shownView
-                    onViewPicked: key => root.showView(key)
+                    onViewPicked: key => root.showViewOrAll(key)
                     // One reading of the phase: between two, the drag seems over.
                     tracksDragged: trackDrag.phase === "dragging" || trackDrag.phase === "confirming"
                     onFolderPicked: (path, playlists) => root.showFolder(path, playlists)
@@ -7776,7 +7811,8 @@ Page {
                         visible: playlistFilterField.text.length > 0
                             && playlistSidebarList.count <= playlistSidebarList.fixedRowCount
                         iconName: "edit-find"
-                        text: "No playlist, artist or album matches."
+                        text: scanController.hasMyTags ? "No playlist, artist, album or tag matches."
+                                                       : "No playlist, artist or album matches."
                     }
                 }
             }
@@ -7820,6 +7856,58 @@ Page {
                     ToolTip.text: folderReadOnlyBadge.tipText
                 }
                 Item { Layout.fillWidth: true }
+            }
+
+            // The My Tags the list is narrowed to: each a click from being
+            // taken out, and all of them with the button after them.
+            RowLayout {
+                objectName: "shownMyTags"
+                Layout.fillWidth: true
+                Layout.leftMargin: root.trackRowInset
+                Layout.rightMargin: root.trackRowInset
+                Layout.topMargin: visible ? 4 : 0
+                visible: root.shownMyTags.length > 0
+                spacing: Theme.tightSpacing
+                Flow {
+                    id: shownMyTagsFlow
+                    Layout.fillWidth: true
+                    spacing: Theme.tightSpacing
+                    Repeater {
+                        model: root.shownMyTags
+                        delegate: MyTagChip {
+                            required property var modelData
+                            objectName: "shownMyTag"
+                            name: modelData.name
+                            category: modelData.category
+                            removable: true
+                            onClicked: root.showViewOrAll(scanController.viewWith(root.shownView, modelData.key))
+                        }
+                    }
+                    Label {
+                        textFormat: Text.PlainText
+                        objectName: "shownMyTagsHint"
+                        width: Math.min(implicitWidth, shownMyTagsFlow.width)
+                        wrapMode: Text.WordWrap
+                        topPadding: Theme.tightSpacing / 2
+                        text: root.shownMyTags.length > 1 ? qsTr("Tracks with all of these tags")
+                            : Qt.platform.os === "osx" ? qsTr("Command+click another tag for the tracks with both")
+                                                       : qsTr("Ctrl+click another tag for the tracks with both")
+                        color: Theme.textMuted
+                        font.pointSize: Theme.fontSmall
+                    }
+                }
+                IconToolButton {
+                    objectName: "clearMyTagsButton"
+                    text: "Show all tracks again"
+                    Accessible.name: text
+                    iconName: "edit-clear"
+                    Layout.alignment: Qt.AlignTop
+                    onClicked: root.showViewOrAll("")
+                    HoverHandler { id: clearMyTagsHover }
+                    ToolTip.visible: clearMyTagsHover.hovered
+                    ToolTip.delay: 400
+                    ToolTip.text: text
+                }
             }
 
             // A folder's page, or a playlist's: it stands for the track
@@ -7888,6 +7976,12 @@ Page {
                     text: "Reading cues..."
                     color: Theme.textMuted
                     font.pointSize: Theme.fontTiny
+                }
+                TableHeaderLabel {
+                    objectName: "headerCell_myTags"
+                    label: "My Tags"
+                    visible: root.myTagsColumnShown && root.browseTier >= 2
+                    Layout.preferredWidth: root.myTagsColumnWidth
                 }
                 TableHeaderLabel {
                     objectName: "headerCell_folderPlaylist"
@@ -8148,6 +8242,7 @@ Page {
                     required property string fallbackArtworkPath
                     required property bool pendingAddition
                     required property string folderPlaylist
+                    required property string myTagNames
                     required property bool pendingMove
                     // A new track of the import's staged batch: not on the
                     // stick until Save.
@@ -8906,6 +9001,15 @@ Page {
                             }
                         }
 
+                        Label {
+                            textFormat: Text.PlainText
+                            objectName: "rowCell_myTags"
+                            visible: root.myTagsColumnShown && root.browseTier >= 2
+                            text: myTagNames
+                            elide: Text.ElideRight
+                            color: trackDelegate.mutedInk
+                            Layout.preferredWidth: root.myTagsColumnWidth
+                        }
                         // A folder's list: the first playlist the track is in,
                         // and how many more.
                         Label {
@@ -9063,7 +9167,11 @@ Page {
                     visible: trackListView.count === 0 && !scanController.busy
                     iconName: "edit-find"
                     text: searchField.text.length === 0 ? (root.showingRecordings ? qsTr("No recordings found.")
-                        : root.folderShown ? qsTr("No tracks under this folder.") : qsTr("No tracks found."))
+                        : root.folderShown ? qsTr("No tracks under this folder.")
+                        // One may be from a streaming service, and hidden.
+                        : root.appSettingsController.hideStreamingTracks ? qsTr("No tracks found.")
+                        : root.shownMyTags.length > 1 ? qsTr("No track has all of these tags.")
+                        : root.shownMyTags.length > 0 ? qsTr("No track has this tag.") : qsTr("No tracks found."))
                         : root.showingRecordings ? qsTr("No recordings match.")
                         : root.shownPlaylist.length > 0 ? qsTr("No tracks in this playlist match.")
                         : qsTr("No tracks match.")
@@ -9511,6 +9619,7 @@ Page {
             appSettingsController: root.appSettingsController
             onCloseRequested: root.closeDetails()
             onRescanRequested: root.rescan()
+            onMyTagPicked: key => root.showView(key)
         }
 
         // The Matching panel's pane: the page lives in it, and moves into

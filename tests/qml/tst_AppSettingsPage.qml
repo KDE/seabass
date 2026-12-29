@@ -871,6 +871,7 @@ TestCase {
         {key: "hideStreamingTracks", category: "display", control: "hideStreamingTracksCheck", box: true},
         {key: "showPlayCount", category: "display", control: "showPlayCountCheckBox", box: true},
         {key: "deleteKeyAction", category: "display", control: "deleteKeyAsk"},
+        {key: "showMyTags", category: "display", control: "showMyTagsCheckBox", box: true},
         {key: "exactMatchSeconds", category: "cuesAndGrids", control: "exactMatchSpin"},
         {key: "compareAudioSeconds", category: "cuesAndGrids", control: "compareAudioSpin"},
         {key: "ignoreCuesAtStart", category: "cuesAndGrids", control: "ignoreCuesAtStartCheck", box: true},

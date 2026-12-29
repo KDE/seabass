@@ -283,6 +283,7 @@ set(SEABASS_GUI_QML_FILES
     qml/TrackDragArea.qml
     qml/TrackSelectionKeys.qml
     qml/TracksMenu.qml
+    qml/MyTagChip.qml
     qml/DragAutoScroller.qml
     qml/PlaylistSummaryPopup.qml
     qml/PlaylistCoverMosaic.qml

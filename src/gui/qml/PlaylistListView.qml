@@ -89,8 +89,13 @@ ListView {
     // is known by its key, which starts with viewMark. A controller without
     // them lists none.
     readonly property string viewMark: "\u0001"
-    // The view whose tracks are shown, by key; "" for none.
+    // The view whose tracks are shown, by key; "" for none. Several My Tags
+    // shown together (#369) are one key, and the row of each is marked.
     property string shownView: ""
+    readonly property var shownViewParts: root.shownView.includes("\u001e" + root.viewMark)
+        ? root.shownView.split("\u001e") : [root.shownView]
+    // With Ctrl, `key` is what the row makes of the view shown: its tag beside
+    // the others or taken out, "" when that was the last.
     signal viewPicked(string key)
     // The folders of them that are open, for as long as the page is there:
     // thousands of names would otherwise stand before the playlists each
@@ -170,10 +175,11 @@ ListView {
     function viewIsIn(key, folder) {
         return key.startsWith(folder + "\u001f");
     }
-    function pickView(key) {
+    function pickView(key, add) {
         const row = root.scanController.viewRow(key);
         if (row.folder !== true) {
-            root.viewPicked(key);
+            root.viewPicked(add && typeof root.scanController.viewWith === "function"
+                ? root.scanController.viewWith(root.shownView, key) : key);
             return;
         }
         // A filter holds them all open, as it does the playlists' folders.
@@ -1403,7 +1409,8 @@ ListView {
             return fixed;
         }
         if (root.shownView.length > 0) {
-            return rows.indexOf(root.shownView);
+            // Of several, the one added last: where the pointer is.
+            return rows.indexOf(root.shownViewParts[root.shownViewParts.length - 1]);
         }
         // A playlist a fixed row stands for is not among the rows, and
         // the places after it are not selectedIndex's: found by name.
@@ -1448,7 +1455,7 @@ ListView {
         chevronClickable: isFolder && !folderOnly && !isView && !root.filtering
         onChevronClicked: root.toggleFolder(treeRow)
         quietCurrent: isFolder && !isCurrent && !expanded
-            && (isView ? root.viewIsIn(root.shownView, modelData) : root.shownFolders.has(modelData))
+            && (isView ? root.shownViewParts.some(key => root.viewIsIn(key, modelData)) : root.shownFolders.has(modelData))
         showsCount: !folderOnly
         // A fixed row's kind ("all", "recordings"), "" for a playlist: by
         // its place, as a stick playlist may have a fixed row's name.
@@ -1496,7 +1503,7 @@ ListView {
         // the model, and the view then puts its current index back at the
         // first row while the page keeps showing the playlist it opened on.
         isCurrent: isFixed ? root.shownFixedRow === fixedKind
-            : isView ? modelData === root.shownView
+            : isView ? root.shownViewParts.indexOf(modelData) >= 0
             : folderOnly ? modelData === root.shownFolder
             : root.shownFixedRow.length === 0 && modelData === root.shownPlaylist
         onDropTargetChanged: root.noteDropTarget(playlist, dropTarget)
@@ -1571,7 +1578,7 @@ ListView {
         // The index the page gets is the playlist's place among the
         // stick's (plus one for "All tracks"), whatever rows the list has
         // before it or has filtered out.
-        onPicked: isView ? root.pickView(modelData)
+        onPicked: isView ? root.pickView(modelData, (pickModifiers & Qt.ControlModifier) !== 0)
             : isNew ? root.newPlaylistPicked(modelData)
             : isFixed && !isAll ? root.fixedRowPicked(fixedKind)
             : folderOnly ? root.pickFolder(treeRow)

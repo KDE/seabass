@@ -1,0 +1,346 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+import QtQuick
+import QtQuick.Controls
+import QtTest
+import SeabassGui
+
+// rekordbox's My Tags in Browse (#369): the sidebar's folder and what a click
+// and Ctrl+click on a tag list, the tags in the track details, the search, the
+// column, and what is said where they could not be read. The held tracks 1000
+// to 1005 have, by browseFixture.holdMyTags(): Zulu 1000 1002 1004, Alpha 1000
+// 1003, Never none (Genre), Peak 1001 (Mood); 1005 has none.
+TestCase {
+    id: testCase
+    name: "MyTagViews"
+    width: 1400
+    height: 700
+    visible: true
+    when: windowShown
+
+    PlaybackController { id: realPlayback }
+    AppSettingsController { id: realAppSettings }
+    Component {
+        id: pageComponent
+        ScanPage {}
+    }
+
+    property string lastPlaylistBefore: ""
+    function init() {
+        testCase.lastPlaylistBefore = realAppSettings.lastPlaylistName;
+        realAppSettings.lastPlaylistName = "";
+        realAppSettings.showMyTags = false;
+    }
+    function cleanup() {
+        realPlayback.stop();
+        realAppSettings.lastPlaylistName = testCase.lastPlaylistBefore;
+        realAppSettings.showMyTags = false;
+        browseFixture.restore();
+        mouseMove(testCase, testCase.width - 1, testCase.height - 1);
+    }
+
+    // `how` as holdMyTags() takes it, "" for a library without My Tags.
+    function makePage(how, trackCount) {
+        const count = trackCount ?? 6;
+        if (how.length > 0) {
+            browseFixture.holdMyTags(how);
+        }
+        browseFixture.holdCues(count, false, true, "", "Some@0-1");
+        const page = createTemporaryObject(pageComponent, testCase, {
+            width: 1400, height: 660, stickLabel: "TESTSTICK",
+            rekordboxPath: "/nonexistent/TESTSTICK/PIONEER", enginePath: "/nonexistent/TESTSTICK/Engine Library",
+            playbackController: realPlayback, appSettingsController: realAppSettings});
+        const controller = findChild(page, "scanController");
+        const t = {page: page, controller: controller, tracks: controller.tracks,
+                   list: findChild(page, "trackListView"), sidebar: findChild(page, "playlistList"),
+                   chips: findChild(page, "shownMyTags"), panel: findChild(page, "trackDetailPanel"),
+                   notice: findChild(page, "myTagsUnreadNotice")};
+        tryCompare(t.list, "count", count, 60000);
+        browseFixture.releaseCues();
+        tryCompare(controller, "cuesPending", false, 60000);
+        waitForRendering(page);
+        return t;
+    }
+    function nameOf(t, key) {
+        return t.sidebar.isViewKey(key) ? t.controller.viewRow(key).name : key;
+    }
+    function names(t) {
+        return t.sidebar.model.map(key => nameOf(t, key)).join("|");
+    }
+    function sidebarRow(t, name) {
+        const at = t.sidebar.model.findIndex(key => nameOf(t, key) === name);
+        verify(at >= 0, name + " is listed");
+        t.sidebar.positionViewAtIndex(at, ListView.Contain);
+        verify(waitForPolish(t.page.Window.window), "laid out");
+        const row = t.sidebar.itemAtIndex(at);
+        verify(row !== null, name + " has a row");
+        return row;
+    }
+    function clickSidebar(t, name, modifiers) {
+        const row = sidebarRow(t, name);
+        mouseClick(row, row.width * 0.5, row.height / 2, Qt.LeftButton, modifiers ?? Qt.NoModifier);
+    }
+    function openGenre(t) {
+        clickSidebar(t, "My Tags");
+        clickSidebar(t, "Genre");
+    }
+    function titles(t) {
+        const shown = [];
+        for (let i = 0; i < t.tracks.trackCount(); ++i) {
+            shown.push(t.tracks.trackAt(i).title.replace("Held Track ", ""));
+        }
+        return shown.join(",");
+    }
+    function all(item, name, found) {
+        found = found ?? [];
+        for (const child of item.children) {
+            if (child.objectName === name && child.visible) {
+                found.push(child);
+            }
+            all(child, name, found);
+        }
+        return found;
+    }
+    function chipNames(t) {
+        return all(t.chips, "shownMyTag").map(chip => chip.category + ":" + chip.name).join("|");
+    }
+
+    // ---- The sidebar ----
+
+    function test_categoriesAndTagsInRekordboxsOrder() {
+        const t = makePage("read");
+        compare(names(t), "All tracks|Artists|Albums|My Tags|Held Playlist|Some");
+        compare(sidebarRow(t, "My Tags").count, 4, "the number of tags");
+        openGenre(t);
+        compare(names(t), "All tracks|Artists|Albums|My Tags|Genre|Zulu|Alpha|Never|Mood|Held Playlist|Some");
+        compare(sidebarRow(t, "Zulu").depth, 2);
+        compare(sidebarRow(t, "Zulu").count, 3);
+        compare(sidebarRow(t, "Never").count, 0, "one no track has");
+        compare(t.notice.visible, false, "nothing to say");
+        compare(t.chips.visible, false);
+    }
+
+    function test_aTagListsItsTracks() {
+        const t = makePage("read");
+        openGenre(t);
+        clickSidebar(t, "Zulu");
+        tryCompare(t.list, "count", 3);
+        compare(titles(t), "1000,1002,1004");
+        verify(sidebarRow(t, "Zulu").isCurrent);
+        compare(chipNames(t), "Genre:Zulu");
+        // A plain click is that tag alone.
+        clickSidebar(t, "Alpha");
+        tryCompare(t.list, "count", 2);
+        compare(titles(t).split(",").sort().join(","), "1000,1003");
+        compare(chipNames(t), "Genre:Alpha");
+        verify(!sidebarRow(t, "Zulu").isCurrent);
+        clickSidebar(t, "Never");
+        tryCompare(t.list, "count", 0);
+        const empty = findChild(t.page, "trackListEmptyState");
+        tryCompare(empty, "visible", true);
+        compare(empty.text, "No track has this tag.");
+    }
+
+    function test_ctrlClickAddsATag() {
+        const t = makePage("read");
+        openGenre(t);
+        clickSidebar(t, "Zulu", Qt.ControlModifier);
+        compare(chipNames(t), "Genre:Zulu", "the first");
+        clickSidebar(t, "Alpha", Qt.ControlModifier);
+        tryCompare(t.list, "count", 1);
+        compare(titles(t), "1000", "the track with both");
+        compare(chipNames(t), "Genre:Zulu|Genre:Alpha");
+        compare(t.page.currentPlaylistLabel, "Zulu + Alpha");
+        verify(sidebarRow(t, "Zulu").isCurrent && sidebarRow(t, "Alpha").isCurrent, "both are marked");
+        verify(!sidebarRow(t, "Never").isCurrent);
+        clickSidebar(t, "Never", Qt.ControlModifier);
+        tryCompare(t.list, "count", 0);
+        compare(findChild(t.page, "trackListEmptyState").text, "No track has all of these tags.");
+        clickSidebar(t, "Never", Qt.ControlModifier);
+        tryCompare(t.list, "count", 1);
+        clickSidebar(t, "Zulu", Qt.ControlModifier);
+        tryCompare(t.list, "count", 2);
+        compare(chipNames(t), "Genre:Alpha", "taken out again");
+        clickSidebar(t, "Alpha", Qt.ControlModifier);
+        tryCompare(t.list, "count", 6);
+        compare(t.page.viewShown, false, "the last one out: all tracks");
+        verify(sidebarRow(t, "All tracks").isCurrent);
+    }
+
+    function test_ctrlClickElsewhereIsAClick() {
+        const t = makePage("read");
+        openGenre(t);
+        clickSidebar(t, "Zulu");
+        const key = t.controller.viewsListed([t.controller.viewsListed([], "")[1]], "")[2];
+        compare(t.controller.viewRow(key).name, "Even Side");
+        compare(t.controller.viewWith(t.page.shownView, key), key, "an album stands alone");
+        clickSidebar(t, "Some", Qt.ControlModifier);
+        tryCompare(t.list, "count", 2);
+        compare(t.page.viewShown, false);
+        compare(t.chips.visible, false);
+    }
+
+    function test_theChipsTakeTagsOut() {
+        const t = makePage("read");
+        openGenre(t);
+        clickSidebar(t, "Zulu");
+        clickSidebar(t, "Alpha", Qt.ControlModifier);
+        tryCompare(t.list, "count", 1);
+        verify(waitForPolish(t.page.Window.window), "laid out");
+        mouseClick(all(t.chips, "shownMyTag")[0]);
+        tryCompare(t.list, "count", 2);
+        compare(chipNames(t), "Genre:Alpha");
+        clickSidebar(t, "Zulu", Qt.ControlModifier);
+        tryCompare(t.list, "count", 1);
+        mouseClick(findChild(t.page, "clearMyTagsButton"));
+        tryCompare(t.list, "count", 6);
+        compare(t.chips.visible, false);
+        compare(t.page.viewShown, false);
+    }
+
+    function test_severalTagsStayOverAReread() {
+        const t = makePage("read");
+        openGenre(t);
+        clickSidebar(t, "Zulu");
+        clickSidebar(t, "Alpha", Qt.ControlModifier);
+        tryCompare(t.list, "count", 1);
+        t.page.rescan();
+        tryCompare(t.controller, "busy", false, 30000);
+        compare(chipNames(t), "Genre:Zulu|Genre:Alpha");
+        tryCompare(t.list, "count", 1);
+        browseFixture.releaseCues();
+        tryCompare(t.controller, "cuesPending", false, 30000);
+        compare(titles(t), "1000", "with the cues in");
+    }
+
+    // ---- Search ----
+
+    function test_theSearchFindsTagNames() {
+        const t = makePage("read");
+        t.controller.search("zUL");
+        compare(titles(t), "1000,1002,1004", "part of a name, case aside");
+        t.controller.search("peak");
+        compare(titles(t), "1001");
+        t.controller.search("mood");
+        compare(titles(t), "", "a tag's name, not its category's");
+        t.controller.search("");
+        compare(t.list.count, 6);
+        // Within the tag shown.
+        openGenre(t);
+        clickSidebar(t, "Alpha");
+        t.controller.search("zulu");
+        compare(titles(t), "1000");
+        t.controller.search("");
+    }
+
+    // 30,000 tracks, for each letter typed. Beside the same search for a
+    // genre: a slow machine alone is no failure.
+    function test_aLargeLibraryIsSearchedAtOnce() {
+        const t = makePage("read", 30000);
+        let start = Date.now();
+        t.controller.search("zzz");
+        const none = Math.max(1, Date.now() - start);
+        compare(t.tracks.trackCount(), 0);
+        start = Date.now();
+        t.controller.search("peak");
+        const found = Date.now() - start;
+        compare(t.tracks.trackCount(), 1);
+        t.controller.search("");
+        console.log("30000 tracks searched for nothing in", none, "ms, for a tag in", found, "ms");
+        verify(found < 1000 || found < 3 * none, "searched in " + found + " ms");
+    }
+
+    // ---- The track details ----
+
+    function details(t, index) {
+        verify(t.page.openDetails(t.tracks.trackAt(index)));
+        verify(waitForPolish(t.page.Window.window), "laid out");
+        return findChild(t.panel, "trackMyTags");
+    }
+
+    function test_theDetailsShowTheTagsByCategory() {
+        const t = makePage("read");
+        const section = details(t, 0);
+        compare(section.visible, true);
+        compare(all(section, "trackMyTagCategoryName").map(label => label.text).join("|"), "Genre");
+        compare(all(section, "trackMyTag").map(chip => chip.name).join("|"), "Zulu|Alpha");
+        compare(findChild(section, "trackMyTagsUnread").visible, false);
+        // A click shows the tag's tracks.
+        mouseClick(all(section, "trackMyTag")[1]);
+        tryCompare(t.list, "count", 2);
+        compare(chipNames(t), "Genre:Alpha");
+        compare(t.page.trackPanelOpen, true, "the details stay");
+        t.page.selectPlaylist(0, "");
+        compare(details(t, 5).visible, false, "a track without tags has no such part");
+    }
+
+    // ---- Not read, and not there ----
+
+    function test_unreadIsSaidOnceAndNeverNone() {
+        const t = makePage("unread");
+        compare(names(t), "All tracks|Artists|Albums|Held Playlist|Some");
+        compare(t.notice.visible, true);
+        verify(t.notice.text.startsWith("The My Tags on this stick could not be read."), t.notice.text);
+        compare(t.list.count, 6, "the tracks are there");
+        const section = details(t, 0);
+        compare(section.visible, true, "not as if it had none");
+        compare(findChild(section, "trackMyTagsUnread").text, "Could not be read.");
+        compare(t.tracks.trackAt(0).myTagNames, "Not read");
+    }
+
+    function test_someUnread() {
+        const t = makePage("partly");
+        verify(t.notice.text.startsWith("Not all My Tags of 2 tracks could be read."), t.notice.text);
+        verify(names(t).indexOf("|My Tags|") > 0, "those that did are listed");
+        compare(t.tracks.trackAt(2).myTagNames, "Zulu, not all read");
+        compare(t.tracks.trackAt(5).myTagNames, "Not read");
+        const section = details(t, 2);
+        compare(all(section, "trackMyTag").length, 1);
+        compare(findChild(section, "trackMyTagsUnread").text, "Its other tags could not be read.");
+        compare(findChild(details(t, 5), "trackMyTagsUnread").text, "Could not be read.");
+        compare(details(t, 1).visible, true);
+        compare(findChild(t.panel, "trackMyTagsUnread").visible, false, "another track's are all there");
+    }
+
+    function test_engineHasNoneAndSaysNothing() {
+        const t = makePage("read");
+        openGenre(t);
+        clickSidebar(t, "Zulu");
+        tryCompare(t.list, "count", 3);
+        realAppSettings.showMyTags = true;
+        compare(t.page.myTagsColumnShown, true);
+        t.page.format = "engine";
+        tryCompare(t.controller, "busy", false, 30000);
+        tryCompare(t.list, "count", 6);
+        compare(names(t), "All tracks|Artists|Albums|Held Playlist|Some");
+        compare(t.notice.visible, false);
+        compare(t.chips.visible, false);
+        compare(t.page.myTagsColumnShown, false);
+        compare(details(t, 0).visible, false);
+    }
+
+    // ---- The column ----
+
+    function test_theColumnIsAChoice() {
+        const t = makePage("read");
+        t.page.playlistSidebarOpen = false;
+        const head = findChild(t.page, "headerCell_myTags");
+        verify(waitForPolish(t.page.Window.window), "laid out");
+        tryCompare(t.page, "browseTier", 2);
+        const cell = findChild(t.list.itemAtIndex(0), "rowCell_myTags");
+        compare(head.visible, false, "off by default");
+        compare(cell.visible, false);
+        const width = t.page.fullTierWidth;
+        realAppSettings.showMyTags = true;
+        waitForRendering(t.page);
+        compare(head.visible, true);
+        compare(cell.visible, true);
+        compare(cell.text, "Zulu, Alpha");
+        compare(findChild(t.list.itemAtIndex(5), "rowCell_myTags").text, "");
+        compare(Math.round(cell.mapToItem(t.page, 0, 0).x), Math.round(head.mapToItem(t.page, 0, 0).x),
+                "under its header");
+        compare(t.page.fullTierWidth, width + t.page.myTagsColumnWidth + t.page.trackColumnSpacing);
+    }
+}

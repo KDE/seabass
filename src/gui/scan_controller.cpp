@@ -234,6 +234,16 @@ QVariant TrackListModel::data(const QModelIndex &index, int role) const
         const auto it = m_folderPlaylists.find(track.sourceId);
         return it == m_folderPlaylists.end() ? QString() : it->second;
     }
+    case MyTagNamesRole: {
+        QStringList names;
+        for (const domain::MyTag &tag : track.myTags.tags) {
+            names << QString::fromStdString(tag.name);
+        }
+        if (track.myTags.unread()) {
+            names << (names.isEmpty() ? QStringLiteral("Not read") : QStringLiteral("not all read"));
+        }
+        return names.join(QStringLiteral(", "));
+    }
     case SelectedRole:
         return m_selected.contains(track.sourceId);
     default:
@@ -276,6 +286,7 @@ QHash<int, QByteArray> TrackListModel::roleNames() const
         {RecordingHoldsNoAudioRole, "recordingHoldsNoAudio"},
         {RecordingInLibraryAsRole, "recordingInLibraryAs"},
         {FolderPlaylistRole, "folderPlaylist"},
+        {MyTagNamesRole, "myTagNames"},
         {SelectedRole, "selected"},
     };
 }
@@ -1741,8 +1752,24 @@ void ScanController::showFolderTracks(const QStringList &playlists)
 QVariantMap ScanController::viewRow(const QString &key) const
 {
     const TrackView *view = m_views.find(key);
+    const QStringList parts = TrackViews::partsOf(key);
+    // Several tags together are no row of their own.
+    std::optional<TrackView> together;
+    if (view == nullptr && parts.size() > 1) {
+        together = m_views.shown(key);
+        view = together ? &*together : nullptr;
+    }
     if (view == nullptr) {
         return {};
+    }
+    QVariantList myTags;
+    if (view->combines) {
+        for (const QString &part : parts) {
+            const TrackView *category = m_views.find(part.left(part.lastIndexOf(TrackViews::Below)));
+            myTags << QVariantMap{{QStringLiteral("key"), part},
+                                  {QStringLiteral("name"), m_views.find(part)->name},
+                                  {QStringLiteral("category"), category == nullptr ? QString() : category->name}};
+        }
     }
     // The covers of its first tracks, as a playlist's thumbnail has them; not
     // of every track of "Various Artists", for each row that scrolls by.
@@ -1760,8 +1787,44 @@ QVariantMap ScanController::viewRow(const QString &key) const
             {QStringLiteral("count"), view->count},
             {QStringLiteral("readOnlyText"), view->readOnlyText},
             {QStringLiteral("orderName"), view->orderName},
+            {QStringLiteral("myTags"), myTags},
             {QStringLiteral("thumbnail"),
              cover.isEmpty() ? QString() : QStringLiteral("image://playlist-thumb/") + cover}};
+}
+
+QVariantMap ScanController::trackMyTags(const QString &sourceId) const
+{
+    const domain::Track *track = trackWithSourceId(sourceId.toStdString());
+    if (track == nullptr || track->myTags.state == domain::MyTags::State::NotCarried) {
+        return {{QStringLiteral("state"), QString()}, {QStringLiteral("categories"), QVariantList()}};
+    }
+    // By category also where two rows of one file differ, which puts a tag
+    // after those of another category.
+    struct Category
+    {
+        std::uint32_t id = 0;
+        QString name;
+        QVariantList tags;
+    };
+    std::vector<Category> categories;
+    for (const domain::MyTag &tag : track->myTags.tags) {
+        auto it = std::find_if(categories.begin(), categories.end(),
+                               [&tag](const Category &have) { return have.id == tag.categoryId; });
+        if (it == categories.end()) {
+            categories.push_back({tag.categoryId, QString::fromStdString(tag.category), {}});
+            it = std::prev(categories.end());
+        }
+        it->tags << QVariantMap{{QStringLiteral("name"), QString::fromStdString(tag.name)},
+                                {QStringLiteral("key"), myTagKey(tag)}};
+    }
+    QVariantList rows;
+    for (const Category &category : categories) {
+        rows << QVariantMap{{QStringLiteral("name"), category.name}, {QStringLiteral("tags"), category.tags}};
+    }
+    const QString state = track->myTags.unread() ? QStringLiteral("unread")
+        : track->myTags.none()                   ? QStringLiteral("none")
+                                                 : QStringLiteral("read");
+    return {{QStringLiteral("state"), state}, {QStringLiteral("categories"), rows}};
 }
 
 void ScanController::showView(const QString &key)
@@ -2366,7 +2429,7 @@ void ScanController::applyFilters(bool inPlace)
     std::unordered_map<std::string, QString> folderNames;
     if (viewShown) {
         // Read only, as a folder's list: nothing staged shows in it.
-        if (const TrackView *view = m_views.find(m_shownView)) {
+        if (const std::optional<TrackView> view = m_views.shown(m_shownView)) {
             result.reserve(view->tracks.size());
             for (const std::string &sourceId : view->tracks) {
                 if (const domain::Track *track = trackWithSourceId(sourceId)) {
@@ -2524,13 +2587,25 @@ void ScanController::applyFilters(bool inPlace)
         // tracks this codebase already goes out of its way to handle
         // correctly elsewhere (see KeyBadge.qml's own Unicode handling).
         QString query = m_currentSearchQuery.toLower();
+        // Each My Tag looked at once, however many tracks have it.
+        std::unordered_map<std::uint32_t, bool> tagHolds;
+        const auto hasTagFound = [&](const domain::Track &track) {
+            return std::any_of(track.myTags.tags.begin(), track.myTags.tags.end(), [&](const domain::MyTag &tag) {
+                const auto [it, isNew] = tagHolds.try_emplace(tag.id, false);
+                if (isNew) {
+                    it->second = QString::fromStdString(tag.name).toLower().contains(query);
+                }
+                return it->second;
+            });
+        };
         std::vector<domain::Track> filtered;
         for (const auto &track : result) {
             const QString title = QString::fromStdString(track.title).toLower();
             const QString artist = QString::fromStdString(track.artist).toLower();
             const QString album = QString::fromStdString(track.album).toLower();
             const QString genre = QString::fromStdString(track.genre).toLower();
-            if (title.contains(query) || artist.contains(query) || album.contains(query) || genre.contains(query)) {
+            if (title.contains(query) || artist.contains(query) || album.contains(query) || genre.contains(query)
+                || hasTagFound(track)) {
                 filtered.push_back(track);
             }
         }
@@ -3353,6 +3428,32 @@ QString ScanController::namesUnreadNote() const
                                         "export.pdb, so they show empty here. Export your library from rekordbox "
                                         "again.")
                              .arg(unread);
+}
+
+QString ScanController::myTagsUnreadNote() const
+{
+    const domain::MyTagVocabulary *vocabulary = nullptr;
+    qsizetype unread = 0;
+    for (const domain::Track &track : m_allTracks) {
+        unread += track.myTags.unread() ? 1 : 0;
+        if (vocabulary == nullptr) {
+            vocabulary = track.myTags.vocabulary.get();
+        }
+    }
+    const QString again = QStringLiteral(" Export your library from rekordbox again to have them here.");
+    if (unread > 0 && vocabulary == nullptr) {
+        return QStringLiteral("The My Tags on this stick could not be read. The tracks and playlists are not affected.")
+            + again;
+    }
+    if (unread > 0) {
+        return (unread == 1 ? QStringLiteral("Not all My Tags of 1 track could be read.")
+                            : QStringLiteral("Not all My Tags of %1 tracks could be read.").arg(unread))
+            + again;
+    }
+    if (vocabulary != nullptr && !vocabulary->complete) {
+        return QStringLiteral("Some My Tags could not be read, so they are not in this list.") + again;
+    }
+    return {};
 }
 
 QString ScanController::tracksLeftOutNote() const

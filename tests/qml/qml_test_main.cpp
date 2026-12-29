@@ -4244,6 +4244,43 @@ public:
         m_firstTitle = title;
         m_firstArtist = artist;
     }
+    // The next holdCues: its rekordbox libraries have My Tags (#369), the
+    // category Genre with Zulu, Alpha and Never, then Mood with Peak: Zulu on
+    // every other track from the first, Alpha on every third, Peak on the
+    // second, Never on none. "partly": the third track's did not all read, and
+    // of the sixth's none did; "unread": nothing of them did.
+    QString m_myTags;
+    Q_INVOKABLE void holdMyTags(const QString &how = QStringLiteral("read")) { m_myTags = how; }
+    static seabass::domain::MyTags myTagsOf(int i, const QString &how)
+    {
+        using seabass::domain::MyTag;
+        static const auto vocabulary = [] {
+            auto made = std::make_shared<seabass::domain::MyTagVocabulary>();
+            made->categories = {{1, "Genre"}, {4, "Mood"}};
+            made->tags = {MyTag{30, 1, "Genre", "Zulu"}, MyTag{20, 1, "Genre", "Alpha"},
+                          MyTag{10, 1, "Genre", "Never"}, MyTag{40, 4, "Mood", "Peak"}};
+            return std::shared_ptr<const seabass::domain::MyTagVocabulary>(std::move(made));
+        }();
+        seabass::domain::MyTags tags;
+        if (how == QLatin1String("unread")) {
+            tags.state = seabass::domain::MyTags::State::Unread;
+            return tags;
+        }
+        const bool partly = how == QLatin1String("partly") && (i == 2 || i == 5);
+        tags.state = partly ? seabass::domain::MyTags::State::Unread : seabass::domain::MyTags::State::Read;
+        tags.vocabulary = vocabulary;
+        const auto &all = vocabulary->tags;
+        if (i % 2 == 0) {
+            tags.tags.push_back(all[0]);
+        }
+        if (i % 3 == 0) {
+            tags.tags.push_back(all[1]);
+        }
+        if (i == 1) {
+            tags.tags.push_back(all[3]);
+        }
+        return tags;
+    }
     // The next holdCues: its first n rows name an artist, album or key
     // export.pdb could not read (Track::namesUnread, #506).
     int m_namesUnread = 0;
@@ -4286,6 +4323,7 @@ public:
         const bool manyArtists = std::exchange(m_manyArtists, false);
         const bool genreVariants = std::exchange(m_genreVariants, false);
         const int namesUnread = std::exchange(m_namesUnread, 0);
+        const QString myTags = std::exchange(m_myTags, QString());
         const std::string firstTitle = std::exchange(m_firstTitle, QString()).toStdString();
         const std::string firstArtist = std::exchange(m_firstArtist, QString()).toStdString();
         const seabass::domain::CatalogDamage damage = std::exchange(m_damage, {});
@@ -4301,7 +4339,7 @@ public:
         const std::string extra = extraPlaylist.toStdString();
         const std::string files = filesRoot.isEmpty() ? std::string("/nonexistent/HELD/Contents")
                                                       : filesRoot.toStdString();
-        auto stage = [gate, trackCount, reversedPlaylist, withFiles, manyArtists, genreVariants, namesUnread, firstTitle, firstArtist, damage, present, missing, distinct, extra, files](seabass::gui::LibraryCatalogCache::Detail detail,
+        auto stage = [gate, trackCount, reversedPlaylist, withFiles, manyArtists, genreVariants, namesUnread, myTags, firstTitle, firstArtist, damage, present, missing, distinct, extra, files](seabass::gui::LibraryCatalogCache::Detail detail,
                                                           const std::string &format, const std::string &,
                                                           std::vector<seabass::domain::Track> &tracks,
                                                           seabass::gui::LibraryCatalogCache::StageNotes &notes,
@@ -4336,6 +4374,9 @@ public:
                     if (i < namesUnread) {
                         track.artist.clear();
                         track.namesUnread = true;
+                    }
+                    if (!myTags.isEmpty() && format != "engine") {
+                        track.myTags = myTagsOf(i, myTags);
                     }
                     track.durationSeconds = 200 + i;
                     // Every third row is rated three stars.

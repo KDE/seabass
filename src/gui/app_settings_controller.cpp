@@ -52,6 +52,7 @@ AppSettingsController::AppSettingsController(QObject *parent)
     m_preferredFormat = m_settings.value("preferredFormat", "rekordbox").toString();
     m_hideStreamingTracks = m_settings.value("hideStreamingTracks", false).toBool();
     m_showPlayCount = m_settings.value("showPlayCount", false).toBool();
+    m_showMyTags = m_settings.value("showMyTags", false).toBool();
     m_trackRowSize = std::clamp(m_settings.value("trackRowSize", 2).toInt(), 0, 4);
     m_waveformZoomBars = std::max(0.0, m_settings.value("waveformZoomBars", 0.0).toDouble());
     m_showRemainingTime = m_settings.value("showRemainingTime", false).toBool();
@@ -165,6 +166,16 @@ void AppSettingsController::setShowPlayCount(bool value)
     m_showPlayCount = value;
     m_settings.setValue("showPlayCount", value);
     emit showPlayCountChanged();
+}
+
+void AppSettingsController::setShowMyTags(bool value)
+{
+    if (m_showMyTags == value) {
+        return;
+    }
+    m_showMyTags = value;
+    m_settings.setValue("showMyTags", value);
+    emit showMyTagsChanged();
 }
 
 void AppSettingsController::setTrackRowSize(int value)

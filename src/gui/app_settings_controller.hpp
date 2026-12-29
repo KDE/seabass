@@ -29,6 +29,7 @@ class AppSettingsController : public QObject
     Q_PROPERTY(bool hideStreamingTracks READ hideStreamingTracks WRITE setHideStreamingTracks NOTIFY
                    hideStreamingTracksChanged)
     Q_PROPERTY(bool showPlayCount READ showPlayCount WRITE setShowPlayCount NOTIFY showPlayCountChanged)
+    Q_PROPERTY(bool showMyTags READ showMyTags WRITE setShowMyTags NOTIFY showMyTagsChanged)
     Q_PROPERTY(int trackRowSize READ trackRowSize WRITE setTrackRowSize NOTIFY trackRowSizeChanged)
     Q_PROPERTY(double waveformZoomBars READ waveformZoomBars WRITE setWaveformZoomBars NOTIFY waveformZoomBarsChanged)
     Q_PROPERTY(bool showRemainingTime READ showRemainingTime WRITE setShowRemainingTime NOTIFY
@@ -138,6 +139,11 @@ public:
     // never brought in step. The track panel keeps its own "Plays" line.
     bool showPlayCount() const { return m_showPlayCount; }
     void setShowPlayCount(bool value);
+
+    // Whether Browse Library shows a My Tags column (#369), for a library
+    // that has them. Off by default.
+    bool showMyTags() const { return m_showMyTags; }
+    void setShowMyTags(bool value);
 
     // Browse Library's track row size, the zoom slider's stop: 0 Compact,
     // 1 Small, 2 Normal (the default), 3 Large, 4 Extra large. One for
@@ -300,6 +306,7 @@ signals:
     void preferredFormatChanged();
     void hideStreamingTracksChanged();
     void showPlayCountChanged();
+    void showMyTagsChanged();
     void trackRowSizeChanged();
     void waveformZoomBarsChanged();
     void showRemainingTimeChanged();
@@ -330,6 +337,7 @@ private:
     QString m_preferredFormat = QStringLiteral("rekordbox");
     bool m_hideStreamingTracks = false;
     bool m_showPlayCount = false;
+    bool m_showMyTags = false;
     int m_trackRowSize = 2;
     double m_waveformZoomBars = 0.0;
     bool m_showRemainingTime = false;
