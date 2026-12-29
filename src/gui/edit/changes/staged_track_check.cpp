@@ -537,7 +537,9 @@ std::vector<PendingChange::NumberedRow> numberedRowsOf(const domain::Track &trac
     const std::string own = format.toStdString();
     const std::string library = path.toStdString();
     if (track.catalogRows.empty()) {
-        rows.push_back({own, library, track.sourceId, track.filePath});
+        const std::string from = track.format.empty() ? own : track.format;
+        rows.push_back({from, from == own ? library : infrastructure::catalogPathFor(from, library), track.sourceId,
+                        track.filePath});
     }
     for (const domain::CatalogRowRef &ref : track.catalogRows) {
         rows.push_back({ref.format, ref.format == own ? library : infrastructure::catalogPathFor(ref.format, library),

@@ -59,6 +59,7 @@
 #include "gui/edit/changes/remove_junk_cue_change.hpp"
 #include "gui/edit/changes/repair_issue_change.hpp"
 #include "gui/edit/changes/restore_metadata_change.hpp"
+#include "gui/edit/changes/staged_track_check.hpp"
 #include "gui/edit/changes/sync_plan_change.hpp"
 #include "gui/edit/changes/track_rows.hpp"
 #include "gui/edit/format_write_session.hpp"
@@ -1097,6 +1098,95 @@ void cleanUpOfRenumberedRows()
     }
 }
 
+// The same for Library Health's Repair, which takes the broken row out.
+void repairOfRenumberedRows()
+{
+    for (const std::string renumbered : {"Broken", "Kept"}) {
+        const Library lib = makeLibrary("repair_renumbered_" + renumbered, {{"Kept", File::At48k, 48000.0, {}},
+                                                                            {"Broken", File::Missing, 48000.0, {}}});
+        domain::LibraryConsistencyIssue issue;
+        issue.kind = domain::LibraryConsistencyIssue::Kind::Repairable;
+        issue.survivor = asRead(lib, "Kept");
+        issue.brokenGroup = {asRead(lib, "Broken")};
+        const auto change = std::make_shared<gui::RepairIssueChange>(lib.path(), issue, 1);
+        check(testing::sqlExec(lib.db(), "UPDATE Track SET title = 'Third', path = '../Contents/Third.wav' WHERE id = "
+                                             + lib.id(renumbered) + ";"),
+              "the number is another song's");
+        const auto before = testing::dumpDatabase(lib.db());
+        const auto result = save(lib, {change}, "Repair, " + renumbered + " renumbered");
+        const auto diffs = testing::differences(before, testing::dumpDatabase(lib.db()));
+        testing::printDifferences(diffs);
+        check(diffs.empty(), renumbered + " is another song now: nothing is repaired");
+        check(result.leftAloneIds == QStringList{change->id()} && notesSay(result, {"Not written", "names another file now", "choose anew"}),
+              "and it is said, with what to do: " + notesOf(result));
+    }
+}
+
+// Goes by the numbers of a file's rows, and writes nothing.
+class RowsOnly : public gui::PendingChange
+{
+public:
+    RowsOnly(QString id, Track track, QString pioneer) : m_id(std::move(id)), m_track(std::move(track)), m_pioneer(std::move(pioneer)) {}
+    QString id() const override { return m_id; }
+    QString description() const override { return QString::fromStdString(m_track.title); }
+    QString unit() const override { return QStringLiteral("tracks"); }
+    QStringList formatsTouched() const override { return {}; }
+    std::vector<NumberedRow> rowsByNumber() const override
+    {
+        return gui::numberedRowsOf(m_track, QStringLiteral("rekordbox"), m_pioneer);
+    }
+    gui::ChangeOutcome apply(gui::SaveContext &) override { return gui::ChangeOutcome::success(); }
+
+private:
+    QString m_id;
+    Track m_track;
+    QString m_pioneer;
+};
+
+// Every file of a real stick, as a page folds it from the three libraries:
+// Engine's paths are relative and its numbers its own, some files are in one
+// library only, and no file is there. None of them is another song (#626).
+void everyRowOfARealStick(const fs::path &fixture)
+{
+    const auto stick = testing::makeEngineChangeStick(fixture, "seabass_engine_cue_rate_real_rows");
+    std::vector<Track> rows;
+    for (const auto &[format, path] : {std::pair{std::string("rekordbox"), stick.pioneer},
+                                       {std::string("onelibrary"), stick.pioneer}, {std::string("engine"), stick.engine}}) {
+        for (const Track &track : gui::LibraryCatalogCache::instance().tracksFor(format, pathToUtf8(path))) {
+            rows.push_back(track);
+        }
+    }
+    std::vector<std::shared_ptr<gui::PendingChange>> changes;
+    int inAll = 0;
+    int inOne = 0;
+    int inAllAt = -1;
+    std::string engineRow;
+    for (const Track &file : application::collapseCatalogRows(rows)) {
+        const std::string engine = domain::rowIdIn(file, "engine");
+        const std::string rekordbox = domain::rowIdIn(file, "rekordbox");
+        if (!engine.empty() && !rekordbox.empty() && !domain::rowIdIn(file, "onelibrary").empty() && engine != rekordbox) {
+            ++inAll;
+            inAllAt = static_cast<int>(changes.size());
+            engineRow = engine;
+        }
+        inOne += file.catalogRows.size() == 1 ? 1 : 0;
+        changes.push_back(std::make_shared<RowsOnly>(QString::number(changes.size()), file, stick.pioneerPath()));
+    }
+    check(inAll > 0 && inOne > 0, "files in all three under other numbers: " + std::to_string(inAll) + ", in one only: "
+                                      + std::to_string(inOne));
+    auto result = testing::saveChanges(changes, stick.pioneerPath(), stick.enginePath());
+    check(result.error.isEmpty() && result.leftAloneIds.isEmpty() && result.appliedIds.size() == static_cast<int>(changes.size()),
+          "no row of the stick as it was read is another song's: " + result.leftAloneIds.join(' ').toStdString() + " "
+              + notesOf(result));
+    if (inAllAt < 0) {
+        return;
+    }
+    check(testing::sqlExec(stick.db, "UPDATE Track SET path = '../Contents/another-song.mp3' WHERE id = " + engineRow + ";"),
+          "one number of Engine's is another song's");
+    result = testing::saveChanges(changes, stick.pioneerPath(), stick.enginePath());
+    check(result.leftAloneIds == QStringList{QString::number(inAllAt)}, "that file alone is left: " + notesOf(result));
+}
+
 // A player set a pad on a copy read at a guess, after the group was
 // chosen: removing the copy as one that gives no cue would take the pad
 // with it (#424). Read at the guess both times; and at the guess when
@@ -1298,6 +1388,15 @@ void otherLibrariesStayWhole(const fs::path &fixture)
         if (engine.size() < 2 || pair.size() < 2) {
             check(false, "the fixture has two such rows in each library");
             return;
+        }
+        // Engine's rows made those of the pair's own files, as a scan folds
+        // them: a row that names another song's file is left alone (#626).
+        for (std::size_t i = 0; i < 2; ++i) {
+            const std::string path = "../" + pathToGenericUtf8(pathFromUtf8(pair[i].filePath).lexically_relative(stick.root));
+            check(testing::sqlExec(stick.db, "UPDATE Track SET path = '../Contents/not-of-the-pair-" + std::to_string(i)
+                                                 + ".mp3' WHERE path = '" + path + "' AND id <> " + engine[i].sourceId + ";")
+                      && testing::sqlExec(stick.db, "UPDATE Track SET path = '" + path + "' WHERE id = " + engine[i].sourceId + ";"),
+                  what + ": Engine's row is given the file " + path);
         }
         if (known) {
             testing::giveRowsASampleRate(stick.engine);
@@ -1523,6 +1622,8 @@ int main(int argc, char **argv)
         {"a pad taken since the page", padTakenSinceThePage},
         {"rows compared by their file", rowsComparedByTheirFile},
         {"Clean Up of renumbered rows", cleanUpOfRenumberedRows},
+        {"Repair of renumbered rows", repairOfRenumberedRows},
+        {"every row of a real stick", [&] { everyRowOfARealStick(fixture.parent_path() / "one_stick_two_catalogs"); }},
         {"Restore Metadata after a guess", restoreAfterTheFileCameBack},
         {"Restore Metadata of a cue the row has", restoreOfACueTheRowHas},
         {"a cue out without a rate", removeWithoutARate},

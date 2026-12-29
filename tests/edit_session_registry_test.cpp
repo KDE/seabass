@@ -3587,8 +3587,11 @@ int main(int argc, char **argv)
         // A pulled, or not to be told apart: not another one.
         at->clear();
         assert(!registry.anotherStickAt(pioneer));
-        // A back, here and at another place.
+        // A back, here and at another place, once the page opened on B is
+        // closed: with A there, that one is on another stick.
         (*at)[root] = QStringLiteral("A");
+        assert(registry.anotherStickAt(pioneer) && "the page on top has B's rows");
+        registry.setOpenPages(browseOnly);
         assert(!registry.anotherStickAt(pioneer));
         assert(registry.sessionFor(here) != nullptr && "the same stick back works on");
         at->clear();
