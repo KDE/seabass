@@ -605,7 +605,8 @@ int main(int argc, char **argv)
         assert(two && two->path == "Old");
         assert((two->members == std::vector<std::string>{k1}) && "the old playlist whole, nothing of New's");
         for (const auto &[key, state] : recorded->declined) {
-            assert(domain::parseItemKey(domain::leftOpenItem(key).value_or(key)));
+            // Or a note of who made an item (#579).
+            assert(domain::isItemOriginKey(key) || domain::parseItemKey(domain::leftOpenItem(key).value_or(key)));
         }
         std::cout << "case 6 (#126: a stopped save before a late reused delete keeps the old playlist whole) OK\n";
     }

@@ -113,6 +113,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -3636,12 +3637,18 @@ void testRenamedWithATwiceListedTrack(const fs::path &fixture)
     });
     testing::plantBaseline(stick, *baseline);
 
-    // Engine: the same under its old name, and the second row of the file.
-    const std::int64_t first = pairedRows().at(twiceKey);
-    testing::plantEngineRowFor(stick, seabass::gui::baselineStickRelativePath(testing::stickRootOf(stick), twice.filePath),
-                               "Listed Twice");
+    // Engine: the same under its old name, and two rows of the file, spelled
+    // differently. The fixture's own row is of Engine's copy, another file.
+    std::string file = seabass::gui::baselineStickRelativePath(testing::stickRootOf(stick), twice.filePath);
+    testing::plantEngineRowFor(stick, file, "Listed Once");
+    const std::int64_t first = testing::sqlScalar(stick.db, "SELECT max(id) FROM Track;");
+    for (std::size_t i = file.rfind('/') + 1; i < file.size(); ++i) {
+        file[i] = static_cast<char>(std::toupper(static_cast<unsigned char>(file[i])));
+    }
+    testing::plantEngineRowFor(stick, file, "Listed Twice");
     const std::int64_t second = testing::sqlScalar(stick.db, "SELECT max(id) FROM Track;");
     const auto paired = pairedRows();
+    assert(paired.at(twiceKey) == first || paired.at(twiceKey) == second);
     const std::int64_t unpaired = paired.at(twiceKey) == first ? second : first;
     assert(first != second);
     assert(testing::sqlExec(stick.db, "UPDATE Playlist SET title = '" + oldName + "' WHERE title = '" + newName
