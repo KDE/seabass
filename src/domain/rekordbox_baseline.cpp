@@ -796,11 +796,14 @@ namespace
 {
 
 // Colour and comment do not decide a cue's identity (the rule everywhere
-// in Seabass): two cues are the same when they sit at the same place.
+// in Seabass): two cues are the same when they sit at the same place. As
+// rekordbox's files hold it: what Seabass wrote is recorded with the
+// fraction Engine has, and read back in whole milliseconds, which
+// RekordboxCueWriter cuts off and does not round (#560).
 bool sameCue(const CuePoint &a, const CuePoint &b)
 {
-    return a.kind == b.kind && a.hotCueNumber == b.hotCueNumber && a.positionMs == b.positionMs
-        && a.isLoop == b.isLoop && (!a.isLoop || a.loopEndMs == b.loopEndMs);
+    return a.kind == b.kind && a.hotCueNumber == b.hotCueNumber && std::trunc(a.positionMs) == std::trunc(b.positionMs)
+        && a.isLoop == b.isLoop && (!a.isLoop || std::trunc(a.loopEndMs) == std::trunc(b.loopEndMs));
 }
 
 int keyOrder(ItemKey::Kind kind)

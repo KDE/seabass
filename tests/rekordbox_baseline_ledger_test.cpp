@@ -45,6 +45,10 @@
 // 14. Two rekordbox tracks whose names differ only in how an accent is
 //    stored, Engine with the row of one, its values as that one's (#490):
 //    the record takes neither in, and Sync does not take them for synced.
+// 15. Cues at a fraction of a millisecond, as Engine has them: the analysis
+//    file holds them without it, and the record made from that file still
+//    knows them for Seabass's. An export that brings back the old places is
+//    then asked about, never ticked (#560).
 
 #include <QCoreApplication>
 
@@ -58,6 +62,7 @@
 #include <map>
 #include <algorithm>
 
+#include "domain/engine_update_planning.hpp"
 #include "domain/metadata_restore.hpp"
 #include "domain/rekordbox_baseline.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
@@ -624,6 +629,101 @@ int main(int argc, char **argv)
         }
         assert(after->members == want && "the record takes the order Seabass's move left");
         std::cout << "case 12 (Seabass's move over the player's order is recorded over a record not current) OK\n";
+    }
+
+    // 15. A pad and a loop between two milliseconds, saved onto rekordbox,
+    //     recorded, recorded again from what the file holds, and then an
+    //     export with the places from before.
+    {
+        const Planted p = plantedStick(fixture, "ledger_fraction", testing::FixtureSequence);
+        CuePoint loop{CuePoint::Kind::Hot, 2, 20000.98, "", ""};
+        loop.isLoop = true;
+        loop.loopEndMs = 24000.97;
+        const std::vector<CuePoint> placed{CuePoint{CuePoint::Kind::Hot, 1, 12630.98, "", ""}, loop};
+        const SaveLoopResult saved = testing::saveChanges(
+            {std::shared_ptr<PendingChange>(testing::syncOntoRekordbox(p.stick, p.tracks[0], placed))},
+            p.stick.pioneerPath(), p.stick.enginePath());
+        reportError(saved, "save");
+        assert(saved.error.isEmpty() && saved.warning.isEmpty() && saved.appliedIds.size() == 1);
+
+        // Track 1 alone, on both sides: Engine with the cues as they were
+        // sent, rekordbox with what its file holds.
+        const std::vector<domain::Track> now = testing::rekordboxTracks(p.stick, 1);
+        assert(now[0].sourceId == p.tracks[0].sourceId && now[0].cues.size() == 2);
+        for (const auto &cue : now[0].cues) {
+            assert(cue.positionMs == (cue.hotCueNumber == 1 ? 12630.0 : 20000.0));
+            assert(!cue.isLoop || cue.loopEndMs == 24000.0);
+        }
+        domain::EngineUpdateInput in;
+        in.rekordbox = now;
+        in.rekordbox[0].playlists.clear();
+        in.engine = in.rekordbox;
+        in.engine[0].format = "engine";
+        in.engine[0].sourceId = "e1";
+        in.engine[0].cues = placed;
+        in.currentSequence = testing::FixtureSequence;
+        in.enginePdbImportKey = {{"e1", 14204}};
+        in.stickRelativeOf = [&](const std::string &path) {
+            return baselineStickRelativePath(testing::stickRootOf(p.stick), path);
+        };
+        in.pathKeyOf = [](const std::string &path) { return baselinePathKey(path); };
+
+        const auto next = [&](const domain::RekordboxBaseline &record, const std::vector<domain::Track> &rekordbox) {
+            return domain::nextBaseline(&record, rekordbox, {}, testing::FixtureSequence, {}, {}, {}, in.stickRelativeOf,
+                                        in.pathKeyOf);
+        };
+        // Twice, each through the file: neither the record with the
+        // fraction nor the one without it loses who wrote the cues.
+        for (int round = 1; round <= 2; ++round) {
+            const auto record = testing::readBaseline(p.stick);
+            assert(record);
+            testing::plantBaseline(p.stick, next(*record, in.rekordbox));
+        }
+        const auto record = testing::readBaseline(p.stick);
+        const domain::BaselineTrack *row = record ? record->findTrack(p.k1) : nullptr;
+        assert(row && row->cues.size() == 2);
+        int failed = 0;
+        for (const auto &cue : row->cues) {
+            if (cue.origin != ValueOrigin::Seabass) {
+                std::cerr << "FAIL #560: the next record forgot that Seabass wrote pad " << cue.cue.hotCueNumber << "\n";
+                ++failed;
+            }
+        }
+        // A millisecond on is another place, and rekordbox's own.
+        std::vector<domain::Track> moved = in.rekordbox;
+        for (auto &cue : moved[0].cues) {
+            (cue.isLoop ? cue.loopEndMs : cue.positionMs) += 1.0;
+        }
+        const domain::RekordboxBaseline movedOn = next(*record, moved);
+        for (const auto &cue : movedOn.findTrack(p.k1)->cues) {
+            if (cue.origin != ValueOrigin::Rekordbox) {
+                std::cerr << "FAIL #560: pad " << cue.cue.hotCueNumber << ", moved in rekordbox, is taken for Seabass's\n";
+                ++failed;
+            }
+        }
+
+        in.baseline = record;
+        for (auto &cue : in.rekordbox[0].cues) {
+            cue.positionMs -= 5000.0;
+            cue.loopEndMs -= cue.isLoop ? 5000.0 : 0.0;
+        }
+        const domain::EngineUpdateProposal proposal = domain::EngineUpdatePlanner::plan(in);
+        std::set<std::string> asked;
+        for (const auto &conflict : proposal.conflicts) {
+            if (!conflict.header.checkedByDefault) {
+                asked.insert(conflict.header.key);
+            }
+        }
+        if (!proposal.cuesToEngine.empty() || !asked.contains("cue:hot:1:" + p.k1)
+            || !asked.contains("cue:hot:2:" + p.k1)) {
+            std::cerr << "FAIL #560: an export with the old places: " << proposal.cuesToEngine.size()
+                      << " writes of cues to Engine, " << asked.size() << " questions\n";
+            ++failed;
+        }
+        if (failed != 0) {
+            return 1;
+        }
+        std::cout << "case 15 (cues between two milliseconds stay Seabass's, their old places are asked about) OK\n";
     }
 
 #ifdef SEABASS_HAVE_TAGLIB
