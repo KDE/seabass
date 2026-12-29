@@ -351,7 +351,8 @@ public:
         : m_file(std::move(file)), m_nth(nth), m_tries(tries), m_theirs(std::move(theirs)), m_old(fs::file_time_type::clock::now() - 1h)
     {
         infrastructure::fileTimeHooksForTesting() = {[this](const fs::path &path, fs::file_time_type real) {
-            return path.filename() != m_file.filename() || !m_armed ? real : m_letGo ? m_old + 10s : m_old;
+            // The old time from the start, not from arm() on: nobody writes then.
+            return path.filename() != m_file.filename() ? real : m_letGo ? m_old + 10s : m_old;
         }, {}};
         infrastructure::whoHasOpenForTesting() = [this](const std::string &path) -> std::optional<infrastructure::FileHolders> {
             using infrastructure::FileHolders;
@@ -1304,7 +1305,9 @@ int main()
         infrastructure::fileIsOpenForTesting() = nullptr;
     }
     // The undo copy waits for export.pdb, and m.db is let go of meanwhile
-    // with nothing written: only its time moved, and the save goes on.
+    // with nothing written: only its time moved. A small save has read
+    // nothing of m.db that would tell that from a write, so it may stop; it
+    // has written nothing then. Not every look or question comes.
     for (const When when : {When::AfterALook, When::BeforeAQuestion}) {
         for (int nth = 1; nth <= 3; ++nth) {
             const Stick stick("let_go_between_undo_copy");
@@ -1325,8 +1328,11 @@ int main()
             bool ran = false;
             const SaveLoopResult result = stick.save(writesBoth(stick, ran));
             letGo();
-            check(engineDj.letGo() && ran && result.error.isEmpty(),
-                  at(when, nth) + ", noted before the undo copy waited, nothing written: saved: " + result.error.toStdString());
+            const std::string what = at(when, nth) + ", noted before the undo copy waited, nothing written: ";
+            check(nth > 1 || engineDj.letGo(), what + "it let go");
+            check(result.error.isEmpty() ? ran && read(stick.db) == "after"
+                                         : engineDj.letGo() && !ran && stick.before() && result.error.contains("m.db was changed by another program"),
+                  what + "saved, or stopped with nothing written: " + result.error.toStdString());
         }
     }
     // Through a save: the commit of a scratch copy, and the write of a
@@ -1338,6 +1344,11 @@ int main()
                 for (int nth = 1; nth <= 6; ++nth) {
                     if (!scratch && !writes) {
                         continue;  // a write with only the time to go by refuses
+                    }
+                    if (!scratch && when == When::AfterALook && nth == 1) {
+                        // Right after the only look before the first try,
+                        // with no wait: nothing can tell.
+                        continue;
                     }
                     const Stick stick("let_go_between_save");
                     const std::string theirs = oneByteOther(stick);

@@ -1503,13 +1503,17 @@ int main()
             if (named) {
                 heldByEngineDj(db, &open);
             }
-            if (beforeQuestion) {
+            if (how > 10) {
+                // Windows says who has it, and that nobody has.
                 using seabass::infrastructure::FileHolders;
                 seabass::infrastructure::whoHasOpenForTesting() = [&](const std::string &path) -> std::optional<FileHolders> {
-                    if (!open || pathFromUtf8(path) != db) {
+                    if (pathFromUtf8(path) != db) {
                         return std::nullopt;
                     }
-                    if (++soFar == beforeQuestion) {
+                    if (!open) {
+                        return FileHolders{FileHolders::Answer::Nobody, {}};
+                    }
+                    if (beforeQuestion && ++soFar == beforeQuestion) {
                         open = false;
                         return FileHolders{FileHolders::Answer::Nobody, {}};
                     }
