@@ -120,7 +120,7 @@ int main()
     // Today's count per file (157): lower an entry when a site moves to a HoverHandler.
     const std::map<std::string, int> baseline = {
         {"src/gui/qml/AboutPage.qml", 1},
-        {"src/gui/qml/AlignCuePointsPage.qml", 5},
+        {"src/gui/qml/AlignCuePointsPage.qml", 4},
         {"src/gui/qml/AlignCueTile.qml", 1},
         {"src/gui/qml/BackupsPage.qml", 5},
         {"src/gui/qml/BeatGridsWaveformsPage.qml", 12},

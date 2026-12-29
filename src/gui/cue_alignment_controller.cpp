@@ -678,6 +678,11 @@ void CueAlignmentController::relist()
         playlistNames << name;
         playlistTrackCounts.insert(name, count);
     }
+    // The rows that cannot be ticked go last, in a group of their own
+    // (#395), each group in the scan's order. The list arrives whole, so
+    // this sorts it once; a row never changes group between two lists.
+    std::stable_partition(rows.begin(), rows.end(),
+                          [this](const auto &row) { return !m_result->tracks[row.track].held(); });
     m_model.reset(m_result, std::move(rows));
     if (playlistNames != m_playlistNames || playlistTrackCounts != m_playlistTrackCounts) {
         m_playlistNames = std::move(playlistNames);

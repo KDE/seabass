@@ -1054,6 +1054,75 @@ TestCase {
         }
     }
 
+    // #395: the rows that cannot be aligned come last, under a heading of
+    // their own, and look disabled as a whole; their tick still says why on
+    // hover, and they still open. A list read again keeps its order and
+    // stays where it was scrolled to.
+    function test_rowsThatCannotBeAlignedComeLast_data() {
+        return [{tag: "normal", width: 880, suffix: ""}, {tag: "narrow", width: 620, suffix: "-narrow"}];
+    }
+    function test_rowsThatCannotBeAlignedComeLast(data) {
+        const o = openOn(freshStick());
+        o.c.toleranceMs = 100;
+        o.page.width = data.width;
+        const all = rows(o.c);
+        const firstHeld = all.findIndex((r) => r.sameOffset);
+        verify(firstHeld > 0, "both kinds are listed: " + JSON.stringify(all.map((r) => r.sameOffset)));
+        all.forEach((r, i) => compare(r.sameOffset, i >= firstHeld, "row " + i + " " + r.key + " in its group"));
+        const heldCount = all.length - firstHeld;
+
+        o.list.positionViewAtEnd();
+        tryVerify(() => o.list.itemAtIndex(firstHeld) !== null && o.list.itemAtIndex(firstHeld - 1) !== null,
+                  5000, "the rows either side of the heading are made");
+        waitForRendering(o.page);
+        const heading = findChild(o.list, "heldHeading");
+        verify(heading !== null && heading.visible && heading.height > 0, "the heading is shown");
+        const headingText = findChild(heading, "heldHeadingText");
+        compare(headingText.text, "Can't be aligned");
+        verify(!headingText.truncated, "the heading is not cut off");
+        compare(findChild(heading, "heldHeadingCount").text, String(heldCount));
+        const tickableHeading = findChild(o.list, "tickableHeading");
+        verify(tickableHeading === null || tickableHeading.height === 0, "the first group has no heading");
+        const heldRow = o.list.itemAtIndex(firstHeld);
+        const lastTickable = o.list.itemAtIndex(firstHeld - 1);
+        verify(heading.mapToItem(o.list.contentItem, 0, 0).y >= lastTickable.y + lastTickable.height - 1
+               && heading.mapToItem(o.list.contentItem, 0, heading.height).y <= heldRow.y + 1,
+               "the heading sits between the two groups");
+
+        for (const name of ["rowTitle", "rowState", "rowDetail", "rowFormat"]) {
+            compare(findChild(heldRow, name).opacity, o.page.heldRowOpacity, name + " of a held row is faint");
+            compare(findChild(lastTickable, name).opacity, 1, name + " of a row that can be ticked is not");
+        }
+        compare(findChild(heldRow, "rowTick").enabled, false);
+
+        // The greyed tick takes no hover; the item around it does, and says why.
+        const zone = findChild(heldRow, "rowTickHoverZone");
+        mouseMove(zone, zone.width / 2, zone.height / 2);
+        tryVerify(() => zone.showsReason, 2000, "hovering the greyed tick shows the reason");
+        verify(zone.reason.indexOf("same amount") >= 0 || zone.reason.indexOf("sits apart") >= 0, zone.reason);
+        mouseMove(o.page, 1, 1);
+        tryVerify(() => !zone.showsReason, 2000);
+
+        waitForRendering(o.page);
+        if (typeof screenshotDir !== "undefined" && screenshotDir && screenshotDir.length > 0) {
+            grabImage(o.page).save(screenshotDir + "/AlignCuePointsPage-held-last" + data.suffix + ".png");
+        }
+
+        // It still opens, by its arrow, and shows its cue points.
+        const key = all[firstHeld].key;
+        mouseClick(findChild(heldRow, "rowExpander"));
+        tryVerify(() => o.page.isExpanded(key), 2000, "the held row opens");
+        tryVerify(() => tileOf(o, key) !== null, 5000, "and shows its cue points");
+
+        // Select All leaves the held rows out; the list read again keeps
+        // its order and its place.
+        const contentY = o.list.contentY;
+        mouseClick(findChild(o.page, "selectAllButton"));
+        compare(rows(o.c).map((r) => r.key), all.map((r) => r.key), "the order stays");
+        rows(o.c).forEach((r) => compare(r.ticked, !r.sameOffset, r.key));
+        tryCompare(o.list, "contentY", contentY, 2000, "the list does not jump");
+    }
+
     // #225 (2): a click anywhere on the row opens and closes it; its
     // checkbox stays its own.
     function test_aClickOnTheRowOpensIt() {

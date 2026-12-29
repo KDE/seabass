@@ -125,6 +125,10 @@ Page {
         }
         return count;
     }
+    // The rows that cannot be ticked, under their own heading at the end
+    // of the list (#395), and how faint such a row is drawn.
+    readonly property int heldRowCount: alignList.count - root.shownTickableCount
+    readonly property real heldRowOpacity: 0.5
 
     // The open rows, by key: kept here, so that a row read again (after a
     // save, a new tolerance) stays open.
@@ -418,6 +422,44 @@ Page {
             }
             ScrollBar.vertical: ScrollBar {}
 
+            // The rows that cannot be ticked come last (the controller
+            // sorts them there), under a heading of their own (#395).
+            section.property: "sameOffset"
+            section.criteria: ViewSection.FullString
+            section.delegate: Item {
+                id: heldHeading
+                required property string section
+                readonly property bool held: section === "true"
+                objectName: held ? "heldHeading" : "tickableHeading"
+                // A section delegate has no ListView.view of its own.
+                width: alignList.width
+                height: held ? (alignList.count > root.heldRowCount ? Theme.sectionSpacing : 0)
+                               + heldHeadingRow.implicitHeight + Theme.tightSpacing : 0
+                visible: held
+                RowLayout {
+                    id: heldHeadingRow
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: Theme.tightSpacing
+                    spacing: Theme.rowSpacing
+                    Subtitle {
+                        objectName: "heldHeadingText"
+                        Layout.alignment: Qt.AlignBaseline
+                        text: "Can't be aligned"
+                    }
+                    Label {
+                        textFormat: Text.PlainText
+                        objectName: "heldHeadingCount"
+                        Layout.alignment: Qt.AlignBaseline
+                        text: root.heldRowCount
+                        font.family: Theme.dataFamily
+                        color: Theme.textMuted
+                    }
+                    Item { Layout.fillWidth: true }
+                }
+            }
+
             delegate: Rectangle {
                 id: alignRow
                 required property int index
@@ -438,6 +480,9 @@ Page {
                 required property var cuePoints
                 required property bool changedSinceChosen
                 readonly property bool expanded: root.isExpanded(key)
+                // Held back (#395): the whole row looks disabled, not only
+                // its tick; it still opens, and its tick still says why.
+                readonly property real heldOpacity: sameOffset ? root.heldRowOpacity : 1
                 objectName: "alignRow_" + key
                 width: ListView.view ? ListView.view.width : 0
                 height: rowColumn.implicitHeight + 2 * Theme.tightSpacing
@@ -573,8 +618,29 @@ Page {
                             }
                         }
 
+                        // The tick in an item of its own: a disabled tick
+                        // takes no hover, and a held row's tick still says
+                        // why it is greyed (#395).
+                        Item {
+                            objectName: "rowTickHoverZone"
+                            implicitWidth: rowTickBox.implicitWidth
+                            implicitHeight: rowTickBox.implicitHeight
+                            readonly property bool showsReason: rowTickHover.hovered
+                            readonly property string reason: alignRow.libraryOffset
+                                ? "Off by exactly what this MP3 sits apart in rekordbox and in Engine: one library holds "
+                                  + "the other's number. Sync Cue Points puts that right; the nearest beat would not."
+                                : alignRow.sameOffset
+                                ? "Every cue point of this track is off by the same amount: its beat grid is more likely "
+                                  + "shifted than its cue points misplaced, so they are not moved."
+                                : alignRow.staged ? "Staged: press Align to write it. Untick to take it back."
+                                : "Tick to stage moving the cue points listed here onto their nearest beats."
+                            HoverHandler { id: rowTickHover }
+                            ToolTip.visible: showsReason
+                            ToolTip.delay: 400
+                            ToolTip.text: reason
                         SeabassCheckBox {
                             id: rowTickBox
+                            anchors.fill: parent
                             objectName: "rowTick"
                             Keys.onTabPressed: (event) => event.accepted = alignList.focusNextBox(alignRow.index, 1)
                             Keys.onBacktabPressed: (event) => event.accepted = alignList.focusNextBox(alignRow.index, -1)
@@ -588,19 +654,11 @@ Page {
                             }
                             enabled: !alignRow.sameOffset && !root.controller.busy && !root.controller.writing
                             checked: alignRow.ticked
-                            ToolTip.visible: hovered
-                            ToolTip.text: alignRow.libraryOffset
-                                ? "Off by exactly what this MP3 sits apart in rekordbox and in Engine: one library holds "
-                                  + "the other's number. Sync Cue Points puts that right; the nearest beat would not."
-                                : alignRow.sameOffset
-                                ? "Every cue point of this track is off by the same amount: its beat grid is more likely "
-                                  + "shifted than its cue points misplaced, so they are not moved."
-                                : alignRow.staged ? "Staged: press Align to write it. Untick to take it back."
-                                : "Tick to stage moving the cue points listed here onto their nearest beats."
                             onToggled: {
                                 root.controller.setTicked(alignRow.index, checked);
                                 checked = Qt.binding(() => alignRow.ticked);
                             }
+                        }
                         }
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -611,6 +669,7 @@ Page {
                                 Label {
                                     textFormat: Text.PlainText
                                     objectName: "rowTitle"
+                                    opacity: alignRow.heldOpacity
                                     text: alignRow.title
                                     elide: Text.ElideRight
                                     Layout.maximumWidth: implicitWidth
@@ -619,6 +678,7 @@ Page {
                                 }
                                 StatusBadge {
                                     objectName: "rowState"
+                                    opacity: alignRow.heldOpacity
                                     label: alignRow.libraryOffset ? "Off by the MP3's offset, " + alignRow.largestOffMs + " ms"
                                         : alignRow.sameOffset ? "All off by " + alignRow.largestOffMs + " ms"
                                         : alignRow.staged ? "Staged"
@@ -638,6 +698,7 @@ Page {
                             Label {
                                 textFormat: Text.PlainText
                                 objectName: "rowDetail"
+                                opacity: alignRow.heldOpacity
                                 Layout.fillWidth: true
                                 text: alignRow.artist.length > 0 ? alignRow.artist + ": " + alignRow.detail : alignRow.detail
                                 color: Theme.textMuted
@@ -671,6 +732,7 @@ Page {
                         Label {
                             textFormat: Text.PlainText
                             objectName: "rowFormat"
+                            opacity: alignRow.heldOpacity
                             text: root.formatLabel(alignRow.format)
                             color: Theme.textMuted
                             font.pointSize: Theme.fontTiny
