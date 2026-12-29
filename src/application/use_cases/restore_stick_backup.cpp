@@ -2132,11 +2132,16 @@ engine::RekordboxCovers rekordboxCoversOn(const fs::path &root)
     return covers;
 }
 
-// Whether the file on this drive is the one the backup holds, byte for byte.
-bool isTheBackups(const fs::path &file, const ManifestRow &row)
+// Whether the file on this drive is the one the backup holds, byte for byte;
+// empty when it did not read to tell.
+std::optional<bool> isTheBackups(const fs::path &file, const ManifestRow &row)
 {
     std::error_code ec;
-    if (fs::file_size(longPathSafe(file), ec) != row.size || ec) {
+    const std::uintmax_t size = fs::file_size(longPathSafe(file), ec);
+    if (ec) {
+        return std::nullopt;
+    }
+    if (size != row.size) {
         return false;
     }
     std::ifstream in(longPathSafe(file), std::ios::binary);
@@ -2147,7 +2152,39 @@ bool isTheBackups(const fs::path &file, const ManifestRow &row)
         sha.update(std::string_view(block.data(), static_cast<std::size_t>(in.gcount())));
         came += static_cast<std::uint64_t>(in.gcount());
     }
-    return came == row.size && sha.finish() == row.sha256;
+    if (came != row.size) {
+        return std::nullopt;
+    }
+    return sha.finish() == row.sha256;
+}
+
+// Whether the backup can lack rekordbox's list although the stick had one: it
+// did not get everything, and has no note of what that says it was not this.
+bool mayLackRekordboxsList(const Zip64Reader &reader, const BackupManifest &manifest)
+{
+    if (extrasStayReason(manifest).empty()) {
+        return false;
+    }
+    const auto note = infrastructure::stick_backup::notReadNoteOf(reader, manifest);
+    return !note || note->names("PIONEER/rekordbox/export.pdb");
+}
+
+// Whose list the drive has now. `row`: the backup's, null when it has none;
+// `backupMissedIt`: because it did not get everything off the stick.
+RestoreSummary::RekordboxList rekordboxListOn(const fs::path &root, const ManifestRow *row, bool backupMissedIt)
+{
+    using List = RestoreSummary::RekordboxList;
+    const fs::path file = root / seabass::pathFromUtf8(row != nullptr ? row->path : "PIONEER/rekordbox/export.pdb");
+    std::error_code ec;
+    const fs::file_status there = fs::status(longPathSafe(file), ec);
+    if (there.type() == fs::file_type::not_found || fs::is_directory(there)) {
+        return row != nullptr ? List::NotOnDrive : backupMissedIt ? List::NotInBackup : List::Read;
+    }
+    if (row == nullptr) {
+        return List::DrivesOwn;
+    }
+    const std::optional<bool> same = isTheBackups(file, *row);
+    return !same ? List::NotCompared : *same ? List::Read : List::DrivesOwn;
 }
 
 // Why covers were left on their links, after "N covers ".
@@ -2155,12 +2192,37 @@ std::string notComparedText(RestoreSummary::RekordboxList list)
 {
     switch (list) {
     case RestoreSummary::RekordboxList::Read: break;
-    case RestoreSummary::RekordboxList::NotTheBackups:
+    case RestoreSummary::RekordboxList::PartlyRead:
+        return "could not be compared, because rekordbox's list could not be read whole.";
+    case RestoreSummary::RekordboxList::DrivesOwn:
+        return "could not be compared, because rekordbox's list on this drive is not the one from the backup.";
+    case RestoreSummary::RekordboxList::NotOnDrive:
         return "could not be compared, because rekordbox's list from the backup is not on this drive.";
-    case RestoreSummary::RekordboxList::Unreadable:
-        return "could not be compared, because rekordbox's list could not be read.";
+    case RestoreSummary::RekordboxList::NotCompared:
+        return "could not be compared, because rekordbox's list on this drive could not be read.";
+    case RestoreSummary::RekordboxList::NotInBackup:
+        return "could not be compared, because the backup is not complete and does not have rekordbox's list.";
     }
     return "could not be compared with rekordbox's list.";
+}
+
+// What to do about the covers left. Never Cover Art while the list on this
+// drive is, or may be, another one than the backup's: it would take the
+// pictures that one names for the right ones, and put them in for good.
+std::string coverLinksNextStep(RestoreSummary::RekordboxList list, int covers)
+{
+    switch (list) {
+    case RestoreSummary::RekordboxList::Read:
+    case RestoreSummary::RekordboxList::PartlyRead: break;
+    case RestoreSummary::RekordboxList::DrivesOwn: return {};  // said in a warning, also when no cover was left
+    case RestoreSummary::RekordboxList::NotOnDrive: return " Restore again.";
+    case RestoreSummary::RekordboxList::NotCompared:
+        return " Restore again before you use Cover Art on this drive. If this happens again, the drive may be failing.";
+    case RestoreSummary::RekordboxList::NotInBackup:
+        return " If the original stick can still be read, make a new backup of it and restore that. Or export the songs to "
+               "this drive again in rekordbox.";
+    }
+    return std::string(" Open Library Health > Cover Art: it looks for the right ") + (covers == 1 ? "one." : "ones.");
 }
 
 }  // namespace
@@ -2202,7 +2264,7 @@ std::string coverLinksSentence(const RestoreSummary &summary)
     if (const int left = summary.coverLinksUnknown + summary.coverLinksOtherPicture + summary.coverLinksNamedThis
             + summary.coverLinksNotCompared;
         left > 0) {
-        text += std::string(" Open Library Health > Cover Art: it looks for the right ") + (left == 1 ? "one." : "ones.");
+        text += coverLinksNextStep(summary.rekordboxList, left);
     }
     return text;
 }
@@ -4322,6 +4384,42 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
             }
         }
     }
+    // The backup's own pictures, looked up by name and size: on a drive
+    // that had a rekordbox library of its own, one the backup does not
+    // hold is that library's (#641). Without case, as FAT has names.
+    const auto lowered = [](std::string name) {
+        std::transform(name.begin(), name.end(), name.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return name;
+    };
+    std::map<std::string, std::uint64_t> pictures;
+    for (const ManifestRow &row : opened.manifest->rows) {
+        if (std::string name = lowered(row.path); row.kind == ManifestRow::Kind::File && name.starts_with("pioneer/artwork/")) {
+            pictures.emplace(std::move(name), row.size);
+        }
+    }
+    // rekordbox's list on this drive. It may not have been written, or the
+    // drive kept its own, whose numbers mean other pictures than the ones
+    // the backup just put under them. A backup without pictures changes
+    // nothing about the drive's own.
+    const auto list = std::find_if(opened.manifest->rows.begin(), opened.manifest->rows.end(), [&](const ManifestRow &row) {
+        return row.kind == ManifestRow::Kind::File && lowered(row.path) == "pioneer/rekordbox/export.pdb";
+    });
+    const bool backupMissedList = list == opened.manifest->rows.end() && mayLackRekordboxsList(*opened.reader, *opened.manifest);
+    auto listOnDrive = RestoreSummary::RekordboxList::Read;
+    if (!pictures.empty() && fs::is_regular_file(longPathSafe(targetDatabase), ec)) {
+        listOnDrive = rekordboxListOn(options.targetRoot, list == opened.manifest->rows.end() ? nullptr : &*list, backupMissedList);
+    }
+    ec.clear();
+    // Under any name, and also when no cover was left on a link: Cover Art
+    // goes by that list for every cover of the Engine library.
+    if (listOnDrive == RestoreSummary::RekordboxList::DrivesOwn) {
+        summary.warnings.push_back(
+            std::string("Do not use Cover Art on this drive yet: rekordbox's list here belongs to other pictures. ")
+            + (list != opened.manifest->rows.end() && list->salvagedFromSize == 0
+                   ? "Restore again, or export the songs to this drive again in rekordbox."
+                   : "Export the songs to this drive again in rekordbox first."));
+    }
     // The database as this restore left it, when it still stands so: what
     // may be noted as the restore's work.
     std::optional<DbSetFingerprint> ourFingerprint;
@@ -4343,20 +4441,6 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         // Still writing, as far as the steps a page shows go: a write,
         // and one that only some restores make.
         report(RestoreProgress::Phase::Writing);
-        // The backup's own pictures, looked up by name and size: on a drive
-        // that had a rekordbox library of its own, one the backup does not
-        // hold is that library's (#641). Without case, as FAT has names.
-        const auto lowered = [](std::string name) {
-            std::transform(name.begin(), name.end(), name.begin(),
-                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            return name;
-        };
-        std::map<std::string, std::uint64_t> pictures;
-        for (const ManifestRow &row : opened.manifest->rows) {
-            if (std::string name = lowered(row.path); row.kind == ManifestRow::Kind::File && name.starts_with("pioneer/artwork/")) {
-                pictures.emplace(std::move(name), row.size);
-            }
-        }
         engine::LinksSource source{opened.manifest->stickLabel, [&](const std::string &name, std::uint64_t size) {
                                        const auto picture = pictures.find(lowered(name));
                                        return picture != pictures.end() && picture->second == size;
@@ -4364,17 +4448,13 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         source.again = plan.setsAsRestored.count(engineMain->name) != 0;
         // Its rekordbox library, when the backup has one, says which picture
         // belongs to which song. Only while the list on this drive is the
-        // backup's: it may not have been written, or the drive kept its own,
-        // whose numbers mean other pictures.
-        auto listWas = RestoreSummary::RekordboxList::Read;
-        const auto list = std::find_if(opened.manifest->rows.begin(), opened.manifest->rows.end(), [&](const ManifestRow &row) {
-            return row.kind == ManifestRow::Kind::File && lowered(row.path) == "pioneer/rekordbox/export.pdb";
-        });
-        if (list != opened.manifest->rows.end()) {
-            source.rekordboxPictures = [&, list] {
+        // backup's, see above. One the backup did not get says nothing, and
+        // that is no reason to take the pictures for right.
+        auto listWas = listOnDrive;
+        if (list != opened.manifest->rows.end() || backupMissedList) {
+            source.rekordboxPictures = [&] {
                 engine::RekordboxCovers covers;
-                if (!isTheBackups(options.targetRoot / seabass::pathFromUtf8(list->path), *list)) {
-                    listWas = RestoreSummary::RekordboxList::NotTheBackups;
+                if (listOnDrive != RestoreSummary::RekordboxList::Read || list == opened.manifest->rows.end()) {
                     covers.whole = false;
                     return covers;
                 }
@@ -4382,7 +4462,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
                 // Part of a list says nothing of the songs in the rest.
                 covers.whole = covers.whole && list->salvagedFromSize == 0;
                 if (!covers.whole) {
-                    listWas = RestoreSummary::RekordboxList::Unreadable;
+                    listWas = RestoreSummary::RekordboxList::PartlyRead;
                 }
                 return covers;
             };

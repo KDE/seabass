@@ -506,7 +506,14 @@ struct RestoreSummary
     // Of the links renamed or left, the ones whose picture could not be compared
     // with rekordbox's list, so it was not copied for good, and how the list
     // was found. They show what they showed before.
-    enum class RekordboxList { Read, NotTheBackups, Unreadable };
+    enum class RekordboxList {
+        Read,         // the backup's, or there is none on either side
+        PartlyRead,   // the backup's, and not all of it reads
+        DrivesOwn,    // another one than the backup's: its numbers mean other pictures
+        NotOnDrive,   // the backup has one, and the drive has none
+        NotCompared,  // the one on the drive did not read to tell whose it is
+        NotInBackup,  // the backup did not get it, and the drive has none
+    };
     int coverLinksNotCompared = 0;
     RekordboxList rekordboxList = RekordboxList::Read;
     std::string coverLinksLabel;

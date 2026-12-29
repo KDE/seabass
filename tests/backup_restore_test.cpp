@@ -123,6 +123,15 @@ struct Fixture
     }
 };
 
+// Whether the summary says to keep off Cover Art on this drive, ending in `next`.
+bool warnsOfCoverArt(const RestoreSummary &summary, const std::string &next)
+{
+    return std::any_of(summary.warnings.begin(), summary.warnings.end(), [&](const std::string &warning) {
+        return warning.starts_with("Do not use Cover Art on this drive yet: rekordbox's list here belongs to other pictures.")
+            && warning.ends_with(next);
+    });
+}
+
 }  // namespace
 
 int main()
@@ -2022,9 +2031,10 @@ int main()
     // Copied under a hash, nothing could find that out any more. The list is
     // the anonymized library's own export.pdb.
     // Then the same where the list can't be gone by: the drive kept one of
-    // its own, or the backup's does not read; and where rekordbox's picture
-    // on the drive is not the backup's.
-    for (const std::string which : {"", "-own-list", "-unreadable-list", "-foreign-picture"}) {
+    // its own, the backup's does not read, the backup did not get it, or it
+    // was not written; and where rekordbox's picture on the drive is not the
+    // backup's.
+    for (const std::string which : {"", "-own-list", "-unreadable-list", "-not-in-backup", "-not-written", "-foreign-picture"}) {
         Fixture f("labelproof-rekordbox" + which);
         const std::vector<std::int64_t> tracks = plantPlayerCoverLinks(f.stick, "STICK", 4, 0);
         const fs::path rekordbox = pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "anonymized_library" / "rekordbox";
@@ -2072,12 +2082,25 @@ int main()
                 return path == "PIONEER/rekordbox/export.pdb" ? std::optional<std::uint64_t>(part) : std::nullopt;
             };
             writeFile(f.target / list, whole + std::string(4096, '\0'), 1'700'000'500);
-            says = "0 covers copied into the Engine DJ library, 4 renamed to C. 4 covers could not be compared, because rekordbox's list from the "
-                   "backup is not on this drive. Open Library Health > Cover Art: it looks for the right ones.";
+            says = "0 covers copied into the Engine DJ library, 4 renamed to C. 4 covers could not be compared, because rekordbox's list on "
+                   "this drive is not the one from the backup.";
         } else if (which == "-unreadable-list") {
             writeFile(f.stick / list, "no list", 1'700'000'003);
             says = "0 covers copied into the Engine DJ library, 4 renamed to C. 4 covers could not be compared, because rekordbox's list could "
-                   "not be read. Open Library Health > Cover Art: it looks for the right ones.";
+                   "not be read whole. Open Library Health > Cover Art: it looks for the right ones.";
+        } else if (which == "-not-in-backup") {
+            // The stick had a list and it did not read to its end, so the
+            // backup has none. That is not a stick without one.
+            backup.readLimitForTesting = [](const std::string &path) -> std::optional<std::uint64_t> {
+                return path == "PIONEER/rekordbox/export.pdb" ? std::optional<std::uint64_t>(4096) : std::nullopt;
+            };
+            says = "0 covers copied into the Engine DJ library, 4 renamed to C. 4 covers could not be compared, because the backup is "
+                   "not complete and does not have rekordbox's list. If the original stick can still be read, make a new backup of it "
+                   "and restore that. Or export the songs to this drive again in rekordbox.";
+        } else if (which == "-not-written") {
+            writeFile(f.target / list / "a file in a folder in the way", "x", 1'700'000'500);
+            says = "0 covers copied into the Engine DJ library, 4 renamed to C. 4 covers could not be compared, because rekordbox's list "
+                   "from the backup is not on this drive. Restore again.";
         } else if (which == "-foreign-picture") {
             for (const char *name : {"a365.jpg", "a365_m.jpg"}) {
                 fs::remove(f.stick / "PIONEER" / "Artwork" / "00019" / name);
@@ -2087,13 +2110,13 @@ int main()
             says = "2 covers copied into the Engine DJ library, 2 renamed to C. 2 covers could not be compared with rekordbox's list. Open "
                    "Library Health > Cover Art: it looks for the right ones.";
         }
-        if (which == "-own-list" || which == "-unreadable-list") {
+        if (!which.empty() && which != "-foreign-picture") {
             for (Song &song : songs) {
                 song.copied = nullptr;
             }
         }
         const BackupOutcomeStatus backedUp = BackupStick::execute(backup).status;
-        assert(which == "-own-list" ? backedUp != BackupOutcomeStatus::Failed : backedUp == BackupOutcomeStatus::Complete);
+        assert(which == "-own-list" || which == "-not-in-backup" ? backedUp != BackupOutcomeStatus::Failed : backedUp == BackupOutcomeStatus::Complete);
         RestoreOptions options = f.restore;
         options.targetLabel = "C";
         const RestoreSummary summary = RestoreStickBackup::execute(options);
@@ -2103,6 +2126,10 @@ int main()
         if (which == "-own-list") {
             assert(readFile(f.target / list).size() == whole.size() + 4096 && "the drive's own list stays");
         }
+        // Cover Art goes by the list on the drive. When that is not the
+        // backup's, it would put other songs' pictures in for good.
+        assert(warnsOfCoverArt(summary, "Export the songs to this drive again in rekordbox first.") == (which == "-own-list"));
+        assert(warnsOfCoverArt(summary, "") == (which == "-own-list"));
         for (std::size_t i = 0; i < songs.size(); ++i) {
             const CoverRow cover = coverOf(f.target, tracks[i]);
             if (songs[i].copied == nullptr) {
@@ -2124,6 +2151,38 @@ int main()
         assert(coverLinksSentence(RestoreStickBackup::execute(options)).find("named this stick before") == std::string::npos);
         std::cout << "case label-proof-rekordbox" << which << " (#641: the same picture copied, another replaced by rekordbox's, a song only "
                      "in Engine as before, one that cannot be compared left a link) OK\n";
+    }
+
+    // The same warning under the backup's own name, where no link is looked at:
+    // Cover Art judges those links too. "-kept": only part of the backup's list
+    // is there, so the drive keeps its own. "-none": the backed-up stick had no
+    // list at all, and the drive has one. "-same": the backup's was written.
+    for (const std::string which : {"-kept", "-none", "-same"}) {
+        Fixture f("labelproof-own-name" + which);
+        plantPlayerCoverLinks(f.stick, "STICK", 2, 2);
+        const fs::path list = fs::path("PIONEER") / "rekordbox" / "export.pdb";
+        const std::string backups(20000, 'b');
+        const std::string drives(30000, 'd');
+        BackupStickOptions backup = f.backup;
+        if (which != "-none") {
+            writeFile(f.stick / list, backups, 1'700'000'003);
+        }
+        if (which == "-kept") {
+            backup.sourceReadOnly = true;
+            backup.readLimitForTesting = [](const std::string &path) -> std::optional<std::uint64_t> {
+                return path == "PIONEER/rekordbox/export.pdb" ? std::optional<std::uint64_t>(10000) : std::nullopt;
+            };
+        }
+        writeFile(f.target / list, drives, 1'700'000'500);
+        assert(BackupStick::execute(backup).status != BackupOutcomeStatus::Failed);
+        RestoreOptions options = f.restore;
+        options.targetLabel = "STICK";
+        options.targetIsStick = true;
+        const RestoreSummary summary = RestoreStickBackup::execute(options);
+        assert(readFile(f.target / list) == (which == "-same" ? backups : drives));
+        assert(warnsOfCoverArt(summary, "Export the songs to this drive again in rekordbox first.") == (which != "-same"));
+        assert(coverLinksSentence(summary).empty());
+        std::cout << "case label-proof-own-name" << which << " (#641: no Cover Art while the drive's list is not the backup's) OK\n";
     }
 
     // ---- Links to a third name, a stick without a label, a folder, the backup's own stick ----
