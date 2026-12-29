@@ -124,6 +124,7 @@
 #include "gui/edit/pending_change.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/qt_path.hpp"
+#include "gui/stick_events.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/backup/interrupted_save.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
@@ -6492,6 +6493,31 @@ int main(int argc, char **argv)
                 check(again.isEmpty() && stick.lines() == std::vector<int>{1, 1, 1},
                       c + ": carried on the second time: " + again.toStdString());
             }
+        }
+
+        // Back before the save looks: its folder is there each time, and only
+        // the device monitor saw it go.
+        for (const int flush : {1, 2}) {
+            const std::string c = "case 40e (gone and back, flush " + std::to_string(flush) + ")";
+            Stick stick(scratch / ("forty-e-" + std::to_string(flush)));
+            LibraryEditSession *session = open(QStringLiteral("lib-40e-%1").arg(flush), stick);
+            int made = 0;
+            infrastructure::setFilesystemFlushForTests([&, root = pathToUtf8(stick.root)](const std::string &path, std::error_code &) {
+                if (path == root && stick.lines() == std::vector<int>{1, 1, 1} && ++made == flush) {
+                    const QString place = pathToQString(stick.root);
+                    StickEvents::instance().announceStickGone(place);
+                    StickEvents::instance().announceStickBack(place, QStringLiteral("hardware"), QStringLiteral("uuid-S5"));
+                }
+                return infrastructure::FilesystemFlush::Done;
+            });
+            const QVariantMap saved = saveIt(session, std::make_unique<LineChange>(stick.files(), false));
+            infrastructure::setFilesystemFlushForTests({});
+            check(made >= flush, c + ": it went in that flush: " + std::to_string(made));
+            check(said(saved, "error").isEmpty() && said(saved, "warning").count(Removed) == 1, c + ": said once: " + warned(saved));
+            check(offered(session) && stick.lines() == std::vector<int>{1, 1, 1}, c + ": it is in, and its undo and note stay");
+            const QVariantMap undone = undo(session);
+            check(said(undone, "undoQuestion").isEmpty() && said(undone, "error").isEmpty() && stick.asBefore() && !session->canUndo(),
+                  c + ": undone, every file proven: " + said(undone, "error").toStdString());
         }
 
         // What counts as the stick gone: its folder, or all that was in it. Not
