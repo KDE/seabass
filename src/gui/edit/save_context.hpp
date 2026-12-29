@@ -57,6 +57,10 @@ public:
 // alike.
 QString megabytesText(std::uint64_t bytes, bool roundUp);
 
+// SaveContext::noteBeforeWriting()'s words.
+inline constexpr const char *NoteNotWritten =
+    "the note Undo Last Save needs for a save that is cut off could not be written to the stick";
+
 // Everything one Save shares across the changes it applies. Lives on the
 // worker thread for exactly one save loop; never touched by the GUI.
 //
@@ -114,8 +118,14 @@ public:
     QString pathFor(const QString &format) const;
     std::string stickRoot() const;
     // Rewrites the stick's note of the records this save has made; see
-    // infrastructure/backup/interrupted_save.hpp.
-    void noteSaveInProgress();
+    // infrastructure/backup/interrupted_save.hpp. False, and logged, when
+    // the note could not be written.
+    bool noteSaveInProgress();
+    // The same before anything the records are of is written: throws
+    // NoteNotWritten when the note could not be. A save cut off without it
+    // would leave a stick half written, and Undo Last Save not offered for
+    // it once Seabass starts again (#589).
+    void noteBeforeWriting();
 
     application::OperationLog &log();
     application::BackupStore &backupStore();
@@ -407,6 +417,7 @@ private:
     // The records an earlier save that never finished had noted on the stick
     // when this one first wrote there.
     std::optional<std::vector<std::string>> m_earlierNote;
+    bool m_noteMissing = false;  // the stick does not name every record of this save
     // Declared before m_shared so it is destroyed after it: writers close
     // before the sessions whose scratch copies they may hold open.
     std::map<std::string, std::shared_ptr<void>> m_wholeSaveShared;

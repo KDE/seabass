@@ -114,6 +114,18 @@ QString keepImportLevel(SaveContext &ctx, bool wanted, bool roomCounted)
     return {};
 }
 
+// `error` with what to do, where it was the save's own note that the stick
+// did not take (#589). For a save that stopped and has nothing on the stick.
+QString withWhatToDoForTheNote(const QString &error)
+{
+    if (!error.contains(QString::fromUtf8(NoteNotWritten))) {
+        return error;
+    }
+    return error + (error.endsWith(QLatin1Char('.')) ? QStringLiteral(" ") : QStringLiteral(". "))
+        + QStringLiteral("The save did not go on, and the libraries are as they were before it. Check that the stick has "
+                         "some room free and can be written to, then save again.");
+}
+
 // After the finish hooks: the stick itself, not the scratch copies. The
 // counter above is written before the hooks commit the rekordbox scratch
 // copy, and runFinishHooks() carries on past a hook that fails -- so a
@@ -332,7 +344,8 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             if (refusedForRoom()) {
                 return result;
             }
-            result.error = QStringLiteral("could not back up before saving: %1").arg(QString::fromUtf8(e.what()));
+            result.error = withWhatToDoForTheNote(
+                QStringLiteral("could not back up before saving: %1").arg(QString::fromUtf8(e.what())));
             ctx.progress().finish();
             return result;
         }
@@ -589,6 +602,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             // on a stick too full to save to: a complete record, taking
             // the space the save had just been refused for.
             ctx.discardBackupsTakenThisSave();
+            result.error = withWhatToDoForTheNote(result.error);
         }
     } else if (nothingRun) {
         // Its undo copy is of no use to anybody, and its note would offer

@@ -445,7 +445,18 @@ QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, c
                            const std::string &label)
 {
     bool inStep = start.inStep;
-    const QString warning = recordSave(ctx, start, after, label, inStep);
+    QString warning;
+    try {
+        warning = recordSave(ctx, start, after, label, inStep);
+    } catch (const std::exception &e) {
+        // Its backup, or the note of that (#589): the save has landed and
+        // must not be called failed. The record stays as it is, not in step.
+        inStep = false;
+        ctx.log().record(std::string("rekordbox baseline: not recorded: ") + e.what());
+        warning = QStringLiteral("The record of this stick's last rekordbox export could not be moved on with this save (%1). "
+                                 "The next Sync after Rekordbox Export compares with the older record.")
+                      .arg(QString::fromStdString(e.what()));
+    }
     ctx.noteRecordInStep(inStep);
     return warning;
 }

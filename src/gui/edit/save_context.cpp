@@ -97,8 +97,9 @@ application::OperationLog &SaveContext::log()
 // this save made, so a save that never finishes can still be undone by a
 // session opened later; see infrastructure/backup/interrupted_save.hpp.
 // The session removes the note when the save finishes.
-void SaveContext::noteSaveInProgress()
+bool SaveContext::noteSaveInProgress()
 {
+    m_noteMissing = false;
     std::vector<std::string> ids;
     for (const UndoableBackup &backup : m_backups) {
         ids.push_back(backup.id.toStdString());
@@ -113,18 +114,27 @@ void SaveContext::noteSaveInProgress()
         // finished still has its backup, so its note goes back.
         if (m_earlierNote->empty()) {
             infrastructure::backup::clearSaveInProgress(backupDir);
-            return;
+            return true;
         }
         if (infrastructure::backup::interruptedSaveRecords(backupDir) == *m_earlierNote) {
-            return;
+            return true;
         }
         ids = *m_earlierNote;
     }
     if (!infrastructure::backup::noteSaveInProgress(backupDir, ids)) {
         // The backup itself is there; only the way back after an
-        // interruption is not. Said, not a reason to refuse the save.
+        // interruption is not. noteBeforeWriting() stops the save for it.
+        m_noteMissing = true;
         log().record("could not note the save in progress in " + backupDir
                      + "; if this save is interrupted, undo it from Manage Backups");
+    }
+    return !m_noteMissing;
+}
+
+void SaveContext::noteBeforeWriting()
+{
+    if (!noteSaveInProgress()) {
+        throw std::runtime_error(NoteNotWritten);
     }
 }
 
@@ -319,6 +329,9 @@ void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool co
             const std::vector<std::string> &absent = plan.absentByLabel[label];
             auto existing = m_recordByLabel.find(label);
             application::BackupRecord record;
+            if (existing != m_recordByLabel.end() && m_noteMissing) {
+                noteBeforeWriting();
+            }
             if (existing == m_recordByLabel.end()) {
                 // A label with only absent files still gets its record:
                 // backup() leaves an empty archive, and the absent lines
@@ -328,7 +341,7 @@ void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool co
                 m_recordByLabel[label] = record.id;
                 m_backups.push_back({pathToQString(pathFromUtf8(record.path).parent_path()),
                                      QString::fromStdString(record.id)});
-                noteSaveInProgress();
+                noteBeforeWriting();
             } else if (!files.empty()) {
                 record = archiveStore().addToArchive(existing->second, files);
             } else {
@@ -653,8 +666,11 @@ bool SaveContext::backupOnce(const std::string &file, const std::string &label)
         m_recordByLabel[label] = record.id;
         m_backups.push_back({pathToQString(pathFromUtf8(record.path).parent_path()),
                              QString::fromStdString(record.id)});
-        noteSaveInProgress();
+        noteBeforeWriting();
     } else {
+        if (m_noteMissing) {
+            noteBeforeWriting();
+        }
         record = archiveStore().addToArchive(existing->second, {file});
     }
     log().record(label + ": backed up " + pathToUtf8(pathFromUtf8(file).filename()) + " -> " + record.path);
