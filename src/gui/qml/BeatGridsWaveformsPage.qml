@@ -201,6 +201,9 @@ Page {
         }
     }
 
+    // What the rows of controls have to fit in (#616).
+    readonly property real columnWidth: root.width - 2 * Theme.pageMargin
+
     // Read, and an Engine library Seabass writes to.
     readonly property bool usable: root.controller.loaded && !root.controller.engineTooOld
     // What is ticked, and what to copy, can change: not while a batch is
@@ -529,83 +532,100 @@ Page {
 
                 // Helpers for the common selections, on the list shown: a
                 // line of their own under the controls, on the page's left
-                // line, apart from Stage.
-                RowLayout {
-                    id: selectButtons
-                    objectName: "selectButtons"
+                // line, apart from Stage. What is ticked goes below them
+                // where it gets too little room beside them (#616).
+                GridLayout {
+                    id: selectRow
+                    objectName: "selectRow"
+                    readonly property bool fits: root.columnWidth >= selectButtons.oneLineWidth
+                        + Math.min(summaryLabel.implicitWidth, Theme.scaled(160)) + Theme.rowSpacing
+                        + tickedPlaylistsLabel.implicitWidth + 2 * columnSpacing
                     Layout.fillWidth: true
                     visible: root.usable
-                    spacing: Theme.tightSpacing
-                    // Every row the list shows ticked, as the shown
-                    // playlist's box (or All tracks') ticks them; and every
-                    // tick taken off. Each is off where it would change
-                    // nothing, and while a batch is staged, as the row
-                    // boxes are.
-                    Button {
-                        objectName: "selectAllButton"
-                        flat: true
-                        // Its words on the page's left line.
-                        Layout.leftMargin: -leftPadding
-                        text: "Select All"
-                        // Asked again when the ticks move and when the
-                        // library is read again (playlistNames' signal),
-                        // which can change what can be ticked.
-                        enabled: root.ticksEnabled && root.controller.tickRevision >= 0
-                            && root.controller.playlistNames !== undefined
-                            && root.controller.tickablePlaylistTracks(root.controller.shownPlaylist) > 0
-                            && root.controller.playlistCheckState(root.controller.shownPlaylist) !== Qt.Checked
-                        ToolTip.visible: hovered
-                        ToolTip.text: root.controller.shownPlaylist.length > 0
-                            ? "Tick every track of this playlist" : "Tick every track"
-                        onClicked: root.controller.setPlaylistTicked(root.controller.shownPlaylist, true)
-                    }
-                    // The shown tracks of one kind, ticked, and the rest
-                    // of them unticked. Off until every shown track's
-                    // preview is in, and where it would change nothing.
-                    Button {
-                        objectName: "selectUneditedButton"
-                        flat: true
-                        text: "Select Unedited"
-                        enabled: root.ticksEnabled && root.controller.statesRevision >= 0
-                            && root.controller.tickRevision >= 0
-                            && root.controller.shownPlaylist !== undefined
-                            && root.controller.selectionCount("unedited") > 0
-                        ToolTip.visible: hovered
-                        ToolTip.text: "Select all but hand-edited (locked) tracks"
-                        onClicked: root.controller.selectOnly("unedited")
-                    }
-                    Button {
-                        objectName: "selectUnanalysedButton"
-                        flat: true
-                        text: "Select Unanalysed"
-                        enabled: root.ticksEnabled && root.controller.statesRevision >= 0
-                            && root.controller.tickRevision >= 0
-                            && root.controller.shownPlaylist !== undefined
-                            && root.controller.selectionCount("unanalysed") > 0
-                        ToolTip.visible: hovered
-                        ToolTip.text: "Select all tracks that have no beat grid or waveform on Engine"
-                        onClicked: root.controller.selectOnly("unanalysed")
-                    }
-                    Button {
-                        objectName: "selectNoneButton"
-                        flat: true
-                        text: "Select None"
-                        enabled: root.ticksEnabled && root.controller.tickedCount > 0
-                        ToolTip.visible: hovered
-                        ToolTip.text: "Untick every track, in every playlist"
-                        onClicked: root.controller.setPlaylistTicked("", false)
+                    columns: fits ? 3 : 1
+                    columnSpacing: Theme.tightSpacing
+                    rowSpacing: Theme.tightSpacing
+                    WrappingRow {
+                        id: selectButtons
+                        objectName: "selectButtons"
+                        // Flat, so that the first one's words, on each line,
+                        // are on the page's left line.
+                        Layout.leftMargin: -selectAllButton.leftPadding
+                        Layout.fillWidth: !selectRow.fits
+                        Layout.preferredWidth: oneLineWidth
+                        spacing: Theme.tightSpacing
+                        // Every row the list shows ticked, as the shown
+                        // playlist's box (or All tracks') ticks them; and every
+                        // tick taken off. Each is off where it would change
+                        // nothing, and while a batch is staged, as the row
+                        // boxes are.
+                        Button {
+                            id: selectAllButton
+                            objectName: "selectAllButton"
+                            flat: true
+                            text: "Select All"
+                            // Asked again when the ticks move and when the
+                            // library is read again (playlistNames' signal),
+                            // which can change what can be ticked.
+                            enabled: root.ticksEnabled && root.controller.tickRevision >= 0
+                                && root.controller.playlistNames !== undefined
+                                && root.controller.tickablePlaylistTracks(root.controller.shownPlaylist) > 0
+                                && root.controller.playlistCheckState(root.controller.shownPlaylist) !== Qt.Checked
+                            ToolTip.visible: hovered
+                            ToolTip.text: root.controller.shownPlaylist.length > 0
+                                ? "Tick every track of this playlist" : "Tick every track"
+                            onClicked: root.controller.setPlaylistTicked(root.controller.shownPlaylist, true)
+                        }
+                        // The shown tracks of one kind, ticked, and the rest
+                        // of them unticked. Off until every shown track's
+                        // preview is in, and where it would change nothing.
+                        Button {
+                            objectName: "selectUneditedButton"
+                            flat: true
+                            text: "Select Unedited"
+                            enabled: root.ticksEnabled && root.controller.statesRevision >= 0
+                                && root.controller.tickRevision >= 0
+                                && root.controller.shownPlaylist !== undefined
+                                && root.controller.selectionCount("unedited") > 0
+                            ToolTip.visible: hovered
+                            ToolTip.text: "Select all but hand-edited (locked) tracks"
+                            onClicked: root.controller.selectOnly("unedited")
+                        }
+                        Button {
+                            objectName: "selectUnanalysedButton"
+                            flat: true
+                            text: "Select Unanalysed"
+                            enabled: root.ticksEnabled && root.controller.statesRevision >= 0
+                                && root.controller.tickRevision >= 0
+                                && root.controller.shownPlaylist !== undefined
+                                && root.controller.selectionCount("unanalysed") > 0
+                            ToolTip.visible: hovered
+                            ToolTip.text: "Select all tracks that have no beat grid or waveform on Engine"
+                            onClicked: root.controller.selectOnly("unanalysed")
+                        }
+                        Button {
+                            objectName: "selectNoneButton"
+                            flat: true
+                            text: "Select None"
+                            enabled: root.ticksEnabled && root.controller.tickedCount > 0
+                            ToolTip.visible: hovered
+                            ToolTip.text: "Untick every track, in every playlist"
+                            onClicked: root.controller.setPlaylistTicked("", false)
+                        }
                     }
                     // What the ticked tracks would get, on the helpers' line
                     // rather than a line of its own: one line, the whole of
-                    // it on hover.
+                    // it on hover. Below them it says the whole of it.
                     Label {
                         textFormat: Text.PlainText
                         id: summaryLabel
                         objectName: "summaryLabel"
                         Layout.fillWidth: true
-                        Layout.leftMargin: Theme.rowSpacing
-                        horizontalAlignment: Text.AlignRight
-                        elide: Text.ElideRight
+                        Layout.leftMargin: selectRow.fits ? Theme.rowSpacing : 0
+                        visible: selectRow.fits || text.length > 0
+                        horizontalAlignment: selectRow.fits ? Text.AlignRight : Text.AlignLeft
+                        elide: selectRow.fits ? Text.ElideRight : Text.ElideNone
+                        wrapMode: selectRow.fits ? Text.NoWrap : Text.WordWrap
                         color: Theme.textMuted
                         text: root.controller.summaryText
                         ToolTip.visible: summaryHover.hovered && truncated
@@ -620,6 +640,8 @@ Page {
                         textFormat: Text.PlainText
                         id: tickedPlaylistsLabel
                         objectName: "tickedPlaylistsLabel"
+                        Layout.fillWidth: !selectRow.fits
+                        wrapMode: selectRow.fits ? Text.NoWrap : Text.WordWrap
                         visible: text.length > 0
                         color: Theme.textMuted
                         font.pointSize: Theme.fontSmall
@@ -628,7 +650,8 @@ Page {
                 }
 
                 // Why ticked tracks are left alone, and the save's state.
-                RowLayout {
+                GridLayout {
+                    id: summaryRow
                     objectName: "summaryRow"
                     Layout.fillWidth: true
                     // Gone, spacing and all, when everything in it has
@@ -636,8 +659,13 @@ Page {
                     // (Their own conditions, not their `visible`: that is
                     // false while this row is hidden, and it would stay so.)
                     visible: root.usable && ((leftAloneLabel.text.length > 0 && headerCollapse.progress < 1) || root.staged
-                        || (editHost.session !== null && editHost.session.canUndo === true))
-                    spacing: Theme.rowSpacing
+                        || undoOffered)
+                    readonly property bool undoOffered: editHost.session !== null && editHost.session.canUndo === true
+                    // Below the reasons where those get too little room (#616).
+                    readonly property bool fits: root.columnWidth >= Theme.scaled(200) + columnSpacing + saveState.oneLineWidth
+                    columns: fits ? 2 : 1
+                    columnSpacing: Theme.rowSpacing
+                    rowSpacing: Theme.tightSpacing
                     ColumnLayout {
                         Layout.fillWidth: true
                         Layout.alignment: Qt.AlignVCenter
@@ -659,22 +687,31 @@ Page {
                             text: root.controller.leftAloneText
                         }
                     }
-                    Label {
-                        textFormat: Text.PlainText
-                        objectName: "stagedNote"
-                        visible: root.staged
-                        text: "staged, not saved yet"
-                        color: Theme.warnText
-                    }
-                    Button {
-                        id: undoLastSaveButton
-                        objectName: "undoLastSaveButton"
-                        text: "Undo Last Save"
-                        visible: editHost.session !== null && editHost.session.canUndo === true
-                        enabled: !editHost.writing && !editHost.dirty
-                        ToolTip.visible: hovered
-                        ToolTip.text: "Revert the last save: restores every file it touched to what it was before"
-                        onClicked: editHost.session.undoLastSave()
+                    WrappingRow {
+                        id: saveState
+                        visible: root.staged || summaryRow.undoOffered
+                        Layout.fillWidth: !summaryRow.fits
+                        Layout.preferredWidth: oneLineWidth
+                        Label {
+                            textFormat: Text.PlainText
+                            objectName: "stagedNote"
+                            height: saveState.lineHeight
+                            verticalAlignment: Text.AlignVCenter
+                            visible: root.staged
+                            text: "staged, not saved yet"
+                            color: Theme.warnText
+                        }
+                        Button {
+                            id: undoLastSaveButton
+                            objectName: "undoLastSaveButton"
+                            height: saveState.lineHeight
+                            text: "Undo Last Save"
+                            visible: summaryRow.undoOffered
+                            enabled: !editHost.writing && !editHost.dirty
+                            ToolTip.visible: hovered
+                            ToolTip.text: "Revert the last save: restores every file it touched to what it was before"
+                            onClicked: editHost.session.undoLastSave()
+                        }
                     }
                 }
 

@@ -6,6 +6,7 @@ import QtQuick
 import QtQuick.Controls
 import QtTest
 import SeabassGui
+import "NarrowWindow.js" as NarrowWindow
 import "PixelScale.js" as PixelScale
 import "WheelStep.js" as WheelStep
 
@@ -2091,6 +2092,48 @@ TestCase {
         const stageNarrow = findChild(o.page.header, "stageButton");
         compare(stageNarrow.mapToItem(o.page, stageNarrow.width, 0).x, o.page.width - Theme.pageMargin,
                 "Stage ends on the page's right line");
+    }
+
+    // #616: in a narrow window the helpers go onto more lines and what is
+    // ticked below them, all of it inside the page. One page for all the
+    // widths: each stick costs seconds.
+    function test_theControlsFitANarrowWindow() {
+        const o = openOn(t73());
+        clickPlaylistBox(o.page, "T73 Renamed");
+        clickPlaylistBox(o.page, "T73 Folder/T73 New");
+        closePicker(o.page);
+        waitSettled(o.c);
+        const ticked = ["introLabel", "gridsCheckBox", "waveformsCheckBox", "overwriteCheckBox", "playlistPicker",
+                        "stageButton", "selectAllButton", "selectUneditedButton", "selectUnanalysedButton",
+                        "selectNoneButton", "summaryLabel", "tickedPlaylistsLabel"];
+        const row = findChild(o.page.header, "selectRow");
+        for (const staged of [false, true]) {
+            const names = staged ? ticked.concat(["stagedNote"]) : ticked;
+            if (staged) {
+                clickOn(findChild(o.page, "stageButton"));
+                verify(o.c.stagedCount > 0);
+            }
+            for (const data of NarrowWindow.windows()) {
+                const when = data.tag + (staged ? ", staged" : "");
+                NarrowWindow.show(testCase, o.page, SystemFontMetrics, data);
+                compare(NarrowWindow.settledProblems(testCase, o.page, names, Theme.pageMargin,
+                                                     row.fits ? ["summaryLabel"] : []), "", when);
+                if (data.width < 620) {
+                    compare(row.fits, false, when + ": what is ticked is below the helpers");
+                }
+                if (!row.fits) {
+                    const all = findChild(o.page.header, "selectAllButton");
+                    compare(all.mapToItem(o.page, all.leftPadding, 0).x, Theme.pageMargin, when + ": Select All's words");
+                    for (const name of ["summaryLabel", "tickedPlaylistsLabel"]) {
+                        compare(findChild(o.page.header, name).mapToItem(o.page, 0, 0).x, Theme.pageMargin, when + ": " + name);
+                    }
+                }
+                if (data.width < 620 && screenshotDir) {
+                    grabImage(o.page).save(screenshotDir + "/BeatGridsWaveformsPage-narrow-" + data.width
+                                           + (data.points > 0 ? "-large" : "") + (staged ? "-staged" : "") + ".png");
+                }
+            }
+        }
     }
 
     // The grey notes in the header say rather than offer: scrolling the
