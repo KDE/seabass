@@ -1,0 +1,475 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// #562: a playlist renamed or moved in Seabass, and then an export from
+// rekordbox, whose own collection still has it as it was. The record notes
+// where rekordbox had it, so a Sync does not take the old name for a rename
+// made in rekordbox. Through a Seabass save, exports and Syncs, each planned
+// and recorded as the page does it, over a small model of Engine.
+
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+
+#include <algorithm>
+#include <cassert>
+#include <cstdint>
+#include <iostream>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "domain/engine_update_planning.hpp"
+#include "domain/playlists_renamed_here.hpp"
+#include "domain/rekordbox_baseline.hpp"
+#include "domain/track.hpp"
+
+using namespace seabass::domain;
+
+namespace
+{
+
+int failed = 0;
+
+void expect(bool ok, const std::string &what)
+{
+    if (!ok) {
+        std::cerr << "FAIL #562: " << what << "\n";
+        ++failed;
+    }
+}
+
+struct List
+{
+    std::uint32_t id;
+    std::uint32_t parent;
+    std::string title;
+    std::vector<std::string> members;
+    bool folder = false;
+};
+using Lists = std::vector<List>;
+
+const List *find(const Lists &lists, std::uint32_t id)
+{
+    const auto at = std::find_if(lists.begin(), lists.end(), [&](const List &list) { return list.id == id; });
+    return at == lists.end() ? nullptr : &*at;
+}
+
+std::vector<std::string> titlesOf(const Lists &lists, const List &list)
+{
+    const List *parent = find(lists, list.parent);
+    std::vector<std::string> titles = parent ? titlesOf(lists, *parent) : std::vector<std::string>();
+    titles.push_back(list.title);
+    return titles;
+}
+
+std::string joined(const std::vector<std::string> &titles)
+{
+    std::string path;
+    for (const auto &title : titles) {
+        path += (path.empty() ? "" : "/") + title;
+    }
+    return path;
+}
+
+struct Node
+{
+    bool folder = false;
+    std::vector<std::string> members;
+
+    bool operator==(const Node &) const = default;
+};
+using Engine = std::map<std::string, Node>;  // by path; no title here holds a "/"
+
+Engine engineOf(const Lists &lists)
+{
+    Engine out;
+    for (const List &list : lists) {
+        out[joined(titlesOf(lists, list))] = {list.folder, list.members};
+    }
+    return out;
+}
+
+const std::string Root = "/stick/";
+const std::vector<std::string> AllTracks = {"a.mp3", "b.mp3", "c.mp3", "d.mp3", "e.mp3", "f.mp3"};
+
+std::string relativeOf(const std::string &path)
+{
+    return path.starts_with(Root) ? path.substr(Root.size()) : path;
+}
+
+std::string keyOf(const std::string &path)
+{
+    return path;
+}
+
+std::vector<Track> tracks(const std::string &format)
+{
+    std::vector<Track> out;
+    for (std::size_t i = 0; i < AllTracks.size(); ++i) {
+        Track track;
+        track.format = format;
+        track.sourceId = std::to_string(i + 1);
+        track.filePath = Root + AllTracks[i];
+        track.filename = AllTracks[i];
+        track.title = AllTracks[i];
+        track.artist = "Artist";
+        track.durationSeconds = 200.0;
+        track.fileSizeBytes = 1000;
+        out.push_back(track);
+    }
+    return out;
+}
+
+void putIn(std::vector<Track> &tracks, const std::vector<std::string> &members, const std::string &path, std::uint32_t id)
+{
+    for (std::size_t at = 0; at < members.size(); ++at) {
+        for (Track &track : tracks) {
+            if (track.filename == members[at]) {
+                PlaylistMembership membership;
+                membership.name = path;
+                membership.position = static_cast<int>(at);
+                membership.playlistId = id;
+                track.playlists.push_back(membership);
+            }
+        }
+    }
+}
+
+struct Export
+{
+    std::vector<Track> tracks;
+    std::vector<PlaylistInfo> playlists;
+};
+
+Export exportOf(const Lists &lists)
+{
+    Export out{tracks("rekordbox"), {}};
+    for (const List &list : lists) {
+        PlaylistInfo info;
+        info.titles = titlesOf(lists, list);
+        info.path = joined(info.titles);
+        info.name = list.title;
+        info.folder = list.folder;
+        info.id = list.id;
+        info.parentId = list.parent;
+        out.playlists.push_back(info);
+        putIn(out.tracks, list.members, info.path, list.id);
+    }
+    return out;
+}
+
+RekordboxBaseline read(const Lists &lists, std::uint64_t sequence)
+{
+    const Export from = exportOf(lists);
+    RekordboxBaseline out = baselineFrom(from.tracks, from.playlists, sequence, relativeOf, keyOf);
+    out.marksOwnAdditions = true;
+    return out;
+}
+
+EngineUpdateProposal planOf(const Lists &rekordbox, const Engine &engine, const RekordboxBaseline &record,
+                            std::uint64_t sequence)
+{
+    EngineUpdateInput in;
+    const Export from = exportOf(rekordbox);
+    in.rekordbox = from.tracks;
+    in.rekordboxPlaylists = from.playlists;
+    in.engine = tracks("engine");
+    std::int64_t id = 100;
+    for (const auto &[path, node] : engine) {
+        EnginePlaylistInfo info;
+        info.path = path;
+        info.folder = node.folder;
+        info.id = ++id;
+        for (std::size_t from = 0; from <= path.size();) {
+            const std::size_t to = std::min(path.find('/', from), path.size());
+            info.titles.push_back(path.substr(from, to - from));
+            from = to + 1;
+        }
+        info.hasChildren = std::any_of(engine.begin(), engine.end(),
+                                       [&](const auto &other) { return other.first.starts_with(path + "/"); });
+        in.enginePlaylists.push_back(info);
+        putIn(in.engine, node.members, path, static_cast<std::uint32_t>(info.id));
+    }
+    in.baseline = record;
+    in.currentSequence = sequence;
+    in.stickRelativeOf = relativeOf;
+    in.pathKeyOf = keyOf;
+    in.fileExists = [](const std::string &) { return true; };
+    return EngineUpdatePlanner::plan(in);
+}
+
+// A save of Seabass's own that made `after` of `before` in both libraries.
+void save(RekordboxBaseline &record, const Lists &before, const Lists &after, std::uint64_t sequence)
+{
+    const RekordboxBaseline was = read(before, sequence);
+    const RekordboxBaseline now = read(after, sequence + 1);
+    EngineAfterSave engine;
+    for (const auto &track : now.tracks) {
+        engine.tracks[track.pathKey] = {track.rating, track.comment, 1};
+    }
+    for (const auto &playlist : now.playlists) {
+        const BaselinePlaylist *there = was.findPlaylistByPath(playlist.path);
+        engine.playlists[playlist.path] = {playlist.folder, 1, playlist.members, {}, !there || there->id != playlist.id};
+    }
+    adoptAgreed(record, was, now, engine);
+    record.pdbSequence = sequence + 1;
+}
+
+struct Written
+{
+    std::set<std::string> offered;
+    std::set<std::string> applied;
+};
+
+// The rows ticked by default, on Engine: as the page saves them.
+Written applyTicked(const EngineUpdateProposal &p, Engine &engine)
+{
+    Written out;
+    out.offered.insert(p.declinedSuppressed.begin(), p.declinedSuppressed.end());
+    std::set<std::string> open;
+    const auto look = [&](const auto &rows) {
+        for (const auto &row : rows) {
+            out.offered.insert(row.header.key);
+            if (row.header.conflict || !row.header.checkedByDefault) {
+                open.insert(row.header.key);
+            }
+        }
+    };
+    look(p.playlistsToCreate);
+    look(p.playlistsToRename);
+    look(p.membership);
+    look(p.playlistsToDelete);
+    look(p.conflicts);
+    look(p.engineOwnKept);
+    for (const auto &conflict : p.conflicts) {
+        out.offered.insert(conflict.heldWhileOpen.begin(), conflict.heldWhileOpen.end());
+    }
+    const auto each = [&](const auto &rows, const auto &write) {
+        for (const auto &row : rows) {
+            const auto &deps = row.header.dependsOn;
+            if (open.contains(row.header.key)
+                || std::any_of(deps.begin(), deps.end(), [&](const auto &dep) { return open.contains(dep); })) {
+                continue;
+            }
+            write(row);
+            out.applied.insert(row.header.key);
+        }
+    };
+    each(p.playlistsToRename, [&](const PlaylistRename &rename) {
+        assert(engine.contains(rename.fromPath) && !engine.contains(rename.toPath));
+        Engine moved;
+        for (const auto &[path, node] : engine) {
+            const bool with = path == rename.fromPath || path.starts_with(rename.fromPath + "/");
+            moved[with ? rename.toPath + path.substr(rename.fromPath.size()) : path] = node;
+        }
+        engine = moved;
+    });
+    each(p.playlistsToCreate, [&](const PlaylistCreate &create) {
+        expect(!engine.contains(create.path), "created twice: " + create.path);
+        engine[create.path] = {create.folder, {}};
+    });
+    each(p.membership, [&](const MembershipEdit &edit) {
+        assert(engine.contains(edit.playlistPath));
+        auto &members = engine[edit.playlistPath].members;
+        if (edit.kind == MembershipEdit::Kind::Remove) {
+            std::erase(members, edit.pathKey);
+        }
+    });
+    each(p.membership, [&](const MembershipEdit &edit) {
+        auto &members = engine[edit.playlistPath].members;
+        if (edit.kind == MembershipEdit::Kind::Add) {
+            const auto after = std::find(members.begin(), members.end(), edit.afterPathKey);
+            members.insert(after == members.end() ? members.begin() : after + 1, edit.pathKey);
+        }
+    });
+    each(p.playlistsToDelete, [&](const PlaylistDelete &del) {
+        std::erase_if(engine, [&](const auto &entry) {
+            return entry.first == del.path || entry.first.starts_with(del.path + "/");
+        });
+    });
+    return out;
+}
+
+// One Sync with nothing answered: planned, saved, recorded.
+EngineUpdateProposal sync(RekordboxBaseline &record, const Lists &rekordbox, Engine &engine, std::uint64_t sequence)
+{
+    const EngineUpdateProposal p = planOf(rekordbox, engine, record, sequence);
+    std::map<std::string, std::set<std::string>> had;
+    for (const auto &[path, node] : engine) {
+        had[path].insert(node.members.begin(), node.members.end());
+    }
+    const Written written = applyTicked(p, engine);
+    const Export from = exportOf(rekordbox);
+    RekordboxBaseline next = nextBaseline(&record, from.tracks, from.playlists, sequence, written.offered, written.applied,
+                                          {}, relativeOf, keyOf);
+    settleItemOrigins(next, &record, written.applied, written.offered, &had);
+    record = next;
+    return p;
+}
+
+std::string pathIn(const RekordboxBaseline &record, std::uint32_t id)
+{
+    const BaselinePlaylist *playlist = record.findPlaylist(id);
+    return playlist ? playlist->path : "(none)";
+}
+
+std::string noted(const RekordboxBaseline &record, std::uint32_t id)
+{
+    const auto note = renamedHere(record, id);
+    return note ? std::to_string(note->was.parentId) + " " + note->was.title : "(none)";
+}
+
+bool ticksARename(const EngineUpdateProposal &p)
+{
+    return std::any_of(p.playlistsToRename.begin(), p.playlistsToRename.end(),
+                       [](const PlaylistRename &rename) { return rename.header.checkedByDefault; });
+}
+
+const Lists Old = {{12, 0, "Old", {"a.mp3", "b.mp3"}}, {20, 0, "Folder", {}, true}, {21, 20, "Inside", {"c.mp3"}}};
+
+Lists with(Lists lists, std::uint32_t id, std::uint32_t parent, const std::string &title)
+{
+    for (List &list : lists) {
+        if (list.id == id) {
+            list.parent = parent;
+            list.title = title;
+        }
+    }
+    return lists;
+}
+
+void testTheNote()
+{
+    RekordboxBaseline record = read(Old, 10);
+    const Lists renamed = with(Old, 12, 0, "New");
+    save(record, Old, renamed, 10);
+    expect(pathIn(record, 12) == "New" && noted(record, 12) == "0 Old", "a rename is noted: " + noted(record, 12));
+
+    // Renamed again: what rekordbox has is still the first one.
+    const Lists again = with(Old, 12, 0, "Newer");
+    save(record, renamed, again, 11);
+    expect(noted(record, 12) == "0 Old", "renamed twice, the first name: " + noted(record, 12));
+    // A save about something else leaves it.
+    Lists more = again;
+    more.push_back({30, 0, "Another", {"d.mp3"}});
+    save(record, again, more, 12);
+    expect(noted(record, 12) == "0 Old", "after another save: " + noted(record, 12));
+    // And back to what rekordbox has.
+    save(record, more, with(more, 12, 0, "Old"), 13);
+    expect(noted(record, 12) == "(none)", "renamed back: " + noted(record, 12));
+
+    // Engine's alone renamed back, over an export with the old name.
+    record = read(Old, 10);
+    save(record, Old, renamed, 10);
+    save(record, Old, Old, 20);
+    expect(pathIn(record, 12) == "Old" && noted(record, 12) == "(none)", "Engine's back too: " + noted(record, 12));
+
+    record = read(Old, 10);
+    save(record, Old, with(Old, 20, 0, "Crate"), 10);
+    expect(noted(record, 20) == "0 Folder" && noted(record, 21) == "(none)",
+           "a folder's rename is its own: " + noted(record, 20) + ", " + noted(record, 21));
+    record = read(Old, 10);
+    save(record, Old, with(Old, 12, 20, "Old"), 10);
+    expect(noted(record, 12) == "0 Old" && pathIn(record, 12) == "Folder/Old", "a move is noted: " + noted(record, 12));
+
+    // Deleted in Seabass: gone with it.
+    save(record, with(Old, 12, 20, "Old"), {Old[1], Old[2]}, 11);
+    expect(noted(record, 12) == "(none)" && record.declined.empty(), "deleted: " + noted(record, 12));
+}
+
+// Seabass 1.0.7 and older have no notes. Their reader takes a declined line of a key and a
+// text that are not empty; the planner looks a decline up under an item's own
+// key, and what says who made what is taken for nothing where the key
+// after "seabass:" names no item. A copy of those rules.
+void testOlderSeabassSkipsTheNote()
+{
+    RekordboxBaseline record = read(Old, 10);
+    save(record, Old, with(Old, 12, 0, "New"), 10);
+    expect(record.declined.size() == 1, "one line");
+    for (const auto &[key, text] : record.declined) {
+        expect(!key.empty() && !text.empty(), "the line has a key and a text");
+        expect(!parseItemKey(key), "the key is no item's: " + key);
+        expect(key.starts_with("seabass:") && !parseItemKey(key.substr(8)), "nor after its head: " + key);
+        expect(isItemOriginKey(key), "it is no answer: " + key);
+    }
+}
+
+void testNothingTicked()
+{
+    RekordboxBaseline record = read(Old, 10);
+    const Lists renamed = with(Old, 12, 0, "New");
+    save(record, Old, renamed, 10);
+    Engine engine = engineOf(renamed);
+
+    // Before rekordbox exports again export.pdb has Seabass's own name: that
+    // is no word from rekordbox.
+    sync(record, renamed, engine, 11);
+    expect(noted(record, 12) == "0 Old", "a Sync of what Seabass wrote: " + noted(record, 12));
+
+    // The export brings the old name back.
+    for (int round = 1; round <= 2; ++round) {
+        const auto p = sync(record, Old, engine, 20 + round);
+        const std::string at = ", Sync " + std::to_string(round);
+        expect(!ticksARename(p), "the old name is not ticked" + at);
+        expect(engine.contains("New") && !engine.contains("Old"), "Engine keeps the new name" + at);
+        expect(pathIn(record, 12) == "New" && noted(record, 12) == "0 Old",
+               "so does the record" + at + ": " + pathIn(record, 12) + ", " + noted(record, 12));
+    }
+
+    // Renamed in rekordbox too: both names agree, and the note is done with.
+    sync(record, renamed, engine, 30);
+    expect(noted(record, 12) == "(none)", "one name in both: " + noted(record, 12));
+
+    // rekordbox has a third name: a rename made there, offered and ticked.
+    record = read(Old, 10);
+    save(record, Old, renamed, 10);
+    const auto third = sync(record, with(Old, 12, 0, "Third"), engine, 20);
+    expect(ticksARename(third) && engine.contains("Third") && !engine.contains("New"), "a third name is taken");
+    expect(noted(record, 12) == "(none)" && pathIn(record, 12) == "Third", "and recorded: " + noted(record, 12));
+}
+
+void testFolder()
+{
+    RekordboxBaseline record = read(Old, 10);
+    const Lists renamed = with(Old, 20, 0, "Crate");
+    save(record, Old, renamed, 10);
+    Engine engine = engineOf(renamed);
+    for (std::uint64_t sequence : {20, 21}) {
+        const auto p = sync(record, Old, engine, sequence);
+        expect(!ticksARename(p) && engine == engineOf(renamed), "a folder's old name is not ticked");
+        expect(pathIn(record, 20) == "Crate" && pathIn(record, 21) == "Crate/Inside",
+               "what is in the folder is recorded in it: " + pathIn(record, 21));
+    }
+}
+
+// Moved into a folder that rekordbox then deleted: asked, not ticked.
+void testNoPlaceForIt()
+{
+    const Lists moved = with(Old, 12, 20, "Old");
+    RekordboxBaseline record = read(Old, 10);
+    save(record, Old, moved, 10);
+    const auto p = planOf({Old[0]}, engineOf(moved), record, 20);
+    const auto asked = std::find_if(p.conflicts.begin(), p.conflicts.end(),
+                                    [](const EngineUpdateConflict &c) { return c.header.key == "playlist:12"; });
+    expect(p.playlistsToRename.empty(), "no rename row");
+    expect(asked != p.conflicts.end() && !asked->rekordboxSide.empty() && !asked->engineSide.empty()
+               && asked->rekordboxChoice.size() == 1 && !asked->header.checkedByDefault,
+           "a move back is asked");
+}
+
+}  // namespace
+
+int main()
+{
+    testTheNote();
+    testOlderSeabassSkipsTheNote();
+    testNothingTicked();
+    testFolder();
+    testNoPlaceForIt();
+    assert(failed == 0);
+    std::cout << "playlists_renamed_here OK\n";
+    return 0;
+}
