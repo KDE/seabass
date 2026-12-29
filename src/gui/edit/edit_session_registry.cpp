@@ -16,6 +16,7 @@
 #include <set>
 
 #include "application/path_key.hpp"
+#include "gui/future_result.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/media_controller.hpp"
 #include "gui/qt_path.hpp"
@@ -696,7 +697,7 @@ void EditSessionRegistry::compareReturnedStick(const QString &libraryId)
     auto *watcher = new QFutureWatcher<StickChange>(this);
     connect(watcher, &QFutureWatcher<StickChange>::finished, this, [this, watcher, libraryId, root, comparison, repaired] {
         watcher->deleteLater();
-        const StickChange change = watcher->result();
+        const StickChange change = takeResult(*watcher);
         if (change.any() && m_comparison[libraryId] == comparison) {
             reportChangedStick(libraryId, QString::fromStdString(root), change, repaired);
         }
