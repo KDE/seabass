@@ -1139,5 +1139,54 @@ int main()
         std::cout << "case analysis files (cues that may be newer than their library are asked about) OK\n";
     }
 
+    // A library of the stick did not read (#647): only what the backup lacks
+    // is taken. Stored are A and C, C of Engine's; rekordbox alone has A and a
+    // new B, as many and later.
+    {
+        Track stored = storedTrack("Zwielicht");
+        stored.cues = {hotCue(1, 1000.0), hotCue(3, 90000.0)};
+        stored.rating = 5;
+        stored.comment = "peak time";
+        stored.playCount = 7;
+        stored.genre = "Techno";
+        stored.playlists = {{"Warmup", 1}, {"Engine Warmup", 1}};
+        Track stick = stickTrack("Zwielicht");
+        stick.cues = {hotCue(1, 1000.0), hotCue(2, 40000.0)};
+        stick.rating = 1;
+        stick.comment = "Engine's";
+        stick.playCount = 9;
+        stick.genre = "House";
+        stick.playlists = {{"Warmup", 1}};
+        const auto planned = [](const Track &one, const Track &with, bool unread, std::int64_t at = StickWrittenRecently) {
+            Track taken = one;
+            if (unread) {
+                leaveWhatTheBackupHas(taken, with);
+            }
+            return planMetadataBackup({taken}, {with}, at, {}, {}, {}, {}, unread);
+        };
+        const MetadataBackupProposal read = only(planned(stick, stored, false));
+        assert(read.cuesOffered && read.ratingOffered && read.commentOffered && read.genreOffered && read.playCountOffered
+               && read.playlistsOffered && "all read: the later one wins");
+        assert(planned(stick, stored, true).proposals.empty() && "one unread: nothing of the backup's is replaced");
+        // Nor offered for the person to decide, where the dates do not tell (#658).
+        assert(only(planned(stick, stored, false, 0)).replaced.orderUnknown);
+        assert(planned(stick, stored, true, 0).proposals.empty() && planned(stick, stored, true, StoredAt).proposals.empty());
+
+        Track more = stick;
+        more.cues.push_back(hotCue(4, 120000.0));
+        assert(planned(more, stored, true).proposals.empty() && "nor by more cues that lack one of the backup's");
+        more.cues.push_back(hotCue(3, 90000.0));
+        const MetadataBackupProposal all = only(planned(more, stored, true));
+        assert(all.cuesOffered && !all.ratingOffered && !all.commentOffered && !all.genreOffered && !all.playCountOffered
+               && !all.playlistsOffered && all.stickTrack.cues.size() == 4 && "cues with all of the backup's among them are taken");
+        stored.cues[1].comment = "Drop";
+        assert(planned(more, stored, true).proposals.empty() && "but not where one loses its name");
+
+        const MetadataBackupProposal gaps = only(planned(stick, storedTrack("Zwielicht"), true));
+        assert(gaps.cuesOffered && gaps.ratingOffered && gaps.commentOffered && gaps.genreOffered && gaps.playCountOffered
+               && !gaps.playlistsOffered && "what the backup lacks is filled");
+        std::cout << "case unread library (only what the backup lacks is taken) OK\n";
+    }
+
     return 0;
 }

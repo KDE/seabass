@@ -1156,6 +1156,14 @@ ArtworkIntake intakeArtwork(const std::string &sourcePath, const fs::path &artwo
     return intake;
 }
 
+// For MetadataSource::libraryUnread: another track of each key may be there.
+void countOneMore(std::map<std::string, int> &countByKey)
+{
+    for (auto &[key, count] : countByKey) {
+        ++count;
+    }
+}
+
 }  // namespace
 
 std::uint64_t MetadataStore::artworkBytesOnDisk() const
@@ -1303,6 +1311,10 @@ std::vector<std::int64_t> MetadataStore::rowIdsFor(const std::vector<Track> &tra
             countByFallbackKey[key]++;
         }
     }
+    if (source.libraryUnread) {
+        countOneMore(countByMatchKey);
+        countOneMore(countByFallbackKey);
+    }
     std::vector<std::int64_t> ids(tracks.size(), 0);
     for (std::size_t i = 0; i < tracks.size(); ++i) {
         const Track &track = tracks[i];
@@ -1383,6 +1395,10 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
         if (const std::string key = filenameMatchKey(incoming); !key.empty()) {
             batchCountByFallbackKey[key]++;
         }
+    }
+    if (source.libraryUnread) {
+        countOneMore(batchCountByMatchKey);
+        countOneMore(batchCountByFallbackKey);
     }
 
     for (std::size_t i = 0; i < tracks.size(); ++i) {

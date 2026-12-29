@@ -198,20 +198,35 @@ MetadataBackupScanResult runScanTask(QString libraryPath, QString strongId, std:
         MetadataSource source;
         source.stickRoot = pathFromQString(libraryPath).parent_path();
         source.wholeStick = stickTracks;
+        source.libraryUnread = !read.failed.empty();
         const std::vector<std::int64_t> rowIds = store.rowIdsFor(stickTracks, source);
         std::vector<std::string> storeRows;
         storeRows.reserve(rowIds.size());
         for (const std::int64_t id : rowIds) {
             storeRows.push_back(id == 0 ? std::string() : std::to_string(id));
         }
+        // What only the unread library has would look changed or gone, and
+        // the save takes these tracks from the plan (#647).
+        std::vector<domain::Track> planned = stickTracks;
+        if (!read.failed.empty()) {
+            std::map<std::string, const domain::Track *> storedById;
+            for (const domain::Track &stored : storedTracks) {
+                storedById.emplace(stored.sourceId, &stored);
+            }
+            for (std::size_t i = 0; i < planned.size(); ++i) {
+                if (const auto stored = storedById.find(storeRows[i]); stored != storedById.end()) {
+                    domain::leaveWhatTheBackupHas(planned[i], *stored->second);
+                }
+            }
+        }
         const std::int64_t libraryAt = catalogsLastModified(libraryPath.toStdString());
         result.plan = domain::planMetadataBackup(
-            stickTracks, storedTracks, libraryAt, origins, storeRows,
+            planned, storedTracks, libraryAt, origins, storeRows,
             [](std::string_view a, std::string_view b) { return application::sameGenre(a, b); },
             [&](const std::string &analysisFile) {
                 return infrastructure::local::cuesMayBeLaterThan(libraryAt, source.stickRoot / "PIONEER", analysisFile);
             },
-            !read.enginePlaylistsUnread.empty());
+            !read.failed.empty() || !read.enginePlaylistsUnread.empty());
         result.plan.cuesAtAGuess = std::move(cuesAtAGuess);
         // Kept for the save: store() asks how many tracks on the stick
         // share a key, which is not something the ticked ones can answer.
@@ -295,7 +310,7 @@ MetadataBackupScanResult runScanTask(QString libraryPath, QString strongId, std:
 // catalogs the cache still has to read (none, as a rule) plus the store
 // itself. The result carries the bar for the re-read to continue.
 MetadataBackupTaskResult runStoreTask(std::vector<domain::Track> tracks, std::vector<domain::ReplacedValues> replacesAsShown,
-                                       std::vector<domain::Track> wholeStick,
+                                       std::vector<domain::Track> wholeStick, bool libraryUnread,
                                        std::vector<domain::Track> analysisScope, QString libraryPath, QString libraryId, QString stickLabel,
                                        QString strongId, infrastructure::local::AnalysisBackupOptions analysisOptions,
                                        bool analysesOfScope, std::shared_ptr<QtProgressReporter> reporter,
@@ -330,6 +345,7 @@ MetadataBackupTaskResult runStoreTask(std::vector<domain::Track> tracks, std::ve
         // stick offers.
         source.catalogModifiedAt = catalogsLastModified(libraryPath.toStdString());
         source.wholeStick = std::move(wholeStick);
+        source.libraryUnread = libraryUnread;
         source.replacesAsShown = std::move(replacesAsShown);
 
         MetadataStore store;
@@ -1127,12 +1143,13 @@ void MetadataBackupController::startRecount(bool on)
     setCurrentPhase(QStringLiteral("Comparing beat grids and waveforms"));
     m_recount.start(
         m_sourceLibraryPath + (on ? QStringLiteral("\non") : QStringLiteral("\noff")), stickRootOf(m_sourceLibraryPath),
-        [tracks = m_stickTracks, libraryPath = m_sourceLibraryPath,
+        [tracks = m_stickTracks, libraryPath = m_sourceLibraryPath, libraryUnread = !m_catalogsUnreadable.isEmpty(),
          options = stickAnalysisOptions()](application::CancellationToken cancel) mutable {
             options.countOnly = true;
             MetadataSource source;
             source.stickRoot = pathFromQString(libraryPath).parent_path();
             source.wholeStick = tracks;
+            source.libraryUnread = libraryUnread;
             MetadataStore store;
             application::NullProgressReporter quiet;
             return infrastructure::local::backUpAnalyses(store, tracks, store.rowIdsFor(tracks, source),
@@ -1226,6 +1243,15 @@ void MetadataBackupController::onScanFinished(MetadataBackupScanResult &&result)
                                        QStringLiteral("this stick's"),
                                        QStringLiteral("The backup keeps the playlists it has, and everything else is backed "
                                                       "up as usual."));
+    // The page names it, and this says what it means.
+    if (!m_catalogsUnreadable.isEmpty()) {
+        m_playlistsUnreadNote = QStringLiteral(
+            "Because not every library on this stick could be read, this backup only adds what the backup does not have "
+            "yet. No playlists are backed up this time, and the playlists, cues, genres, ratings, comments and play counts "
+            "already in the backup stay as they are. If another program was using the library just now, wait until it is "
+            "done and pick the stick again. If it still cannot be read then, that library is damaged: restore the stick "
+            "from a backup, or export to it again.");
+    }
     m_scanCancelled = false;
     m_storedTrackCount = result.storedTrackCount;
     m_tracksSeen = result.plan.tracksSeen;
@@ -1435,14 +1461,14 @@ void MetadataBackupController::beginSave()
     // Awake for the whole backup: see SleepInhibitor.
     auto keepAwake = SleepInhibitor::hold(QStringLiteral("Backing up metadata to this computer"));
     m_saveWatcher.setFuture(QtConcurrent::run(
-        [keepAwake, readMark = m_storeReadMark, tracks, shown = m_proposalModel.stagedReplacements(), wholeStick = m_stickTracks, analysisScope = stickTracksInScope(), libraryPath = m_sourceLibraryPath,
+        [keepAwake, readMark = m_storeReadMark, tracks, shown = m_proposalModel.stagedReplacements(), wholeStick = m_stickTracks, libraryUnread = !m_catalogsUnreadable.isEmpty(), analysisScope = stickTracksInScope(), libraryPath = m_sourceLibraryPath,
          libraryId = m_sourceLibraryId, stickLabel = m_sourceStickLabel, strongId = m_sourceStrongId,
          analysisOptions = stickAnalysisOptions(), scopeAnalyses = analysisTracksToKeep() > 0, reporter = makeReporter(), cancel = m_cancel,
          gate = storeGate()]() {
             if (gate) {
                 gate();
             }
-            return runStoreTask(tracks, shown, wholeStick, std::move(analysisScope), libraryPath, libraryId, stickLabel,
+            return runStoreTask(tracks, shown, wholeStick, libraryUnread, std::move(analysisScope), libraryPath, libraryId, stickLabel,
                                 strongId, analysisOptions, scopeAnalyses, reporter, cancel);
         }));
 }

@@ -55,6 +55,10 @@ struct MetadataSource
     // recording's row when stored alone and got a row of its own when
     // stored beside the other copy, so the backup list never settled.
     std::vector<domain::Track> wholeStick;
+    // A library of the stick did not read, so a key can name another track
+    // that is not in wholeStick (#647): one without a length lands on no row
+    // by its key alone.
+    bool libraryUnread = false;
     // What each track handed to store() was shown to replace (#460), by its
     // place in the list; empty where nothing was shown. The store may have
     // changed since: a track that would replace more is left alone.

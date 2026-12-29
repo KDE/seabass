@@ -903,7 +903,8 @@ Page {
                     }
                 }
 
-                // Engine's tracks were read, its playlists were not.
+                // Engine's tracks were read, its playlists were not; or what the
+                // banner above means for the backup.
                 WarningBanner {
                     objectName: "playlistsUnreadLabel"
                     visible: controller.playlistsUnreadNote.length > 0 && !controller.busy

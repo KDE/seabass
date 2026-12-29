@@ -1203,6 +1203,28 @@ int main()
         std::cout << "case 19 (a no-length copy stored alone does not merge into its recording's row) OK\n";
     }
 
+    // ---- case 19b: the other copy may be in a library that did not read --
+    {
+        MetadataStore metadata(root / "local-19b" / "metadata.db");
+        Track withLength = sampleTrack(stick, "Contents/Kalte Nacht/Neunzehn.mp3", "Neunzehn");
+        withLength.cues = {hotCue(1, 1000.0)};
+        store(metadata, {withLength}, sourceFor(stick));
+        Track noLength = sampleTrack(stick, "Contents/Kalte Nacht/Copies/Neunzehn-2.mp3", "Neunzehn");
+        noLength.durationSeconds = 0.0;
+        noLength.cues = {hotCue(1, 7000.0)};
+
+        MetadataSource source = sourceFor(stick);
+        source.wholeStick = {noLength};
+        assert(metadata.rowIdsFor({noLength}, source).at(0) != 0 && "all read: it is the one its key names");
+        source.libraryUnread = true;
+        assert(metadata.rowIdsFor({noLength}, source).at(0) == 0 && "a library unread: not known to be that one (#647)");
+        store(metadata, {noLength}, source);
+        assert(metadata.trackCount() == 2);
+        // By its file it is known all the same, and so is one with a length.
+        assert(metadata.rowIdsFor({noLength}, source).at(0) != 0 && metadata.rowIdsFor({withLength}, source).at(0) != 0);
+        std::cout << "case 19b (a no-length track beside a library that did not read) OK\n";
+    }
+
     // ---- case 20: a cover the stick no longer holds -------------------
     {
         const fs::path present = root / "present-cover.jpg";

@@ -45,6 +45,9 @@
 //    playlists are offered or stored, the page says so, and the backup keeps
 //    those it has while everything else is backed up.
 //
+// 19. A library of the stick does not read at all, Engine's or rekordbox's
+//    (#647): a new track is backed up, and nothing the backup has is replaced.
+//
 // Prints how long the GUI path takes: the scan (catalogs, plan, and the
 // count of analyses to keep) and the Save (rows, analyses, read again).
 
@@ -1807,6 +1810,96 @@ int main(int argc, char **argv)
             dated();
             check(controller.playlistsUnreadNote().isEmpty(), "18: they read again: nothing to say");
             check(controller.proposalCount() == 0, "18: and nothing is left to back up");
+
+            // 19. As many cues in the backup as on the stick, one of each track
+            // elsewhere, and other ratings and comments than Engine's.
+            const auto changed = [](const fs::path &file, const char *sql) {
+                sqlite3 *database = nullptr;
+                const bool done = sqlite3_open(pathToUtf8(file).c_str(), &database) == SQLITE_OK
+                    && sqlite3_exec(database, sql, nullptr, nullptr, nullptr) == SQLITE_OK && sqlite3_changes(database) > 0;
+                sqlite3_close(database);
+                check(done, std::string("19: changed: ") + sql);
+            };
+            changed(db, "UPDATE Track SET rating = 20;");
+            changed(newStorePath, "UPDATE cues SET position_ms = position_ms + 7000, loop_end_ms = loop_end_ms + 7000 "
+                                  "WHERE rowid IN (SELECT min(rowid) FROM cues GROUP BY track_id);");
+            changed(newStorePath, "UPDATE tracks SET rating = 5, comment = 'Von rekordbox';");
+            using Held = std::tuple<std::string, std::optional<int>, std::string, std::set<std::string>,
+                                    std::multiset<std::pair<int, double>>>;
+            const auto held = [] {
+                std::map<std::string, Held> rows;
+                for (const domain::Track &row : local::MetadataStore().readAll()) {
+                    std::set<std::string> lists;
+                    for (const domain::PlaylistMembership &membership : row.playlists) {
+                        lists.insert(membership.name);
+                    }
+                    std::multiset<std::pair<int, double>> cues;
+                    for (const domain::CuePoint &cue : row.cues) {
+                        cues.emplace(cue.hotCueNumber, cue.positionMs);
+                    }
+                    rows.emplace(row.sourceId, Held{row.comment, row.rating, row.genre, lists, cues});
+                }
+                return rows;
+            };
+            // Of the rows the backup has: in how many it would write a value.
+            const auto replacedRows = [&] {
+                const auto &rows = controller.proposals()->proposals();
+                return std::count_if(rows.begin(), rows.end(), [](const auto &p) {
+                    return !p.isNew
+                        && (p.cuesOffered || p.ratingOffered || p.commentOffered || p.genreOffered || p.playCountOffered
+                            || p.playlistsOffered);
+                });
+            };
+            // A track both libraries list, which the backup shall not have. It
+            // is stored anew in the first round, as the last row.
+            std::string forget;
+            for (const auto &[id, lists] : before) {
+                const auto engines = std::count_if(lists.begin(), lists.end(),
+                                                   [](const std::string &name) { return name.starts_with("Engine "); });
+                if (engines > 0 && engines < static_cast<std::ptrdiff_t>(lists.size())) {
+                    forget = id;
+                }
+            }
+            for (const std::string library : {"engine", "rekordbox"}) {
+                const std::string what = "19, " + library + " unread";
+                const fs::path file = library == "engine" ? db : root / "PIONEER" / "rekordbox" / "export.pdb";
+                const fs::path aside = scratch / ("whole-" + library);
+                std::error_code moveEc;
+                fs::rename(file, aside, moveEc);
+                check(!moveEc, what + ": the library put aside");
+                std::ofstream(file, std::ios::binary) << "this is no library at all";
+                local::MetadataStore().removeTracks({std::stoll(forget)});
+                const auto rows = held();
+
+                dated();
+                check(controller.catalogsUnreadable() == QStringList{QString::fromStdString(library)},
+                      what + ": named: " + controller.catalogsUnreadable().join(QLatin1Char(',')).toStdString());
+                const QString unreadLibrary = controller.playlistsUnreadNote();
+                check(unreadLibrary.contains(QStringLiteral("only adds what the backup does not have yet"))
+                          && unreadLibrary.contains(QStringLiteral("pick the stick again")),
+                      what + ": what it means is said: " + unreadLibrary.toStdString());
+                check(replacedRows() == 0, what + ": would be replaced in the backup: " + std::to_string(replacedRows()));
+                controller.stageAllForAdd();
+                run.save();
+                const auto now = held();
+                check(now.size() == rows.size() + 1, what + ": the new track is backed up");
+                for (const auto &[id, row] : rows) {
+                    check(now.contains(id) && now.at(id) == row, what + ": row " + id + " stays as it is");
+                }
+                for (const auto &[id, row] : now) {
+                    if (!rows.contains(id)) {
+                        forget = id;
+                        check(std::get<3>(row).empty(), what + ": no short list of playlists in the new one");
+                    }
+                }
+
+                fs::remove(file, moveEc);
+                fs::rename(aside, file, moveEc);
+                check(!moveEc, what + ": the library put back");
+                dated();
+                check(controller.catalogsUnreadable().isEmpty() && controller.playlistsUnreadNote().isEmpty() && replacedRows() > 1,
+                      what + ": read again, the later values are offered: " + std::to_string(replacedRows()));
+            }
         }
 
         // 16. A cover Engine links by its number alone may be another song's

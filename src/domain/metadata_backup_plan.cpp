@@ -155,6 +155,29 @@ ReplacedValues replacedByBackup(const Track &stick, const CueSplit &split, const
     return gone;
 }
 
+void leaveWhatTheBackupHas(Track &stick, const Track &stored)
+{
+    const double toleranceMs = cueToleranceMsFor(stick.bpm, stored.bpm);
+    // Strays an older build stored are no cues to keep.
+    const std::vector<CuePoint> keep = withoutJunkCues(stored.cues);
+    const std::vector<CuePoint> cues = splitCues(stick, stored.cues, stored.engineCues).cues;
+    if (!everyCueIn(keep, cues, toleranceMs) || !cuesLosingTheirName(keep, cues, toleranceMs).empty()) {
+        stick.cues.clear();
+    }
+    if (stored.rating) {
+        stick.rating.reset();
+    }
+    if (!stored.comment.empty()) {
+        stick.comment.clear();
+    }
+    if (stored.playCount) {
+        stick.playCount.reset();
+    }
+    if (!stored.genreUnread && !stored.genre.empty()) {
+        stick.genreUnread = true;
+    }
+}
+
 int MetadataBackupProposal::cuesAdded() const
 {
     if (!cuesOffered) {
