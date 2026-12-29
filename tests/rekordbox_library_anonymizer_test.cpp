@@ -235,15 +235,37 @@ AnlzRawSection makeSection(Anlz::section_tags_t tag, size_t extraBodyBytes)
     return makeSectionWithBody(tag, std::string(extraBodyBytes, 'x'));
 }
 
+// A PCOB section: `count` cues of the older kind, which have no text.
+AnlzRawSection makeCueList(std::size_t count)
+{
+    std::string body(12 + 56 * count, '\0');
+    body[7] = static_cast<char>(count);
+    return makeSectionWithBody(Anlz::SECTION_TAGS_CUES, body);
+}
+
+// A path section for `path`, every length in it right.
+AnlzRawSection makePath(const std::string &path)
+{
+    std::string body(4, '\0');
+    writeU32BE(body, 0, static_cast<uint32_t>(path.size() * 2 + 2));
+    for (const char c : path) {
+        body.push_back('\0');
+        body.push_back(c);
+    }
+    AnlzRawSection section = makeSectionWithBody(Anlz::SECTION_TAGS_PATH, body + std::string(2, '\0'));
+    writeU32BE(section.rawBytes, 4, 16);
+    return section;
+}
+
 AnlzFile blankAnlzFile()
 {
     AnlzFile file;
-    std::string header(12, '\0');
+    std::string header(28, '\0');
     header[0] = 'P';
     header[1] = 'M';
     header[2] = 'A';
     header[3] = 'I';
-    header[7] = 12;  // len_header (BE u32, low byte only needed for value 12)
+    header[7] = 28;  // len_header (BE u32, low byte only needed for value 28)
     file.headerBytes = header;
     return file;
 }
@@ -252,7 +274,8 @@ void writeSyntheticAnlz(const fs::path &path)
 {
     fs::create_directories(path.parent_path());
     AnlzFile file = blankAnlzFile();
-    file.sections.push_back(makeSection(Anlz::SECTION_TAGS_CUES, 8));
+    file.sections.push_back(makePath("/Contents/Real Artist/Real Title.mp3"));
+    file.sections.push_back(makeCueList(1));
     file.sections.push_back(makeSection(Anlz::SECTION_TAGS_WAVE_COLOR_PREVIEW, 2000));
     file.sections.push_back(makeSection(Anlz::SECTION_TAGS_WAVE_SCROLL, 2000));
     file.writeRaw(seabass::pathToUtf8(path));
@@ -456,7 +479,8 @@ int main()
     fs::path track100Anlz = sourceRoot / "USBANLZ" / "P001" / "00000001" / "ANLZ0000.DAT";
     fs::create_directories(track100Anlz.parent_path());
     AnlzFile track100File = blankAnlzFile();
-    track100File.sections.push_back(makeSection(Anlz::SECTION_TAGS_CUES, 8));
+    track100File.sections.push_back(makePath("/Contents/Real Artist/Real Title.mp3"));
+    track100File.sections.push_back(makeCueList(1));
     track100File.sections.push_back(makeSection(Anlz::SECTION_TAGS_WAVE_COLOR_PREVIEW, 2000));
     track100File.sections.push_back(makeCueExtendedSectionWithComment("Real DJ Note"));
     track100File.writeRaw(seabass::pathToUtf8(track100Anlz));
@@ -855,8 +879,8 @@ int main()
         std::cout << "case 13c (the orphan sweep scrubs the orphan and nothing already scrubbed) OK\n";
     }
 
-    // An analysis file with a wrong length in its path section or in its cue
-    // comments (#613): the text is in it, but not where the lengths say, so it
+    // An analysis file with a wrong length or tag, so that its path or a cue
+    // comment is not where it should be (#613): the text is in it, but not where the lengths say, so it
     // can't be replaced for certain. The file stays out of the export and is on
     // the list, and nothing of the text is in either. The names are single
     // words, which the sweep for readable text does not take for one.
@@ -899,40 +923,70 @@ int main()
         AnlzRawSection noCues = makeCueExtendedSectionWithComment("Glasstides");
         noCues.rawBytes[17] = 0;
 
+        using Sections = std::vector<AnlzRawSection>;
+        const AnlzRawSection wholePath = path(16, exact, pathText);
+        AnlzRawSection otherTag = wholePath;
+        otherTag.rawBytes[3] = 'X';
+        otherTag.fourcc = readU32BE(otherTag.rawBytes, 0);
+        // The older cue list, its length running over the comments behind it.
+        AnlzRawSection swallows = makeCueList(1);
+        swallows.rawBytes += comment(0, 0).rawBytes;
+        writeU32BE(swallows.rawBytes, 8, static_cast<uint32_t>(swallows.rawBytes.size()));
+        AnlzRawSection noNul = comment(0, 0);
+        noNul.rawBytes.resize(noNul.rawBytes.size() - 2);
+        writeU32BE(noNul.rawBytes, 8, static_cast<uint32_t>(noNul.rawBytes.size()));
+        writeU32BE(noNul.rawBytes, EntryLength, static_cast<uint32_t>(noNul.rawBytes.size() - 20));
+        writeU32BE(noNul.rawBytes, CommentLength, 20);
+
         struct Damaged
         {
             const char *what;
-            AnlzRawSection section;
+            Sections sections;
+            // In the file's header too, whose length then runs over it.
+            std::string inHeader;
         };
         const std::vector<Damaged> damaged{
-            {"len_header 0xFFFFFFF8, and the sum wraps", path(0xFFFFFFF8u, 0x10u, pathText)},
-            {"len_header behind the start of the path", path(40, exact - 24, pathText)},
-            {"len_path 0xFFFFFFF0", path(16, 0xFFFFFFF0u, pathText)},
-            {"len_path 32, the rest of the path behind it", path(16, 32, pathText)},
-            {"len_path 0 with a path behind it", path(16, 0, pathText)},
-            {"len_path odd", path(16, exact + 1, pathText + "s")},
-            {"a cue entry of length 0", comment(EntryLength, 0)},
-            {"a cue entry longer than the section", comment(EntryLength, 0xFFFFFFF0u)},
-            {"a cue entry that ends in its comment", comment(EntryLength, 50)},
-            {"a comment longer than its entry", comment(CommentLength, 0xFFFFFFF0u)},
-            {"a comment longer than it says", comment(CommentLength, 4, 44)},
-            {"a comment of an odd length", comment(CommentLength, 21)},
-            {"a cue the section does not count", noCues},
+            {"len_header 0xFFFFFFF8, and the sum wraps", {path(0xFFFFFFF8u, 0x10u, pathText)}, {}},
+            {"len_header behind the start of the path", {path(40, exact - 24, pathText)}, {}},
+            {"len_path 0xFFFFFFF0", {path(16, 0xFFFFFFF0u, pathText)}, {}},
+            {"len_path 32, the rest of the path behind it", {path(16, 32, pathText)}, {}},
+            {"len_path 0 with a path behind it", {path(16, 0, pathText)}, {}},
+            {"len_path odd", {path(16, exact + 1, pathText + "s")}, {}},
+            {"a cue entry of length 0", {wholePath, comment(EntryLength, 0)}, {}},
+            {"a cue entry longer than the section", {wholePath, comment(EntryLength, 0xFFFFFFF0u)}, {}},
+            {"a cue entry that ends in its comment", {wholePath, comment(EntryLength, 50)}, {}},
+            {"a comment longer than its entry", {wholePath, comment(CommentLength, 0xFFFFFFF0u)}, {}},
+            {"a comment longer than it says", {wholePath, comment(CommentLength, 4, 44)}, {}},
+            {"a comment of an odd length", {wholePath, comment(CommentLength, 21)}, {}},
+            {"a cue the section does not count", {wholePath, noCues}, {}},
+            {"no length for the comment", {wholePath, comment(CommentLength, 0)}, {}},
+            {"the length ends in the comment", {wholePath, comment(CommentLength, 4)}, {}},
+            {"no length for the comment, and a colour", {wholePath, comment(CommentLength, 0, 4)}, {}},
+            {"no length for the comment, and what follows a colour", {wholePath, comment(CommentLength, 0, 44)}, {}},
+            {"a comment without its closing NUL", {wholePath, noNul}, {}},
+            {"another tag for the path", {otherTag}, {}},
+            {"no path", {makeCueList(1)}, {}},
+            {"two paths", {wholePath, wholePath}, {}},
+            {"the file's header runs over the path", {makeCueList(1)}, wholePath.rawBytes},
+            {"the older cue list runs over the comments", {wholePath, swallows}, {}},
         };
         const std::vector<std::string> traces{utf16Be("Glasstides"), utf16Be("Harbour"), utf16Be("tides"), "Glasstides",
                                               "Harbour", "Velding", "tides"};
         const std::string relative = "USBANLZ/P001/00000001/ANLZ0000.DAT";
         const std::string wholeOne = "USBANLZ/P001/00000002/ANLZ0000.DAT";
-        const auto runWith = [&](const AnlzRawSection &section, const std::string &name) {
+        int bad = 0;
+        const auto runWith = [&](const Sections &sections, const std::string &inHeader, const std::string &name) {
             const fs::path src = root / ("lengths-" + name) / "source";
             const fs::path dst = root / ("lengths-" + name) / "dest";
             writeFile(src / "rekordbox" / "export.pdb", buildSyntheticPdb());
             AnlzFile file = blankAnlzFile();
-            file.sections.push_back(section);
+            file.headerBytes += inHeader;
+            writeU32BE(file.headerBytes, 4, static_cast<uint32_t>(file.headerBytes.size()));
+            file.sections = sections;
             fs::create_directories((src / relative).parent_path());
             file.writeRaw(seabass::pathToUtf8(src / relative));
             AnlzFile whole = blankAnlzFile();
-            whole.sections.push_back(path(16, exact, pathText));
+            whole.sections.push_back(wholePath);
             whole.sections.push_back(comment(0, 0, 44));
             fs::create_directories((src / wholeOne).parent_path());
             whole.writeRaw(seabass::pathToUtf8(src / wholeOne));
@@ -949,7 +1003,8 @@ int main()
                 for (const std::string &trace : traces) {
                     if (bytes.find(trace) != std::string::npos) {
                         std::cerr << name << ": a made-up name is still in " << entry.path().filename() << "\n";
-                        assert(false && "nothing of the text may be in the export");
+                        ++bad;  // nothing of the text may be in the export
+                        break;
                     }
                 }
             }
@@ -958,22 +1013,38 @@ int main()
         int number = 0;
         for (const Damaged &one : damaged) {
             std::cout << "  " << one.what << "\n";
-            const auto [dropped, there] = runWith(one.section, std::to_string(++number));
-            assert(!there && "the damaged file stays out");
-            assert(dropped.size() == 1);
+            const auto [dropped, there] = runWith(one.sections, one.inHeader, std::to_string(++number));
+            if (there || dropped.size() != 1) {
+                std::cerr << number << ": the damaged file has to stay out and be on the list\n";
+                ++bad;
+                continue;
+            }
             std::string line = dropped.front();
             std::replace(line.begin(), line.end(), '\\', '/');
-            assert(line.find(relative) != std::string::npos && line.find("do not add up") != std::string::npos);
+            assert(line.find(relative) != std::string::npos && line.find("could not be scrubbed: ") != std::string::npos);
             for (const std::string &trace : traces) {
                 assert(line.find(trace) == std::string::npos && "the list says which file, not what was in it");
             }
         }
-        // The same sections undamaged go through, so it is the length that counts.
-        for (const AnlzRawSection &section : {path(16, exact, pathText), comment(0, 0), comment(0, 0, 4), comment(0, 0, 44)}) {
-            const auto [dropped, there] = runWith(section, std::to_string(++number));
-            assert(there && dropped.empty());
+        // Whole ones go through, so it is the damage that counts. A comment of
+        // 21 letters without its length looks like what follows a colour, which
+        // is blanked. A section nobody knows is left out, the rest stays.
+        AnlzRawSection looksEmpty = makeCueExtendedSectionWithComment("HarbourGlasstidesOnly");
+        writeU32BE(looksEmpty.rawBytes, CommentLength, 0);
+        AnlzRawSection unknown = makeSectionWithBody(Anlz::SECTION_TAGS_CUES, pathText);
+        unknown.rawBytes[3] = 'Z';
+        unknown.fourcc = readU32BE(unknown.rawBytes, 0);
+        for (const Sections &sections :
+             {Sections{wholePath}, Sections{wholePath, comment(0, 0)}, Sections{wholePath, comment(0, 0, 4)},
+              Sections{wholePath, comment(0, 0, 44)}, Sections{wholePath, looksEmpty}, Sections{unknown, wholePath}}) {
+            const auto [dropped, there] = runWith(sections, {}, std::to_string(++number));
+            if (!there || !dropped.empty()) {
+                std::cerr << number << ": a file like this has to be exported\n";
+                ++bad;
+            }
         }
-        std::cout << "case 14 (an analysis file whose path or cue comments don't add up is dropped and named) OK\n";
+        assert(bad == 0);
+        std::cout << "case 14 (an analysis file whose path or cue comments can't be told for certain is dropped and named) OK\n";
     }
 
     // And no whole file is dropped by that: every analysis file in
@@ -992,20 +1063,18 @@ int main()
             if (!entry.is_regular_file() || !isAnalysis(entry.path())) {
                 continue;
             }
-            for (const auto &section : AnlzFile::readRaw(seabass::pathToUtf8(entry.path())).sections) {
-                bool fits = true;
+            const AnlzFile file = AnlzFile::readRaw(seabass::pathToUtf8(entry.path()));
+            if (const char *why = whyAnlzTextsAreUncertain(file)) {
+                ++refused;
+                std::cerr << "refused: " << fs::relative(entry.path(), fixtures) << ": " << why << "\n";
+            }
+            for (const auto &section : file.sections) {
                 if (section.fourcc == static_cast<uint32_t>(Anlz::SECTION_TAGS_PATH)) {
                     ++paths;
-                    fits = pathTextOf(section.rawBytes).has_value();
                 } else if (section.fourcc == static_cast<uint32_t>(Anlz::SECTION_TAGS_CUES_2)) {
                     ++cueSections;
                     const auto texts = cueCommentTextsOf(section.rawBytes);
-                    fits = texts.has_value();
-                    comments += texts ? texts->size() : 0;
-                }
-                if (!fits) {
-                    ++refused;
-                    std::cerr << "refused: " << fs::relative(entry.path(), fixtures) << "\n";
+                    comments += texts ? texts->comments.size() : 0;
                 }
             }
         }
@@ -1028,6 +1097,57 @@ int main()
         }
         std::cout << "case 14b (whole analysis files are never dropped: " << paths << " paths, " << cueSections
                   << " cue lists with " << comments << " comments) OK\n";
+    }
+
+    // What is behind the last dot of a file's name stays only when it is the
+    // ending of an audio file (#613): "Mr.Veldings" has none, the rest of it is
+    // a name.
+    {
+        using seabass::infrastructure::anonymizationFilenamePlaceholder;
+        const auto endingOf = [](const std::string &name) {
+            const std::string placeholder = anonymizationFilenamePlaceholder(name);
+            return placeholder.substr(placeholder.find('.'));
+        };
+        for (const char *kept : {".mp3", ".MP3", ".Flac", ".m4a", ".wav", ".aiff", ".ogg"}) {
+            assert(endingOf(std::string("Glasstides") + kept) == kept);
+        }
+        for (const char *name : {"Mr.Veldings", "Glasstides.", "Glasstides", "01. Glasstides", "Glasstides.mp3 ", "a.Mara"}) {
+            if (endingOf(name) != ".mp3") {
+                std::cerr << "the ending of \"" << name << "\" is kept\n";
+            }
+            assert(endingOf(name) == ".mp3");
+        }
+        // In export.pdb, for its name and its path, and in an analysis file.
+        const fs::path src = root / "ending-source";
+        const fs::path dst = root / "ending-dest";
+        std::string pdb = buildSyntheticPdb();
+        const std::string usual = "real100.mp3";
+        const std::string own = "Mr.Veldings";
+        int renamed = 0;
+        for (std::size_t at = pdb.find(usual); at != std::string::npos; at = pdb.find(usual, at)) {
+            pdb.replace(at, own.size(), own);
+            ++renamed;
+        }
+        assert(renamed == 2 && usual.size() == own.size());
+        writeFile(src / "rekordbox" / "export.pdb", pdb);
+        const std::string relative = "USBANLZ/P001/00000001/ANLZ0000.DAT";
+        AnlzFile file = blankAnlzFile();
+        file.sections.push_back(makePath("/Contents/" + own));
+        fs::create_directories((src / relative).parent_path());
+        file.writeRaw(seabass::pathToUtf8(src / relative));
+        const auto result = anonymizeRekordboxLibrary(seabass::pathToUtf8(src), seabass::pathToUtf8(dst));
+        assert(result.errorMessage.empty() && fs::is_regular_file(dst / relative));
+        for (const fs::path &exported : {dst / "rekordbox" / "export.pdb", dst / relative}) {
+            std::ifstream in(exported, std::ios::binary);
+            std::string letters;
+            for (std::istreambuf_iterator<char> it(in), end; it != end; ++it) {
+                if (*it != '\0') {
+                    letters.push_back(*it);
+                }
+            }
+            assert(!letters.empty() && letters.find("Veldi") == std::string::npos);
+        }
+        std::cout << "case 14c (only an audio file's ending stays of a file's name) OK\n";
     }
 
     // keepWaveforms: the same source, and every waveform section comes

@@ -138,6 +138,10 @@ int main(int argc, char **argv)
     {
         Db handle(db);
         setValue(handle.db, "UPDATE content SET title = ? WHERE content_id = (SELECT MIN(content_id) FROM content)", title);
+        // No ending of an audio file, so no part of it stays (#613).
+        setValue(handle.db, "UPDATE content SET fileName = ? WHERE content_id = (SELECT MIN(content_id) FROM content)", "Mr.Filenameword");
+        setValue(handle.db, "UPDATE content SET path = ? WHERE content_id = (SELECT MIN(content_id) FROM content)",
+                 "/Contents/Harbour/Mr.Filenameword");
         setValue(handle.db, "UPDATE content SET djComment = ? WHERE content_id = (SELECT MIN(content_id) FROM content)", comment);
         setValue(handle.db, "UPDATE content SET isrc = ? WHERE content_id = (SELECT MIN(content_id) FROM content)", isrc);
         setValue(handle.db, "UPDATE content SET titleForSearch = ? WHERE content_id = (SELECT MIN(content_id) FROM content)", searchTitle);
@@ -222,6 +226,7 @@ int main(int argc, char **argv)
             SqlCipherStatement s(handle.db, sql);
             return s.step() ? s.columnInt64(0) : -1;
         };
+        assert(count("SELECT count(*) FROM content WHERE fileName LIKE '%Filenameword%' OR path LIKE '%Filenameword%'") == 0);
         assert(count("SELECT count(*) FROM content WHERE masterContentId = 0") == 1);
         assert(count("SELECT count(*) FROM content WHERE masterContentId NOT IN (0, content_id)") == 0);
         assert(count("SELECT count(*) FROM content WHERE masterDbId = 0") == 1 && "a track Seabass added says so");

@@ -586,7 +586,7 @@ int main()
             auto db = djinterop::engine::create_database(seabass::pathToUtf8(textSource));
             djinterop::track_snapshot snapshot;
             snapshot.title = "Own";
-            snapshot.relative_path = "../Contents/own.mp3";
+            snapshot.relative_path = "../Contents/Mr.Ownword";  // no ending of an audio file (#613)
             auto own = db.create_track(snapshot);
             snapshot.title = "Other";
             snapshot.relative_path = "../Contents/other.mp3";
@@ -654,7 +654,7 @@ int main()
             for (const std::string &word :
                  {std::string("Composerword"), std::string("Remixerword"), std::string("Smarttitleword"),
                   std::string("Smartsecondword"), std::string("Parentword"), std::string("Nextword"),
-                  std::string("Ruleword"), std::string("Moodword"), std::string("Bytesword"), std::string("Noteword"),
+                  std::string("Ownword"), std::string("Ruleword"), std::string("Moodword"), std::string("Bytesword"), std::string("Noteword"),
                   std::string("Notesecondword"), library, otherLibrary}) {
                 if (bytes.find(word) != std::string::npos) {
                     std::cerr << "LEAK: " << word << " is still in the exported m.db\n";

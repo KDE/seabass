@@ -19,6 +19,7 @@
 #include "infrastructure/anonymization_byte_sweep.hpp"
 #include "infrastructure/anonymization_export_layout.hpp"
 #include "infrastructure/anonymization_placeholder.hpp"
+#include "infrastructure/anonymization_text_columns.hpp"
 #include "infrastructure/engine/libdjinterop_engine_anonymizer.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/onelibrary/onelibrary_anonymizer.hpp"
@@ -77,19 +78,15 @@ bool isPrefixOf(const std::string &candidate, const std::string &whole)
     return candidate.size() <= whole.size() && whole.compare(0, candidate.size(), candidate) == 0;
 }
 
-// The path in a PPTH section, or nothing when its lengths do not add up:
-// then a path may be in it all the same (#613).
-std::optional<std::string> readAnlzPath(const std::string &sectionBytes)
+// A UTF-16BE text as the anonymizer writes one: ASCII. Any other letter comes
+// out as '?', which no placeholder has. Without the padding and the NUL.
+std::string asciiAt(const std::string &sectionBytes, const rekordbox::AnlzTextSpan &span)
 {
-    const std::optional<rekordbox::AnlzTextSpan> span = rekordbox::pathTextOf(sectionBytes);
-    if (!span) {
-        return std::nullopt;
+    std::string text;
+    for (size_t at = span.offset; at + 1 < span.offset + span.bytes; at += 2) {
+        text.push_back(sectionBytes[at] == '\0' ? sectionBytes[at + 1] : '?');
     }
-    std::string path;
-    for (size_t at = span->offset; at + 2 < span->offset + span->bytes; at += 2) {
-        path.push_back(sectionBytes[at + 1]);
-    }
-    return trimPadding(path);
+    return trimPadding(text);
 }
 
 bool isAnalysisFile(const fs::path &path)
@@ -149,11 +146,7 @@ bool looksLikeFilenamePlaceholder(const std::string &value)
     if (rest.empty()) {
         return true;
     }
-    if (rest[0] != '.') {
-        return false;
-    }
-    // Whatever the real file's extension was, letters and digits only.
-    return std::all_of(rest.begin() + 1, rest.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)); });
+    return isExportedAudioEnding(rest, /*cutAllowed=*/true);
 }
 
 bool looksLikeIndexedPlaceholder(const std::string &value, const std::string &kind)
@@ -565,22 +558,31 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
             ++result.analysisFilesChecked;
             try {
                 auto file = rekordbox::AnlzFile::readRaw(pathToUtf8(entry.path()));
+                if (const char *why = rekordbox::whyAnlzTextsAreUncertain(file)) {
+                    fail("analysis file that cannot be checked for names, because " + std::string(why) + ": "
+                         + shownPath(entry.path()));
+                    return;
+                }
                 for (const auto &section : file.sections) {
-                    if (section.fourcc == static_cast<uint32_t>(Anlz::SECTION_TAGS_CUES_2)
-                        && !rekordbox::cueCommentTextsOf(section.rawBytes)) {
-                        fail("analysis file whose cue comments cannot be read, so they were never checked: "
-                             + shownPath(entry.path()));
+                    if (section.fourcc == static_cast<uint32_t>(Anlz::SECTION_TAGS_CUES_2)) {
+                        const auto texts = rekordbox::cueCommentTextsOf(section.rawBytes);
+                        if (std::any_of(texts->comments.begin(), texts->comments.end(), [&](const auto &comment) {
+                                const std::string text = asciiAt(section.rawBytes, comment);
+                                return !text.empty() && !isNumberedAndCut(text, "Cue");
+                            })) {
+                            fail("analysis file still holds a real cue comment: " + shownPath(entry.path()));
+                        }
+                        if (std::any_of(texts->unused.begin(), texts->unused.end(), [&](const auto &unused) {
+                                return section.rawBytes.find_first_not_of('\0', unused.offset) < unused.offset + unused.bytes;
+                            })) {
+                            fail("analysis file with something behind the colour of a cue that was not taken out: "
+                                 + shownPath(entry.path()));
+                        }
                     }
                     if (section.fourcc != static_cast<uint32_t>(Anlz::SECTION_TAGS_PATH)) {
                         continue;
                     }
-                    const std::optional<std::string> read = readAnlzPath(section.rawBytes);
-                    if (!read) {
-                        fail("analysis file whose path section cannot be read, so the path in it was never checked: "
-                             + shownPath(entry.path()));
-                        continue;
-                    }
-                    const std::string &path = *read;
+                    const std::string path = asciiAt(section.rawBytes, *rekordbox::pathTextOf(section.rawBytes));
                     if (path.empty()) {
                         continue;
                     }

@@ -212,11 +212,14 @@ void overwriteText(std::string &sectionBytes, const AnlzTextSpan &span, const st
 // comment may be where nobody looks, so the file must not be exported.
 bool obfuscateCueComments(std::string &sectionBytes, size_t &nextIndex)
 {
-    const auto comments = cueCommentTextsOf(sectionBytes);
-    if (!comments) {
+    const auto texts = cueCommentTextsOf(sectionBytes);
+    if (!texts) {
         return false;
     }
-    for (const AnlzTextSpan &comment : *comments) {
+    for (const AnlzTextSpan &unused : texts->unused) {
+        sectionBytes.replace(unused.offset, unused.bytes, unused.bytes, '\0');
+    }
+    for (const AnlzTextSpan &comment : texts->comments) {
         const bool anyText = comment.bytes > 2;  // more than the closing NUL
         overwriteText(sectionBytes, comment, anyText ? "Cue " + std::to_string(nextIndex++) : std::string());
     }
@@ -311,7 +314,12 @@ std::string anonymizeAnlzFile(const std::string &path, size_t &nextCueCommentInd
         // What is returned below ends up in MANIFEST.txt: never what the
         // file has in it, only what is wrong with it.
         AnlzFile file = AnlzFile::readRaw(path);
-        bool pathScrubbed = false;
+        // Nobody knows what is in these, and nothing here reads them. The
+        // rest of the file is as good without.
+        std::erase_if(file.sections, [](const AnlzRawSection &s) { return !isKnownAnlzSection(s.fourcc); });
+        if (const char *why = whyAnlzTextsAreUncertain(file)) {
+            return why;
+        }
         for (auto &section : file.sections) {
             if (section.fourcc == static_cast<uint32_t>(Anlz::SECTION_TAGS_CUES_2)) {
                 if (!obfuscateCueComments(section.rawBytes, nextCueCommentIndex)) {
@@ -321,10 +329,8 @@ std::string anonymizeAnlzFile(const std::string &path, size_t &nextCueCommentInd
                 if (!obfuscatePathSection(section.rawBytes)) {
                     return "the lengths in its path section do not add up";
                 }
-                pathScrubbed = true;
             }
         }
-        size_t before = file.sections.size();
         // Kept on request: the waveform sections are numbers derived from
         // the audio, with no text in them, and an export made to test the
         // analysis code is useless without them.
@@ -333,15 +339,7 @@ std::string anonymizeAnlzFile(const std::string &path, size_t &nextCueCommentInd
                 std::remove_if(file.sections.begin(), file.sections.end(), isLargeUnusedWaveformSection),
                 file.sections.end());
         }
-        // Comment obfuscation always mutates in place (same section
-        // count either way), so always re-write whenever any CUES_2
-        // section exists, not just when stripping actually removed one.
-        bool hadCues2 = std::any_of(file.sections.begin(), file.sections.end(), [](const AnlzRawSection &s) {
-            return s.fourcc == static_cast<uint32_t>(Anlz::SECTION_TAGS_CUES_2);
-        });
-        if (file.sections.size() != before || hadCues2 || pathScrubbed) {
-            file.writeRaw(path);
-        }
+        file.writeRaw(path);  // the path is in every one of them
     } catch (const std::exception &e) {
         return std::string("could not read or rewrite it: ") + e.what();
     }

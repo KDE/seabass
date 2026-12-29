@@ -543,6 +543,29 @@ int main(int argc, char **argv)
         assert(mentions(inEngine("Track", "composer",
                                  "UPDATE Track SET composer = 'Plantedword' WHERE id = (SELECT max(id) FROM Track);"),
                         "Track.composer"));
+        // A name behind the last dot of a file's name, in each column with one
+        // (#613). "a1b2c3.Plantedword" is no placeholder.
+        assert(mentions(inEngine("Track", "substr(filename, 8)",
+                                 "UPDATE Track SET filename = 'a1b2c3.Plantedword' WHERE id = (SELECT max(id) FROM Track);"),
+                        "Track.filename"));
+        assert(mentions(inEngine("Track", "substr(path, 20)",
+                                 "UPDATE Track SET path = '../Contents/a1b2c3.Plantedword' "
+                                 "WHERE id = (SELECT max(id) FROM Track);"),
+                        "Track.path"));
+        assert(mentions(inEngine("Track", "fileType || 'edword'",
+                                 "UPDATE Track SET fileType = 'Plant' WHERE id = (SELECT max(id) FROM Track);"),
+                        "Track.fileType"));
+        assert(mentions(inEngine("AlbumArt", "substr(CAST(hash AS TEXT), 34)",
+                                 "INSERT INTO AlbumArt (hash) VALUES (CAST('image://fileart//Contents/a1b2c3.Plantedword' AS BLOB));"),
+                        "AlbumArt.hash"));
+        assert(mentions(inOneLibrary("content", "substr(fileName, 8)",
+                                     "UPDATE content SET fileName = 'a1b2c3.Plantedword' "
+                                     "WHERE content_id = (SELECT max(content_id) FROM content)"),
+                        "content.fileName"));
+        assert(mentions(inOneLibrary("content", "substr(path, 18)",
+                                     "UPDATE content SET path = '/Contents/a1b2c3.Plantedword' "
+                                     "WHERE content_id = (SELECT max(content_id) FROM content)"),
+                        "content.path"));
         assert(mentions(inEngine("Track", "album",
                                  "UPDATE Track SET album = 'Plantedword' WHERE id = (SELECT max(id) FROM Track);"),
                         "Track.album"));
@@ -885,10 +908,10 @@ int main(int argc, char **argv)
         std::cout << "case 13 (a path whose bytes cannot be read says so) OK\n";
     }
 
-    // An analysis file whose path section or cue comments can't be read is
-    // refused, not passed over (#613): put into the finished export, past the
-    // anonymizer. The names are single words, which the byte sweep lets
-    // through, so this refusal is the only one.
+    // An analysis file with a text nobody can be sure to have found, or with one
+    // that is not the anonymizer's, is refused (#613): put into the finished
+    // export, past the anonymizer. The names are single words, which the byte
+    // sweep lets through, so each refusal is the only one.
     {
         const auto be32 = [](std::uint32_t v) {
             std::string out;
@@ -905,18 +928,27 @@ int main(int argc, char **argv)
             }
             return out + std::string(2, '\0');
         };
-        const auto fileWith = [&](const std::string &tag, std::uint32_t lenHeader, const std::string &body) {
-            const std::string section =
-                tag + be32(lenHeader) + be32(static_cast<std::uint32_t>(12 + body.size())) + body;
-            return "PMAI" + be32(12) + be32(static_cast<std::uint32_t>(12 + section.size())) + section;
+        const auto section = [&](const std::string &tag, std::uint32_t lenHeader, const std::string &body) {
+            return tag + be32(lenHeader) + be32(static_cast<std::uint32_t>(12 + body.size())) + body;
         };
-        const auto pathFile = [&](std::uint32_t lenPath, const std::string &path) {
-            return fileWith("PPTH", 16, be32(lenPath) + wide(path));
+        // `inHeader`: what a header that is too long runs over.
+        const auto fileWith = [&](const std::string &sections, const std::string &inHeader = {}) {
+            const auto header = static_cast<std::uint32_t>(28 + inHeader.size());
+            return "PMAI" + be32(header) + be32(static_cast<std::uint32_t>(header + sections.size())) + std::string(16, '\0')
+                + inHeader + sections;
         };
+        const auto pathOf = [&](std::uint32_t lenPath, const std::string &path, const std::string &tag = "PPTH") {
+            return section(tag, 16, be32(lenPath) + wide(path));
+        };
+        const std::string good = pathOf(42, "/Contents/a1b2c3.mp3");
         // One cue: entry length and comment length as given.
-        const auto cueFile = [&](std::uint32_t lenEntry, std::uint32_t lenComment, const std::string &comment) {
-            return fileWith("PCO2", 20, be32(1) + std::string("\0\1\0\0", 4) + "PCP2" + be32(16) + be32(lenEntry)
-                                + std::string(28, '\0') + be32(lenComment) + wide(comment));
+        const auto cue = [&](std::uint32_t lenEntry, std::uint32_t lenComment, const std::string &comment,
+                             const std::string &tail = {}) {
+            return section("PCO2", 20, be32(1) + std::string("\0\1\0\0", 4) + "PCP2" + be32(16) + be32(lenEntry)
+                               + std::string(28, '\0') + be32(lenComment) + wide(comment) + tail);
+        };
+        const auto cueList = [&](const std::string &more) {
+            return section("PCOB", 24, std::string("\0\0\0\0\0\0\0\1\0\0\0\0", 12) + std::string(56, '\0') + more);
         };
         const fs::path folder = copy / "rekordbox" / "USBANLZ" / "P0FF" / "0000FFFF";
         const fs::path planted = folder / "ANLZ0000.DAT";
@@ -927,28 +959,76 @@ int main(int argc, char **argv)
                 out << bytes;
             }
             const auto v = infrastructure::verifyAnonymizedExport(pathToUtf8(copy));
-            assert(v.ok == v.problems.empty());
             for (const std::string &name : {"Velding", "Harbour", "Glasstides"}) {
                 assert(!mentions(v.problems, name) && "the report does not repeat the name");
             }
             return v.problems;
         };
         const std::string path = "/Contents/Velding/Harbour/Glasstides.mp3";
-        const std::string pathProblem = "path section cannot be read";
-        const std::string cueProblem = "cue comments cannot be read";
-        for (const std::uint32_t lenPath : {0xFFFFFFF0u, 32u, 0u}) {
-            const auto problems = problemsWith(pathFile(lenPath, path));
-            assert(problems.size() == 1 && mentions(problems, pathProblem) && mentions(problems, "ANLZ0000.DAT"));
-        }
-        for (const auto &[lenEntry, lenComment] : {std::pair{0u, 22u}, std::pair{66u, 0xFFFFFFF0u}, std::pair{50u, 22u}}) {
-            const auto problems = problemsWith(cueFile(lenEntry, lenComment, "Glasstides"));
-            assert(problems.size() == 1 && mentions(problems, cueProblem) && mentions(problems, "ANLZ0000.DAT"));
+        const auto exact = static_cast<std::uint32_t>(path.size() * 2 + 2);
+        const std::string stray = std::string(4, '\0') + wide("HarbourGlasstidesXY");  // 4 and 40 bytes
+        struct Planted
+        {
+            const char *what;
+            std::string bytes;
+            const char *problem;
+        };
+        const std::vector<Planted> refused{
+            {"len_path 0xFFFFFFF0", fileWith(pathOf(0xFFFFFFF0u, path)), "path section do not add up"},
+            {"len_path 32", fileWith(pathOf(32, path)), "path section do not add up"},
+            {"len_path 0", fileWith(pathOf(0, path)), "path section do not add up"},
+            {"another tag for the path", fileWith(good + pathOf(exact, path, "PPTX")), "unknown kind"},
+            {"no path", fileWith(cueList({})), "exactly one path"},
+            {"two paths", fileWith(good + good), "exactly one path"},
+            {"the header runs over the path", fileWith(good, pathOf(exact, path)), "length of its header"},
+            {"the older cue list runs over the comments", fileWith(good + cueList(cue(66, 22, "Glasstides"))),
+             "length of its cue list"},
+            {"a cue entry of length 0", fileWith(good + cue(0, 22, "Glasstides")), "cue comments do not add up"},
+            {"a comment longer than its entry", fileWith(good + cue(66, 0xFFFFFFF0u, "Glasstides")), "cue comments do not add up"},
+            {"a cue entry that ends in its comment", fileWith(good + cue(50, 22, "Glasstides")), "cue comments do not add up"},
+            {"no length for the comment", fileWith(good + cue(66, 0, "Glasstides")), "cue comments do not add up"},
+            {"the length ends in the comment", fileWith(good + cue(66, 4, "Glasstides")), "cue comments do not add up"},
+            {"something behind a colour", fileWith(good + cue(100, 12, "Cue 1", stray)), "behind the colour"},
+            {"a comment that is no placeholder", fileWith(good + cue(66, 22, "Glasstides")), "real cue comment"},
+            {"one that only begins like it", fileWith(good + cue(74, 30, "Cue1Glasstides")), "real cue comment"},
+            {"a file name with a name behind the dot", fileWith(pathOf(50, "/Contents/a1b2c3.Velding")),
+             "real filename"},
+        };
+        int bad = 0;
+        for (const Planted &one : refused) {
+            const auto problems = problemsWith(one.bytes);
+            if (problems.size() != 1 || !mentions(problems, one.problem) || !mentions(problems, "ANLZ0000.DAT")) {
+                std::cerr << "not refused as it should be: " << one.what << ", " << problems.size() << " problems\n";
+                ++bad;
+            }
         }
         // Whole ones pass.
-        assert(problemsWith(pathFile(42, "/Contents/a1b2c3.mp3")).empty());
-        assert(problemsWith(cueFile(56, 12, "Cue 1")).empty());
+        for (const std::string &sections : {good, good + cueList({}), good + cue(56, 12, "Cue 1"),
+                                            good + cue(100, 12, "Cue 1", std::string(44, '\0')), good + cue(46, 2, "")}) {
+            const auto problems = problemsWith(fileWith(sections));
+            if (!problems.empty()) {
+                std::cerr << "a whole one is refused: " << problems.front() << "\n";
+                ++bad;
+            }
+        }
+        assert(bad == 0);
         fs::remove_all(copy / "rekordbox" / "USBANLZ" / "P0FF");
-        std::cout << "case 13b (an analysis file whose path or cue comments can't be read is refused) OK\n";
+        std::cout << "case 13b (an analysis file with a text that can't be told or isn't ours is refused) OK\n";
+    }
+
+    // The endings a placeholder may have, whole or cut to the room there was.
+    {
+        using infrastructure::looksLikeFilenamePlaceholder;
+        for (const char *ours : {"a1b2c3.mp3", "a1b2c3.MP3", "a1b2c3.flac", "a1b2c3.fl", "a1b2c3.", "a1b2c3", "unknown.mp3"}) {
+            assert(looksLikeFilenamePlaceholder(ours));
+        }
+        for (const char *other : {"a1b2c3.Velding", "a1b2c3.Mara", "a1b2c3.mp3x", "a1b2c3.mp3.mp3", "a1b2c3.x"}) {
+            if (looksLikeFilenamePlaceholder(other)) {
+                std::cerr << "taken for a placeholder: " << other << "\n";
+            }
+            assert(!looksLikeFilenamePlaceholder(other));
+        }
+        std::cout << "case 13c (only an audio file's ending makes a file's placeholder) OK\n";
     }
 
     // A rekordbox analysis file that keeps its waveforms (an export made

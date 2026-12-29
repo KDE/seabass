@@ -13,6 +13,8 @@
 #include <string_view>
 #include <utility>
 
+#include "infrastructure/anonymization_placeholder.hpp"
+
 namespace seabass::infrastructure
 {
 
@@ -48,8 +50,9 @@ bool isVersion(const std::string &text)
 // As anonymizationFilenamePlaceholder() writes it.
 bool isFileName(const std::string &text)
 {
-    static const std::regex form("[0-9a-f]{1,6}(\\.[A-Za-z0-9]*)?|unknown\\.mp3");
-    return std::regex_match(text, form);
+    static const std::regex form("[0-9a-f]{1,6}(\\.[A-Za-z0-9]+)?|unknown\\.mp3");
+    const std::size_t dot = text.find('.');
+    return std::regex_match(text, form) && (dot == std::string::npos || isExportedAudioEnding(std::string_view(text).substr(dot)));
 }
 
 bool isPath(const std::string &text)
@@ -97,8 +100,7 @@ bool isNeutralLibraryId(const std::string &text)
 // "mp3", "flac": the end of the file's name.
 bool isFileKind(const std::string &text)
 {
-    static const std::regex form("[A-Za-z0-9]{1,5}");
-    return std::regex_match(text, form);
+    return isExportedAudioEnding("." + text);
 }
 
 // A streaming track's link after the anonymizer: the service, what kind of
@@ -122,9 +124,11 @@ bool isCoverHash(const std::string &text)
         }
     }
     static const std::regex digest("[0-9A-Fa-f]{32,64}");
-    static const std::regex link("image://fileart//(media/STICK/PIONEER/Artwork/[0-9]+/[ab][0-9]+(_[a-z])?\\.[a-z]+"
-                                 "|Contents/([0-9a-f]{1,6}(\\.[A-Za-z0-9]*)?|unknown\\.mp3))");
-    return std::regex_match(text, digest) || std::regex_match(text, link);
+    static const std::regex link("image://fileart//media/STICK/PIONEER/Artwork/[0-9]+/[ab][0-9]+(_[a-z])?\\.(jpg|jpeg|png)");
+    // The cover inside an audio file.
+    static const std::string inFile = "image://fileart//Contents/";
+    return std::regex_match(text, digest) || std::regex_match(text, link)
+        || (text.compare(0, inFile.size(), inFile) == 0 && isFileName(text.substr(inFile.size())));
 }
 
 bool isAnalysisPath(const std::string &text)
