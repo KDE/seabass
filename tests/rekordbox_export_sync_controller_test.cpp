@@ -6480,6 +6480,7 @@ public:
     QString id() const override { return QStringLiteral("rekordbox-export-sync:test-stops-first"); }
     QString description() const override { return QStringLiteral("stops the save"); }
     QString unit() const override { return QStringLiteral("changes"); }
+    int unitsWritten() const override { return 0; }  // it only stops the save
     QString owner() const override { return QStringLiteral("rekordbox-export-sync"); }
     QStringList formatsTouched() const override { return {}; }
     seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &ctx) override
