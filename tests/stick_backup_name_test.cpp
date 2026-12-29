@@ -801,6 +801,45 @@ int main(int argc, char **argv)
         std::cout << "ok: opening the page renames no write-protected or linked backup\n";
     }
 
+    // ---- a compacted backup whose new name the drive does not confirm (#576) ----
+    {
+        const fs::path dir = scratch / "Unconfirmed";
+        const fs::path changing = stick / "Contents" / "changing.mp3";
+        StickBackupController page;
+        int count = 0;
+        QObject::connect(&page, &StickBackupController::previewChanged, [&count] { ++count; });
+        writeFile(changing, std::string(200'000, 'a'));
+        page.configure(QStringLiteral("MYSTICK"), pathToQString(stick / "PIONEER"), QString(), pathToQString(dir));
+        settle(page, count);
+        page.backUp();
+        settle(page, count);
+        // Its first copy stays in the backup until that is compacted.
+        writeFile(changing, std::string(210'000, 'b'));
+        page.refresh();
+        settle(page, count);
+        page.backUp();
+        settle(page, count);
+        QString said;
+        bool saidAsError = false;
+        QObject::connect(&page, &StickBackupController::actionFeedback, [&](const QString &message, bool isError) {
+            said = message;
+            saidAsError = isError;
+        });
+        seabass::infrastructure::setDirectorySyncFailureForTests([&](const std::string &folder) {
+            return folder == seabass::pathToUtf8(dir) ? std::make_error_code(std::errc::io_error) : std::error_code();
+        });
+        page.compact();
+        settle(page, count);
+        seabass::infrastructure::setDirectorySyncFailureForTests({});
+        assert(said.startsWith(QStringLiteral("Compacted: ")) && "compacted all the same");
+        assert(saidAsError && said.contains(QStringLiteral("The backup is in place")));
+        // Beside Seabass's own folder here, so on a disk nobody ejects.
+        assert(said.contains(QStringLiteral("Restart the computer")) && !said.contains(QStringLiteral("Eject")));
+        fs::remove(changing);
+        fs::remove_all(dir, ec);
+        std::cout << "ok: a compacted backup the drive does not confirm is said\n";
+    }
+
     // ---- only a backup that is certainly this stick's is updated or renamed (#243) ----
     {
         const std::string mine = hardware.stickIdentifier;
