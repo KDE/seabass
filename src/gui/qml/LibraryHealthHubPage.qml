@@ -443,7 +443,9 @@ Page {
                           + " into the library so they show everywhere."
                         : "")
                     + (root.artworkNotComparedCount > 0
-                        ? " " + root.artworkNotComparedCount + " of them could not be compared with rekordbox's own list, so "
+                        ? " " + root.artworkNotComparedCount + (root.artworkNotComparedCount === 1 ? " of them does not match"
+                                                                                               : " of them do not match")
+                          + " rekordbox's own list, or could not be compared with it, so "
                           + "Seabass cannot tell whether each is the right cover."
                         : "")
                     + unchecked;

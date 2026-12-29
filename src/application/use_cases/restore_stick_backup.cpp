@@ -4412,10 +4412,12 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     }
     ec.clear();
     // Under any name, and also when no cover was left on a link: Cover Art
-    // goes by that list for every cover of the Engine library.
+    // goes by that list for every cover that is missing. The links with the
+    // drive's own name it leaves alone when the list disagrees.
     if (listOnDrive == RestoreSummary::RekordboxList::DrivesOwn) {
         summary.warnings.push_back(
-            std::string("Do not use Cover Art on this drive yet: rekordbox's list here belongs to other pictures. ")
+            std::string("Do not fill in missing covers with Cover Art on this drive yet: rekordbox's list here belongs to other "
+                        "pictures, so a song could get the cover of another. The covers that players show now stay as they are. ")
             + (list != opened.manifest->rows.end() && list->salvagedFromSize == 0
                    ? "Restore again, or export the songs to this drive again in rekordbox."
                    : "Export the songs to this drive again in rekordbox first."));

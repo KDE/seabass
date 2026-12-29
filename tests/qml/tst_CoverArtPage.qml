@@ -330,6 +330,8 @@ TestCase {
         compare(controller.artworkNotComparedCount, playerOnly);
         verify(text.indexOf("cannot tell whether each is the right cover") >= 0, text);
         verify(text.indexOf("Nothing is broken") < 0, text);
+        verify(text.indexOf(playerOnly + " of these do not match rekordbox's own list on this stick, or could not be compared "
+                            + "with it") >= 0, "true of either: " + text);
         verify(text.indexOf(playerOnly + " of them stay as they are") >= 0, text);
         verify(text.indexOf("Seabass can copy") < 0, "and no copy is promised: " + text);
         const button = findChild(page, "embedCoverArtButton");
@@ -351,13 +353,15 @@ TestCase {
         const playerOnly = controller.artworkPlayerOnlyCount;
         compare(controller.artworkNotComparedCount, playerOnly);
         const text = findChild(page, "coverArtExplanation").text;
-        verify(text.indexOf("Where a song has its cover inside it, Seabass copies that one.") >= 0, text);
+        verify(text.indexOf("the song has its cover inside it, Seabass copies that one.") >= 0, text);
         const button = findChild(page, "embedCoverArtButton");
         verify(button.visible, "the copy is offered");
         button.clicked();
         const staged = /^Staged copying the covers of (\d+) track/.exec(controller.statusMessage);
         verify(staged !== null, controller.statusMessage);
         verify(Number(staged[1]) > 0 && Number(staged[1]) <= playerOnly, staged[1] + " of " + playerOnly);
+        // The next case has a stick of the same name, and so the same changes.
+        EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(testCase.playerStickLibrary)).discard();
     }
 
     // #641: a rekordbox library beside it that has most of the songs. The

@@ -123,11 +123,13 @@ struct Fixture
     }
 };
 
-// Whether the summary says to keep off Cover Art on this drive, ending in `next`.
+// Whether the summary says to fill in no covers with Cover Art on this drive
+// yet, ending in `next`.
 bool warnsOfCoverArt(const RestoreSummary &summary, const std::string &next)
 {
     return std::any_of(summary.warnings.begin(), summary.warnings.end(), [&](const std::string &warning) {
-        return warning.starts_with("Do not use Cover Art on this drive yet: rekordbox's list here belongs to other pictures.")
+        return warning.starts_with("Do not fill in missing covers with Cover Art on this drive yet: rekordbox's list here belongs to "
+                                   "other pictures, so a song could get the cover of another.")
             && warning.ends_with(next);
     });
 }

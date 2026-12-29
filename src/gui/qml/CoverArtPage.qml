@@ -206,10 +206,12 @@ Page {
                             + (toCopy === playerOnly ? "them" : toCopy + " of them")
                             + " into Engine Library/Artwork so they show everywhere."));
                     if (notCompared > 0) {
-                        parts.push(notCompared + " of these could not be compared with rekordbox's own list on this "
-                            + "stick, so Seabass cannot tell whether each is the right cover."
+                        parts.push(notCompared + (notCompared === 1 ? " of these does not match" : " of these do not match")
+                            + " rekordbox's own list on this stick, or could not be compared with it, so "
+                            + "Seabass cannot tell whether each is the right cover."
                             + (toCopy > playerOnly - notCompared
-                                ? " Where a song has its cover inside it, Seabass copies that one." : "")
+                                ? " Where there is nothing to compare with and the song has its cover inside it, Seabass "
+                                  + "copies that one." : "")
                             + (toCopy < playerOnly
                                 ? " " + (playerOnly - toCopy) + " of them stay as they are, so they can still be "
                                   + "checked later." : "")
