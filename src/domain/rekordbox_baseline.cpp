@@ -4,6 +4,9 @@
 
 #include "domain/rekordbox_baseline.hpp"
 
+#include "domain/engine_update_planning.hpp"
+#include "domain/playlists_reordered_here.hpp"
+
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -513,7 +516,11 @@ void pruneItemOrigins(RekordboxBaseline &record)
     for (auto it = record.declined.begin(); it != record.declined.end();) {
         const std::string &key = it->first;
         bool keep = true;
-        if (key.starts_with(SeabassHead)) {
+        if (const auto reordered = reorderedHereId(key)) {
+            const BaselinePlaylist *playlist = record.findPlaylist(*reordered);
+            const auto note = reorderedHere(record, *reordered);
+            keep = playlist && !playlist->folder && (!note || !sameOrder(playlist->members, note->was));
+        } else if (key.starts_with(SeabassHead)) {
             const auto item = parseItemKey(key.substr(std::string_view(SeabassHead).size()));
             if (item && item->kind == ItemKey::Kind::Track) {
                 keep = record.findTrack(item->pathKey) != nullptr;
@@ -658,7 +665,9 @@ void settleItemOrigins(RekordboxBaseline &next, const RekordboxBaseline *previou
                        const std::map<std::string, std::set<std::string>> *engineMembers)
 {
     const bool previousKnows = knowsOrigins(previous);
-    std::erase_if(next.declined, [](const auto &entry) { return isItemOriginKey(entry.first); });
+    // Not the note of an order (#571), which nextBaseline settled.
+    std::erase_if(next.declined,
+                  [](const auto &entry) { return isItemOriginKey(entry.first) && !reorderedHereId(entry.first); });
     const auto markOf = [&](const std::string &key) {
         return previous && previous->declined.contains(seabassMarkKey(key));
     };
@@ -1033,6 +1042,12 @@ void keepPreviousItems(RekordboxBaseline &next, const RekordboxBaseline *previou
             break;
         case ItemKey::Kind::Order:
             keepOrder(next, previous, key.playlistId, otherItem);
+            // Where rekordbox's order did not land, it is still to be asked
+            // (#571).
+            if (const std::string note = reorderedHereKey(key.playlistId);
+                recordedPlaylist(previous, key.playlistId, otherItem) && previous->declined.contains(note)) {
+                next.declined.emplace(note, previous->declined.at(note));
+            }
             break;
         default:
             keepValue(next, previous, key, text);
@@ -1094,6 +1109,9 @@ RekordboxBaseline nextBaseline(const RekordboxBaseline *previous, const std::vec
                                const std::function<std::string(const std::string &)> &pathKeyOf, BaselineGaps *gaps)
 {
     RekordboxBaseline next = baselineFrom(rekordboxNow, playlists, sequence, stickRelativeOf, pathKeyOf, gaps);
+    RekordboxBaseline exported;  // the playlists as rekordbox has them
+    exported.pdbSequence = next.pdbSequence;
+    exported.playlists = next.playlists;
     if (previous) {
         next.engineUuid = previous->engineUuid;
         for (auto &row : next.tracks) {
@@ -1174,6 +1192,7 @@ RekordboxBaseline nextBaseline(const RekordboxBaseline *previous, const std::vec
             }
         }
     }
+    carryOrderNotes(next, previous, exported);
     return next;
 }
 
@@ -1301,7 +1320,7 @@ public:
         playlistsGone();
         for (const auto &playlist : m_after.playlists) {
             if (!playlist.folder) {
-                members(playlist);
+                membersAndOrder(playlist);
             }
         }
         tracksGone();
@@ -1759,6 +1778,26 @@ private:
                             [&](const std::string &key) { return recordedKeys.contains(key); });
     }
 
+    // members(), and the note of an order the save changed (#571). An answer
+    // to keep Engine's over the order still noted holds.
+    void membersAndOrder(const BaselinePlaylist &playlist)
+    {
+        const BaselinePlaylist *mine = recorded(playlist.id);
+        const std::vector<std::string> had = mine ? mine->members : std::vector<std::string>();
+        const std::string key = orderItemKey(playlist.id);
+        const auto answer = m_record.declined.find(key);
+        const std::string kept = answer == m_record.declined.end() ? std::string() : answer->second;
+        members(playlist);
+        if (const BaselinePlaylist *was = m_before.findPlaylist(playlist.id)) {
+            noteReorderedHere(m_record, playlist.id, m_after.pdbSequence, was->members, playlist.members,
+                              mine ? had : was->members);
+        }
+        if (const auto note = reorderedHere(m_record, playlist.id);
+            note && !kept.empty() && kept == engineUpdateStateHash(reorderedHereState(*note))) {
+            m_record.declined.emplace(key, kept);
+        }
+    }
+
     void members(const BaselinePlaylist &playlist)
     {
         BaselinePlaylist *mine = recorded(playlist.id);
@@ -1919,6 +1958,9 @@ AdoptedChanges adoptAgreed(RekordboxBaseline &record, const RekordboxBaseline &b
 {
     const AdoptedChanges changes = Agreement(record, before, after, engine, held).run();
     pruneItemOrigins(record);
+    if (before.pdbSequence != after.pdbSequence) {
+        followOwnSave(record, before.pdbSequence, after.pdbSequence);
+    }
     return changes;
 }
 

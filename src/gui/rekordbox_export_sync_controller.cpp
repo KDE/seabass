@@ -773,6 +773,22 @@ void RekordboxExportSyncController::stageSelected()
             std::stable_partition(group.begin(), group.end(), [&](std::size_t i) {
                 return std::get<MembershipEdit>(*rows[i].edit).kind == MembershipEdit::Kind::Remove;
             });
+            {
+                // An answer's rows are not among the others' in place.
+                const auto firstAdd = std::find_if(group.begin(), group.end(), [&](std::size_t i) {
+                    return std::get<MembershipEdit>(*rows[i].edit).kind == MembershipEdit::Kind::Add;
+                });
+                const std::vector<std::size_t> added(firstAdd, group.end());
+                std::vector<std::pair<std::string, std::string>> places;
+                for (std::size_t i : added) {
+                    const auto &e = std::get<MembershipEdit>(*rows[i].edit);
+                    places.emplace_back(e.pathKey, e.afterPathKey);
+                }
+                auto to = firstAdd;
+                for (std::size_t at : domain::inOrderOfPlaces(places)) {
+                    *to++ = added[at];
+                }
+            }
             std::vector<EngineMembershipChange::Add> addList;
             std::vector<EngineMembershipChange::Remove> removeList;
             for (std::size_t i : group) {
@@ -972,8 +988,12 @@ void RekordboxExportSyncController::stageSelected()
                     offered.insert(conflict->heldWhileOpen.begin(), conflict->heldWhileOpen.end());
                 }
                 if ((emptyAnswer || openWithoutRecord) && !answeredByARow.count(row.uid)) {
-                    for (const auto &key : withCueItems(conflict->header)) {
-                        applied.insert(key);
+                    if (emptyAnswer && conflict->keepDeclines && row.resolvedSide != QLatin1String("rekordbox")) {
+                        declined[conflict->header.key] = conflict->header.rekordboxState;
+                    } else {
+                        for (const auto &key : withCueItems(conflict->header)) {
+                            applied.insert(key);
+                        }
                     }
                     answeredWithoutAWrite = answeredWithoutAWrite || emptyAnswer;
                 }
