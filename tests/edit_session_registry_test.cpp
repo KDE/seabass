@@ -3618,7 +3618,10 @@ int main(int argc, char **argv)
     // a stick has no number at all, nothing is refused.
     {
         const auto probed = std::make_shared<EditSessionRegistry::ProbedIdentity>();
-        EditSessionRegistry::setStickIdentityProbeForTesting([probed](const QString &) { return *probed; });
+        const auto atSecond = std::make_shared<EditSessionRegistry::ProbedIdentity>();
+        EditSessionRegistry::setStickIdentityProbeForTesting([probed, atSecond](const QString &root) {
+            return root.contains(QStringLiteral("copies-626-second")) ? *atSecond : *probed;
+        });
         const auto stick = [](const char *serial) {
             return EditSessionRegistry::ProbedIdentity{QStringLiteral("5E96-EE7A"), true, QString::fromUtf8(serial)};
         };
@@ -3665,6 +3668,18 @@ int main(int argc, char **argv)
         assert(second->stage(std::make_unique<NoopChange>(QStringLiteral("test:two"))));
         second->discard();
         registry.closeSession(id);
+
+        // Both in at once, and an idle session of the first one left.
+        *probed = stick("ONE");
+        *atSecond = stick("TWO");
+        const fs::path mount2 = scratch / "copies-626-second";
+        fs::create_directories(mount2 / "PIONEER");
+        registry.openSession(id, QStringLiteral("MAIN"), pioneer)->release();
+        LibraryEditSession *copy =
+            registry.openSession(id, QStringLiteral("COPY"), seabass::gui::pathToQString(mount2 / "PIONEER"));
+        assert(copy && copy->notTheStickReason().isEmpty() && "the copy's page is not refused");
+        registry.closeSession(id);
+        fs::remove_all(mount2);
 
         // Formatted by Seabass, from a page above this one: a new number, and
         // no other stick. Another one in its place still is.

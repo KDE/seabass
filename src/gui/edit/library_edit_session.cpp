@@ -3823,13 +3823,13 @@ void LibraryEditSession::noteStick()
     }
 }
 
-bool LibraryEditSession::anotherStickThere()
+bool LibraryEditSession::anotherStickThere(const QString &at)
 {
     // Fails open: only two strong ids that differ, or two USB serials (exact
     // copies have the same volume number, #626), say it is another stick.
     // A weak or unknown id on either side says nothing, and the fallback's
     // ids and the stick list's do not agree for one and the same stick.
-    const QString root = stickRoot();
+    const QString root = at.isEmpty() ? stickRoot() : at;
     if (m_stickIdentity.isEmpty() || root.isEmpty()) {
         return false;
     }

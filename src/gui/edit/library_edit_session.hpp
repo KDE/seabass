@@ -440,8 +440,8 @@ public:
     // save() refuses with it; so does a direct write on this library.
     QString notTheStickReason();
     // Whether the stick at the root now is another one than the changes are
-    // for, by two numbers that differ.
-    bool anotherStickThere();
+    // for, by two numbers that differ. `at`: at that root, not the session's own.
+    bool anotherStickThere(const QString &at = {});
     // Clears an untrusted return once the stick at the root verifies.
     void reverifyReturn();
     // Drops the cookie if nothing needs it any more (clean, no page open,

@@ -1204,7 +1204,8 @@ LibraryEditSession *EditSessionRegistry::openSession(const QString &libraryId, c
     if (libraryId.isEmpty()) {
         return nullptr;
     }
-    dropIfOfACopy(libraryId);
+    // Both copies can be in at once: the one this page is for counts.
+    dropIfOfACopy(libraryId, mountPointForPath(rekordboxPath.isEmpty() ? enginePath : rekordboxPath));
     LibraryEditSession *session = ensureSession(libraryId, stickLabel);
     session->setLibraryPaths(rekordboxPath, enginePath);
     session->addRef();
@@ -1258,10 +1259,10 @@ LibraryEditSession *EditSessionRegistry::sessionFor(const QString &libraryId, co
     return ensureSession(libraryId, stickLabel);
 }
 
-void EditSessionRegistry::dropIfOfACopy(const QString &libraryId)
+void EditSessionRegistry::dropIfOfACopy(const QString &libraryId, const QString &root)
 {
     LibraryEditSession *session = findSession(libraryId);
-    if (session && session->refs() == 0 && session->anotherStickThere()) {
+    if (session && session->refs() == 0 && session->anotherStickThere(root)) {
         dropIfIdle(session);
     }
 }
