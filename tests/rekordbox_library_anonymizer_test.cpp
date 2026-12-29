@@ -708,6 +708,65 @@ int main()
         std::cout << "case 12 (an analysis file that cannot be scrubbed is dropped and named) OK\n";
     }
 
+    // The same below a folder with an accent in its name (#609): on Windows
+    // the file was looked for under another name, counted as removed and
+    // left in the export. One file of a track and one no track names, both
+    // cut short, as a stick that was pulled leaves them.
+    {
+        const fs::path src = root / "anlz-accent-source";
+        const fs::path dst = root / fs::path(u8"Beyonc\u00e9 export") / "rekordbox";
+        const std::string inPath = "Real Artist - Real Title";
+        std::string inPathUtf16Be;
+        for (const char c : inPath) {
+            inPathUtf16Be.push_back('\0');
+            inPathUtf16Be.push_back(c);
+        }
+        writeFile(src / "rekordbox" / "export.pdb", buildSyntheticPdb());
+        const std::vector<fs::path> cutShort{fs::path("USBANLZ") / "P001" / "00000001" / "ANLZ0000.DAT",
+                                             fs::path("USBANLZ") / "P002" / "00000009" / "ANLZ0000.DAT"};
+        for (const fs::path &file : cutShort) {
+            fs::create_directories((src / file).parent_path());
+            AnlzFile whole = blankAnlzFile();
+            whole.sections.push_back(makeSectionWithBody(Anlz::SECTION_TAGS_PATH, inPathUtf16Be));
+            whole.sections.push_back(makeSection(Anlz::SECTION_TAGS_WAVE_SCROLL, 2000));
+            whole.writeRaw(seabass::pathToUtf8(src / file));
+            fs::resize_file(src / file, fs::file_size(src / file) - 1000);
+        }
+        writeSyntheticAnlz(src / "USBANLZ" / "P001" / "00000002" / "ANLZ0000.DAT");
+        writeSyntheticAnlz(src / "USBANLZ" / "P001" / "00000003" / "ANLZ0000.DAT");
+
+        const auto result = anonymizeRekordboxLibrary(seabass::pathToUtf8(src), seabass::pathToUtf8(dst));
+        assert(result.errorMessage.empty());
+        assert(result.unremovedUnanonymizableFiles.empty());
+        // What the list says is gone is gone, and each is on it once.
+        assert(result.removedUnanonymizableFiles.size() == cutShort.size());
+        for (const fs::path &file : cutShort) {
+            const std::string named = seabass::pathToGenericUtf8(file);
+            assert(std::count_if(result.removedUnanonymizableFiles.begin(), result.removedUnanonymizableFiles.end(),
+                                 [&](const std::string &line) {
+                                     std::string shown = line;
+                                     std::replace(shown.begin(), shown.end(), '\\', '/');
+                                     return shown.find(named) != std::string::npos;
+                                 })
+                   == 1);
+            assert(!fs::exists(dst / file) && "a file on the list of removed files must not be in the export");
+        }
+        int filesRead = 0;
+        for (const auto &entry : fs::recursive_directory_iterator(dst)) {
+            if (!entry.is_regular_file()) {
+                continue;
+            }
+            std::ifstream in(entry.path(), std::ios::binary);
+            std::stringstream whole;
+            whole << in.rdbuf();
+            assert(in.is_open() && whole.str().find(inPathUtf16Be) == std::string::npos
+                   && "nor is the path that was in it anywhere else");
+            ++filesRead;
+        }
+        assert(filesRead == 3 && "export.pdb and the two whole analysis files");
+        std::cout << "case 12b (the same in an export folder with an accent: gone, and the list is true) OK\n";
+    }
+
     // The count reaches the result, and the default fixture shows why
     // that is worth a case of its own: with ordinary field widths
     // nothing is cut and the number is a truthful zero, so a run on it
