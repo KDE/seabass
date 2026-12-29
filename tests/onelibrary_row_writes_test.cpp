@@ -424,7 +424,7 @@ void addCueToAnotherSong()
         const auto result = save(t->stick, {change});
         check(result.error.isEmpty() && result.leftAloneIds == QStringList{change->id()},
               "a cue for another song is left alone in " + format.toStdString());
-        check(result.notes.join(QStringLiteral(" ")).contains(QStringLiteral("is another track now")),
+        check(result.notes.join(QStringLiteral(" ")).contains(QStringLiteral("names another file now")),
               "and the summary says why: " + result.notes.join(QStringLiteral(" ")).toStdString());
         check(sameCues(t->stick.file(t->shared), deviceFile) && sameCues(t->stick.table(t->shared), deviceTable),
               "row 102 has its cues as before");

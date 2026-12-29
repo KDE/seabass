@@ -109,6 +109,9 @@ bool removeFromEnginePlaylistById(const std::string &engineLibraryPath, std::int
 // for a read alone only where readWritesBeside() says no: opened
 // read-only, a WAL m.db gets a -wal and a -shm beside it that stay (#467).
 std::vector<std::pair<std::int64_t, std::string>> engineTrackPaths(const std::string &databaseRoot);
+// As engineTrackPaths(), a row with no path too, with an empty one: for a
+// caller that has a row's number and asks what it names.
+std::vector<std::pair<std::int64_t, std::string>> engineTrackPathsOfEveryRow(const std::string &databaseRoot);
 
 // As engineTrackPaths(), with each row's comment (empty when it has none,
 // or the schema has no such column).

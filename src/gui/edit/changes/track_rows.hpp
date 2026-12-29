@@ -177,8 +177,12 @@ CatalogRows pdbRows(const infrastructure::rekordbox::PdbRowWriter &pdb, const st
 // The rows of one library ("rekordbox", "onelibrary", "engine") that name a
 // file, by id, as this save has it by now, each file spelled as the library's
 // reader spells it. `catalog` is the library's folder. Throws where it cannot be
-// read.
+// read, and at a path that can't be converted. EveryRow: a row that names no
+// file too, with an empty one, and one whose path can't be converted is left
+// out and logged, the others stand.
+enum class NumbersOf { RowsWithAFile, EveryRow };
 std::vector<std::pair<std::int64_t, std::string>> filesNamedNow(SaveContext &ctx, const std::string &format,
-                                                                const std::string &catalog);
+                                                                const std::string &catalog,
+                                                                NumbersOf numbersOf = NumbersOf::RowsWithAFile);
 
 }  // namespace seabass::gui

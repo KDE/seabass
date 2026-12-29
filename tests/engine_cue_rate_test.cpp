@@ -54,16 +54,21 @@
 #include "gui/edit/changes/add_cue_change.hpp"
 #include "gui/edit/changes/cleanup_group_change.hpp"
 #include "gui/edit/changes/copy_cues_change.hpp"
+#include "gui/edit/changes/fill_sample_rate_change.hpp"
 #include "gui/edit/changes/owned_change.hpp"
 #include "gui/edit/changes/remove_junk_cue_change.hpp"
 #include "gui/edit/changes/repair_issue_change.hpp"
 #include "gui/edit/changes/restore_metadata_change.hpp"
 #include "gui/edit/changes/sync_plan_change.hpp"
+#include "gui/edit/changes/track_rows.hpp"
 #include "gui/edit/format_write_session.hpp"
+#include "gui/edit/save_context.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "hang_limit.hpp"
 #include "infrastructure/audio/playback_timeline.hpp"
+#include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/engine/engine_blob_check.hpp"
+#include "infrastructure/engine/engine_sample_rates.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/engine/libdjinterop_engine_library_creator.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
@@ -697,7 +702,7 @@ void rowIsAnotherSongNow()
     check(stored(lib, "Bare") == bare, "Sync puts nothing onto another song's row without cues");
     check(result.leftAloneIds == QStringList({cue->id(), sync->id()}) && result.notedIds == result.leftAloneIds,
           "those two are left alone: " + result.leftAloneIds.join(QStringLiteral(", ")).toStdString());
-    check(notesSay(result, {"Not written", "is another track now", "choose anew"}),
+    check(notesSay(result, {"Not written", "names another file now", "choose anew"}),
           "the summary says why and what to do: " + notesOf(result));
     checkPad(lib, "Same", 2, 48000.0, "the same file in other letters gets its cue");
     checkPad(lib, "Untold", 2, 48000.0, "a cue staged without a file lands as before");
@@ -975,6 +980,121 @@ void cleanUpGroups()
           "a kept copy whose own cue was: the group is left as it was");
     check(notesSay(result, notAsRead("Late keep")), "named: " + notesOf(result));
     check(result.leftAloneIds.size() == 4, "four groups left alone");
+}
+
+// What the page showed for a row, a file, against what the row holds now, and
+// how that is read (#626).
+void rowsComparedByTheirFile()
+{
+    const auto cueFor = [](const Library &lib, const std::string &title) {
+        return std::make_shared<gui::AddCueChange>(
+            QStringLiteral("engine"), lib.path(), QString::fromStdString(lib.id(title)), 1000.0, QStringLiteral("hot"), 2,
+            QString(), QString(), false, 0.0, QString::fromStdString(title),
+            QString::fromStdString(pathToUtf8(lib.engine().parent_path() / "Contents" / (title + ".wav"))));
+    };
+    const auto setPath = [](const Library &lib, const std::string &title, const std::string &sqlValue) {
+        check(testing::sqlExec(lib.db(), "UPDATE Track SET path = " + sqlValue + " WHERE id = " + lib.id(title) + ";"),
+              "the row's path is set: " + sqlValue);
+    };
+    {
+        // A row that has lost its path is not the file's any more.
+        const Library lib = makeLibrary("no_path", {{"Empty", File::At48k, 48000.0, {}}, {"Null", File::At48k, 48000.0, {}}});
+        setPath(lib, "Empty", "''");
+        setPath(lib, "Null", "NULL");
+        const auto empty = stored(lib, "Empty");
+        const auto null = stored(lib, "Null");
+        const auto one = cueFor(lib, "Empty");
+        const auto two = cueFor(lib, "Null");
+        const auto result = save(lib, {one, two}, "rows without a path");
+        check(stored(lib, "Empty") == empty && stored(lib, "Null") == null, "no cue onto a row that names no file");
+        check(result.leftAloneIds == QStringList({one->id(), two->id()}) && notesSay(result, {"names another file now"}),
+              "and it is said: " + notesOf(result));
+    }
+    {
+        // One path that is not UTF-8 does not take the look from the others.
+        // Only Windows and macOS refuse to convert it.
+        const Library lib = makeLibrary("bad_path", {{"Broken", File::At48k, 48000.0, {}},
+                                                     {"Moved", File::At48k, 48000.0, {}},
+                                                     {"Fine", File::At48k, 48000.0, {}}});
+        setPath(lib, "Broken", "CAST(X'2E2E2F436F6E74656E74732FFFFE2E776176' AS TEXT)");
+        setPath(lib, "Moved", "'../Contents/Another.wav'");
+        const auto moved = stored(lib, "Moved");
+        const auto change = cueFor(lib, "Moved");
+        const auto result = save(lib, {change, cueFor(lib, "Fine")}, "a path that is not UTF-8 beside");
+        check(stored(lib, "Moved") == moved && result.leftAloneIds == QStringList{change->id()},
+              "the row of another file is still seen: " + notesOf(result));
+        checkPad(lib, "Fine", 2, 48000.0, "and the row of its own file gets its cue");
+    }
+    {
+        // A WAL m.db is read from the copy every reader shares.
+        const Library lib = makeLibrary("wal_rows", {{"One", File::At48k, 48000.0, {}}});
+        check(testing::sqlExec(lib.db(), "PRAGMA journal_mode = WAL;"), "m.db is in WAL mode");
+        int copies = 0;
+        int afterTheFirst = 0;
+        infrastructure::StickReadSnapshots::copyHookForTesting() = [&] { ++copies; };
+        for (int saves = 0; saves < 2; ++saves) {
+            application::CancellationToken token;
+            gui::SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, QString(), lib.path());
+            const auto files = gui::filesNamedNow(ctx, "engine", lib.utf8(), gui::NumbersOf::EveryRow);
+            check(files.size() == 1 && files.front().second == pathToUtf8(lib.root / "Contents" / "One.wav"), "its rows are read");
+            afterTheFirst = saves == 0 ? copies : afterTheFirst;
+        }
+        infrastructure::StickReadSnapshots::copyHookForTesting() = nullptr;
+        check(afterTheFirst > 0 && copies == afterTheFirst,
+              "two looks at an unchanged m.db share one copy, taken: " + std::to_string(copies));
+    }
+#ifndef _WIN32
+    {
+        // The audits name a file with every link on the way resolved, a row
+        // is joined as it is written: the same file all the same.
+        Library lib = makeLibrary("linked", {{"No rate", File::At48k, {}, {}}, {"Elsewhere", File::At48k, {}, {}}});
+        const fs::path real = lib.root;
+        lib.root = real.parent_path() / "seabass_engine_cue_rate_linked_by";
+        fs::remove(lib.root);
+        fs::create_directory_symlink(real, lib.root);
+        const auto audit = infrastructure::engine::auditSampleRates(lib.utf8(), [](const std::string &) { return 48000.0; });
+        check(audit.missing.size() == 2, "the audit finds both: " + audit.error);
+        std::vector<std::shared_ptr<gui::PendingChange>> repairs;
+        QString other;
+        for (const auto &entry : audit.missing) {
+            repairs.push_back(std::make_shared<gui::FillSampleRateChange>(lib.path(), entry, 1));
+            if (entry.trackId == lib.ids.at("Elsewhere")) {
+                other = repairs.back()->id();
+            }
+        }
+        setPath(lib, "Elsewhere", "'../Contents/Another.wav'");
+        const auto before = stored(lib, "No rate");
+        const auto elsewhere = stored(lib, "Elsewhere");
+        const auto result = save(lib, repairs, "sample rates through a link");
+        check(result.leftAloneIds == QStringList{other} && stored(lib, "Elsewhere") == elsewhere,
+              "only the row of another file is left alone: " + notesOf(result));
+        check(stored(lib, "No rate") != before, "the other one gets its rate");
+        fs::remove(lib.root);
+    }
+#endif
+}
+
+// rekordbox or Engine DJ wrote the library anew on the same stick while Clean
+// Up was open: a number of the group, of the kept copy or of the removed one,
+// is another song's now (#626). Nothing of the group is written.
+void cleanUpOfRenumberedRows()
+{
+    for (const std::string renumbered : {"Drop", "Keep"}) {
+        const Library lib = makeLibrary("renumbered_" + renumbered, {{"Keep", File::At48k, 48000.0, {{1, 48000.0}}},
+                                                                     {"Drop", File::At48k, 48000.0, {{1, 48000.0}}},
+                                                                     {"Third", File::At48k, 48000.0, {}}});
+        const auto change = cleanUp(lib, "Keep", "Drop");
+        check(testing::sqlExec(lib.db(), "UPDATE Track SET title = 'Third', path = '../Contents/Third again.wav' WHERE id = "
+                                             + lib.id(renumbered) + ";"),
+              "the number is another song's");
+        const auto before = testing::dumpDatabase(lib.db());
+        const auto result = save(lib, {change}, "Clean Up, " + renumbered + " renumbered");
+        const auto diffs = testing::differences(before, testing::dumpDatabase(lib.db()));
+        testing::printDifferences(diffs);
+        check(diffs.empty(), renumbered + " is another song now: no row and no playlist is touched");
+        check(result.leftAloneIds == QStringList{change->id()} && notesSay(result, {"Not written", "names another file now", "choose anew"}),
+              "and it is said, with what to do: " + notesOf(result));
+    }
 }
 
 // A player set a pad on a copy read at a guess, after the group was
@@ -1401,6 +1521,8 @@ int main(int argc, char **argv)
         {"Add Cue after a guess", addCueAfterTheFileCameBack},
         {"a row that is another song now", rowIsAnotherSongNow},
         {"a pad taken since the page", padTakenSinceThePage},
+        {"rows compared by their file", rowsComparedByTheirFile},
+        {"Clean Up of renumbered rows", cleanUpOfRenumberedRows},
         {"Restore Metadata after a guess", restoreAfterTheFileCameBack},
         {"Restore Metadata of a cue the row has", restoreOfACueTheRowHas},
         {"a cue out without a rate", removeWithoutARate},

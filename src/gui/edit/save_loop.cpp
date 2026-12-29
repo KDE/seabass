@@ -404,6 +404,24 @@ void settleAtTheEnd(const std::vector<std::shared_ptr<PendingChange>> &changes, 
 
 namespace
 {
+// Whether a row's file is the one the page showed. Some pages have it with
+// every link on the way resolved (the audits do), the rows never: the disk is
+// asked only where the two are spelled differently.
+bool isTheFile(const std::string &now, const std::string &shown)
+{
+    if (now.empty() || application::samePath(now, shown)) {
+        return !now.empty();
+    }
+    try {
+        const auto resolved = [](const std::string &path) {
+            return pathToUtf8(std::filesystem::weakly_canonical(pathFromUtf8(path)));
+        };
+        return application::samePath(resolved(now), resolved(shown));
+    } catch (const std::exception &) {
+        return false;
+    }
+}
+
 // By change id: the library in which a row the change goes by the number of
 // (PendingChange::rowsByNumber()) names another file than the page showed
 // (#626). Asked before anything is written. A library that cannot be read,
@@ -421,7 +439,7 @@ std::map<QString, std::string> onAnotherTracksRow(const std::vector<std::shared_
             const auto [library, unread] = filesOf.try_emplace({row.format, row.catalog});
             if (unread) {
                 try {
-                    for (auto &[id, file] : filesNamedNow(ctx, row.format, row.catalog)) {
+                    for (auto &[id, file] : filesNamedNow(ctx, row.format, row.catalog, NumbersOf::EveryRow)) {
                         library->second.emplace(std::to_string(id), std::move(file));
                     }
                 } catch (const std::exception &e) {
@@ -429,12 +447,13 @@ std::map<QString, std::string> onAnotherTracksRow(const std::vector<std::shared_
                 }
             }
             const auto now = library->second.find(row.sourceId);
-            if (now == library->second.end() || application::samePath(now->second, row.filePath)) {
+            if (now == library->second.end() || isTheFile(now->second, row.filePath)) {
                 continue;
             }
             found.emplace(change->id(), row.format);
             ctx.log().record("save: \"" + change->description().toStdString() + "\" was for " + row.filePath + ", but row "
-                             + row.sourceId + " of " + row.format + " is " + now->second + " now");
+                             + row.sourceId + " of " + row.format + " is " + (now->second.empty() ? "without a file" : now->second)
+                             + " now");
             break;
         }
     }
@@ -904,7 +923,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             if (cancelled) {
                 continue;  // still to do, as the others not reached
             }
-            ctx.addSummaryNote(QStringLiteral("Not written: %1. That entry in %2 is another track now. %3")
+            ctx.addSummaryNote(QStringLiteral("Not written: %1. That entry in %2 names another file now. %3")
                                    .arg(change->description(), formatLabel(other->second), chooseAnewAdvice()));
             result.appliedIds << change->id();
             result.skippedIds << change->id();

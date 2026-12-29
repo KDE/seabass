@@ -33,18 +33,16 @@ namespace fs = std::filesystem;
 namespace
 {
 
-// Engine's track paths, read without touching the stick: from a copy
-// when m.db is in WAL mode (its -shm would be written otherwise), straight
-// from the file, read-only, when it keeps a rollback journal (measured:
-// unchanged).
-std::vector<std::pair<std::int64_t, std::string>> enginePathsUntouched(const std::string &engineRoot)
+// Engine's track paths, a row without one too (empty). Reading: without
+// touching the stick, from the copy every reader shares where opening m.db
+// would write beside it (a WAL one, at 3 s per 100 MB). Writing: a save's
+// own write root, live.
+std::vector<std::pair<std::int64_t, std::string>> enginePathsIn(const std::string &engineRoot,
+                                                                infrastructure::ReadFor purpose)
 {
-    const fs::path db = pathFromUtf8(engineRoot) / "Database2" / "m.db";
-    if (infrastructure::isWalModeSqlite(db)) {
-        const infrastructure::DatabaseReadCopy copy(db, fs::path("Database2") / "m.db");
-        return infrastructure::engine::engineTrackPaths(pathToUtf8(copy.root()));
-    }
-    return infrastructure::engine::engineTrackPaths(engineRoot);
+    const auto read =
+        infrastructure::StickDatabaseRead::engine(engineRoot, infrastructure::StickDatabaseRead::IfNoCopy::Make, purpose);
+    return infrastructure::engine::engineTrackPathsOfEveryRow(read.rootUtf8());
 }
 
 std::vector<std::pair<std::int64_t, std::string>> pdbPaths(const infrastructure::rekordbox::PdbRowWriter &pdb)
@@ -178,11 +176,11 @@ const std::vector<std::pair<std::int64_t, std::string>> &oneLibraryPathsOf(SaveC
 std::vector<std::pair<std::int64_t, std::string>> enginePathsNow(SaveContext &ctx, const std::string &engine)
 {
     if (const FormatWriteSession *existing = existingFormatWriteSession(ctx, "engine", engine)) {
-        return enginePathsUntouched(existing->writeRoot());
+        return enginePathsIn(existing->writeRoot(), infrastructure::ReadFor::Writing);
     }
     return ctx.sharedForWholeSave<EnginePathsRead>(std::string(EnginePathsKey) + engine, [&] {
         auto read = std::make_unique<EnginePathsRead>();
-        read->rows = enginePathsUntouched(engine);
+        read->rows = enginePathsIn(engine, infrastructure::ReadFor::Reading);
         return read;
     }).rows;
 }
@@ -214,14 +212,23 @@ CatalogRows engineRowsNow(SaveContext &ctx, const std::string &engine, const std
 }
 
 std::vector<std::pair<std::int64_t, std::string>> filesNamedNow(SaveContext &ctx, const std::string &format,
-                                                                const std::string &catalog)
+                                                                const std::string &catalog, NumbersOf numbersOf)
 {
-    const auto joined = [](const std::vector<std::pair<std::int64_t, std::string>> &rows,
+    const auto joined = [&](const std::vector<std::pair<std::int64_t, std::string>> &rows,
                            const std::function<std::string(const std::string &)> &onStick) {
         std::vector<std::pair<std::int64_t, std::string>> files;
         for (const auto &[id, path] : rows) {
-            if (!path.empty()) {
-                files.emplace_back(id, onStick(path));
+            if (numbersOf == NumbersOf::RowsWithAFile) {
+                if (!path.empty()) {
+                    files.emplace_back(id, onStick(path));
+                }
+                continue;
+            }
+            try {
+                files.emplace_back(id, path.empty() ? std::string() : onStick(path));
+            } catch (const std::exception &e) {
+                // Not UTF-8, say. That row alone is not known.
+                ctx.log().record("row " + std::to_string(id) + " of " + format + ": its path could not be read: " + e.what());
             }
         }
         return files;
@@ -286,7 +293,9 @@ void learnTwoTracks(SaveContext &ctx, const std::string &pioneer, const std::str
         each([&] {
             if (hasEngine(engine)) {
                 const FormatWriteSession *existing = existingFormatWriteSession(ctx, "engine", engine);
-                learn(enginePathsUntouched(existing ? existing->writeRoot() : engine), engineJoin(engine));
+                learn(existing ? enginePathsIn(existing->writeRoot(), infrastructure::ReadFor::Writing)
+                               : enginePathsIn(engine, infrastructure::ReadFor::Reading),
+                      engineJoin(engine));
             }
         });
         return std::make_unique<Learnt>();

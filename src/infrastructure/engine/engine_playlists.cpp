@@ -145,7 +145,9 @@ std::vector<djinterop::track> tracksForFile(const djinterop::database &db, const
 
 }  // namespace
 
-std::vector<EngineTrackRow> engineTrackRows(const std::string &databaseRoot)
+namespace
+{
+std::vector<EngineTrackRow> trackRows(const std::string &databaseRoot, bool withoutPathToo)
 {
     const std::string file = pathToUtf8(pathFromUtf8(databaseRoot) / "Database2" / "m.db");
     sqlite3 *db = nullptr;
@@ -173,7 +175,7 @@ std::vector<EngineTrackRow> engineTrackRows(const std::string &databaseRoot)
     const bool hasGenre = hasColumn("genre");
     const std::string query = std::string("SELECT id, path, ") + (hasComment ? "comment" : "NULL") + ", "
                               + (hasRating ? "rating" : "NULL") + ", " + (hasGenre ? "genre" : "NULL")
-                              + " FROM Track WHERE path IS NOT NULL AND path <> ''";
+                              + " FROM Track" + (withoutPathToo ? "" : " WHERE path IS NOT NULL AND path <> ''");
     if (sqlite3_prepare_v2(db, query.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
         failure = sqlite3_errmsg(db);
     } else {
@@ -203,13 +205,29 @@ std::vector<EngineTrackRow> engineTrackRows(const std::string &databaseRoot)
     return rows;
 }
 
-std::vector<std::pair<std::int64_t, std::string>> engineTrackPaths(const std::string &databaseRoot)
+std::vector<std::pair<std::int64_t, std::string>> pathsOf(std::vector<EngineTrackRow> rows)
 {
     std::vector<std::pair<std::int64_t, std::string>> paths;
-    for (auto &row : engineTrackRows(databaseRoot)) {
+    for (auto &row : rows) {
         paths.emplace_back(row.id, std::move(row.path));
     }
     return paths;
+}
+}  // namespace
+
+std::vector<EngineTrackRow> engineTrackRows(const std::string &databaseRoot)
+{
+    return trackRows(databaseRoot, false);
+}
+
+std::vector<std::pair<std::int64_t, std::string>> engineTrackPathsOfEveryRow(const std::string &databaseRoot)
+{
+    return pathsOf(trackRows(databaseRoot, true));
+}
+
+std::vector<std::pair<std::int64_t, std::string>> engineTrackPaths(const std::string &databaseRoot)
+{
+    return pathsOf(engineTrackRows(databaseRoot));
 }
 
 std::vector<std::int64_t> engineTrackIdsForFile(const std::string &databaseRoot, const std::string &realLibraryPath,
