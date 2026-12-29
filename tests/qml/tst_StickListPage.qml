@@ -1215,6 +1215,39 @@ TestCase {
                "the brand ends before the reserved space");
     }
 
+    // In a very narrow window the buttons at the top right lay over the
+    // brand (#572): the slogan goes first, then the name is shortened.
+    function test_theBrandGivesWayInANarrowWindow() {
+        const reserve = Math.round(Theme.scaled(130));
+        const page = makePage([], {}, {width: 1080, height: 700});
+        page.appHeaderReserve = reserve;
+        const name = findByName(page, "brandName");
+        const slogan = findByName(page, "brandSlogan");
+        const endOf = (label) => label.mapToItem(page, label.width, 0).x;
+        const buttonsAt = () => page.width - Theme.pageMargin - reserve;
+        verify(waitForPolish(page.Window.window), "the header is laid out");
+        compare(slogan.visible, true, "both where there is room");
+        compare(name.truncated, false);
+        const whole = endOf(slogan);
+        // A little less than the two need; less than the name needs; the ticket's.
+        const nameEnd = endOf(name);
+        for (const [what, width] of [["no slogan", whole - 10 + Theme.pageMargin + reserve],
+                                     ["short name", nameEnd - 10 + Theme.pageMargin + reserve], ["380", 380]]) {
+            page.width = Math.floor(width);
+            verify(waitForPolish(page.Window.window), "the header is laid out");
+            verify(endOf(name) <= buttonsAt() + 0.5, what + ": the name ends at " + endOf(name) + ", the buttons begin at " + buttonsAt());
+            verify(!slogan.visible || endOf(slogan) <= buttonsAt() + 0.5, what + ": the slogan is not under them");
+            if (what !== "380") {
+                compare(slogan.visible, false, what + ": the slogan is gone");
+                compare(name.truncated, what === "short name", what + ": the name");
+            }
+        }
+        page.width = 1080;
+        verify(waitForPolish(page.Window.window), "the header is laid out");
+        compare(slogan.visible, true, "and back");
+        compare(name.truncated, false);
+    }
+
     // Finds the first descendant with `objectName`, anywhere on the page.
     function findByName(page, objectName) {
         return Live.findByObjectName(page, objectName);
