@@ -496,6 +496,7 @@ void anotherRecordingUnderTheSameNameStays(const fs::path &root)
     const RecordingsReport unknown = deleteRecordings(stick, {undated.recordings.back()}, CancellationToken(), {}, {});
     assert(unknown.outcomes[0].status == Status::Changed);
     assert(unknown.outcomes[0].reason.find("cannot be read") != std::string::npos);
+    assert(unknown.outcomes[0].reason.find("file manager") != std::string::npos && "looking again does not help");
     assert(present(b));
     std::cout << "ok: another recording under a listed name is left alone\n";
 }
