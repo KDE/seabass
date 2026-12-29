@@ -134,7 +134,7 @@ int main()
     const fs::path library = root / "STICKA" / "Engine Library";
     fs::create_directories(library);
     // The committed real-scale library, whose own 1469 links all name
-    // WHALESHARK2: a third label, there in bulk, that no relabel of
+    // STICK, as the anonymizer has it: a third label, there in bulk, that no relabel of
     // STICKA may touch.
     fs::copy(pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "anonymized_library" / "engine", library,
              fs::copy_options::recursive);
@@ -172,7 +172,7 @@ int main()
         assert(error.empty());
         assert(countImportedArtworkLinks(pathToUtf8(db), "sticka", &error) == 3 && "the label compares without case");
         assert(countImportedArtworkLinks(pathToUtf8(db), "OTHERB", &error) == 1);
-        assert(countImportedArtworkLinks(pathToUtf8(db), "WHALESHARK2", &error) == 1469);
+        assert(countImportedArtworkLinks(pathToUtf8(db), "STICK", &error) == 1469);
         assert(countImportedArtworkLinks(pathToUtf8(db), "NOBODY", &error) == 0);
         assert(albumArt(db) == before && "counting writes nothing");
         std::cout << "case 1 (count finds the links to one label, without case) OK\n";
@@ -254,7 +254,7 @@ int main()
     //    whose image is here become stored covers; the ones whose image
     //    is gone are renamed to C; nothing else moves. Without room,
     //    nothing is copied and every link is renamed. The fixture's own
-    //    library carries links to WHALESHARK2, a third name that is
+    //    library carries links to STICK, a third name that is
     //    neither the one planted here nor the stick's: they go the same
     //    way. On a stick with no name ("" for the label) the copy is made
     //    all the same and nothing is renamed: what could not be copied is
@@ -299,7 +299,7 @@ int main()
             sqlite3_finalize(stmt);
             sqlite3_close(handle);
         }
-        assert(linkedTracks > 3 && "the fixture's own links to WHALESHARK2 are among them");
+        assert(linkedTracks > 3 && "the fixture's own links to STICK are among them");
         for (const char *name : {"one.jpg", "two.jpg"}) {
             const fs::path image = stick / "PIONEER" / "Artwork" / "00001" / name;
             fs::create_directories(image.parent_path());
@@ -352,15 +352,15 @@ int main()
             assert(rowsAfter.at(without).hash == "image://fileart//media/C/PIONEER/Artwork/00001/gone.jpg");
             assert(countImportedArtworkLinks(pathToUtf8(proofDb), "A", &error) == 0 && "no row names A any more");
             assert(countImportedArtworkLinks(pathToUtf8(proofDb), "ELSEWHERE", &error) == 0);
-            assert(countImportedArtworkLinks(pathToUtf8(proofDb), "WHALESHARK2", &error) == 0
+            assert(countImportedArtworkLinks(pathToUtf8(proofDb), "STICK", &error) == 0
                    && "nor the third name the library carried");
             if (!room) {
                 assert(rowsAfter.at(withImage2).hash == "image://fileart//media/C/PIONEER/Artwork/00001/two.jpg");
             }
         } else {
             assert(rowsAfter.at(without) == rowsBefore.at(without) && "no name to rename it to: left as it was");
-            assert(countImportedArtworkLinks(pathToUtf8(proofDb), "WHALESHARK2", &error)
-                   == countImportedArtworkLinks(pathToUtf8(db), "WHALESHARK2", &error));
+            assert(countImportedArtworkLinks(pathToUtf8(proofDb), "STICK", &error)
+                   == countImportedArtworkLinks(pathToUtf8(db), "STICK", &error));
         }
         for (const auto &[id, row] : rowsBefore) {
             if (id == withImage1 || id == withImage2 || id == without) {

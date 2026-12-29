@@ -18,7 +18,11 @@ anonymizer writes, without changing what the tests count on: every string
 keeps its length and encoding, every row its id and place, deleted rows
 stay deleted rows (their texts are replaced, a deleted track still names a
 file of its own), and export.pdb's sequence numbers stay. The writer of the
-app cannot do this: each commit raises those.
+app cannot do this: each commit raises those. An ISRC goes from the present
+rows too, My Tags are called "Tag 000" and on, and what tells one library from
+another becomes what the anonymizer writes (#598): the number each track has
+in rekordbox's database, the ids of the Engine library, the label of the
+stick in the links of covers.
 
 In every library fixture, the number of the rekordbox database it came from
 becomes 1 where there is one and stays 0 where there is none (#596): each
@@ -68,6 +72,7 @@ WORDS = {GENRES: "Genre", ARTISTS: "Artist", ALBUMS: "Album", LABELS: "Label", P
 # exportLibrary.db has numbers of its own from 0 on: a genre there was never
 # called as the same track's in export.pdb, and tests count on that.
 FIRST = {GENRES: 100, LABELS: 100, ALBUMS: 2000}
+MASTER_CONTENT_ID = 0x14
 MASTER_DB_ID = 0x18
 TRACK_ID = 0x48
 TRACK_STRINGS = 0x5E
@@ -215,6 +220,8 @@ def clean_deleted_track(data, row, bound, stems):
             text.write(data, "/Contents/" + file)
         elif not HARMLESS.fullmatch(text.read(data)):
             text.write(data, "")
+    if u32(data, row + MASTER_CONTENT_ID):
+        data[row + MASTER_CONTENT_ID:row + MASTER_CONTENT_ID + 4] = data[row + TRACK_ID:row + TRACK_ID + 4]
     return [(row, row + TRACK_HEADER)] + [(t.at, t.end) for t in texts.values()]
 
 
@@ -223,7 +230,8 @@ def string_extent(data, at, bound):
 
 
 def clean_texts(data, told):
-    """Everything readable in an export.pdb that no present row needs."""
+    """Everything readable in an export.pdb that no present row needs, the
+    names in those that do, and in a track what EMPTIED says."""
     names = Names(data)
     stems = {}
     for kind, base in list(data_pages(data)):
@@ -240,10 +248,16 @@ def clean_texts(data, told):
             if row in live:
                 if kind == TRACKS:
                     keep.append((row, row + TRACK_HEADER))
+                    if u32(data, row + MASTER_CONTENT_ID):
+                        data[row + MASTER_CONTENT_ID:row + MASTER_CONTENT_ID + 4] = data[row + TRACK_ID:row + TRACK_ID + 4]
                     for slot in range(TRACK_STRING_COUNT):
                         at = row + u16(data, row + TRACK_STRINGS + 2 * slot)
                         if at >= row + TRACK_HEADER:
                             keep.append(string_extent(data, at, bound))
+                            text = Text(data, at, bound)
+                            if slot in EMPTIED and text.read(data).strip():
+                                text.write(data, "")
+                                told["emptied"] += 1
                 elif kind in WORDS:
                     at = name_at(data, kind, row)
                     text = Text(data, at, bound)
@@ -302,8 +316,9 @@ def neutral_track_numbers(data):
     return count
 
 
-def live_rows(data):
-    """What a reader gets of the present rows, names left out."""
+def live_rows(data, changing=()):
+    """What a reader gets of the present rows, without their names and the
+    track texts in changing."""
     result = []
     for kind, base in data_pages(data):
         for i, (row, present) in enumerate(slots(data, base)):
@@ -312,10 +327,16 @@ def live_rows(data):
             elif kind == TRACKS:
                 head = bytearray(data[row:row + TRACK_HEADER])
                 head[MASTER_DB_ID:MASTER_DB_ID + 4] = b"\0\0\0\0" if u32(head, MASTER_DB_ID) == 0 else b"\1\0\0\0"
+                if changing and u32(head, MASTER_CONTENT_ID):
+                    head[MASTER_CONTENT_ID:MASTER_CONTENT_ID + 4] = b"\1\0\0\0"
                 texts = []
                 for slot in range(TRACK_STRING_COUNT):
                     at = row + u16(data, row + TRACK_STRINGS + 2 * slot)
-                    texts.append(Text(data, at, base + PAGE).read(data) if at >= row + TRACK_HEADER else None)
+                    if at < row + TRACK_HEADER:
+                        texts.append(None)
+                    else:
+                        text = Text(data, at, base + PAGE)
+                        texts.append((text.at, text.end, None if slot in changing else text.read(data)))
                 result.append((kind, base, i, row, bytes(head), texts))
             elif kind in WORDS:
                 at = name_at(data, kind, row)
@@ -344,18 +365,19 @@ def deleted_files(data):
 def clean_pdb(path, texts, check):
     before = path.read_bytes()
     data = bytearray(before)
-    told = {"names": 0, "deleted": 0, "dropped": 0, "freed": 0}
+    told = {"names": 0, "deleted": 0, "dropped": 0, "freed": 0, "emptied": 0}
+    changing = EMPTIED if texts else ()
     if texts:
         clean_texts(data, told)
     numbers = neutral_track_numbers(data)
     if bytes(data) == before:
         return False
-    if len(data) != len(before) or live_rows(before) != live_rows(data) or deleted_files(before) != deleted_files(data):
+    if len(data) != len(before) or live_rows(before, changing) != live_rows(data, changing) or deleted_files(before) != deleted_files(data):
         raise SystemExit("%s would read back differently, so it was left as it was" % path)
     print("%s: %d track rows with a database number%s" % (
         path.relative_to(FIXTURES), numbers,
-        ", %d names, %d deleted rows (%d more were no rows any more), %d bytes of free space"
-        % (told["names"], told["deleted"], told["dropped"], told["freed"]) if texts else ""))
+        ", %d names, %d texts such as an ISRC, %d deleted rows (%d more were no rows any more), %d bytes of free space"
+        % (told["names"], told["emptied"], told["deleted"], told["dropped"], told["freed"]) if texts else ""))
     if not check:
         replace(path, bytes(data))
     return True
@@ -382,6 +404,36 @@ def contents(db):
     return found
 
 
+def without(tables, changing):
+    """contents() without the columns in changing: {table: {column}}."""
+    result = {}
+    for name, was in tables.items():
+        if name in changing:
+            keep = [0] + [i + 1 for i, c in enumerate(was[0]) if c not in changing[name]]
+            was = [[row[i] for i in keep] for row in was[1]]
+        result[name] = was
+    return result
+
+
+def neutral_id(number):
+    return "00000000-0000-4000-8000-%012d" % number
+
+
+def rename_overviews(folder, own, check):
+    """The folders of overviews are called after the ids of libraries."""
+    found = sorted(p.name for p in folder.iterdir() if p.is_dir()) if folder.is_dir() else []
+    others = [name for name in found if name not in (own, neutral_id(0)) and not name.startswith("00000000-0000-4000-8000-")]
+    renamed = {own: neutral_id(0)} if own in found and own != neutral_id(0) else {}
+    renamed.update({name: neutral_id(i + 1) for i, name in enumerate(others)})
+    for name, neutral in renamed.items():
+        if (folder / neutral).exists():
+            raise SystemExit("%s is there already; its folder was left as it was" % (folder / neutral))
+        print("%s: a folder with a neutral id" % folder.relative_to(FIXTURES))
+        if not check:
+            (folder / name).rename(folder / neutral)
+    return bool(renamed)
+
+
 def clean_engine(path, scratch, check):
     copy = scratch / "m.db"
     shutil.copyfile(path, copy)
@@ -389,16 +441,30 @@ def clean_engine(path, scratch, check):
     db.text_factory = decoded
     before = contents(db)
     pragmas = [db.execute("PRAGMA " + p).fetchone() for p in ("user_version", "application_id", "page_size", "journal_mode")]
+    own = db.execute("SELECT uuid FROM Information").fetchone()[0]
+    for table, column in (("Information", "uuid"), ("Track", "originDatabaseUuid"), ("PlaylistEntity", "databaseUuid")):
+        db.execute("UPDATE %s SET %s = ? WHERE %s = ?" % (table, column, column), (neutral_id(0), own))
+        if db.execute("SELECT count(*) FROM %s WHERE %s NOT IN ('', ?)" % (table, column), (neutral_id(0),)).fetchone()[0]:
+            raise SystemExit("%s has rows of another library, which nobody thought of; it was left as it was" % path)
+    db.execute("UPDATE Track SET albumArtSourceHash = NULL WHERE albumArtSourceHash IS NOT NULL")
+    link = b"image://fileart//media/"
+    for row_id, value in db.execute("SELECT id, CAST(hash AS BLOB) FROM AlbumArt WHERE hash IS NOT NULL").fetchall():
+        if value.startswith(link):
+            db.execute("UPDATE AlbumArt SET hash = ? WHERE id = ?", (link + b"STICK" + value[value.index(b"/PIONEER/"):], row_id))
+    db.commit()
     db.execute("VACUUM")
-    same = before == contents(db) and pragmas == [
+    changing = {"Information": {"uuid"}, "Track": {"originDatabaseUuid", "albumArtSourceHash"},
+                "PlaylistEntity": {"databaseUuid"}, "AlbumArt": {"hash"}}
+    same = without(before, changing) == without(contents(db), changing) and pragmas == [
         db.execute("PRAGMA " + p).fetchone() for p in ("user_version", "application_id", "page_size", "journal_mode")]
     db.close()
     if not same:
         raise SystemExit("%s would read back differently, so it was left as it was" % path)
     # The first page holds counters that move with every VACUUM.
     old, new = path.read_bytes(), copy.read_bytes()
+    renamed = rename_overviews(path.parent / "OverviewData", own, check)
     if old[100:] == new[100:]:
-        return False
+        return renamed
     print("%s: compacted, %d bytes less" % (path.relative_to(FIXTURES), len(old) - len(new)))
     if not check:
         replace(path, new)
@@ -437,9 +503,11 @@ def clean_one_library(path, scratch, texts, check):
     number = "typeof(%s) <> 'null' AND %s NOT IN (0, 1)"
     tracks = old.execute("SELECT count(*) FROM content WHERE " + number % (("masterDbId",) * 2)).fetchone()[0]
     tags = old.execute("SELECT count(*) FROM property WHERE " + number % (("myTagMasterDBID",) * 2)).fetchone()[0]
-    typed = "isrc <> '' OR (djComment <> '' AND djComment NOT LIKE '% Comment')"
+    typed = "isrc <> '' OR (djComment <> '' AND djComment NOT GLOB '* Comment')"
     fields = old.execute("SELECT count(*) FROM content WHERE " + typed).fetchone()[0] if texts else 0
-    if tracks + tags + fields == 0 and not log_lost:
+    words = old.execute("SELECT count(*) FROM myTag WHERE name NOT GLOB 'Tag [0-9][0-9][0-9]'").fetchone()[0] if texts else 0
+    numbers = old.execute("SELECT count(*) FROM content WHERE masterContentId NOT IN (0, content_id)").fetchone()[0] if texts else 0
+    if tracks + tags + fields + words + numbers == 0 and not log_lost:
         return False
     before = contents(old)
     old.close()
@@ -450,8 +518,12 @@ def clean_one_library(path, scratch, texts, check):
     if texts:
         # As the title: "<number> Track".
         db.run("UPDATE content SET djComment = substr(title, 1, instr(title, ' ')) || 'Comment' "
-               "WHERE djComment <> '' AND djComment NOT LIKE '% Comment'")
+               "WHERE djComment <> '' AND djComment NOT GLOB '* Comment'")
         db.run("UPDATE content SET isrc = NULL WHERE isrc IS NOT NULL")
+        db.run("UPDATE content SET masterContentId = content_id WHERE masterContentId <> 0")
+        names = [row[0] for row in db.run("SELECT rowid FROM myTag ORDER BY rowid")]
+        for i, row_id in enumerate(names):
+            db.run("UPDATE myTag SET name = 'Tag %03d' WHERE rowid = %s" % (i, row_id))
     db.run("VACUUM")
     db.run("PRAGMA wal_checkpoint(TRUNCATE)")
     db.close()
@@ -478,16 +550,12 @@ def clean_one_library(path, scratch, texts, check):
     new = plain("after")
     after = contents(new)
     new.close()
-    changing = {"content": {"masterDbId"} | ({"isrc", "djComment"} if texts else set()), "property": {"myTagMasterDBID"}}
-    for name, was in before.items():
-        now = after.get(name)
-        if name in changing:
-            keep = [0] + [i + 1 for i, c in enumerate(was[0]) if c not in changing[name]]
-            was, now = ([[row[i] for i in keep] for row in side[1]] for side in (was, now))
-        if was != now:
-            raise SystemExit("%s would read back differently, so it was left as it was" % path)
+    changing = {"content": {"masterDbId"} | ({"isrc", "djComment", "masterContentId"} if texts else set()),
+                "property": {"myTagMasterDBID"}, "myTag": {"name"} if texts else set()}
+    if without(before, changing) != without(after, changing):
+        raise SystemExit("%s would read back differently, so it was left as it was" % path)
     print("%s: %d tracks and %d tag lists with a database number%s%s" % (
-        path.relative_to(FIXTURES), tracks, tags, ", its -wal made again" if has_log else "", ", %d tracks with an ISRC or a comment" % fields if texts else ""))
+        path.relative_to(FIXTURES), tracks, tags, ", its -wal made again" if has_log else "", ", %d tracks with an ISRC or a comment, %d with their number, %d tags" % (fields, numbers, words) if texts else ""))
     if not check:
         # Read before the log goes back: opening this copy again would
         # take the log into the database.

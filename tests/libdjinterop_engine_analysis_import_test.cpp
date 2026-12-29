@@ -114,7 +114,7 @@ constexpr std::int64_t kAnalysed = 6;
 constexpr std::int64_t kAnalysedToo = 7;
 constexpr std::int64_t kUnanalysed = 1;
 constexpr std::int64_t kUnanalysedToo = 2;
-const std::string kUuid = "20e9f3a8-b5e1-424c-bed3-95cfcbab6655";
+const std::string kUuid = "00000000-0000-4000-8000-000000000000";
 
 struct Copy
 {

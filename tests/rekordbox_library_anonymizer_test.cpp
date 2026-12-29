@@ -1157,10 +1157,10 @@ int main()
         bytes.replace(lastKey + 40, leftover.size(), leftover);
 
         const auto before = trackLibraryNumbers(bytes);
-        assert(before.size() > 2 && before[0].number != 0 && before[0].number != before[0].trackId);
-        writeU32LE(bytes, before[1].at, 0);
+        assert(before.size() > 2);
         // And the number of that database itself (#596).
         for (std::size_t i = 0; i < before.size(); ++i) {
+            writeU32LE(bytes, before[i].at, i == 1 ? 0 : 77000000 + before[i].trackId);
             writeU32LE(bytes, before[i].databaseAt, i == 1 ? 0 : 0x71963C5A);
         }
         // And a text about the export itself, where every export has none.

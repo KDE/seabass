@@ -622,7 +622,7 @@ int main(int argc, char **argv)
             assert(scalar(cdb, "SELECT isAnalyzed" + where) == 0);
             assert(scalar(cdb, "SELECT originTrackId" + where) == id && "Engine's trigger gave it its own id");
             assert(text(cdb, "SELECT originDatabaseUuid" + where) == std::optional<std::string>(
-                       "20e9f3a8-b5e1-424c-bed3-95cfcbab6655"));
+                       "00000000-0000-4000-8000-000000000000"));
             assert(scalar(cdb, "SELECT dateCreated" + where) == 0);
             assert(scalar(cdb, "SELECT isMetadataImported" + where) == 1 && "as libdjinterop writes it");
             const std::int64_t added = scalar(cdb, "SELECT dateAdded" + where);

@@ -140,7 +140,7 @@ int main(int argc, char **argv)
         // Per-track Engine data that nothing reads: waveform overviews
         // come out of m.db through libdjinterop, not from these.
         assert(!OpenStickBackup::isCatalogEntry(
-            "Engine Library/Database2/OverviewData/20e9f3a8-b5e1-424c-bed3-95cfcbab6655/1050.rgb"));
+            "Engine Library/Database2/OverviewData/00000000-0000-4000-8000-000000000000/1050.rgb"));
         assert(!OpenStickBackup::isCatalogEntry("PIONEER/rekordbox/share/anything.bin"));
         std::cout << "case 1 (what counts as a catalog) OK\n";
     }
