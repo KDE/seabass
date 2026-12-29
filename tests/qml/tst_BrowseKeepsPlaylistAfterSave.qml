@@ -342,13 +342,15 @@ TestCase {
     function moveToPlaylistByDrag(t, from, name, text) {
         pointerToTheTracks(t);
         const before = t.session.pendingCount;
-        const target = playlistRow(t, name);
+        playlistRow(t, name);  // scrolled into sight before the drag begins
         const row = trackRow(t, from);
         const start = grabPoint(row);
         mousePress(row, start.x, start.y, Qt.LeftButton);
         for (let i = 1; i <= 4; ++i) {
             mouseMove(row, start.x - 6 * i, start.y + 2 * i, 0, Qt.LeftButton);
         }
+        // Asked for only now: the sidebar may have made its rows anew since.
+        const target = playlistRow(t, name);
         const at = target.mapToItem(row, target.width / 2, target.height / 2);
         for (let i = 4; i >= 0; --i) {
             mouseMove(row, at.x + 12 * i + 1, at.y + 6 * i, 0, Qt.LeftButton);
