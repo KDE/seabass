@@ -2939,12 +2939,51 @@ int main(int argc, char **argv)
                 // It reads by the time of the yes, and does not list the
                 // song: that was for a library Seabass can't look into, so
                 // the song goes as in any undo, and nothing is said of it.
-                fs::remove_all(engineIsDamaged ? stick.engine : oneLibrary);
-                if (engineIsDamaged) {
-                    fs::copy(aside / "engine-without", stick.engine, fs::copy_options::recursive);
-                } else {
-                    fs::copy_file(aside / "one-without.db", oneLibrary);
+                const auto readable = [&] {
+                    fs::remove_all(engineIsDamaged ? stick.engine : oneLibrary);
+                    if (engineIsDamaged) {
+                        fs::copy(aside / "engine-without", stick.engine, fs::copy_options::recursive);
+                    } else {
+                        fs::copy_file(aside / "one-without.db", oneLibrary);
+                    }
+                };
+                // Until a later look, when it can't be read again: it may list
+                // the song by then, and the yes was not for that. While the
+                // undo copies what it replaces, then while it checks the
+                // backups, which it does when the song itself is damaged.
+                for (const bool whileCopying : {true, false}) {
+                    readable();
+                    bool looked = false;
+                    bool damagedAgain = false;
+                    SaveLoopResult anewAsked;
+                    {
+                        const testing::ReadStops reads([&](const fs::path &read) -> std::optional<std::size_t> {
+                            if (read != destination) {
+                                return std::nullopt;
+                            }
+                            if (!whileCopying) {
+                                return 3;
+                            }
+                            if (looked && !damagedAgain) {
+                                damagedAgain = true;
+                                damage(damaged);
+                            }
+                            return std::nullopt;
+                        });
+                        anewAsked = press(first.undoAsk, [&](const QString &text) {
+                            looked = looked || text.startsWith(QStringLiteral("Checking which songs "));
+                            if (!whileCopying && looked && !damagedAgain
+                                && text.startsWith(QStringLiteral("Checking the backups of that save"))) {
+                                damagedAgain = true;
+                                damage(damaged);
+                            }
+                        });
+                    }
+                    const bool asksAnew = told(whileCopying ? "damaged again while it copies" : "damaged again while it checks the backups",
+                                               anewAsked, damagedAgain && !anewAsked.undoAsk.empty() && nothingChanged());
+                    assert(asksAnew);
                 }
+                readable();
                 const SaveLoopResult went = press(first.undoAsk);
                 const bool allWent = told("reads and does not list it", went, went.error.isEmpty() && !fs::exists(destination)
                     && !fs::exists(analysis) && !fs::exists(cover) && testing::fileBytes(anew) == asBefore

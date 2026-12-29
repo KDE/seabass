@@ -1698,6 +1698,13 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
         if (m_unread != songsStayFor) {
             ctx.log().record("undo: " + std::to_string(songsStayFor.size() - m_unread.size())
                              + " of the libraries the songs were to stay for can be read now and list none of them");
+            // That yes is used up: if one can't be read again at a later look,
+            // it may list the songs by then, and they are no longer left.
+            for (const std::string &database : songsStayFor) {
+                if (!std::binary_search(m_unread.begin(), m_unread.end(), database)) {
+                    m_allowedOver.erase(SongsStayFor + database);
+                }
+            }
             leaveSongs(m_unread);
             ctx.setUndoRefusal(SaveContext::UndoRefusal::None);
             newerWork = refusalOverNewerWork(ctx);
