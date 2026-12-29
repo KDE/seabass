@@ -704,6 +704,18 @@ std::string rowKey(const Row &row)
         + row.header.key + "|" + (ticked(row) ? "ticked" : "unticked");
 }
 
+// What is asked in a question's row: one key a question. A row that stands for
+// many goes by the name of Engine's playlist they are in, which a step may
+// change, and is no new question for that.
+std::vector<std::string> questionsOf(const Row &row)
+{
+    std::vector<std::string> keys;
+    for (const auto *conflict : RekordboxExportSyncListModel::conflictsOf(row)) {
+        keys.push_back(conflict->header.key);
+    }
+    return keys;
+}
+
 // The row's key with its reason, ticked or not.
 std::string reasonKey(const Row &row)
 {
@@ -861,6 +873,9 @@ private:
             m_setupReasons.insert(reasonKey(row));
             if (proposing(row)) {
                 m_residue.insert(rowKey(row));
+                for (auto &key : questionsOf(row)) {
+                    m_asked.insert(std::move(key));
+                }
                 if (ticked(row)) {
                     m_residueTickedKeys.insert(row.header.key);
                 }
@@ -2060,7 +2075,10 @@ private:
             if (ticked(row) && justWritten.contains(row.header.key) && !m_residueTickedKeys.contains(row.header.key)) {
                 return fail(3, where + " is proposed again right after Sync wrote it");
             }
-            if (m_residue.contains(rowKey(row))) {
+            const std::vector<std::string> questions = questionsOf(row);
+            if (m_residue.contains(rowKey(row))
+                || (!questions.empty()
+                    && std::all_of(questions.begin(), questions.end(), [&](const auto &key) { return m_asked.contains(key); }))) {
                 continue;
             }
             if (authors.empty()) {
@@ -2241,6 +2259,7 @@ private:
     std::set<std::string> m_structure;
     std::int64_t m_dangling = 0;
     std::set<std::string> m_residue;
+    std::set<std::string> m_asked;  // the questions among them, each of a row for many
     std::set<std::string> m_residueTickedKeys;
     std::set<std::string> m_setupReasons;  // reasonKey of every row the setup look showed
     std::vector<Pending> m_pending;
