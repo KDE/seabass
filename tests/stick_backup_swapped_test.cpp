@@ -474,6 +474,64 @@ void anotherTargetThanTheOnePicked()
     }
 }
 
+// The drive is looked at again while the confirmation is open, as the drive
+// list does when it hears of a stick: the dialog was opened for what was there
+// before (#631, #626).
+void aRestoreGoesByWhatItsDialogOpenedWith()
+{
+    for (const bool anotherStick : {true, false}) {
+        const std::string what = std::string("restore, while the dialog is open ") + (anotherStick ? "another stick" : "one file more");
+        Fixture f;
+        f.backUpA(f.archive);
+        const fs::path target = f.root / "TARGET";
+        writeFile(target / "of-this-stick.txt", "keep me");
+        std::atomic<bool> exchanged = false;
+        seabass::gui::EditSessionRegistry::setStickIdentityProbeForTesting([&exchanged, target](const QString &root) {
+            StickIdentity stick;
+            if (seabass::gui::pathFromQString(root) == target) {
+                stick.filesystemUuid = exchanged ? "uuid-O" : "uuid-T";
+            }
+            return stick;
+        });
+        seabass::gui::RestoreStickBackupController page;
+        bool askedAgain = false;
+        QObject::connect(&page, &seabass::gui::RestoreStickBackupController::confirmAgain, &page, [&] { askedAgain = true; });
+        const auto wait = [&page](const std::function<bool()> &done) {
+            for (int i = 0; i < 3000 && (page.busy() || !done()); ++i) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents);
+                QThread::msleep(10);
+            }
+            assert(!page.busy() && done());
+        };
+        page.setArchivePath(pathToQString(f.archive));
+        page.analyze(pathToQString(target));
+        wait([&page] { return !page.preview().isEmpty(); });
+        page.confirming();
+        writeFile(target / "came-since.txt", "keep me too");
+        exchanged = anotherStick;
+        page.analyze(pathToQString(target));
+        wait([&page] { return page.preview().value(QStringLiteral("extras")).toInt() == 2; });
+        page.restore(pathToQString(target), true);
+        wait([&] { return askedAgain || !page.errorMessage().isEmpty() || !page.statusMessage().isEmpty(); });
+        const std::string said = " (" + page.errorMessage().toStdString() + " | " + page.statusMessage().toStdString() + ")";
+        expect(fs::exists(target / "of-this-stick.txt") && fs::exists(target / "came-since.txt") && !fs::exists(target / "PIONEER"),
+               what + ": not touched" + said);
+        if (anotherStick) {
+            expect(!askedAgain && page.errorMessage().contains(QStringLiteral("Another stick is where"))
+                       && page.errorMessage().contains(QStringLiteral("The target was not touched.")),
+                   what + ": said, with a way on" + said);
+        } else {
+            expect(askedAgain, what + ": asked again" + said);
+            page.confirming();
+            page.restore(pathToQString(target), true);
+            wait([&page] { return !page.errorMessage().isEmpty() || !page.statusMessage().isEmpty(); });
+            expect(page.errorMessage().isEmpty() && !fs::exists(target / "came-since.txt") && fs::exists(target / "PIONEER"),
+                   what + ": confirmed with the new number, restored");
+        }
+        seabass::gui::EditSessionRegistry::setStickIdentityProbeForTesting({});
+    }
+}
+
 // The same for a restore (#626): the drive that was previewed is looked at
 // again before the first write and before the extras are removed.
 void anotherTargetThanTheOneRestoredTo()
@@ -579,6 +637,7 @@ int main(int argc, char **argv)
     pulledDuringAClone();
     anotherTargetThanTheOnePicked();
     anotherTargetThanTheOneRestoredTo();
+    aRestoreGoesByWhatItsDialogOpenedWith();
 
     fs::remove_all(sandbox, ec);
     assert(failures == 0);

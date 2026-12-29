@@ -100,6 +100,10 @@ public:
     // a directory, what restoring onto it would do.
     Q_INVOKABLE void analyze(const QString &targetRoot);
     Q_INVOKABLE void restore(const QString &targetRoot, bool exact);
+    // The confirmation opens: what it says of the drive now is what the next
+    // restore() goes by, whatever is at that place, or counted there, by the
+    // time it is answered (#631).
+    Q_INVOKABLE void confirming();
     Q_INVOKABLE void cancel();
     Q_INVOKABLE void retryLockedAction() { m_writeHold.retryLockedAction(); }
     // Drops the last restore's report and messages (the page's "Start Over").
@@ -187,6 +191,14 @@ private:
     // What an exact restore would remove from that drive, as the preview
     // counted it: what the person confirms (#631).
     application::RestoreExtras m_previewExtras;
+    // Both, as the open confirmation says them (confirming()).
+    struct Confirmed
+    {
+        QString identifier;
+        application::StickIdentity target;
+        application::RestoreExtras extras;
+    };
+    std::optional<Confirmed> m_confirmed;
     // The drive the next preview is followed by confirmAgain() for.
     QString m_confirmAgainFor;
     DirectWriteHold m_writeHold;

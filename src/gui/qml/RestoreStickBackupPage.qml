@@ -375,6 +375,12 @@ Page {
         objectName: "confirmDialog"
         property bool askedAgain: false
         onClosed: confirmDialog.askedAgain = false
+        // What it says of the drive is what is confirmed (#631).
+        onAboutToShow: {
+            if (root.controller.confirming) {
+                root.controller.confirming();
+            }
+        }
         title: "Restore onto " + (root.selectedDisk ? root.selectedDisk.label : "") + "?"
         confirmTarget: root.selectedDisk ? (root.selectedDisk.label.length > 0 ? root.selectedDisk.label : "(untitled)") : ""
         needsTypedConfirmation: root.needsTypedConfirmation

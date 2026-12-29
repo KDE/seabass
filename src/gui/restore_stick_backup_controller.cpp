@@ -448,9 +448,17 @@ void RestoreStickBackupController::applyProgress(const RestoreProgress &progress
     emit progressChanged();
 }
 
+void RestoreStickBackupController::confirming()
+{
+    m_confirmed = Confirmed{m_analyzedTargetIdentifier, m_analyzedTarget, m_previewExtras};
+}
+
 void RestoreStickBackupController::restore(const QString &targetRoot, bool exact)
 {
     m_confirmAgainFor.clear();
+    const Confirmed asSeen{m_analyzedTargetIdentifier, m_analyzedTarget, m_previewExtras};
+    const std::optional<Confirmed> inDialog = std::exchange(m_confirmed, std::nullopt);
+    const Confirmed confirmed = inDialog.value_or(asSeen);
     if (busy() || m_archivePath.isEmpty() || targetRoot.isEmpty()) {
         emit actionFeedback(QStringLiteral("Still busy. Try again once the current operation finishes."), true);
         return;
@@ -470,7 +478,7 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     {
         const QString identifierNow = QString::fromStdString(
             infrastructure::system::readStickHardwareInfo(targetRoot.toStdString(), std::string()).stickIdentifier);
-        const bool sameDrive = targetRoot == m_analyzedTargetRoot && identifierNow == m_analyzedTargetIdentifier;
+        const bool sameDrive = targetRoot == m_analyzedTargetRoot && identifierNow == confirmed.identifier;
         if (!sameDrive) {
             emit targetChangedSinceAnalysis(targetRoot);
             return;
@@ -482,10 +490,10 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     const QString targetId = EditSessionRegistry::instance()->libraryIdForPath(targetRoot);
     const QString archiveId = m_archiveInfo.value("identifier").toString();
     if (auto refusal = m_writeHold.acquire({targetId, archiveId}, QString(),
-                                          [this, targetRoot, exact, confirmed = m_previewExtras] {
+                                          [this, targetRoot, exact, confirmed] {
                                               // What was confirmed, also when the drive
                                               // was looked at again since (#631).
-                                              m_previewExtras = confirmed;
+                                              m_confirmed = confirmed;
                                               restore(targetRoot, exact);
                                           })) {
         if (refusal->showsLockedDialog()) {
@@ -516,7 +524,7 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     m_restoreTarget = targetRoot;
     options.exact = exact;
     if (exact) {
-        options.confirmedExtras = m_previewExtras;
+        options.confirmedExtras = confirmed.extras;
     }
     options.cancel = m_cancel;
     options.libraryCheck = infrastructure::engine::checkRestoredEngineLibrary;
@@ -534,7 +542,7 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     // The writing takes a while, and so does the comparing before it: asked
     // on the worker, of the system itself. Of a drive that is gone the
     // restore itself says so (lookAtTarget()).
-    options.targetRefusal = [picked = m_analyzedTarget,
+    options.targetRefusal = [picked = confirmed.target,
                              targetRoot, label = QString::fromStdString(options.targetLabel)] {
         return targetRefusal(picked, EditSessionRegistry::freshStickIdentityAt(targetRoot), label, TargetPickedIn::DriveList)
             .toStdString();
