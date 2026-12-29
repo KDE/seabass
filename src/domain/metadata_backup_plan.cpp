@@ -176,7 +176,8 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
                                        const std::vector<Track> &storedTracks,
                                        std::int64_t stickModifiedAt, const KnownOrigins &origins,
                                        const std::vector<std::string> &storeRows, const GenreSame &sameGenre,
-                                       const CuesMayBeLater &cuesMayBeLater)
+                                       const CuesMayBeLater &cuesMayBeLater,
+                                       bool playlistsUnread)
 {
     MetadataBackupPlan plan;
 
@@ -232,7 +233,7 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
             proposal.commentOffered = !stick.comment.empty();
             proposal.genreOffered = !genreForBackup(stick).value_or(std::string()).empty();
             proposal.playCountOffered = stick.playCount.has_value();
-            proposal.playlistsOffered = !stick.playlists.empty();
+            proposal.playlistsOffered = !playlistsUnread && !stick.playlists.empty();
             proposal.artworkOffered = !stick.artworkPath.empty();
             plan.proposals.push_back(std::move(proposal));
             continue;
@@ -337,7 +338,7 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
         // Compared as a set of names, which is what store() writes and
         // all the store shows. Position within a playlist rides along
         // and is not worth listing a track for on its own.
-        proposal.playlistsOffered = !stick.playlists.empty() && !playlistNamesEqual(stick, *stored);
+        proposal.playlistsOffered = !playlistsUnread && !stick.playlists.empty() && !playlistNamesEqual(stick, *stored);
         proposal.replaced.playlists = proposal.playlistsOffered && !origins.lastFromThisStick.contains(stored->sourceId)
             && std::any_of(stored->playlists.begin(), stored->playlists.end(), [&](const PlaylistMembership &old) {
                    return std::none_of(stick.playlists.begin(), stick.playlists.end(),

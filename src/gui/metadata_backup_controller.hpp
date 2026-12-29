@@ -156,6 +156,8 @@ struct MetadataBackupScanResult
     std::vector<domain::Track> stickTracks;
     QStringList playlistNames;
     QVariantMap playlistTrackCounts;
+    // Why the songs in Engine's playlists did not read, or empty (#647).
+    std::string enginePlaylistsUnread;
     int storedTrackCount = 0;
     // Stored tracks on the stick whose beat grids and waveforms the store
     // does not hold as the stick has them (#149): a Save keeps them, even
@@ -266,6 +268,9 @@ class MetadataBackupController : public QObject
     // only they held is missing from the plan, so this is said before
     // the save rather than discovered after it.
     Q_PROPERTY(QStringList catalogsUnreadable READ catalogsUnreadable NOTIFY analysisChanged)
+    // That Engine's playlists did not read and so none is backed up, with
+    // what to do; empty when they did (#647).
+    Q_PROPERTY(QString playlistsUnreadNote READ playlistsUnreadNote NOTIFY analysisChanged)
     // Index 0 is "All tracks", the same convention every other playlist
     // picker in Seabass follows.
     Q_PROPERTY(QStringList playlistNames READ playlistNames NOTIFY analysisChanged)
@@ -357,6 +362,7 @@ public:
     int otherCopies() const { return m_otherCopies; }
     bool scanCancelled() const { return m_scanCancelled; }
     QStringList catalogsUnreadable() const { return m_catalogsUnreadable; }
+    QString playlistsUnreadNote() const { return m_playlistsUnreadNote; }
     QStringList playlistNames() const { return m_playlistNames; }
     QVariantMap playlistTrackCounts() const { return m_playlistTrackCounts; }
     QString selectedPlaylist() const { return m_playlist; }
@@ -585,6 +591,7 @@ private:
     QVariantMap m_lastRun;
     QStringList m_playlistNames;
     QStringList m_catalogsUnreadable;
+    QString m_playlistsUnreadNote;
     QVariantMap m_playlistTrackCounts;
 
     // The stick the proposal list was planned against, kept so a save

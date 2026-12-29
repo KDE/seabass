@@ -409,6 +409,10 @@ TestCase {
         var label = findChild(page, "unreadableCatalogsLabel");
         verify(label, "the unreadable-catalog warning must exist on the page");
         verify(!label.visible, "and stay out of the way when every catalog read");
+        // The same for Engine's playlists alone (#647).
+        const playlists = findChild(page, "playlistsUnreadLabel");
+        verify(playlists, "the warning about Engine's playlists must exist on the page");
+        verify(!playlists.visible, "and stay out of the way when they read");
     }
 
     function test_theSaveTooltipDoesNotPromiseTheStick() {

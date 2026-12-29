@@ -126,6 +126,7 @@ MetadataBackupScanResult runScanTask(QString libraryPath, QString strongId, std:
         for (const auto &name : read.failed) {
             result.catalogsUnreadable << QString::fromStdString(name);
         }
+        result.enginePlaylistsUnread = read.enginePlaylistsUnread;
         if (result.catalogsRead.isEmpty()) {
             result.errorMessage = result.catalogsUnreadable.isEmpty()
                 ? QStringLiteral("No rekordbox or Engine library was found on this stick.")
@@ -209,7 +210,8 @@ MetadataBackupScanResult runScanTask(QString libraryPath, QString strongId, std:
             [](std::string_view a, std::string_view b) { return application::sameGenre(a, b); },
             [&](const std::string &analysisFile) {
                 return infrastructure::local::cuesMayBeLaterThan(libraryAt, source.stickRoot / "PIONEER", analysisFile);
-            });
+            },
+            !read.enginePlaylistsUnread.empty());
         result.plan.cuesAtAGuess = std::move(cuesAtAGuess);
         // Kept for the save: store() asks how many tracks on the stick
         // share a key, which is not something the ticked ones can answer.
@@ -943,6 +945,7 @@ void MetadataBackupController::startScan(const QString &libraryPath, const QStri
     m_hasScanned = false;
     m_scanCancelled = false;
     m_catalogsUnreadable.clear();
+    m_playlistsUnreadNote.clear();
     m_unreadCuesNote.clear();
     // The playlist filter belonged to the stick being left. Keeping it
     // would silently narrow the new stick's list by a playlist that may
@@ -1028,6 +1031,7 @@ void MetadataBackupController::discardStagingAndBrowseStore()
     m_hasScanned = false;
     m_scanCancelled = false;
     m_catalogsUnreadable.clear();
+    m_playlistsUnreadNote.clear();
     m_unreadCuesNote.clear();
     m_sourceLibraryPath.clear();
     m_sourceLibraryId.clear();
@@ -1216,6 +1220,12 @@ void MetadataBackupController::onScanFinished(MetadataBackupScanResult &&result)
     // user who believes their Engine cues were just backed up when
     // Engine was never opened has been misled.
     m_catalogsUnreadable = result.catalogsUnreadable;
+    m_playlistsUnreadNote = result.enginePlaylistsUnread.empty()
+        ? QString()
+        : enginePlaylistsUnreadMessage(result.enginePlaylistsUnread, QStringLiteral("no playlists are backed up this time"),
+                                       QStringLiteral("this stick's"),
+                                       QStringLiteral("The backup keeps the playlists it has, and everything else is backed "
+                                                      "up as usual."));
     m_scanCancelled = false;
     m_storedTrackCount = result.storedTrackCount;
     m_tracksSeen = result.plan.tracksSeen;
@@ -1386,7 +1396,13 @@ void MetadataBackupController::beginSave()
     m_lastRun.clear();
     emit resultChanged();
 
-    const std::vector<domain::Track> tracks = m_proposalModel.stagedTracks();
+    std::vector<domain::Track> tracks = m_proposalModel.stagedTracks();
+    // Short lists: store() would write them over the whole ones it has (#647).
+    if (!m_playlistsUnreadNote.isEmpty()) {
+        for (domain::Track &track : tracks) {
+            track.playlists.clear();
+        }
+    }
     if (tracks.empty() && analysisTracksToKeep() == 0) {
         // Deletions only. No stick to read and nothing to write, so this
         // is a database delete and does not need a thread or a bar.

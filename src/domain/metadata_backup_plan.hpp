@@ -206,6 +206,10 @@ ReplacedValues replacedByBackup(const Track &stick, const CueSplit &split, const
 // was new on every run, and the Save, which checks what its row said, left
 // it alone every time (#460).
 //
+// `playlistsUnread`: a library's playlists did not read, so what the tracks
+// say of theirs is short (#647). None is offered; the caller hands store()
+// none either, which then keeps what it has.
+//
 // Deliberately does not decide what to store. It says what would change
 // and lets the caller choose which of those to hand to
 // MetadataStore::store(), which stays the authority: it applies the same
@@ -222,6 +226,7 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
                                        const std::vector<Track> &storedTracks,
                                        std::int64_t stickModifiedAt, const KnownOrigins &origins = {},
                                        const std::vector<std::string> &storeRows = {}, const GenreSame &sameGenre = {},
-                                       const CuesMayBeLater &cuesMayBeLater = {});
+                                       const CuesMayBeLater &cuesMayBeLater = {},
+                                       bool playlistsUnread = false);
 
 }  // namespace seabass::domain

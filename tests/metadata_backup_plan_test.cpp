@@ -610,6 +610,15 @@ int main()
         const auto &p = only(plan);
         assert(p.playlistsOffered);
         assert(p.offersAnything());
+
+        // Engine's playlists did not read (#647): what the track says of its
+        // playlists is short, and is no reason, new or known.
+        const auto unread = [&](const std::vector<Track> &stored) {
+            return planMetadataBackup({stick}, stored, StickWrittenLongAgo, {}, {}, {}, {}, /*playlistsUnread=*/true);
+        };
+        assert(unread({stored}).proposals.empty() && unread({stored}).alreadyCurrent == 1);
+        const MetadataBackupProposal fresh = only(unread({}));
+        assert(fresh.isNew && !fresh.playlistsOffered);
         std::cout << "case 11 (a new playlist is a reason to back the track up) OK\n";
     }
 

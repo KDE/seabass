@@ -41,6 +41,10 @@
 // 15. A store that has only ever seen this one stick, backed up several times
 //    by an older Seabass (#460): Select All takes every track.
 //
+// 18. Engine's tracks read and the songs in its playlists do not (#647): no
+//    playlists are offered or stored, the page says so, and the backup keeps
+//    those it has while everything else is backed up.
+//
 // Prints how long the GUI path takes: the scan (catalogs, plan, and the
 // count of analyses to keep) and the Save (rows, analyses, read again).
 
@@ -96,6 +100,7 @@
 #include "nothing_else_running.hpp"
 #include "pulled_stick.hpp"
 #include "scratch_path.hpp"
+#include "unread_engine_playlists_fixture.hpp"
 
 using namespace seabass;
 namespace fs = std::filesystem;
@@ -1742,6 +1747,66 @@ int main(int argc, char **argv)
             run.scan();
             check(listed() == 0, "17: and it is not listed again");
             QObject::disconnect(feedback);
+
+            // 18. A new store, and every playlist of Engine's under a name of
+            // its own, so that the tracks have ones only Engine knows.
+            testing::detail::setPathEnv("SEABASS_HOME", scratch / "home-18");
+            const fs::path newStorePath = local::MetadataStore::defaultDatabasePath();
+            check(newStorePath != storePath && !fs::exists(newStorePath), "18: no store yet");
+            sqlite3 *engineDb = nullptr;
+            const bool renamed = sqlite3_open(pathToUtf8(db).c_str(), &engineDb) == SQLITE_OK
+                && sqlite3_exec(engineDb, "UPDATE Playlist SET title = 'Engine ' || title;", nullptr, nullptr, nullptr) == SQLITE_OK;
+            sqlite3_close(engineDb);
+            check(renamed, "18: Engine's playlists have names of their own");
+            const auto playlistsKept = [] {
+                std::map<std::string, std::set<std::string>> names;
+                for (const domain::Track &row : local::MetadataStore().readAll()) {
+                    for (const domain::PlaylistMembership &membership : row.playlists) {
+                        names[row.sourceId].insert(membership.name);
+                    }
+                }
+                return names;
+            };
+            everyComment("September");
+            check(controller.playlistsUnreadNote().isEmpty(), "18: they read: nothing to say");
+            controller.stageAllForAdd();
+            run.save();
+            const auto before = playlistsKept();
+            const auto inBoth = std::count_if(before.begin(), before.end(), [](const auto &row) {
+                const auto engines = std::count_if(row.second.begin(), row.second.end(),
+                                                   [](const std::string &name) { return name.starts_with("Engine "); });
+                return engines > 0 && engines < static_cast<std::ptrdiff_t>(row.second.size());
+            });
+            check(inBoth > 0, "18: precondition: tracks with playlists of Engine's and of rekordbox's");
+
+            check(setEngineComment(db, "Oktober", true), "18: something else to back up");
+            seabass::testing::UnreadEnginePlaylists damage(pathToUtf8(db));
+            const auto dated = [&] {
+                at += std::chrono::minutes(1);
+                std::error_code timeEc;
+                fs::last_write_time(db, at, timeEc);
+                check(!timeEc, "18: and its date");
+                run.scan();
+            };
+            dated();
+            const QString unreadNote = controller.playlistsUnreadNote();
+            check(unreadNote.contains(QStringLiteral("could not be read"))
+                      && unreadNote.contains(QStringLiteral("no playlists are backed up this time"))
+                      && unreadNote.contains(QStringLiteral("The backup keeps the playlists it has"))
+                      && !unreadNote.contains(QStringLiteral("Nothing was changed")),
+                  "18: the page says so: " + unreadNote.toStdString());
+            const auto &found = controller.proposals()->proposals();
+            check(found.size() > 1 && std::none_of(found.begin(), found.end(), [](const auto &p) { return p.playlistsOffered; }),
+                  "18: the comments are offered, no playlists");
+            controller.stageAllForAdd();
+            run.save();
+            check(kept("Oktober") && !kept("September"), "18: everything else is backed up");
+            check(playlistsKept() == before, "18: the backup keeps the playlists it has");
+
+            damage.putBack();
+            dated();
+            check(controller.playlistsUnreadNote().isEmpty(), "18: they read again: nothing to say");
+            check(controller.proposalCount() == 0, "18: and nothing is left to back up");
         }
 
         // 16. A cover Engine links by its number alone may be another song's

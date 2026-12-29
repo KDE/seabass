@@ -817,8 +817,8 @@ Page {
                             return "Reading " + controller.sourceStickLabel + "...";
                         }
                         const unread = controller.unreadCuesNote;
-                        if (controller.proposalCount === 0 && unread.length > 0) {
-                            return "There is nothing on " + controller.sourceStickLabel + " to add to the backup. " + unread;
+                        if (controller.proposalCount === 0 && (unread.length > 0 || controller.playlistsUnreadNote.length > 0)) {
+                            return ("There is nothing on " + controller.sourceStickLabel + " to add to the backup. " + unread).trim();
                         }
                         if (controller.proposalCount === 0) {
                             return "Everything on " + controller.sourceStickLabel
@@ -901,6 +901,13 @@ Page {
                              + names + ". Tracks only " + (controller.catalogsUnreadable.length === 1 ? "it" : "they")
                              + " listed are missing from the list below, and backing up will not store them.";
                     }
+                }
+
+                // Engine's tracks were read, its playlists were not.
+                WarningBanner {
+                    objectName: "playlistsUnreadLabel"
+                    visible: controller.playlistsUnreadNote.length > 0 && !controller.busy
+                    text: controller.playlistsUnreadNote
                 }
 
                 SelectableText {
