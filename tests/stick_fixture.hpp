@@ -90,6 +90,9 @@ inline void appendEngineDbRow(const fs::path &path, const std::string &trackPath
 inline std::vector<std::int64_t> plantPlayerCoverLinks(const fs::path &stickRoot, const std::string &label, int links,
                                                        int withImages)
 {
+    // The fixtures' rekordbox list is made up and does not read, which alone
+    // leaves every cover a link (#641). A case about the list writes its own.
+    fs::remove(stickRoot / "PIONEER" / "rekordbox" / "export.pdb");
     sqlite3 *db = nullptr;
     assert(sqlite3_open(seabass::pathToUtf8(stickRoot / "Engine Library" / "Database2" / "m.db").c_str(), &db)
            == SQLITE_OK);
