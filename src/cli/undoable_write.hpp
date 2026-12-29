@@ -90,6 +90,7 @@ private:
     infrastructure::DeviceWriteErrorWatch m_stickWrites;  // from before the backup
     std::vector<std::unique_ptr<infrastructure::backup::StickWriteLock>> m_locks;
     std::vector<std::string> m_earlier;  // the unfinished save's backups
+    bool m_writtenSince = false;         // and whether something was written after it
     application::BackupRecord m_record;  // no id: nothing to put back
     std::set<std::string> m_covered;
     std::uint64_t m_roomKept = 0;  // for the put back, while writing

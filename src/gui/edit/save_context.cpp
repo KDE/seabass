@@ -555,7 +555,7 @@ bool SaveContext::noteSaveInProgress()
                              : "the note of an unfinished save in " + backupDir
                                    + " cannot be read and is written anew, for the save that is being put back");
         }
-        m_noteBefore = std::move(note.ids);
+        m_noteBefore = std::move(note);
     }
     m_noteStands = true;
     if (!infrastructure::backup::noteSaveInProgress(backupDir, ids)) {
@@ -612,7 +612,8 @@ void SaveContext::noteAsBeforeSave()
     // The save an undo was to take back is as unfinished as before. A note of
     // it that the pull had taken, damaged or left short is not wanted back:
     // the whole one stays, for a session opened later (#600).
-    std::vector<std::string> note = *m_noteBefore;
+    const std::string backupDir = infrastructure::backup::backupDirForStickRoot(stickRoot());
+    std::vector<std::string> note = m_noteBefore->ids;
     const bool namesThem = std::all_of(undoing.begin(), undoing.end(), [&note](const std::string &id) {
         return std::find(note.begin(), note.end(), id) != note.end();
     });
@@ -623,11 +624,17 @@ void SaveContext::noteAsBeforeSave()
                 note.push_back(id);
             }
         }
+        // And what else it named: another program's record, after ours (#603).
+        for (const std::string &id : m_noteBefore->ids) {
+            if (std::find(note.begin(), note.end(), id) == note.end()
+                && infrastructure::backup::notedRecordIsThere(backupDir, id)) {
+                note.push_back(id);
+            }
+        }
     }
-    const std::string backupDir = infrastructure::backup::backupDirForStickRoot(stickRoot());
     if (note.empty()) {
         infrastructure::backup::clearSaveInProgress(backupDir);
-    } else if (!infrastructure::backup::noteSaveInProgress(backupDir, note)) {
+    } else if (!infrastructure::backup::noteSaveInProgress(backupDir, note, m_noteBefore->writtenSince)) {
         log().record("could not note the earlier interrupted save in " + backupDir
                      + " again; Undo Last Save may not be offered for it any more, its backup stays there");
     }

@@ -743,7 +743,9 @@ void syncAfterUnfinishedSave()
     check(stick.records().empty(), "no backup was made");
 }
 
-// The same with --force: written, and the note is the earlier save's again.
+// The same with --force: written, and the note is the earlier save's again. It
+// says that something was written since (#603), in a way a Seabass from before
+// passes over: one that knows of no such thing reads the ids alone.
 void syncForced()
 {
     Stick stick;
@@ -763,6 +765,32 @@ void syncForced()
     check(duringTheWrite.size() == earlier.size() + stick.records().size() && duringTheWrite.front() == earlier.front(),
           "while it writes, the note names its backup after the earlier ones");
     check(backup::readInterruptedSaveNote(stick.backups()).ids == earlier, "afterwards it names the earlier save alone");
+    check(backup::readInterruptedSaveNote(stick.backups()).writtenSince, "and says that something was written since");
+    check(bytesIn(backup::interruptedSaveNote(stick.backups())) == earlier.front() + "\n\n", "by an empty line, no more");
+}
+
+// One that fails and goes back leaves the note as it was, whichever it was.
+void syncForcedPutBack()
+{
+    for (const bool writtenSince : {false, true}) {
+        Stick stick;
+        readyToSync(stick);
+        std::error_code ec;
+        fs::create_directories(pathFromUtf8(stick.backups()), ec);
+        check(backup::noteSaveInProgress(stick.backups(), {"20260101T000000-sync"}, writtenSince), "the note of an unfinished save");
+        const std::string noteBefore = bytesIn(backup::interruptedSaveNote(stick.backups()));
+        const auto before = stick.contents();
+        std::vector<std::string> args = Sync;
+        args.push_back("--force");
+        Run run;
+        {
+            const NoMoreAnalysisFiles fails(false);
+            run = runCli(stick, args);
+        }
+        check(run.exitCode == 1, "it fails, by its exit code too");
+        sameContents(stick, before, "put back");
+        check(bytesIn(backup::interruptedSaveNote(stick.backups())) == noteBefore, "the note is what it was");
+    }
 }
 
 void consolidateFails()
@@ -942,6 +970,7 @@ int main(int argc, char **argv)
         {"sync_no_room", syncNoRoom},
         {"sync_after_unfinished_save", syncAfterUnfinishedSave},
         {"sync_forced", syncForced},
+        {"sync_forced_put_back", syncForcedPutBack},
         {"consolidate_fails", consolidateFails},
         {"consolidate_not_taken", [] { consolidateNotTaken(false); }},
         {"consolidate_put_back_not_taken", [] { consolidateNotTaken(true); }},

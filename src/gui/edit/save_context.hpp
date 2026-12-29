@@ -11,6 +11,7 @@
 #include <set>
 
 #include "application/path_key.hpp"
+#include "infrastructure/backup/interrupted_save.hpp"
 #include "infrastructure/scratch_dir_guard.hpp"
 
 #include <chrono>
@@ -1571,7 +1572,7 @@ private:
     std::vector<std::string> m_undoRecords;
     bool m_undoesUnfinishedSave = false;
     // The note's records when this save first wrote it.
-    std::optional<std::vector<std::string>> m_noteBefore;
+    std::optional<infrastructure::backup::InterruptedSaveNote> m_noteBefore;
     bool m_noteStands = false;
     std::error_code m_noteFailure;  // why the last note was not written
     bool m_noteMissing = false;  // the stick does not name every record of this save

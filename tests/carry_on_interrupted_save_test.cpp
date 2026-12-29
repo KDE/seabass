@@ -1296,15 +1296,17 @@ int main(int argc, char **argv)
     // ---- 8a. the note lost, and a database the save has no stamp of (#602) -------------------------------
     // As after a real pull: it could not be seen when the save ended.
     // Another Seabass may have finished a save in it alone, so that what is
-    // known is as left: nothing is put back, and Undo Last Save asks.
-    for (const bool foreign : {false, true}) {
+    // known is as left: nothing is put back, and Undo Last Save asks. The same
+    // after `seabass-cli --force`, which leaves the note saying so (#603).
+    enum class Left { NoNote, AnotherToo, WrittenSince };
+    for (const Left left : {Left::NoNote, Left::AnotherToo, Left::WrittenSince}) {
         for (const bool written : {false, true}) {
             if (!runs(1)) {
                 break;
             }
-            const std::string c = std::string("case 8a (") + (foreign ? "another record named too" : "note gone")
+            const std::string c = std::string("case 8a (") + (left == Left::NoNote ? "note gone" : left == Left::AnotherToo ? "another record named too" : "a forced write finished")
                 + (written ? ", m.db written elsewhere)" : ")");
-            const QString name = QString::number(int(foreign)) + QString::number(int(written));
+            const QString name = QString::number(int(left)) + QString::number(int(written));
             Stick stick(scratch / ("eight-a-" + name.toStdString()), Pullable::OneFolder);
             const fs::path folder = stick.engine / "dbdir";
             makePullable(folder);
@@ -1330,7 +1332,11 @@ int main(int argc, char **argv)
             }
             const QStringList ours = session->lastSaveBackupIds();
             infrastructure::backup::FilesystemBackupStore store(session->stickBackupDir());
-            if (foreign) {
+            if (left == Left::WrittenSince) {
+                check(infrastructure::backup::noteSaveInProgress(
+                          session->stickBackupDir(), infrastructure::backup::interruptedSaveRecords(session->stickBackupDir()), true),
+                      c + ": the note says so");
+            } else if (left == Left::AnotherToo) {
                 const fs::path note = infrastructure::backup::interruptedSaveNote(session->stickBackupDir());
                 write(note, read(note) + store.backup({pathToUtf8(db)}, "another-save").id + "\n");
             } else {

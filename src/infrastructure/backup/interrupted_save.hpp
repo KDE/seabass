@@ -39,11 +39,19 @@ inline std::filesystem::path interruptedSaveNote(const std::string &backupDir)
 
 // One record id per line. Rewritten whole, durably, each time the save
 // makes another record, so the note never names fewer records than exist.
-inline bool noteSaveInProgress(const std::string &backupDir, const std::vector<std::string> &recordIds)
+//
+// `writtenSince`: something else was written on the stick after that save, and
+// finished (`seabass-cli --force`, #603). Said by an empty line at the end: every
+// Seabass so far passes over one, where any other line would be a record that is
+// not there, and its Undo Last Save would refuse.
+inline bool noteSaveInProgress(const std::string &backupDir, const std::vector<std::string> &recordIds, bool writtenSince = false)
 {
     std::string text;
     for (const std::string &id : recordIds) {
         text += id;
+        text += '\n';
+    }
+    if (writtenSince) {
         text += '\n';
     }
     return writeFileDurablyAtomic(pathToUtf8(interruptedSaveNote(backupDir)), text);
@@ -57,6 +65,8 @@ struct InterruptedSaveNote
     bool unreadable = false;
     // Then also: an I/O error, rather than something else in its place.
     bool readFailed = false;
+    // Something else was written after the save it names (noteSaveInProgress()).
+    bool writtenSince = false;
     std::vector<std::string> ids;
 };
 
@@ -68,8 +78,8 @@ inline InterruptedSaveNote readInterruptedSaveNote(const std::string &backupDir)
     if (type == std::filesystem::file_type::not_found) {
         return {};
     }
-    const InterruptedSaveNote unreadable{true, false, {}};
-    const InterruptedSaveNote readFailed{true, true, {}};
+    const InterruptedSaveNote unreadable{true, false, false, {}};
+    const InterruptedSaveNote readFailed{true, true, false, {}};
     if (unreadableForTesting(pathToUtf8(path))) {
         return readFailed;
     }
@@ -94,6 +104,7 @@ inline InterruptedSaveNote readInterruptedSaveNote(const std::string &backupDir)
             line.pop_back();
         }
         if (line.empty()) {
+            note.writtenSince = true;
             continue;
         }
         const bool named = std::none_of(line.begin(), line.end(), [](char c) {
@@ -116,12 +127,21 @@ inline InterruptedSaveNote readInterruptedSaveNote(const std::string &backupDir)
 // before its own.)
 enum class NoteNames
 {
-    Ours,         // one of `ours` at least; `othersToo` says whether it names more
+    Ours,         // one of `ours` at least; `othersToo` says whether it names
+                  // more, or says that something was written since
     Another,      // none of `ours`, and a record that is on the stick
     Gone,         // no note
     Damaged,      // something is there, but no note any more
     NotReadable,  // an I/O error: it may read later
 };
+
+// Text that is no record's name is what is left of a note, not a save.
+inline bool notedRecordIsThere(const std::string &backupDir, const std::string &id)
+{
+    std::error_code ec;
+    return !id.starts_with('.') && id.find(':') == std::string::npos
+        && std::filesystem::is_directory(pathFromUtf8(backupDir) / pathFromUtf8(id), ec);
+}
 
 inline NoteNames whatTheNoteNames(const std::string &backupDir, const std::set<std::string> &ours, bool *othersToo = nullptr)
 {
@@ -135,16 +155,12 @@ inline NoteNames whatTheNoteNames(const std::string &backupDir, const std::set<s
     const auto isOurs = [&ours](const std::string &id) { return ours.contains(id); };
     if (std::any_of(note.ids.begin(), note.ids.end(), isOurs)) {
         if (othersToo) {
-            *othersToo = !std::all_of(note.ids.begin(), note.ids.end(), isOurs);
+            *othersToo = note.writtenSince || !std::all_of(note.ids.begin(), note.ids.end(), isOurs);
         }
         return NoteNames::Ours;
     }
-    // Text that is no record's name is what is left of a note, not a save.
-    const bool another = std::any_of(note.ids.begin(), note.ids.end(), [&backupDir](const std::string &id) {
-        std::error_code ec;
-        return !id.starts_with('.') && id.find(':') == std::string::npos
-            && std::filesystem::is_directory(pathFromUtf8(backupDir) / pathFromUtf8(id), ec);
-    });
+    const bool another = std::any_of(note.ids.begin(), note.ids.end(),
+                                     [&backupDir](const std::string &id) { return notedRecordIsThere(backupDir, id); });
     return another ? NoteNames::Another : NoteNames::Damaged;
 }
 

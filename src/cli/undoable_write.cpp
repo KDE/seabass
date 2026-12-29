@@ -65,6 +65,7 @@ application::BackupRecord UndoableWrite::begin(const std::vector<std::string> &f
                      + (note.unreadable ? " (its note could not be read, and is replaced)" : ""));
     }
     m_earlier = note.ids;
+    m_writtenSince = note.writtenSince;
 
     std::vector<std::string> present;
     std::vector<std::string> absent;
@@ -162,7 +163,7 @@ void UndoableWrite::noteAsBefore()
 {
     if (m_earlier.empty()) {
         backup::clearSaveInProgress(m_backupDir);
-    } else if (!backup::noteSaveInProgress(m_backupDir, m_earlier)) {
+    } else if (!backup::noteSaveInProgress(m_backupDir, m_earlier, m_writtenSince)) {
         m_log.record(m_label + ": the note of the earlier unfinished save could not be written again, and names this one too");
     }
 }
@@ -174,6 +175,8 @@ void UndoableWrite::done()
     }
     const application::BackupRecord record = std::exchange(m_record, {});
     if (stickTookAll()) {
+        // Carry On must not take the files for that save's own (#603).
+        m_writtenSince = true;
         noteAsBefore();
         return;
     }

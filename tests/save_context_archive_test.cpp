@@ -559,6 +559,33 @@ int main()
         std::cout << "case 6c (a put-back's records go only once the note stops naming them) OK\n";
     }
 
+    // Case 6d: an undo of an unfinished save goes back whole, and the note
+    // before was an older one of it, with another program's record. The note
+    // then names all of the save, keeps that record, and still says that
+    // something was written since; what is no record's name goes (#603).
+    {
+        const fs::path stick = freshStick(scratch, "older-note");
+        const fs::path rb = stick / "PIONEER" / "rekordbox";
+        const std::string backups = seabass::pathToUtf8(backupsOf(stick));
+        std::vector<std::string> ids;
+        for (const char *label : {"One", "Two", "Another program"}) {
+            SaveContext earlier(CancellationToken(), noProgress, {}, seabass::gui::pathToQString(stick / "PIONEER"),
+                                QString());
+            assert(earlier.backupOnce(seabass::pathToUtf8(rb / "export.pdb"), label));
+            ids.push_back(earlier.backupIdOf(seabass::pathToUtf8(rb / "export.pdb")));
+        }
+        const bool written =
+            seabass::infrastructure::backup::noteSaveInProgress(backups, {ids[0], "no-such-record", ids[2]}, true);
+        assert(written);
+        SaveContext ctx(CancellationToken(), noProgress, {}, seabass::gui::pathToQString(stick / "PIONEER"), QString());
+        const bool noted = ctx.noteUndoInProgress({ids[0], ids[1]}, true);
+        assert(noted);
+        ctx.noteAsBeforeSave();
+        const auto note = seabass::infrastructure::backup::readInterruptedSaveNote(backups);
+        assert(note.ids == ids && note.writtenSince);
+        std::cout << "case 6d (an older note is made whole, and keeps what else it named) OK\n";
+    }
+
     // Case 7: finish hooks. Every hook runs even after one throws; a
     // tidy-up that failed (either kind) is a warning, anything else an
     // error; the first of each is the one reported; and running them a
