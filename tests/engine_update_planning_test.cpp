@@ -17,6 +17,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -1029,6 +1030,70 @@ void testSeabassWritesOverwritten()
     }
     assert(failed == 0);
     std::cout << "#560: what Seabass wrote is not ticked to be overwritten OK\n";
+}
+
+// #582: a file moved on the stick, then an export from a collection that
+// still has the old path: rekordbox lists a file the stick lacks, and
+// Engine's row at the new path pairs with nothing. Without both a title and
+// an artist nothing names it as that track (titleArtistKey), so its removal
+// is offered, not ticked, and says why. Such a track while no listed file is
+// missing, or while each missing one pairs with an Engine row, is removed as
+// before; so is a tagged one.
+void testUntaggedMovedTrackRemoval()
+{
+    int failed = 0;
+    const auto expect = [&failed](bool ok, const std::string &what) {
+        if (!ok) {
+            std::cerr << "FAIL #582: " << what << "\n";
+            ++failed;
+        }
+    };
+    World recordedWorld;
+    recordedWorld.rekordbox = {rb("1", "Music/Moved.mp3"), rb("2", "Music/Other.mp3")};
+    const RekordboxBaseline base = baselineOf(recordedWorld);
+    const auto world = [](const std::string &title, const std::string &artist, bool oldPathListed) {
+        World w;
+        w.rekordbox = {rb("2", "Music/Other.mp3")};
+        if (oldPathListed) {
+            w.rekordbox.push_back(rb("1", "Music/Old.mp3"));
+            w.missingFiles = {"Music/Old.mp3"};
+        }
+        w.engine = {en("e1", "Music/Moved.mp3"), en("e2", "Music/Other.mp3")};
+        w.engine[0].title = title;
+        w.engine[0].artist = artist;
+        w.importKey = {{"e1", 14204}, {"e2", 14204}};
+        return w;
+    };
+    const auto removal = [](const EngineUpdateProposal &p) -> const TrackToRemove * {
+        for (const auto &r : p.tracksToRemove) {
+            if (r.pathKey == "music/moved.mp3") {
+                return &r;
+            }
+        }
+        return nullptr;
+    };
+    for (const auto &[title, artist, what] : std::vector<std::tuple<std::string, std::string, std::string>>{
+             {"", "", "no title, no artist"}, {"", "Artist", "no title"}, {"Title", "", "no artist"}}) {
+        const auto p = plan(world(title, artist, true), base);
+        const TrackToRemove *r = removal(p);
+        expect(r && !r->header.checkedByDefault, what + ", a listed file missing: unticked, got" + offeredBy(p));
+        expect(r
+                   && r->header.reasonText.ends_with("; it has no title or no artist and may be a file rekordbox lists "
+                                                     "at another path, so it is not ticked"),
+               what + ": the row says why, got" + offeredBy(p));
+    }
+    const auto ticked = [&](const EngineUpdateProposal &p, const std::string &what) {
+        const TrackToRemove *r = removal(p);
+        expect(r && r->header.checkedByDefault && r->header.reasonText.find("no title") == std::string::npos,
+               what + ": removed as before, ticked, got" + offeredBy(p));
+    };
+    ticked(plan(world("", "", false), base), "untagged, no file missing");
+    ticked(plan(world("Title", "Artist", true), base), "tagged, a listed file missing");
+    World pairs = world("", "", false);
+    pairs.missingFiles = {"Music/Other.mp3"};
+    ticked(plan(pairs, base), "untagged, the missing file pairs with Engine's row");
+    assert(failed == 0);
+    std::cout << "#582: a moved track without a title or an artist is not ticked for removal OK\n";
 }
 
 int main()
@@ -4914,6 +4979,7 @@ int main()
     testSeabassAdditions();
     testSeabassAdditionsReview();
     testSeabassWritesOverwritten();
+    testUntaggedMovedTrackRemoval();
     std::cout << "engine_update_planning_test: all OK\n";
     return 0;
 }
