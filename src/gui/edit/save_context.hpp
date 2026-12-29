@@ -1253,6 +1253,12 @@ private:
     // wrote them, as the song they were copied from has them. Throws when it
     // could not be read to tell.
     bool isOwnFile(const std::string &path) const;
+    // Whether noteOnlyWhereFree() noted `path`.
+    bool isOnlyWhereFree(const std::string &path) const;
+    // Before every try of putBack()'s to remove `path`, which this save
+    // created. Changed where another program did, or, with `anothers` set,
+    // where a file in such a place is not this save's.
+    infrastructure::MayReplace mayRemoveOwn(const std::string &path, bool &anothers);
     bool m_everyWriteIsTold = false;
     std::vector<UndoableBackup> m_backups;
     std::vector<std::string> m_spareOfThisClick;  // spareBackupsOfThisClick()

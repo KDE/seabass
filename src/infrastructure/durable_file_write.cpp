@@ -8,6 +8,7 @@
 #if defined(__APPLE__)
 #include <sys/mount.h>
 #endif
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/presence.hpp"
@@ -992,6 +993,41 @@ bool heldByOthers(const std::string &file)
     return holders.answer == FileHolders::Answer::Others && !holders.byOneLook;
 }
 
+// Whether `target` is as it was when this was made, by its size and time: for
+// a wait nobody else says that of. One that can no longer be looked at is not
+// known to be changed, and not replaced or removed either (#418).
+//
+// Who has it is asked before the look: on FAT and exFAT under Windows what a
+// program wrote moves the time only as it lets go, so a look while it has the
+// file says nothing of what the next try goes over (#577). While it has it
+// nothing is tried. Where that can't be told, it is tried as before.
+class NotWrittenSince
+{
+public:
+    explicit NotWrittenSince(fs::path target) : m_target(std::move(target)), m_before(FileLook::at(m_target)) {}
+    bool stillFine()
+    {
+        m_othersHaveIt = heldByOthers(pathToUtf8(m_target));
+        const FileLook now = FileLook::at(m_target);
+        m_cannotTell = now.looked != m_before.looked;
+        return m_cannotTell || now == m_before;
+    }
+    bool cannotTell() const { return m_cannotTell; }
+    // Why the next try is not to be made, if it is not.
+    std::error_code inTheWay() const
+    {
+        return m_cannotTell     ? std::make_error_code(std::errc::io_error)
+               : m_othersHaveIt ? std::make_error_code(std::errc::device_or_resource_busy)
+                                : std::error_code();
+    }
+
+private:
+    fs::path m_target;
+    FileLook m_before;
+    bool m_cannotTell = false;
+    bool m_othersHaveIt = false;
+};
+
 // Renames `from` over `target`. `from` may be the open one too: a virus
 // scanner looks at a file that has just been written.
 bool replaceFile(const fs::path &from, const fs::path &target, WhenOpen whenOpen,
@@ -999,24 +1035,10 @@ bool replaceFile(const fs::path &from, const fs::path &target, WhenOpen whenOpen
 {
     // `mayReplace` alone says whether the target changed meanwhile: a time
     // that moved on the same bytes is no change to it (#271).
-    const FileLook before = FileLook::at(target);
-    // One that can no longer be looked at is not known to be changed, and
-    // not replaced either (#418).
+    NotWrittenSince since(target);
     std::function<bool()> stillFine;
-    bool cannotTell = false;
-    // Who has it is asked before the look: on FAT and exFAT under Windows
-    // what a program wrote moves the time only as it lets go, so a look while
-    // it has the file says nothing of what the next replace goes over (#577).
-    // While it has it nothing is tried. Where that can't be told, the replace
-    // is tried as before.
-    bool othersHaveIt = false;
     if (!mayReplace) {
-        stillFine = [&] {
-            othersHaveIt = heldByOthers(pathToUtf8(target));
-            const FileLook now = FileLook::at(target);
-            cannotTell = now.looked != before.looked;
-            return cannotTell || now == before;
-        };
+        stillFine = [&] { return since.stillFine(); };
     }
     // `mayReplace` looks at a database and both its logs, whichever of them
     // is replaced here.
@@ -1037,12 +1059,8 @@ bool replaceFile(const fs::path &from, const fs::path &target, WhenOpen whenOpen
     const bool replaced = tryWhileOpen(
         {target, from},
         [&] {
-            std::error_code ec;
-            if (cannotTell) {
-                ec = std::make_error_code(std::errc::io_error);
-            } else if (othersHaveIt) {
-                ec = std::make_error_code(std::errc::device_or_resource_busy);
-            } else {
+            std::error_code ec = since.inTheWay();
+            if (!ec) {
                 // The prefix only here, at the system call: the names the wait
                 // watches and the test hooks answer to stay as they were given.
                 fs::rename(longPathSafe(from), longPathSafe(target), ec);
@@ -1053,7 +1071,7 @@ bool replaceFile(const fs::path &from, const fs::path &target, WhenOpen whenOpen
             return !ec;
         },
         whenOpen != WhenOpen::Fail, stillFine, mayReplace, logs);
-    couldNotLook = couldNotLook || (cannotTell && !replaced);
+    couldNotLook = couldNotLook || (since.cannotTell() && !replaced);
     if (error && !endedOnFailedAttempt) {
         // Refused before the last try: an earlier try's error is not why.
         *error = {};
@@ -1155,6 +1173,39 @@ bool retryWhileOpen(const std::string &path, const std::function<bool()> &attemp
     };
     askOwnPlayer();
     return tryWhileOpen({pathFromUtf8(path)}, attempt, true, askOwnPlayer, {}, alsoAsked);
+}
+
+bool removeWhileOpen(const std::string &path, std::string &failure, const std::function<MayReplace()> &mayRemove)
+{
+    const auto askOwnPlayer = [&path] {
+        if (letGoOfFile()) {
+            letGoOfFile()(path);
+        }
+    };
+    askOwnPlayer();
+    const fs::path file = pathFromUtf8(path);
+    NotWrittenSince since(file);
+    std::vector<fs::path> logs;
+    if (mayRemove && path.ends_with(".db")) {
+        logs = {pathFromUtf8(path + "-wal"), pathFromUtf8(path + "-journal")};
+    }
+    const bool removed = tryWhileOpen(
+        {file},
+        [&] {
+            if (const std::error_code ec = since.inTheWay()) {
+                failure = ec.message();
+                return false;
+            }
+            return removeEntry(file, failure);
+        },
+        true,
+        [&] {
+            askOwnPlayer();
+            return mayRemove || since.stillFine();
+        },
+        mayRemove, logs);
+    couldNotLook = couldNotLook || (since.cannotTell() && !removed);
+    return removed;
 }
 
 bool readWhileOpen(const std::string &path, const std::function<bool()> &attempt)

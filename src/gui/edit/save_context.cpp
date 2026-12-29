@@ -361,13 +361,36 @@ bool SaveContext::isOwnFile(const std::string &path) const
     return now.own;
 }
 
+bool SaveContext::isOnlyWhereFree(const std::string &path) const
+{
+    const std::lock_guard<std::mutex> guard(m_writtenLock);
+    return m_onlyWhereFree.contains(application::normalizedPathKey(path));
+}
+
+infrastructure::MayReplace SaveContext::mayRemoveOwn(const std::string &path, bool &anothers)
+{
+    using infrastructure::MayReplace;
+    if (!isOnlyWhereFree(path)) {
+        return mayReplace(path);
+    }
+    // Who has it open is asked before the look: on FAT and exFAT under
+    // Windows its time moves only as that program lets go (#577).
+    const bool held = infrastructure::fileIsHeldOpen(path);
+    try {
+        anothers = !isOwnFile(path);
+    } catch (const std::exception &) {
+        if (!held) {
+            throw;
+        }
+        return MayReplace::NotNow;  // held with no sharing: read once it is free
+    }
+    return anothers ? MayReplace::Changed : held ? MayReplace::NotNow : MayReplace::Yes;
+}
+
 bool SaveContext::holdsAnothersFile(const std::string &path) const
 {
-    {
-        const std::lock_guard<std::mutex> guard(m_writtenLock);
-        if (!m_onlyWhereFree.contains(application::normalizedPathKey(path))) {
-            return false;
-        }
+    if (!isOnlyWhereFree(path)) {
+        return false;
     }
     std::error_code ec;
     if (!infrastructure::existsAsWindowsSaysIt(infrastructure::longPathSafe(pathFromUtf8(path)), ec) && !ec) {
@@ -3464,20 +3487,29 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
                     leave(it->original);
                     continue;
                 }
-                if (stillThere && !isOwnFile(it->original)) {
-                    m_leftInPlace[application::normalizedPathKey(it->original)] = it->original;
-                    if (hasStick()) {
-                        log().record("put back: left " + it->original + ", which is not the file this save put there");
-                    }
-                    continue;
-                }
                 if (stillThere) {
                     std::string failure;
-                    if (!infrastructure::retryWhileOpen(it->original, [&] {
-                            return infrastructure::removeEntry(pathFromUtf8(it->original), failure);
-                        })) {
-                        throw std::runtime_error("could not remove " + it->original + infrastructure::lastReplaceNote()
-                                                 + ": " + (stickWent() ? "the stick was taken out" : failure));
+                    bool anothers = false;
+                    // Asked before every try: another program may write the
+                    // file while Seabass waits for it (#577).
+                    if (!infrastructure::removeWhileOpen(it->original, failure, [&] { return mayRemoveOwn(it->original, anothers); })) {
+                        if (anothers) {
+                            m_leftInPlace[application::normalizedPathKey(it->original)] = it->original;
+                            if (hasStick()) {
+                                log().record("put back: left " + it->original + ", which is not the file this save put there");
+                            }
+                            continue;
+                        }
+                        if (changedByOthers(it->original)) {
+                            leave(it->original);
+                            continue;
+                        }
+                        const std::string note = infrastructure::lastReplaceNote();
+                        if (failure.empty() && note.empty()) {
+                            failure = infrastructure::whyNotWritten();
+                        }
+                        const std::string why = stickWent() ? "the stick was taken out" : failure;
+                        throw std::runtime_error("could not remove " + it->original + note + (why.empty() ? "" : ": " + why));
                     }
                 }
                 // Not found on a stick that went is not removed. Looked for

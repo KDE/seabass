@@ -2440,16 +2440,22 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id, bool onlyCha
             beforeRemoveEntryHook()(pathToUtf8(target));
         }
         std::string removeFailure;
-        if (!libraryAsLastSeen(target, removeFailure)) {
+        const bool watched = m_libraryWatch && infrastructure::isLibraryFile(pathToUtf8(target));
+        // Asked again before every try to remove it: another program may
+        // have opened and written it since, or while Seabass waited (#577).
+        const auto asLastSeen = [&] { return m_libraryWatch->mayReplace(pathToUtf8(target), removeFailure); };
+        if (!libraryAsLastSeen(target, removeFailure)
+            || (watched && !infrastructure::removeWhileOpen(pathToUtf8(target), removeFailure, asLastSeen))) {
             m_lastRestoreUnwritten = unwritten(target, dir);
             m_lastRestoreError = "could not remove " + pathToUtf8(target) + lastReplaceNote() + ", which the backed-up save created"
                                  + (removeFailure.empty() ? std::string() : ": " + removeFailure);
             restored = false;
             break;
         }
-        if (!retryWhileOpen(pathToUtf8(target), [&] { return infrastructure::removeEntry(target, removeFailure); })) {
+        if (!watched && !infrastructure::removeWhileOpen(pathToUtf8(target), removeFailure)) {
             m_lastRestoreError = "could not remove " + pathToUtf8(target) + lastReplaceNote()
-                                 + ", which the backed-up save created: " + removeFailure;
+                                 + ", which the backed-up save created"
+                                 + (removeFailure.empty() ? std::string() : ": " + removeFailure);
             restored = false;
             break;
         }
