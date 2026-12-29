@@ -1680,7 +1680,8 @@ TestCase {
             return saved;
         };
         const moved = stickFixture.moveEngineGridAndDropOverviewFile(stick, 13);
-        verify(moved > 0, "N1's grid is moved, and its overview file gone: " + moved);
+        // A grid begins before the track does; -1 says it could not be moved.
+        verify(moved !== -1, "N1's grid is moved, and its overview file gone: " + moved);
         o.c.load(o.page.rekordboxPath, o.page.enginePath);
         tryVerify(() => o.c.loaded && !o.c.loading, 120000, "the libraries are read again");
         waitSettled(o.c);
