@@ -84,7 +84,8 @@ void carryRenameNotes(RekordboxBaseline &next, const RekordboxBaseline *previous
 
 // The same for the order of a playlist's tracks (#571): Seabass changed it,
 // and rekordbox's next export has the earlier one again, which is no change
-// made in rekordbox. The note has that earlier order, so a third one is:
+// made in rekordbox. The note has that earlier order, so another one is
+// told from it. As a line:
 //
 //   seabass:order:<id>    "<export number> <pathKey>\n<pathKey>\n..."
 //
@@ -98,8 +99,8 @@ std::string reorderedHereKey(std::uint32_t id);
 std::optional<std::uint32_t> reorderedHereId(const std::string &key);
 std::optional<ReorderedHere> reorderedHere(const RekordboxBaseline &record, std::uint32_t id);
 void writeReorderedHere(RekordboxBaseline &record, std::uint32_t id, const ReorderedHere &note);
-// The state the question about it is answered for: the earlier order, so a
-// track added in rekordbox does not ask again.
+// The state the question about it is answered for: rekordbox's order, of
+// orderAskedAbout, so a track added in rekordbox does not ask again.
 std::string reorderedHereState(const ReorderedHere &note);
 
 // Whether the tracks two lists share, each where it is first, are in one
@@ -111,6 +112,11 @@ bool sameOrder(const std::vector<std::string> &a, const std::vector<std::string>
 bool hasOrderOfBefore(const ReorderedHere &note, const std::vector<std::string> &rekordbox,
                       const std::vector<std::string> &recorded);
 
+// The order a Sync asks about where rekordbox's is not the record's: the
+// noted one, or the one rekordbox has by now, of the tracks the record has.
+ReorderedHere orderAskedAbout(const ReorderedHere &note, const std::vector<std::string> &rekordbox,
+                              const std::vector<std::string> &recorded);
+
 // After a save that took export.pdb from `sequenceBefore` to `sequenceAfter`,
 // and `id`'s tracks there from `before` to `after`; the record had `recorded`
 // and has what it took. The save's own change is noted, taken or not, with
@@ -120,9 +126,10 @@ bool hasOrderOfBefore(const ReorderedHere &note, const std::vector<std::string> 
 void noteReorderedHere(RekordboxBaseline &record, std::uint32_t id, std::uint64_t sequenceBefore,
                        std::uint64_t sequenceAfter, const std::vector<std::string> &before,
                        const std::vector<std::string> &after, const std::vector<std::string> &recorded);
-// As carryRenameNotes. A track put in since is noted where rekordbox has it,
-// so that a move of it is a third order too, and an answer to keep Engine's
-// order goes along.
+// As carryRenameNotes, but a third order that the record did not take is noted
+// in place of the earlier one, so it is asked about and never ticked. A track
+// put in since is noted where rekordbox has it, so that a move of it is seen
+// too. An answer to keep Engine's order goes along.
 void carryOrderNotes(RekordboxBaseline &next, const RekordboxBaseline *previous, const RekordboxBaseline &rekordbox);
 
 // Whether a declined entry's key is one of these notes.

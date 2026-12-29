@@ -402,6 +402,14 @@ bool hasOrderOfBefore(const ReorderedHere &note, const std::vector<std::string> 
     return sameOrder(onlyIn(rekordbox, recorded), note.was);
 }
 
+ReorderedHere orderAskedAbout(const ReorderedHere &note, const std::vector<std::string> &rekordbox,
+                              const std::vector<std::string> &recorded)
+{
+    return hasOrderOfBefore(note, rekordbox, recorded)
+        ? note
+        : ReorderedHere{note.pdbSequence, onlyIn(firstOccurrences(rekordbox), recorded)};
+}
+
 void noteReorderedHere(RekordboxBaseline &record, std::uint32_t id, std::uint64_t sequenceBefore,
                        std::uint64_t sequenceAfter, const std::vector<std::string> &before,
                        const std::vector<std::string> &after, const std::vector<std::string> &recorded)
@@ -447,17 +455,20 @@ void carryOrderNotes(RekordboxBaseline &next, const RekordboxBaseline *previous,
         if (!note || !recorded || recorded->folder || !before) {
             continue;
         }
-        const std::string answered = engineUpdateStateHash(reorderedHereState(*note));
         const BaselinePlaylist *theirs = rekordbox.findPlaylist(id);
         const bool earlier = theirs && hasOrderOfBefore(*note, theirs->members, before->members);
         // Seabass's own order, which the record may still have to take.
         const bool asLeftHere = theirs && !earlier
             && (rekordbox.pdbSequence == note->pdbSequence
                 || (rekordbox.pdbSequence == previous->pdbSequence && sameOrder(theirs->members, before->members)));
-        if (!asLeftHere && ((theirs && !earlier) || sameOrder(recorded->members, note->was))) {
+        if (theirs && !asLeftHere) {
+            note = orderAskedAbout(*note, theirs->members, before->members);
+        }
+        if (!asLeftHere && sameOrder(recorded->members, note->was)) {
             continue;
         }
-        if (earlier) {
+        const std::string answered = engineUpdateStateHash(reorderedHereState(*note));
+        if (theirs && !asLeftHere) {
             learnAdded(*note, theirs->members, recorded->members);
         }
         writeReorderedHere(next, id, *note);
