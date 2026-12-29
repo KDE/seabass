@@ -17,6 +17,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
+#include <optional>
+#include <span>
 #include <string>
 #include <stdexcept>
 #include <system_error>
@@ -73,6 +76,25 @@ void exec(sqlite3 *db, const std::string &sql)
         std::cerr << "sql failed: " << (error ? error : "?") << " for " << sql << "\n";
         assert(false);
     }
+}
+
+// What rekordbox's list on the stick says: the tracks with these ids have
+// these pictures, under PIONEER/Artwork/00001. Gives the tracks a path to be
+// known by.
+ArtworkSourceByTrackFile rekordboxHas(const fs::path &library, const std::vector<std::pair<int, std::string>> &pictures)
+{
+    sqlite3 *db = nullptr;
+    assert(sqlite3_open(pathToUtf8(library / "Database2" / "m.db").c_str(), &db) == SQLITE_OK);
+    sqlite3_exec(db, "ALTER TABLE Track ADD COLUMN path TEXT;", nullptr, nullptr, nullptr);
+    ArtworkSourceByTrackFile sources;
+    for (const auto &[track, picture] : pictures) {
+        const std::string song = "song" + std::to_string(track) + ".mp3";
+        exec(db, "UPDATE Track SET path = '../Contents/" + song + "' WHERE id = " + std::to_string(track) + ";");
+        sources.emplace(artworkSourceKey(pathToUtf8(library.parent_path() / "Contents" / song)),
+                        pathToUtf8(library.parent_path() / "PIONEER" / "Artwork" / "00001" / pathFromUtf8(picture)));
+    }
+    sqlite3_close(db);
+    return sources;
 }
 
 // A stick holding an Engine library, with rekordbox artwork beside it.
@@ -238,7 +260,8 @@ int main(int argc, char **argv)
         exec(db, "INSERT INTO Track (id, title, artist, albumArtId) VALUES (4, 'On the player, no image', 'D', 4);");
         sqlite3_close(db);
 
-        const ArtworkAudit audit = auditArtwork(pathToUtf8(fixture.library));
+        const ArtworkSourceByTrackFile sources = rekordboxHas(fixture.library, {{3, "a5_m.jpg"}});
+        const ArtworkAudit audit = auditArtwork(pathToUtf8(fixture.library), sources);
         assert(audit.error.empty());
         assert(audit.tracksWithArt == 4);
         assert(audit.playerOnly.size() == 2 && "the two under this stick's label with the image here");
@@ -247,13 +270,14 @@ int main(int argc, char **argv)
         assert(audit.readableByAPlayer == 2 && "a player shows them");
         assert(audit.unreadable.size() == 2 && "the other computer's path, and the one with no image");
         assert(audit.unreadable[0].storage == ArtworkStorage::ImportedPath);
-        assert(audit.repairable() == 1 && "only the other computer's, whose image is here");
+        assert(audit.repairable() == 1 && "only the other computer's, whose cover rekordbox has here");
+        assert(audit.playerOnlyNotCompared == 2 && "rekordbox has no picture to compare these two with");
 
         // The optional copy: the same repair, after which the library is
         // self-contained and nothing is player-only any more.
         const ArtworkRepair embed = repairArtwork(pathToUtf8(fixture.library), audit.playerOnly);
         assert(embed.error.empty() && embed.repaired == 2);
-        const ArtworkAudit after = auditArtwork(pathToUtf8(fixture.library));
+        const ArtworkAudit after = auditArtwork(pathToUtf8(fixture.library), sources);
         assert(after.playerOnly.empty());
         assert(after.readableByAPlayer == 2);
         assert(after.unreadable.size() == 2);
@@ -283,7 +307,8 @@ int main(int argc, char **argv)
         exec(db, "INSERT INTO Track (id, title, artist, albumArtId) VALUES (5, 'No art at all', 'E', NULL);");
         sqlite3_close(db);
 
-        const ArtworkAudit audit = auditArtwork(pathToUtf8(fixture.library));
+        const ArtworkSourceByTrackFile sources = rekordboxHas(fixture.library, {{3, "a5_m.jpg"}});
+        const ArtworkAudit audit = auditArtwork(pathToUtf8(fixture.library), sources);
         assert(audit.error.empty());
         assert(audit.tracksWithArt == 4);  // the fifth asked for none
         assert(audit.readableByAPlayer == 1);
@@ -313,7 +338,7 @@ int main(int argc, char **argv)
         assert(repair.filesWritten.size() == 1);
         assert(fs::is_regular_file(repair.filesWritten[0]));
 
-        const ArtworkAudit after = auditArtwork(pathToUtf8(fixture.library));
+        const ArtworkAudit after = auditArtwork(pathToUtf8(fixture.library), sources);
         assert(after.readableByAPlayer == 2);
         assert(after.repairable() == 0);
         assert(after.unreadable.size() == 2);  // the cached-file-gone one, and the one with no image
@@ -350,7 +375,8 @@ int main(int argc, char **argv)
         exec(db, "INSERT INTO Track (id, title, artist, albumArtId) VALUES (3, 'Text file', 'C', 3);");
         sqlite3_close(db);
 
-        const ArtworkAudit audit = auditArtwork(pathToUtf8(fixture.library));
+        const ArtworkSourceByTrackFile sources = rekordboxHas(fixture.library, {{1, "SHOUTING.JPG"}, {2, "quiet.png"}, {3, "notes.txt"}});
+        const ArtworkAudit audit = auditArtwork(pathToUtf8(fixture.library), sources);
         // The text file is on the stick, so it used to count as repairable
         // and the page offered it. The audit reads the first bytes now, so
         // the count it shows and the button it offers are what a repair
@@ -370,7 +396,7 @@ int main(int argc, char **argv)
             const fs::path ext = pathFromUtf8(written).extension();
             assert(ext == ".jpg" || ext == ".png");
         }
-        const ArtworkAudit after = auditArtwork(pathToUtf8(fixture.library));
+        const ArtworkAudit after = auditArtwork(pathToUtf8(fixture.library), sources);
         assert(after.readableByAPlayer == 2);
         assert(after.unreadable.size() == 1);  // only the text file is left
         assert(after.unreadable[0].trackId == 3);
@@ -401,7 +427,8 @@ int main(int argc, char **argv)
         exec(db, "INSERT INTO Track (id, title, artist, albumArtId) VALUES (7, 'Here for now', 'A', 1);");
         sqlite3_close(db);
 
-        const ArtworkAudit audit = auditArtwork(pathToUtf8(fixture.library));
+        const ArtworkSourceByTrackFile sources = rekordboxHas(fixture.library, {{7, "a5_m.jpg"}});
+        const ArtworkAudit audit = auditArtwork(pathToUtf8(fixture.library), sources);
         assert(audit.repairable() == 1);
         db = fixture.open();
         exec(db, "DELETE FROM Track WHERE id = 7;");
@@ -427,7 +454,8 @@ int main(int argc, char **argv)
         exec(db, "INSERT INTO Track (id, title, artist, albumArtId) VALUES (1, 'Protected', 'A', 1);");
         sqlite3_close(db);
 
-        const ArtworkAudit audit = auditArtwork(pathToUtf8(fixture.library));
+        const ArtworkSourceByTrackFile sources = rekordboxHas(fixture.library, {{1, "a5_m.jpg"}});
+        const ArtworkAudit audit = auditArtwork(pathToUtf8(fixture.library), sources);
         assert(audit.repairable() == 1);
         const ArtworkRepair repair =
             repairArtwork(pathToUtf8(fixture.library), audit.unreadable, [](const std::string &) {
@@ -455,7 +483,8 @@ int main(int argc, char **argv)
         exec(db, "INSERT INTO Track (id, title, artist, albumArtId) VALUES (1, 'Redirected', 'A', 1);");
         sqlite3_close(db);
 
-        const ArtworkAudit audit = auditArtwork(pathToUtf8(fixture.library));
+        const ArtworkSourceByTrackFile sources = rekordboxHas(fixture.library, {{1, "a5_m.jpg"}});
+        const ArtworkAudit audit = auditArtwork(pathToUtf8(fixture.library), sources);
         const fs::path scratch = fixture.stick / "scratch-m.db";
         fs::copy_file(fixture.library / "Database2" / "m.db", scratch);
         const ArtworkRepair repair = repairArtwork(pathToUtf8(fixture.library), audit.unreadable, {}, pathToUtf8(scratch));
@@ -1502,6 +1531,158 @@ int main(int argc, char **argv)
         assert(audit.unreadable.empty());
         assert(audit.unchecked.size() == 1 && audit.unchecked[0].storage == ArtworkStorage::InDatabaseUnchecked);
         std::cout << "case 26 (a row that cannot be read to check it is counted apart) OK\n";
+    }
+
+    // 27. #641: rekordbox numbers its pictures per export, so the picture
+    //     with the same number on this stick may be another song's. A link
+    //     that names another stick gets the cover rekordbox has for the same
+    //     file on this one, then the one inside the song. With neither, the
+    //     number alone is no proof: the link stays as it is.
+    {
+        Fixture fixture(seabass::testing::scratchRoot() / "NEWSTICK");
+        const fs::path pictures = fixture.stick / "PIONEER" / "Artwork" / "00001";
+        write(pictures / "a9.jpg", jpeg("SONG-ONE-SMALL"));
+        write(pictures / "a9_m.jpg", jpeg("SONG-ONE"));
+        write(pictures / "a7.jpg", jpeg("SONG-FIVE-SMALL"));
+        write(pictures / "a7_m.jpg", jpeg("SONG-FIVE"));
+        write(pictures / "b3.jpg", jpeg("SONG-SIX"));
+        sqlite3 *db = fixture.open();
+        exec(db, "ALTER TABLE Track ADD COLUMN path TEXT;");
+        exec(db, "INSERT INTO AlbumArt (id, hash) VALUES "
+                 "(1, 'image://fileart//media/OLDSTICK/PIONEER/Artwork/00001/a5_m.jpg'), "
+                 "(2, 'image://fileart//E:\\PIONEER\\Artwork\\00001\\a5_m.jpg'), "
+                 "(3, 'image://fileart//media/OLDSTICK/PIONEER/Artwork/00001/a7_m.jpg'), "
+                 "(4, 'image://fileart//media/OLDSTICK/PIONEER/Artwork/00004/gone_m.jpg');");
+        exec(db, "INSERT INTO Track (id, title, artist, albumArtId, path) VALUES "
+                 "(1, 'Another number here', 'A', 1, '../Contents/one.mp3'), "
+                 "(2, 'Only in the song', 'A', 1, '../Contents/two.mp3'), "
+                 "(3, 'Nobody knows', 'A', 1, '../Contents/three.mp3'), "
+                 "(4, 'Written on Windows', 'A', 2, '../Contents/one.mp3'), "
+                 "(5, 'The same export', 'A', 3, '../Contents/five.mp3'), "
+                 "(6, 'No picture with that number', 'A', 4, '../Contents/six.mp3');");
+        sqlite3_close(db);
+        ArtworkSourceByTrackFile sources;
+        const auto rekordboxHas = [&](const char *song, const char *picture) {
+            sources.emplace(artworkSourceKey(pathToUtf8(fixture.stick / "Contents" / song)),
+                            pathToUtf8(pictures / picture));
+        };
+        rekordboxHas("one.mp3", "a9.jpg");
+        rekordboxHas("five.mp3", "a7.jpg");
+        rekordboxHas("six.mp3", "b3.jpg");
+        const ArtworkSourceProbe inTheSong = [](const ArtworkEntry &entry) { return entry.trackId == 1 || entry.trackId == 2; };
+        const ArtworkSourceReader fromTheSong = [](const ArtworkEntry &) { return jpeg("FROM-THE-TAGS"); };
+
+        const ArtworkAudit audit = auditArtwork(pathToUtf8(fixture.library), sources, inTheSong);
+        assert(audit.error.empty());
+        assert(audit.readableByAPlayer == 0 && audit.playerOnly.empty());
+        assert(audit.unreadable.size() == 6);
+        const auto entryOf = [&audit](std::int64_t track) -> const ArtworkEntry & {
+            return *std::find_if(audit.unreadable.begin(), audit.unreadable.end(),
+                                 [track](const ArtworkEntry &entry) { return entry.trackId == track; });
+        };
+        const auto takes = [&](std::int64_t track, const char *picture) {
+            const std::string &image = entryOf(track).imageOnStick;
+            return !image.empty() && fs::equivalent(pathFromUtf8(image), pictures / picture);
+        };
+        assert(takes(1, "a9_m.jpg") && "rekordbox's cover of this song, before the one in the song");
+        assert(entryOf(2).imageOnStick.empty() && entryOf(2).otherSource && "the cover in the song, not the number's");
+        assert(entryOf(3).imageOnStick.empty() && !entryOf(3).otherSource && "the number alone proves nothing");
+        assert(entryOf(3).storage == ArtworkStorage::ImportedPathCoverUnknown);
+        assert(takes(4, "a9_m.jpg") && "a link written on Windows is no different");
+        assert(takes(5, "a7_m.jpg") && "the same export: the very picture the link names");
+        assert(takes(6, "b3.jpg"));
+        assert(audit.repairable() == 5);
+
+        const ArtworkRepair repair = repairArtwork(pathToUtf8(fixture.library), audit.unreadable, {}, {}, fromTheSong);
+        assert(repair.error.empty() && repair.repaired == 5);
+        db = fixture.open();
+        const auto holds = [&](std::int64_t track, const std::string &bytes) {
+            const std::string hash = hashOf(db, track);
+            const std::string file = cachedArtworkFile(
+                pathToUtf8(fixture.library / "Artwork"),
+                std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t *>(hash.data()), hash.size()));
+            std::ifstream in(pathFromUtf8(file), std::ios::binary);
+            return !file.empty() && std::string(std::istreambuf_iterator<char>(in), {}) == bytes;
+        };
+        assert(holds(1, jpeg("SONG-ONE")) && holds(4, jpeg("SONG-ONE")));
+        assert(holds(2, jpeg("FROM-THE-TAGS")));
+        assert(holds(5, jpeg("SONG-FIVE")));
+        assert(holds(6, jpeg("SONG-SIX")));
+        assert(hashOf(db, 3) == "image://fileart//media/OLDSTICK/PIONEER/Artwork/00001/a5_m.jpg" && "left as it was");
+        sqlite3_close(db);
+        std::cout << "case 27 (a link to another stick gets this song's cover, never the number's) OK\n";
+    }
+
+    // 28. #641: a link that names this very stick may be of an older export
+    //     too. When rekordbox has another picture for the song, the player
+    //     shows a wrong one, and that is not healthy. The same picture under
+    //     another number is.
+    {
+        Fixture fixture(seabass::testing::scratchRoot() / "OWNSTICK");
+        const fs::path pictures = fixture.stick / "PIONEER" / "Artwork" / "00001";
+        write(pictures / "a9.jpg", jpeg("SONG-ONE-SMALL"));
+        write(pictures / "a9_m.jpg", jpeg("SONG-ONE"));
+        write(pictures / "a5.jpg", jpeg("FOR-TRACK-3-SMALL"));
+        write(pictures / "a6_m.jpg", jpeg("FOR-TRACK-3"));
+        write(pictures / "a6.jpg", jpeg("FOR-TRACK-3-SMALL"));
+        sqlite3 *db = fixture.open();
+        exec(db, "ALTER TABLE Track ADD COLUMN path TEXT;");
+        exec(db, "INSERT INTO AlbumArt (id, hash) VALUES "
+                 "(1, 'image://fileart//media/OWNSTICK/PIONEER/Artwork/00001/a5_m.jpg');");
+        exec(db, "INSERT INTO Track (id, title, artist, albumArtId, path) VALUES "
+                 "(1, 'Another picture', 'A', 1, '../Contents/one.mp3'), "
+                 "(2, 'The same number', 'A', 1, '../Contents/two.mp3'), "
+                 "(3, 'The same picture', 'A', 1, '../Contents/three.mp3'), "
+                 "(4, 'Not in rekordbox', 'A', 1, '../Contents/four.mp3');");
+        sqlite3_close(db);
+        ArtworkSourceByTrackFile sources;
+        for (const auto &[song, picture] : {std::pair{"one.mp3", "a9.jpg"}, {"two.mp3", "a5.jpg"}, {"three.mp3", "a6.jpg"}}) {
+            sources.emplace(artworkSourceKey(pathToUtf8(fixture.stick / "Contents" / song)), pathToUtf8(pictures / picture));
+        }
+        const ArtworkAudit audit = auditArtwork(pathToUtf8(fixture.library), sources);
+        assert(audit.error.empty());
+        assert(audit.tracksWithArt == 4 && audit.readableByAPlayer == 3 && audit.playerOnly.size() == 3);
+        assert(audit.unreadable.size() == 1 && audit.unreadable[0].trackId == 1);
+        assert(audit.unreadable[0].storage == ArtworkStorage::ImportedPathOtherCover);
+        assert(audit.playerOnlyNotCompared == 1 && "the song rekordbox does not have");
+        assert(fs::equivalent(pathFromUtf8(audit.unreadable[0].imageOnStick), pictures / "a9_m.jpg"));
+        std::cout << "case 28 (this stick's own link with another song's picture is a fault) OK\n";
+    }
+
+    // 29. #641: what the check costs. A stick whose links are all of an
+    //     export elsewhere, each song in rekordbox: a look in the list per
+    //     link, and no song opened at all.
+    {
+        Fixture fixture(seabass::testing::scratchRoot() / "MANYLINKS");
+        constexpr int Links = 200;
+        sqlite3 *db = fixture.open();
+        exec(db, "ALTER TABLE Track ADD COLUMN path TEXT;");
+        ArtworkSourceByTrackFile sources;
+        for (int n = 1; n <= Links; ++n) {
+            const std::string number = std::to_string(n + 100);
+            const std::string id = std::to_string(n);
+            write(fixture.stick / "PIONEER" / "Artwork" / "00001" / ("a" + number + ".jpg"), jpeg("s" + number));
+            write(fixture.stick / "PIONEER" / "Artwork" / "00001" / ("a" + number + "_m.jpg"), jpeg("m" + number));
+            exec(db, "INSERT INTO AlbumArt (id, hash) VALUES (" + id
+                         + ", 'image://fileart//media/OLDSTICK/PIONEER/Artwork/00001/a" + std::to_string(301 - n)
+                         + "_m.jpg');");
+            exec(db, "INSERT INTO Track (id, title, artist, albumArtId, path) VALUES (" + id + ", 'T', 'A', " + id
+                         + ", '../Contents/" + id + ".mp3');");
+            sources.emplace(artworkSourceKey(pathToUtf8(fixture.stick / "Contents" / (id + ".mp3"))),
+                            pathToUtf8(fixture.stick / "PIONEER" / "Artwork" / "00001" / ("a" + number + ".jpg")));
+        }
+        sqlite3_close(db);
+        int songsAsked = 0;
+        const ArtworkAudit audit = auditArtwork(pathToUtf8(fixture.library), sources, [&](const ArtworkEntry &) {
+            ++songsAsked;
+            return true;
+        });
+        assert(audit.repairable() == Links);
+        for (const ArtworkEntry &entry : audit.unreadable) {
+            assert(entry.imageOnStick.ends_with("a" + std::to_string(entry.trackId + 100) + "_m.jpg"));
+        }
+        assert(songsAsked == 0);
+        std::cout << "case 29 (a look in the list per link, no song opened) OK\n";
     }
 
     std::cout << "engine_artwork_test: all cases passed\n";

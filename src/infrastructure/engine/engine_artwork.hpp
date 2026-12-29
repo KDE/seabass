@@ -65,6 +65,15 @@ enum class ArtworkStorage {
     // Repairable all the same, into Engine's own storage, for a library
     // that should show its covers everywhere.
     ImportedPathOnPlayer,
+    // A link like ImportedPath whose cover has no copy anywhere, while this
+    // stick does have a picture with the link's number. rekordbox numbers
+    // pictures per export, so it may be another song's (#641): the link is
+    // left as it is, and the page says that Seabass cannot tell.
+    ImportedPathCoverUnknown,
+    // A link like ImportedPathOnPlayer, but rekordbox's row for the same
+    // file names another picture: the link is of an older export, and the
+    // player shows another song's cover. Repaired from rekordbox's row.
+    ImportedPathOtherCover,
     // The track points at an AlbumArt row whose hash is NULL or empty:
     // art was asked for and there is nothing to find it by. Never
     // repairable -- there is no image to copy and no name to write.
@@ -98,12 +107,11 @@ struct ArtworkEntry
     ArtworkStorage storage = ArtworkStorage::None;
     // The raw AlbumArt.hash, as text when it is text.
     std::string reference;
-    // The image this stick holds for it, found by anchoring on the
-    // "PIONEER/Artwork/..." tail of an imported path, or -- for a row
-    // whose own cached file is gone or empty -- by asking the rekordbox
-    // catalog beside it what art it holds for the same audio file. Empty
-    // when this stick has no such file, and then the entry cannot be
-    // repaired.
+    // The image this stick holds for it: the one the rekordbox catalog
+    // beside the library has for the same audio file. For an imported path
+    // the picture it names, only when that is the one rekordbox's row names
+    // too, or when a player shows it from this very stick. Empty when there
+    // is none, and then only another source can repair the entry.
     std::string imageOnStick;
     // The track's audio file, resolved against the Engine library, which
     // is how the rekordbox side is asked about the same track.
@@ -130,6 +138,10 @@ struct ArtworkAudit
     // does not (ImportedPathOnPlayer). Counted among readableByAPlayer,
     // not among the faults; each has imageOnStick set.
     std::vector<ArtworkEntry> playerOnly;
+    // Of those, the ones rekordbox's own list has no picture to compare
+    // with: a player shows a cover, and whether it is this song's is not
+    // known (#641).
+    int playerOnlyNotCompared = 0;
     // Tracks whose row keeps bytes in the database that Seabass leaves
     // alone (InDatabaseLeftAlone). Apart from the faults: a library of GIF
     // covers is not a broken one.
@@ -237,7 +249,9 @@ private:
 ArtworkStorage classifyArtworkReference(std::string_view reference, ReferenceType type);
 
 // The "PIONEER/Artwork/..." tail of an imported reference, joined onto
-// this stick. Empty when the reference carries no such tail, and also
+// this stick, whichever stick the reference names. On its own no proof that
+// the picture is the same one: rekordbox numbers them per export, and the
+// number may be another song's here (#641). Empty when the reference carries no such tail, and also
 // when the join itself is impossible: the tail is raw bytes out of a
 // database column, and on Windows operator/ throws on bytes that are not
 // valid UTF-8 (the Engine reader catches the same throw per row, for the

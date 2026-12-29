@@ -75,6 +75,48 @@ bool isImageARepairCanName(const fs::path &file)
     return !extensionForImage(std::string_view(head.data(), static_cast<size_t>(in.gcount()))).empty();
 }
 
+// Which of rekordbox's pictures a path names, whichever of its sizes and
+// however it is spelled: "00001/a5.jpg" for ".../PIONEER/Artwork/00001/a5.jpg"
+// and for the larger a5_m.jpg beside it. Only for comparing two. Empty when
+// the path has no such part.
+std::string rekordboxPictureOf(std::string_view path)
+{
+    std::string name(path);
+    std::replace(name.begin(), name.end(), '\\', '/');
+    const auto at = name.find(StickTail);
+    if (at == std::string::npos) {
+        return {};
+    }
+    name.erase(0, at + StickTail.size());
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (const auto dot = name.rfind('.'); dot != std::string::npos && dot >= 2 && name.compare(dot - 2, 2, "_m") == 0) {
+        name.erase(dot - 2, 2);
+    }
+    return name;
+}
+
+// The larger size rekordbox keeps beside a picture (a5_m.jpg for a5.jpg).
+fs::path largerSizeOf(const fs::path &picture)
+{
+    fs::path larger = picture;
+    larger.replace_filename(picture.stem());
+    larger += "_m";
+    larger += picture.extension();
+    return larger;
+}
+
+// The picture rekordbox's row names, in its larger size when that is there:
+// what Engine's own import takes. Empty when neither is an image a repair
+// can name.
+std::string bestSizeOf(const std::string &picture)
+{
+    const fs::path named = pathFromUtf8(picture);
+    if (const fs::path larger = largerSizeOf(named); isImageARepairCanName(larger)) {
+        return pathToUtf8(larger);
+    }
+    return isImageARepairCanName(named) ? picture : std::string();
+}
+
 // The text hash Engine appears to give an image it keeps in the database:
 // lowercase hex of a SHA-1 of its bytes, leading zeros dropped. Inferred,
 // not documented: it matches the one untouched JPEG in a 4.5.0 library,
@@ -147,6 +189,25 @@ std::string readWholeFile(const fs::path &file)
         return {};
     }
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+// Whether `shown` holds the picture rekordbox's row names, in one of its
+// sizes, byte for byte. nullopt when they could not be read to compare them.
+std::optional<bool> isRekordboxPicture(const std::string &shown, const std::string &named)
+{
+    const std::string bytes = readWholeFile(pathFromUtf8(shown));
+    if (bytes.empty()) {
+        return std::nullopt;
+    }
+    bool compared = false;
+    for (const fs::path &size : {largerSizeOf(pathFromUtf8(named)), pathFromUtf8(named)}) {
+        const std::string other = readWholeFile(size);
+        if (other == bytes) {
+            return true;
+        }
+        compared = compared || !other.empty();
+    }
+    return compared ? std::optional<bool>(false) : std::nullopt;
 }
 
 }  // namespace
@@ -694,13 +755,17 @@ ArtworkAudit auditArtwork(const std::string &engineLibraryPath, const ArtworkSou
     // close the copy is to the track: the rekordbox catalog on this same
     // stick first, then the audio file's own tags -- which is where both
     // libraries took their copies from in the first place.
-    const auto findASourceFor = [&sources, &hasOtherSource](ArtworkEntry &entry) {
-        if (!sources.empty() && !entry.trackFile.empty()) {
-            const auto found = sources.find(artworkSourceKey(entry.trackFile));
-            if (found != sources.end() && isImageARepairCanName(pathFromUtf8(found->second))) {
-                entry.imageOnStick = found->second;
-                return;
-            }
+    const auto rekordboxCoverOf = [&sources](const ArtworkEntry &entry) {
+        if (sources.empty() || entry.trackFile.empty()) {
+            return std::string();
+        }
+        const auto found = sources.find(artworkSourceKey(entry.trackFile));
+        return found == sources.end() ? std::string() : found->second;
+    };
+    const auto findASourceFor = [&rekordboxCoverOf, &hasOtherSource](ArtworkEntry &entry) {
+        if (const std::string cover = rekordboxCoverOf(entry); !cover.empty() && isImageARepairCanName(pathFromUtf8(cover))) {
+            entry.imageOnStick = cover;
+            return;
         }
         if (hasOtherSource) {
             entry.otherSource = hasOtherSource(entry);
@@ -840,10 +905,13 @@ ArtworkAudit auditArtwork(const std::string &engineLibraryPath, const ArtworkSou
 
         if (entry.storage == ArtworkStorage::ImportedPath) {
             entry.reference = reference;
-            entry.imageOnStick = imageOnStickFor(reference, stickRoot);
+            // The picture this stick has under the link's number. rekordbox
+            // numbers its pictures per export, so it is this song's only
+            // when the link is of the export on this stick (#641).
+            std::string numbered = imageOnStickFor(reference, stickRoot);
             std::error_code ec;
-            if (!entry.imageOnStick.empty() && !fs::is_regular_file(pathFromUtf8(entry.imageOnStick), ec)) {
-                entry.imageOnStick.clear();
+            if (!numbered.empty() && !fs::is_regular_file(pathFromUtf8(numbered), ec)) {
+                numbered.clear();
             }
             // And a file that is there but is not an image a repair can
             // name (the written file's extension says JPEG or PNG, which
@@ -851,18 +919,59 @@ ArtworkAudit auditArtwork(const std::string &engineLibraryPath, const ArtworkSou
             // here rather than at save time, so the count the page shows
             // and the button it offers are what a repair will actually do,
             // and so one odd file cannot stop a save of a thousand others.
-            if (!entry.imageOnStick.empty() && !isImageARepairCanName(pathFromUtf8(entry.imageOnStick))) {
-                entry.imageOnStick.clear();
+            const std::string cover = rekordboxCoverOf(entry);
+            // The proof that it is: rekordbox's row for this same file names
+            // the picture with that number too.
+            const bool sameNumber = !cover.empty() && rekordboxPictureOf(cover) == rekordboxPictureOf(reference);
+            // Opened only where the answer matters: not for a link to
+            // another stick whose song has another picture in rekordbox.
+            const bool ownLink = importedPathIsThisStickOnAPlayer(reference, stickLabel);
+            if (!numbered.empty() && (ownLink || sameNumber || cover.empty())
+                && !isImageARepairCanName(pathFromUtf8(numbered))) {
+                numbered.clear();
             }
             // A path a Denon player wrote for this stick, with its image
             // here: every Engine OS player shows it. Not a fault, and
             // counted as readable; kept apart so a library can still be
             // made self-contained for Engine DJ on a computer.
-            if (!entry.imageOnStick.empty() && importedPathIsThisStickOnAPlayer(reference, stickLabel)) {
+            //
+            // Unless it is of an older export of this stick: then the player
+            // shows whatever has that number now. When rekordbox has another
+            // picture for the song, that is a fault, and rekordbox's row
+            // wins. With nothing to compare it with, it is said.
+            if (ownLink && !numbered.empty()) {
+                const std::optional<bool> right = cover.empty() ? std::nullopt
+                    : sameNumber                                ? std::optional<bool>(true)
+                                                                : isRekordboxPicture(numbered, cover);
+                if (right == std::optional<bool>(false)) {
+                    if (std::string rekordboxs = bestSizeOf(cover); !rekordboxs.empty()) {
+                        entry.storage = ArtworkStorage::ImportedPathOtherCover;
+                        entry.imageOnStick = std::move(rekordboxs);
+                        audit.unreadable.push_back(std::move(entry));
+                        continue;
+                    }
+                }
+                if (right != std::optional<bool>(true)) {
+                    audit.playerOnlyNotCompared++;
+                }
                 entry.storage = ArtworkStorage::ImportedPathOnPlayer;
+                entry.imageOnStick = std::move(numbered);
                 audit.readableByAPlayer++;
                 audit.playerOnly.push_back(std::move(entry));
                 continue;
+            }
+            // No player can follow the link. The cover rekordbox has for the
+            // song here, then the one inside it; never the number alone.
+            if (sameNumber && !numbered.empty()) {
+                entry.imageOnStick = std::move(numbered);
+            } else if (!cover.empty()) {
+                entry.imageOnStick = bestSizeOf(cover);
+            }
+            if (entry.imageOnStick.empty() && hasOtherSource) {
+                entry.otherSource = hasOtherSource(entry);
+            }
+            if (entry.imageOnStick.empty() && !entry.otherSource && !numbered.empty()) {
+                entry.storage = ArtworkStorage::ImportedPathCoverUnknown;
             }
             audit.unreadable.push_back(std::move(entry));
             continue;
