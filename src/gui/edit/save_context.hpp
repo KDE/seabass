@@ -1559,6 +1559,9 @@ private:
     // The files given their content back since the last change ended, by
     // its rollback or by the save's after it: normalizedPathKey.
     std::set<std::string> m_restored;
+    // What putBack() puts back, while it runs: a database that holds that is
+    // as this rollback has it, also where the save's own copy is older (#543).
+    const std::vector<Checkpoint> *m_goingBack = nullptr;
     // The databases the last putBack() could not put back and left on the
     // stick with their own -wal and -journal: normalizedPathKey.
     std::set<std::string> m_leftWhole;

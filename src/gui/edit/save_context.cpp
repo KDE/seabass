@@ -1732,6 +1732,13 @@ infrastructure::ContentStamp::Known SaveContext::knownContent(const std::string 
                 }
             }
         }
+        // While a rollback runs, what it puts back is as good as put back.
+        if (m_goingBack && std::any_of(m_goingBack->begin(), m_goingBack->end(), [&](const Checkpoint &c) {
+                return !c.copy.empty() && application::normalizedPathKey(c.original) == key
+                       && infrastructure::stampWholeFile(pathFromUtf8(c.copy), true).db.head == whole;
+            })) {
+            return true;
+        }
         Checkpoint *copy = saveCopyOf(key);
         if (!copy) {
             return wrote ? std::optional<bool>(false) : std::nullopt;
@@ -3511,6 +3518,11 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
                                             std::set<std::string> &notPutBack, int &putBackCount)
 {
     const infrastructure::PuttingBack now;
+    struct GoingBack {
+        const std::vector<Checkpoint> *&what;
+        ~GoingBack() { what = nullptr; }
+    } const goingBack{m_goingBack};
+    m_goingBack = &checkpoints;
     std::optional<QString> firstError;
     const auto leave = [&](const std::string &file) {
         const std::string database = databaseOf(file);
