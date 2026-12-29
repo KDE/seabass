@@ -665,28 +665,25 @@ int main()
         std::cout << "case 8 (same label: the library is copied as it is) OK\n";
     }
 
-    // ---- The source's links name a third stick: they are made label-proof all the same ----
+    // ---- The source's links name a third stick: they are left as they are (#641) ----
     //
-    // A library that came to SOURCE from a stick called ELSEWHERE still
-    // names ELSEWHERE in every link. Cloned onto C they named neither
-    // stick and were left alone, so the clone showed no cover.
+    // rekordbox numbers its pictures per export. A link to ELSEWHERE names a
+    // picture of ELSEWHERE's export; the one with that number on SOURCE may
+    // be another song's. It is neither copied nor renamed to C, which would
+    // make it look like C's own. Cover Art finds each song's cover.
     {
         Fixture f("thirdlabel");
         const std::vector<std::int64_t> tracks = plantPlayerCoverLinks(f.source, "ELSEWHERE", 4, 3);
         f.options.targetLabel = "C";
         const CloneStickOutcome outcome = CloneStick::execute(f.options);
         assert(outcome.status == CloneStickOutcome::Status::Cloned);
-        assert(outcome.restore.coversCopied == 3);
-        assert(outcome.restore.coverLinksRenamed == 1);
-        assert(outcome.restore.coverLinksLeft == 0);
-        assert(coverLinksSentence(outcome.restore) == "3 covers copied into the Engine DJ library, 1 renamed to C.");
-        for (int i = 0; i < 3; ++i) {
-            assert(isStoredCoverFile(f.target, coverOf(f.target, tracks[i])) && "a stored cover, file present");
+        assert(outcome.restore.coversCopied == 0);
+        assert(outcome.restore.coverLinksRenamed == 0);
+        for (int i = 0; i < 4; ++i) {
+            assert(coverOf(f.target, tracks[i]).hash
+                   == "image://fileart//media/ELSEWHERE/PIONEER/Artwork/00001/cover" + std::to_string(i) + ".jpg");
         }
-        assert(coverOf(f.target, tracks[3]).hash == "image://fileart//media/C/PIONEER/Artwork/00001/cover3.jpg");
-        assert(coverOf(f.source, tracks[0]).hash
-               == "image://fileart//media/ELSEWHERE/PIONEER/Artwork/00001/cover0.jpg");
-        std::cout << "case 9 (links to a third stick's name: stored covers, the imageless one renamed) OK\n";
+        std::cout << "case 9 (links to a third stick's name are left as they are) OK\n";
     }
 
     // ---- Onto a stick without a label: the covers are copied, nothing can be renamed ----

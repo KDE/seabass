@@ -2020,8 +2020,8 @@ int main()
     // The backup was taken off STICK, whose library still names ELSEWHERE,
     // the stick it came from, in every link.
     {
-        // Onto C: the links name neither the backup's stick nor C, and
-        // are made label-proof like the backup's own.
+        // Onto C: the links name neither the backup's stick nor C, so
+        // nobody knows whose picture their number is here (#641). They stay.
         Fixture f("labelproof-third");
         const std::vector<std::int64_t> tracks = plantPlayerCoverLinks(f.stick, "ELSEWHERE", 3, 2);
         assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
@@ -2029,13 +2029,30 @@ int main()
         options.targetLabel = "C";
         RestoreSummary summary = RestoreStickBackup::execute(options);
         assert(summary.status == RestoreSummary::Status::Restored);
-        assert(summary.coversCopied == 2 && summary.coverLinksRenamed == 1 && summary.coverLinksLeft == 0);
-        assert(isStoredCoverFile(f.target, coverOf(f.target, tracks[0])));
-        assert(coverOf(f.target, tracks[2]).hash == "image://fileart//media/C/PIONEER/Artwork/00001/cover2.jpg");
+        assert(summary.coversCopied == 0 && summary.coverLinksRenamed == 0);
+        for (int i = 0; i < 3; ++i) {
+            assert(coverOf(f.target, tracks[i]).hash
+                   == "image://fileart//media/ELSEWHERE/PIONEER/Artwork/00001/cover" + std::to_string(i) + ".jpg");
+        }
+
+        // The backup's own links, and a picture with that number on the
+        // drive that is not the backup's: the drive's own rekordbox library
+        // has it. Not copied, and the link not renamed to it either.
+        Fixture p("labelproof-other-picture");
+        const std::vector<std::int64_t> own = plantPlayerCoverLinks(p.stick, "STICK", 3, 2);
+        assert(BackupStick::execute(p.backup).status == BackupOutcomeStatus::Complete);
+        writeFile(p.target / "PIONEER" / "Artwork" / "00001" / "cover2.jpg",
+                  std::string("\xFF\xD8\xFF", 3) + "ANOTHER SONG", 1'700'000'200);
+        options = p.restore;
+        options.targetLabel = "C";
+        summary = RestoreStickBackup::execute(options);
+        assert(summary.coversCopied == 2 && summary.coverLinksRenamed == 0);
+        assert(isStoredCoverFile(p.target, coverOf(p.target, own[0])));
+        assert(coverOf(p.target, own[2]).hash == "image://fileart//media/STICK/PIONEER/Artwork/00001/cover2.jpg");
 
         // Onto a stick with no label: copied, the imageless one left and said.
         Fixture g("labelproof-nolabel");
-        const std::vector<std::int64_t> unnamed = plantPlayerCoverLinks(g.stick, "ELSEWHERE", 3, 2);
+        const std::vector<std::int64_t> unnamed = plantPlayerCoverLinks(g.stick, "STICK", 3, 2);
         assert(BackupStick::execute(g.backup).status == BackupOutcomeStatus::Complete);
         options = g.restore;
         options.targetLabel.clear();
@@ -2045,8 +2062,7 @@ int main()
         assert(summary.coversCopied == 2 && summary.coverLinksRenamed == 0 && summary.coverLinksLeft == 1);
         assert(coverLinksSentence(summary) == "2 covers copied into the Engine DJ library, 1 left naming another drive.");
         assert(isStoredCoverFile(g.target, coverOf(g.target, unnamed[0])));
-        assert(coverOf(g.target, unnamed[2]).hash
-               == "image://fileart//media/ELSEWHERE/PIONEER/Artwork/00001/cover2.jpg");
+        assert(coverOf(g.target, unnamed[2]).hash == "image://fileart//media/STICK/PIONEER/Artwork/00001/cover2.jpg");
 
         // Into a folder (no label, not a stick), and back onto the
         // backup's own stick: the library exactly as backed up, the
