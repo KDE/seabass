@@ -1750,11 +1750,9 @@ struct Look
         add(domain::effectiveRating(e.engine.rating).value_or(0));
         add(e.engine.comment);
         add(e.engine.genre);
-        std::vector<std::string> lists;
         for (const auto &membership : e.engine.playlists) {
-            lists.push_back(membership.name);
+            seen.several.push_back(e.pathKey + '\n' + membership.name);
         }
-        addSorted(std::move(lists));
         seen.cues.push_back(e.engine.cues);
     }
     void operator()(const PlaylistCreate &e)
@@ -1868,13 +1866,16 @@ void lookAt(RekordboxExportSyncListModel::Seen &seen, const std::vector<const En
     for (const EngineUpdateEdit *edit : edits) {
         std::visit(look, *edit);
     }
+    std::sort(seen.several.begin(), seen.several.end());
 }
 
 }  // namespace
 
-bool RekordboxExportSyncListModel::Seen::sameAs(const Seen &other) const
+bool RekordboxExportSyncListModel::Seen::agreedIn(const Seen &before) const
 {
-    return words == other.words && std::equal(cues.begin(), cues.end(), other.cues.begin(), other.cues.end(), sameCues);
+    return words == before.words
+        && std::equal(cues.begin(), cues.end(), before.cues.begin(), before.cues.end(), sameCues)
+        && std::includes(before.several.begin(), before.several.end(), several.begin(), several.end());
 }
 
 RekordboxExportSyncListModel::Choice RekordboxExportSyncListModel::choiceOf(const std::string &key, bool yes) const
@@ -1900,6 +1901,20 @@ RekordboxExportSyncListModel::Choice RekordboxExportSyncListModel::choiceOf(
     Choice choice;
     choice.yes = rekordboxSide;
     addMarkKeys(choice.markKeys, conflict);
+    // Each track of the one genre question is a change of its own: the rest
+    // of them is still what was answered.
+    if (conflict.header.key == domain::UnrecordedGenresItemKey) {
+        for (const auto *side : {&conflict.rekordboxChoice, &conflict.engineChoice}) {
+            for (const auto &edit : *side) {
+                Seen one;
+                lookAt(one, {&edit});
+                choice.seen.several.push_back((side == &conflict.rekordboxChoice ? "rekordbox\n" : "Engine\n")
+                                              + headerOf(edit).key + '\n' + one.words);
+            }
+        }
+        std::sort(choice.seen.several.begin(), choice.seen.several.end());
+        return choice;
+    }
     // What the edits alone may not say: every list of a path that several of
     // rekordbox's playlists share. Not for cues, whose state is exact to the
     // millisecond, nor for a member, whose state names its neighbour.
@@ -2015,8 +2030,8 @@ void RekordboxExportSyncListModel::choose(const Choices &chosen)
         for (const auto &[key, choice] : kept) {
             const auto row = rowOf.find(key);
             const auto question = questionOf.find(key);
-            if (questions ? question != questionOf.end() && choiceOf(*question->second, choice.yes).seen.sameAs(choice.seen)
-                          : row != rowOf.end() && choiceOf(key, choice.yes).seen.sameAs(choice.seen)) {
+            if (questions ? question != questionOf.end() && choiceOf(*question->second, choice.yes).seen.agreedIn(choice.seen)
+                          : row != rowOf.end() && choiceOf(key, choice.yes).seen.agreedIn(choice.seen)) {
                 same.insert(key);
             } else if (row != rowOf.end() && m_rows[static_cast<std::size_t>(row->second)].keptOutBefore) {
                 // Left out by an earlier save, until rekordbox changes it.

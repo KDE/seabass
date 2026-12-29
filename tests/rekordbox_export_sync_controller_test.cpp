@@ -105,8 +105,9 @@
 // 29. #651: read again, the list gives a tick, an answer or a no back only to
 //     what it was given for, for every kind of row; what changed on either
 //     side is marked and not chosen (testOldAnswersOnNewValues), also after a
-//     save that wrote nothing (testOldAnswerAfterASaveThatWroteNothing;
-//     argv[2] "oldanswers" runs both).
+//     save that wrote nothing (testOldAnswerAfterASaveThatWroteNothing). A
+//     cancelled save leaves the rest answered (testAnswerAfterACancelledSave;
+//     argv[2] "oldanswers" runs the three).
 // The other cases stage by hand (setStageByHandForTesting).
 //
 // argv[1]: tests/fixtures/anonymized_library.
@@ -7107,6 +7108,12 @@ void testOldAnswersOnNewValues()
     removal.pathKey = "r";
     removal.engine.title = "Tone R";
     removal.engine.cues = {hot(1, 1000.0)};
+    const auto inList = [](const std::string &name) {
+        d::PlaylistMembership in;
+        in.name = name;
+        return in;
+    };
+    removal.engine.playlists = {inList("One"), inList("Two")};
     first.tracksToRemove = {removal};
     first.membership = {place("member:7:y", "New", "y", Kind::Add, {"playlist:7"}),
                         place("member:5:x", "Five", "x", Kind::Add), place("member:5:z", "Five", "z", Kind::Remove),
@@ -7261,6 +7268,12 @@ void testOldAnswersOnNewValues()
     moved("what a tick brings", {"member:7:y"}, [](auto &p) { p.playlistsToCreate[0].path = "Newer"; });
     moved("a track to remove, with cues set since", {"track:r"},
           [&](auto &p) { p.tracksToRemove[0].engine.cues.push_back(hot(2, 9000.0)); });
+    // A cancelled save has taken it out of one already.
+    moved("a track to remove, in fewer playlists", {}, [](auto &p) { p.tracksToRemove[0].engine.playlists.pop_back(); });
+    moved("a track to remove, in one more playlist", {"track:r"},
+          [&](auto &p) { p.tracksToRemove[0].engine.playlists.push_back(inList("Three")); });
+    moved("a track to remove, in as many playlists", {"track:r"},
+          [&](auto &p) { p.tracksToRemove[0].engine.playlists[1] = inList("Three"); });
     moved("a My Tag", {"tag:t"}, [](auto &p) { p.tags[0].header.rekordboxState = "make, with another track"; });
     moved("a My Tag to delete, as many tracks", {"tag-gone:t"}, [](auto &p) { p.tags[1].engineIds = {12}; });
 
@@ -7285,6 +7298,38 @@ void testOldAnswersOnNewValues()
         model.choose(again);
         const Row &now = model.rows()[static_cast<std::size_t>(at(model, "rating:q", false))];
         assert(now.included && !now.changedSinceChosen);
+    }
+    // The genre question about fewer tracks, as a cancelled save leaves it, is
+    // still answered. One more track, or another genre, and it is asked again.
+    {
+        const auto asks = [&](const std::vector<std::string> &keys, const std::string &genreOfLast) {
+            d::EngineUpdateConflict many = question(d::UnrecordedGenresItemKey, words(keys.front(), Field::Genre));
+            many.rekordboxChoice.clear();
+            for (const std::string &key : keys) {
+                many.rekordboxChoice.push_back(words(key, Field::Genre));
+                many.header.rekordboxState += key;
+            }
+            std::get<d::MetadataEdit>(many.rekordboxChoice.back()).rekordbox.genre = genreOfLast;
+            d::EngineUpdateProposal p;
+            p.conflicts = {many};
+            return p;
+        };
+        const auto answeredIn = [&](const d::EngineUpdateProposal &second, bool rekordboxSide) {
+            RekordboxExportSyncListModel model;
+            model.setProposal(asks({"genre:1", "genre:2", "genre:3"}, "House"), "/stick");
+            assert(model.resolveConflict(0, rekordboxSide));
+            const auto chosen = model.choices();
+            model.setProposal(second, "/stick");
+            model.choose(chosen);
+            const Row &row = model.rows()[0];
+            assert(row.changedSinceChosen == row.resolvedSide.isEmpty() && "marked only where it is asked again");
+            return !row.resolvedSide.isEmpty();
+        };
+        for (const bool side : {true, false}) {
+            assert(answeredIn(asks({"genre:2", "genre:3"}, "House"), side));
+            assert(!answeredIn(asks({"genre:2", "genre:3"}, "Dub"), side));
+            assert(!answeredIn(asks({"genre:2", "genre:3", "genre:4"}, "House"), side));
+        }
     }
     // One track unticked in the answer for many stays unticked.
     {
@@ -7424,6 +7469,54 @@ void testOldAnswerAfterASaveThatWroteNothing(const fs::path &fixture)
     std::cout << "case 29b (#651: a save that wrote nothing gives no old answer to a new value) OK\n";
 }
 
+// 29c. #651: a save cancelled after the first of the genre question's tracks.
+//     The rest is still answered: only Seabass has changed the stick.
+void testAnswerAfterACancelledSave(const fs::path &fixture)
+{
+    namespace d = seabass::domain;
+    const AsTheAppRuns live;
+    const auto stick = testing::makeEngineChangeStick(fixture, "export_sync_answer_cancelled");
+    testing::levelImportCounter(stick);
+    RekordboxExportSyncController controller;
+    analyze(controller, stick);
+    assert(controller.errorMessage().isEmpty());
+    LibraryEditSession *session = sessionOf(stick);
+    const auto question = [&] {
+        for (std::size_t i = 0; i < rowsOf(controller).size(); ++i) {
+            if (rowsOf(controller)[i].header.key == d::UnrecordedGenresItemKey) {
+                return static_cast<int>(i);
+            }
+        }
+        return -1;
+    };
+    assert(question() >= 0);
+    controller.resolveConflict(question(), true);
+    const int tracks = controller.checkedCount();
+    assert(tracks > 1);
+    assert(seabass::tests::waitUntil([&] { return controller.stagedCount() == tracks; }));
+
+    std::vector<std::unique_ptr<PendingChange>> changes;
+    for (const auto &change : session->pendingChanges()) {
+        changes.push_back(std::make_unique<Forwarded>(change, false));
+        if (changes.size() == 1) {
+            changes.push_back(std::make_unique<StopsFirst>());
+        }
+    }
+    assert(session->replaceAll(QStringLiteral("rekordbox-export-sync"), std::move(changes)));
+    const QVariantMap summary =
+        saveAndWait(session, controller, [](LibraryEditSession *s, RekordboxExportSyncController &) { s->save(); });
+    const int written = summary.value("written").toInt();
+    std::cout << "  " << tracks << " genres answered, " << written << " written before the cancel\n";
+    assert(written >= 1 && written < tracks);
+    assert(question() >= 0);
+    const Row &rest = rowsOf(controller)[static_cast<std::size_t>(question())];
+    assert(static_cast<int>(rest.conflict->rekordboxChoice.size()) < tracks);
+    assert(rest.resolvedSide == QStringLiteral("rekordbox") && "the rest is still answered");
+    assert(!rest.changedSinceChosen && "and nothing says the stick changed");
+    session->discard();
+    std::cout << "case 29c (#651: a cancelled save leaves the rest of an answer as it was) OK\n";
+}
+
 std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::path &fixture)
 {
     std::vector<std::pair<std::string, std::function<void()>>> cases{
@@ -7436,6 +7529,7 @@ std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::pa
         {"testTickIsStaging", [&] { testTickIsStaging(fixture); }},
         {"testOldAnswersOnNewValues", [&] { testOldAnswersOnNewValues(); }},
         {"testOldAnswerAfterASaveThatWroteNothing", [&] { testOldAnswerAfterASaveThatWroteNothing(fixture); }},
+        {"testAnswerAfterACancelledSave", [&] { testAnswerAfterACancelledSave(fixture); }},
         {"testMyTagsAsTheAppRuns", [&] { testMyTagsAsTheAppRuns(); }},
         {"testMyTagsSaved", [&] { testMyTagsSaved(fixture); }},
         {"testChangedSinceChosen", [&] { testChangedSinceChosen(); }},
@@ -7582,6 +7676,7 @@ int main(int argc, char **argv)
         if (which == "oldanswers") {
             testOldAnswersOnNewValues();
             testOldAnswerAfterASaveThatWroteNothing(fixture);
+            testAnswerAfterACancelledSave(fixture);
             return 0;
         }
         if (which == "marked") {

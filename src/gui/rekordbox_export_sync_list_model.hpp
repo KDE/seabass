@@ -283,7 +283,12 @@ public:
     {
         std::string words;
         std::vector<std::vector<domain::CuePoint>> cues;
-        bool sameAs(const Seen &other) const;
+        // What may have become fewer without being something else, sorted:
+        // the tracks of the genre question, the playlists a track to remove
+        // is in. A save that was cancelled has done some of them.
+        std::vector<std::string> several;
+        // Whether a choice made for `before` counts for this too.
+        bool agreedIn(const Seen &before) const;
     };
     struct Choice
     {
