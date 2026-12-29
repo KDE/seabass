@@ -133,7 +133,7 @@ void OpenPageRows::note(const std::vector<Page> &pages)
 {
     std::vector<Rows> now;
     bool anyNew = false;
-    bool anyAged = false;
+    bool ageChanged = false;
     for (const Page &page : pages) {
         const auto noted = std::find_if(m_rows.begin(), m_rows.end(), [&page](const Rows &rows) {
             return rows.page == page.page && rows.root == page.root;
@@ -156,7 +156,7 @@ void OpenPageRows::note(const std::vector<Page> &pages)
             rows.readsAtReturn = below->readsAtReturn;
             rows.age = below->age;
             want(rows, below->wanted);
-            anyAged = anyAged || rows.age != Age::Fresh;
+            ageChanged = ageChanged || rows.age != Age::Fresh;
         } else {
             want(rows, Wanted::Stamp);
         }
@@ -165,12 +165,14 @@ void OpenPageRows::note(const std::vector<Page> &pages)
     }
     for (Rows &closed : m_rows) {
         closed.gone.cancel();
+        // The page may still be open, on another stick.
+        ageChanged = ageChanged || closed.age != Age::Fresh;
     }
     m_rows = std::move(now);
     if (anyNew) {
         ask();
     }
-    if (anyAged) {
+    if (ageChanged) {
         emit changed();
     }
 }

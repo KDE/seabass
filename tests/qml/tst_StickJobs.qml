@@ -1164,6 +1164,28 @@ TestCase {
         compare(button.text, "Read Again", "only the other page's are left");
         button.clicked();
         compare([edits.questions, edits.discards, repairs.reads], [1, 0, 1]);
+
+        // The real one, opened with Browse's cues staged.
+        verify(controllerFixture.stageAs(session, "addcue", 3));
+        const files = stackView.push("qrc:/qt/qml/SeabassGui/src/gui/qml/AnalysisFilesPage.qml",
+            {stickLabel: "BESIDE", rekordboxPath: stick + "/PIONEER", enginePath: ""}, StackView.Immediate);
+        verify(files !== null);
+        tryCompare(stackView, "currentItem", files, 5000);
+        tryCompare(files, "stagedByOthers", 3, 5000, "counted once the session is open");
+        compare(line.edits, files.ownEdits);
+        compare(button.text, "Read Again", "none of its own yet");
+        verify(controllerFixture.stageAs(session, "addcue", 5), "two repairs beside them");
+        verify(line.text.indexOf(" Your 5 unsaved changes are discarded when you read again, 3 of them from Browse Library. ") > 0,
+               line.text);
+        compare(button.text, "Discard and Read Again");
+        button.clicked();
+        const question = findChild(files, "discardDialog");
+        tryCompare(question, "opened", true, 5000, "asked first");
+        compare(session.pendingCountOf("addcue"), 5, "and nothing discarded yet");
+        question.reject();
+        tryCompare(question, "opened", false, 5000);
+        compare(session.pendingCountOf("addcue"), 5);
+        session.discard();
         stackView.pop(null, StackView.Immediate);
         media.closeFolder(stick);
     }
@@ -1175,6 +1197,13 @@ TestCase {
             {tag: "metadata backup", page: "MetadataBackupPage", button: "Back to the stick list"},
         ];
     }
+    function pickSecondStick(page, metadata, stick) {
+        if (metadata) {
+            findChild(page, "sourcePicker").activated(page.sourceModel.findIndex(entry => entry.catalogPath === stick + "/PIONEER"));
+        } else {
+            page.compareWith(page.others.find(entry => entry.rekordboxPath === stick + "/PIONEER").key);
+        }
+    }
     function test_o5_theOtherStickOfAPage(data) {
         const win = makeWindow();
         const stackView = findChild(win, "stackView");
@@ -1182,8 +1211,10 @@ TestCase {
         const media = EditSessionRegistry.mediaController;
         const main = controllerFixture.jobStick("MAINONE");
         const other = controllerFixture.jobStick("OTHERONE");
+        const third = controllerFixture.jobStick("THIRDONE");
         compare(media.openFolder(main), "");
         compare(media.openFolder(other), "");
+        compare(media.openFolder(third), "");
         const mainId = EditSessionRegistry.libraryIdForPath(main + "/PIONEER");
         const properties = {stickLabel: "MAINONE", rekordboxPath: main + "/PIONEER", enginePath: "", mediaController: media};
         const metadata = data.page === "MetadataBackupPage";
@@ -1194,23 +1225,44 @@ TestCase {
         const page = stackView.push("qrc:/qt/qml/SeabassGui/src/gui/qml/" + data.page + ".qml", properties, StackView.Immediate);
         verify(page !== null);
         tryCompare(stackView, "currentItem", page, 5000);
-        if (metadata) {
-            const picker = findChild(page, "sourcePicker");
-            picker.activated(page.sourceModel.findIndex(entry => entry.catalogPath === other + "/PIONEER"));
-        } else {
-            page.compareWith(page.others.find(entry => entry.rekordboxPath === other + "/PIONEER").key);
-        }
+        const idle = () => tryVerify(() => !(metadata ? page.busy : page.controller.busy), 5000);
+        const pick = stick => {
+            idle();
+            pickSecondStick(page, metadata, stick);
+        };
+        const comesBackChanged = (stick, label) => {
+            wait(500);
+            const id = EditSessionRegistry.libraryIdForPath(stick + "/PIONEER");
+            media.stickRemoved(id, label);
+            verify(stickFixture.touchNew(stick + "/PIONEER/rekordbox/exportExt.pdb"));
+            verify(stickFixture.touch(stick + "/PIONEER/rekordbox/exportExt.pdb"));
+            verify(stickFixture.touch(stick + "/PIONEER/rekordbox/export.pdb"));
+            media.stickReturned(id, "folder", stick);
+        };
+        pick(other);
         tryVerify(() => page.alsoReads.indexOf(other + "/PIONEER") >= 0, 5000, "the page names it");
-        wait(500);
-        const id = EditSessionRegistry.libraryIdForPath(other + "/PIONEER");
-        media.stickRemoved(id, "OTHERONE");
-        verify(stickFixture.touchNew(other + "/PIONEER/rekordbox/exportExt.pdb"));
-        verify(stickFixture.touch(other + "/PIONEER/rekordbox/exportExt.pdb"));
-        verify(stickFixture.touch(other + "/PIONEER/rekordbox/export.pdb"));
-        media.stickReturned(id, "folder", other);
+        comesBackChanged(other, "OTHERONE");
         tryCompare(line, "visible", true, 5000);
         compare(findChild(line, "oldRowsButton").text, data.button);
+
+        // Another one picked instead: what is shown now was just read.
+        pick(third);
+        tryVerify(() => page.alsoReads.indexOf(third + "/PIONEER") >= 0, 5000, "the page names the new one");
+        tryCompare(line, "visible", false, 5000, "the line was about the other one");
+
+        // The new one changed as well, and read again on the page itself.
+        comesBackChanged(third, "THIRDONE");
+        tryCompare(line, "visible", true, 5000);
+        idle();
+        if (metadata) {
+            findChild(page, "sourcePicker").activated(0);
+            tryVerify(() => page.alsoReads.length === 0, 5000, "the backups on this computer");
+        } else {
+            findChild(page, "compareAgainButton").clicked();
+        }
+        tryCompare(line, "visible", false, 5000);
         stackView.pop(null, StackView.Immediate);
+        media.closeFolder(third);
         media.closeFolder(other);
         media.closeFolder(main);
     }

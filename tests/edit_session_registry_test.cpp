@@ -3881,9 +3881,31 @@ int main(int argc, char **argv)
             assert(!seabass::tests::waitUntil([&registry] { return registry.openPagesLookedAtForTesting(); }, 300));
         }
         settled();
+
+        // Another second stick picked on the page: the line about the one it
+        // no longer reads goes, and is told.
+        const fs::path second = scratch / "old-rows-628-second";
+        fs::remove_all(second);
+        fs::create_directories(second / "PIONEER");
+        const auto entryAt = [&browse](const QString &path) {
+            return QVariantMap{{QStringLiteral("page"), QVariant::fromValue(&browse)}, {QStringLiteral("path"), path}};
+        };
+        const QString secondPioneer = seabass::gui::pathToQString(second / "PIONEER");
+        registry.setOpenPages({entryAt(secondPioneer), entryAt(pioneer)});
+        settled();
+        pull();
+        write("a player's, on the stick picked first");
+        back(root);
+        assert(registry.rowsAreOld(&browse));
+        const auto toldOfFirst = told.count();
+        registry.setOpenPages({entryAt(secondPioneer)});
+        assert(fresh(&browse) && told.count() == toldOfFirst + 1 && "said, or the line stays");
+        settled();
+        assert(told.count() == toldOfFirst + 1);
         open({});
         EditSessionRegistry::setStickIdentityProbeForTesting({});
         fs::remove_all(mount);
+        fs::remove_all(second);
         std::cout << "case 41 (#628: a page whose stick was changed elsewhere) OK" << std::endl;
     }
 

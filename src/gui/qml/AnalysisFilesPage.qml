@@ -68,7 +68,9 @@ Page {
     // Its repairs are staged as Browse's edits, so those that waited before
     // this page opened are counted: Read Again would discard them too.
     property int stagedByOthers: 0
-    Component.onCompleted: root.stagedByOthers = editHost.ownPendingCount
+    function countStagedByOthers() { root.stagedByOthers = editHost.ownPendingCount; }
+    // After EditSessionHost has opened the session: none is staged before.
+    Component.onCompleted: Qt.callLater(root.countStagedByOthers)
     function readAgain() { root.check(); }
 
     function check() {

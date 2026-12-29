@@ -51,6 +51,8 @@ Page {
         }
         root.comparedName = root.chosen.name;
         root.comparedPaths = {rekordboxPath: root.chosen.rekordboxPath, enginePath: root.chosen.enginePath};
+        // Both are read anew, by whichever button.
+        EditSessionRegistry.pageReadsAgain(root);
         root.controller.compare(root.rekordboxPath, root.enginePath, root.chosen.rekordboxPath, root.chosen.enginePath);
     }
 
