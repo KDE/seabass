@@ -213,16 +213,28 @@ Dialog {
             }
         }
     }
+    // A name in the title can be long: two lines, also for one without a
+    // space in it. What is cut after those, hovering it gives back.
     header: Label {
+        id: titleLabel
+        objectName: "dialogTitle"
         textFormat: Text.PlainText
         text: root.title
         visible: text.length > 0
         color: Theme.text
         font.pointSize: Theme.fontMedium
+        wrapMode: Text.Wrap
+        maximumLineCount: 2
         elide: Text.ElideRight
         leftPadding: Theme.cardPadding
         rightPadding: Theme.cardPadding
         topPadding: Theme.cardPadding
+
+        HoverHandler { id: titleHover }
+        // Not while the dialog is dragged by it.
+        ToolTip.visible: titleHover.hovered && titleLabel.truncated && !moveArea.pressed
+        ToolTip.delay: 400
+        ToolTip.text: root.title
     }
 
     // Every Seabass dialog puts its buttons on the right, inset from the

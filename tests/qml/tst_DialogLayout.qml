@@ -165,4 +165,82 @@ TestCase {
             checkFits(dialog, "no detail");
         }
     }
+
+    // 520 wide, as in the narrowest main window.
+    Component {
+        id: titled
+        SeabassDialog {
+            severity: SeabassDialog.Question
+            headline: "Files on it are overwritten."
+            footer: DialogButtonBox {
+                Button { text: "Restore"; DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole }
+                Button { objectName: "no"; text: "Cancel"; highlighted: true; DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
+            }
+        }
+    }
+    FontMetrics { id: titleMetrics }
+
+    // `room`: how many lines the title fills, put in one.
+    function test_aLongNameInTheTitle_data() {
+        const rows = [];
+        for (const points of [0, 20]) {
+            for (const [name, part] of [["words", "Late Night Closing Set "], ["no space", "LateNightClosingSet"]]) {
+                for (const [room, lines, cut] of [[0, 1, false], [1.1, 2, false], [4, 2, true]]) {
+                    rows.push({tag: name + ", " + room + " lines" + (points > 0 ? ", large font" : ""),
+                               points: points, part: part, room: room, lines: lines, cut: cut});
+                }
+            }
+        }
+        return rows;
+    }
+
+    // Two lines before a title is cut, and the whole of it on hover. The
+    // dialog opens centred with its default focused, as with a short one.
+    function test_aLongNameInTheTitle(data) {
+        SystemFontMetrics.generalPointSizeOverride = data.points;
+        const dialog = createTemporaryObject(titled, testCase);
+        const title = dialog.header;
+        titleMetrics.font = title.font;
+        const wide = (dialog.width - title.leftPadding - title.rightPadding) * data.room;
+        let name = data.room > 0 ? "" : "A3";
+        dialog.title = "Restore onto " + name + "?";
+        while (titleMetrics.advanceWidth(dialog.title) < wide) {
+            name += data.part[name.length % data.part.length];
+            dialog.title = "Restore onto " + name + "?";
+        }
+        const places = [];
+        const note = () => places.push(dialog.y + dialog.height / 2);
+        dialog.aboutToShow.connect(note);
+        dialog.open();
+        tryCompare(dialog, "opened", true);
+        checkFits(dialog, data.tag);
+        note();
+        compare(title.lineCount, data.lines, title.text);
+        compare(title.truncated, data.cut, "cut");
+        verify(title.contentWidth <= title.width - title.leftPadding - title.rightPadding + 0.5,
+               "the title is " + title.contentWidth + " wide in " + title.width);
+        for (const place of places) {
+            fuzzyCompare(place, dialog.parent.height / 2, 1, "centred from the start");
+        }
+        fuzzyCompare(dialog.x + dialog.width / 2, dialog.parent.width / 2, 1);
+        const cancel = findChild(dialog.footer, "no");
+        tryCompare(cancel, "activeFocus", true);
+
+        mouseMove(title, 20, title.topPadding + 4);
+        mouseMove(title, 24, title.topPadding + 6);
+        const tip = title.ToolTip.toolTip;
+        if (data.cut) {
+            tryVerify(() => title.ToolTip.visible && tip.opened, 3000, "the whole title is there on hover");
+            compare(tip.text, dialog.title);
+            compare(cancel.activeFocus, true, "hovering takes no focus");
+        } else {
+            wait(600);
+            compare(title.ToolTip.visible, false, "nothing to add");
+        }
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+    }
+    function cleanup() {
+        SystemFontMetrics.generalPointSizeOverride = 0;
+    }
 }
