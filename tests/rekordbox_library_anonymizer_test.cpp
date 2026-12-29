@@ -8,10 +8,12 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <sstream>
 #include <string>
 #include <vector>
 
+#include "infrastructure/anonymization_placeholder.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/rekordbox/big_endian.hpp"
 #include "infrastructure/rekordbox/generated/rekordbox_anlz.h"
@@ -572,12 +574,36 @@ int main()
         writeFile(src / "rekordbox" / "export.pdb", buildSyntheticPdb());
         fs::create_directories(src / "rekordbox");
         fs::copy_file(realExt, src / "rekordbox" / "exportExt.pdb");
+        // With the number of a rekordbox database, as every real one has
+        // (#563): the same in all exports of one library.
+        const std::string number("\x5A\x3C\x96\x71", 4);
+        const auto bytesOf = [](const fs::path &file) {
+            std::ifstream in(file, std::ios::binary);
+            return std::string((std::istreambuf_iterator<char>(in)), {});
+        };
+        const auto numberAt = [&](const fs::path &file) {
+            int unknown = 0;
+            const auto places = tagDatabaseNumberPlaces(bytesOf(file), &unknown);
+            assert(places.size() == 1 && unknown == 0 && "rekordbox writes one such row");
+            return places.front();
+        };
+        const auto plant = [](const fs::path &file, std::size_t at, const std::string &bytes) {
+            std::fstream out(file, std::ios::binary | std::ios::in | std::ios::out);
+            out.seekp(static_cast<std::streamoff>(at));
+            out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+            assert(out.good());
+        };
+        plant(src / "rekordbox" / "exportExt.pdb", numberAt(src / "rekordbox" / "exportExt.pdb"), number);
+        assert(bytesOf(src / "rekordbox" / "exportExt.pdb").find(number) != std::string::npos);
 
         auto kept = anonymizeRekordboxLibrary(seabass::pathToUtf8(src), seabass::pathToUtf8(dst));
         assert(kept.errorMessage.empty());
         const fs::path keptExt = dst / "rekordbox" / "exportExt.pdb";
         assert(fs::is_regular_file(keptExt) && "a scrubbable exportExt.pdb must survive the export");
         assert(kept.tagsRenamed > 1 && "and its tag names must have been rewritten");
+        const std::string keptBytes = bytesOf(keptExt);
+        assert(readU32LE(keptBytes, numberAt(keptExt)) == seabass::infrastructure::NeutralDatabaseNumber);
+        assert(keptBytes.find(number) == std::string::npos && "nor is the number anywhere else in it");
         assert(std::find(kept.removedUnanonymizableFiles.begin(), kept.removedUnanonymizableFiles.end(),
                          std::string("exportExt.pdb")) == kept.removedUnanonymizableFiles.end());
         std::cout << "case 10 (a real exportExt.pdb is scrubbed and kept: " << kept.tagsRenamed
@@ -601,6 +627,19 @@ int main()
                          std::string("exportExt.pdb")) != dropped.removedUnanonymizableFiles.end()
                && "and the manifest has to say it was removed");
         std::cout << "case 11 (an exportExt.pdb that cannot be scrubbed is removed and reported) OK\n";
+
+        // Nor one whose row with the number is of a kind not known: where
+        // the number is in it cannot be told.
+        const fs::path oddSrc = root / "ext-odd-source";
+        const fs::path oddDst = root / "ext-odd-dest";
+        writeFile(oddSrc / "rekordbox" / "export.pdb", buildSyntheticPdb());
+        fs::copy_file(realExt, oddSrc / "rekordbox" / "exportExt.pdb");
+        plant(oddSrc / "rekordbox" / "exportExt.pdb", numberAt(realExt) - 0x18, std::string("\x01\x09", 2));
+        const auto odd = anonymizeRekordboxLibrary(seabass::pathToUtf8(oddSrc), seabass::pathToUtf8(oddDst));
+        assert(odd.errorMessage.empty() && !fs::exists(oddDst / "rekordbox" / "exportExt.pdb"));
+        assert(std::find(odd.removedUnanonymizableFiles.begin(), odd.removedUnanonymizableFiles.end(),
+                         std::string("exportExt.pdb")) != odd.removedUnanonymizableFiles.end());
+        std::cout << "case 11b (nor is one kept whose database number cannot be found) OK\n";
     }
 
     // An analysis file that cannot be scrubbed is named, not swallowed.

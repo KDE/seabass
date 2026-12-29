@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <vector>
 
+#include "infrastructure/anonymization_placeholder.hpp"
 #include "infrastructure/onelibrary/onelibrary_anonymizer.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
@@ -157,7 +158,9 @@ int main(int argc, char **argv)
         // the same in every export; 0 for one Seabass added.
         handle.db.exec("UPDATE content SET masterContentId = 77000000 + content_id");
         handle.db.exec("UPDATE content SET masterContentId = 0 WHERE content_id = (SELECT MAX(content_id) FROM content)");
+        handle.db.exec("UPDATE property SET myTagMasterDBID = 1905671258");
     }
+    assert(oneLibraryTagDatabaseNumber(seabass::pathToUtf8(db)) == 1905671258);
 
     // Planting has to actually take, or every "it is gone" below is
     // satisfied by a value that was never there.
@@ -178,6 +181,10 @@ int main(int argc, char **argv)
     assert(result.artistsRenamed > 0);
     assert(result.myTagsRenamed > 0);
     std::cout << "case 2 (the anonymizer runs and reports work on every table) OK\n";
+
+    // The number exportExt.pdb has too, alike in every export (#563).
+    assert(oneLibraryTagDatabaseNumber(seabass::pathToUtf8(db)) == seabass::infrastructure::NeutralDatabaseNumber);
+    std::cout << "case 2b (the number of the rekordbox database is a neutral one) OK\n";
 
     {
         Db handle(db, true);
