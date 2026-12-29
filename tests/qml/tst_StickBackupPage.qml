@@ -72,7 +72,8 @@ TestCase {
             cancel: function() { this.calls.push("cancel"); },
             keepPartial: function() { this.calls.push("keepPartial"); },
             discardPartial: function() { this.calls.push("discardPartial"); },
-            deleteBackup: function() { this.calls.push("deleteBackup"); },
+            deleteBackup: function(path, stamp) { this.calls.push("deleteBackup"); this.deleted = [path, stamp]; },
+            deleted: [],
             verify: function() { this.calls.push("verify"); },
             compact: function() { this.calls.push("compact"); },
             compactionPreflight: function() { this.calls.push("compactionPreflight"); return this.preflight; },
@@ -288,6 +289,32 @@ TestCase {
         verify(calls(page).endsWith("backUp as n"), calls(page));
     }
 
+    // The same for Verify Backup (#649): it reads the backup of that name.
+    function test_aNameJustTypedIsTheOneVerified() {
+        const page = makePage({backupName: "STICK", verify: function() { this.calls.push("verify " + this.backupName); }});
+        const field = findChild(page, "backupNameField");
+        const button = findChild(page, "verifyButton");
+        waitForPolish(page);
+        button.focusPolicy = Qt.TabFocus;
+        field.forceActiveFocus();
+        field.selectAll();
+        keyClick(Qt.Key_N);
+        button.clicked();
+        compare(field.activeFocus, true, "the field was not left");
+        verify(calls(page).endsWith("verify n"), calls(page));
+    }
+
+    // The half-restored question hands back the backup it was about.
+    function test_backUpAnywayIsForTheBackupAskedAbout() {
+        const page = makePage({backUpAnyway: function(archive) { this.calls.push("anyway " + archive); }});
+        const dialog = findChild(page, "halfRestoredDialog");
+        dialog.info = {sameBackup: false, backupName: "OTHER", archive: "/backups/a.zip"};
+        dialog.open();
+        tryVerify(() => dialog.visible);
+        findChild(page, "halfRestoredBackUpButton").clicked();
+        verify(calls(page).endsWith("anyway /backups/a.zip"), calls(page));
+    }
+
     function test_firstBackupWording() {
         var page = makePage({lastBackup: {exists: false}, deadSpace: {deadBytes: 0}});
         verify(findChild(page, "lastBackupLabel").text.indexOf("No backup") >= 0);
@@ -485,8 +512,11 @@ TestCase {
         // when the dialog opens, not while it is being built.
         tryCompare(findChild(page, "keepFailedBackupButton"), "highlighted", true);
         tryCompare(findChild(page, "deleteFailedBackupButton"), "highlighted", false);
+        dialog.backup = {path: "/backups/Before the gig.zip", stamp: "as verified"};
         dialog.accept();
         verify(calls(page).indexOf("deleteBackup") >= 0, "Delete Backup must delete the backup");
+        // The one the question was about, not the one the page is on (#649).
+        compare(page.controller.deleted, ["/backups/Before the gig.zip", "as verified"]);
 
         var again = makePage({});
         var dialog2 = findChild(again, "verifyFailedDialog");
@@ -501,11 +531,10 @@ TestCase {
     // place of the advice, and Return keeps.
     function test_verifyFailedDialogKeepsABackupThatIsNotDeleted() {
         const refusal = "This backup is write-protected, so it is not deleted.";
-        const page = makePage({lastBackup: {exists: true, status: "complete", createdAt: "2026-09-03T21:14:00",
-                                            archiveBytes: 1024, entries: 3, deleteRefusal: refusal}});
+        // The verified backup's own reason: the page may be on another one.
+        const page = makePage({});
         const dialog = findChild(page, "verifyFailedDialog");
-        dialog.detail = "x";
-        dialog.open();
+        dialog.ask("x", {path: "/backups/a.zip", stamp: "s", deleteRefusal: refusal});
         tryVerify(function() { return dialog.visible; });
         compare(findChild(page, "deleteFailedBackupButton").enabled, false);
         compare(dialog.detailText, refusal);

@@ -181,6 +181,8 @@ struct StickBackupController::RunResult
     QString activity;
     std::shared_ptr<BackupStickOutcome> backup;
     VerifyOutcome verify;
+    // What Verify read, as verifyFailed() hands it on.
+    QVariantMap verified;
     CompactionOutcome compaction;
     // The backup Compact rewrote, as the run began: the page may point at
     // another one by the time it ends.
@@ -718,18 +720,23 @@ void StickBackupController::applyProgress(const BackupProgress &progress)
                         reading ? static_cast<qlonglong>(progress.filesTotal) - static_cast<qlonglong>(progress.filesDone) : 0);
 }
 
-bool StickBackupController::archiveOnStick() const
+QString StickBackupController::archiveFolder(const QString &archive) const
 {
-    return archiveDirIsOnStick(QFileInfo(m_archivePath).absolutePath(), m_stickRoot);
+    return QFileInfo(archive.isEmpty() ? m_archivePath : archive).absolutePath();
 }
 
-std::pair<QString, QString> StickBackupController::archiveStick() const
+bool StickBackupController::archiveOnStick(const QString &archive) const
 {
-    if (archiveOnStick()) {
+    return archiveDirIsOnStick(archiveFolder(archive), m_stickRoot);
+}
+
+std::pair<QString, QString> StickBackupController::archiveStick(const QString &archive) const
+{
+    if (archiveOnStick(archive)) {
         return {};
     }
     auto *registry = EditSessionRegistry::instance();
-    const QString root = registry->listedStickRootHolding(QFileInfo(m_archivePath).absolutePath());
+    const QString root = registry->listedStickRootHolding(archiveFolder(archive));
     if (root.isEmpty() || application::samePath(root.toStdString(), m_stickRoot.toStdString())) {
         return {};
     }
@@ -737,11 +744,11 @@ std::pair<QString, QString> StickBackupController::archiveStick() const
     return id.isEmpty() ? std::pair<QString, QString>{} : std::pair<QString, QString>{root, id};
 }
 
-void StickBackupController::holdArchiveDrive(const QString &purpose)
+void StickBackupController::holdArchiveDrive(const QString &purpose, const QString &archive)
 {
     QString root;
-    if (!archiveOnStick()) {
-        root = EditSessionRegistry::instance()->listedDriveRootHolding(QFileInfo(m_archivePath).absolutePath());
+    if (!archiveOnStick(archive)) {
+        root = EditSessionRegistry::instance()->listedDriveRootHolding(archiveFolder(archive));
         if (!root.isEmpty() && application::samePath(root.toStdString(), m_stickRoot.toStdString())) {
             root.clear();
         }
@@ -755,12 +762,12 @@ void StickBackupController::holdArchiveDrive(const QString &purpose)
 }
 
 bool StickBackupController::enterDirectWrite(std::function<void()> retry, DirectWriteHold::Kind kind,
-                                             const QString &drivePurpose)
+                                             const QString &drivePurpose, const QString &archive)
 {
     const QString libraryId = EditSessionRegistry::instance()->libraryIdForPath(m_stickRoot);
     // The stick the archive goes to, if another one (#371): verify,
     // compact, keep and discard work on the archive there.
-    const auto [archiveRoot, archiveId] = archiveStick();
+    const auto [archiveRoot, archiveId] = archiveStick(archive);
     QStringList ids{libraryId};
     QStringList places;
     if (!archiveId.isEmpty() && archiveId != libraryId) {
@@ -769,10 +776,10 @@ bool StickBackupController::enterDirectWrite(std::function<void()> retry, Direct
     }
     // The drive itself, by its places: it may have no library, or share
     // this one's id (#371).
-    holdArchiveDrive(drivePurpose);
+    holdArchiveDrive(drivePurpose, archive);
     // Latches a pulled write only when the archive is on this stick.
     if (auto refusal = m_writeHold.acquire(ids, m_stickLabel, std::move(retry), places, {}, kind,
-                                          archiveOnStick() ? QStringList() : QStringList{libraryId})) {
+                                          archiveOnStick(archive) ? QStringList() : QStringList{libraryId})) {
         if (refusal->showsLockedDialog()) {
             emit lockRefused(refusal->holder, m_writeHold.refusedLibraryId());
 
@@ -996,16 +1003,17 @@ bool StickBackupController::askIfHalfRestored()
         info[QStringLiteral("backupName")] = found.restore.backupName;
         info[QStringLiteral("sameBackup")] = sameArchiveFile(found.restore.archivePath, m_archivePath);
     }
+    info[QStringLiteral("archive")] = m_archivePath;
     emit halfRestoredStick(info);
     return true;
 }
 
-void StickBackupController::backUpAnyway()
+void StickBackupController::backUpAnyway(const QString &archive)
 {
     if (busy() || m_pending || m_stickIdAtRead.isEmpty()) {
         return;
     }
-    m_halfRestoredConfirmedArchive = m_archivePath;
+    m_halfRestoredConfirmedArchive = archive;
     backUp();
 }
 
@@ -1088,24 +1096,40 @@ void StickBackupController::discardPartial()
     }));
 }
 
-void StickBackupController::deleteBackup()
+void StickBackupController::deleteBackup(const QString &path, const QString &stamp)
 {
-    if (busy() || m_pending || m_archivePath.isEmpty()) {
+    if (busy() || m_pending || path.isEmpty()) {
         return;
     }
     // The archive is part of this stick's library as far as other
     // instances are concerned; deleting it takes the same lock a backup
     // writing to it does.
-    if (!enterDirectWrite([this] { deleteBackup(); }, DirectWriteHold::Kind::Exclusive,
-                          QStringLiteral("archive-delete"))) {
+    if (!enterDirectWrite([this, path, stamp] { deleteBackup(path, stamp); }, DirectWriteHold::Kind::Exclusive,
+                          QStringLiteral("archive-delete"), path)) {
         return;
     }
+    const QString name = QFileInfo(path).fileName();
+    // The yes was for the file Verify read. Written since (a new backup, by
+    // this page or another program), it is another one, and may be good
+    // (#649). One that is gone is said as gone, below.
+    if (QFileInfo::exists(path) && stampOf(path) != stamp) {
+        m_writeHold.release(true);
+        setErrorMessage(QStringLiteral("\"%1\" was not deleted: it changed after Verify Backup read it, so it may be a "
+                                       "newer, good backup. Press Verify Backup to check it again.")
+                            .arg(name));
+        emit actionFeedback(m_errorMessage, true);
+        refreshPreview(true);
+        return;
+    }
+    const bool pagesOwn = sameArchiveFile(path, m_archivePath);
     // The archive a Carry On would go on with is going.
-    m_rerun.cancel();
+    if (pagesOwn) {
+        m_rerun.cancel();
+    }
     // As Manage Backups deletes one: the archive's own lock, its journal
     // too, and not a write-protected one or a link.
     const application::DeleteStickBackupResult result =
-        application::ManageStickBackups::remove(pathFromQString(m_archivePath));
+        application::ManageStickBackups::remove(pathFromQString(path));
     const bool gone = result.status == application::DeleteStickBackupResult::Status::Gone;
     // A clean delete lets the mark go at once; a failed one leaves it to the settle timer.
     m_writeHold.release(gone || result.status == application::DeleteStickBackupResult::Status::Deleted);
@@ -1114,8 +1138,12 @@ void StickBackupController::deleteBackup()
         emit actionFeedback(m_errorMessage, true);
     } else {
         setErrorMessage({});
-        setStatusMessage(gone ? QStringLiteral("The backup was already gone. The next backup copies the whole stick again.")
-                              : QStringLiteral("Deleted the damaged backup. The next backup copies the whole stick again."));
+        // Another one than the page's: the next backup updates the page's.
+        setStatusMessage(!pagesOwn ? (gone ? QStringLiteral("The backup \"%1\" was already gone.")
+                                           : QStringLiteral("Deleted the damaged backup \"%1\"."))
+                                         .arg(name)
+                         : gone ? QStringLiteral("The backup was already gone. The next backup copies the whole stick again.")
+                                : QStringLiteral("Deleted the damaged backup. The next backup copies the whole stick again."));
         emit actionFeedback(m_statusMessage, false);
     }
     refreshPreview(true);
@@ -1132,16 +1160,23 @@ void StickBackupController::verify()
     resetProgress();
     m_cancel = application::CancellationToken();
     fs::path archive = pathFromQString(m_archivePath);
+    // Which file this is about, and for which stick, goes with the result:
+    // the page may point elsewhere, and be another stick's, by the time the
+    // question is answered (#649).
+    const QVariantMap verified{{QStringLiteral("path"), m_archivePath}, {QStringLiteral("stickId"), m_stickIdAtRead}};
     application::CancellationToken cancel = m_cancel;
     QPointer<StickBackupController> self(this);
     auto lastPost = std::make_shared<std::chrono::steady_clock::time_point>();
     VerifyHook hook = verifyHookForTesting();
-    m_runWatcher.setFuture(QtConcurrent::run([archive, cancel, self, lastPost, hook]() mutable {
+    m_runWatcher.setFuture(QtConcurrent::run([archive, cancel, self, lastPost, hook, verified,
+                                              options = baseOptions()]() mutable {
         auto result = std::make_shared<RunResult>();
         result->activity = QStringLiteral("verify");
         if (hook) {
             hook(archive, cancel);
         }
+        result->verified = verified;
+        result->verified[QStringLiteral("stamp")] = stampOf(verified.value(QStringLiteral("path")).toString());
         result->verify = BackupStick::verify(archive, cancel, [self, lastPost](std::uint64_t done, std::uint64_t total) {
             auto now = std::chrono::steady_clock::now();
             if (done != total && now - *lastPost < std::chrono::milliseconds(100)) {
@@ -1158,6 +1193,20 @@ void StickBackupController::verify()
                 },
                 Qt::QueuedConnection);
         });
+        if (result->verify.error.empty() && !result->verify.ok) {
+            QString refusal =
+                QString::fromStdString(application::refusalFor(archive, application::ArchiveAction::Delete));
+            // A name just typed may be another stick's backup: not this
+            // page's to delete.
+            const application::StickBackupDescription whose = application::RestoreStickBackup::describe(archive);
+            if (refusal.isEmpty() && whose.error.empty()
+                && application::identifiersDecide(options, whose.stickIdentifier, whose.stickLabel) == false) {
+                refusal = QStringLiteral("This is a backup of another stick, \"%1\", so it is not deleted here. To delete "
+                                         "it, open Manage Backups.")
+                              .arg(QString::fromStdString(whose.stickLabel));
+            }
+            result->verified[QStringLiteral("deleteRefusal")] = refusal;
+        }
         return result;
     }));
 }
@@ -1573,9 +1622,16 @@ void StickBackupController::onRunFinished()
                                 .arg(v.failures.size())
                                 .arg(v.failures.size() == 1 ? QStringLiteral("y") : QStringLiteral("ies")));
             emit actionFeedback(m_errorMessage, true);
-            emit verifyFailed(QStringLiteral("%1 file%2 in the backup did not match what was written.")
-                                  .arg(v.failures.size())
-                                  .arg(v.failures.size() == 1 ? QString() : QStringLiteral("s")));
+            QVariantMap backup = result->verified;
+            const QString readFor = backup.value(QStringLiteral("stickId")).toString();
+            const QString there = EditSessionRegistry::instance()->strongStickIdentityAt(m_stickRoot);
+            backup[QStringLiteral("anotherStickThere")] = !readFor.isEmpty() && !there.isEmpty() && readFor != there;
+            // The file's name last: it may hold a "%1" of its own.
+            emit verifyFailed(QStringLiteral("%1 file%2 in the backup \"%3\" did not match what was written.")
+                                  .arg(QString::number(v.failures.size()),
+                                       v.failures.size() == 1 ? QString() : QStringLiteral("s"),
+                                       QFileInfo(backup.value(QStringLiteral("path")).toString()).fileName()),
+                              backup);
         } else {
             setStatusMessage(QStringLiteral("Verified: %1 files, %2 MiB, every checksum matches.")
                                  .arg(v.entriesChecked)
@@ -1671,17 +1727,19 @@ void StickBackupController::dropRerun()
 
 QString StickBackupController::archiveStamp() const
 {
-    if (m_archivePath.isEmpty()) {
+    return stampOf(m_archivePath);
+}
+
+QString StickBackupController::stampOf(const QString &path)
+{
+    if (path.isEmpty()) {
         return {};
     }
-    const QFileInfo info(m_archivePath);
+    const QFileInfo info(path);
     if (!info.exists()) {
-        return m_archivePath + QStringLiteral("|gone");
+        return path + QStringLiteral("|gone");
     }
-    return QStringLiteral("%1|%2|%3")
-        .arg(m_archivePath)
-        .arg(info.size())
-        .arg(info.lastModified().toMSecsSinceEpoch());
+    return path + QStringLiteral("|%1|%2").arg(info.size()).arg(info.lastModified().toMSecsSinceEpoch());
 }
 
 QString StickBackupController::archiveDriveRoot() const

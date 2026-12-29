@@ -82,6 +82,7 @@
 #include "../wait_until.hpp"
 #include "../nothing_else_running.hpp"
 #include "../scratch_path.hpp"
+#include "../wrong_checksum_backup.hpp"
 #include "gui/seabass_settings.hpp"
 #include "synth_track/synth_track.hpp"
 #include "gui/edit/stick_trouble_notes.hpp"
@@ -5729,6 +5730,33 @@ public:
     }
     // Whether a run has reached its first read and waits there.
     Q_INVOKABLE bool backupRunHeld() const { return m_backupRunHeld && m_backupRunHeld->load(); }
+    // Verify Backup waits before it reads the backup until
+    // holdVerifyRuns(false), or until cancelled. Only runs started after
+    // the call wait.
+    Q_INVOKABLE void holdVerifyRuns(bool hold)
+    {
+        static std::shared_ptr<std::atomic<bool>> release;
+        if (release) {
+            release->store(true);
+            release.reset();
+        }
+        if (!hold) {
+            seabass::gui::StickBackupController::setVerifyHookForTesting({});
+            return;
+        }
+        release = std::make_shared<std::atomic<bool>>(false);
+        seabass::gui::StickBackupController::setVerifyHookForTesting(
+            [release = release](const std::filesystem::path &, seabass::application::CancellationToken &cancel) {
+                while (!release->load() && !cancel.cancelled()) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+            });
+    }
+    // The backup at `archive` is one Verify Backup finds damaged.
+    Q_INVOKABLE bool breakBackupChecksum(const QString &archive) const
+    {
+        return seabass::testing::breakOneChecksum(seabass::gui::pathFromQString(archive));
+    }
     // A backup's or a restore's hold on the stick at `root` (`purpose`
     // "backup" or "restore"), as the controllers take it, without a run:
     // for what must or must not wait for one. An empty purpose is a direct

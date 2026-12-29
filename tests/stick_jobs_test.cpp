@@ -62,6 +62,7 @@
 #include "hang_limit.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
+#include "wrong_checksum_backup.hpp"
 
 using namespace seabass::application;
 using seabass::gui::EditSessionRegistry;
@@ -344,6 +345,126 @@ void anIdleControllerGoesWithItsPage()
     expect(spinUntil([&] { return backup.isNull() && restore.isNull() && secondRestore.isNull(); })
                && jobs->countForTesting() == 0,
            "idle, their pages gone: let go of");
+}
+
+// Verify found a backup damaged with its page away, and the page asks when
+// it is opened again (#649). By then it points at the stick's usual backup:
+// yes deletes the one that was verified, only while it is still that file,
+// and the question comes up only for the stick it was asked for.
+void aVerifyQuestionKeepsItsBackupAndItsStick()
+{
+    Fixture f;
+    letGo = true;
+    StickJobs *jobs = StickJobs::instance();
+    // The stick at the place, for every page opened from here on.
+    QString idThere = QStringLiteral("uuid-A");
+    bool certain = true;
+    EditSessionRegistry::setStickIdentityProbeForTesting(
+        [&idThere, &certain](const QString &) -> EditSessionRegistry::ProbedIdentity {
+            return {certain ? idThere : QString(), certain};
+        });
+    const fs::path usual = f.backups / "STICKA.zip";
+    const fs::path gig = f.backups / "Before the gig.zip";
+    const QString gigName = QStringLiteral("Before the gig");
+    const auto settled = [](StickBackupController *c) {
+        spinUntil([c] { return !c->busy() && !c->previewing(); });
+    };
+    const auto makeGig = [&](StickBackupController *c) {
+        c->setBackupName(gigName);
+        settled(c);
+        c->backUp();
+        settled(c);
+        expect(fs::exists(gig) && seabass::testing::breakOneChecksum(gig), "a second backup, damaged",
+               c->errorMessage().toStdString());
+    };
+    const auto verifyAndLeave = [&](StickBackupController *c) {
+        c->verify();
+        jobs->close(c);
+        settled(c);
+        spinABit();
+    };
+    const auto ofKind = [](const QVariantList &list, const QString &kind) {
+        for (const QVariant &value : list) {
+            const QVariantMap item = value.toMap();
+            if (item.value(QStringLiteral("kind")).toString() == kind
+                && item.value(QStringLiteral("message")).toString().contains(QStringLiteral("Before the gig.zip"))) {
+                return item;
+            }
+        }
+        return QVariantMap();
+    };
+    const QString asks = QStringLiteral("verifyFailed");
+
+    StickBackupController *page = f.open(f.stickA, "STICKA");
+    page->backUp();
+    settled(page);
+    expect(fs::exists(usual), "the usual backup");
+    makeGig(page);
+    verifyAndLeave(page);
+
+    // Another stick at the place: not asked there, and kept for its own.
+    idThere = QStringLiteral("uuid-other");
+    page = f.open(f.stickA, "OTHER");
+    expect(ofKind(jobs->takeUnseen(page), asks).isEmpty(), "another stick's page does not ask it");
+    jobs->close(page);
+    spinABit();
+
+    // Its own stick: asked, about the file that was verified.
+    idThere = QStringLiteral("uuid-A");
+    page = f.open(f.stickA, "STICKA");
+    const QVariantMap question = ofKind(jobs->takeUnseen(page), asks);
+    QVariantMap backup = question.value(QStringLiteral("backup")).toMap();
+    expect(page->archivePath().endsWith(QStringLiteral("STICKA.zip")), "the page is back on the usual backup",
+           page->archivePath().toStdString());
+    expect(backup.value(QStringLiteral("path")).toString().endsWith(QStringLiteral("Before the gig.zip")),
+           "its own stick's page asks, naming the backup that was verified");
+    page->deleteBackup(backup.value(QStringLiteral("path")).toString(), backup.value(QStringLiteral("stamp")).toString());
+    expect(!fs::exists(gig) && fs::exists(usual), "yes deletes that one, and the usual one stays",
+           page->errorMessage().toStdString());
+    settled(page);
+
+    // Nobody can tell the sticks apart: told, not asked.
+    makeGig(page);
+    verifyAndLeave(page);
+    certain = false;
+    page = f.open(f.stickA, "STICKA");
+    const QVariantList told = jobs->takeUnseen(page);
+    expect(ofKind(told, asks).isEmpty(), "with no certain stick it is no question");
+    expect(ofKind(told, QStringLiteral("feedback")).value(QStringLiteral("message")).toString().contains(
+               QStringLiteral("open Manage Backups")),
+           "but said, with where to delete it");
+    certain = true;
+
+    // Asked on the page that is open; and from another stick's page, that
+    // typed the name, no delete is offered.
+    StickBackupController *other = f.open(f.stickB, "STICKB");
+    for (StickBackupController *asking : {page, other}) {
+        backup.clear();
+        const auto heard = QObject::connect(asking, &StickBackupController::verifyFailed, asking,
+                                            [&backup](const QString &, const QVariantMap &verified) { backup = verified; });
+        asking->setBackupName(gigName);
+        asking->verify();
+        settled(asking);
+        QObject::disconnect(heard);
+        const QString refusal = backup.value(QStringLiteral("deleteRefusal")).toString();
+        expect(backup.value(QStringLiteral("path")).toString().endsWith(QStringLiteral("Before the gig.zip")),
+               "the name just typed is the backup verified");
+        expect(asking == page ? refusal.isEmpty() : refusal.contains(QStringLiteral("another stick, \"STICKA\"")),
+               "deleted only from its own stick's page", refusal.toStdString());
+    }
+    jobs->takeUnseen(other);
+    jobs->close(other);
+
+    // Written since: no longer the file that was verified.
+    std::ofstream(gig, std::ios::binary | std::ios::app) << "a newer backup";
+    page->deleteBackup(backup.value(QStringLiteral("path")).toString(), backup.value(QStringLiteral("stamp")).toString());
+    expect(fs::exists(gig) && page->errorMessage().contains(QStringLiteral("\"Before the gig.zip\" was not deleted")),
+           "a file written since is not deleted, and it says why", page->errorMessage().toStdString());
+    settled(page);
+    jobs->takeUnseen(page);
+    jobs->close(page);
+    spinUntil([jobs] { return jobs->countForTesting() == 0; });
+    EditSessionRegistry::setStickIdentityProbeForTesting({});
 }
 
 // #232 S6 review: a backup that waits to run again after a pull keeps that
@@ -3885,6 +4006,7 @@ int main(int argc, char **argv)
     aRunningBackupOutlivesItsPage();
     theBarGetsTheResultAPageDidNotSee();
     anIdleControllerGoesWithItsPage();
+    aVerifyQuestionKeepsItsBackupAndItsStick();
     aClosedBackupPageDropsItsRerun();
     aClosedRestorePageDropsItsRerun();
     aClosedBackupPageKeepsAPlainFailure();

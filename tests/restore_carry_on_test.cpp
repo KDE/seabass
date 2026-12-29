@@ -1013,7 +1013,12 @@ void theRecordFollowsTheRestore(bool withIdentity, bool leaveItAfterwards)
         spinABit();
         expect(askedTimes == 2 && !asked.value(QStringLiteral("sameBackup")).toBool() && !backup.busy(),
                what + "a backup into another file asks too");
-        backup.backUpAnyway();
+        // Agreed for another backup than the page's by now: asked again.
+        backup.backUpAnyway(pathToQString(f.archive));
+        spinABit();
+        expect(askedTimes == 3 && !backup.busy() && !fs::exists(backups / "TEST.zip") && goodUnchanged(),
+               what + "a yes for another backup is asked again, and writes nothing");
+        backup.backUpAnyway(asked.value(QStringLiteral("archive")).toString());
         spinUntil([&] { return !backup.busy(); });
         expect(fs::exists(backups / "TEST.zip") && goodUnchanged(), what + "agreed, the typed name gets the backup",
                backup.errorMessage().toStdString());
@@ -1021,16 +1026,16 @@ void theRecordFollowsTheRestore(bool withIdentity, bool leaveItAfterwards)
         spinUntil([&] { return !backup.busy(); });
         backup.backUp();
         spinABit();
-        expect(askedTimes == 3 && asked.value(QStringLiteral("sameBackup")).toBool() && !backup.busy()
+        expect(askedTimes == 4 && asked.value(QStringLiteral("sameBackup")).toBool() && !backup.busy()
                    && goodUnchanged(),
                what + "back on the restored backup's name, it asks again and writes nothing");
         // The run's own search moves off the file agreed to: refused, and
         // asked again for the one it found.
         backup.configure(QStringLiteral("OTHER"), rekordbox, QString(), backupsQ);
         backup.backUp();
-        expect(askedTimes == 4 && !asked.value(QStringLiteral("sameBackup")).toBool(),
+        expect(askedTimes == 5 && !asked.value(QStringLiteral("sameBackup")).toBool(),
                what + "a backup to a free name asks");
-        backup.backUpAnyway();
+        backup.backUpAnyway(asked.value(QStringLiteral("archive")).toString());
         spinUntil([&] { return !backup.busy(); });
         const bool secondUnchanged = !fs::exists(backups / "SOURCE (2).zip")
             || fs::last_write_time(backups / "SOURCE (2).zip") == secondTime;
@@ -1040,7 +1045,7 @@ void theRecordFollowsTheRestore(bool withIdentity, bool leaveItAfterwards)
         spinABit();
         backup.backUp();
         spinABit();
-        expect(askedTimes == 5 && goodUnchanged(), what + "and asks for that backup");
+        expect(askedTimes == 6 && goodUnchanged(), what + "and asks for that backup");
         seabass::gui::StickBackupController::setStickReaderForTesting({});
     }
     // So does a copy from it: its backup step would update that backup,

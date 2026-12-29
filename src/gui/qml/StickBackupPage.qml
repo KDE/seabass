@@ -126,8 +126,7 @@ Page {
         if ("objectName" in root.controller && root.stickJobs && root.stickJobs.takeUnseen) {
             for (const item of root.stickJobs.takeUnseen(root.controller)) {
                 if (item.kind === "verifyFailed") {
-                    verifyFailedDialog.detail = item.message;
-                    verifyFailedDialog.open();
+                    verifyFailedDialog.ask(item.message, item.backup);
                 } else {
                     messagePopup.show(item.message, item.isError);
                 }
@@ -257,9 +256,12 @@ Page {
                 cancelDecisionDialog.close();
             }
         }
-        function onVerifyFailed(detail) {
-            verifyFailedDialog.detail = detail;
-            verifyFailedDialog.open();
+        function onVerifyFailed(detail, backup) {
+            // Another stick is there now: asked on its own stick's page
+            // (StickJobs keeps it).
+            if (backup.anotherStickThere !== true) {
+                verifyFailedDialog.ask(detail, backup);
+            }
         }
         function onHalfRestoredStick(info) {
             halfRestoredDialog.info = info;
@@ -325,7 +327,7 @@ Page {
                 DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
                 onClicked: {
                     halfRestoredDialog.close();
-                    root.controller.backUpAnyway();
+                    root.controller.backUpAnyway(halfRestoredDialog.info.archive || "");
                 }
             }
             Button {
@@ -344,7 +346,7 @@ Page {
                 DialogButtonBox.buttonRole: DialogButtonBox.DestructiveRole
                 onClicked: {
                     halfRestoredDialog.close();
-                    root.controller.backUpAnyway();
+                    root.controller.backUpAnyway(halfRestoredDialog.info.archive || "");
                 }
             }
         }
@@ -471,17 +473,25 @@ Page {
         id: verifyFailedDialog
         objectName: "verifyFailedDialog"
         property string detail: ""
+        // The file that was verified (StickBackupController::verifyFailed):
+        // yes deletes that one, whatever the page points at by now (#649).
+        property var backup: ({})
+        function ask(detail, backup) {
+            verifyFailedDialog.detail = detail;
+            verifyFailedDialog.backup = backup;
+            verifyFailedDialog.open();
+        }
         severity: SeabassDialog.Error
         closePolicy: Popup.NoAutoClose
         title: "This backup is likely corrupt"
         headline: verifyFailedDialog.detail + " Restoring from this backup could put damaged files back onto a stick."
         // Not deleted (write-protected, or a link): the reason instead of
         // the advice to delete it.
-        readonly property string refusal: root.lastBackup.deleteRefusal || ""
+        readonly property string refusal: verifyFailedDialog.backup.deleteRefusal || ""
         detailText: verifyFailedDialog.refusal.length > 0
             ? verifyFailedDialog.refusal
-            : "Delete Backup removes it; the next backup copies the whole stick again. Keep Failed Backup "
-              + "saves copying everything again, but the next backup only copies files that changed on the "
+            : "Delete Backup removes this file; a new backup under its name copies the whole stick again. "
+              + "Keep Failed Backup saves copying everything again, but the next backup only copies files that changed on the "
               + "stick, so damaged files in it may stay damaged. Run Verify again before relying on it."
         // Assigned rather than declared: selectFooterButton() writes
         // `highlighted` on every footer button as focus moves, so a
@@ -517,7 +527,7 @@ Page {
                 DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
             }
         }
-        onAccepted: root.controller.deleteBackup()
+        onAccepted: root.controller.deleteBackup(verifyFailedDialog.backup.path || "", verifyFailedDialog.backup.stamp || "")
     }
 
     // ---- Compaction ----
@@ -1101,9 +1111,15 @@ Page {
                         }
                     }
                     Button {
+                        objectName: "verifyButton"
                         text: "Verify Backup"
                         enabled: root.controller.busy !== true && root.controller.pendingCancelDecision !== true
-                        onClicked: root.controller.verify()
+                        // The name first, as for Back Up Now (#536, #649):
+                        // Verify reads the backup the field names.
+                        onClicked: {
+                            root.controller.backupName = backupNameField.text;
+                            root.controller.verify();
+                        }
                     }
                     Button {
                         objectName: "compactButton"

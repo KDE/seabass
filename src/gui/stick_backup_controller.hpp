@@ -175,8 +175,10 @@ public:
     // restore came from it replaces the good copy.
     Q_INVOKABLE void backUp();
     // The answers to halfRestoredStick(): back it up as asked, or into a
-    // new backup file beside the one the restore came from.
-    Q_INVOKABLE void backUpAnyway();
+    // new backup file beside the one the restore came from. `archive` is the
+    // backup the question was about (its "archive"): for another one it is
+    // asked again.
+    Q_INVOKABLE void backUpAnyway(const QString &archive);
     Q_INVOKABLE void backUpToNewFile();
     Q_INVOKABLE void cancel();
     // Renders this archive's history to a text file and hands it to the
@@ -194,10 +196,16 @@ public:
     Q_INVOKABLE void keepPartial();
     Q_INVOKABLE void discardPartial();
     Q_INVOKABLE void verify();
-    // Removes this stick's backup archive and its journal. Offered after
-    // a failed verify; takes the stick's edit lock like any other write to
-    // the archive.
-    Q_INVOKABLE void deleteBackup();
+    // Removes the backup Verify found damaged, and its journal: `path` and
+    // `stamp` as verifyFailed() gave them, never the one the page points at
+    // by now (#649). Refused in words when the file changed since Verify
+    // looked at it: it may be a newer, good backup. Takes the stick's edit
+    // lock like any other write to the archive.
+    Q_INVOKABLE void deleteBackup(const QString &path, const QString &stamp);
+    // Path, size and time of the backup at `path`, to tell it changed.
+    static QString stampOf(const QString &path);
+    // The stick the page was opened on, when that can be told for certain.
+    QString stickIdAtRead() const { return m_stickIdAtRead; }
     // Synchronous and cheap (reads the central directory only) -- the
     // numbers the compaction dialog shows before the user commits.
     Q_INVOKABLE QVariantMap compactionPreflight();
@@ -227,9 +235,14 @@ signals:
     // re-runs the refused action after "Remove Lock".
     void lockRefused(const QVariantMap &holder, const QString &libraryId);
     // Verify found the backup unreadable or its files not matching what
-    // was written. `detail` is one sentence naming what failed. Not raised
-    // for a verify the user cancelled.
-    void verifyFailed(const QString &detail);
+    // was written. `detail` is one sentence naming what failed and the file.
+    // Not raised for a verify the user cancelled. `backup` is what was
+    // verified, whatever the page points at by now (#649): its "path" and
+    // "stamp", for deleteBackup(); "deleteRefusal", why it is not deleted
+    // here, or ""; "stickId", the stick whose page asked for it, "" when
+    // that could not be told; and "anotherStickThere": another stick is at
+    // that place now, so its page does not ask.
+    void verifyFailed(const QString &detail, const QVariantMap &backup);
     // backUp() asked first: this stick is only partly restored, as far as
     // Seabass knows. `sameBackup` says the backup it would update is the
     // one the restore came from; `backupName` names that one; `unknown`
@@ -255,17 +268,19 @@ private:
     // `drivePurpose`: what the drive the archive goes to is held as, by its
     // places (#371): "backup-archive" while a backup is kept or discarded,
     // "archive-delete" and "archive-compact" for managing the backups.
+    // `archive`: the file it works on, here and below; empty for the page's.
     bool enterDirectWrite(std::function<void()> retry, DirectWriteHold::Kind kind = DirectWriteHold::Kind::Exclusive,
-                          const QString &drivePurpose = QStringLiteral("backup-archive"));
-    bool archiveOnStick() const;
+                          const QString &drivePurpose = QStringLiteral("backup-archive"), const QString &archive = {});
+    bool archiveOnStick(const QString &archive = {}) const;
+    QString archiveFolder(const QString &archive) const;
     // Another listed stick the archive is written to, as {root, library
     // id}; empty when the archive is on this stick or on the computer
     // (#371). Held with this stick, so that stick does not save and is not
     // ejected while the backup writes to it.
-    std::pair<QString, QString> archiveStick() const;
+    std::pair<QString, QString> archiveStick(const QString &archive = {}) const;
     // Notes the listed drive the archive goes to, if another one, by its
     // places for the next acquire() (DirectWriteHold::setJobPlaces, #371).
-    void holdArchiveDrive(const QString &purpose);
+    void holdArchiveDrive(const QString &purpose, const QString &archive = {});
     // The drive the archive is on when not this stick, by its listing.
     QString archiveDriveRoot() const;
     // Path, size and time of the archive, to tell it changed.

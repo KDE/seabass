@@ -260,7 +260,7 @@ Problems refusals(const fs::path &mount, const fs::path &archive, const std::str
         page.controller.compact();
         need(waitUntil([&] { return !page.controller.busy() && !page.controller.previewing(); }), "compact ends");
         after("Compact", page.error());
-        page.controller.deleteBackup();
+        page.controller.deleteBackup(pathToQString(archive), StickBackupController::stampOf(pathToQString(archive)));
         need(waitUntil([&] { return !page.controller.busy() && !page.controller.previewing(); }), "delete ends");
         after("Delete on the stick's page", page.error());
     }

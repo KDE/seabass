@@ -68,6 +68,7 @@ TestCase {
         }
         heldJobRoots = [];
         controllerFixture.holdBackupRuns(false);
+        controllerFixture.holdVerifyRuns(false);
         // A test that failed with a keep or discard still open leaves no
         // backup that every test after it would wait for.
         tryVerify(() => {
@@ -176,6 +177,70 @@ TestCase {
         compare(controller.busy, false, "and nothing ran again by itself");
         stackView.pop(null, StackView.Immediate);
         tryVerify(() => StickJobs.jobs.indexOf(controller) < 0, 5000, "seen: let go of with its page");
+    }
+
+    // Verify finds a stick's second backup damaged with its page away
+    // (#649). The page opened again is back on the usual backup, and asks
+    // about the one that was verified: Delete Backup deletes that one. A
+    // page of another stick at the same place does not ask. The second name
+    // is typed and Verify Backup clicked without the field losing the focus,
+    // as on macOS: Verify reads the backup of that name.
+    function test_a3_verifysQuestionIsAboutTheBackupItRead() {
+        const win = makeWindow();
+        const stackView = findChild(win, "stackView");
+        const first = openBackupPage(win, "JOBV");
+        const backUpAs = (page, name) => {
+            const field = findChild(page, "backupNameField");
+            if (name.length > 0) {
+                field.text = name;
+            }
+            findChild(page, "backUpButton").clicked();
+            tryVerify(() => !page.controller.busy && !page.controller.previewing && page.hasBackup, 30000, "backed up");
+            return page.controller.archivePath;
+        };
+        const usual = backUpAs(first.page, "");
+        const gig = backUpAs(first.page, "Before the gig");
+        verify(usual !== gig && gig.endsWith("/Before the gig.zip"), gig);
+        verify(controllerFixture.breakBackupChecksum(gig), "the second one is damaged");
+        const leave = (page) => {
+            stackView.pop(null, StackView.Immediate);
+            tryVerify(() => stackView.currentItem !== page && !stackView.busy, 5000, "the page is left");
+            wait(100);
+        };
+        const openAgain = () => win.openStickBackup({stickLabel: "JOBV", rekordboxPath: first.stick + "/PIONEER",
+                                                     enginePath: ""});
+        leave(first.page);
+
+        controllerFixture.setStickStrongIdAt(first.stick, "uuid-v");
+        const second = openAgain();
+        tryVerify(() => second.controller.previewing === false, 30000);
+        compare(second.controller.archivePath, usual, "the page opens on the usual backup");
+        controllerFixture.holdVerifyRuns(true);
+        findChild(second, "backupNameField").text = "Before the gig";
+        findChild(second, "verifyButton").clicked();
+        compare(second.controller.activity, "verify");
+        compare(second.controller.archivePath, gig, "Verify Backup reads the name just typed");
+        leave(second);
+        controllerFixture.holdVerifyRuns(false);
+        tryCompare(StickJobs, "running", false, 30000);
+
+        controllerFixture.setStickStrongIdAt(first.stick, "uuid-other");
+        const others = openAgain();
+        wait(300);
+        compare(findChild(others, "verifyFailedDialog").visible, false, "another stick's page does not ask");
+        leave(others);
+
+        controllerFixture.setStickStrongIdAt(first.stick, "uuid-v");
+        const again = openAgain();
+        const dialog = findChild(again, "verifyFailedDialog");
+        tryVerify(() => dialog.opened, 5000, "its own stick's page asks");
+        compare(again.controller.archivePath, usual, "with the page on the usual backup");
+        verify(dialog.headline.indexOf("\"Before the gig.zip\"") >= 0, dialog.headline);
+        dialog.accept();
+        tryVerify(() => !stickFixture.fileExists(gig), 5000, "yes deletes the backup that was verified");
+        verify(stickFixture.fileExists(usual), "and the usual one stays");
+        tryVerify(() => !again.controller.previewing && !again.controller.busy, 30000);
+        leave(again);
     }
 
     function test_b_aSecondBackupIsRefused() {

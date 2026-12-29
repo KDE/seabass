@@ -14,6 +14,7 @@
 #include <QVariantMap>
 
 #include <algorithm>
+#include <utility>
 
 namespace seabass::gui
 {
@@ -220,12 +221,20 @@ void StickJobs::watch(Job &job)
                           {QStringLiteral("isError"), isError},
                           {QStringLiteral("title"), QString()}});
         });
-        connect(backup, &StickBackupController::verifyFailed, this, [keepIfUnseen](const QString &detail) {
-            keepIfUnseen({{QStringLiteral("kind"), QStringLiteral("verifyFailed")},
-                          {QStringLiteral("message"), detail},
-                          {QStringLiteral("isError"), true},
-                          {QStringLiteral("title"), QString()}});
-        });
+        connect(backup, &StickBackupController::verifyFailed, this,
+                [this, controller](const QString &detail, const QVariantMap &verified) {
+                    // Also with a page, when that is another stick's: it
+                    // does not ask (#649).
+                    Job *found = find(controller);
+                    if (found && (found->pages == 0 || verified.value(QStringLiteral("anotherStickThere")).toBool())) {
+                        found->unseen.append(QVariantMap{{QStringLiteral("kind"), QStringLiteral("verifyFailed")},
+                                                         {QStringLiteral("message"), detail},
+                                                         {QStringLiteral("isError"), true},
+                                                         {QStringLiteral("title"), QString()},
+                                                         {QStringLiteral("backup"), verified}});
+                        settleLater();
+                    }
+                });
     } else if (auto *restore = qobject_cast<RestoreStickBackupController *>(controller)) {
         connect(restore, &RestoreStickBackupController::outcome, this, ended);
         connect(restore, &RestoreStickBackupController::busyChanged, this, &StickJobs::settleLater);
@@ -257,8 +266,28 @@ QVariantList StickJobs::takeUnseen(QObject *controller)
     }
     QVariantList unseen;
     unseen.swap(job->unseen);
+    auto *backup = qobject_cast<StickBackupController *>(controller);
+    const QString here = backup ? backup->stickIdAtRead() : QString();
+    QVariantList told;
+    for (const QVariant &value : std::as_const(unseen)) {
+        QVariantMap item = value.toMap();
+        if (item.value(QStringLiteral("kind")).toString() == QStringLiteral("verifyFailed")) {
+            const QString askedFor =
+                item.value(QStringLiteral("backup")).toMap().value(QStringLiteral("stickId")).toString();
+            if (here.isEmpty() || askedFor.isEmpty()) {
+                item[QStringLiteral("kind")] = QStringLiteral("feedback");
+                item[QStringLiteral("message")] = QStringLiteral("%1 This backup is likely corrupt. To delete it, open "
+                                                                 "Manage Backups.")
+                                                      .arg(item.value(QStringLiteral("message")).toString());
+            } else if (here != askedFor) {
+                job->unseen.append(value);
+                continue;
+            }
+        }
+        told.append(item);
+    }
     settleLater();
-    return unseen;
+    return told;
 }
 
 void StickJobs::resultShown(QObject *controller)

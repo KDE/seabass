@@ -170,7 +170,12 @@ public:
     Q_INVOKABLE void close(QObject *controller);
     // What the controller said while no page had it, oldest first, each
     // {kind: "feedback" | "verifyFailed", message, isError, title}; and
-    // forgotten here.
+    // forgotten here. A "verifyFailed" is a question that ends in a delete,
+    // and carries what was verified as "backup" (StickBackupController::
+    // verifyFailed). It belongs to the stick it was asked for (#649), and a
+    // job is found by its mount point: with another stick there it stays
+    // here for its own, and where nobody can tell the sticks apart it is
+    // said as "feedback", with where to delete the file.
     Q_INVOKABLE QVariantList takeUnseen(QObject *controller);
     // Stop and close: every run is cancelled, and a backup cancelled so
     // keeps what it copied (no keep or discard to ask: the window goes).

@@ -959,7 +959,7 @@ void pulledBackupComesBackToABusyPage()
         }
         expect(page.canCarryOn(), what + "done: Carry On is offered");
         if (c == Case::DeletedDuringOffer) {
-            page.deleteBackup();
+            page.deleteBackup(page.archivePath(), StickBackupController::stampOf(page.archivePath()));
             spinUntil([&] { return !page.busy(); });
             expect(!page.canCarryOn() && runs == 1, what + "deleting the backup drops the offer");
             continue;

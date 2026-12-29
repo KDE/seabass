@@ -202,7 +202,7 @@ int main(int argc, char **argv)
     settle(controller, previews);
     const fs::path a = backups / "MYSTICK.zip";
     assert(fs::exists(a));
-    controller.deleteBackup();
+    controller.deleteBackup(pathToQString(a), StickBackupController::stampOf(pathToQString(a)));
     assert(!controller.busy() && fs::exists(a) && "deleting it waits for the recording");
     flac.release();
     assert(controller.lastBackup().value("exists").toBool());
@@ -464,7 +464,7 @@ int main(int argc, char **argv)
     std::cout << "ok: a write-protected backup is neither updated nor compacted, and the page says so\n";
 
     // The damaged-backup dialog's Delete goes by the same rule.
-    controller.deleteBackup();
+    controller.deleteBackup(pathToQString(a), StickBackupController::stampOf(pathToQString(a)));
     settle(controller, previews);
     assert(controller.errorMessage().startsWith(QStringLiteral("This backup is write-protected, so it is not deleted.")));
     assert(sha(a) == aSha);
@@ -473,7 +473,7 @@ int main(int argc, char **argv)
     protect(a, false);
     fs::rename(a, scratch / "a kept.zip");
     writeFile(BackupStick::journalPathFor(a), "left behind");
-    controller.deleteBackup();
+    controller.deleteBackup(pathToQString(a), StickBackupController::stampOf(pathToQString(a)));
     settle(controller, previews);
     assert(!fs::exists(BackupStick::journalPathFor(a)));
     assert(controller.statusMessage().startsWith(QStringLiteral("The backup was already gone.")));
