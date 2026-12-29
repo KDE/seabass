@@ -28,7 +28,7 @@ TestCase {
 
     // tests/qml/ -> tests/fixtures/anonymized_library/engine, which is a
     // real Engine library: 1562 tracks whose AlbumArt.hash is an
-    // "image://fileart//media/WHALESHARK2/..." path from the machine that
+    // "image://fileart//media/STICK/..." path from the machine that
     // imported it, and no rekordbox art beside it here. A local path, not
     // a URL (see tst_SettingsPage.qml for why the naive strip is wrong).
     readonly property string fixtureEngineRoot: {
@@ -280,7 +280,7 @@ TestCase {
         CoverArtPage {
             width: 980
             height: 660
-            stickLabel: "WHALESHARK2"
+            stickLabel: "STICK"
             rekordboxPath: ""
             enginePath: testCase.playerStickLibrary
         }
@@ -294,10 +294,10 @@ TestCase {
         tryVerify(function() { return controller.busy === false; }, 300000, "the scan must finish");
         const playerOnly = controller.artworkPlayerOnlyCount;
         verify(playerOnly > 1000, "the fixture's links name this stick: " + playerOnly);
-        compare(controller.artworkPlayerOnlyLabel, "WHALESHARK2");
+        compare(controller.artworkPlayerOnlyLabel, "STICK");
 
         const text = findChild(page, "coverArtExplanation").text;
-        verify(text.indexOf(playerOnly + " covers are shown by a player only while this stick is called WHALESHARK2.")
+        verify(text.indexOf(playerOnly + " covers are shown by a player only while this stick is called STICK.")
                === 0, "the sentence leads: " + text);
         const button = findChild(page, "embedCoverArtButton");
         verify(button !== null && button.visible, "the copy that makes them label-proof is offered");

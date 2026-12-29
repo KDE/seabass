@@ -337,13 +337,13 @@ public:
         return writeLinkedImages(library) > 0 ? library : QString();
     }
 
-    // A copy on a stick named WHALESHARK2, the label the fixture's links
+    // A copy on a stick named STICK, the label the fixture's links
     // name, with every linked image beside it: what a Denon player's own
     // import leaves, every cover shown by a player for as long as the
     // stick keeps that name.
     Q_INVOKABLE QString libraryOnItsPlayerStick(const QString &fromLibrary)
     {
-        const QString library = copy(fromLibrary, false, QStringLiteral("WHALESHARK2"));
+        const QString library = copy(fromLibrary, false, QStringLiteral("STICK"));
         if (library.isEmpty()) {
             return {};
         }
