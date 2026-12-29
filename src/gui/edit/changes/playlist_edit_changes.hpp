@@ -905,6 +905,11 @@ public:
     // The import stages its adds in one batch with what places them.
     bool restagedGoesLast() const override { return !m_forImport; }
 
+    // The playlist an add of this save was to put the file into, other than
+    // `except`, and could in no library: gone since it was staged, say. Who
+    // put the track there did not mean to delete it (#587).
+    static std::optional<std::string> notTakenBy(SaveContext &ctx, const std::string &filePath, const std::string &except);
+
     std::optional<int> toIndex() const { return m_toIndex; }
     const std::string &playlist() const { return m_playlist; }
     const std::string &filePath() const { return m_filePath; }

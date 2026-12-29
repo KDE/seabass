@@ -596,6 +596,8 @@ ChangeOutcome DeleteTracksChange::deleteTogether(SaveContext &ctx, const std::ve
         std::vector<Resolved> doomed;
         DeletedFiles going;  // the files of `doomed`
         QStringList leftAlone;
+        QStringList notTaken;  // moved or added to a playlist that did not take them
+        std::set<std::string> meantForPlaylists;
         infrastructure::NameListings namesListed;  // nothing is written before the loop ends
         std::vector<std::pair<DeleteTracksChange *, const Entry *>> all;
         for (DeleteTracksChange *one : together) {
@@ -691,6 +693,11 @@ ChangeOutcome DeleteTracksChange::deleteTogether(SaveContext &ctx, const std::ve
                          && oneLibrary->isAnyInPlaylist(std::vector<std::int64_t>(r.oneLibraryIds.begin(), r.oneLibraryIds.end())));
             if (listed) {
                 ctx.log().record(std::string(Label) + ": \"" + e.filePath + "\" is in a playlist now, left alone");
+            } else if (const auto meantFor = AddToPlaylistChange::notTakenBy(ctx, e.filePath, m_playlist)) {
+                ctx.log().record(std::string(Label) + ": \"" + e.filePath + "\" left alone: this save was to add it to \"" + *meantFor
+                                 + "\", which did not take it");
+                notTaken << QString::fromStdString(e.title.empty() ? e.filePath : e.title);
+                meantForPlaylists.insert(*meantFor);
             } else {
                 doomed.push_back(std::move(r));
             }
@@ -704,6 +711,19 @@ ChangeOutcome DeleteTracksChange::deleteTogether(SaveContext &ctx, const std::ve
         }
         for (const QString &note : leftAlone) {
             ctx.addSummaryNote(note);
+        }
+        if (!notTaken.isEmpty()) {
+            const bool one = notTaken.size() == 1;
+            const QString what = one ? QStringLiteral("\"%1\"").arg(notTaken.first()) : QStringLiteral("%1 tracks").arg(notTaken.size());
+            const QString with = m_playlist.empty() ? QString() : QStringLiteral(" with \"%1\"").arg(QString::fromStdString(m_playlist));
+            const QString where = meantForPlaylists.size() == 1
+                ? QStringLiteral("\"%1\"").arg(QString::fromStdString(*meantForPlaylists.begin()))
+                : QStringLiteral("other playlists");
+            ctx.addSummaryNote(what + (one ? QStringLiteral(" was not deleted") : QStringLiteral(" were not deleted")) + with
+                               + QStringLiteral(": this save was to add ") + (one ? QStringLiteral("it") : QStringLiteral("them"))
+                               + QStringLiteral(" to ") + where + QStringLiteral(", and could not. ")
+                               + (one ? QStringLiteral("It is in no playlist now: add it to one, or delete it, in Browse Library.")
+                                      : QStringLiteral("They are in no playlist now: add them to one, or delete them, in Browse Library.")));
         }
         const auto allDone = [&together, this] {
             for (DeleteTracksChange *one : together) {

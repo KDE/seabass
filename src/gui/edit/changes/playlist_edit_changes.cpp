@@ -4742,6 +4742,14 @@ struct AddsApplied
 };
 const std::string AddsAppliedKey = "playlist-edits:adds-applied";
 
+// The playlists that did not take a file this save was to add to them, by
+// its normalizedPathKey. Each add stands here until it got somewhere (#587).
+struct AddsNotTaken
+{
+    std::map<std::string, std::set<std::string>> playlists;
+};
+const std::string AddsNotTakenKey = "playlist-edits:adds-not-taken";
+
 // The removals of moves left alone because the add did not get there, for
 // the save's summary: one sentence for all the tracks of one move.
 struct NotMoved
@@ -4799,6 +4807,20 @@ void noteNotMoved(SaveContext &ctx, const QString &changeId, const QString &titl
 }
 }  // namespace
 
+std::optional<std::string> AddToPlaylistChange::notTakenBy(SaveContext &ctx, const std::string &filePath, const std::string &except)
+{
+    const auto *adds = ctx.sharedForWholeSaveIfPresent<AddsNotTaken>(AddsNotTakenKey);
+    if (adds == nullptr) {
+        return std::nullopt;
+    }
+    const auto of = adds->playlists.find(application::normalizedPathKey(filePath));
+    if (of == adds->playlists.end()) {
+        return std::nullopt;
+    }
+    const auto playlist = std::find_if(of->second.begin(), of->second.end(), [&except](const std::string &one) { return one != except; });
+    return playlist == of->second.end() ? std::nullopt : std::optional<std::string>(*playlist);
+}
+
 ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
 {
     m_foundInPlaylist = false;
@@ -4808,6 +4830,10 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
     if (m_importLeftOut) {
         return ChangeOutcome::leaveAlone();
     }
+    std::set<std::string> &notTaken =
+        ctx.sharedForWholeSave<AddsNotTaken>(AddsNotTakenKey, [] { return std::make_unique<AddsNotTaken>(); })
+            .playlists[application::normalizedPathKey(m_filePath)];
+    notTaken.insert(m_playlist);
     QStringList libraries;
     RowsNotTold notTold;
     try {
@@ -5240,6 +5266,9 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
         aligned = followShownOrder(ctx, id(), m_shownIn, libraries, m_pioneerRoot, m_enginePath, m_playlist, AddLabel);
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(QString::fromStdString(e.what()));
+    }
+    if (!alreadyIn.isEmpty() || !addedIn.isEmpty()) {
+        notTaken.erase(m_playlist);
     }
     if (!m_forImport) {
         ctx.sharedForWholeSave<AddsApplied>(AddsAppliedKey, [] { return std::make_unique<AddsApplied>(); }).in[id()] =
