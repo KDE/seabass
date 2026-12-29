@@ -25,6 +25,16 @@
 namespace seabass::gui
 {
 
+namespace
+{
+// A stored value that is none of the answers asks.
+QString knownDeleteKeyAction(const QString &value)
+{
+    const bool known = value == QLatin1String("remove") || value == QLatin1String("delete");
+    return known ? value : QStringLiteral("ask");
+}
+}  // namespace
+
 QString AppSettingsController::defaultStickBackupDirectory()
 {
     return pathToQString(infrastructure::paths::localFullBackupsDir());
@@ -47,6 +57,7 @@ AppSettingsController::AppSettingsController(QObject *parent)
     m_showRemainingTime = m_settings.value("showRemainingTime", false).toBool();
     m_snapCuesToBeat = m_settings.value("snapCuesToBeat", true).toBool();
     m_keyNotation = m_settings.value("keyNotation", "camelot").toString();
+    m_deleteKeyAction = knownDeleteKeyAction(m_settings.value("deleteKeyAction", "ask").toString());
     // A stored value that is none of the choices reads as the default,
     // so the page shows the range that is in force.
     m_analysisTempoRange = m_settings.value(QLatin1String(AnalysisTempoRangeKey), defaultAnalysisTempoRange()).toString();
@@ -358,6 +369,17 @@ int AppSettingsController::analysisTempoLowBpm() const
 int AppSettingsController::analysisTempoHighBpm() const
 {
     return static_cast<int>(tempoRangeOf(m_analysisTempoRange).highestBpm);
+}
+
+void AppSettingsController::setDeleteKeyAction(const QString &value)
+{
+    const QString action = knownDeleteKeyAction(value);
+    if (m_deleteKeyAction == action) {
+        return;
+    }
+    m_deleteKeyAction = action;
+    m_settings.setValue("deleteKeyAction", action);
+    emit deleteKeyActionChanged();
 }
 
 void AppSettingsController::setKeyNotation(const QString &value)

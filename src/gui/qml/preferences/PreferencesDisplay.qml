@@ -7,12 +7,12 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import SeabassGui
 
-// Preferences: what Seabass shows, and how.
+// Preferences: what Seabass shows, and how, and what the Delete key does.
 PreferencesCategory {
     id: root
     key: "display"
     title: PreferencesCategories.display
-    settings: ["useSystemTheme", "keyNotation", "hideStreamingTracks", "showPlayCount"]
+    settings: ["useSystemTheme", "keyNotation", "hideStreamingTracks", "showPlayCount", "deleteKeyAction"]
 
     // Not offered for now: "Match System Theme" is broken (the
     // Material palette it switches to does not carry the app's own
@@ -138,6 +138,40 @@ PreferencesCategory {
             color: Theme.textMuted
             text: "A Plays column in Browse Library. Each player counts plays its own way, and the "
                 + "counters on a stick are not kept in step, so the number is a rough guide at best."
+        }
+    }
+
+    ColumnLayout {
+        spacing: Theme.scaled(6)
+        Subtitle { text: "Delete key in a playlist" }
+        ButtonGroup { id: deleteKeyGroup }
+        Repeater {
+            model: [
+                {action: "ask", name: "deleteKeyAsk", text: "Ask what to do"},
+                {action: "remove", name: "deleteKeyRemove", text: "Remove from the playlist"},
+                {action: "delete", name: "deleteKeyDelete", text: "Delete from the stick (after a question)"}
+            ]
+            RadioButton {
+                required property var modelData
+                // A screen reader ticks it as a click does (see SeabassCheckBox).
+                Accessible.onToggleAction: click()
+                Accessible.onPressAction: click()
+                Layout.leftMargin: root.settingIndent
+                objectName: modelData.name
+                text: modelData.text
+                ButtonGroup.group: deleteKeyGroup
+                checked: root.appSettingsController.deleteKeyAction === modelData.action
+                onClicked: root.appSettingsController.deleteKeyAction = modelData.action
+            }
+        }
+        Label {
+            textFormat: Text.PlainText
+            Layout.leftMargin: root.settingIndent
+            Layout.fillWidth: true
+            wrapMode: Text.WordWrap
+            color: Theme.textMuted
+            text: "For the tracks selected in Browse Library. Where no playlist is shown, the key offers to "
+                + "delete from the stick and asks first. Nothing changes until you Save."
         }
     }
 }

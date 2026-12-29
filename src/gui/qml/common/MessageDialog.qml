@@ -41,6 +41,7 @@ SeabassDialog {
     // the dialog without accepting, so onAccepted keeps meaning the default.
     property string alternateText: ""
     property string alternateObjectName: "alternateButton"
+    property bool alternateEnabled: true
     // Off when the default action has nothing to act on.
     property bool acceptEnabled: true
     signal alternateRequested()
@@ -108,6 +109,7 @@ SeabassDialog {
             objectName: root.alternateObjectName
             visible: root.alternateText.length > 0
             text: root.alternateText
+            enabled: root.alternateEnabled
             onActiveFocusChanged: if (activeFocus) root.selectFooterButton(alternateButton)
             // ActionRole: the box leaves it alone, so it neither accepts nor
             // rejects -- it says what it did and closes.

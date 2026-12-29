@@ -34,6 +34,9 @@ class AppSettingsController : public QObject
     Q_PROPERTY(bool showRemainingTime READ showRemainingTime WRITE setShowRemainingTime NOTIFY
                    showRemainingTimeChanged)
     Q_PROPERTY(bool snapCuesToBeat READ snapCuesToBeat WRITE setSnapCuesToBeat NOTIFY snapCuesToBeatChanged)
+    // What the Delete key does with Browse's selected tracks: "ask",
+    // "remove" (from the playlist shown) or "delete" (from the stick).
+    Q_PROPERTY(QString deleteKeyAction READ deleteKeyAction WRITE setDeleteKeyAction NOTIFY deleteKeyActionChanged)
     Q_PROPERTY(QString keyNotation READ keyNotation WRITE setKeyNotation NOTIFY keyNotationChanged)
     // The matching and cue preferences. They are not read from here by the
     // code that acts on them: each setter pushes the trio into
@@ -166,6 +169,8 @@ public:
     // "F♯m"). Either way the badge's color still comes from the same
     // underlying Camelot wheel position (see Theme.colorForKey()), only
     // the printed label changes.
+    QString deleteKeyAction() const { return m_deleteKeyAction; }
+    void setDeleteKeyAction(const QString &value);
     QString keyNotation() const { return m_keyNotation; }
     void setKeyNotation(const QString &value);
 
@@ -296,6 +301,7 @@ signals:
     void waveformZoomBarsChanged();
     void showRemainingTimeChanged();
     void snapCuesToBeatChanged();
+    void deleteKeyActionChanged();
     void keyNotationChanged();
     void exactMatchSecondsChanged();
     void compareAudioSecondsChanged();
@@ -325,6 +331,7 @@ private:
     double m_waveformZoomBars = 0.0;
     bool m_showRemainingTime = false;
     bool m_snapCuesToBeat = true;
+    QString m_deleteKeyAction = QStringLiteral("ask");
     QString m_keyNotation = QStringLiteral("camelot");
     int m_exactMatchSeconds = 2;
     int m_compareAudioSeconds = 10;

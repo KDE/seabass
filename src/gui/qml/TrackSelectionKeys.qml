@@ -7,7 +7,7 @@ import QtQuick
 // The keyboard of Browse's track list (#564): the arrow keys and their kin
 // move the selection, with Shift they stretch it, Ctrl+A selects every row,
 // Enter opens the details, the Menu key and Shift+F10 the row's menu, Escape
-// deselects. The
+// deselects, Delete asks for the tracks to go. The
 // selection itself is the model's (TrackListModel); this turns keys into it,
 // keeps the view's current row on it and brings it into view.
 //
@@ -34,6 +34,8 @@ Item {
     signal detailsRequested(string sourceId)
     // The current row's menu; `row` is its item in the list.
     signal menuRequested(var row)
+    // The Delete key on the selected rows.
+    signal deleteRequested()
 
     visible: false
 
@@ -155,6 +157,12 @@ Item {
         }
     }
 
+    // Something in a row, or over the list, is being typed in.
+    function typing() {
+        const item = root.list.Window.activeFocusItem;
+        return item !== null && item !== undefined && item.cursorPosition !== undefined;
+    }
+
     // Accepts the key when it did something with it.
     function press(event) {
         event.accepted = false;
@@ -169,6 +177,18 @@ Item {
             return;
         }
         if ((event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) !== 0 || root.list.count === 0) {
+            return;
+        }
+        if (event.key === Qt.Key_Delete) {
+            if ((event.modifiers & Qt.ShiftModifier) !== 0 || root.tracks.selectedCount === 0 || root.typing()) {
+                return;
+            }
+            // Held down it counts once.
+            if (!event.isAutoRepeat) {
+                followTimer.stop();
+                root.deleteRequested();
+            }
+            event.accepted = true;
             return;
         }
         if (event.key === Qt.Key_Escape) {

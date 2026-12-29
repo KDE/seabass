@@ -749,6 +749,7 @@ Page {
                                          stays ? qsTr("This track stays on the stick") : "");
                 // Refused: nothing is coming to take the held place.
                 root.settled();
+                root.keyDelete = null;
             }
         }
         // A create the name dialog asked for is staged (its lookup
@@ -796,6 +797,7 @@ Page {
             if (root.settleGap >= 0) {
                 Qt.callLater(root.settled);
             }
+            root.sayKeyDelete();
             // The real controller has no signal for its revision: this is
             // the one it sends.
             Qt.callLater(root.reviewPlaylistPopups);
@@ -3090,8 +3092,135 @@ Page {
         destructive: true
         acceptObjectName: "deleteTrackButton"
         rejectObjectName: "deleteTrackCancelButton"
-        onAccepted: root.playlistEditController.deleteTrack(root.rekordboxPath, root.enginePath, plan.filePath,
-                                                            plan.title, plan.named ?? [])
+        onAccepted: {
+            root.keyDelete = root.keyDeletePlanned === plan.filePath ? {filePath: plan.filePath, title: plan.title} : null;
+            root.keyDeletePlanned = "";
+            if (!root.playlistEditController.deleteTrack(root.rekordboxPath, root.enginePath, plan.filePath,
+                                                         plan.title, plan.named ?? [])) {
+                root.keyDelete = null;
+            }
+        }
+        onRejected: root.keyDeletePlanned = ""
+    }
+
+    // The Delete key on the selected tracks (#564). In a playlist it asks
+    // whether they leave it or the stick, unless that was answered for good
+    // (Preferences); a delete from the stick then still has its own question
+    // above. With no playlist shown there is only that one. What cannot be
+    // done is said, never the other thing done instead.
+    function deleteSelected() {
+        const tracks = scanController.tracks.selectedTracks();
+        if (tracks.length === 0) {
+            return;
+        }
+        if (root.copyingToStick) {
+            playlistEditMessage.show(root.copyRefusal, false, qsTr("Not now"));
+            return;
+        }
+        if (root.shownPlaylist.length === 0) {
+            root.deleteFromStickByKey(tracks);
+            return;
+        }
+        const removable = root.removableTracks(tracks);
+        if (removable.length === 0) {
+            playlistEditMessage.show(
+                qsTr("Seabass cannot take these tracks out of \"%1\": they still wait to be imported or to be read "
+                     + "from the stick again, or have no file on it. Open their menu to see what can be done with them.")
+                    .arg(root.shownPlaylist), false, qsTr("Nothing removed"));
+            return;
+        }
+        const action = root.appSettingsController.deleteKeyAction ?? "ask";
+        if (action === "remove") {
+            root.removeTracks(removable);
+        } else if (action === "delete" && tracks.length === 1) {
+            root.deleteFromStickByKey(tracks);
+        } else {
+            deleteKeyDialog.ask(tracks, removable);
+        }
+    }
+    function deleteFromStickByKey(tracks) {
+        const track = tracks[0];
+        const edits = root.playlistEditController;
+        const why = tracks.length > 1
+            ? qsTr("Seabass deletes one track at a time from the stick for now. Select one track and press Delete again.")
+            : track.recording === true
+            ? qsTr("This is a recording, not a track of the library. Its menu has what can be done with it.")
+            : track.streamingSource.length > 0 || track.filePath.length === 0
+            ? qsTr("This track has no file on the stick that could be deleted. A streaming track is taken off the "
+                   + "stick in rekordbox or on the player.")
+            : track.pendingImport === true || track.awaitingRead === true
+            ? qsTr("This track is not read from the stick yet. If it still waits for Save, its menu can take it "
+                   + "out of the import; otherwise try again once the stick has been read.")
+            : edits.isTrackChosenForDelete(track.filePath)
+            ? qsTr("This track is deleted from the stick when you Save. To keep it, choose \"Keep on Stick\" in its menu.")
+            : edits.isTrackDeleteStaged(track.filePath)
+            ? qsTr("This track is deleted with its playlist when you Save. To keep it, keep the playlist in the "
+                   + "playlist's menu.")
+            : "";
+        if (why.length > 0) {
+            playlistEditMessage.show(why, false, qsTr("Nothing deleted"));
+            return;
+        }
+        root.keyDeletePlanned = track.filePath;
+        if (!edits.planDeleteTrack(root.rekordboxPath, root.enginePath, track.filePath, track.title)) {
+            root.keyDeletePlanned = "";
+        }
+    }
+    // The file the key's question is about, and the track it was answered
+    // for: said once it is staged, which is a look at the stick later.
+    property string keyDeletePlanned: ""
+    property var keyDelete: null
+    function sayKeyDelete() {
+        const track = root.keyDelete;
+        if (track !== null && root.playlistEditController.isTrackChosenForDelete(track.filePath)) {
+            root.keyDelete = null;
+            savedToast.show(qsTr("\"%1\" is deleted from the stick when you Save. Until then \"Keep on Stick\" in its "
+                                 + "menu, or Discard, takes that back.").arg(track.title));
+        }
+    }
+    MessageDialog {
+        id: deleteKeyDialog
+        objectName: "deleteKeyDialog"
+        property var tracks: []
+        property var removable: []
+        readonly property bool one: tracks.length === 1
+        function ask(tracks, removable) {
+            deleteKeyDialog.tracks = tracks;
+            deleteKeyDialog.removable = removable;
+            deleteKeyDialog.dontAskChecked = false;
+            deleteKeyDialog.open();
+        }
+        function remember(action) {
+            if (deleteKeyDialog.dontAskChecked) {
+                root.appSettingsController.deleteKeyAction = action;
+            }
+        }
+        severity: SeabassDialog.Question
+        title: qsTr("Remove or delete?")
+        headline: one ? qsTr("Take this track out of \"%1\", or delete it from the stick?").arg(root.shownPlaylist)
+            : removable.length === tracks.length
+            ? qsTr("Take %1 tracks out of \"%2\"?").arg(tracks.length).arg(root.shownPlaylist)
+            : qsTr("Take %1 of the %2 selected tracks out of \"%3\"?").arg(removable.length).arg(tracks.length)
+                .arg(root.shownPlaylist)
+        detailText: (one ? qsTr("Out of the playlist, it stays on the stick.")
+                         : qsTr("Out of the playlist, they stay on the stick. Deleting from the stick works for one "
+                                + "track at a time for now."))
+            + " " + qsTr("Nothing changes until you Save. The answer can be changed in Preferences.")
+        acceptText: qsTr("Remove from playlist")
+        alternateText: qsTr("Delete from stick...")
+        alternateEnabled: deleteKeyDialog.one
+        acceptObjectName: "deleteKeyRemoveButton"
+        alternateObjectName: "deleteKeyFromStickButton"
+        rejectObjectName: "deleteKeyCancelButton"
+        dontAskVisible: true
+        onAccepted: {
+            deleteKeyDialog.remember("remove");
+            root.removeTracks(deleteKeyDialog.removable);
+        }
+        onAlternateRequested: {
+            deleteKeyDialog.remember("delete");
+            root.deleteFromStickByKey(deleteKeyDialog.tracks);
+        }
     }
 
     // The playlist dialogs wear SeabassDialog's frame, which is what
@@ -4617,6 +4746,7 @@ Page {
         escapeWanted: root.importCancellableByEscape || root.dragging
         busy: scanController.busy
         onFollowRequested: root.followSelection()
+        onDeleteRequested: root.deleteSelected()
         // Under the row, beside its cover: the pointer may be anywhere.
         onMenuRequested: row => root.openMenuOf(row, row, Qt.point(root.trackRowInset + root.artworkColumnWidth, row.height))
         onDetailsRequested: sourceId => {
