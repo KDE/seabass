@@ -68,17 +68,27 @@ public:
     // its own (MetadataCache: an entry with a lead-in and no length), so
     // the next pass does not read the file again. A read that finds no
     // lead-in is not cached: it may be a read that failed.
+    //
+    // Nor is a cached "none" believed: the file's start is read once more,
+    // at most 16 KB. It may have been damaged when it was read and be whole
+    // now, at the same size and time (copied onto the stick again by a
+    // program that keeps the time), and without its lead-in the cues of a
+    // whole MP3 are read and written beside their place.
     std::optional<domain::Mp3LeadIn> leadInOf(const std::string &absoluteFilePath)
     {
         loadCache();
-        if (const auto cached = m_cache->lookupLeadIn(absoluteFilePath); cached && cached->mp3LeadInRead) {
+        const auto cached = m_cache->lookupLeadIn(absoluteFilePath);
+        if (cached && cached->mp3LeadIn) {
             return cached->mp3LeadIn;
         }
-        ++m_probes;
-        const auto read = m_probe.read(absoluteFilePath);
-        if (read && read->mp3LeadInRead) {
-            m_cache->store(absoluteFilePath, *read);
-            return read->mp3LeadIn;
+        std::optional<application::FileMetadata> read;
+        if (!cached || !cached->mp3LeadInRead) {
+            ++m_probes;
+            read = m_probe.read(absoluteFilePath);
+            if (read && read->mp3LeadInRead) {
+                m_cache->store(absoluteFilePath, *read);
+                return read->mp3LeadIn;
+            }
         }
         const auto direct = audio::readMp3LeadIn(absoluteFilePath);
         if (direct) {
@@ -102,7 +112,7 @@ public:
     std::optional<domain::Mp3LeadIn> leadInByPathOf(const std::string &absoluteFilePath)
     {
         loadCache();
-        if (const auto cached = m_cache->lookupLeadIn(absoluteFilePath, false); cached && cached->mp3LeadInRead) {
+        if (const auto cached = m_cache->lookupLeadIn(absoluteFilePath, false); cached && cached->mp3LeadIn) {
             return cached->mp3LeadIn;
         }
         return audio::readMp3LeadIn(absoluteFilePath);
