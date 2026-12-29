@@ -127,6 +127,8 @@
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/save_loop.hpp"
 #include "gui/edit/changes/restore_metadata_change.hpp"
+#include "gui/edit/changes/analysis_folder_move.hpp"
+#include "gui/edit/changes/fix_analysis_folder_change.hpp"
 #include "gui/rekordbox_export_sync_controller.hpp"
 #include "gui/rekordbox_export_sync_list_model.hpp"
 #include "gui/library_catalog_cache.hpp"
@@ -4912,6 +4914,94 @@ void testGenreLeavesAnalysisAlone(const fs::path &fixture)
                  "or not) OK\n";
 }
 
+// 25. The analysis moved to the folder a track's path gives (#551 review):
+//     the record follows it to its new name, and Sync after rekordbox
+//     Export offers nothing it did not offer before the move.
+void testAnalysisFolderMoveKeepsTheRecord(const fs::path &fixture)
+{
+    namespace d = seabass::domain;
+    const auto stick = testing::makeEngineChangeStick(fixture, "export_sync_analysis_folder");
+    testing::levelImportCounter(stick);
+    const std::string rootText = pathToUtf8(stick.root);
+    const auto tracks = seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll();
+    const auto tree = seabass::infrastructure::rekordbox::rekordboxPlaylistTree(pathToUtf8(stick.pioneer));
+    const auto baseline = d::baselineFrom(
+        tracks, tree, testing::FixtureSequence,
+        [&](const std::string &p) { return seabass::application::stickRelativePathOf(p, rootText); },
+        [](const std::string &p) { return seabass::application::normalizedPathKey(p); });
+    testing::plantBaseline(stick, baseline);
+
+    // A track of the record whose analysis is in another path's folder.
+    const auto misplaced = seabass::gui::findMisplacedAnalysis(
+        rootText, tracks, seabass::infrastructure::onelibrary::OneLibraryReader(pathToUtf8(stick.pioneer)).readAll(), {});
+    const seabass::gui::MisplacedAnalysis *one = nullptr;
+    for (const auto &entry : misplaced) {
+        if (!one && entry.rekordbox && entry.oneLibrary && fs::exists(stick.root / pathFromUtf8(entry.dat.substr(1)))) {
+            one = &entry;
+        }
+    }
+    assert(one && "the fixture has a track whose analysis is in another path's folder");
+    const std::string pathKey = seabass::application::normalizedPathKey(one->trackPath.substr(1));
+    const d::BaselineTrack *recorded = baseline.findTrack(pathKey);
+    if (!recorded) {
+        std::cerr << "FAILED: case 25: the record has no row for " << one->trackPath << "\n";
+        std::exit(1);
+    }
+    assert(recorded->analysisFile == one->dat);
+
+    const auto offered = [&]() {
+        seabass::gui::LibraryCatalogCache::instance().invalidateEveryCatalogOn(testing::stickRootOf(stick));
+        RekordboxExportSyncController controller;
+        analyze(controller, stick);
+        assert(controller.errorMessage().isEmpty());
+        std::set<std::string> keys;
+        for (const Row &row : rowsOf(controller)) {
+            keys.insert(row.header.key);
+        }
+        return keys;
+    };
+    const std::set<std::string> before = offered();
+
+    seabass::gui::AnalysisFolderFix fix;
+    fix.trackPath = one->trackPath;
+    fix.oldDat = one->dat;
+    fix.rekordbox = true;
+    fix.oneLibrary = true;
+    fix.name = QStringLiteral("the track");
+    const auto change = std::make_shared<seabass::gui::FixAnalysisFolderChange>(seabass::gui::pathToQString(stick.pioneer),
+                                                                               std::vector{fix});
+    const seabass::gui::SaveLoopResult saved = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
+    if (!saved.error.isEmpty() || change->unitsWritten() != 1) {
+        std::cerr << "FAILED: case 25: the move: " << saved.error.toStdString() << "\n";
+        std::exit(1);
+    }
+    std::string now;
+    for (const auto &row : seabass::infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll()) {
+        if (seabass::application::normalizedPathKey(seabass::application::stickRelativePathOf(row.filePath, rootText)) == pathKey) {
+            now = row.analysisFile;
+        }
+    }
+    assert(!now.empty() && now != one->dat);
+    const auto record = testing::readBaseline(stick);
+    const d::BaselineTrack *after = record ? record->findTrack(pathKey) : nullptr;
+    std::cout << "  record names " << (after ? after->analysisFile : std::string("(no row)")) << ", export.pdb " << now << "\n";
+    if (!after || after->analysisFile != now) {
+        std::cerr << "FAILED: case 25: the record does not follow the analysis to its new name\n";
+        std::exit(1);
+    }
+    const std::set<std::string> afterKeys = offered();
+    if (afterKeys != before) {
+        for (const auto &key : afterKeys) {
+            if (!before.contains(key)) {
+                std::cerr << "  offered after the move only: " << key << "\n";
+            }
+        }
+        std::cerr << "FAILED: case 25: Sync offers something new after the move\n";
+        std::exit(1);
+    }
+    std::cout << "case 25 (the analysis moved: the record follows, Sync offers nothing new) OK\n";
+}
+
 // 24. Genre (#368): the one genre question left open is nothing to sync.
 //     A record level with both libraries but for that question (no
 //     companion: every differing genre unrecorded), an export since that
@@ -5530,6 +5620,7 @@ std::vector<std::pair<std::string, std::function<void()>>> allCases(const fs::pa
         {"testGenreKeptEngine", [&] { testGenreKeptEngine(fixture); }},
         {"testGenreLeavesAnalysisAlone", [&] { testGenreLeavesAnalysisAlone(fixture); }},
         {"testOpenGenreQuestionLetsTheRecordMoveOn", [&] { testOpenGenreQuestionLetsTheRecordMoveOn(fixture); }},
+        {"testAnalysisFolderMoveKeepsTheRecord", [&] { testAnalysisFolderMoveKeepsTheRecord(fixture); }},
         {"testGenreQuestionTiming", [&] { testGenreQuestionTiming(); }},
         {"testTwinRowAnswer", [&] { testTwinRowAnswer(fixture); }},
         {"testDamagedPdbEntry", [&] { testDamagedPdbEntry(fixture); }},
@@ -5651,6 +5742,10 @@ int main(int argc, char **argv)
         }
         if (which == "genretiming") {
             testGenreQuestionTiming();
+            return 0;
+        }
+        if (which == "analysisfolder") {
+            testAnalysisFolderMoveKeepsTheRecord(fixture);
             return 0;
         }
         if (which == "genreopen") {
