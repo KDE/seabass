@@ -621,6 +621,7 @@ LetPlayerAnalyseCounts letPlayerAnalyseAgain(const BeatGridCopyPlan &plan, Analy
             LetPlayerAnalyseOptions mark = options;
             mark.ownGridFingerprint.reset();
             mark.rekordboxFile = item.filePath;
+            mark.engineFile = item.engineFilePath;
             if (const auto own = ledger.find(item.ledgerKey); !item.ledgerKey.empty() && own != ledger.end()) {
                 mark.ownGridFingerprint = own->second;
             }
@@ -637,6 +638,10 @@ LetPlayerAnalyseCounts letPlayerAnalyseAgain(const BeatGridCopyPlan &plan, Analy
                 break;
             case Outcome::NotAnalysed:
                 ++counts.notAnalysed;
+                break;
+            case Outcome::AnotherFile:
+                ++counts.anotherFile;
+                counts.refusals.push_back({item, r.reason + ". The library was changed since it was read: run this again."});
                 break;
             case Outcome::GridSetOnPlayer:
                 ++counts.gridSetOnPlayer;

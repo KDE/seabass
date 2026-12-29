@@ -219,6 +219,8 @@ public:
                 result.reason.clear();
                 result.notKept = LetPlayerAnalyseResult::NotKept::SeabassGrid;
             }
+        } else if (result.outcome == LetPlayerAnalyseResult::Outcome::AnotherFile) {
+            result.reason = "another file";
         } else if (result.outcome == LetPlayerAnalyseResult::Outcome::CannotKeep) {
             result.reason = "not kept";
             result.obstacle = LetPlayerAnalyseResult::Obstacle::NewerSeabass;
@@ -849,6 +851,18 @@ int main()
                   && included.seabassGridNotKept == 1 && included.unreadableNotKept == 0
                   && included.total() == 8 && included.ledgerKeysToDrop.empty(),
               "asked for, the locked grid is marked too, and counted");
+        // The row is another song's by now (#626): the writer gets the file it
+        // had, and nothing of the track's ledger line goes.
+        plan.items[0].engineFilePath = "/stick/Contents/one.mp3";
+        writer.markAnswers["1"] = M::AnotherFile;
+        const LetPlayerAnalyseCounts swapped = letPlayerAnalyseAgain(plan, writer, ledger, {});
+        check(writer.markCalls["1"].engineFile == "/stick/Contents/one.mp3" && writer.markCalls["2"].engineFile.empty(),
+              "each row's own file is asked for");
+        check(swapped.anotherFile == 1 && swapped.marked == 1 && swapped.total() == 8
+                  && swapped.ledgerKeysToDrop == std::vector<std::string>{"k2"} && swapped.refusals.size() == 3
+                  && swapped.refusals[0].message.starts_with("another file. ")
+                  && swapped.refusals[0].message.find("run this again") != std::string::npos,
+              "another song's row is counted apart, with what to do");
         std::cout << "case 10 (restore and let the player analyse, counted) done\n";
     }
 

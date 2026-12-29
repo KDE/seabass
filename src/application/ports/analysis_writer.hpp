@@ -293,6 +293,11 @@ struct LetPlayerAnalyseOptions
     // The row's grid as a check found it to be rekordbox's already
     // (AlreadySame): no edit either, though the ledger does not know it.
     std::optional<std::string> rekordboxGridFingerprint;
+    // The file the row had when the library was read, absolute. A row that
+    // names another by now is another song's and is left alone
+    // (Outcome::AnotherFile, #626). Empty: not asked; the app's save looks at
+    // the rows of all its changes itself (PendingChange::rowsByNumber()).
+    std::string engineFile;
     // rekordbox's file of the track, for a row left alone because that file
     // is not on this stick (Obstacle::FileElsewhere). Empty: not known.
     std::string rekordboxFile;
@@ -306,6 +311,9 @@ struct LetPlayerAnalyseResult
         // The row is not analysed: nothing to do.
         NotAnalysed,
         UnsupportedSchema,
+        // The row is another file's by now (engineFile): left alone, `reason`
+        // names that file.
+        AnotherFile,
         // The beat grid is locked or was moved on the player, or its data
         // cannot be read to tell (needsAnswer()), and such rows were not
         // asked for: left alone.
@@ -315,7 +323,8 @@ struct LetPlayerAnalyseResult
         CannotKeep,
     };
     Outcome outcome = Outcome::NotAnalysed;
-    // GridSetOnPlayer and CannotKeep: why, as a clause in plain words.
+    // AnotherFile, GridSetOnPlayer and CannotKeep: why, as a clause in plain
+    // words.
     std::string reason;
     // The grid of an analysed row, as this call read it, whatever the
     // outcome: locked (a lock that cannot be read counts as one), or moved

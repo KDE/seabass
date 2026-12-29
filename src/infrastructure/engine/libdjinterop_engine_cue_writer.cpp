@@ -26,6 +26,7 @@
 #include <djinterop/engine/v3/loops_blob.hpp>
 #include <djinterop/engine/v3/quick_cues_blob.hpp>
 
+#include "application/path_key.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "domain/engine_overview.hpp"
 #include "infrastructure/audio/mp3_lead_in_reader.hpp"
@@ -3029,6 +3030,15 @@ LetPlayerAnalyseResult LibdjinteropEngineCueWriter::letPlayerAnalyseAgain(const 
     if (!m_tables) {
         result.outcome = Outcome::UnsupportedSchema;
         return result;
+    }
+    // Before the kept entry is touched too: `keepKey` is the other song's.
+    if (!options.engineFile.empty()) {
+        if (const std::string file = audioFileOf(*track); !application::samePath(file, options.engineFile)) {
+            result.outcome = Outcome::AnotherFile;
+            result.reason = file.empty() ? "its row in the Engine library names no file now"
+                                         : "its row in the Engine library names another file now, " + file;
+            return result;
+        }
     }
     const std::int64_t id = track->id();
     const RowNow now = readRowNow(id, false);

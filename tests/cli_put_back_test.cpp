@@ -28,6 +28,7 @@
 #include <sstream>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "application/path_key.hpp"
@@ -124,6 +125,18 @@ struct Stick
         check(!ec, "the rekordbox side copies: " + ec.message());
         fs::copy(fixtures / "anonymized_library" / "engine", engine, fs::copy_options::recursive, ec);
         check(!ec, "the Engine side copies: " + ec.message());
+    }
+
+    // Eleven songs in both libraries, five of them analysed by a player: rows
+    // 5, 12, 13, 14 and 15 of Engine.
+    void testshark()
+    {
+        std::error_code ec;
+        fs::copy(fixtures / "testshark_t73" / "stick", root, fs::copy_options::recursive, ec);
+        check(!ec, "the stick copies: " + ec.message());
+        fs::create_directories(engine / "Database2", ec);
+        fs::copy_file(fixtures / "testshark_t73" / "engine" / "m-after-R1b.db", pathFromUtf8(mdb), ec);
+        check(!ec, "the Engine library copies: " + ec.message());
     }
 
     // Three copies of one song, all of the same bytes so that no decoder is
@@ -1004,12 +1017,7 @@ void letPlayerAnalyseLocked()
 void letPlayerAnalyseMovedThenWaveform()
 {
     Stick stick;
-    std::error_code ec;
-    fs::copy(fixtures / "testshark_t73" / "stick", stick.root, fs::copy_options::recursive, ec);
-    check(!ec, "the stick copies: " + ec.message());
-    fs::create_directories(stick.engine / "Database2", ec);
-    fs::copy_file(fixtures / "testshark_t73" / "engine" / "m-after-R1b.db", pathFromUtf8(stick.mdb), ec);
-    check(!ec, "the Engine library copies: " + ec.message());
+    stick.testshark();
     const std::vector<std::string> copy{"copy-beatgrids", "--auto", "--waveforms", "--overwrite-player-waveforms"};
     check(runCli(stick, copy).exitCode == 0, "the analysis is copied");
     testing::moveGridOnPlayer(stick.engine, 13, 4000.0);
@@ -1027,6 +1035,49 @@ void letPlayerAnalyseMovedThenWaveform()
     check(runCli(stick, {"copy-beatgrids", "--auto", "--restore-engine-analysis"}).exitCode == 0, "put back");
     const double back = testing::gridStartOf(stick.engine, 13);
     check(back == moved, "the grid the DJ moved is back: " + std::to_string(back) + ", was " + std::to_string(moved));
+}
+
+// #626: after the check and before the first write, rows 13 and 14 become each other's song (the
+// library written anew). Neither is marked, the three others are.
+void letPlayerAnalyseRowsSwapped()
+{
+    Stick stick;
+    stick.testshark();
+    const auto keptFiles = [&] {
+        int n = 0;
+        for (const auto &[file, bytes] : stick.contents()) {
+            n += file.find("Seabass/engine-analysis/") != std::string::npos ? 1 : 0;
+        }
+        return n;
+    };
+    // Asked for the room of the backup: the check is done by then, and the
+    // writer has not opened the library yet.
+    bool swapped = false;
+    stick.useMeter([&] {
+        if (std::exchange(swapped, true)) {
+            return;
+        }
+        stick.engineSql("CREATE TEMP TABLE was AS SELECT id, path FROM Track WHERE id IN (13, 14);"
+                        "UPDATE Track SET path = 'moved away' WHERE id = 13;"
+                        "UPDATE Track SET path = (SELECT path FROM was WHERE id = 13) WHERE id = 14;"
+                        "UPDATE Track SET path = (SELECT path FROM was WHERE id = 14) WHERE id = 13;"
+                        "DROP TABLE was;");
+    });
+    const Run run = runCli(stick, {"copy-beatgrids", "--auto", "--let-player-analyse"});
+    check(swapped, "the rows were swapped on the way");
+    check(run.exitCode == 0 && run.said.find("left alone, the row names another file now: 2") != std::string::npos
+              && run.said.find("names another file now, ") != std::string::npos
+              && run.said.find("run this again") != std::string::npos,
+          "the two are left alone, with why and what to do");
+    // Both still have their grid (gridStartOf() throws where there is none).
+    for (const int id : {13, 14}) {
+        try {
+            testing::gridStartOf(stick.engine, id);
+        } catch (const std::exception &e) {
+            check(false, "row " + std::to_string(id) + " still has its analysis: " + e.what());
+        }
+    }
+    check(keptFiles() == 3, "the three others are marked, each analysis kept: " + std::to_string(keptFiles()));
 }
 
 }  // namespace
@@ -1063,6 +1114,7 @@ int main(int argc, char **argv)
         {"let_player_analyse_fails", letPlayerAnalyseFails},
         {"let_player_analyse_locked", letPlayerAnalyseLocked},
         {"let_player_analyse_moved_then_waveform", letPlayerAnalyseMovedThenWaveform},
+        {"let_player_analyse_rows_swapped", letPlayerAnalyseRowsSwapped},
     };
     const char *ignored = std::getenv("SEABASS_IGNORE_REMOVABLE_MEDIA");
     if (ignored == nullptr || std::string(ignored) != "1") {

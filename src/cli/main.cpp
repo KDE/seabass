@@ -2977,6 +2977,7 @@ int runEngineAnalysisWayBack(const seabass::application::BeatGridCopyPlan &plan,
             line(preview ? "would be marked for analysis:" : "marked for analysis:", preview ? m.wouldMark : m.marked,
                  true);
             line("not analysed:", m.notAnalysed);
+            line("left alone, the row names another file now:", m.anotherFile);
             line("left alone, beat grid locked, moved or unreadable:", m.gridSetOnPlayer);
             line("left alone, analysis cannot be kept first:", m.cannotKeep);
             line("Engine library too old:", m.unsupportedLibrary);

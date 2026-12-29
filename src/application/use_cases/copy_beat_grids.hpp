@@ -449,10 +449,13 @@ struct LetPlayerAnalyseCounts
     std::vector<BeatGridCopyFailure> refusals;
     std::vector<std::string> ledgerKeysToDrop;
 
+    // The row was another song's by then (#626).
+    int anotherFile = 0;
+
     int total() const
     {
-        return marked + wouldMark + notAnalysed + gridSetOnPlayer + cannotKeep + unsupportedLibrary + failed
-            + notReached;
+        return marked + wouldMark + notAnalysed + anotherFile + gridSetOnPlayer + cannotKeep + unsupportedLibrary
+            + failed + notReached;
     }
 };
 // What to do about a row left alone because its analysis cannot be kept
