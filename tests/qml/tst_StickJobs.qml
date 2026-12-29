@@ -79,6 +79,8 @@ TestCase {
             }
             return !StickJobs.running;
         }, 30000, "every backup has ended");
+        // Nor a notice about a pulled stick, which every later window would show.
+        EditSessionRegistry.acknowledgeStickReturned();
         EditSessionRegistry.quitting = false;
         controllerFixture.restoreStickIdentityProbe();
         browseFixture.restore();
@@ -1220,6 +1222,8 @@ TestCase {
             media.stickRemoved(id, "BESIDE");
             writeElsewhere(stick);
             media.stickReturned(id, "folder", stick);
+            // As pressed in the notice about a session that holds the stick.
+            EditSessionRegistry.acknowledgeStickReturned();
         };
         comesBackChanged();
         tryCompare(line, "visible", true, 5000);
