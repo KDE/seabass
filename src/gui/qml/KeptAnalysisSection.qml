@@ -116,28 +116,49 @@ ColumnLayout {
         return parts.join("\n\n");
     }
 
-    RowLayout {
+    // As the count of orphaned files on Free Up Space: the total and what is
+    // selected go below where the three don't fit (#616).
+    GridLayout {
+        id: keptRow
+        objectName: "keptAnalysisRow"
+        readonly property bool fits: section.width >= keptCount.implicitWidth + keptTotal.implicitWidth
+            + keptSelected.implicitWidth + 3 * columnSpacing
         visible: keptController.totalCount > 0
         Layout.fillWidth: true
         Layout.topMargin: 8
-        spacing: 12
+        columns: fits ? 4 : 2
+        columnSpacing: Theme.rowSpacing
+        rowSpacing: 0
         Label {
+            id: keptCount
             textFormat: Text.PlainText
             objectName: "keptAnalysisCountLabel"
+            Layout.columnSpan: keptRow.fits ? 1 : 2
+            Layout.fillWidth: !keptRow.fits
+            wrapMode: Text.WordWrap
             text: keptController.totalCount === 1 ? qsTr("Original analyses kept for 1 track")
                 : qsTr("Original analyses kept for %n tracks", "", keptController.totalCount)
             font.bold: true
         }
         Label {
+            id: keptTotal
             textFormat: Text.PlainText
+            Layout.alignment: Qt.AlignTop
             visible: keptController.totalCount > 0
             text: "(" + qsTr("%1 total").arg(keptController.totalBytesHuman) + ")"
             color: Theme.textMuted
         }
-        Item { Layout.fillWidth: true }
+        Item {
+            visible: keptRow.fits
+            Layout.fillWidth: true
+        }
         Label {
+            id: keptSelected
             textFormat: Text.PlainText
             objectName: "keptAnalysisSelectedLabel"
+            Layout.fillWidth: !keptRow.fits
+            Layout.alignment: Qt.AlignTop
+            wrapMode: Text.WordWrap
             visible: keptController.includedCount > 0
             text: qsTr("%1 selected (%2)").arg(keptController.includedCount).arg(keptController.includedBytesHuman)
             color: Theme.textMuted

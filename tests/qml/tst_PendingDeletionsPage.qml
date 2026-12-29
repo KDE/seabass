@@ -7,6 +7,7 @@ import QtQuick.Controls
 import QtTest
 import SeabassGui
 import "TabWalk.js" as TabWalk
+import "NarrowWindow.js" as NarrowWindow
 
 // Free Up Space, on a real stick copy with real records and orphaned
 // files: the page lists the automatic backups nothing in Seabass can
@@ -68,6 +69,7 @@ TestCase {
         stickFixture.setSavesFindTheStickRoomy();
     }
     function cleanup() {
+        SystemFontMetrics.generalPointSizeOverride = 0;
         stickFixture.setSavesFindTheStickTight(false);
         stickFixture.measureBytesFreeAgain();
         controllerFixture.restoreStickIdentityProbe();
@@ -196,6 +198,38 @@ TestCase {
         tryCompare(page, "stagedCount", 0, 5000);
         compare(sessionOf(page).pendingCount, 0, "nothing staged");
         verify(stickFixture.fileExists(s.stick + "/Contents/orphan-rb.mp3"), "nothing deleted");
+    }
+
+    // #616: in a narrow window the rows above the two lists wrap or stack,
+    // and nothing in them runs past the page's edge. One page and one stick
+    // for all the widths: each copy costs seconds.
+    function test_e_controlsFitANarrowWindow() {
+        const s = plantedStick();
+        verify(backupFixture.orphanFile(s.stick, "rekordbox", "Contents/orphan-rb.mp3", "Left Behind", "RB"));
+        const page = makePage(s.stick);
+        tryCompare(findChild(page, "pendingListView"), "count", 1, 10000);
+        tryCompare(findChild(page, "staleBackupsList"), "count", 2, 10000);
+        tryVerify(() => findChild(page, "selectAllButton").enabled, 5000);
+        mouseClick(findChild(page, "selectAllButton"));
+        tryCompare(page, "stagedCount", 3, 5000);
+        const names = ["freeUpSpaceIntro", "selectAllButton", "selectNoneButton", "pendingCountLabel", "pendingTotalLabel",
+                       "pendingSelectedLabel", "staleBackupCountLabel", "staleBackupTotalLabel"];
+        for (const data of NarrowWindow.windows()) {
+            NarrowWindow.show(testCase, page, SystemFontMetrics, data);
+            compare(NarrowWindow.settledProblems(testCase, page, names, Theme.pageMargin), "", data.tag);
+            for (const name of ["freeUpSpaceIntro", "pendingCountLabel", "staleBackupCountLabel"]) {
+                compare(findChild(page, name).mapToItem(page, 0, 0).x, Theme.pageMargin, data.tag + ": " + name + " is on the left line");
+            }
+            if (data.width === 340) {
+                compare(findChild(page, "pendingRow").fits, false, data.tag);
+                compare(findChild(page, "introRow").fits, false, data.tag);
+                compare(findChild(page, "selectAllButton").mapToItem(page, 0, 0).x, Theme.pageMargin, data.tag + ": and the buttons");
+                compare(findChild(page, "pendingTotalLabel").mapToItem(page, 0, 0).x, Theme.pageMargin, data.tag + ": and the total");
+            }
+            if (data.width < 620 && typeof screenshotDir !== "undefined" && screenshotDir && screenshotDir.length > 0) {
+                grabImage(page).save(screenshotDir + "/PendingDeletionsPage-narrow-" + data.width + (data.points > 0 ? "-large" : "") + ".png");
+            }
+        }
     }
 
     // A ticked file goes at Save; the question names how many files and

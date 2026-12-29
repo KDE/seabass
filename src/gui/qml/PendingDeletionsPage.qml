@@ -53,6 +53,9 @@ Page {
         ? root.controllerForTesting : ownCleanupController
     readonly property QtObject keptController: keptAnalysisSection.controller
 
+    // What the rows of controls have to fit in (#616).
+    readonly property real columnWidth: root.width - 2 * Theme.pageMargin
+
     // Nothing can be ticked while a save writes, or while another page
     // holds this library's staged edits.
     readonly property bool canTick: !editHost.writing && !editHost.blockedByOtherPage
@@ -179,7 +182,7 @@ Page {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 16
+        anchors.margins: Theme.pageMargin
         anchors.bottomMargin: editHost.saveClearance
         spacing: 8
 
@@ -194,9 +197,16 @@ Page {
             Layout.fillWidth: true
         }
 
-        RowLayout {
+        // The two buttons go below the words where those would get too
+        // little room beside them (#616).
+        GridLayout {
+            id: introRow
+            objectName: "introRow"
+            readonly property bool fits: root.columnWidth >= Theme.scaled(220) + columnSpacing + selectButtons.oneLineWidth
             Layout.fillWidth: true
-            spacing: 12
+            columns: fits ? 2 : 1
+            columnSpacing: Theme.rowSpacing
+            rowSpacing: Theme.tightSpacing
             Label {
                 textFormat: Text.PlainText
                 objectName: "freeUpSpaceIntro"
@@ -205,48 +215,75 @@ Page {
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
             }
-            Button {
-                objectName: "selectAllButton"
-                text: "Select All"
-                enabled: root.canTick && !root.cleanupController.busy && root.stagedCount < root.tickableCount
-                HoverHandler { id: selectAllHover }
-                ToolTip.visible: selectAllHover.hovered
-                ToolTip.delay: 400
-                ToolTip.text: "Tick everything on this page. Free Up Space removes it, after asking."
-                onClicked: root.tickAll(true)
-            }
-            Button {
-                objectName: "selectNoneButton"
-                text: "Select None"
-                enabled: root.canTick && root.stagedCount > 0
-                HoverHandler { id: selectNoneHover }
-                ToolTip.visible: selectNoneHover.hovered
-                ToolTip.delay: 400
-                ToolTip.text: "Untick everything. Nothing was removed."
-                onClicked: root.tickAll(false)
+            WrappingRow {
+                id: selectButtons
+                Layout.fillWidth: !introRow.fits
+                Layout.preferredWidth: oneLineWidth
+                Button {
+                    objectName: "selectAllButton"
+                    text: "Select All"
+                    enabled: root.canTick && !root.cleanupController.busy && root.stagedCount < root.tickableCount
+                    HoverHandler { id: selectAllHover }
+                    ToolTip.visible: selectAllHover.hovered
+                    ToolTip.delay: 400
+                    ToolTip.text: "Tick everything on this page. Free Up Space removes it, after asking."
+                    onClicked: root.tickAll(true)
+                }
+                Button {
+                    objectName: "selectNoneButton"
+                    text: "Select None"
+                    enabled: root.canTick && root.stagedCount > 0
+                    HoverHandler { id: selectNoneHover }
+                    ToolTip.visible: selectNoneHover.hovered
+                    ToolTip.delay: 400
+                    ToolTip.text: "Untick everything. Nothing was removed."
+                    onClicked: root.tickAll(false)
+                }
             }
         }
 
-        RowLayout {
+        // The total and what is selected go below the count where the three
+        // don't fit beside each other (#616).
+        GridLayout {
+            id: pendingRow
+            objectName: "pendingRow"
+            readonly property bool fits: root.columnWidth >= pendingCount.implicitWidth + pendingTotal.implicitWidth
+                + pendingSelected.implicitWidth + 3 * columnSpacing
             Layout.fillWidth: true
-            spacing: 12
+            columns: fits ? 4 : 2
+            columnSpacing: Theme.rowSpacing
+            rowSpacing: 0
             Label {
+                id: pendingCount
                 textFormat: Text.PlainText
                 objectName: "pendingCountLabel"
+                Layout.columnSpan: pendingRow.fits ? 1 : 2
+                Layout.fillWidth: !pendingRow.fits
+                wrapMode: Text.WordWrap
                 text: root.plural(pendingListView.count, "file from earlier cleanups is orphaned but still on disk",
                                   "files from earlier cleanups are orphaned but still on disk")
                 font.bold: true
             }
             Label {
+                id: pendingTotal
                 textFormat: Text.PlainText
+                objectName: "pendingTotalLabel"
+                Layout.alignment: Qt.AlignTop
                 visible: pendingListView.count > 0
                 text: "(" + root.cleanupController.totalPendingBytesHuman + " total)"
                 color: Theme.textMuted
             }
-            Item { Layout.fillWidth: true }
+            Item {
+                visible: pendingRow.fits
+                Layout.fillWidth: true
+            }
             Label {
+                id: pendingSelected
                 textFormat: Text.PlainText
                 objectName: "pendingSelectedLabel"
+                Layout.fillWidth: !pendingRow.fits
+                Layout.alignment: Qt.AlignTop
+                wrapMode: Text.WordWrap
                 visible: root.cleanupController.pendingDeletionsIncludedCount > 0
                 text: root.cleanupController.pendingDeletionsIncludedCount + " selected ("
                     + root.cleanupController.includedPendingBytesHuman + ")"
@@ -345,24 +382,26 @@ Page {
             }
         }
 
-        RowLayout {
+        WrappingRow {
+            id: staleBackupRow
             Layout.fillWidth: true
             Layout.topMargin: 8
-            spacing: 12
             Label {
                 textFormat: Text.PlainText
                 objectName: "staleBackupCountLabel"
+                width: Math.min(implicitWidth, staleBackupRow.width)
+                wrapMode: Text.WordWrap
                 text: root.plural(root.cleanupController.staleBackupCount, "backup from earlier saves is no longer needed",
                                   "backups from earlier saves are no longer needed")
                 font.bold: true
             }
             Label {
                 textFormat: Text.PlainText
+                objectName: "staleBackupTotalLabel"
                 visible: root.cleanupController.staleBackupCount > 0
                 text: "(" + root.cleanupController.staleBackupBytesHuman + " total)"
                 color: Theme.textMuted
             }
-            Item { Layout.fillWidth: true }
         }
         Label {
             textFormat: Text.PlainText
