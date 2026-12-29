@@ -387,6 +387,9 @@ fs::path stickKeptRekordboxAnalysisDir(const fs::path &stickRoot);
 // empty playlist; this is Seabass's own side store, never the Engine
 // database (#360).
 fs::path stickEngineFolderMarksDir(const fs::path &stickRoot);
+// <stick>/Seabass/engine-my-tags.tsv -- which Engine playlists are
+// rekordbox's My Tags (#369, local/engine_tag_marks.hpp).
+fs::path stickEngineMyTags(const fs::path &stickRoot);
 // Where the DJ first put every cue Seabass moved (#192,
 // local/cue_origins_file.hpp): one small file per audio file.
 fs::path stickCueOriginsDir(const fs::path &stickRoot);

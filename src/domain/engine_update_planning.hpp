@@ -677,6 +677,10 @@ struct EnginePlaylistInfo
     // playlist: its side store's mark (engineMarkedFolderIds) says folder,
     // where no child does yet (#360).
     bool hasChildren = false;
+    // One of rekordbox's My Tags (#369, domain::tagListsToHide()): not a
+    // playlist of the DJ's, so nothing that plans, compares or exports
+    // playlists takes it. A track's memberships never name one.
+    bool myTags = false;
 };
 
 struct EngineUpdateInput

@@ -3250,6 +3250,9 @@ PlaylistPathsRead playlistPathsIn(const std::string &catalog, const std::string 
                                            [](const auto &n) { return static_cast<std::int64_t>(n.sequenceNo); })));
         } else if (catalog == "engine") {
             for (const auto &info : infrastructure::engine::listEnginePlaylistsInPlayerOrder(path)) {
+                if (info.myTags) {
+                    continue;  // not a playlist of the DJ's (#369)
+                }
                 if (!info.folder) {
                     read.paths.push_back(info.path);
                 }

@@ -294,8 +294,10 @@ struct EnginePlaylistRowInfo
 std::map<std::int64_t, EnginePlaylistRowInfo> enginePlaylistRowsInfoById(const std::string &databaseRoot,
                                                                           const std::vector<std::int64_t> &ids);
 
-// The ids of every track some playlist in the library holds.
-std::vector<std::int64_t> engineTracksInAnyPlaylist(const std::string &engineLibraryPath);
+// The ids of every track some playlist in the library holds, those of
+// `except` not counted (the My Tags, #369: engineTagLists()).
+std::vector<std::int64_t> engineTracksInAnyPlaylist(const std::string &engineLibraryPath,
+                                                    const std::set<std::int64_t> &except = {});
 
 // Removes the tracks with these ids from the library (rows only; the
 // files are the caller's), each with every row that names it, through
@@ -305,7 +307,9 @@ std::vector<std::int64_t> engineTracksInAnyPlaylist(const std::string &engineLib
 // rule for every caller; removeEngineTrackRows is the removal without it.
 // An id with no track is skipped. Returns how many were removed; throws
 // when the database cannot be written.
-int removeEngineTracks(const std::string &engineLibraryPath, const std::vector<std::int64_t> &trackIds);
+// `except` as in engineTracksInAnyPlaylist(): the track goes out of those.
+int removeEngineTracks(const std::string &engineLibraryPath, const std::vector<std::int64_t> &trackIds,
+                       const std::set<std::int64_t> &except = {});
 
 // Deletes the playlist with this id with every playlist below it, from the library at `engineLibraryPath` (a write root). Each
 // playlist's entries are cleared first: m.db only cascades them with
@@ -578,6 +582,19 @@ std::optional<std::vector<EngineSibling>> engineChildrenInOrder(const std::strin
 // touched. False, writing nothing, when the order is that already.
 bool reorderEnginePlaylistSiblings(const std::string &engineLibraryPath, std::int64_t parentId,
                                    const std::vector<std::int64_t> &orderedIds);
+
+// Makes each playlist hold exactly these tracks, each once, in this order,
+// all of them in one transaction (a tag may have thousands, #369). An entry
+// whose track stays keeps its row; a new one carries the track's origin uuid
+// as addToEnginePlaylistById()'s does. Each list must read back as asked.
+// Refuses an id that is no playlist, a track that is not there and a chain
+// that does not walk. Returns how many playlists changed.
+struct EnginePlaylistTracks
+{
+    std::int64_t playlistId = 0;
+    std::vector<std::int64_t> tracks;
+};
+int setEnginePlaylistTracks(const std::string &engineLibraryPath, const std::vector<EnginePlaylistTracks> &lists);
 
 // Test hook: called after each step of reorderEnginePlaylistSiblings's
 // relink, before its commit, with the step's number from 1. A throw from

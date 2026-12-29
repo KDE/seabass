@@ -1,0 +1,77 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#pragma once
+
+#include <cstdint>
+#include <map>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "domain/engine_tag_tree.hpp"
+#include "domain/recorded_my_tags.hpp"
+
+// rekordbox's My Tags in an Engine library, as playlists (#369,
+// domain/engine_tag_tree.hpp): which they are, and writing them.
+namespace seabass::infrastructure::engine
+{
+
+struct EngineTagLists
+{
+    std::vector<domain::EngineTagList> lists;
+    // Of these, the ones to leave out of a listing (domain::tagListsToHide()).
+    std::set<std::int64_t> hidden;
+
+    std::set<std::int64_t> ids() const;
+};
+
+// The tags' playlists in the library of the stick at `engineLibraryPath`, by
+// the stick's marks, the rows read from the library at `databaseRoot`: that
+// same folder, a read copy of it or a save's scratch copy. For reading: marks
+// or rows that do not read are none, and then the playlists are the DJ's like
+// any other. Never throws. Opens nothing on a stick without marks.
+EngineTagLists engineTagLists(const std::string &engineLibraryPath, const std::string &databaseRoot);
+
+// The same for a save, which must not take marks it cannot read for none:
+// from `marks`, read by the caller. Throws when the rows do not read.
+// `libraryUuid`: set to the library's own.
+std::vector<domain::EngineTagList> engineTagListsNow(const domain::EngineTagMarks &marks, const std::string &databaseRoot,
+                                                     std::string *libraryUuid);
+
+struct EngineTagTreeWritten
+{
+    // Every playlist of the tree after the edits, for the marks.
+    std::vector<domain::EngineTagList> lists;
+    // How many playlists were made, renamed, moved or deleted.
+    int changed = 0;
+    // What was done otherwise than asked, and why, for the save log.
+    std::vector<std::string> notes;
+};
+
+// Does `edits` to the tree `lists` (engineTagListsNow()) in the library at
+// `databaseRoot`, a save's write root. No other playlist is written, whatever
+// its name: where one has the title the tree wants, the tree's takes another
+// ("My Tags (rekordbox tags)", "House (rekordbox tag)"). A playlist a smart
+// playlist is filed under keeps its title and its place (Engine files those by
+// the path), and is the renamed tag's all the same. Throws as the writers in
+// engine_playlists.hpp do; the save then goes back whole.
+EngineTagTreeWritten writeEngineTagTree(const std::string &databaseRoot, std::vector<domain::EngineTagList> lists,
+                                        const domain::EngineTagTreeEdits &edits);
+
+using EngineTagMember = std::pair<domain::MyTagName, std::int64_t>;  // the tag, and Track.id
+
+// Puts tracks into tags' playlists and takes them out, in one transaction.
+// The other tracks in them, the player's own too, stay in their order;
+// `placeOf` as in domain::tagListOrder(). Returns the tags whose playlist
+// changed. An add to a tag without a playlist throws; a remove from one is
+// nothing to do.
+std::set<domain::MyTagName> writeEngineTagMembers(const std::string &databaseRoot,
+                                                  const std::vector<domain::EngineTagList> &lists,
+                                                  const std::vector<EngineTagMember> &add,
+                                                  const std::vector<EngineTagMember> &remove,
+                                                  const std::map<std::int64_t, std::int64_t> &placeOf);
+
+}  // namespace seabass::infrastructure::engine

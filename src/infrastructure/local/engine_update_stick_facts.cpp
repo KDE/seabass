@@ -5,6 +5,7 @@
 #include "infrastructure/local/engine_update_stick_facts.hpp"
 
 #include <stdexcept>
+#include <vector>
 
 #include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
@@ -43,6 +44,8 @@ application::EngineUpdateStickFacts readEngineUpdateStickFacts(const std::string
     // A damaged playlist entry throws domain::CatalogDamaged (#508).
     facts.rekordboxPlaylists = rekordbox::rekordboxPlaylistTree(pioneerRoot);
     facts.enginePlaylists = engine::listEnginePlaylists(engineLibraryPath);
+    // The My Tags are not planned as playlists (#369).
+    std::erase_if(facts.enginePlaylists, [](const domain::EnginePlaylistInfo &list) { return list.myTags; });
     facts.enginePdbImportKey = engine::readEnginePdbImportKeys(engineLibraryPath);
 
     std::string error;

@@ -596,6 +596,7 @@ add_library(seabass_core STATIC
     src/domain/duplicate_cue_consolidation.cpp
     src/domain/duplicate_cue_shift.cpp
     src/domain/my_tags.cpp
+    src/domain/engine_tag_tree.cpp
     src/domain/filesystem_compatibility.cpp
     src/domain/fuzzy_matcher.cpp
     src/domain/clustered_cue.cpp
@@ -692,6 +693,7 @@ add_library(seabass_core STATIC
     src/infrastructure/engine/libdjinterop_engine_cue_writer.cpp
     src/infrastructure/engine/engine_blob_check.cpp
     src/infrastructure/engine/engine_playlists.cpp
+    src/infrastructure/engine/engine_tag_tree.cpp
     src/infrastructure/engine/engine_track_rows.cpp
     src/infrastructure/engine/libdjinterop_engine_cleanup_writer.cpp
     src/infrastructure/engine/libdjinterop_engine_anonymizer.cpp
@@ -724,6 +726,7 @@ add_library(seabass_core STATIC
     src/infrastructure/local/kept_engine_analysis_file.cpp
     src/infrastructure/local/kept_rekordbox_analysis_file.cpp
     src/infrastructure/local/engine_folder_marks.cpp
+    src/infrastructure/local/engine_tag_marks.cpp
     src/infrastructure/local/cue_origins_file.cpp
     src/infrastructure/local/cue_origins_record.cpp
     src/infrastructure/paths/seabass_paths.cpp
@@ -901,6 +904,7 @@ add_library(seabass_core_testing STATIC
     src/domain/duplicate_cue_consolidation.cpp
     src/domain/duplicate_cue_shift.cpp
     src/domain/my_tags.cpp
+    src/domain/engine_tag_tree.cpp
     src/domain/clustered_cue.cpp
     src/domain/junk_cue.cpp
     src/domain/local_restore.cpp
@@ -961,6 +965,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/engine/libdjinterop_engine_cue_writer.cpp
     src/infrastructure/engine/engine_blob_check.cpp
     src/infrastructure/engine/engine_playlists.cpp
+    src/infrastructure/engine/engine_tag_tree.cpp
     src/infrastructure/engine/engine_track_rows.cpp
     src/infrastructure/engine/engine_artwork.cpp
     src/infrastructure/engine/engine_import_state.cpp
@@ -993,6 +998,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/local/kept_engine_analysis_file.cpp
     src/infrastructure/local/kept_rekordbox_analysis_file.cpp
     src/infrastructure/local/engine_folder_marks.cpp
+    src/infrastructure/local/engine_tag_marks.cpp
     src/infrastructure/local/cue_origins_file.cpp
     src/infrastructure/local/cue_origins_record.cpp
     src/infrastructure/long_paths.cpp
@@ -1747,6 +1753,8 @@ if(SEABASS_GUI AND Qt6_FOUND)
         src/gui/edit/changes/remove_engine_track_change.cpp
         src/gui/edit/changes/engine_playlist_changes.hpp
         src/gui/edit/changes/engine_playlist_changes.cpp
+        src/gui/edit/changes/engine_tag_tree_change.hpp
+        src/gui/edit/changes/engine_tag_tree_change.cpp
         src/gui/edit/changes/engine_membership_change.hpp
         src/gui/edit/changes/engine_membership_change.cpp
         src/gui/edit/changes/playlist_edit_changes.cpp
@@ -3135,6 +3143,14 @@ target_link_libraries(engine_playlists_test PRIVATE seabass_core SQLite::SQLite3
 add_test(NAME engine_playlists_test COMMAND engine_playlists_test
     ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
 set_tests_properties(engine_playlists_test PROPERTIES LABELS "integration")
+
+# rekordbox's My Tags as marked playlists in Engine (#369).
+add_executable(engine_tag_tree_test tests/engine_tag_tree_test.cpp)
+target_include_directories(engine_tag_tree_test PRIVATE src)
+target_link_libraries(engine_tag_tree_test PRIVATE seabass_core SQLite::SQLite3)
+add_test(NAME engine_tag_tree_test COMMAND engine_tag_tree_test
+    ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+set_tests_properties(engine_tag_tree_test PROPERTIES LABELS "integration")
 
 # The Linux formatter only builds into seabass_core on Linux, but the value
 # this pins is one a second operating system has to agree with -- that is the
@@ -7682,6 +7698,14 @@ endif()
     add_test(NAME engine_playlist_changes_test COMMAND engine_playlist_changes_test
         ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
     set_tests_properties(engine_playlist_changes_test PROPERTIES LABELS "integration"
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
+
+    add_executable(engine_tag_tree_change_test tests/engine_tag_tree_change_test.cpp)
+    target_include_directories(engine_tag_tree_change_test PRIVATE src tests)
+    target_link_libraries(engine_tag_tree_change_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop SQLite::SQLite3)
+    add_test(NAME engine_tag_tree_change_test COMMAND engine_tag_tree_change_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+    set_tests_properties(engine_tag_tree_change_test PROPERTIES LABELS "integration"
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 
     # A save's own reads of the library it writes see what it wrote, with

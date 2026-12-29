@@ -1021,6 +1021,11 @@ fs::path stickEngineFolderMarksDir(const fs::path &stickRoot)
     return stickDir(stickRoot) / "engine-folders";
 }
 
+fs::path stickEngineMyTags(const fs::path &stickRoot)
+{
+    return stickDir(stickRoot) / "engine-my-tags.tsv";
+}
+
 fs::path stickCueOriginsDir(const fs::path &stickRoot)
 {
     return stickDir(stickRoot) / "cue-origins";

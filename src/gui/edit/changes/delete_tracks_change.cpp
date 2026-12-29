@@ -29,6 +29,7 @@
 #include "gui/library_catalog_cache.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/engine/engine_tag_tree.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/paths/twin_names.hpp"
@@ -485,11 +486,15 @@ ChangeOutcome DeleteTracksChange::deleteTogether(SaveContext &ctx, const std::ve
         }
         FormatWriteSession *engineSession = nullptr;
         std::set<std::int64_t> engineListed;
+        // A tag is no playlist (#369): a track only the My Tags hold is in none.
+        std::set<std::int64_t> engineTags;
         if (anyHas("engine")) {
             engineSession = &sharedFormatWriteSession(ctx, "engine", engine, static_cast<int>(entries), Label);
             // Only the other two callers ask who is in a playlist.
             if (!m_playlistsNamed) {
-                for (const std::int64_t id : infrastructure::engine::engineTracksInAnyPlaylist(engineSession->writeRoot())) {
+                engineTags = infrastructure::engine::engineTagLists(engine, engineSession->writeRoot()).ids();
+                for (const std::int64_t id :
+                     infrastructure::engine::engineTracksInAnyPlaylist(engineSession->writeRoot(), engineTags)) {
                     engineListed.insert(id);
                 }
             }
@@ -805,7 +810,7 @@ ChangeOutcome DeleteTracksChange::deleteTogether(SaveContext &ctx, const std::ve
                     throw std::runtime_error("engine: could not remove the tracks: " + error);
                 }
             } else {
-                removed = infrastructure::engine::removeEngineTracks(engineSession->writeRoot(), leaving);
+                removed = infrastructure::engine::removeEngineTracks(engineSession->writeRoot(), leaving, engineTags);
             }
             if (removed != static_cast<int>(leaving.size())) {
                 return ChangeOutcome::failure(QStringLiteral("Engine did not remove every track it was asked to"));

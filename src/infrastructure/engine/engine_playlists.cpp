@@ -4,6 +4,7 @@
 
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/engine_open_for_reading.hpp"
+#include "infrastructure/engine/engine_tag_tree.hpp"
 #include "infrastructure/database_read_copy.hpp"
 
 #include <algorithm>
@@ -835,7 +836,9 @@ std::vector<domain::EnginePlaylistInfo> listEnginePlaylists(const std::string &e
     const std::string stickRoot = paths::stickRootForCatalogPath(engineLibraryPath);
     const std::set<std::int64_t> marked = markedFolderIds(raw, flat, stickRoot, uuid);
     sqlite3_close(raw);
+    const std::set<std::int64_t> tagLists = engineTagLists(engineLibraryPath, read.rootUtf8()).hidden;
     for (auto &info : out) {
+        info.myTags = tagLists.contains(info.id);
         info.hasChildren = info.folder;
         if (!info.folder && marked.count(info.id) > 0) {
             info.folder = true;
@@ -1001,7 +1004,9 @@ std::vector<domain::EnginePlaylistInfo> listEnginePlaylistsInPlayerOrder(const s
     const std::string uuid = libraryUuidOf(raw);
     const std::set<std::int64_t> marked = markedFolderIds(raw, flat, stickRoot, uuid);
     sqlite3_close(raw);
+    const std::set<std::int64_t> tagLists = engineTagLists(engineLibraryPath, read.rootUtf8()).hidden;
     for (auto &info : out) {
+        info.myTags = tagLists.contains(info.id);
         if (!info.hasChildren && marked.count(info.id) > 0) {
             info.folder = true;
         }
@@ -1029,9 +1034,28 @@ void collectPlaylistTracks(const djinterop::playlist &pl, std::set<std::int64_t>
     }
 }
 
-std::set<std::int64_t> tracksInPlaylists(djinterop::database &db)
+// `except`: playlists that do not count, by id, which libdjinterop's own
+// playlists do not have.
+std::set<std::int64_t> tracksInPlaylists(djinterop::database &db, const std::string &engineLibraryPath,
+                                         const std::set<std::int64_t> &except)
 {
     std::set<std::int64_t> ids;
+    if (!except.empty()) {
+        ReadOnlyDb rows(pathToUtf8(pathFromUtf8(engineLibraryPath) / "Database2" / "m.db"));
+        const bool read = rows.each(
+            "SELECT e.listId, e.trackId FROM PlaylistEntity e JOIN Playlist p ON p.id = e.listId "
+            "JOIN Track t ON t.id = e.trackId;",
+            [](sqlite3_stmt *) {},
+            [&](sqlite3_stmt *row) {
+                if (!except.contains(sqlite3_column_int64(row, 0))) {
+                    ids.insert(sqlite3_column_int64(row, 1));
+                }
+            });
+        if (!read) {
+            throw std::runtime_error("engine: the playlists' tracks could not be read");
+        }
+        return ids;
+    }
     for (const auto &root : db.root_playlists()) {
         collectPlaylistTracks(root, ids);
     }
@@ -1040,21 +1064,23 @@ std::set<std::int64_t> tracksInPlaylists(djinterop::database &db)
 
 }  // namespace
 
-std::vector<std::int64_t> engineTracksInAnyPlaylist(const std::string &engineLibraryPath)
+std::vector<std::int64_t> engineTracksInAnyPlaylist(const std::string &engineLibraryPath,
+                                                    const std::set<std::int64_t> &except)
 {
     requireLookableDatabase(engineLibraryPath);
     auto db = djinterop::engine::load_database(engineLibraryPath);
-    const auto ids = tracksInPlaylists(db);
+    const auto ids = tracksInPlaylists(db, engineLibraryPath, except);
     return {ids.begin(), ids.end()};
 }
 
-int removeEngineTracks(const std::string &engineLibraryPath, const std::vector<std::int64_t> &trackIds)
+int removeEngineTracks(const std::string &engineLibraryPath, const std::vector<std::int64_t> &trackIds,
+                       const std::set<std::int64_t> &except)
 {
     std::vector<std::int64_t> present;
     {
         requireLookableDatabase(engineLibraryPath);
         auto db = djinterop::engine::load_database(engineLibraryPath);
-        const auto listed = tracksInPlaylists(db);
+        const auto listed = tracksInPlaylists(db, engineLibraryPath, except);
         // Every id checked before anything is written: Delete Tracks
         // leaves a listed track alone, and this guard backs that rule even
         // for a caller that did not apply it. removeEngineTrackRows itself
@@ -2753,6 +2779,80 @@ RepointedPlaylistEntries repointUnresolvedPlaylistEntries(const std::string &eng
     }
     db.commit();
     return done;
+}
+
+int setEnginePlaylistTracks(const std::string &engineLibraryPath, const std::vector<EnginePlaylistTracks> &lists)
+{
+    if (lists.empty()) {
+        return 0;
+    }
+    PlaylistWriter db(engineLibraryPath);
+    const PlaylistTree tree = readPlaylistTree(db);
+    int changed = 0;
+    for (const EnginePlaylistTracks &list : lists) {
+        const std::string playlistPath = spelledPathOfId(tree, list.playlistId);
+        const auto before = listEntries(db, list.playlistId);
+        if (!listInOrder(before)) {
+            throw std::runtime_error("engine: the entries of \"" + playlistPath
+                                     + "\" do not form one chain; refusing to write it");
+        }
+        const std::set<std::int64_t> wanted(list.tracks.begin(), list.tracks.end());
+        if (wanted.size() != list.tracks.size()) {
+            throw std::runtime_error("engine: a track is asked for twice in \"" + playlistPath + "\"");
+        }
+        bool wrote = false;
+        std::set<std::int64_t> held;
+        for (const auto &[id, entry] : before) {
+            if (wanted.contains(entry.trackId)) {
+                held.insert(entry.trackId);
+                continue;
+            }
+            db.run("DELETE FROM PlaylistEntity WHERE id = ?;", {id});
+            wrote = true;
+        }
+        for (const std::int64_t trackId : list.tracks) {
+            if (held.contains(trackId)) {
+                continue;
+            }
+            bool trackExists = false;
+            db.run("SELECT 1 FROM Track WHERE id = ?;", {trackId}, [&](sqlite3_stmt *) { trackExists = true; });
+            if (!trackExists) {
+                throw std::runtime_error("engine: no track id=" + std::to_string(trackId));
+            }
+            db.run("INSERT INTO PlaylistEntity (listId, trackId, databaseUuid, nextEntityId, membershipReference) "
+                   "VALUES (?, ?, ?, 0, 0);",
+                   {list.playlistId, trackId, entityUuidFor(db, trackId)});
+            wrote = true;
+        }
+        // The chain in the order asked. m.db may hold a track once per
+        // databaseUuid: all its entries follow each other.
+        const auto entries = listEntries(db, list.playlistId);
+        std::map<std::int64_t, std::vector<std::int64_t>> entriesOf;
+        for (const auto &[id, entry] : entries) {
+            entriesOf[entry.trackId].push_back(id);
+        }
+        std::vector<std::int64_t> order;
+        std::vector<std::int64_t> expected;
+        for (const std::int64_t trackId : list.tracks) {
+            for (const std::int64_t id : entriesOf[trackId]) {
+                order.push_back(id);
+                expected.push_back(trackId);
+            }
+        }
+        for (std::size_t i = 0; i < order.size(); ++i) {
+            const std::int64_t next = i + 1 < order.size() ? order[i + 1] : 0;
+            if (entries.at(order[i]).next != next) {
+                db.run("UPDATE PlaylistEntity SET nextEntityId = ? WHERE id = ?;", {next, order[i]});
+                wrote = true;
+            }
+        }
+        if (listInOrder(listEntries(db, list.playlistId)) != expected) {
+            throw std::runtime_error("engine: \"" + playlistPath + "\" does not read back with the tracks asked for");
+        }
+        changed += wrote ? 1 : 0;
+    }
+    db.commit();
+    return changed;
 }
 
 }  // namespace seabass::infrastructure::engine
