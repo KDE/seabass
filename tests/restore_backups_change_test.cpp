@@ -2244,6 +2244,82 @@ int main()
     }
     std::cout << "case 29 (a file that goes bad while the undo puts files back: it goes on and says so apart) OK\n";
 
+    // 30. Another program writes the library right after the undo put m.db
+    //     back: the log beside it, or m.db itself. The undo stops with that
+    //     left as it is, and the other library goes back (#584). A log with
+    //     nothing in it, as a program that only reads leaves one, goes.
+    {
+        enum class When { BeforeTheLook, AtTheWal, AtTheJournal };
+        const std::string hot("\xd9\xd5\x05\xf9\x20\xa1\x63\xd7 theirs");
+        struct Write {
+            const char *suffix;
+            When when;
+            std::string text;
+        };
+        bool wentOver = false;
+        for (const Write &theirs : {Write{"-wal", When::BeforeTheLook, "their log"}, Write{"-journal", When::BeforeTheLook, hot},
+                                    Write{"", When::BeforeTheLook, "db-theirs"}, Write{"-wal", When::AtTheWal, "their log"},
+                                    Write{"-journal", When::AtTheWal, hot}, Write{"-journal", When::AtTheJournal, hot},
+                                    Write{"-wal", When::BeforeTheLook, ""}, Write{"-journal", When::BeforeTheLook, std::string(512, '\0')}}) {
+            const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_log_after");
+            const SavedStick saved(scratch.path);
+            const fs::path db = scratch.path / "Engine Library" / "Database2" / "m.db";
+            const fs::path file = pathFromUtf8(seabass::pathToUtf8(db) + theirs.suffix);
+            const fs::path backupDir = scratch.path / "Seabass" / "backups";
+            write(db, "db-before");
+            const std::string id = FilesystemBackupStore(seabass::pathToUtf8(backupDir)).backup({seabass::pathToUtf8(db)}, "engine-save").id;
+            write(db, "db-after!");
+            for (const fs::path &one : {db, saved.pdb}) {
+                fs::last_write_time(one, fs::file_time_type::clock::now() - std::chrono::minutes(1));
+            }
+            bool written = false;
+            const auto writeOnce = [&] {
+                if (!std::exchange(written, true)) {
+                    write(file, theirs.text);
+                }
+            };
+            if (theirs.when == When::BeforeTheLook) {
+                seabass::infrastructure::fileTimeHooksForTesting() = {[&](const fs::path &asked, fs::file_time_type real) {
+                    if (!written && asked.filename() == "m.db" && read(db) == "db-before") {
+                        writeOnce();
+                        return theirs.suffix[0] == '\0' ? seabass::infrastructure::lastWriteTime(db) : real;
+                    }
+                    return real;
+                }, {}};
+            }
+            FilesystemBackupStore::setBeforeRemovalForTesting([&](const std::string &target) {
+                if (theirs.when != When::BeforeTheLook && target.ends_with(theirs.when == When::AtTheWal ? "m.db-wal" : "m.db-journal")) {
+                    writeOnce();
+                }
+            });
+            // The newest first: export.pdb, then m.db.
+            const SaveLoopResult result =
+                runUndo(saved.pioneer, {{seabass::gui::pathToQString(backupDir), QString::fromStdString(id)},
+                                        {seabass::gui::pathToQString(backupDir), QString::fromStdString(saved.pdbRecord)}});
+            FilesystemBackupStore::setBeforeRemovalForTesting(nullptr);
+            seabass::infrastructure::fileTimeHooksForTesting() = {};
+            const bool nothingInIt = !seabass::infrastructure::sidecarHasContent(file) && theirs.suffix[0] != '\0' && theirs.text != "their log"
+                && theirs.text != hot;
+            const std::string what = "case 30, " + (theirs.suffix[0] == '\0' ? std::string("m.db") : "m.db" + std::string(theirs.suffix))
+                + (theirs.when == When::BeforeTheLook ? " before the look" : theirs.when == When::AtTheWal ? " as the -wal goes" : " as the -journal goes")
+                + (nothingInIt ? ", nothing in it" : "");
+            const bool asMeant = nothingInIt
+                ? result.error.isEmpty() && !fs::exists(file) && read(db) == "db-before" && read(saved.pdb) == "pdb-before"
+                : fs::exists(file) && read(file) == theirs.text && read(saved.pdb) == "pdb-after"
+                    && result.error.contains(QStringLiteral("the Engine library could not be put back: another program changed it"));
+            if (!written || !asMeant) {
+                std::cerr << "FAILED: " << what << ": written " << written << ", there " << fs::exists(file) << ", m.db \"" << read(db)
+                          << "\", export.pdb \"" << read(saved.pdb) << "\": " << result.error.toStdString() << std::endl;
+                wentOver = true;
+                continue;
+            }
+            std::cout << what << " OK\n";
+        }
+        if (wentOver) {
+            return 1;
+        }
+    }
+    std::cout << "case 30 (a library written right after the undo put it back) OK\n";
     // 32. The stick does not take the undo's own note. After a save that
     //     finished no note names its backups: nothing is changed, as an undo
     //     cut off would not be offered again. After a cut-off save the note
