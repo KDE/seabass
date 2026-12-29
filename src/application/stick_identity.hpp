@@ -171,6 +171,13 @@ struct StickIdentity
         return !filesystemUuid.empty() && !other.filesystemUuid.empty() && filesystemUuid != other.filesystemUuid;
     }
 
+    // Whether it has a number to be told apart by: a volume number, a USB
+    // serial, or a folder's path.
+    bool hasNumber() const
+    {
+        return !explicitLibraryId.empty() || !filesystemUuid.empty() || !hardwareSerial.empty();
+    }
+
     // Whether the two can't be told to be one stick or two: a number is
     // known, but none that both have. Before something is deleted, that is
     // no better than another stick. Two without any number are not in
