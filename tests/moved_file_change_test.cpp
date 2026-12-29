@@ -1657,6 +1657,7 @@ int main(int argc, char **argv)
             auto [f, finding] = setUp("seabass_moved_file_20a", file, oldDat);
             const fs::path ext = f->stick / pathFromUtf8(oldDat.substr(1, oldDat.size() - 4) + "EXT");
             assert(fs::exists(ext) && "the set has an .EXT");
+            testing::ownAnalysisFile(ext);  // not the fixture's, which it is a link to
             std::ofstream(ext, std::ios::binary | std::ios::trunc).flush();
             auto change = std::make_shared<RelinkMovedFileChange>(pathToQString(f->pioneer), pathToQString(f->engine), finding,
                                                                   finding.candidates[0].file);
