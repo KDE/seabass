@@ -1496,6 +1496,160 @@ void testUntaggedMovedTrackRemoval()
     std::cout << "untagged moved track: its removal is not ticked OK\n";
 }
 
+// A stick without a record, and a save of one ticked row with the rest left
+// as the page listed it, nothing answered and nothing unticked: the rest is
+// offered again, a question as a question (#570). Also after another save.
+void testLeftOpenWithoutARecord()
+{
+    int failed = 0;
+    const std::string Same = "Music/Same.mp3";
+    const std::string Also = "Music/Also.mp3";
+    const std::string Third = "Music/Third.mp3";
+    // Same in both, New only in rekordbox: New is the one ticked.
+    const auto world = [&] {
+        World w;
+        w.rekordbox = {rb("1", Same), rb("9", "Music/New.mp3")};
+        w.engine = {en("e1", Same)};
+        w.rekordbox[0].bpm = 120.0;
+        w.engine[0].bpm = 120.0;
+        w.importKey = {{"e1", 14204}};
+        return w;
+    };
+    // The three tracks in both, in a playlist of each library, in this order.
+    const auto listed = [&](const std::string &rekordboxName, const std::vector<std::string> &inRekordbox,
+                            const std::string &engineName, const std::vector<std::string> &inEngine) {
+        World w = world();
+        w.rekordbox.push_back(rb("2", Also));
+        w.rekordbox.push_back(rb("3", Third));
+        w.engine.push_back(en("e2", Also));
+        w.engine.push_back(en("e3", Third));
+        w.importKey["e2"] = 14204;
+        w.importKey["e3"] = 14204;
+        w.rekordboxPlaylists = {{rekordboxName, false, 1}};
+        if (!engineName.empty()) {
+            w.enginePlaylists = {{engineName, false, 1}};
+        }
+        const auto put = [](std::vector<Track> &tracks, const std::string &name, const std::vector<std::string> &files) {
+            for (std::size_t i = 0; i < files.size(); ++i) {
+                byKey(tracks, lowerKey(files[i]))->playlists = {{name, static_cast<int>(i)}};
+            }
+        };
+        put(w.rekordbox, rekordboxName, inRekordbox);
+        put(w.engine, engineName, inEngine);
+        return w;
+    };
+
+    std::vector<std::pair<std::string, World>> cases;
+    const auto add = [&](const std::string &what, World w) { cases.emplace_back(what, std::move(w)); };
+    {
+        World w = world();
+        w.rekordbox.push_back(rb("2", Also));
+        add("a new track", std::move(w));
+    }
+    {
+        World w = world();
+        w.engine.push_back(en("e2", Also));
+        w.importKey["e2"] = 14204;
+        add("a track Engine imported and rekordbox no longer lists", std::move(w));
+    }
+    {
+        World w = world();
+        w.rekordbox[0].rating = 3;
+        add("a rating Engine lacks", w);
+        w.engine[0].rating = 5;
+        add("two ratings", std::move(w));
+    }
+    {
+        World w = world();
+        w.rekordbox[0].comment = "from rekordbox";
+        add("a comment Engine lacks", w);
+        w.engine[0].comment = "from Engine";
+        add("two comments", std::move(w));
+    }
+    {
+        World w = world();
+        w.rekordbox[0].cues = {hot(1, 5000)};
+        add("a hot cue Engine lacks", w);
+        w.engine[0].cues = {hot(1, 40000)};
+        add("two hot cues on one pad", std::move(w));
+    }
+    add("a new playlist", listed("P", {Same, Also}, "", {}));
+    add("a track only rekordbox has in the playlist", listed("P", {Same, Also}, "P", {Same}));
+    add("a track only Engine has in the playlist", listed("P", {Same}, "P", {Same, Also}));
+    add("two orders", listed("P", {Third, Same, Also}, "P", {Same, Also, Third}));
+    add("a playlist that may be renamed", listed("New name", {Same, Also, Third}, "Old name", {Same, Also, Third}));
+
+    const std::string newKey = trackItemKey("music/new.mp3");
+    // What the page asks or offers, by key: true for a question.
+    const auto openRows = [&](const EngineUpdateProposal &p) {
+        std::map<std::string, bool> open;
+        std::set<std::string> kept;
+        for (const auto &row : p.engineOwnKept) {
+            kept.insert(row.header.key);
+        }
+        for (const auto &row : p.notAdded) {
+            kept.insert(row.header.key);
+        }
+        eachRow(p, [&](const EngineUpdateItemHeader &h) {
+            if (h.key != newKey && !kept.count(h.key)) {
+                open[h.key] = open[h.key] || h.conflict;
+            }
+        });
+        return open;
+    };
+    const auto text = [](const std::map<std::string, bool> &open) {
+        std::string out;
+        for (const auto &[key, asked] : open) {
+            out += " [" + key + (asked ? ", asked]" : ", offered]");
+        }
+        return out.empty() ? std::string(" nothing") : out;
+    };
+    for (auto &[what, w] : cases) {
+        EngineUpdateProposal p = plan(w, std::nullopt);
+        const auto before = openRows(p);
+        const bool newOffered = std::any_of(p.tracksToAdd.begin(), p.tracksToAdd.end(),
+                                            [&](const TrackToAdd &row) { return row.header.key == newKey; });
+        if (before.empty() || !newOffered) {
+            std::cerr << "FAIL left open without a record, " << what << ": the test's own stick lists" << text(before) << "\n";
+            ++failed;
+            continue;
+        }
+        std::optional<RekordboxBaseline> record;
+        for (const std::string save : {"the save", "another save"}) {
+            std::set<std::string> offered(p.declinedSuppressed.begin(), p.declinedSuppressed.end());
+            for (const auto &c : p.conflicts) {
+                offered.insert(c.heldWhileOpen.begin(), c.heldWhileOpen.end());
+            }
+            eachRow(p, [&](const EngineUpdateItemHeader &h) {
+                offered.insert(h.key);
+                for (const auto &item : h.cueItems) {
+                    offered.insert(item.key);
+                }
+            });
+            std::set<std::string> applied;
+            if (!record) {
+                applied.insert(newKey);
+                w.engine.push_back(en("e9", "Music/New.mp3"));
+                w.importKey["e9"] = 0;
+            }
+            const RekordboxBaseline *previous = record ? &*record : nullptr;
+            RekordboxBaseline next = nextBaseline(previous, w.rekordbox, w.rekordboxPlaylists, 15132, offered, applied, {},
+                                                  stickRelative, lowerKey);
+            settleItemOrigins(next, previous, applied, offered, nullptr);
+            record = std::move(next);
+            p = plan(w, record);
+            const auto after = openRows(p);
+            if (after != before) {
+                std::cerr << "FAIL left open without a record, " << what << ", after " << save << ": was" << text(before)
+                          << ", is" << text(after) << "\n";
+                ++failed;
+            }
+        }
+    }
+    assert(failed == 0);
+    std::cout << "a stick without a record: what a save leaves open is offered again (#570) OK\n";
+}
+
 void testSeabassAdditions()
 {
     const std::string unknownTrack =
@@ -8898,6 +9052,7 @@ int main()
     testSeabassReplacedCues();
     testSeabassReplacedCuesRound3();
     testUntaggedMovedTrackRemoval();
+    testLeftOpenWithoutARecord();
 
     std::cout << "engine_update_planning_test: all OK\n";
     return 0;
