@@ -250,6 +250,11 @@ public:
     // Whether such a place holds a file that is not this save's, or may not
     // be, as it could not be read.
     bool holdsAnothersFile(const std::string &path) const;
+    // `path`, backed up by this save, was found to be another program's by
+    // the time it was to be written, and stays as it is (#625): what it holds
+    // is not this save's, so Undo Last Save asks before it goes over it.
+    void noteFoundAnothers(const std::string &path);
+    bool wasFoundAnothers(const std::string &path) const;
     // Every file noted written, by normalizedPathKey, with its time as
     // it is now (asked at the end of the save, under its lock: a restore
     // puts a file's recorded time back after writing it).
@@ -1312,6 +1317,7 @@ private:
     };
     mutable std::map<std::string, ReadWhole> m_readWhole;  // by normalizedPathKey
     std::map<std::string, std::string> m_leftInPlace;  // leftInPlace(): key -> path
+    std::set<std::string> m_foundAnothers;  // noteFoundAnothers(), by normalizedPathKey
     void noteOnlyWhereFree(const std::vector<BackupTarget> &targets);
     // Whether the file at `path`, which is there, is one this save put there.
     // Always yes for a path not noted by noteOnlyWhereFree(). By size and

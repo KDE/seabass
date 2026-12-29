@@ -25,7 +25,8 @@
 //   commit    OneLibrary's scratch copy cannot be put on the stick: the file
 //             is never written
 //   changed   another export of the file is put there after the group is
-//             done: left as it is, and the save says so
+//             done: left as it is, the save says so, and Undo Last Save asks
+//             before it goes over it
 
 #include <QCoreApplication>
 #include <QString>
@@ -44,6 +45,7 @@
 #include <utility>
 #include <vector>
 
+#include "application/path_key.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "application/use_cases/collapse_catalog_rows.hpp"
@@ -63,6 +65,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "infrastructure/undo_fingerprint.hpp"
 #include "mytag_fixture.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
@@ -509,14 +512,37 @@ void changedCase()
     const fs::path other =
         pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "mytags" / "export3" / "PIONEER" / "rekordbox" / "exportExt.pdb";
     const std::string theirs = bytesOf(other);
+    const std::string before = bytesOf(stick.ext());
+    const std::string pdbBefore = bytesOf(stick.pioneer() / "rekordbox" / "export.pdb");
     // So there would be something to move in it.
     check(PdbRowWriter(pathToUtf8(other), PdbRowWriter::Format::ExportExt).taggedTracks().contains(2),
           "the other export has a tag on the removed copy's number");
-    check(theirs != bytesOf(stick.ext()), "it is another file");
+    check(theirs != before, "it is another file");
     const SaveLoopResult result = save(stick, {std::make_shared<AnotherExportComes>(stick, planOf(stick, "1", {"2"}), other)});
     check(result.error.isEmpty() && result.appliedIds.size() == 1, "the copy is removed");
     check(bytesOf(stick.ext()) == theirs, "exportExt.pdb is byte for byte the other export's");
     check(saysTagsStayed(result), "the save says so, once");
+
+    const std::string key = application::normalizedPathKey(pathToUtf8(stick.ext()));
+    check(result.changedDuringSave == std::set<std::string>{key}, "that file alone is not the save's to vouch for");
+    // As LibraryEditSession keeps them for Undo Last Save.
+    UndoFingerprints kept = result.afterFingerprints;
+    for (const std::string &changed : result.changedDuringSave) {
+        infrastructure::UndoFingerprint marked = infrastructure::undoFingerprintUnknown();
+        marked.changedSince = true;
+        marked.changedDuringSave = true;
+        kept.insert_or_assign(changed, marked);
+    }
+    const auto pdb = stick.pioneer() / "rekordbox" / "export.pdb";
+    const std::string pdbAfter = bytesOf(pdb);
+    const SaveLoopResult asked = save(stick, {std::make_shared<RestoreBackupsChange>(result.backups, kept)});
+    check(!asked.error.isEmpty() && asked.undoAsk.size() == 1 && asked.undoAsk.contains(key), "Undo Last Save asks about it");
+    check(bytesOf(stick.ext()) == theirs && bytesOf(pdb) == pdbAfter, "nothing is put back before the yes");
+    const auto yes = std::make_shared<RestoreBackupsChange>(result.backups, kept);
+    yes->allowOver(asked.undoAsk);
+    const SaveLoopResult undone = save(stick, {yes});
+    check(undone.error.isEmpty() && undone.undoAsk.empty(), "after the yes it goes through");
+    check(bytesOf(stick.ext()) == before && bytesOf(pdb) == pdbBefore, "both files are as before the save");
 }
 
 }  // namespace

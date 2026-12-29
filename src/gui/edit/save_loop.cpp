@@ -1644,8 +1644,9 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     }
     // Nor is a file another program put where a song of this save was to go
     // and did not (left out, cancelled): asked about too, not removed (#583).
+    // Nor one it was to write and found to be another's (#625).
     for (const std::string &file : result.recordFiles) {
-        if (ctx.holdsAnothersFile(file)) {
+        if (ctx.holdsAnothersFile(file) || ctx.wasFoundAnothers(file)) {
             result.changedDuringSave.insert(application::normalizedPathKey(file));
         }
     }

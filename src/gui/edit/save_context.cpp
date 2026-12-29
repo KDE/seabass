@@ -406,6 +406,16 @@ bool SaveContext::holdsAnothersFile(const std::string &path) const
     }
 }
 
+void SaveContext::noteFoundAnothers(const std::string &path)
+{
+    m_foundAnothers.insert(application::normalizedPathKey(path));
+}
+
+bool SaveContext::wasFoundAnothers(const std::string &path) const
+{
+    return m_foundAnothers.contains(application::normalizedPathKey(path));
+}
+
 QString SaveContext::leftInPlace(bool *plural) const
 {
     std::vector<std::string> files;

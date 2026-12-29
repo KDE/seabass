@@ -74,7 +74,8 @@ void moveLanded(SaveContext &ctx, TagLinkMoves &moves)
     if (!moves.backedUp) {
         return;  // no removed row has a tag
     }
-    const auto leaveToOthers = [&ctx] {
+    const auto leaveToOthers = [&ctx, &moves] {
+        ctx.noteFoundAnothers(moves.file);
         ctx.log().record("my tags: exportExt.pdb left as it is: another program changed it during the save");
         sayNotMoved(ctx, QStringLiteral("another program changed it during the save, so it was left as it is"));
     };
