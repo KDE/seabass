@@ -632,6 +632,60 @@ TestCase {
                "back already mounted, under the key it had before: it arrives");
     }
 
+    // A stick comes or goes right after a turn of the wheel, before the
+    // rail has moved (#601): the rail comes to rest, and the next click
+    // counts. It stayed "moving" for good, and that click only ended it.
+    function test_aStickRightAfterAWheelTurn_data() {
+        const stick = makeStick({label: "NEW", mountPoint: "/media/NEW", devicePath: "/dev/sdd1"});
+        return [{tag: "arrives", change: (model) => model.append(stick)},
+                {tag: "leaves", change: (model) => model.remove(2)}];
+    }
+    function test_aStickRightAfterAWheelTurn(data) {
+        const model = createTemporaryObject(listModelComponent, testCase);
+        for (const stick of threeSticks()) {
+            model.append(stick);
+        }
+        const rail = makeFrame(model, {height: 150}).rail;
+        const view = findChild(rail, "homeRailView");
+        const flow = findChild(rail, "railStick:/media/MAIN").parent;
+        const turn = () => mouseWheel(view, view.width / 2, view.height / 2, 0, -120);
+
+        // One turn with nothing coming or going: how far it goes.
+        turn();
+        tryCompare(view, "moving", false);
+        const way = view.contentY;
+        verify(way > 0, "the wheel scrolls the rail");
+        view.contentY = 0;
+        waitForRendering(rail);
+
+        const height = view.contentHeight;
+        turn();
+        compare(view.moving, true, "the turn has begun");
+        compare(view.contentY, 0, "and nothing has moved yet");
+        data.change(model);
+        // Now, not at the next frame, when the rail may have moved.
+        flow.forceLayout();
+        verify(view.contentHeight !== height, "the rail has another height");
+        compare(view.contentY, 0);
+        tryCompare(view, "moving", false);
+
+        const spy = createTemporaryObject(spyComponent, testCase, {target: rail, signalName: "stickActivated"});
+        const inView = (entry) => {
+            const top = entry.mapToItem(view, 0, 0).y;
+            return top >= 0 && top + entry.height <= view.height;
+        };
+        const entry = ["/media/MAIN", "/media/CARD"].map((key) => findChild(rail, "railStick:" + key)).find(inView);
+        verify(entry, "a stick is in view");
+        mouseClick(entry);
+        compare(spy.count, 1, "the first click counts");
+
+        const from = view.contentY;
+        verify(view.contentHeight - view.height - from > way, "there is room for another turn");
+        turn();
+        tryCompare(view, "moving", false);
+        compare(view.contentY - from, way, "and a turn goes its full way");
+    }
+
     function test_aReplacedArrayIsNotAnArrival() {
         const frame = makeFrame(threeSticks(), {selectedStickKey: "/media/MAIN"});
         const rail = frame.rail;
