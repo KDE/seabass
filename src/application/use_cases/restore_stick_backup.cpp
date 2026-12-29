@@ -3062,15 +3062,12 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     // Only what the person was asked about is removed (#631): with more on the
     // target by now, it is for them to say so again. Before anything is
     // written, so that a no leaves the target as it was.
+    std::size_t notConfirmed = 0;
     if (options.exact && options.confirmedExtras) {
         std::vector<std::string> toRemove = extras;
         dropSetsFromExtras(toRemove, setsKept);
         dropSetsFromExtras(toRemove, setsWritten(plan, setsKept));
-        summary.extrasNotConfirmed = extrasNotSeen(options.targetRoot, toRemove, *options.confirmedExtras);
-        if (summary.extrasNotConfirmed > 0) {
-            return untouched("files that are not in the backup were added to the drive, or changed on it, after they "
-                             "were counted. Look at the new number and restore again");
-        }
+        notConfirmed = extrasNotSeen(options.targetRoot, toRemove, *options.confirmedExtras);
         if (restoreAfterExtrasCheckHookForTesting) {
             restoreAfterExtrasCheckHookForTesting();
         }
@@ -3104,6 +3101,13 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
         summary.stillPartlyRestored = options.targetPartlyRestored;
         summary.message = refusal;
         return summary;
+    }
+    // Asked again only about the stick that was confirmed: after the look, so
+    // that files of another one are never called new files of this one (#631).
+    if (notConfirmed > 0) {
+        summary.extrasNotConfirmed = notConfirmed;
+        return untouched("files that are not in the backup were added to the drive, or changed on it, after they "
+                         "were counted. Look at the new number and restore again");
     }
     removeRecordTheBackupLacks(options.targetRoot, plan, setsHeldOnTarget, summary);
 

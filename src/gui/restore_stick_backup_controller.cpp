@@ -629,6 +629,8 @@ void RestoreStickBackupController::analyze(const QString &targetRoot)
 void RestoreStickBackupController::onAnalyzeFinished(const std::shared_ptr<AnalyzeResult> &result,
                                                      const QString &thrown)
 {
+    QString notTheFirst;
+    bool looksChanged = false;
     if (!thrown.isEmpty()) {
         setErrorMessage(prefixedReadError(QStringLiteral("Could not read the backup: "), thrown, ReadSite::Backup));
     }
@@ -675,9 +677,16 @@ void RestoreStickBackupController::onAnalyzeFinished(const std::shared_ptr<Analy
         m_preview = preview;
         m_previewExtras = p.extrasSeen;
         if (result->targetGiven) {
+            if (std::exchange(m_keepFirstConfirmed, false) && result->targetRoot == m_restoreTarget) {
+                notTheFirst = targetRefusal(m_restoreConfirmed.target, result->target, m_restoreLabel, TargetPickedIn::DriveList);
+                looksChanged = result->targetIdentifier != m_restoreConfirmed.identifier;
+            } else {
+                m_analyzedTargetIdentifier = result->targetIdentifier;
+                m_analyzedTarget = result->target;
+            }
             m_analyzedTargetRoot = result->targetRoot;
-            m_analyzedTargetIdentifier = result->targetIdentifier;
-            m_analyzedTarget = result->target;
+        } else if (result->silentTarget.isEmpty()) {
+            m_keepFirstConfirmed = false;
         }
         if (!p.error.empty()) {
             setErrorMessage(userFacingReadError(QString::fromStdString(p.error), ReadSite::Backup));
@@ -689,6 +698,15 @@ void RestoreStickBackupController::onAnalyzeFinished(const std::shared_ptr<Analy
     emit previewChanged();
     // The number is new: the restore that stopped for it asks again (#631).
     const QString askAgain = std::exchange(m_confirmAgainFor, {});
+    if (!notTheFirst.isEmpty()) {
+        setErrorMessage(notTheFirst);
+        emit actionFeedback(notTheFirst, true, QString());
+        return;
+    }
+    if (looksChanged) {
+        emit targetChangedSinceAnalysis(result->targetRoot);
+        return;
+    }
     if (!askAgain.isEmpty() && result && result->targetRoot == askAgain && result->preview.error.empty()) {
         emit confirmAgain(askAgain);
     }
@@ -835,6 +853,7 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
         emit registry->directWriteRefused(registry->libraryIdForPath(targetRoot), copying, QStringLiteral("waits"));
         return;
     }
+    m_keepFirstConfirmed = false;
     // The drive about to be written has to be the drive the user saw the
     // preview for. Between that preview and pressing Restore, a stick can
     // be pulled and another plugged in at the same mount point -- same
@@ -999,6 +1018,8 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
             break;
         }
     }
+    m_restoreConfirmed = confirmed;
+    m_restoreLabel = QString::fromStdString(options.targetLabel);
     // The writing takes a while, and so does the comparing before it: asked
     // on the worker, of the system itself. Of a drive that is gone the
     // restore itself says so (lookAtTarget()).
@@ -1376,6 +1397,10 @@ void RestoreStickBackupController::onRestoreFinished()
         // written: the drive is looked at again, and then the page asks again
         // with the new number (confirmAgain()).
         m_confirmAgainFor = m_restoreTarget;
+        m_analyzedTargetRoot = m_restoreTarget;
+        m_analyzedTargetIdentifier = m_restoreConfirmed.identifier;
+        m_analyzedTarget = m_restoreConfirmed.target;
+        m_keepFirstConfirmed = true;
         emit outcome(QStringLiteral("failed"),
                      QStringLiteral("Nothing was restored: files were added to the drive, or changed on it, after you "
                                     "confirmed. Open Restore a Stick Backup and confirm the new number."),
