@@ -45,6 +45,9 @@ using seabass::domain::BaselineTrack;
 using seabass::domain::CuePoint;
 using seabass::domain::RekordboxBaseline;
 using seabass::domain::ValueOrigin;
+using seabass::domain::ItemOrigin;
+using seabass::domain::itemOrigin;
+using seabass::domain::setItemOrigin;
 using seabass::infrastructure::local::readRekordboxBaseline;
 using seabass::infrastructure::local::readRekordboxBaselineSequence;
 using seabass::infrastructure::local::writeRekordboxBaseline;
@@ -384,6 +387,63 @@ void testInStepIsKeptAndLostWithAnOlderWriter()
     fs::create_directories(log);
     assert(savedSinceRecordInStep(stick));
     std::cout << "in step: kept in the record, lost to an older writer or save OK\n";
+}
+
+// #559: a record that marks what Seabass added says so in its writer, and
+// the marks are x lines like any other. A writer that does not know of them
+// (1.0.6) writes neither, and the flag is gone.
+void testMarksOwnAdditionsRoundTrip()
+{
+    using namespace seabass::infrastructure::local;
+    const fs::path stick = freshStick("marks own additions");
+    std::string error;
+    int failed = 0;
+    const auto expect = [&failed](bool ok, const char *what) {
+        if (!ok) {
+            ++failed;
+            std::cerr << "FAIL #559 file: " << what << "\n";
+        }
+    };
+    RekordboxBaseline b;
+    b.pdbSequence = 7;
+    b.writer = "Seabass 1.1.0";
+    BaselinePlaylist list;
+    list.id = 4;
+    list.path = "Mine";
+    list.members = {"music/a.mp3", "music/b.mp3"};
+    b.playlists.push_back(list);
+    b.marksOwnAdditions = true;
+    setItemOrigin(b, "playlist:4", ItemOrigin::Seabass);
+    setItemOrigin(b, "member:4:music/a.mp3", ItemOrigin::Unknown);
+    setItemOrigin(b, "member:4:music/b.mp3", ItemOrigin::Unknown);
+    setItemOrigin(b, "track:music/c.mp3", ItemOrigin::Unknown);
+    for (const bool unknownAuthor : {false, true}) {
+        b.authorUnknown = unknownAuthor;
+        const bool written = writeRekordboxBaseline(stick, b, NoHook, &error);
+        assert(written);
+        (void)written;
+        const auto back = readRekordboxBaseline(stick, &error);
+        assert(back);
+        expect(back->writer == "Seabass 1.1.0", "the writer reads without its suffixes");
+        expect(back->marksOwnAdditions, "the flag survives the file");
+        expect(back->authorUnknown == unknownAuthor, "the flag leaves authorUnknown as it was");
+        expect(itemOrigin(*back, "playlist:4") == ItemOrigin::Seabass, "a mark survives the file");
+        expect(itemOrigin(*back, "member:4:music/a.mp3") == ItemOrigin::Unknown
+                   && itemOrigin(*back, "member:4:music/b.mp3") == ItemOrigin::Unknown,
+               "a playlist's unknown entries survive the file");
+        expect(itemOrigin(*back, "track:music/c.mp3") == ItemOrigin::Unknown, "an unknown track survives the file");
+        expect(back->declined.size() == 3, "the playlist's unknown entries are one line");
+    }
+    b.authorUnknown = false;
+    b.marksOwnAdditions = false;
+    const bool written = writeRekordboxBaseline(stick, b, NoHook, &error);
+    assert(written);
+    (void)written;
+    const auto back = readRekordboxBaseline(stick, &error);
+    assert(back);
+    expect(!back->marksOwnAdditions && back->writer == "Seabass 1.1.0", "no suffix, no flag");
+    assert(failed == 0);
+    std::cout << "marks own additions: kept in the file, read back OK\n";
 }
 
 void testSequenceReadAgreesAndReadsOnlyTheHeader()
@@ -749,6 +809,7 @@ int main()
     testMissingFileIsNoBaselineAndNoError();
     testRoundTripKeepsEveryField();
     testInStepIsKeptAndLostWithAnOlderWriter();
+    testMarksOwnAdditionsRoundTrip();
     testSequenceReadAgreesAndReadsOnlyTheHeader();
     testHashMismatchIsRefusedNamingTheFile();
     testTruncatedFileIsRefused();

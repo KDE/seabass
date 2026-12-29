@@ -126,8 +126,11 @@ fs::path g_fixture;
 // Contents, `engineDb` as Engine's m.db, `baseline` as Seabass's record.
 // `inStep`: the record as this Seabass keeps it, with every change of its
 // own; false: as an older one wrote it, which is what the fixture holds.
+// inStep: the record as a Seabass that records its own saves left it, in
+// step with the stick. marks: and one that marks what Seabass added (#559):
+// nothing in the fixture's record is marked, so all of it is rekordbox's.
 testing::EngineChangeStick makeStick(const std::string &name, const std::string &engineDb,
-                                     const std::string &baseline, bool inStep = true)
+                                     const std::string &baseline, bool inStep = true, bool marks = true)
 {
     testing::EngineChangeStick stick;
     stick.root = testing::scratchRoot() / name;
@@ -152,6 +155,7 @@ testing::EngineChangeStick makeStick(const std::string &name, const std::string 
         auto kept = seabass::infrastructure::local::readRekordboxBaseline(stick.root, &error);
         assert(kept && kept->authorUnknown && "the fixture's record is an older Seabass's");
         kept->authorUnknown = false;
+        kept->marksOwnAdditions = marks;
         const bool written = seabass::infrastructure::local::writeRekordboxBaseline(
             stick.root, *kept, [](const std::string &) {}, &error);
         assert(written);
@@ -701,6 +705,74 @@ void testProposal()
     assertGoldenProposal(controller);
     assert(testing::fileBytes(stick.db) == before && "the analysis wrote nothing");
     std::cout << "proposal: export 128 against the record at 40 is R3b-proposal-final.txt's 24 rows OK\n";
+}
+
+// #559: the same export against the record at 40 as a Seabass before #559
+// left it, which does not mark what Seabass added. Nothing in it is known
+// to be rekordbox's, and export 128 no longer has the rows of the four
+// tracks rekordbox removed, so their master ids say nothing either: every
+// removal is a question, unticked, never a tick. (Its only entry taken out
+// is B08's move in "T73 Order", not a removal: still ticked.)
+void testUnmarked()
+{
+    const auto stick =
+        makeStick("t73_unmarked", "m-before-R3.db", "rekordbox-baseline-export40.tsv.gz", true, false);
+    RekordboxExportSyncController controller;
+    analyze(controller, stick);
+    int failed = 0;
+    const auto expect = [&failed](bool ok, const std::string &what) {
+        if (!ok) {
+            ++failed;
+            std::cerr << "FAIL #559 unmarked: " << what << "\n";
+        }
+    };
+    const QVariantMap counts = controller.sectionCounts();
+    expect(counts.value(QStringLiteral("tracksToRemove")).toInt() == 0, "no track removal is a row of its own");
+    int tracks = 0;
+    int playlists = 0;
+    for (const Row &row : controller.rows()->rows()) {
+        const std::string &text = row.header.reasonText;
+        const bool asked = text.find("Seabass can't tell whether") != std::string::npos;
+        tracks += asked && text.starts_with("rekordbox no longer has this track.");
+        playlists += asked && text.starts_with("rekordbox no longer has this playlist.");
+        if (asked) {
+            expect(!row.included, "unticked: " + text);
+        }
+        const auto *remove = row.edit ? std::get_if<d::TrackToRemove>(&*row.edit) : nullptr;
+        expect(!(remove && row.included), "no removal ticked");
+    }
+    expect(tracks == 4, "the four tracks rekordbox removed are asked, got " + std::to_string(tracks));
+    expect(playlists == 2, "the two playlists rekordbox deleted are asked, got " + std::to_string(playlists));
+    assert(failed == 0);
+    std::cout << "unmarked: against a record that marks nothing, every removal is asked OK\n";
+}
+
+// #559, review SHOULD 8: rekordbox's export holds both master ids of every
+// row, and the reader reads them: if it did not, every track would read as
+// of no known maker, and nothing would go red but the questions' count.
+void testMasterIds()
+{
+    const auto rows = seabass::infrastructure::rekordbox::KaitaiRekordboxReader(
+                          pathToUtf8(g_fixture / "stick" / "PIONEER"))
+                          .readAll();
+    assert(!rows.empty());
+    std::size_t read = 0;
+    std::size_t both = 0;
+    for (const auto &t : rows) {
+        read += t.masterIdsRead ? 1 : 0;
+        both += t.masterContentId != 0 && t.masterDbId != 0 ? 1 : 0;
+    }
+    std::cout << "  " << rows.size() << " rows, master ids read on " << read << ", both set on " << both << "\n";
+    assert(read == rows.size() && "the reader reads the master ids of every row");
+    assert(both == rows.size() && "rekordbox's export gives every row both");
+    // The record built from them: every track rekordbox's.
+    const d::RekordboxBaseline record =
+        d::baselineFrom(rows, {}, 128, [](const std::string &file) { return file; },
+                        [](const std::string &key) { return key; });
+    for (const auto &row : record.tracks) {
+        assert(row.maker == d::BaselineTrack::Maker::Rekordbox);
+    }
+    std::cout << "masterids: rekordbox's export reads with both master ids on every row OK\n";
 }
 
 // --- save, undo, save --------------------------------------------------
@@ -2731,6 +2803,280 @@ void testRenamesAnsweredBackwards(bool cancelled)
     std::cout << "answeredbackwards OK\n";
 }
 
+void answer(RekordboxExportSyncController &controller, const std::string &key, bool rekordboxSide)
+{
+    const auto &rows = controller.rows()->rows();
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        if (rows[i].section == Section::Conflicts && rows[i].header.key == key) {
+            controller.resolveConflict(static_cast<int>(i), rekordboxSide);
+            return;
+        }
+    }
+    std::cerr << "no conflict " << key << "\n";
+    assert(false && "the conflict to answer is listed");
+}
+
+// #559, review SHOULD 8: the whole chain. Browse makes "Mine" holding one
+// track and puts two tracks into rekordbox's "T73 Order"; its save marks
+// them in the record. The record is then as a build before the mark left
+// it for the two entries (of no known maker). rekordbox's next export has
+// none of it. Sync asks about "Mine" and, in one question, about the two
+// entries; nothing of it is ticked. Answered either way and saved, the
+// next Sync asks nothing more about them.
+void testSeabassAddedChain()
+{
+    using namespace seabass::gui;
+    namespace local = seabass::infrastructure::local;
+    namespace rbx = seabass::infrastructure::rekordbox;
+    const QStringList both{QStringLiteral("rekordbox"), QStringLiteral("engine")};
+    int failed = 0;
+    const auto expect = [&failed](bool ok, const std::string &what) {
+        if (!ok) {
+            ++failed;
+            std::cerr << "FAIL #559 chain: " << what << "\n";
+        }
+    };
+    for (const bool keep : {true, false}) {
+        const std::string side = keep ? "kept: " : "taken out: ";
+        const auto stick =
+            makeStick(keep ? "t73_added_keep" : "t73_added_out", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+        const QString pioneer = stick.pioneerPath();
+        const QString engine = stick.enginePath();
+        const auto readRows = [&] { return rbx::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll(); };
+        const auto inList = [](const d::Track &t, const std::string &list) {
+            return std::any_of(t.playlists.begin(), t.playlists.end(),
+                               [&](const d::PlaylistMembership &m) { return m.name == list; });
+        };
+        std::vector<d::Track> outside;
+        for (const auto &t : readRows()) {
+            if (!inList(t, "T73 Order") && outside.size() < 2) {
+                outside.push_back(t);
+            }
+        }
+        assert(outside.size() == 2);
+        std::string error;
+        const auto before = local::readRekordboxBaseline(stick.root, &error);
+        assert(before && before->findPlaylistByPath("T73 Order"));
+        const std::vector<std::string> orderBefore = before->findPlaylistByPath("T73 Order")->members;
+        {
+            Changes c;
+            c.push_back(std::make_unique<CreatePlaylistChange>(pioneer, engine, "Mine", both));
+            saveOwn(stick, std::move(c));
+        }
+        {
+            Changes c;
+            c.push_back(std::make_unique<AddToPlaylistChange>(pioneer, engine, "Mine", outside[0].filePath,
+                                                              QString::fromStdString(outside[0].title), both));
+            for (const auto &t : outside) {
+                c.push_back(std::make_unique<AddToPlaylistChange>(pioneer, engine, "T73 Order", t.filePath,
+                                                                  QString::fromStdString(t.title), both));
+            }
+            saveOwn(stick, std::move(c));
+        }
+        auto record = local::readRekordboxBaseline(stick.root, &error);
+        assert(record && !record->authorUnknown && record->marksOwnAdditions);
+        const d::BaselinePlaylist *mine = record->findPlaylistByPath("Mine");
+        const d::BaselinePlaylist *order = record->findPlaylistByPath("T73 Order");
+        assert(mine && order);
+        const std::uint32_t mineId = mine->id;
+        const std::uint32_t orderId = order->id;
+        std::vector<std::string> added;
+        for (const auto &key : order->members) {
+            if (std::find(orderBefore.begin(), orderBefore.end(), key) == orderBefore.end()) {
+                added.push_back(key);
+            }
+        }
+        expect(added.size() == 2, side + "the record takes the two entries, got " + std::to_string(added.size()));
+        expect(d::itemOrigin(*record, d::playlistItemKey(mineId)) == d::ItemOrigin::Seabass,
+               side + "the record marks Browse's playlist as Seabass's");
+        for (const auto &key : added) {
+            expect(d::itemOrigin(*record, d::memberItemKey(orderId, key)) == d::ItemOrigin::Seabass,
+                   side + "the record marks Browse's entry " + key);
+            d::setItemOrigin(*record, d::memberItemKey(orderId, key), d::ItemOrigin::Unknown);
+        }
+        assert(local::writeRekordboxBaseline(stick.root, *record, [](const std::string &) {}, &error));
+        // rekordbox's next export, without any of it.
+        {
+            std::set<std::uint32_t> ids;
+            for (const auto &t : outside) {
+                ids.insert(static_cast<std::uint32_t>(std::stoul(t.sourceId)));
+            }
+            rbx::PdbRowWriter writer(pathToUtf8(stick.pioneer / "rekordbox" / "export.pdb"));
+            assert(writer.deletePlaylist(mineId) > 0);
+            assert(writer.removePlaylistEntries(orderId, ids) == 2);
+            assert(writer.commit());
+        }
+        RekordboxExportSyncController page;
+        analyze(page, stick);
+        std::string mineKey;
+        std::string groupKey;
+        for (const Row &row : page.rows()->rows()) {
+            const auto *del = row.edit ? std::get_if<d::PlaylistDelete>(&*row.edit) : nullptr;
+            const auto *member = row.edit ? std::get_if<d::MembershipEdit>(&*row.edit) : nullptr;
+            expect(!(row.included && del), side + "no ticked delete: " + row.header.reasonText);
+            expect(!(row.included && member && member->kind == d::MembershipEdit::Kind::Remove),
+                   side + "no ticked removal of an entry: " + row.header.reasonText);
+            if (row.section != Section::Conflicts) {
+                continue;
+            }
+            std::cout << "  asked: " << row.header.key << " " << row.header.reasonText << "\n";
+            if (row.header.reasonText == "Seabass added this playlist; rekordbox doesn't have it.") {
+                mineKey = row.header.key;
+            } else if (row.header.reasonText.starts_with("rekordbox no longer has these 2 tracks in \"T73 Order\"")) {
+                groupKey = row.header.key;
+            }
+        }
+        expect(!mineKey.empty(), side + "\"Mine\" is asked as Seabass's");
+        expect(!groupKey.empty(), side + "the two entries are one question");
+        if (!mineKey.empty() && !groupKey.empty()) {
+            answer(page, mineKey, !keep);
+            answer(page, groupKey, !keep);
+            page.stageSelected();
+            assert(page.errorMessage().isEmpty());
+            waitForSave(sessionOf(stick), page, false);
+            const auto facts = engineFacts(stick.engine);
+            expect((facts.count("list Mine") == 1) == keep, side + "Engine DJ's \"Mine\" as answered");
+            const std::string list = facts.count("list T73 Order") ? facts.at("list T73 Order") : std::string();
+            for (const auto &t : outside) {
+                const bool there = list.find(shortName(t.filename)) != std::string::npos;
+                expect(there == keep, side + "Engine DJ's \"T73 Order\" holds " + t.title + " as answered");
+            }
+            // The next Sync: nothing more about them, asked or ticked.
+            analyze(page, stick);
+            for (const Row &row : page.rows()->rows()) {
+                std::cout << "  then: " << row.header.key << " " << row.header.reasonText << "\n";
+                const auto *del = row.edit ? std::get_if<d::PlaylistDelete>(&*row.edit) : nullptr;
+                const auto *member = row.edit ? std::get_if<d::MembershipEdit>(&*row.edit) : nullptr;
+                expect(row.section != Section::Conflicts, side + "the second Sync asks nothing: " + row.header.reasonText);
+                expect(!(row.included && (del || member)), side + "the second Sync ticks nothing about them");
+            }
+        }
+    }
+    assert(failed == 0);
+    std::cout << "seabassadded: Browse's additions, an export without them, Sync asks, both answers hold OK\n";
+}
+
+// #559 review round 2, MUST 3b: rekordbox's export drops c from "T73
+// Order" and changes something else as well (an entry of another playlist
+// goes), which stays open for the next Sync. Before that Sync, Browse puts c
+// back into "T73 Order" on rekordbox's side (Engine has it all along). The
+// save's record marks c as Seabass's although nothing else of it changes;
+// the Sync after it keeps the mark, and the next export without c asks
+// about its removal instead of ticking it.
+void testPutBackWhileExportOpen()
+{
+    using namespace seabass::gui;
+    namespace local = seabass::infrastructure::local;
+    namespace rbx = seabass::infrastructure::rekordbox;
+    int failed = 0;
+    const auto expect = [&failed](bool ok, const std::string &what) {
+        if (!ok) {
+            ++failed;
+            std::cerr << "FAIL #559 put back: " << what << "\n";
+        }
+    };
+    const auto stick = makeStick("t73_putback", "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+    const auto readRows = [&] { return rbx::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll(); };
+    const auto inList = [](const d::Track &t, const std::string &list) {
+        return std::any_of(t.playlists.begin(), t.playlists.end(),
+                           [&](const d::PlaylistMembership &m) { return m.name == list; });
+    };
+    std::string error;
+    const auto record = local::readRekordboxBaseline(stick.root, &error);
+    assert(record && error.empty() && record->marksOwnAdditions);
+    const d::BaselinePlaylist *order = record->findPlaylistByPath("T73 Order");
+    assert(order && !order->members.empty());
+    const std::uint32_t orderId = order->id;
+    // Another playlist with an entry, whose removal stays open.
+    const d::BaselinePlaylist *other = nullptr;
+    for (const auto &playlist : record->playlists) {
+        if (!playlist.folder && playlist.id != orderId && !playlist.members.empty()) {
+            other = &playlist;
+            break;
+        }
+    }
+    assert(other);
+    const std::uint32_t otherId = other->id;
+    const std::string otherPath = other->path;
+    std::optional<d::Track> c;
+    std::optional<d::Track> elsewhere;
+    for (const auto &t : readRows()) {
+        if (!c && inList(t, "T73 Order")) {
+            c = t;
+        } else if (!elsewhere && inList(t, otherPath) && !inList(t, "T73 Order")) {
+            elsewhere = t;
+        }
+    }
+    assert(c && elsewhere);
+    std::string cMember;  // the record's key of c's entry
+    {
+        std::string file = c->filename;
+        std::transform(file.begin(), file.end(), file.begin(), [](unsigned char ch) { return std::tolower(ch); });
+        for (const auto &member : record->findPlaylist(orderId)->members) {
+            if (member.ends_with("/" + file)) {
+                cMember = member;
+            }
+        }
+    }
+    assert(!cMember.empty());
+    const std::string cKey = d::memberItemKey(orderId, cMember);
+    const auto dropC = [&](bool alsoOther) {
+        rbx::PdbRowWriter writer(pathToUtf8(stick.pioneer / "rekordbox" / "export.pdb"));
+        assert(writer.removePlaylistEntries(orderId, {static_cast<std::uint32_t>(std::stoul(c->sourceId))}) == 1);
+        if (alsoOther) {
+            assert(writer.removePlaylistEntries(otherId, {static_cast<std::uint32_t>(std::stoul(elsewhere->sourceId))})
+                   == 1);
+        }
+        assert(writer.commit());
+    };
+    dropC(true);
+    {
+        Changes changes;
+        changes.push_back(std::make_unique<AddToPlaylistChange>(stick.pioneerPath(), stick.enginePath(), "T73 Order",
+                                                                c->filePath, QString::fromStdString(c->title),
+                                                                QStringList{QStringLiteral("rekordbox")}));
+        saveOwn(stick, std::move(changes));
+    }
+    const auto afterSave = local::readRekordboxBaseline(stick.root, &error);
+    assert(afterSave && error.empty());
+    expect(d::itemOrigin(*afterSave, cKey) == d::ItemOrigin::Seabass,
+           "the save's record marks c, put back, as Seabass's (" + cKey + ")");
+
+    // The next Sync takes the other playlist's change; c stays Seabass's.
+    RekordboxExportSyncController page;
+    analyze(page, stick);
+    bool otherOffered = false;
+    for (const Row &row : page.rows()->rows()) {
+        std::cout << "  first: " << (row.included ? "[x] " : "[ ] ") << row.header.key << " " << row.header.reasonText
+                  << "\n";
+        otherOffered = otherOffered || (row.included && row.header.key.rfind("member:" + std::to_string(otherId) + ":", 0) == 0);
+    }
+    expect(otherOffered, "the other change is still open at the Sync");
+    page.stageSelected();
+    assert(page.errorMessage().isEmpty());
+    waitForSave(sessionOf(stick), page, false);
+    const auto afterSync = local::readRekordboxBaseline(stick.root, &error);
+    assert(afterSync && error.empty());
+    expect(d::itemOrigin(*afterSync, cKey) == d::ItemOrigin::Seabass, "after the Sync c is still Seabass's");
+
+    // rekordbox's next export, without c again.
+    dropC(false);
+    analyze(page, stick);
+    bool asked = false;
+    for (const Row &row : page.rows()->rows()) {
+        std::cout << "  then: " << (row.included ? "[x] " : "[ ] ") << row.header.key << " " << row.header.reasonText
+                  << "\n";
+        const auto *member = row.edit ? std::get_if<d::MembershipEdit>(&*row.edit) : nullptr;
+        if (member && member->kind == d::MembershipEdit::Kind::Remove && member->playlistPath == "T73 Order") {
+            expect(!row.included, "c's removal is not ticked: " + row.header.reasonText);
+        }
+        asked = asked || (row.section == Section::Conflicts && row.header.reasonText.find("T73 Order") != std::string::npos);
+    }
+    expect(asked, "c's removal is a question");
+    assert(failed == 0);
+    std::cout << "putback: an entry Browse put back while the export's other change was open stays Seabass's OK\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -2755,6 +3101,14 @@ int main(int argc, char **argv)
         testFixture();
     } else if (which == "proposal") {
         testProposal();
+    } else if (which == "unmarked") {
+        testUnmarked();
+    } else if (which == "masterids") {
+        testMasterIds();
+    } else if (which == "putback") {
+        testPutBackWhileExportOpen();
+    } else if (which == "seabassadded") {
+        testSeabassAddedChain();
     } else if (which == "save") {
         testSaveUndoSave();
     } else if (which == "folder") {

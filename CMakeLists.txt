@@ -3422,6 +3422,15 @@ if(TARGET seabass_edit)
         set_tests_properties(testshark_t73_${_t73_case}_test PROPERTIES LABELS "integration"
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
     endforeach()
+    # #559: the fixture's export against a record that marks nothing, the
+    # master ids rekordbox's export holds, and the chain from a Browse save
+    # to an export without its additions, a Sync and the one after it.
+    foreach(_t73_case unmarked masterids seabassadded putback)
+        add_test(NAME testshark_t73_${_t73_case}_test COMMAND testshark_t73_test
+            ${CMAKE_SOURCE_DIR}/tests/fixtures/testshark_t73 ${_t73_case})
+        set_tests_properties(testshark_t73_${_t73_case}_test PROPERTIES LABELS "integration"
+            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+    endforeach()
 
     # The catalog cache's prefetch worker at the end of the process: a
     # pass running then is waited for like any read, and no other starts.

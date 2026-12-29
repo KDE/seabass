@@ -94,9 +94,13 @@ struct World
     std::set<std::string> missingFiles;  // stick-relative
 };
 
+// A record that marks Seabass's additions (#559), none of them here: every
+// item in it is rekordbox's.
 RekordboxBaseline baselineOf(const World &w)
 {
-    return baselineFrom(w.rekordbox, w.rekordboxPlaylists, 14204, stickRelative, lowerKey);
+    RekordboxBaseline b = baselineFrom(w.rekordbox, w.rekordboxPlaylists, 14204, stickRelative, lowerKey);
+    b.marksOwnAdditions = true;
+    return b;
 }
 
 EngineUpdateProposal plan(const World &w, std::optional<RekordboxBaseline> baseline)
@@ -455,8 +459,17 @@ RekordboxBaseline recordAfterSave(const RekordboxBaseline &previous, const World
     for (const auto &key : applied) {
         declined.erase(key);
     }
-    return nextBaseline(&previous, now.rekordbox, now.rekordboxPlaylists, 15132, offered, applied, declined,
-                        stickRelative, lowerKey);
+    // As the page records it: who put each item there settled too (#559).
+    RekordboxBaseline next = nextBaseline(&previous, now.rekordbox, now.rekordboxPlaylists, 15132, offered, applied,
+                                          declined, stickRelative, lowerKey);
+    std::map<std::string, std::set<std::string>> engineMembers;
+    for (const auto &t : now.engine) {
+        for (const auto &membership : t.playlists) {
+            engineMembers[membership.name].insert(keyOf(t));
+        }
+    }
+    settleItemOrigins(next, &previous, applied, offered, &engineMembers);
+    return next;
 }
 
 const BaselinePlaylist *recorded(const RekordboxBaseline &b, std::uint32_t id)
@@ -550,11 +563,12 @@ EngineUpdateProposal answered(const EngineUpdateProposal &p, const std::string &
 
 // Every key a record holds in its x lines is of the file's grammar
 // (rekordbox_baseline.hpp's itemKey), the grammar Seabass 1.0.1 reads:
-// nothing of a plan's own reaches the stick.
+// nothing of a plan's own reaches the stick. Who put an item there (#559)
+// has keys of its own, which 1.0.1's reader takes as any x line.
 bool keysOfTheFileGrammar(const RekordboxBaseline &record)
 {
     for (const auto &[key, state] : record.declined) {
-        if (!parseItemKey(key)) {
+        if (!parseItemKey(key) && !isItemOriginKey(key)) {  // or who put an item there (#559)
             std::cerr << "FAIL: the record holds the key \"" << key << "\", outside the file's grammar\n";
             return false;
         }
@@ -563,6 +577,306 @@ bool keysOfTheFileGrammar(const RekordboxBaseline &record)
 }
 
 }  // namespace
+
+// #559: a track, playlist or playlist entry that Seabass added, and that
+// rekordbox's export does not have, is never a ticked removal. Nor anything
+// a record cannot say the maker of: a record of a build before #559 says it
+// of nothing.
+int seabassAdditionsFailures = 0;
+
+void expectAdditions(bool ok, const std::string &what)
+{
+    if (!ok) {
+        ++seabassAdditionsFailures;
+        std::cerr << "FAIL #559: " << what << "\n";
+    }
+}
+
+const EngineUpdateConflict *conflictAbout(const EngineUpdateProposal &p, const std::string &key)
+{
+    for (const auto &c : p.conflicts) {
+        if (c.header.key == key) {
+            return &c;
+        }
+    }
+    return nullptr;
+}
+
+// Seabass's playlist "Mine" (2) holding A, its track C, and its entry of A in
+// rekordbox's "P" (1), on both sides; then rekordbox has none of them.
+struct AdditionsStick
+{
+    World recorded;
+    World now;
+};
+
+AdditionsStick additionsStick()
+{
+    AdditionsStick s;
+    World &w = s.recorded;
+    w.rekordbox = {rb("1", "Music/A.mp3", {{"P", 0, 1}, {"Mine", 0, 2}}), rb("2", "Music/B.mp3", {{"P", 1, 1}}),
+                   rb("3", "Music/C.mp3")};
+    w.engine = {en("e1", "Music/A.mp3", {{"P", 0}, {"Mine", 0}}), en("e2", "Music/B.mp3", {{"P", 1}}),
+                en("e3", "Music/C.mp3")};
+    w.rekordboxPlaylists = {{"P", false, 1}, {"Mine", false, 2}};
+    w.enginePlaylists = {{"P", false, 1}, {"Mine", false, 1}};
+    s.now = w;
+    s.now.rekordbox = {rb("1", "Music/A.mp3"), rb("2", "Music/B.mp3", {{"P", 0, 1}})};
+    s.now.rekordbox[0].playlists.clear();
+    s.now.rekordboxPlaylists = {{"P", false, 1}};
+    return s;
+}
+
+void expectAsked(const EngineUpdateProposal &p, const std::string &key, const std::string &text,
+                 const std::string &what)
+{
+    const EngineUpdateConflict *c = conflictAbout(p, key);
+    expectAdditions(c != nullptr, what + ": " + key + " is a question");
+    if (c) {
+        expectAdditions(!c->header.checkedByDefault && c->header.conflict, what + ": " + key + " is unticked");
+        expectAdditions(c->header.reasonText == text,
+                        what + ": " + key + " says \"" + text + "\", not \"" + c->header.reasonText + "\"");
+        expectAdditions(!c->engineSide.empty() && !c->rekordboxSide.empty(), what + ": " + key + " has both answers");
+    }
+}
+
+void testSeabassAdditions()
+{
+    const std::string unknownTrack =
+        "rekordbox no longer has this track. Seabass can't tell whether it was removed in rekordbox or added in "
+        "Seabass.";
+    const std::string unknownPlaylist =
+        "rekordbox no longer has this playlist. Seabass can't tell whether it was removed in rekordbox or made in "
+        "Seabass.";
+    const std::string unknownEntry = "rekordbox no longer has this track in \"P\". Seabass can't tell whether it was "
+                                     "taken out in rekordbox or put there in Seabass.";
+    // A record of a build before #559 (a test build since #457: in step,
+    // no marks): nothing in it is known to be rekordbox's.
+    {
+        const AdditionsStick s = additionsStick();
+        const RekordboxBaseline old = baselineFrom(s.recorded.rekordbox,
+                                                   s.recorded.rekordboxPlaylists, 14204,
+                                                   stickRelative, lowerKey);
+        const auto p = plan(s.now, old);
+        expectAdditions(p.tracksToRemove.empty() && p.playlistsToDelete.empty() && p.membership.empty(),
+                        "a record without marks ticks no removal");
+        expectAsked(p, "track:music/c.mp3", unknownTrack, "record without marks");
+        expectAsked(p, "playlist:2", unknownPlaylist, "record without marks");
+        expectAsked(p, "member:1:music/a.mp3", unknownEntry, "record without marks");
+    }
+    // A record that marks Seabass's additions.
+    {
+        const AdditionsStick s = additionsStick();
+        RekordboxBaseline marked = baselineOf(s.recorded);
+        setItemOrigin(marked, "track:music/c.mp3", ItemOrigin::Seabass);
+        setItemOrigin(marked, "playlist:2", ItemOrigin::Seabass);
+        setItemOrigin(marked, "member:2:music/a.mp3", ItemOrigin::Seabass);
+        setItemOrigin(marked, "member:1:music/a.mp3", ItemOrigin::Seabass);
+        const auto p = plan(s.now, marked);
+        expectAdditions(p.tracksToRemove.empty() && p.playlistsToDelete.empty() && p.membership.empty(),
+                        "a marked addition is no ticked removal");
+        expectAsked(p, "track:music/c.mp3", "Seabass added this track; rekordbox doesn't have it.", "marked");
+        expectAsked(p, "playlist:2", "Seabass added this playlist; rekordbox doesn't have it.", "marked");
+        expectAsked(p, "member:1:music/a.mp3", "Seabass added this track to \"P\"; rekordbox doesn't have it there.",
+                    "marked");
+    }
+    // Unmarked in a record that marks: rekordbox's, ticked as before.
+    {
+        const AdditionsStick s = additionsStick();
+        const auto p = plan(s.now, baselineOf(s.recorded));
+        expectAdditions(p.tracksToRemove.size() == 1 && p.tracksToRemove[0].header.checkedByDefault,
+                        "rekordbox's track removed: ticked");
+        expectAdditions(p.playlistsToDelete.size() == 1 && p.playlistsToDelete[0].header.checkedByDefault,
+                        "rekordbox's playlist deleted: ticked");
+        expectAdditions(p.membership.size() == 1 && p.membership[0].header.checkedByDefault,
+                        "rekordbox's entry taken out: ticked");
+        expectAdditions(p.conflicts.empty(), "rekordbox's removals ask nothing");
+    }
+    // The entries nothing says the maker of: one question a playlist, with
+    // how many and the first few, whose answer goes for all of them.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"P", 0}}), rb("2", "Music/B.mp3", {{"P", 1}}),
+                       rb("3", "Music/C.mp3", {{"P", 2}}), rb("4", "Music/D.mp3", {{"P", 3}}),
+                       rb("5", "Music/E.mp3", {{"P", 4}})};
+        w.engine = {en("e1", "Music/A.mp3", {{"P", 0}}), en("e2", "Music/B.mp3", {{"P", 1}}),
+                    en("e3", "Music/C.mp3", {{"P", 2}}), en("e4", "Music/D.mp3", {{"P", 3}}),
+                    en("e5", "Music/E.mp3", {{"P", 4}})};
+        w.rekordboxPlaylists = {{"P", false, 1}};
+        w.enginePlaylists = {{"P", false, 1}};
+        RekordboxBaseline base = baselineOf(w);
+        for (const char *key : {"music/a.mp3", "music/b.mp3", "music/c.mp3", "music/d.mp3"}) {
+            setItemOrigin(base, memberItemKey(1, key), ItemOrigin::Unknown);
+        }
+        for (auto &t : w.rekordbox) {
+            if (keyOf(t) != "music/e.mp3") {
+                t.playlists.clear();
+            }
+        }
+        w.rekordbox[4].playlists = {{"P", 0}};
+        const auto p = plan(w, base);
+        expectAdditions(p.membership.empty(), "unknown entries are no ticked removal");
+        expectAdditions(p.conflicts.size() == 1, "one question for the playlist's unknown entries");
+        if (p.conflicts.size() == 1) {
+            const auto &c = p.conflicts[0];
+            expectAdditions(c.rekordboxChoice.size() == 4, "the answer takes out all four");
+            expectAdditions(c.heldWhileOpen.size() == 3, "the other three are held while it is open");
+            expectAdditions(c.header.reasonText
+                                == "rekordbox no longer has these 4 tracks in \"P\": \"Music/A.mp3\", \"Music/B.mp3\", "
+                                   "\"Music/C.mp3\" and 1 more. Seabass can't tell whether they were taken out in "
+                                   "rekordbox or put there in Seabass.",
+                            "the grouped question names the count and the first few: " + c.header.reasonText);
+            expectAdditions(c.rekordboxSide == "Take these 4 tracks out of \"P\" in Engine"
+                                && c.engineSide == "Keep them in \"P\"",
+                            "the grouped answers: " + c.rekordboxSide + " / " + c.engineSide);
+        }
+    }
+    assert(seabassAdditionsFailures == 0);
+    std::cout << "#559: Seabass's additions and unknown items are asked, rekordbox's ticked OK\n";
+}
+
+// #559, review of 28 Dec: four ways a removal of Seabass's own work was
+// still ticked.
+void testSeabassAdditionsReview()
+{
+    seabassAdditionsFailures = 0;
+    // MUST 1: Seabass's playlist "Old" (5), whose id rekordbox gave to
+    // another (#99): its delete has the plan's key reused:5:Old, and is
+    // Seabass's all the same.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"Old", 0}}), rb("2", "Music/B.mp3", {{"Old", 1}}),
+                       rb("3", "Music/C.mp3")};
+        w.engine = {en("e1", "Music/A.mp3", {{"Old", 0}}), en("e2", "Music/B.mp3", {{"Old", 1}}),
+                    en("e3", "Music/C.mp3")};
+        w.rekordboxPlaylists = {{"Old", false, 5}};
+        w.enginePlaylists = {{"Old", false, 1}};
+        RekordboxBaseline base = baselineOf(w);
+        setItemOrigin(base, "playlist:5", ItemOrigin::Seabass);
+        w.rekordbox[0].playlists.clear();
+        w.rekordbox[1].playlists.clear();
+        w.rekordbox[2].playlists = {{"NewF/Kid", 0}};
+        w.rekordboxPlaylists = {{"NewF", true, 5}, {"NewF/Kid", false, 6}};
+        const auto p = plan(w, base);
+        expectAdditions(p.playlistsToDelete.empty(), "MUST 1: Seabass's playlist under a reused id: no ticked delete");
+        expectAsked(p, "reused:5:Old", "Seabass added this playlist; rekordbox doesn't have it.", "MUST 1");
+    }
+    // MUST 2: rekordbox's playlist "P" (1) deleted in rekordbox, holding
+    // entries Seabass added (or nothing says who did): the delete takes them
+    // along, so it is asked, with how many.
+    for (const ItemOrigin origin : {ItemOrigin::Seabass, ItemOrigin::Unknown}) {
+        const std::string what = origin == ItemOrigin::Seabass ? "MUST 2, Seabass's entries" : "MUST 2, unknown entries";
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"P", 0, 1}}), rb("2", "Music/B.mp3", {{"P", 1, 1}}),
+                       rb("3", "Music/C.mp3", {{"P", 2, 1}})};
+        w.engine = {en("e1", "Music/A.mp3", {{"P", 0}}), en("e2", "Music/B.mp3", {{"P", 1}}),
+                    en("e3", "Music/C.mp3", {{"P", 2}})};
+        w.rekordboxPlaylists = {{"P", false, 1}};
+        w.enginePlaylists = {{"P", false, 1}};
+        RekordboxBaseline base = baselineOf(w);
+        setItemOrigin(base, memberItemKey(1, "music/b.mp3"), origin);
+        setItemOrigin(base, memberItemKey(1, "music/c.mp3"), origin);
+        for (auto &t : w.rekordbox) {
+            t.playlists.clear();
+        }
+        w.rekordboxPlaylists.clear();
+        const auto p = plan(w, base);
+        expectAdditions(p.playlistsToDelete.empty(), what + ": no ticked delete");
+        expectAsked(p, "playlist:1",
+                    origin == ItemOrigin::Seabass
+                        ? "rekordbox no longer has this playlist, and Seabass added 2 of the tracks in it."
+                        : "rekordbox no longer has this playlist, and Seabass can't tell whether 2 of the tracks in it "
+                          "were put there in rekordbox or in Seabass.",
+                    what);
+    }
+    // MUST 2 under a reused id: the old playlist's entry was Seabass's.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"Old", 0}}), rb("2", "Music/B.mp3", {{"Old", 1}}),
+                       rb("3", "Music/C.mp3")};
+        w.engine = {en("e1", "Music/A.mp3", {{"Old", 0}}), en("e2", "Music/B.mp3", {{"Old", 1}}),
+                    en("e3", "Music/C.mp3")};
+        w.rekordboxPlaylists = {{"Old", false, 5}};
+        w.enginePlaylists = {{"Old", false, 1}};
+        RekordboxBaseline base = baselineOf(w);
+        setItemOrigin(base, memberItemKey(5, "music/b.mp3"), ItemOrigin::Seabass);
+        w.rekordbox[0].playlists.clear();
+        w.rekordbox[1].playlists.clear();
+        w.rekordbox[2].playlists = {{"NewF/Kid", 0}};
+        w.rekordboxPlaylists = {{"NewF", true, 5}, {"NewF/Kid", false, 6}};
+        const auto p = plan(w, base);
+        expectAdditions(p.playlistsToDelete.empty(), "MUST 2, reused id: no ticked delete");
+        expectAsked(p, "reused:5:Old", "rekordbox no longer has this playlist, and Seabass added 1 of the tracks in it.",
+                    "MUST 2, reused id");
+    }
+    // MUST 4: C is in "P" on both sides but not in the record; rekordbox
+    // renames P and Sync applies it. The rename brought nothing of P's
+    // entries, so C stays of no known maker, and its removal is asked.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"P", 0, 1}}), rb("3", "Music/C.mp3")};
+        w.engine = {en("e1", "Music/A.mp3", {{"P", 0}}), en("e3", "Music/C.mp3", {{"P", 1}})};
+        w.rekordboxPlaylists = {{"P", false, 1}};
+        w.enginePlaylists = {{"P", false, 1}};
+        const RekordboxBaseline base = baselineOf(w);
+        w.rekordbox[0].playlists = {{"Q", 0, 1}};
+        w.rekordbox[1].playlists = {{"Q", 1, 1}};
+        w.rekordboxPlaylists = {{"Q", false, 1}};
+        const auto p = plan(w, base);
+        expectAdditions(p.playlistsToRename.size() == 1 && p.playlistsToRename[0].header.checkedByDefault,
+                        "MUST 4: precondition: the rename is ticked");
+        World after = w;
+        apply(after, p);
+        const RekordboxBaseline next = recordAfterSave(base, w, p);
+        expectAdditions(itemOrigin(next, memberItemKey(1, "music/c.mp3")) != ItemOrigin::Rekordbox,
+                        "MUST 4: a rename does not make C rekordbox's");
+        after.rekordbox[1].playlists.clear();
+        const auto q = plan(after, next);
+        expectAdditions(q.membership.empty(), "MUST 4: C's removal is not ticked");
+        expectAdditions(conflictAbout(q, memberItemKey(1, "music/c.mp3")) != nullptr, "MUST 4: C's removal is asked");
+    }
+    // Round 2 (FMI's decision): a track rekordbox removed that is in a
+    // playlist Seabass made, or that Seabass put into one, stays on offer
+    // unticked, and the row names the playlist. Not for unknown ones.
+    for (const std::string how : {"playlist", "entry", "unknown entry", "rekordbox's"}) {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"P", 0, 1}, {"Mine", 0, 2}}), rb("2", "Music/B.mp3", {{"P", 1, 1}})};
+        w.engine = {en("e1", "Music/A.mp3", {{"P", 0}, {"Mine", 0}}), en("e2", "Music/B.mp3", {{"P", 1}})};
+        w.rekordboxPlaylists = {{"P", false, 1}, {"Mine", false, 2}};
+        w.enginePlaylists = {{"P", false, 1}, {"Mine", false, 1}};
+        RekordboxBaseline base = baselineOf(w);
+        if (how == "playlist") {
+            setItemOrigin(base, "playlist:2", ItemOrigin::Seabass);
+        } else if (how == "entry") {
+            setItemOrigin(base, memberItemKey(1, "music/a.mp3"), ItemOrigin::Seabass);
+        } else if (how == "unknown entry") {
+            setItemOrigin(base, memberItemKey(1, "music/a.mp3"), ItemOrigin::Unknown);
+        }
+        w.rekordbox.erase(w.rekordbox.begin());
+        const auto p = plan(w, base);
+        const TrackToRemove *removal = nullptr;
+        for (const auto &remove : p.tracksToRemove) {
+            if (remove.header.key == "track:music/a.mp3") {
+                removal = &remove;
+            }
+        }
+        const std::string what = "Round 2, removed track, " + how;
+        expectAdditions(removal != nullptr, what + ": the removal is on offer");
+        if (!removal) {
+            continue;
+        }
+        const bool seabass = how == "playlist" || how == "entry";
+        const std::string also = std::string("; also in your playlist \"") + (how == "playlist" ? "Mine" : "P")
+            + "\", so it is not ticked";
+        expectAdditions(removal->header.checkedByDefault != seabass,
+                        what + (seabass ? ": not ticked" : ": ticked as before"));
+        expectAdditions((removal->header.reasonText.find(also) != std::string::npos) == seabass,
+                        what + ": the row " + (seabass ? "names" : "does not name") + " the playlist, got \""
+                            + removal->header.reasonText + "\"");
+    }
+    assert(seabassAdditionsFailures == 0);
+    std::cout << "#559 review: reused id, a deleted playlist's entries, a rename: asked OK\n";
+}
 
 int main()
 {
@@ -4395,6 +4709,8 @@ int main()
                      "(#128) OK\n";
     }
 
+    testSeabassAdditions();
+    testSeabassAdditionsReview();
     std::cout << "engine_update_planning_test: all OK\n";
     return 0;
 }

@@ -320,6 +320,7 @@ public:
         suppressDeclined();
         out.declinedBefore = out.declinedSuppressed.size();
         askWhereAuthorUnknown();
+        askWhereSeabassAdded();
         holdWhatIsRefused();
         // Held with the refusal they depend on (kindChanged's cascade).
         std::set<std::string> held(out.declinedSuppressed.begin(), out.declinedSuppressed.end());
@@ -2503,6 +2504,202 @@ private:
                 "Keep " + engineName + "'s order of " + path, std::move(orders[first.header.key]));
         }
         out.membership = std::move(stay);
+    }
+
+    // What would take out of Engine a track, playlist or playlist entry
+    // that Seabass put there, or that nothing says rekordbox did (#559),
+    // becomes a question: rekordbox's export does not have what Seabass
+    // added, and a tick would take Seabass's own work back out. Only what
+    // the record says is rekordbox's stays ticked, and a record that does
+    // not mark Seabass's additions says that of nothing. After
+    // askWhereAuthorUnknown, which already asks all of it.
+    void askWhereSeabassAdded()
+    {
+        if (!base || authorUnknown()) {
+            return;
+        }
+        const ItemOrigins origins(*base);  // each playlist's line read once, not once an entry
+        const auto originOf = [&](const std::string &key) {
+            return base->marksOwnAdditions ? origins.of(key) : ItemOrigin::Unknown;
+        };
+        const std::string engineName = catalogDisplayName("engine");
+        const auto ask = [&](EngineUpdateItemHeader header, const std::string &pathKey, std::string text,
+                             std::string rekordboxSide, std::string engineSide, std::vector<EngineUpdateEdit> choice,
+                             std::vector<std::string> held) {
+            EngineUpdateConflict conflict;
+            conflict.header = std::move(header);
+            conflict.header.checkedByDefault = false;
+            conflict.header.conflict = true;
+            conflict.header.reason = EngineUpdateReason::OriginUnknown;
+            conflict.header.reasonText = std::move(text);
+            conflict.pathKey = pathKey;
+            conflict.rekordboxSide = std::move(rekordboxSide);
+            conflict.engineSide = std::move(engineSide);
+            conflict.rekordboxChoice = std::move(choice);
+            conflict.heldWhileOpen = std::move(held);
+            out.conflicts.push_back(std::move(conflict));
+        };
+
+        // The playlists Seabass made, or put a track into, by the track's
+        // key: a removal rekordbox made takes those entries along in Engine.
+        std::map<std::string, std::vector<std::string>> seabassListsOf;
+        if (base->marksOwnAdditions) {
+            for (const BaselinePlaylist &playlist : base->playlists) {
+                if (playlist.folder) {
+                    continue;
+                }
+                const bool mine = origins.of(playlistItemKey(playlist.id)) == ItemOrigin::Seabass;
+                std::set<std::string> seen;
+                for (const auto &member : playlist.members) {
+                    if (seen.insert(member).second
+                        && (mine || origins.of(memberItemKey(playlist.id, member)) == ItemOrigin::Seabass)) {
+                        seabassListsOf[member].push_back(playlist.path);
+                    }
+                }
+            }
+        }
+        std::vector<TrackToRemove> tracks;
+        for (auto &remove : out.tracksToRemove) {
+            const ItemOrigin origin = originOf(remove.header.key);
+            if (origin == ItemOrigin::Rekordbox) {
+                // Removed in rekordbox, but in a playlist of Seabass's: on
+                // offer, not ticked, and said (FMI, #559 review round 2).
+                if (const auto lists = seabassListsOf.find(remove.pathKey); lists != seabassListsOf.end()) {
+                    std::string names;
+                    for (std::size_t i = 0; i < lists->second.size(); ++i) {
+                        names += (i == 0 ? "" : i + 1 == lists->second.size() ? " and " : ", ")
+                            + quoted(std::as_const(lists->second[i]));
+                    }
+                    remove.header.checkedByDefault = false;
+                    remove.header.reasonText += std::string("; also in your playlist")
+                        + (lists->second.size() == 1 ? " " : "s ") + names + ", so it is not ticked";
+                }
+                tracks.push_back(std::move(remove));
+                continue;
+            }
+            const auto header = remove.header;
+            const std::string key = remove.pathKey;
+            ask(header, key,
+                origin == ItemOrigin::Seabass ? "Seabass added this track; rekordbox doesn't have it."
+                                              : "rekordbox no longer has this track. Seabass can't tell whether it "
+                                                "was removed in rekordbox or added in Seabass.",
+                "Remove this track from " + engineName, "Keep it in " + engineName, {std::move(remove)}, {});
+        }
+        out.tracksToRemove = std::move(tracks);
+
+        // A delete goes by the record's playlist of the id, also under the
+        // plan's reused: key (#99), and takes the entries the record has
+        // in it along: one that Seabass added, or that nothing says the
+        // maker of, makes the delete a question too, with how many.
+        std::vector<PlaylistDelete> deletes;
+        for (auto &del : out.playlistsToDelete) {
+            const ItemOrigin origin = originOf(playlistItemKey(del.pdbId));
+            std::size_t seabassEntries = 0;
+            std::size_t unknownEntries = 0;
+            if (const BaselinePlaylist *recorded = base->findPlaylist(del.pdbId); recorded && !del.folder) {
+                std::set<std::string> seen;
+                for (const auto &member : recorded->members) {
+                    if (!seen.insert(member).second) {
+                        continue;
+                    }
+                    const ItemOrigin entry = originOf(memberItemKey(del.pdbId, member));
+                    seabassEntries += entry == ItemOrigin::Seabass ? 1 : 0;
+                    unknownEntries += entry == ItemOrigin::Unknown ? 1 : 0;
+                }
+            }
+            if (origin == ItemOrigin::Rekordbox && seabassEntries == 0 && unknownEntries == 0) {
+                deletes.push_back(std::move(del));
+                continue;
+            }
+            const std::string what = del.folder ? "folder" : "playlist";
+            const std::string path = quoted(std::as_const(del.path));
+            const auto header = del.header;
+            std::string text;
+            if (origin == ItemOrigin::Seabass) {
+                text = "Seabass added this " + what + "; rekordbox doesn't have it.";
+            } else if (origin == ItemOrigin::Unknown) {
+                text = "rekordbox no longer has this " + what
+                    + ". Seabass can't tell whether it was removed in rekordbox or made in Seabass.";
+            } else if (unknownEntries == 0) {
+                text = "rekordbox no longer has this playlist, and Seabass added " + std::to_string(seabassEntries)
+                    + " of the tracks in it.";
+            } else if (seabassEntries == 0) {
+                text = "rekordbox no longer has this playlist, and Seabass can't tell whether "
+                    + std::to_string(unknownEntries) + " of the tracks in it were put there in rekordbox or in Seabass.";
+            } else {
+                text = "rekordbox no longer has this playlist, and Seabass added " + std::to_string(seabassEntries)
+                    + " of the tracks in it and can't tell who put " + std::to_string(unknownEntries) + " more there.";
+            }
+            ask(header, {}, std::move(text), "Delete " + path + " from " + engineName,
+                "Keep " + path + " in " + engineName, {std::move(del)}, {});
+        }
+        out.playlistsToDelete = std::move(deletes);
+
+        // Entries nothing says the maker of are one question a playlist:
+        // its answer goes for all of them, so it names how many and the
+        // first few.
+        std::vector<MembershipEdit> stay;
+        std::map<std::uint32_t, std::vector<MembershipEdit>> unknown;
+        std::vector<std::uint32_t> unknownOrder;
+        for (auto &edit : out.membership) {
+            const auto item = parseItemKey(edit.header.key);
+            const ItemOrigin origin = item && item->kind == ItemKey::Kind::Member
+                    && edit.kind == MembershipEdit::Kind::Remove && edit.header.reason == EngineUpdateReason::RekordboxRemoved
+                ? originOf(edit.header.key)
+                : ItemOrigin::Rekordbox;
+            if (origin == ItemOrigin::Rekordbox) {
+                stay.push_back(std::move(edit));
+            } else if (origin == ItemOrigin::Unknown) {
+                auto &group = unknown[item->playlistId];
+                if (group.empty()) {
+                    unknownOrder.push_back(item->playlistId);
+                }
+                group.push_back(std::move(edit));
+            } else {
+                const std::string path = quoted(std::as_const(edit.playlistPath));
+                const auto header = edit.header;
+                const std::string key = edit.pathKey;
+                ask(header, key, "Seabass added this track to " + path + "; rekordbox doesn't have it there.",
+                    "Take it out of " + path + " in " + engineName, "Keep it in " + path, {std::move(edit)}, {});
+            }
+        }
+        out.membership = std::move(stay);
+        for (const std::uint32_t id : unknownOrder) {
+            auto &group = unknown[id];
+            const std::string path = quoted(std::as_const(group.front().playlistPath));
+            const auto header = group.front().header;
+            const std::string key = group.size() == 1 ? group.front().pathKey : std::string();
+            std::vector<std::string> held;
+            std::vector<EngineUpdateEdit> choice;
+            std::string titles;
+            constexpr std::size_t Named = 3;
+            for (std::size_t i = 0; i < group.size(); ++i) {
+                if (i > 0) {
+                    held.push_back(group[i].header.key);
+                }
+                if (i < Named) {
+                    const Track &track = group[i].track;
+                    titles += (i ? ", " : "") + quoted(track.title.empty() ? track.filename : track.title);
+                }
+            }
+            for (auto &edit : group) {
+                choice.emplace_back(std::move(edit));
+            }
+            const std::size_t n = choice.size();
+            if (n == 1) {
+                ask(header, key,
+                    "rekordbox no longer has this track in " + path
+                        + ". Seabass can't tell whether it was taken out in rekordbox or put there in Seabass.",
+                    "Take it out of " + path + " in " + engineName, "Keep it in " + path, std::move(choice), {});
+                continue;
+            }
+            ask(header, key,
+                "rekordbox no longer has these " + std::to_string(n) + " tracks in " + path + ": " + titles
+                    + (n > Named ? " and " + std::to_string(n - Named) + " more" : std::string())
+                    + ". Seabass can't tell whether they were taken out in rekordbox or put there in Seabass.",
+                "Take these " + std::to_string(n) + " tracks out of " + path + " in " + engineName,
+                "Keep them in " + path, std::move(choice), std::move(held));
+        }
     }
 
     void planMetadata()

@@ -26,6 +26,10 @@ using seabass::domain::parseItemKey;
 using seabass::domain::PlaylistInfo;
 using seabass::domain::PlaylistMembership;
 using seabass::domain::RekordboxBaseline;
+using seabass::domain::ItemOrigin;
+using seabass::domain::itemOrigin;
+using seabass::domain::setItemOrigin;
+using seabass::domain::settleItemOrigins;
 using seabass::domain::Track;
 using seabass::domain::ValueOrigin;
 
@@ -637,6 +641,140 @@ void testReusedPlaylistKey()
     std::cout << "a reused id's key: outside the grammar, the old playlist never kept, never declined (#99) OK\n";
 }
 
+// #559: who put a track, playlist or entry there, settled when a Sync
+// writes the record. An item the record had keeps what it said, and in a
+// record that did not say (a build before #559) nothing is known of it but
+// a track's master ids. An item new to the record is rekordbox's only where
+// this Sync brought rekordbox's to Engine: one both libraries already had
+// may be Seabass's (a save held, a save in part, a 1.0.6 save in between).
+void testSettleItemOrigins()
+{
+    using seabass::domain::keepPreviousItems;
+    int failed = 0;
+    const auto expect = [&failed](bool ok, const std::string &what) {
+        if (!ok) {
+            ++failed;
+            std::cerr << "FAIL #559 settle: " << what << "\n";
+        }
+    };
+    const auto unknownLines = [](const RekordboxBaseline &b, std::uint32_t id) {
+        return b.declined.count("seabass-unknown:playlist:" + std::to_string(id));
+    };
+    NextInput in = nextInput();
+    const auto ids = [](Track &t, std::uint32_t content, std::uint32_t db) {
+        t.masterContentId = content;
+        t.masterDbId = db;
+        t.masterIdsRead = true;
+    };
+    ids(in.now[0], 0, 0);           // One: Seabass's ids
+    ids(in.now[1], 4711, 900001);  // Two: rekordbox's
+    // Three: new to the record, its ids unread.
+    const std::set<std::string> brought = {"track:" + Three, "member:11:" + Three};
+
+    // A record that knows: Seabass's entry of Two in Peak.
+    {
+        RekordboxBaseline previous = in.previous;
+        previous.marksOwnAdditions = true;
+        setItemOrigin(previous, "member:11:" + Two, ItemOrigin::Seabass);
+        setItemOrigin(previous, "playlist:12", ItemOrigin::Seabass);
+        RekordboxBaseline next =
+            nextBaseline(&previous, in.now, in.playlists, 200, brought, brought, {}, stickRelative, lowerKey);
+        settleItemOrigins(next, &previous, brought, {}, nullptr);
+        expect(next.marksOwnAdditions, "a settled record knows");
+        expect(itemOrigin(next, "member:11:" + Two) == ItemOrigin::Seabass, "a mark stays with its item");
+        expect(itemOrigin(next, "member:11:" + One) == ItemOrigin::Rekordbox, "unmarked in a record that knows");
+        // Review MUST 3: Seabass's ids (or mixed ones) win over the record's
+        // "rekordbox": the row is Seabass's now.
+        expect(itemOrigin(next, "track:" + One) == ItemOrigin::Seabass,
+               "a track the record has as rekordbox's, with Seabass's ids now, is Seabass's");
+        expect(itemOrigin(next, "track:" + Two) == ItemOrigin::Rekordbox, "rekordbox's ids keep rekordbox's");
+        expect(!next.findPlaylist(12) && !next.declined.contains("seabass:playlist:12"),
+               "a playlist gone takes its mark with it");
+        // Condition 1: only rekordbox had it, and this Sync brought it.
+        expect(itemOrigin(next, "member:11:" + Three) == ItemOrigin::Rekordbox,
+               "an entry this Sync brought from rekordbox is rekordbox's");
+        // Condition 1: both had it, the record did not.
+        expect(itemOrigin(next, "playlist:13") == ItemOrigin::Unknown,
+               "a playlist both had and the record did not: unknown");
+        expect(itemOrigin(next, "member:13:" + Three) == ItemOrigin::Unknown,
+               "an entry both had and the record did not: unknown");
+        expect(unknownLines(next, 13) == 1, "one line for the playlist and its entry");
+        expect(itemOrigin(next, "track:" + Three) == ItemOrigin::Unknown, "a new track with unread ids: unknown");
+
+        // Kept back by a save that did not go through: the playlist this
+        // Sync took out comes back with its mark; the one it took in goes,
+        // and its line with it.
+        keepPreviousItems(next, &previous, {"playlist:12", "playlist:13"});
+        expect(next.findPlaylist(12) && itemOrigin(next, "playlist:12") == ItemOrigin::Seabass,
+               "a playlist put back has its mark again");
+        expect(!next.findPlaylist(13) && unknownLines(next, 13) == 0, "a playlist taken out has no origin left");
+    }
+    // Review SHOULD 6 and MUST 4: id 11 given to another playlist (#99, a
+    // reused: key among what the Sync offered) is a new playlist, whatever
+    // the record said of "Peak"; only its create brings its entries. A
+    // rename (no reused: key) brings none of them.
+    {
+        RekordboxBaseline previous = in.previous;
+        previous.marksOwnAdditions = true;
+        const std::set<std::string> reused = {seabass::domain::reusedPlaylistItemKey(11, "Peak")};
+        RekordboxBaseline next =
+            nextBaseline(&previous, in.now, in.playlists, 200, reused, {}, {}, stickRelative, lowerKey);
+        settleItemOrigins(next, &previous, {}, reused, nullptr);
+        expect(itemOrigin(next, "playlist:11") == ItemOrigin::Unknown,
+               "SHOULD 6: another playlist under a recorded id, not brought: unknown");
+        expect(itemOrigin(next, "member:11:" + One) == ItemOrigin::Unknown,
+               "SHOULD 6: its entries, not brought: unknown");
+        std::set<std::string> created = reused;
+        created.insert("playlist:11");
+        RekordboxBaseline made =
+            nextBaseline(&previous, in.now, in.playlists, 200, created, {"playlist:11"}, {}, stickRelative, lowerKey);
+        settleItemOrigins(made, &previous, {"playlist:11"}, created, nullptr);
+        expect(itemOrigin(made, "playlist:11") == ItemOrigin::Rekordbox
+                   && itemOrigin(made, "member:11:" + Three) == ItemOrigin::Rekordbox,
+               "a create under a reused id brings the playlist and its entries");
+        // The same as a rename of Peak: Three is new to the record, and
+        // the rename did not bring it.
+        RekordboxBaseline renamed =
+            nextBaseline(&previous, in.now, in.playlists, 200, {"playlist:11"}, {"playlist:11"}, {}, stickRelative, lowerKey);
+        settleItemOrigins(renamed, &previous, {"playlist:11"}, {"playlist:11"}, nullptr);
+        expect(itemOrigin(renamed, "member:11:" + Three) == ItemOrigin::Unknown,
+               "MUST 4: a rename brings none of the playlist's entries");
+        expect(itemOrigin(renamed, "member:11:" + One) == ItemOrigin::Rekordbox, "MUST 4: the recorded ones keep theirs");
+    }
+    // A record that does not know (written before #559).
+    {
+        const RekordboxBaseline previous = in.previous;
+        RekordboxBaseline next =
+            nextBaseline(&previous, in.now, in.playlists, 200, brought, brought, {}, stickRelative, lowerKey);
+        settleItemOrigins(next, &previous, brought, {}, nullptr);
+        expect(itemOrigin(next, "playlist:11") == ItemOrigin::Unknown
+                   && itemOrigin(next, "member:11:" + One) == ItemOrigin::Unknown
+                   && itemOrigin(next, "member:11:" + Two) == ItemOrigin::Unknown,
+               "nothing an old record had is known to be rekordbox's");
+        expect(itemOrigin(next, "member:11:" + Three) == ItemOrigin::Rekordbox,
+               "what this Sync brought from rekordbox is rekordbox's");
+        expect(unknownLines(next, 11) == 1, "the unknown entries of a playlist are one line");
+        expect(itemOrigin(next, "track:" + One) == ItemOrigin::Seabass, "a track with Seabass's ids is Seabass's");
+        expect(itemOrigin(next, "track:" + Two) == ItemOrigin::Rekordbox,
+               "a track with rekordbox's ids is rekordbox's");
+        // Put back from the old record into the new one: still unknown.
+        keepPreviousItems(next, &previous, {"playlist:12"});
+        expect(next.findPlaylist(12) && itemOrigin(next, "playlist:12") == ItemOrigin::Unknown,
+               "put back from a record that did not know: unknown");
+    }
+    // The first record of an export (Remember this export): nothing in it
+    // was brought, so nothing is known.
+    {
+        RekordboxBaseline first = nextBaseline(nullptr, in.now, in.playlists, 200, {}, {}, {}, stickRelative, lowerKey);
+        settleItemOrigins(first, nullptr, {}, {}, nullptr);
+        expect(itemOrigin(first, "playlist:11") == ItemOrigin::Unknown
+                   && itemOrigin(first, "member:13:" + Three) == ItemOrigin::Unknown,
+               "a first record knows no maker of a playlist or entry");
+    }
+    assert(failed == 0);
+    std::cout << "settleItemOrigins (#559: kept, brought, unknown, carried back) OK\n";
+}
+
 void testRecordSeabassWrites()
 {
     const NextInput in = nextInput();
@@ -669,6 +807,7 @@ int main()
     testKeepMemberOrder();
     testKeepOrder();
     testRecordSeabassWrites();
+    testSettleItemOrigins();
     testReusedPlaylistKey();
     std::cout << "rekordbox_baseline_test: all passed\n";
     return 0;

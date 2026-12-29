@@ -386,7 +386,9 @@ QString recordSave(SaveContext &ctx, const BaselineAtSaveStart &start, const Sav
             const auto adopted =
                 domain::adoptAgreed(*baseline, moved ? *start.side : now, now,
                                     engineAfterSave(side, engine, paired, moved ? &start.enginePlaylists : nullptr));
-            tookOver = adopted.taken > 0;
+            // An origin alone is worth writing (#559): an entry the save
+            // put back is Seabass's though the lists were equal already.
+            tookOver = adopted.taken > 0 || adopted.originsChanged;
             itemsNote = "; took over " + std::to_string(adopted.taken)
                 + " playlist and track change(s) both libraries have, " + std::to_string(adopted.left.size())
                 + " left for the next sync";

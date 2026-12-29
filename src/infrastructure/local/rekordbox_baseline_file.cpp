@@ -47,6 +47,9 @@ constexpr std::string_view Magic = "seabass-rekordbox-baseline";
 constexpr std::string_view TrailerPrefix = "#sha256\t";
 constexpr std::size_t HeaderFieldCount = 6;
 constexpr std::string_view RecordsOwnSaves = ", records its own saves";
+// RekordboxBaseline::marksOwnAdditions (#559), before RecordsOwnSaves, so a
+// reader that knows only that one still finds it at the end.
+constexpr std::string_view MarksOwnAdditions = ", marks its own additions";
 
 // What the full read inflates at most. A 1500-track stick is well under
 // a megabyte; this only stops a damaged or hostile file from taking the
@@ -293,6 +296,10 @@ bool parseHeader(std::string_view line, RekordboxBaseline &out, std::string *pro
     if (!out.authorUnknown) {
         out.writer.resize(out.writer.size() - RecordsOwnSaves.size());
     }
+    out.marksOwnAdditions = out.writer.ends_with(MarksOwnAdditions);
+    if (out.marksOwnAdditions) {
+        out.writer.resize(out.writer.size() - MarksOwnAdditions.size());
+    }
     return true;
 }
 
@@ -488,7 +495,9 @@ std::optional<std::string> serialize(const RekordboxBaseline &b, std::string *pr
     out += '\t' + std::to_string(b.pdbSequence);
     out += '\t' + escapeManifestField(b.engineUuid);
     out += '\t' + std::to_string(b.recordedAtUnix);
-    out += '\t' + escapeManifestField(b.authorUnknown ? b.writer : b.writer + std::string(RecordsOwnSaves));
+    out += '\t'
+        + escapeManifestField(b.writer + std::string(b.marksOwnAdditions ? MarksOwnAdditions : std::string_view())
+                              + std::string(b.authorUnknown ? std::string_view() : RecordsOwnSaves));
     out += '\n';
 
     for (const BaselinePlaylist &p : b.playlists) {

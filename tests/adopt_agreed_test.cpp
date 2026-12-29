@@ -477,6 +477,96 @@ void testOwnMoveOverEngineOrder()
           engineAs(side(T, {{1, 0, "L", {"c", "b", "a", "d"}}})), side(T, {{1, 0, "L", {"b", "a", "d", "c"}}}));
 }
 
+// #559: what a save of Seabass's own puts into both libraries the record
+// takes as Seabass's; what export.pdb had before the save, from rekordbox
+// or from an earlier Seabass, as of no known maker; a track by its rows'
+// master ids. What leaves the record takes its mark with it.
+void testOrigins()
+{
+    int failed = 0;
+    const auto expect = [&failed](bool ok, const std::string &what) {
+        if (!ok) {
+            ++failed;
+            std::cerr << "FAIL #559 adoptAgreed: " << what << "\n";
+        }
+    };
+    const auto base = side(T, {{1, 0, "L", {"a", "b"}}});
+    {
+        RekordboxBaseline after =
+            side({"a", "b", "c", "d", "e", "f", "g"}, {{1, 0, "L", {"a", "c", "b"}}, {2, 0, "New", {"b", "a"}}});
+        after.tracks[4].maker = BaselineTrack::Maker::Seabass;    // e: Seabass's master ids
+        after.tracks[5].maker = BaselineTrack::Maker::Rekordbox;  // f: rekordbox's
+        RekordboxBaseline record = base;
+        record.marksOwnAdditions = true;
+        adoptAgreed(record, base, after, savedInBoth(base, after));
+        expect(itemOrigin(record, "playlist:2") == ItemOrigin::Seabass, "a playlist the save made is Seabass's");
+        expect(itemOrigin(record, "member:2:a") == ItemOrigin::Seabass
+                   && itemOrigin(record, "member:2:b") == ItemOrigin::Seabass,
+               "its entries are Seabass's");
+        expect(itemOrigin(record, "member:1:c") == ItemOrigin::Seabass, "an entry the save added is Seabass's");
+        expect(itemOrigin(record, "member:1:a") == ItemOrigin::Rekordbox, "an entry the record had keeps none");
+        expect(itemOrigin(record, "track:e") == ItemOrigin::Seabass, "a track with Seabass's ids is Seabass's");
+        expect(itemOrigin(record, "track:f") == ItemOrigin::Rekordbox, "a track with rekordbox's ids is rekordbox's");
+        expect(itemOrigin(record, "track:g") == ItemOrigin::Unknown, "a track whose ids were not read is unknown");
+        expect(record.marksOwnAdditions, "the flag stays");
+
+        // The next save takes them out again: their marks go with them.
+        const RekordboxBaseline gone = side({"a", "b", "d", "f"}, {{1, 0, "L", {"a"}}});
+        adoptAgreed(record, after, gone, savedInBoth(after, gone));
+        expect(!record.findPlaylist(2), "precondition: the playlist left the record");
+        for (const char *key : {"playlist:2", "member:2:a", "member:2:b", "member:1:c", "member:1:b", "track:e", "track:g"}) {
+            expect(itemOrigin(record, key) == ItemOrigin::Rekordbox, std::string(key) + " left with its item");
+        }
+        expect(record.declined.empty(), "no mark is left behind");
+    }
+    {
+        // rekordbox had it before the save, Engine only after: who made it
+        // the record cannot say.
+        const RekordboxBaseline after = side(T, {{1, 0, "L", {"a", "b", "c"}}, {2, 0, "New", {"a"}}});
+        RekordboxBaseline record = base;
+        record.marksOwnAdditions = true;
+        adoptAgreed(record, after, after, engineAs(after));
+        expect(itemOrigin(record, "playlist:2") == ItemOrigin::Unknown, "a playlist export.pdb had before: unknown");
+        expect(itemOrigin(record, "member:1:c") == ItemOrigin::Unknown, "an entry export.pdb had before: unknown");
+    }
+    assert(failed == 0);
+    std::cout << "#559: the save's own additions are marked, gone ones unmarked OK\n";
+}
+
+// #559, review MUST 3: what an export dropped and a Seabass save then put
+// back into export.pdb is Seabass's, though the record still has it as
+// rekordbox's (no Sync in between). A track by its rows' master ids:
+// Seabass's or mixed ids win over the record's "rekordbox".
+void testPutBackBySave()
+{
+    int failed = 0;
+    const auto expect = [&failed](bool ok, const std::string &what) {
+        if (!ok) {
+            ++failed;
+            std::cerr << "FAIL #559 MUST 3: " << what << "\n";
+        }
+    };
+    RekordboxBaseline record = side({"a", "b", "c", "d", "e"}, {{1, 0, "L", {"a", "b", "c"}}, {3, 0, "M", {"a"}}});
+    record.marksOwnAdditions = true;
+    // The export dropped c from L, the tracks d and e, and M.
+    const RekordboxBaseline before = side({"a", "b", "c"}, {{1, 0, "L", {"a", "b"}}});
+    // The save put all of them back; d's row is Seabass's, e has two rows
+    // of two makers.
+    RekordboxBaseline after = side({"a", "b", "c", "d", "e", "e"}, {{1, 0, "L", {"a", "b", "c"}}, {3, 0, "M", {"a"}}});
+    after.tracks[3].maker = BaselineTrack::Maker::Seabass;
+    after.tracks[4].maker = BaselineTrack::Maker::Rekordbox;
+    after.tracks[5].maker = BaselineTrack::Maker::Seabass;
+    adoptAgreed(record, before, after, engineAs(after));
+    expect(itemOrigin(record, "member:1:c") == ItemOrigin::Seabass, "an entry the save put back is Seabass's");
+    expect(itemOrigin(record, "member:1:a") == ItemOrigin::Rekordbox, "an entry export.pdb kept stays rekordbox's");
+    expect(itemOrigin(record, "playlist:3") == ItemOrigin::Seabass, "a playlist the save put back is Seabass's");
+    expect(itemOrigin(record, "track:d") == ItemOrigin::Seabass, "a recorded track with Seabass's ids is Seabass's");
+    expect(itemOrigin(record, "track:e") == ItemOrigin::Unknown, "a recorded track with mixed ids is unknown");
+    expect(itemOrigin(record, "track:a") == ItemOrigin::Rekordbox, "a track with unread ids keeps the record's");
+    assert(failed == 0);
+    std::cout << "#559: what a save put back after an export dropped it is Seabass's OK\n";
+}
+
 int main()
 {
     // #455: X renamed New in rekordbox alone, a new one at its old name.
@@ -506,6 +596,8 @@ int main()
     testValues();
     testNewerRecord();
     testOwnMoveOverEngineOrder();
+    testOrigins();
+    testPutBackBySave();
     std::cout << "adopt_agreed OK\n";
     return 0;
 }

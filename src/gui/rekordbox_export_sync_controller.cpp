@@ -68,6 +68,9 @@ struct RekordboxExportSyncAnalysis
     // Engine's names its row there. A track added in the same save gets
     // rekordbox's file, which is the one AddEngineTrackChange writes.
     std::map<std::string, std::string> engineFileByKey;
+    // Engine's playlists as read, by path, to the keys of the paired
+    // tracks in them: who brought an entry (#559, settleItemOrigins).
+    std::map<std::string, std::set<std::string>> engineMembers;
     QString errorMessage;
     bool cancelled = false;
 };
@@ -238,6 +241,11 @@ RekordboxExportSyncAnalysis runAnalysis(const QString &rekordboxPath, const QStr
                 }
             }
             for (const auto &[r, e] : domain::matchTracks(result.rekordbox, engineRows, domain::MatchScope::OneStick)) {
+                if (const std::string key = keyOf(*r); !key.empty()) {
+                    for (const auto &membership : e->playlists) {
+                        result.engineMembers[membership.name].insert(key);
+                    }
+                }
                 if (const std::string key = keyOf(*r); !key.empty() && !e->filePath.empty()) {
                     result.engineFileByKey[key] = e->filePath;
                 }
@@ -1048,6 +1056,9 @@ void RekordboxExportSyncController::stageSelected()
     next.authorUnknown = analysis.baseline && analysis.baseline->authorUnknown && leavesOpen(rows, applied, declined);
     const int changeCount = static_cast<int>(changes.size());
     std::set<std::string> reusedIds;
+    // Who put each track, playlist and entry there (#559).
+    domain::settleItemOrigins(next, analysis.baseline ? &*analysis.baseline : nullptr, applied, offered,
+                              &analysis.engineMembers);
     for (const auto &key : offered) {
         if (domain::parseReusedPlaylistItemKey(key)) {
             reusedIds.insert(key);
