@@ -21,6 +21,7 @@
 #include <fstream>
 #include <functional>
 #include <cctype>
+#include <chrono>
 #include <cstdlib>
 #include <iostream>
 #include <iterator>
@@ -56,6 +57,7 @@
 #include "gui/qt_path.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
+#include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/paths/twin_names.hpp"
@@ -1823,6 +1825,169 @@ int main(int argc, char **argv)
             std::cout << "  " << label << ": OK\n";
         }
         std::cout << "case 21 (a relink and the folder repair of one song in one save) OK\n";
+    }
+
+    // 22. (#645) Undo of a song moved back, on a stick where a library has
+    //     come to name its place since. The libraries that named it before
+    //     are why it was moved: they stop nothing. Any other one that lists
+    //     it refuses, one that does not read is asked about.
+    if (runs(22)) {
+        fs::path moved;
+        const FixtureStick f(fixture, "seabass_moved_file_newer_library");
+        const domain::MovedFileFinding both = f.relinkableRekordboxFinding(moved);
+        assert(!both.rows.empty());
+        const fs::path expected = pathFromUtf8(both.expectedPath);
+        const fs::path db = f.engine / "Database2" / "m.db";
+        const fs::path oneLibrary = f.pioneer / "rekordbox" / "exportLibrary.db";
+        const ScratchStick aside(seabass::testing::scratchRoot() / "seabass_moved_file_newer_library_aside");
+        fs::create_directories(aside.path);
+        std::string engineId;
+        for (const auto &r : f.readAll()) {
+            if (r.format == "engine") {
+                assert(key(r.filePath) != key(both.expectedPath) && "the fixture's Engine library does not name the place");
+                engineId = engineId.empty() ? r.sourceId : engineId;
+            }
+        }
+        assert(!engineId.empty());
+        fs::copy(f.engine, aside.path / "engine-without", fs::copy_options::recursive);
+        spellEngineRow(f.engine, engineId, "../" + application::stickRelativePathOf(both.expectedPath, pathToUtf8(f.stick)));
+        fs::copy(f.engine, aside.path / "engine-with", fs::copy_options::recursive);
+        const auto engineIs = [&](const char *which) {
+            fs::remove_all(f.engine);
+            if (which != nullptr) {
+                fs::copy(aside.path / which, f.engine, fs::copy_options::recursive);
+            }
+        };
+        const QString name = QString::fromStdString(pathToUtf8(expected.filename()));
+        write(moved, "audio bytes");
+
+        const auto told = [](const char *when, const SaveLoopResult &result, bool ok) {
+            if (!ok) {
+                std::cerr << "FAILED, 22, " << when << ": " << result.error.toStdString() << " / "
+                          << result.notes.join(QStringLiteral(" / ")).toStdString() << "\n";
+            }
+            return ok;
+        };
+        // Moves the song back to where `rows` name it.
+        const auto moveBack = [&](const std::vector<domain::Track> &rows) {
+            domain::MovedFileFinding finding = both;
+            finding.rows = rows;
+            finding.candidates = {{fileAt(moved), domain::MovedFileCandidate::Confidence::High, "the same"}};
+            const auto result = save({std::make_shared<RelocateMovedFileChange>(finding, finding.candidates[0].file, pathToQString(f.pioneer))},
+                                     pathToQString(f.pioneer), {});
+            const bool ok = told("the save", result, result.error.isEmpty() && fs::exists(expected) && !fs::exists(moved));
+            assert(ok);
+            return result.backups;
+        };
+        const auto undo = [&](const std::vector<UndoableBackup> &backups, const UndoAsked &yes = {}) {
+            const auto change = std::make_shared<RestoreBackupsChange>(backups);
+            change->allowOver(yes);
+            return save({change}, pathToQString(f.pioneer), {});
+        };
+        const auto stays = [&] { return fs::exists(expected) && read(expected) == "audio bytes" && !fs::exists(moved); };
+        const auto went = [&] { return !fs::exists(expected) && fs::exists(moved) && read(moved) == "audio bytes"; };
+
+        const auto changedSince = [](const SaveLoopResult &result) {
+            return result.notes.join(QLatin1Char(' ')).contains(QStringLiteral("was changed since that save"));
+        };
+        // rekordbox and OneLibrary name the place, as they did before.
+        engineIs(nullptr);
+        std::vector<UndoableBackup> backups = moveBack(both.rows);
+        const SaveLoopResult plain = undo(backups);
+        const bool plainGoes = told("no other library", plain, plain.error.isEmpty() && went() && !changedSince(plain));
+        assert(plainGoes);
+
+        // An Engine library made since lists it.
+        backups = moveBack(both.rows);
+        engineIs("engine-with");
+        const SaveLoopResult newer = undo(backups);
+        const bool refused = told("an Engine library made since", newer, newer.undoOtherLibrary && newer.undoAsk.empty() && stays()
+            && newer.error.contains(QStringLiteral("the Engine library")) && newer.error.contains(name)
+            && newer.error.contains(QStringLiteral("away from its place")) && newer.error.contains(QStringLiteral("Moved files in Library Health")));
+        assert(refused);
+        // The same for a save that did not finish, and for Carry On's put-back.
+        for (const bool carryOn : {false, true}) {
+            const auto change = std::make_shared<RestoreBackupsChange>(backups);
+            if (carryOn) {
+                change->keepWrittenTimes();
+            } else {
+                change->compareAfterCutOff({}, false);
+            }
+            const SaveLoopResult result = save({change}, pathToQString(f.pioneer), {});
+            const bool kept = told(carryOn ? "Carry On" : "after a cut-off save", result, result.undoOtherLibrary && stays()
+                && result.error.contains(QStringLiteral("discard your changes")) == carryOn);
+            assert(kept);
+        }
+
+        // It does not read: asked, and with a yes the song stays.
+        write(db, std::string(8192, 'x'));
+        const SaveLoopResult asked = undo(backups);
+        const bool asks = told("an Engine library that does not read", asked, asked.undoAsk.size() == 1 && stays()
+            && asked.error.contains(QStringLiteral("can't read the Engine library"))
+            && asked.error.contains(QStringLiteral("song that save moved")) && asked.error.contains(QStringLiteral("stays where it is")));
+        assert(asks);
+        const SaveLoopResult yes = undo(backups, asked.undoAsk);
+        const bool left = told("after the yes", yes, yes.error.isEmpty() && stays()
+            && yes.notes.join(QLatin1Char(' ')).contains(QStringLiteral("One song that save moved stays where it is")));
+        assert(left);
+        // The yes counts only while it doesn't read: listing the song it
+        // refuses, without the song nothing is in the way.
+        engineIs("engine-with");
+        const SaveLoopResult readsAgain = undo(backups, asked.undoAsk);
+        const bool stillRefused = told("reads again and lists it", readsAgain, readsAgain.undoOtherLibrary && stays());
+        assert(stillRefused);
+        engineIs("engine-without");
+        const SaveLoopResult without = undo(backups, asked.undoAsk);
+        const bool withoutGoes = told("reads again without it", without, without.error.isEmpty() && went() && !changedSince(without));
+        assert(withoutGoes);
+
+        // There before the save, but not naming the place then.
+        backups = moveBack(both.rows);
+        engineIs("engine-with");
+        const SaveLoopResult since = undo(backups);
+        const bool sinceRefused = told("an Engine library that names it only since", since, since.undoOtherLibrary && stays());
+        assert(sinceRefused);
+
+        // A record by a Seabass that did not note who named the place: as
+        // before, with a line in the log.
+        const fs::path note = pathFromUtf8(backups[0].backupDir.toStdString()) / pathFromUtf8(backups[0].id.toStdString()) / ".named-before";
+        const bool noted = fs::remove(note);
+        assert(noted && "the save noted who named the place");
+        const SaveLoopResult old = undo(backups);
+        const std::string log = read(pathFromUtf8(infrastructure::backup::operationLogForStickRoot(pathToUtf8(f.stick))));
+        const bool oldGoes = told("a record without the note", old, old.error.isEmpty() && went()
+            && log.find("did not note which of them named the place") != std::string::npos);
+        assert(oldGoes);
+
+        // Engine named it before too, and was written since: it goes back all
+        // the same, and the summary says so.
+        std::vector<domain::Track> all = both.rows;
+        all.push_back(row("engine", engineId, both.expectedPath, "the song"));
+        engineIs("engine-with");
+        backups = moveBack(all);
+        const bool written = seabass::testing::sqlExec(pathToUtf8(db), "UPDATE Track SET title = 'written since' WHERE id = " + engineId + ";");
+        assert(written);
+        fs::last_write_time(db, fs::last_write_time(db) + std::chrono::minutes(5));
+        const SaveLoopResult again = undo(backups);
+        const QString notes = again.notes.join(QLatin1Char(' '));
+        const bool said = told("a library written since that named it before", again, again.error.isEmpty() && went()
+            && notes.contains(QStringLiteral("The Engine library was changed since that save")) && notes.contains(name)
+            && !notes.contains(QStringLiteral("rekordbox library")));
+        assert(said);
+        engineIs(nullptr);
+
+        // OneLibrary as the newer one.
+        fs::rename(oneLibrary, aside.path / "one.db");
+        std::vector<domain::Track> onlyRekordbox = both.rows;
+        std::erase_if(onlyRekordbox, [](const auto &r) { return r.format != "rekordbox"; });
+        assert(onlyRekordbox.size() == 1);
+        backups = moveBack(onlyRekordbox);
+        fs::rename(aside.path / "one.db", oneLibrary);
+        const SaveLoopResult one = undo(backups);
+        const bool oneRefused = told("a OneLibrary made since", one, one.undoOtherLibrary && stays()
+            && one.error.contains(QStringLiteral("OneLibrary there uses it")));
+        assert(oneRefused);
+        std::cout << "case 22 (Undo leaves a song moved back where a newer library lists it) OK\n";
     }
 
     std::cout << "moved_file_change_test: all cases OK\n";

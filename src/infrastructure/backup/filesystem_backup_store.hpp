@@ -100,7 +100,14 @@ public:
     //
     // Throws if `id` is not a record this build wrote, a path is empty or
     // holds a tab, or the manifest cannot be written.
-    void recordMoved(const std::string &id, const std::string &from, const std::string &to, std::uintmax_t sizeBytes);
+    //
+    // `namedBefore`: the libraries that name `to` already (#645). Undo leaves
+    // them as they were, naming a place where nothing is; one that is not
+    // among them would lose the song (BackupRecord::namedBeforeMove). Kept in
+    // a file of its own beside the manifest, which stays as it always was: a
+    // Seabass that doesn't know it restores the record all the same.
+    void recordMoved(const std::string &id, const std::string &from, const std::string &to, std::uintmax_t sizeBytes,
+                     const std::vector<application::LibraryNamingPlace> &namedBefore = {});
 
     // Called with the number of files a backup() or addToArchive() has
     // dealt with so far, before each file and once more at the end, on
@@ -296,8 +303,9 @@ public:
     // refuses it before it writes anything (#428). Without a list, any may.
     void setMayReplaceDamaged(std::set<std::string> pathKeys) { m_mayReplaceDamaged = std::move(pathKeys); }
     // Files, by normalizedPathKey, that restore() leaves on the stick though
-    // the record says that the save made them (#640). Only added to what it
-    // keeps by itself: whatever a record holds is put back all the same.
+    // the record says that the save made them (#640), or where they are though
+    // it moved them there (#645). Only added to what it keeps by itself:
+    // whatever a record holds is put back all the same.
     void setLeaveOnStick(std::set<std::string> pathKeys) { m_leaveOnStick = std::move(pathKeys); }
     // Those of them that do not read, and the times of the ones whose time
     // tells although it is ahead of the clock: for the log beside a database

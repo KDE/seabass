@@ -77,6 +77,12 @@ constexpr const char *DescriptionFileName = ".description";
 // and the archive, so a record with this file restores there as before;
 // a record without it was made before 1.1.
 constexpr const char *IdentityFileName = ".identity";
+// Which libraries named the place of a moved song before the move, one line
+// each: "<to>\t<library>\t<size>\t<Unix time>", the last two empty when
+// they could not be read (recordMoved()). Not in the manifest: a Seabass that
+// doesn't know such a line there takes it for a file, or the record for
+// damaged, and then can't undo the save.
+constexpr const char *NamedBeforeFileName = ".named-before";
 constexpr const char *OriginKey = "ORIGIN";
 // One line per file the record holds as absent; see recordAbsent().
 constexpr const char *AbsentKey = "ABSENT";
@@ -146,7 +152,8 @@ std::uint64_t directorySize(const fs::path &dir)
     std::error_code ec;
     for (const auto &entry : fs::recursive_directory_iterator(dir, ec)) {
         if (entry.is_regular_file() && entry.path().filename() != ManifestFileName &&
-            entry.path().filename() != DescriptionFileName && entry.path().filename() != IdentityFileName) {
+            entry.path().filename() != DescriptionFileName && entry.path().filename() != IdentityFileName &&
+            entry.path().filename() != NamedBeforeFileName) {
             // A failed file_size() returns uintmax_t(-1); adding it
             // makes the record about 16 exabytes, and the caller that
             // frees space then stops after one backup believing it has
@@ -299,6 +306,41 @@ Manifest readManifest(const fs::path &dir)
     }
     manifest.readable = !damaged && !in.bad() && (!in.fail() || in.eof());
     return manifest;
+}
+
+// The lines of NamedBeforeFileName, by the recorded place they are about. One
+// that doesn't read is left out: its library then counts as one that did not
+// name the place, and Undo asks or refuses for it.
+std::map<std::string, std::vector<application::LibraryNamingPlace>> readNamedBefore(const fs::path &dir)
+{
+    std::map<std::string, std::vector<application::LibraryNamingPlace>> named;
+    std::istringstream in(infrastructure::readWholeFile(dir / NamedBeforeFileName).value_or(std::string()));
+    std::string line;
+    while (std::getline(in, line)) {
+        std::vector<std::string> parts;
+        for (std::size_t at = 0;;) {
+            const std::size_t tab = line.find('\t', at);
+            parts.push_back(line.substr(at, tab == std::string::npos ? tab : tab - at));
+            if (tab == std::string::npos) {
+                break;
+            }
+            at = tab + 1;
+        }
+        if (parts.size() != 4 || parts[0].empty() || parts[1].empty()) {
+            continue;
+        }
+        application::LibraryNamingPlace library;
+        library.library = parts[1];
+        if (!parts[2].empty() && !parts[3].empty()) {
+            try {
+                library.database = application::LibraryNamingPlace::Database{std::stoull(parts[2]), std::stoll(parts[3])};
+            } catch (const std::exception &) {
+                library.database.reset();
+            }
+        }
+        named[parts[0]].push_back(std::move(library));
+    }
+    return named;
 }
 
 std::string megabytes(std::uint64_t bytes)
@@ -1396,7 +1438,8 @@ void FilesystemBackupStore::recordAbsent(const std::string &id, const std::vecto
 }
 
 void FilesystemBackupStore::recordMoved(const std::string &id, const std::string &from, const std::string &to,
-                                        std::uintmax_t sizeBytes)
+                                        std::uintmax_t sizeBytes,
+                                        const std::vector<application::LibraryNamingPlace> &namedBefore)
 {
     const fs::path dir = recordDirFor(m_baseDirectory, id);
     std::error_code ec;
@@ -1414,6 +1457,18 @@ void FilesystemBackupStore::recordMoved(const std::string &id, const std::string
         throw std::runtime_error("a moved file needs both of its paths, and neither may hold a tab");
     }
     manifest.moved.push_back({recordedPathFor(pathFromUtf8(from)), recordedPathFor(pathFromUtf8(to)), sizeBytes});
+    if (!namedBefore.empty()) {
+        // Before the manifest: a move that is noted has them.
+        std::string text = infrastructure::readWholeFile(dir / NamedBeforeFileName).value_or(std::string());
+        for (const application::LibraryNamingPlace &library : namedBefore) {
+            text += manifest.moved.back().to + '\t' + library.library + '\t'
+                + (library.database ? std::to_string(library.database->size) : std::string()) + '\t'
+                + (library.database ? std::to_string(library.database->modifiedUnix) : std::string()) + '\n';
+        }
+        if (!writeFileDurablyAtomic(pathToUtf8(dir / NamedBeforeFileName), text)) {
+            throwRecordWriteFailed("could not write which libraries name a moved file, for backup " + id);
+        }
+    }
     if (!writeManifest(dir, manifest)) {
         throwRecordWriteFailed("could not write the manifest of backup " + id);
     }
@@ -1734,7 +1789,8 @@ FilesystemBackupStore::DirectoryState &FilesystemBackupStore::stateFor(const fs:
             continue;
         }
         const std::string name = pathToUtf8(entry.path().filename());
-        if (name != ManifestFileName && name != DescriptionFileName && name != IdentityFileName) {
+        if (name != ManifestFileName && name != DescriptionFileName && name != IdentityFileName
+            && name != NamedBeforeFileName) {
             std::error_code sizeEc;  // see directorySize(): -1 would make this 16 EB
             const std::uintmax_t bytes = entry.file_size(sizeEc);
             if (!sizeEc) {
@@ -1803,6 +1859,11 @@ std::vector<BackupRecord> FilesystemBackupStore::list()
         for (const MovedNote &note : manifest.moved) {
             record.movedPaths.emplace_back(pathToUtf8(resolveRecordedPath(note.from)),
                                            pathToUtf8(resolveRecordedPath(note.to)));
+        }
+        if (!manifest.moved.empty()) {
+            for (auto &[to, libraries] : readNamedBefore(entry.path())) {
+                record.namedBeforeMove.emplace(pathToUtf8(resolveRecordedPath(to)), std::move(libraries));
+            }
         }
         records.push_back(std::move(record));
     }
@@ -2209,6 +2270,9 @@ bool FilesystemBackupStore::prepareRestore(const std::string &id, PreparedRestor
         const MovedNote &note = manifest.moved[i - 1];
         const fs::path from = resolveRecordedPath(note.from);
         const fs::path to = resolveRecordedPath(note.to);
+        if (m_leaveOnStick.contains(application::normalizedPathKey(pathToUtf8(to)))) {
+            continue;
+        }
         std::error_code fromEc;
         std::error_code toEc;
         const bool atFrom = thereNow(from, fromEc, after);

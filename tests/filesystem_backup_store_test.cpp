@@ -1834,6 +1834,46 @@ int main()
         std::cout << "case: a record holds a file as moved and its restore moves it back OK\n";
     }
 
+    // Which libraries named the place before a move (#645) is kept beside the
+    // manifest, whose lines stay as every Seabass that knows moves reads them.
+    // It comes back with the record, and a record without it restores.
+    {
+        const fs::path stick = root / "moved-named";
+        const fs::path from = stick / "Contents" / "New" / "Track.mp3";
+        const fs::path to = stick / "Contents" / "Old" / "Track.mp3";
+        FilesystemBackupStore store(pathToUtf8(stick / "Seabass" / "backups"));
+        writeFile(to, "audio");
+        const auto plain = store.backup({}, "moved-files");
+        store.recordMoved(plain.id, pathToUtf8(from), pathToUtf8(to), 5);
+        const auto named = store.backup({}, "moved-files");
+        store.recordMoved(named.id, pathToUtf8(from), pathToUtf8(to), 5,
+                          {{"rekordbox", seabass::application::LibraryNamingPlace::Database{12345, 1700000000}}, {"engine", std::nullopt}});
+        assert(readFile(pathFromUtf8(plain.path) / ".manifest") == readFile(pathFromUtf8(named.path) / ".manifest")
+               && "nothing in the manifest that an earlier Seabass doesn't know");
+        bool readBack = false;
+        for (const auto &r : store.list()) {
+            if (r.id == plain.id) {
+                assert(r.namedBeforeMove.empty());
+            } else if (r.id == named.id) {
+                assert(r.movedPaths.size() == 1);
+                const auto &libraries = r.namedBeforeMove.at(r.movedPaths[0].second);
+                readBack = libraries.size() == 2 && libraries[0].library == "rekordbox" && libraries[0].database
+                    && libraries[0].database->size == 12345 && libraries[0].database->modifiedUnix == 1700000000
+                    && libraries[1].library == "engine" && !libraries[1].database;
+            }
+        }
+        assert(readBack);
+
+        // Left where the save moved it, when told to.
+        store.setLeaveOnStick({seabass::application::normalizedPathKey(pathToUtf8(fs::absolute(to)))});
+        assert(store.restore(named.id) && fs::exists(to) && !fs::exists(from));
+        store.setLeaveOnStick({});
+        assert(store.restore(named.id) && fs::exists(from) && !fs::exists(to));
+        fs::rename(from, to);
+        assert(store.restore(plain.id) && fs::exists(from) && !fs::exists(to));
+        std::cout << "case: the libraries that named a moved file's place are kept beside the manifest OK\n";
+    }
+
     // A note of a move holds the file's size (#103 review), and a restore
     // refuses to move away a file of another size: another file has been
     // put there since. A note written before sizes were (no size on the

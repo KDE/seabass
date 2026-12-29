@@ -6,6 +6,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -21,6 +23,20 @@ enum class BackupOrigin
 {
     Automatic,
     UserRequested,
+};
+
+// A library that named a song's place before a save moved the song there
+// (#645), and its database as it was then.
+struct LibraryNamingPlace
+{
+    std::string library;  // a Track's format: "rekordbox", "onelibrary" or "engine"
+    // Its size and time, when both could be read.
+    struct Database
+    {
+        std::uint64_t size = 0;
+        std::int64_t modifiedUnix = 0;
+    };
+    std::optional<Database> database;
 };
 
 struct BackupRecord
@@ -44,6 +60,9 @@ struct BackupRecord
     // Files the backed-up save moved, from and to (FilesystemBackupStore
     // ::recordMoved): restoring moves each back.
     std::vector<std::pair<std::string, std::string>> movedPaths;
+    // For the second path of those, the libraries that named it before the
+    // move. None for a move noted without them, as by an earlier Seabass.
+    std::map<std::string, std::vector<LibraryNamingPlace>> namedBeforeMove;
     // Defaults to Automatic because that is what a record with nothing
     // recorded actually is: until this field existed, every record in
     // this store was written by a save. See readOrigin() in

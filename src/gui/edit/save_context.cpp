@@ -2181,7 +2181,8 @@ bool SaveContext::backupOnceRemovable(const std::string &file, const std::string
     return backupOnce(file, label);
 }
 
-void SaveContext::noteMoved(const std::string &from, const std::string &to, const std::string &label)
+void SaveContext::noteMoved(const std::string &from, const std::string &to, const std::string &label,
+                            const std::vector<application::LibraryNamingPlace> &namedBefore)
 {
     joinUndoCopy();
     {
@@ -2225,7 +2226,7 @@ void SaveContext::noteMoved(const std::string &from, const std::string &to, cons
         }
         id = existing->second;
     }
-    archiveStore().recordMoved(id, from, to, size);
+    archiveStore().recordMoved(id, from, to, size, namedBefore);
     noteRecordFiles({from, to});
     if (m_inChange) {
         m_movesThisChange.push_back(moveOf(from, to, size));

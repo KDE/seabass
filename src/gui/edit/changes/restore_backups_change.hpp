@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "application/ports/backup_store.hpp"
 #include "gui/edit/pending_change.hpp"
 #include "gui/undo_tracking.hpp"
 #include "infrastructure/backup/interrupted_save.hpp"
@@ -31,6 +32,12 @@ UndoFingerprints afterFingerprintsOf(const std::vector<std::string> &files, Save
 // What `files` of the stick at `stickRoot` are to a person, for a sentence:
 // "the rekordbox library and Seabass's own notes". `plural`: more than one.
 QString namedOnStick(const std::vector<std::string> &files, const std::string &stickRoot, bool *plural = nullptr);
+// The database of the library a Track's `format` names, on the stick at
+// `stickRoot`; empty for no library.
+std::filesystem::path libraryDatabaseOf(const std::string &format, const std::string &stickRoot);
+// The size and time of a library's database, for the note of a move (#645);
+// nullopt when either can't be read.
+std::optional<application::LibraryNamingPlace::Database> databaseAsItIs(const std::filesystem::path &database);
 // Every file the records of `backups` name, read from the records.
 std::vector<std::string> recordFilesOf(const std::vector<UndoableBackup> &backups);
 
@@ -138,11 +145,22 @@ private:
     // logs beside them alone, for the second look after the copying.
     std::optional<ChangeOutcome> refusalOverNewerWork(SaveContext &ctx, bool librariesOnly = false) const;
     // The songs the restores take from their place, by path key, as they are
-    // on the stick now.
-    std::map<std::string, std::string> songsTakenAway() const;
+    // on the stick now: those the save made, and those it moved there (#645).
+    struct SongTaken {
+        std::string file;
+        bool moved = false;
+        // Moved: the libraries that named the place before, by format. They
+        // go back to how they were, with nothing there.
+        std::map<std::string, application::LibraryNamingPlace> namedBefore;
+        // Whether the undo takes it from a library that is to keep it.
+        bool takenFrom(const std::string &format) const { return !moved || !namedBefore.contains(format); }
+    };
+    // `unknown`: set to how many moved songs are left out, as their record
+    // doesn't say which libraries named them (made by an earlier Seabass).
+    std::map<std::string, SongTaken> songsTakenAway(std::size_t *unknown = nullptr) const;
     // Refuses while a library on the stick that is not in the records lists a
-    // song this undo would remove (#640): one made since, or changed by
-    // another program. One that cannot be read is asked about: after a yes
+    // song this undo would remove (#640) or move away (#645): one made since,
+    // or changed by another program. One that cannot be read is asked about: after a yes
     // the songs stay on the stick (leaveSongs()) and everything else goes
     // back; Carry On's put-back refuses. The offer stays. `read`: the stamps
     // of the libraries looked at so far; one still as it was is not read again.
@@ -151,7 +169,8 @@ private:
     std::optional<ChangeOutcome> refusalOverOtherLibraries(SaveContext &ctx, LibrariesRead &read);
     // From here on the undo leaves its songs where they are, and with them
     // what that save made for them beside one of `databases`: the analysis
-    // files and covers there, which that library may name. Called again, it
+    // files and covers there, which that library may name. A song it moved
+    // stays only for a library that didn't name its place before. Called again, it
     // starts anew; without databases nothing is left.
     void leaveSongs(const std::vector<std::string> &databases);
     // Whether the undo leaves `file` just as it is.
@@ -202,6 +221,16 @@ private:
     std::set<std::string> m_left;
     std::set<std::string> m_untouched;  // those of them that no record puts back either
     std::vector<std::string> m_songsLeft;
+    std::vector<std::string> m_movedLeft;  // stay where that save moved them
+    // By database: a library that named the place of moved songs before the
+    // save, was written since, and names it still. Those songs move all the
+    // same, and the summary says so.
+    struct NamedAgain {
+        QString library;
+        std::set<std::string> songs;
+    };
+    std::map<std::string, NamedAgain> m_namedAgain;
+    bool m_saidUnknown = false;
 
     std::vector<UndoableBackup> m_backups;
     std::optional<UndoFingerprints> m_after;

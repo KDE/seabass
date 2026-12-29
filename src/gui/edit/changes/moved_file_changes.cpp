@@ -25,6 +25,7 @@
 #include "gui/edit/changes/copy_analysis_change.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/changes/kept_analysis_save.hpp"
+#include "gui/edit/changes/restore_backups_change.hpp"
 #include "gui/edit/changes/track_rows.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
@@ -411,8 +412,15 @@ ChangeOutcome RelocateMovedFileChange::apply(SaveContext &ctx)
         ctx.log().record(label + ": made the folder " + pathToUtf8(to.parent_path()));
     }
     // Noted before the move (see SaveContext::noteMoved), so Undo and a
-    // failed save know to move it back.
-    ctx.noteMoved(m_file.filePath, m_finding.expectedPath, label);
+    // failed save know to move it back. With the libraries that name the
+    // place, which is why it goes there: Undo leaves them as they were, but
+    // not one that has come to name it since (#645).
+    std::vector<application::LibraryNamingPlace> naming;
+    for (const QString &format : formatsOf(m_finding)) {
+        const std::string library = format.toStdString();
+        naming.push_back({library, databaseAsItIs(libraryDatabaseOf(library, ctx.stickRoot()))});
+    }
+    ctx.noteMoved(m_file.filePath, m_finding.expectedPath, label, naming);
     if (!infrastructure::retryWhileOpen(m_file.filePath, [&] {
             infrastructure::renameEntry(from, to, ec);
             return !ec;

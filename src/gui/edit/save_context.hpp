@@ -605,8 +605,9 @@ public:
     // neither Undo nor a rollback moves another file put at `to` since.
     // Throws when the file at `from` cannot be measured or the record
     // cannot be written, which fails the change before it has moved
-    // anything.
-    void noteMoved(const std::string &from, const std::string &to, const std::string &label);
+    // anything. `namedBefore`: the libraries that name `to` already (#645).
+    void noteMoved(const std::string &from, const std::string &to, const std::string &label,
+                   const std::vector<application::LibraryNamingPlace> &namedBefore = {});
     // Renames `file`, whose bytes cannot be read and so cannot be backed
     // up, to a free name beside it, so that a new one can take its place
     // (#362). Undo, and a change or save that fails, removes the new one
