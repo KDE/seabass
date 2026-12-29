@@ -57,7 +57,6 @@ RestoreOptions restoreOptionsFor(const CloneStickOptions &options)
     restore.archivePath = options.backup.archivePath;
     restore.targetRoot = options.targetRoot;
     restore.exact = options.exact;
-    restore.earlierFailedFlush = options.earlierFailedFlush;
     restore.onFlushFailed = options.onFlushFailed;
     restore.onFirstWrite = options.onFirstWrite;
     restore.onPulledWhileWriting = options.onPulledWhileWriting;
@@ -197,6 +196,9 @@ CloneStickOutcome CloneStick::execute(const CloneStickOptions &options, Progress
 
     outcome.restoreStarted = true;
     RestoreOptions restore = restoreOptionsFor(options);
+    if (options.earlierFailedFlush) {
+        restore.earlierFailedFlush = options.earlierFailedFlush();
+    }
     // What the source could not show, it may well have: nothing on the
     // target counts as extra then.
     if (backup.notAllRead) {

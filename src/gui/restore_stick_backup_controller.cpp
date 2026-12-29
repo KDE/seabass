@@ -950,14 +950,16 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
         result->summary = RestoreStickBackup::execute(run);
         // Also when a run stopped with everything it wrote on the stick, and
         // none before it was in doubt.
-        if (options.targetIsStick
-            && (application::everyFileIsThere(result->summary)
-                || (!run.earlierFailedFlush && !result->summary.writesUnconfirmed))) {
+        if (options.targetIsStick && result->summary.onlyTheBackupThere) {
+            flushes.remove(flushKey);
+        } else if (options.targetIsStick
+                   && (application::everyFileIsThere(result->summary)
+                       || (!run.earlierFailedFlush && !result->summary.writesUnconfirmed))) {
             flushes.noteSound(flushKey, backup);
         }
         // Files that differ after a run that was cut short say nothing of the
         // stick (#604); after a flush that failed they do.
-        const bool wasCut = run.earlierFailedFlush ? run.earlierFailedFlush->onlyPulled : run.targetPartlyRestored;
+        const bool wasCut = run.earlierFailedFlush && run.earlierFailedFlush->onlyPulled;
         if (result->summary.filesUnreadable > 0 || (result->summary.filesRepaired > 0 && !wasCut)
             || result->summary.filesFoundBadNotWritten > 0) {
             noteStickTrouble(stick, domain::StickTroubleNote::Event::ReadError);

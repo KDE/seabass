@@ -4,6 +4,7 @@
 
 #include "gui/edit/failed_flushes.hpp"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -26,6 +27,12 @@ namespace seabass::gui
 namespace
 {
 Q_LOGGING_CATEGORY(lcFailedFlushes, "seabass.restore.flushes")
+
+// The backup as it is now: one updated since can hold other songs.
+QString stampOf(const QString &backup)
+{
+    return backup + QLatin1Char('|') + QString::number(QFileInfo(backup).lastModified().toMSecsSinceEpoch());
+}
 
 // Of a stick without a strong identity.
 const QString PlaceKey = QStringLiteral("at:");
@@ -150,7 +157,7 @@ std::optional<application::EarlierFailedFlush> FailedFlushStore::find(const QStr
     const std::lock_guard<std::mutex> mine(storeMutex());
     const Notes notes = read();
     const auto it = notes.constFind(key);
-    if (it == notes.cend() || (!backup.isEmpty() && it->wholeBackup == backup)) {
+    if (it == notes.cend() || (!backup.isEmpty() && it->wholeBackup == stampOf(backup))) {
         return std::nullopt;
     }
     return it->flush;
@@ -211,7 +218,7 @@ void FailedFlushStore::noteSound(const QString &key, const QString &backup) cons
         }
         // The stick took all of it: what failed before that is over.
         it->flush = {.unplugged = true, .again = false, .onlyPulled = true};
-        it->wholeBackup = backup;
+        it->wholeBackup = stampOf(backup);
         return true;
     });
 }

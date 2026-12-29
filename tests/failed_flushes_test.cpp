@@ -10,7 +10,9 @@
 #include <QCoreApplication>
 #include <QFile>
 
+#include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 
 #include "gui/edit/edit_session_registry.hpp"
@@ -130,6 +132,15 @@ int main(int argc, char **argv)
     store.noteSound(a, z);
     store.noteSound(a, x);
     check(state(store, a) == Is::Unknown, "X whole too: no note");
+    const fs::path updated = scratch / "Y.zip";
+    std::ofstream(updated) << "a backup";
+    const QString real = QString::fromStdString(seabass::pathToGenericUtf8(updated));
+    store.noteWriting(a, placeA, x);
+    store.noteSound(a, real);
+    check(!store.find(a, real), "a backup put there whole");
+    fs::last_write_time(updated, fs::last_write_time(updated) + std::chrono::hours(1));
+    check(store.find(a, real).has_value(), "updated since: it can hold songs of X that it did not");
+    store.remove(a);
     store.noteFailed(a, placeA, x);
     store.noteWriting(a, placeA, x);
     check(state(store, a) == Is::Standing, "writing again after a failed flush: that note stands");

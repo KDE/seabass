@@ -2737,10 +2737,11 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     // the backup's size and mtime is the backup's, and is not read. Its
     // part of the bar is the same either way: read, or done from the start.
     // And after a run that was cut short: a file can have its size and time
-    // there without all of its content (#604). Not while a flush that failed
+    // there without all of its content (#604). A run that was stopped with
+    // all it wrote confirmed leaves no doubt (targetPartlyRestored). Not while a flush that failed
     // stands: the stick reads well from the computer's memory then.
     const bool flushStands = options.earlierFailedFlush && !options.earlierFailedFlush->unplugged;
-    progress.afterACut = !flushStands && (options.targetPartlyRestored || options.earlierFailedFlush);
+    progress.afterACut = options.earlierFailedFlush && !flushStands;
     const bool checkUnchanged = options.checkEveryFile || options.readErrorsSeen || plan.targetStatFailed || progress.afterACut;
     bar.toRead = plan.totalBytes - plan.bytesToWrite;
     const bool writesAfter = plan.bytesToWrite > 0;
@@ -3158,6 +3159,7 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     };
     // Told at once: a crash after it must not lose it.
     const auto noteFlushFailed = [&] {
+        summary.writesUnconfirmed = true;  // also with no file of this run on its way
         std::error_code thereEc;
         if (targetLost || !fs::is_directory(longPathSafe(options.targetRoot), thereEc)) {
             tellPulled();  // gone, and nothing of it is in the computer's memory any more
@@ -4146,6 +4148,9 @@ RestoreSummary executeRun(const RestoreOptions &options, ProgressReporter &repor
     bool problems = !summary.rejected.empty() || !summary.writeErrors.empty() || !summary.partial.empty()
                     || (summary.missingTrackPaths && !summary.missingTrackPaths->empty()) || !summary.warnings.empty();
     summary.status = problems ? RestoreSummary::Status::RestoredWithProblems : RestoreSummary::Status::Restored;
+    // What stays without being the backup's is a warning, or in one of these.
+    summary.onlyTheBackupThere = options.exact && !problems && summary.keptAddedAfterStop.empty()
+        && summary.keptChangedAfterStop.empty() && summary.keptWithChangedDatabase.empty();
     return summary;
 }
 }  // namespace

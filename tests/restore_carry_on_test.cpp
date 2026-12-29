@@ -29,6 +29,7 @@
 #include <string>
 #include <vector>
 
+#include "application/ports/removable_media_locator.hpp"
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "gui/clone_stick_controller.hpp"
@@ -42,6 +43,7 @@
 #include "gui/stick_backup_controller.hpp"
 #include "gui/stick_events.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
+#include "infrastructure/media/media_factory.hpp"
 #include "infrastructure/stick_backup/archive_file.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -718,6 +720,15 @@ void aPulledRestoreStartedAgainIsWhole()
     const QString mount = f.mount();
     std::atomic<bool> pulled = false;
     std::atomic<bool> compared = false;
+    std::atomic<bool> stops = false;
+    seabass::infrastructure::media::setStandInSticksForTesting([root = f.target] {
+        DetectedStick stick;
+        stick.devicePath = "/dev/seabass-test-sdz1";
+        stick.mountPoint = seabass::pathToUtf8(root);
+        stick.label = "SOURCE";
+        stick.mounted = true;
+        return std::vector<DetectedStick>{stick};
+    });
     // A new page each time, as after a start of Seabass.
     const auto restoreOnce = [&]() -> QString {
         RestoreStickBackupController page;
@@ -727,6 +738,8 @@ void aPulledRestoreStartedAgainIsWhole()
         QObject::connect(&page, &RestoreStickBackupController::outcome, &page,
                          [&outcomes](const QString &kind, const QString &, int) { outcomes << kind; });
         page.setArchivePath(pathToQString(f.archive));
+        page.refresh();
+        spinUntil([&] { return !page.disks().isEmpty(); });
         page.analyze(mount);
         spinUntil([&] { return !page.busy() && !page.preview().isEmpty(); });
         compared = false;
@@ -736,7 +749,10 @@ void aPulledRestoreStartedAgainIsWhole()
         return outcomes.join(QLatin1Char(','));
     };
     RestoreStickBackupController::setRestoreProgressHookForTesting(
-        [&](const RestoreProgress &progress, CancellationToken &) {
+        [&](const RestoreProgress &progress, CancellationToken &cancel) {
+            if (stops && progress.phase == RestoreProgress::Phase::Writing) {
+                cancel.cancel();
+            }
             compared = compared || progress.phase == RestoreProgress::Phase::Comparing;
             if (progress.phase != RestoreProgress::Phase::Writing || pulled.exchange(true)) {
                 return;
@@ -757,6 +773,17 @@ void aPulledRestoreStartedAgainIsWhole()
     expect(compared, what + "every file was compared");
     const QString third = restoreOnce();
     expect(third == QStringLiteral("done") && !compared, what + "complete: the next one reads none", third.toStdString());
+
+    // Stopped by the person, with all it wrote on the stick: nothing to doubt.
+    writeFile(cut, std::string(1000, 'o'));
+    stops = true;
+    const QString stopped = restoreOnce();
+    stops = false;
+    expect(stopped != QStringLiteral("done"), what + "one that is cancelled", stopped.toStdString());
+    const QString after = restoreOnce();
+    expect(after == QStringLiteral("done") && !compared && restoredWhole(f), what + "the one after it reads none either",
+           after.toStdString());
+    seabass::infrastructure::media::setStandInSticksForTesting({});
 }
 
 // A first run cut before it wrote anything (delta review SHOULD 5): the

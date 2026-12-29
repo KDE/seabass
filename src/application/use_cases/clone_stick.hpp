@@ -48,7 +48,8 @@ struct CloneStickOptions
     // stay. Exact: they are removed after the copy.
     bool exact = false;
     // Of the target; see RestoreOptions.
-    std::optional<EarlierFailedFlush> earlierFailedFlush;
+    // Asked once the backup step is over: it can have changed the backup.
+    std::function<std::optional<EarlierFailedFlush>()> earlierFailedFlush;
     std::function<void()> onFlushFailed;
     std::function<void()> onFirstWrite;
     std::function<void()> onPulledWhileWriting;

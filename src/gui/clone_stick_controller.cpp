@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <optional>
 
 #include "application/find_stick_archive.hpp"
 #include "gui/library_fingerprint_reader.hpp"
@@ -590,7 +591,8 @@ void CloneStickController::start(bool exact)
         };
         const FailedFlushStore flushes;
         const QString backup = pathToQString(options.backup.archivePath.lexically_normal());
-        options.earlierFailedFlush = flushes.find(flushKey, backup);
+        std::optional<application::EarlierFailedFlush> earlier;
+        options.earlierFailedFlush = [&] { return earlier = flushes.find(flushKey, backup); };
         options.onFlushFailed = [&] { flushes.noteFailed(flushKey, targetRoot, backup); };
         options.onFirstWrite = [&] { flushes.noteWriting(flushKey, targetRoot, backup); };
         options.onPulledWhileWriting = [&] { flushes.notePulled(flushKey, targetRoot, backup); };
@@ -598,9 +600,11 @@ void CloneStickController::start(bool exact)
         // Here, not when the page hears of it: the page can be closed by then.
         // Also with problems of another kind, and when a run stopped with
         // everything it wrote on the stick and none before it was in doubt.
-        if (result->outcome.restoreStarted
-            && (application::everyFileIsThere(result->outcome.restore)
-                || (!options.earlierFailedFlush && !result->outcome.restore.writesUnconfirmed))) {
+        if (result->outcome.restoreStarted && result->outcome.restore.onlyTheBackupThere) {
+            flushes.remove(flushKey);
+        } else if (result->outcome.restoreStarted
+                   && (application::everyFileIsThere(result->outcome.restore)
+                       || (!earlier && !result->outcome.restore.writesUnconfirmed))) {
             flushes.noteSound(flushKey, backup);
         }
         return result;

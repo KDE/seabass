@@ -363,8 +363,11 @@ struct RestoreSummary
     bool flushFailedEarlier = false;
     // Also after the stick was unplugged and plugged in again.
     bool flushFailedAgain = false;
-    // Files were written that the target did not confirm.
+    // Files were written that the target did not confirm, by this run or,
+    // when a flush found nothing of its own to write, by one before it.
     bool writesUnconfirmed = false;
+    // An exact run that kept nothing: no file is there but the backup's.
+    bool onlyTheBackupThere = false;
     bool targetIsStick = false;
     // Ended before the restore touched the stick's library (refused,
     // locked, no room, cancelled or stopped while comparing): no file

@@ -49,7 +49,7 @@ public:
     void notePulled(const QString &key, const QString &mountPoint, const QString &backup = {}) const;
     // What the run of `backup` wrote is on the stick. The note goes, unless
     // another backup was cut short there: songs only that one has were not
-    // looked at (#604).
+    // looked at (#604). remove() after an exact run: no other song is there.
     void noteSound(const QString &key, const QString &backup) const;
     void remove(const QString &key) const;
     // The stick at `mountPoint` is gone.
@@ -68,7 +68,7 @@ private:
         QString mountPoint;
         application::EarlierFailedFlush flush;
         QStringList cutBackups;  // whose files may be there without all of their content
-        QString wholeBackup;     // the last one that was put there whole since
+        QString wholeBackup;     // the last one that was put there whole since, as it was then (stampOf())
     };
     using Notes = QMap<QString, Note>;
     Notes read() const;

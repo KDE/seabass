@@ -367,6 +367,41 @@ int main()
         std::cout << "case last-flush-fails (the last files are on the drive before extras are removed) OK\n";
     }
 
+    // ---- An exact restore whose files are all on the drive, and whose last flush fails: that one counts,
+    // though no file of the restore waits for it (#604) ----
+    {
+        Fixture f("last-flush-alone", 20, 10);
+        assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
+        writeFile(f.target / "extra-not-in-the-backup.txt", "only on the drive", 1'600'000'000);
+        RestoreOptions options = f.restore;
+        options.targetIsStick = true;
+        options.exact = true;
+        bool last = false;
+        options.onProgress = [&last](const RestoreProgress &p) { last = last || p.phase == RestoreProgress::Phase::Flushing; };
+        int good = 0;
+        seabass::infrastructure::setFilesystemFlushForTests(
+            [&, prefix = seabass::pathToUtf8(f.target)](const std::string &path, std::error_code &error) {
+                if (path.rfind(prefix, 0) != 0 || !last) {
+                    good += path.rfind(prefix, 0) == 0 ? 1 : 0;
+                    return seabass::infrastructure::FilesystemFlush::Done;
+                }
+                error = std::error_code(EIO, std::generic_category());
+                return seabass::infrastructure::FilesystemFlush::Failed;
+            });
+        const RestoreSummary lost = RestoreStickBackup::execute(options);
+        assert(good > 0 && lost.extrasRemoved == 1 && lost.flushFailed);
+        assert(lost.writesUnconfirmed && !everyFileIsThere(lost) && !lost.onlyTheBackupThere);
+        last = false;
+        options.onProgress = {};
+        options.earlierFailedFlush = EarlierFailedFlush{true, false};
+        const RestoreSummary whole = RestoreStickBackup::execute(options);
+        assert(whole.onlyTheBackupThere && !whole.writesUnconfirmed);
+        options.exact = false;
+        assert(!RestoreStickBackup::execute(options).onlyTheBackupThere);
+        seabass::infrastructure::setFilesystemFlushForTests({});
+        std::cout << "case last-flush-alone (a failed flush with no file waiting counts) OK\n";
+    }
+
     // ---- A flush that failed is told at once, and what a later restore makes of it (#532) ----
     for (const bool inTheMiddle : {true, false}) {
         Fixture f(inTheMiddle ? "told-group" : "told-last", 20, 10);
