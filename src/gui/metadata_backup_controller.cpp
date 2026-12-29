@@ -209,13 +209,14 @@ MetadataBackupScanResult runScanTask(QString libraryPath, QString strongId, std:
         // the save takes these tracks from the plan (#647).
         std::vector<domain::Track> planned = stickTracks;
         if (!read.failed.empty()) {
+            const bool rekordboxUnread = std::find(read.failed.begin(), read.failed.end(), "rekordbox") != read.failed.end();
             std::map<std::string, const domain::Track *> storedById;
             for (const domain::Track &stored : storedTracks) {
                 storedById.emplace(stored.sourceId, &stored);
             }
             for (std::size_t i = 0; i < planned.size(); ++i) {
                 if (const auto stored = storedById.find(storeRows[i]); stored != storedById.end()) {
-                    domain::leaveWhatTheBackupHas(planned[i], *stored->second);
+                    domain::leaveWhatTheBackupHas(planned[i], *stored->second, rekordboxUnread);
                 }
             }
         }

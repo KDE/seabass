@@ -233,7 +233,9 @@ MetadataBackupPlan planMetadataBackup(const std::vector<Track> &stickTracks,
 // has otherwise than `stored`, may be in that library. Takes out of it every
 // value that would go over another one of the backup's, so that the plan and
 // store() only fill what the backup lacks. Its cues stay where all of the
-// backup's are among them, with their names. Playlists are the caller's.
-void leaveWhatTheBackupHas(Track &stick, const Track &stored);
+// backup's are among them, at their places and with their names; with
+// `rekordboxUnread` (export.pdb) only where the backup has none, as nothing
+// tells then which of Engine's cues are its own. Playlists are the caller's.
+void leaveWhatTheBackupHas(Track &stick, const Track &stored, bool rekordboxUnread);
 
 }  // namespace seabass::domain

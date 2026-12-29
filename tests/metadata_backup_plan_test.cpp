@@ -1157,10 +1157,11 @@ int main()
         stick.playCount = 9;
         stick.genre = "House";
         stick.playlists = {{"Warmup", 1}};
-        const auto planned = [](const Track &one, const Track &with, bool unread, std::int64_t at = StickWrittenRecently) {
+        const auto planned = [](const Track &one, const Track &with, bool unread, std::int64_t at = StickWrittenRecently,
+                                bool rekordboxUnread = false) {
             Track taken = one;
             if (unread) {
-                leaveWhatTheBackupHas(taken, with);
+                leaveWhatTheBackupHas(taken, with, rekordboxUnread);
             }
             return planMetadataBackup({taken}, {with}, at, {}, {}, {}, {}, unread);
         };
@@ -1181,6 +1182,35 @@ int main()
                && !all.playlistsOffered && all.stickTrack.cues.size() == 4 && "cues with all of the backup's among them are taken");
         stored.cues[1].comment = "Drop";
         assert(planned(more, stored, true).proposals.empty() && "but not where one loses its name");
+
+        // Nor where one is elsewhere by less than half a beat, which is the
+        // same cue for the merge rule: its place would go, named or not.
+        Track moved = more;
+        moved.bpm = 128.0;
+        Track placed = stored;
+        placed.bpm = 128.0;
+        for (const char *name : {"Drop", ""}) {
+            placed.cues[1].comment = name;
+            moved.cues.back().comment = name;
+            moved.cues.back().positionMs = 90000.0;
+            assert(only(planned(moved, placed, true)).cuesOffered && "at its place: taken");
+            moved.cues.back().positionMs = 90150.0;
+            assert(planned(moved, placed, false).proposals.size() == 1 && "all read: taken");
+            assert(planned(moved, placed, true).proposals.empty() && "a library unread: the backup's place stays");
+            moved.cues.back().comment.clear();
+            assert(planned(moved, placed, true).proposals.empty() && "and its name");
+        }
+
+        // rekordbox unread: nothing tells which of Engine's cues are its own,
+        // so none are taken where the backup has some, of either kind.
+        stored.cues[1].comment.clear();
+        assert(only(planned(more, stored, true)).cuesOffered);
+        assert(planned(more, stored, true, StickWrittenRecently, true).proposals.empty());
+        Track enginesOnly = stored;
+        enginesOnly.engineCues = enginesOnly.cues;
+        enginesOnly.cues.clear();
+        assert(planned(more, enginesOnly, true, StickWrittenRecently, true).proposals.empty());
+        assert(only(planned(more, storedTrack("Zwielicht"), true, StickWrittenRecently, true)).cuesOffered && "a gap is filled");
 
         const MetadataBackupProposal gaps = only(planned(stick, storedTrack("Zwielicht"), true));
         assert(gaps.cuesOffered && gaps.ratingOffered && gaps.commentOffered && gaps.genreOffered && gaps.playCountOffered

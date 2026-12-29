@@ -155,13 +155,17 @@ ReplacedValues replacedByBackup(const Track &stick, const CueSplit &split, const
     return gone;
 }
 
-void leaveWhatTheBackupHas(Track &stick, const Track &stored)
+void leaveWhatTheBackupHas(Track &stick, const Track &stored, bool rekordboxUnread)
 {
     const double toleranceMs = cueToleranceMsFor(stick.bpm, stored.bpm);
     // Strays an older build stored are no cues to keep.
     const std::vector<CuePoint> keep = withoutJunkCues(stored.cues);
     const std::vector<CuePoint> cues = splitCues(stick, stored.cues, stored.engineCues).cues;
-    if (!everyCueIn(keep, cues, toleranceMs) || !cuesLosingTheirName(keep, cues, toleranceMs).empty()) {
+    const bool hasSome = !keep.empty() || !withoutJunkCues(stored.engineCues).empty();
+    // everyCueIn() takes a cue moved by less than half a beat for the same
+    // one, but its old place would be gone.
+    if ((rekordboxUnread && hasSome) || !everyCueIn(keep, cues, toleranceMs) || !cuesGoneFrom(keep, cues, toleranceMs).empty()
+        || !cuesLosingTheirName(keep, cues, toleranceMs).empty()) {
         stick.cues.clear();
     }
     if (stored.rating) {
