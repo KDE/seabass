@@ -602,6 +602,15 @@ EngineUpdateProposal tickedOnly(const EngineUpdateProposal &p, const std::set<st
 // conflict leaves the list.
 EngineUpdateProposal answered(const EngineUpdateProposal &p, const std::string &key, bool rekordboxSide)
 {
+    // A test that answers what was never asked goes on with something else.
+    if (std::none_of(p.conflicts.begin(), p.conflicts.end(), [&](const auto &c) { return c.header.key == key; })) {
+        std::cerr << "FAIL: nothing asks about " << key << "; " << p.conflicts.size() << " conflict(s)";
+        for (const auto &c : p.conflicts) {
+            std::cerr << " " << c.header.key;
+        }
+        std::cerr << "\n";
+        assert(false && "the question answered here is on the page");
+    }
     EngineUpdateProposal out = p;
     out.conflicts.clear();
     for (const auto &c : p.conflicts) {
