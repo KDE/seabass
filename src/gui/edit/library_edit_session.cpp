@@ -34,6 +34,7 @@
 #include <set>
 #include <utility>
 
+#include "gui/edit/changes/delete_tracks_change.hpp"
 #include "gui/edit/changes/free_up_space_changes.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/restore_backups_change.hpp"
@@ -1660,6 +1661,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
 {
     m_writeNotice.clear();
     m_waitingToPutBack = false;
+    m_deletesTogether = DeleteTracksChange::deletedTogetherIn(changes);
     // No total yet: the save loop announces its one bar, with the undo
     // copy, the items and the commit in one total (#58), as soon as it
     // knows the count, and until then the bar sweeps.

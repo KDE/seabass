@@ -123,6 +123,17 @@ SeabassDialog {
             // recognises.
             text: counting ? Math.floor(100 * dialog.session.writeCurrent / dialog.session.writeTotal) + "%" : " "
         }
+        // There from the start to the end of the save, so nothing jumps.
+        SelectableText {
+            objectName: "deletesTogetherLabel"
+            readonly property int count: dialog.hasSession ? dialog.session.deletesTogether ?? 0 : 0
+            visible: count > 1
+            Layout.fillWidth: true
+            Layout.preferredWidth: 1
+            color: Theme.textMuted
+            text: "The " + count + " tracks are deleted in one go. Cancel before that keeps all of them; once it has begun, "
+                + "all of them are deleted, and Undo Last Save brings them back."
+        }
         StickWriteWarning {
             objectName: "stickWarning"
             visible: true

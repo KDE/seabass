@@ -3345,7 +3345,9 @@ Page {
             filesText, twinsText, twinsGoingText, doublesText,
             one ? qsTr("If rekordbox still has the track, its next export can bring it back.")
                 : qsTr("If rekordbox still has the tracks, its next export can bring them back."),
-            qsTr("Nothing changes until you Save.")
+            one ? qsTr("Nothing changes until you Save.")
+                : qsTr("Nothing changes until you Save. Then they are deleted in one go: Cancel keeps all of them or none, and "
+                       + "Undo Last Save brings all of them back.")
         ].filter(text => text.length > 0).join(" ") + leftOutText
         acceptText: qsTr("Delete")
         destructive: true

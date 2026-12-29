@@ -95,6 +95,9 @@ class LibraryEditSession : public QObject
     Q_PROPERTY(int writeCurrent READ writeCurrent NOTIFY writeProgressChanged)
     Q_PROPERTY(int writeTotal READ writeTotal NOTIFY writeProgressChanged)
     Q_PROPERTY(bool cancelRequested READ cancelRequested NOTIFY writeProgressChanged)
+    // How many tracks the running save deletes in one go: a cancel keeps
+    // all of them or none, and the dialog says so.
+    Q_PROPERTY(int deletesTogether READ deletesTogether NOTIFY writeProgressChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY canUndoChanged)
     // The last save to this stick never finished (pulled mid-save, or
     // Seabass stopped): Undo Last Save puts back what it had written.
@@ -202,6 +205,7 @@ public:
     int writeCurrent() const { return m_writeCurrent; }
     int writeTotal() const { return m_writeTotal; }
     bool cancelRequested() const { return m_cancelRequested; }
+    int deletesTogether() const { return m_deletesTogether; }
     bool canUndo() const { return !m_lastBackups.empty(); }
     // The backup records Undo Last Save would restore, by id: what a
     // prune of old backups must leave on the stick.
@@ -619,6 +623,7 @@ private:
     int m_writeCurrent = 0;
     int m_writeTotal = 0;
     bool m_cancelRequested = false;
+    int m_deletesTogether = 0;
     bool m_writing = false;
     // While a save runs: the places off this library its changes read
     // (PendingChange::sourcePaths), marked in the registry, so a restore
