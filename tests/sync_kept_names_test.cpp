@@ -179,7 +179,7 @@ int keptNamesCase(const std::string &format)
         {"", "InTable", "", false, "", "InTable"},
         {"InFile", "InTable", "Theirs", true, "Theirs", "Theirs"},
         {"1.1Bars", "Cue 6", "Theirs", false, "Theirs", "Theirs"},
-        {"InFile", "InTable", "InFile", false, "InFile", "InTable"},
+        {"InFile", "InTable", "Theirs", false, "InFile", "InTable"},
     };
     const std::string scratchName = "seabass_sync_kept_names_" + format;
     const fs::path root = freshCopy(scratchName);
@@ -205,9 +205,11 @@ int keptNamesCase(const std::string &format)
         cue.nameDecided = p.decided;
         written.push_back(cue);
     }
-    // The last pad's cue goes a millisecond on: still the same cue.
+    // The last pad's cue goes a millisecond on: still the same cue, though
+    // its entry is written anew.
     written.back().positionMs += 1.0;
-    written.push_back(domain::CuePoint{domain::CuePoint::Kind::Hot, 8, 95000.0, "#0000FF", "New"});
+    // At the first pad's place, whose name is not this one's.
+    written.push_back(domain::CuePoint{domain::CuePoint::Kind::Hot, 8, 10000.0, "#0000FF", "New"});
 
     // The table's names first, which writes the analysis files without any;
     // then theirs, as names decided on.
