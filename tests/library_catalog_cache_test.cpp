@@ -1394,6 +1394,11 @@ void analysisFileFreshnessCases(const std::filesystem::path &fixture)
         cache.invalidateEveryCatalogOn(stick);
         const std::string rel = named->analysisFile.substr(named->analysisFile.find("/USBANLZ/") + 1);
         const fs::path dat = root / "PIONEER" / seabass::pathFromUtf8(rel);
+        // FAT gives it back in steps of two seconds.
+        fs::last_write_time(dat, fs::last_write_time(dat) + 1500ms);
+        assert(cache.analysisFilesChangedWhileAway(stick, goesOn) == false && "the same file, its time rounded");
+        cache.tracksFor(format, pioneer, Detail::Cues);
+        cache.invalidateEveryCatalogOn(stick);
         fs::last_write_time(dat, fs::last_write_time(dat) + 1min);
         CancellationToken pulledAgain;
         pulledAgain.cancel();

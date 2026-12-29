@@ -84,6 +84,7 @@ Page {
     }
 
     // The window's line about a stick changed elsewhere (OldRowsLine, #628).
+    readonly property bool showsReadBelow: root.sharedController !== null
     function leaveForStart() { editHost.requestLeave(() => root.StackView.view.pop(null)); }
 
     Component.onCompleted: {

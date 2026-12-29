@@ -42,7 +42,9 @@ Page {
         root.damagedAudioView.request(root.format, root.libraryPath, file);
     }
     onTrackChanged: root.askDamagedAudio()
-    // The window's line about a stick changed elsewhere (OldRowsLine, #628).
+    // The window's line about a stick changed elsewhere (OldRowsLine, #628):
+    // the track is the one Browse read.
+    readonly property bool showsReadBelow: true
     function leaveForStart() { root.StackView.view.pop(null); }
 
     Component.onCompleted: root.askDamagedAudio()

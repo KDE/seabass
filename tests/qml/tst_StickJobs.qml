@@ -1007,6 +1007,7 @@ TestCase {
         id: oneTrackPage
         Item {
             property string rekordboxPath
+            property bool showsReadBelow: false
             property int timesLeft: 0
             function leaveForStart() { timesLeft++; }
         }
@@ -1057,9 +1058,17 @@ TestCase {
         line.session = session;
         compare(line.text, "This stick was changed since this page read it. Your 2 unsaved changes are discarded when "
                 + "you read again. If you save first, tracks that changed since are left alone.");
+        compare(button.text, "Discard and Read Again");
         session.writing = true;
         compare(button.enabled, false, "not while it is being saved");
         session.writing = false;
+        // The track's page shows what Browse read: as old as that.
+        stackView.push(oneTrackPage, {rekordboxPath: stick + "/PIONEER", showsReadBelow: true}, StackView.Immediate);
+        tryCompare(button, "text", "Back to the stick list");
+        compare(line.visible, true);
+        stackView.pop(StackView.Immediate);
+        tryCompare(stackView, "currentItem", page, 5000);
+        line.session = session;
         button.clicked();
         compare(session.discards, 1);
         tryCompare(line, "visible", false, 5000);

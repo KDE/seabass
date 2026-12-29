@@ -62,6 +62,8 @@ Page {
     readonly property bool canRepair: !root.busy && root.repairable.length > 0
 
     // The window's line about a stick changed elsewhere (OldRowsLine, #628).
+    // A list the hub has already is as old as the hub's.
+    readonly property bool showsReadBelow: root.sharedController !== null && root.checked
     function readAgain() { root.check(); }
 
     function check() {

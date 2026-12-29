@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "application/ports/cancellation_token.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/file_holders.hpp"
 #include "infrastructure/hashing/sha256.hpp"
@@ -86,8 +87,10 @@ inline constexpr std::uintmax_t WholeFileStampBudget = 32u << 20;
 // A file stamped by its size, its time and, `hash`, the hash of all it
 // holds, for the analysis files. One that cannot be opened or read whole
 // has a stamp no other one equals (File::headRead); what is to count as
-// changed then is the caller's to say (Unread).
-inline StickDatabaseStamp stampWholeFile(const std::filesystem::path &file, bool hash)
+// changed then is the caller's to say (Unread). Nor has one that `stop`
+// ended half way, which the caller looks at.
+inline StickDatabaseStamp stampWholeFile(const std::filesystem::path &file, bool hash,
+                                         const application::CancellationToken &stop = application::CancellationToken::none())
 {
     StickDatabaseStamp stamp;
     const bool held = hash && unreadableForTesting(pathToUtf8(file));
@@ -102,11 +105,11 @@ inline StickDatabaseStamp stampWholeFile(const std::filesystem::path &file, bool
         hashing::Sha256 sha;
         std::vector<char> buffer(1 << 16);
         std::uintmax_t read = 0;
-        while (in.read(buffer.data(), static_cast<std::streamsize>(buffer.size())) || in.gcount() > 0) {
+        while (!stop.cancelled() && (in.read(buffer.data(), static_cast<std::streamsize>(buffer.size())) || in.gcount() > 0)) {
             sha.update(std::string_view(buffer.data(), static_cast<std::size_t>(in.gcount())));
             read += static_cast<std::uintmax_t>(in.gcount());
         }
-        stamp.db.headRead = opened && !in.bad() && read == stamp.db.size && !held;
+        stamp.db.headRead = opened && !stop.cancelled() && !in.bad() && read == stamp.db.size && !held;
         if (stamp.db.headRead) {
             stamp.db.head = hashing::toHex(sha.finish());
         }
@@ -118,7 +121,8 @@ inline StickDatabaseStamp stampWholeFile(const std::filesystem::path &file, bool
 // content where its time may hide a write (timeMayHideAWrite(), #493) or
 // another program has it open (mayTrustTimeOf(), #520). For a
 // comparison, `as` was: a hash against first bytes would always differ.
-inline StickDatabaseStamp stampCatalog(const std::filesystem::path &file, const StickDatabaseStamp *as = nullptr)
+inline StickDatabaseStamp stampCatalog(const std::filesystem::path &file, const StickDatabaseStamp *as = nullptr,
+                                       const application::CancellationToken &stop = application::CancellationToken::none())
 {
     static const std::string Whole = "whole:";
     StickDatabaseStamp stamp = StickDatabaseStamp::of(file);
@@ -133,7 +137,7 @@ inline StickDatabaseStamp stampCatalog(const std::filesystem::path &file, const 
             || !(as ? (as->*member).head.starts_with(Whole) : timeMayHideAWrite(is.modified) || !mayTrustTimeOf(pathToUtf8(path)))) {
             continue;
         }
-        is = stampWholeFile(path, true).db;
+        is = stampWholeFile(path, true, stop).db;
         if (is.headRead) {
             is.head = Whole + is.head;
         }
@@ -142,11 +146,12 @@ inline StickDatabaseStamp stampCatalog(const std::filesystem::path &file, const 
 }
 
 inline StickCatalogStamps stampStickCatalogs(const std::string &rekordboxPath, const std::string &enginePath,
-                                             const std::vector<std::string> &files = {})
+                                             const std::vector<std::string> &files = {},
+                                             const application::CancellationToken &stop = application::CancellationToken::none())
 {
     StickCatalogStamps stamps;
     for (const auto &file : stickCatalogFiles(rekordboxPath, enginePath)) {
-        stamps.emplace(pathToUtf8(file), stampCatalog(file));
+        stamps.emplace(pathToUtf8(file), stampCatalog(file, nullptr, stop));
     }
     std::uintmax_t bytes = 0;
     for (const std::string &file : files) {

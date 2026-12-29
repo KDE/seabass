@@ -89,7 +89,18 @@ Page {
     }
 
     // The window's line about a stick changed elsewhere (OldRowsLine, #628).
-    function readAgain() { root.rescan(); }
+    // With the hub's controller it shows what the hub read, and the hub reads
+    // it again for both.
+    readonly property bool showsReadBelow: root.sharedController !== null
+    function readAgain() {
+        const hub = root.showsReadBelow && root.StackView.view ? root.StackView.view.get(root.StackView.index - 1) : null;
+        if (hub && typeof hub.readAgain === "function") {
+            EditSessionRegistry.pageReadsAgain(hub);
+            hub.readAgain();
+        } else {
+            root.rescan();
+        }
+    }
 
     // Only when there is nothing to show yet: a shared controller arrives
     // already holding this library's results, and re-running the scan

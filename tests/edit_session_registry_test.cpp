@@ -3725,12 +3725,14 @@ int main(int argc, char **argv)
         const QString id = registry.libraryIdForPath(pioneer);
         QObject browse;
         QObject later;
+        QObject track;  // shows what `browse` read
         const auto open = [&](const std::vector<QObject *> &pages) {
             QVariantList list;
             for (QObject *page : pages) {
                 list.push_back(QVariantMap{{QStringLiteral("page"), QVariant::fromValue(page)},
                                            {QStringLiteral("path"), pioneer},
-                                           {QStringLiteral("label"), QStringLiteral("MAIN")}});
+                                           {QStringLiteral("label"), QStringLiteral("MAIN")},
+                                           {QStringLiteral("showsReadBelow"), page == &track}});
             }
             registry.setOpenPages(list);
         };
@@ -3794,6 +3796,91 @@ int main(int argc, char **argv)
         open({&browse});
         settled();
         assert(!registry.rowsAreOld(&browse));
+
+        const auto fresh = [&registry](QObject *page) { return !registry.rowsAreOld(page) && !registry.rowsMayBeOld(page); };
+        const auto readAgain = [&](QObject *page) {
+            registry.pageReadsAgain(page);
+            settled();
+            assert(fresh(page));
+        };
+        // A page that shows what the page under it read is as old as that.
+        open({&browse, &track});
+        settled();
+        assert(fresh(&track));
+        open({&browse});
+        pull();
+        write("a player's again");
+        back(root);
+        assert(registry.rowsAreOld(&browse));
+        const auto toldBefore = told.count();
+        open({&browse, &track});
+        assert(registry.rowsAreOld(&track) && told.count() == toldBefore + 1 && "it shows that read, not one of now");
+        settled();
+        assert(registry.rowsAreOld(&track));
+        open({&browse});
+        readAgain(&browse);
+        // Opened while the one under it is still being compared.
+        pull();
+        write("a player's, once more");
+        registry.onStickReturned(id, QStringLiteral("strong"), root);
+        open({&browse, &track});
+        settled();
+        assert(registry.rowsAreOld(&browse) && registry.rowsAreOld(&track));
+        open({&browse});
+        readAgain(&browse);
+
+        // Written by Seabass at the return, before the stick was compared:
+        // what the player changed beside that is still said.
+        pull();
+        write("a player's, beside ours");
+        registry.onStickReturned(id, QStringLiteral("strong"), root);
+        assert(!registry.enterDirectWrite(id, QStringLiteral("MAIN")).has_value());
+        registry.leaveDirectWrite(id);
+        settled();
+        assert(!fresh(&browse) && "not taken for what the page read");
+        assert(registry.rowsMayBeOld(&browse) && !registry.rowsAreOld(&browse) && "nobody can tell any more");
+        readAgain(&browse);
+
+        // Pulled before it was stamped: the page's first, and after our write.
+        open({});
+        open({&browse});
+        pull();
+        write("a player's, and no stamp to compare with");
+        back(root);
+        assert(registry.rowsMayBeOld(&browse) && "not silent");
+        pull();
+        back(root);
+        assert(registry.rowsMayBeOld(&browse) && "nor after a later trip");
+        readAgain(&browse);
+        assert(!registry.enterDirectWrite(id, QStringLiteral("MAIN")).has_value());
+        write("ours, and out at once");
+        registry.leaveDirectWrite(id);
+        pull();
+        back(root);
+        assert(!registry.rowsAreOld(&browse) && "our own write is not said to be another's");
+        assert(registry.rowsMayBeOld(&browse));
+        readAgain(&browse);
+
+        // The page began to read again before the return was heard of here.
+        pull();
+        write("read by the page already");
+        registry.pageReadsAgain(&browse);
+        back(root);
+        assert(fresh(&browse));
+        pull();
+        write("and changed after that");
+        back(root);
+        assert(registry.rowsAreOld(&browse) && "compared with what it read then");
+        readAgain(&browse);
+
+        // A save or an eject is not held up: the stamp waits for it.
+        {
+            auto writing = seabass::application::PrefetchRegistry::instance().beginWrite(seabass::pathToUtf8(mount));
+            assert(writing.clear());
+            registry.pageReadsAgain(&browse);
+            assert(!seabass::tests::waitUntil([&registry] { return registry.openPagesLookedAtForTesting(); }, 300));
+        }
+        settled();
         open({});
         EditSessionRegistry::setStickIdentityProbeForTesting({});
         fs::remove_all(mount);

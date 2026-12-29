@@ -589,6 +589,8 @@ public:
     // library a page names. What stick is at a page's place is noted the
     // first time the page is listed there, and kept while the page is open:
     // its rows are that stick's, whatever is plugged in there later.
+    // `showsReadBelow` is set for a page that shows what the page under it
+    // read, and is as old as that (OpenPageRows).
     Q_INVOKABLE void setOpenPages(const QVariantList &pages);
     // Seabass formatted the drive that was `was`: it has a new number now,
     // and is no other stick for the pages that name it, which go on (#626).
@@ -604,6 +606,8 @@ public:
     // Whether the stick of an open page was changed elsewhere since the page
     // read it (#628, OpenPageRows): the window says so above the page.
     Q_INVOKABLE bool rowsAreOld(QObject *page) const;
+    // Whether it may have been, as nobody could compare.
+    Q_INVOKABLE bool rowsMayBeOld(QObject *page) const;
     // The page is about to read its stick again.
     Q_INVOKABLE void pageReadsAgain(QObject *page);
     bool openPagesLookedAtForTesting() const { return m_openPageRows->idle(); }
@@ -892,6 +896,7 @@ private:
         QString libraryId;
         application::StickIdentity stick;
         bool formatted = false;  // by Seabass, since: it has another number now
+        bool showsReadBelow = false;
     };
     bool swapped(const PageStick &opened) const;
     std::vector<PageStick> m_pageSticks;

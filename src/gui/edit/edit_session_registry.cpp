@@ -1461,12 +1461,12 @@ void EditSessionRegistry::setOpenPages(const QVariantList &pages)
             continue;
         }
         now.push_back({page, root, entry.value(QStringLiteral("label")).toString(), libraryIdForPath(root),
-                       stickIdentityAt(root)});
+                       stickIdentityAt(root), false, entry.value(QStringLiteral("showsReadBelow")).toBool()});
     }
     m_pageSticks = std::move(now);
     std::vector<OpenPageRows::Page> open;
     for (const PageStick &opened : m_pageSticks) {
-        open.push_back({opened.page, opened.root, opened.libraryId});
+        open.push_back({opened.page, opened.root, opened.libraryId, opened.showsReadBelow});
     }
     m_openPageRows->note(open);
 }
@@ -1474,6 +1474,11 @@ void EditSessionRegistry::setOpenPages(const QVariantList &pages)
 bool EditSessionRegistry::rowsAreOld(QObject *page) const
 {
     return m_openPageRows->isOld(page);
+}
+
+bool EditSessionRegistry::rowsMayBeOld(QObject *page) const
+{
+    return m_openPageRows->mayBeOld(page);
 }
 
 void EditSessionRegistry::pageReadsAgain(QObject *page)

@@ -21,11 +21,14 @@ WarningBanner {
     readonly property bool readsAgain: root.page !== null && typeof root.page.readAgain === "function"
     readonly property bool leaves: root.page !== null && typeof root.page.leaveForStart === "function"
     property bool old: false
+    // Nobody could compare: the stick went, or was written to, too soon.
+    property bool unsure: false
     property var session: null
     readonly property int staged: root.session?.pendingCount ?? 0
 
     function look() {
-        root.old = root.page !== null && EditSessionRegistry.rowsAreOld(root.page);
+        root.unsure = root.page !== null && EditSessionRegistry.rowsMayBeOld(root.page);
+        root.old = root.unsure || (root.page !== null && EditSessionRegistry.rowsAreOld(root.page));
         const path = root.old ? (root.page.rekordboxPath || root.page.enginePath || root.page.libraryPath || "") : "";
         root.session = path.length > 0 ? EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(path)) : null;
     }
@@ -50,7 +53,8 @@ WarningBanner {
     }
 
     visible: root.old && (root.readsAgain || root.leaves)
-    text: "This stick was changed since this page read it."
+    text: (root.unsure ? "This stick was away and may have been changed since this page read it."
+                       : "This stick was changed since this page read it.")
         + (root.readsAgain && root.staged > 0
            ? " Your " + (root.staged === 1 ? "unsaved change is" : root.staged + " unsaved changes are")
              + " discarded when you read again. If you save first, tracks that changed since are left alone."
@@ -58,7 +62,7 @@ WarningBanner {
 
     Button {
         objectName: "oldRowsButton"
-        text: root.readsAgain ? "Read Again" : "Back to the stick list"
+        text: !root.readsAgain ? "Back to the stick list" : root.staged > 0 ? "Discard and Read Again" : "Read Again"
         enabled: root.session?.writing !== true
         onClicked: {
             if (root.readsAgain) {

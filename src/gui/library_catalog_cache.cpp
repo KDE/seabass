@@ -146,13 +146,11 @@ std::shared_ptr<const std::vector<std::string>> analysisFilesOf(const std::strin
 // About 2300 stats on the 1161-track fixture: 10 ms warm, possibly
 // seconds cold on a slow stick, hence the token, looked at every hundred
 // files. Nothing when it was set before the end.
-std::optional<std::uint64_t> analysisStateOf(const std::vector<std::string> &files,
-                                             const application::CancellationToken &cancel)
+std::optional<std::vector<AnalysisFileLook>> lookAtAnalysisFiles(const std::vector<std::string> &files,
+                                                                 const application::CancellationToken &cancel)
 {
-    std::uint64_t state = 1469598103934665603ULL;
-    const auto fold = [&state](std::uint64_t value) {
-        state ^= value + 0x9e3779b97f4a7c15ULL + (state << 6) + (state >> 2);
-    };
+    std::vector<AnalysisFileLook> looks;
+    looks.reserve(files.size());
     size_t looked = 0;
     for (const std::string &file : files) {
         if (looked++ % 100 == 0 && cancel.cancelled()) {
@@ -161,14 +159,42 @@ std::optional<std::uint64_t> analysisStateOf(const std::vector<std::string> &fil
         std::error_code ec;
         const auto written = seabass::infrastructure::lastWriteTime(pathFromUtf8(file), ec);
         if (ec) {
-            fold(0);
+            looks.emplace_back();
             continue;
         }
         const auto size = fs::file_size(pathFromUtf8(file), ec);
-        fold(static_cast<std::uint64_t>(written.time_since_epoch().count()));
-        fold(ec ? 0 : static_cast<std::uint64_t>(size));
+        looks.push_back({true, written, ec ? 0 : static_cast<std::uint64_t>(size)});
+    }
+    return looks;
+}
+
+std::uint64_t analysisStateOf(const std::vector<AnalysisFileLook> &looks)
+{
+    std::uint64_t state = 1469598103934665603ULL;
+    const auto fold = [&state](std::uint64_t value) {
+        state ^= value + 0x9e3779b97f4a7c15ULL + (state << 6) + (state >> 2);
+    };
+    for (const AnalysisFileLook &look : looks) {
+        if (!look.there) {
+            fold(0);
+            continue;
+        }
+        fold(static_cast<std::uint64_t>(look.written.time_since_epoch().count()));
+        fold(look.size);
     }
     return state;
+}
+
+// Whether a file is another one after the stick was away. FAT keeps times in
+// steps of two seconds, and one Seabass wrote itself may have been finer
+// until the stick was unplugged, as with the databases (#628).
+bool isAnotherFile(const AnalysisFileLook &was, const AnalysisFileLook &is)
+{
+    if (was.there != is.there || was.size != is.size) {
+        return true;
+    }
+    const auto apart = was.written < is.written ? is.written - was.written : was.written - is.written;
+    return is.there && apart > std::chrono::seconds(2);
 }
 
 std::unique_ptr<application::LibraryReader> makeReader(const std::string &format, const std::string &path)
@@ -613,7 +639,8 @@ std::optional<std::uint64_t> LibraryCatalogCache::checkAnalysisFiles(const std::
                                                                     const application::CancellationToken &cancel)
 {
     ++m_analysisChecks;
-    return analysisStateOf(files, cancel);
+    const auto looks = lookAtAnalysisFiles(files, cancel);
+    return looks ? std::optional(analysisStateOf(*looks)) : std::nullopt;
 }
 
 void LibraryCatalogCache::noteAnalysisChecked(const std::string &key,
@@ -965,6 +992,7 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksOnce(const st
                 entry.readSettings = readSettings;
                 entry.analysisFiles = nullptr;
                 entry.analysisState = 0;
+                entry.analysisLooks = nullptr;
                 entry.analysisCheckedAt = {};
                 ++entry.revision;
             }
@@ -1041,6 +1069,7 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksOnce(const st
 
         std::shared_ptr<const std::vector<std::string>> analysisFiles;
         std::uint64_t analysisState = 0;
+        std::shared_ptr<const std::vector<AnalysisFileLook>> analysisLooks;
         std::chrono::steady_clock::time_point analysisTakenAt;
         std::exception_ptr error;
         // What the pass opens is under its token too (#271). A pull takes
@@ -1059,11 +1088,12 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksOnce(const st
             if (detailOf(next) == Detail::Cues) {
                 analysisFiles = analysisFilesOf(format, path, work);
                 if (analysisFiles) {
-                    const auto state = analysisStateOf(*analysisFiles, cancel);
-                    if (!state) {
+                    auto looks = lookAtAnalysisFiles(*analysisFiles, cancel);
+                    if (!looks) {
                         throw application::OperationCancelled();
                     }
-                    analysisState = *state;
+                    analysisState = analysisStateOf(*looks);
+                    analysisLooks = std::make_shared<const std::vector<AnalysisFileLook>>(std::move(*looks));
                 }
                 analysisTakenAt = m_nowFn();
             }
@@ -1102,6 +1132,7 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksOnce(const st
                     if (detailOf(next) == Detail::Cues) {
                         entry.analysisFiles = analysisFiles;
                         entry.analysisState = analysisState;
+                        entry.analysisLooks = analysisLooks;
                         entry.analysisCheckedAt = analysisTakenAt;
                     }
                 }
@@ -1265,8 +1296,8 @@ void LibraryCatalogCache::invalidateEveryCatalogOn(const std::string &stickRoot)
     for (const char *format : {"rekordbox", "onelibrary"}) {
         const std::string key = keyFor(format, pioneer);
         const auto entry = m_entries.find(key);
-        if (entry != m_entries.end() && entry->second.analysisFiles) {
-            m_leftBehind[key] = {entry->second.analysisFiles, entry->second.analysisState, std::nullopt};
+        if (entry != m_entries.end() && entry->second.analysisFiles && entry->second.analysisLooks) {
+            m_leftBehind[key] = {entry->second.analysisFiles, entry->second.analysisLooks, std::nullopt};
         } else {
             m_leftBehind.erase(key);
         }
@@ -1291,11 +1322,13 @@ std::optional<bool> LibraryCatalogCache::analysisFilesChangedWhileAway(const std
             left = found->second;
         }
         if (!left.changed) {
-            const auto state = checkAnalysisFiles(*left.files, cancel);
-            if (!state || cancel.cancelled()) {
+            ++m_analysisChecks;
+            const auto looks = lookAtAnalysisFiles(*left.files, cancel);
+            if (!looks || cancel.cancelled()) {
                 return std::nullopt;
             }
-            left.changed = *state != left.state;
+            left.changed = !std::equal(looks->begin(), looks->end(), left.looks->begin(), left.looks->end(),
+                                       [](const AnalysisFileLook &is, const AnalysisFileLook &was) { return !isAnotherFile(was, is); });
             std::lock_guard<std::mutex> lock(m_mutex);
             // Not of a later pull.
             const auto found = m_leftBehind.find(key);

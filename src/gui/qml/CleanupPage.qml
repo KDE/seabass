@@ -103,7 +103,10 @@ Page {
     }
 
     // The window's line about a stick changed elsewhere (OldRowsLine, #628).
-    function readAgain() { root.rescanInScope(); }
+    function readAgain() {
+        root.rescanInScope();
+        cleanupController.refreshUnusedFiles(root.currentPath());
+    }
 
     // Opens on the playlist last picked on any page with a picker, so
     // going from a playlist in Browse Library to cleaning it up keeps it.

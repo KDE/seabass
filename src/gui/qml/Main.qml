@@ -866,7 +866,8 @@ ApplicationWindow {
                                 page.targetEnginePath, page.targetMountPoint, page.sourceRekordboxPath,
                                 page.sourceEnginePath, page.libraryPath]) {
                 if (typeof path === "string" && path.length > 0) {
-                    pages.push({page: page, path: path, label: mediaCtrl.stickLabelForPath(path)});
+                    pages.push({page: page, path: path, label: mediaCtrl.stickLabelForPath(path),
+                                showsReadBelow: page.showsReadBelow === true});
                 }
             }
         }

@@ -34,6 +34,14 @@ class BarPlan;
 namespace seabass::gui
 {
 
+// An analysis file as it was looked at: its time and size, or missing.
+struct AnalysisFileLook
+{
+    bool there = false;
+    std::filesystem::file_time_type written;
+    std::uint64_t size = 0;
+};
+
 // Caches the result of scanning a catalog (rekordbox/engine/onelibrary),
 // keyed on (format, path), so the many controllers that each independently
 // call ScanLibrary today (8 controllers, 26 call sites at the time this was
@@ -472,8 +480,8 @@ public:
     // another one than when its cues were read here, since the stick's
     // catalogs were dropped (invalidateEveryCatalogOn(), a pull): a player
     // stores a cue in it and may touch no database (#628). By size and time,
-    // for the files that were listed; false when none were. Nothing when
-    // `cancel` came first.
+    // two seconds apart being the same (FAT), for the files that were
+    // listed; false when none were. Nothing when `cancel` came first.
     std::optional<bool> analysisFilesChangedWhileAway(const std::string &stickRoot, const application::CancellationToken &cancel);
 
     // What a pass in flight has reported so far: the stretch it is in
@@ -504,6 +512,8 @@ private:
         // has been through that pass.
         std::shared_ptr<const std::vector<std::string>> analysisFiles;
         std::uint64_t analysisState = 0;
+        // The same file by file, for a stick that comes back.
+        std::shared_ptr<const std::vector<AnalysisFileLook>> analysisLooks;
         // When that state was last taken or found unchanged.
         std::chrono::steady_clock::time_point analysisCheckedAt;
         // 0 = nothing read yet, else 1 + Detail of the last stage read.
@@ -589,7 +599,7 @@ private:
     struct LeftBehind
     {
         std::shared_ptr<const std::vector<std::string>> files;
-        std::uint64_t state = 0;
+        std::shared_ptr<const std::vector<AnalysisFileLook>> looks;
         std::optional<bool> changed;  // once looked at
     };
     std::unordered_map<std::string, LeftBehind> m_leftBehind;
