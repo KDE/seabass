@@ -122,6 +122,20 @@ std::string serializeLine(const PendingDeletion &entry)
     return line.str();
 }
 
+// False for a file that is not there or holds nothing. True when the last
+// byte cannot be read: an empty line more does no harm.
+bool endsInsideALine(const std::filesystem::path &file)
+{
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(file, ec);
+    if (ec || size == 0) {
+        return false;
+    }
+    std::ifstream in(file, std::ios::binary);
+    in.seekg(-1, std::ios::end);
+    return in.get() != '\n';
+}
+
 }  // namespace
 
 PendingDeletionManifest::PendingDeletionManifest(std::string manifestPath, std::string stickRoot)
@@ -136,7 +150,24 @@ void PendingDeletionManifest::holdRootAsGiven()
 
 void PendingDeletionManifest::append(PendingDeletion entry)
 {
-    entry.timestampUtc = isoTimestampUtc();
+    append(std::vector<PendingDeletion>{std::move(entry)});
+}
+
+void PendingDeletionManifest::append(std::vector<PendingDeletion> entries)
+{
+    if (entries.empty()) {
+        return;
+    }
+    std::string lines;
+    // A pull can leave the last line cut off: the first one of these would
+    // be lost with it. An empty line is skipped when read.
+    if (endsInsideALine(pathFromUtf8(m_manifestPath))) {
+        lines = "\n";
+    }
+    for (PendingDeletion &entry : entries) {
+        entry.timestampUtc = isoTimestampUtc();
+        lines += serializeLine(entry);
+    }
 
     // Same "open, append, close every call" pattern as FileOperationLog,
     // so multiple Seabass processes writing to the same stick don't
@@ -161,8 +192,9 @@ void PendingDeletionManifest::append(PendingDeletion entry)
     // Seabass processes writing to one stick must not overwrite each
     // other's lines, which is what the "open, append, close" pattern
     // above was for.
-    if (!infrastructure::appendToFileDurably(m_manifestPath, serializeLine(entry))) {
-        throw std::runtime_error("could not record the orphaned file in " + m_manifestPath
+    if (!infrastructure::appendToFileDurably(m_manifestPath, lines)) {
+        throw std::runtime_error("could not record the orphaned file" + std::string(entries.size() == 1 ? "" : "s") + " in "
+                                 + m_manifestPath
                                  + ": the stick may be full or write-protected");
     }
 }

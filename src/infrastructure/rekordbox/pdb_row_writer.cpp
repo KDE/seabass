@@ -1117,6 +1117,48 @@ bool PdbRowWriter::removeTrack(uint32_t trackId)
     return true;
 }
 
+std::set<uint32_t> PdbRowWriter::removeTracks(const std::set<uint32_t> &trackIds)
+{
+    // The first row of each id, as findRow() takes it.
+    std::map<uint32_t, FoundRow> rows;
+    if (!trackIds.empty()) {
+        ParsedBuffer parsed(m_buffer, false);
+        for (const auto &table : *parsed.pdb.tables()) {
+            if (table->type() != Pdb::PAGE_TYPE_TRACKS) {
+                continue;
+            }
+            countWalk();
+            forEachDataPage(*table, [&](Pdb::page_t *page) {
+                for (const auto &group : *page->row_groups()) {
+                    for (const auto &row : *group->rows()) {
+                        countRow();
+                        if (!row->present()) {
+                            continue;
+                        }
+                        auto *track = dynamic_cast<Pdb::track_row_t *>(row->body());
+                        if (!track || trackIds.count(track->id()) == 0) {
+                            continue;
+                        }
+                        const size_t base = static_cast<size_t>(parsed.pdb.len_page()) * page->page_index();
+                        FoundRow found;
+                        found.pageIndex = page->page_index();
+                        found.presentFlagsOffset = base + static_cast<size_t>(group->base()) - 4;
+                        found.rowIndexBit = row->row_index();
+                        found.rowBodyOffset = base + static_cast<size_t>(row->row_base());
+                        rows.emplace(track->id(), found);
+                    }
+                }
+            });
+        }
+    }
+    std::set<uint32_t> removed;
+    for (const auto &[id, row] : rows) {
+        deleteRowAt(row.pageIndex, row.presentFlagsOffset, row.rowIndexBit);
+        removed.insert(id);
+    }
+    return removed;
+}
+
 size_t PdbRowWriter::copyTrackFieldsIfMissing(uint32_t donorTrackId, uint32_t targetTrackId, bool copyKey,
                                                bool copyTempo, bool copyArtwork)
 {
@@ -2711,6 +2753,21 @@ std::set<uint32_t> PdbRowWriter::playlistsHolding(uint32_t trackId) const
     for (const auto &m : findAllPlaylistEntriesForTrack(m_buffer, trackId)) {
         playlists.insert(m.playlistId);
     }
+    return playlists;
+}
+
+std::map<uint32_t, std::set<uint32_t>> PdbRowWriter::playlistsHoldingAnyOf(const std::set<uint32_t> &trackIds) const
+{
+    std::map<uint32_t, std::set<uint32_t>> playlists;
+    if (trackIds.empty()) {
+        return playlists;
+    }
+    forEachPresentRowAt(m_buffer, Pdb::PAGE_TYPE_PLAYLIST_ENTRIES, [&](kaitai::kstruct *body, uint32_t, uint32_t) {
+        const auto *entry = dynamic_cast<Pdb::playlist_entry_row_t *>(body);
+        if (entry && trackIds.count(entry->track_id()) > 0) {
+            playlists[entry->playlist_id()].insert(entry->track_id());
+        }
+    });
     return playlists;
 }
 

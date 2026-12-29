@@ -93,6 +93,9 @@ public:
     // Clears the presence bit for the track row with this id in the
     // tracks table. Returns false if no such (present) row is found.
     bool removeTrack(uint32_t trackId);
+    // The same for several, in one walk of the table. Returns the ids
+    // whose row went.
+    std::set<uint32_t> removeTracks(const std::set<uint32_t> &trackIds);
 
     // Overwrites an existing playlist_entry row's track_id field in
     // place, leaving its entry_index/playlist_id untouched. Returns
@@ -670,6 +673,9 @@ public:
     // or no playlist (any more) has as well: what removePlaylistEntries()
     // has to be asked for before the track's row goes.
     std::set<uint32_t> playlistsHolding(uint32_t trackId) const;
+    // The same for several, in one walk: each playlist with those of
+    // `trackIds` it has.
+    std::map<uint32_t, std::set<uint32_t>> playlistsHoldingAnyOf(const std::set<uint32_t> &trackIds) const;
 
     // The playlist tree as export.pdb holds it now: every playlist and
     // folder, with its parent (0 for the top level) and its place there.

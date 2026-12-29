@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include <algorithm>
 #include <cassert>
 #include <fstream>
 #include <filesystem>
@@ -384,6 +385,25 @@ int main()
                && "a stream that failed short of its end is not an empty list");
         assert(entries.empty());
         std::cout << "case 9 (the stream verdict: broken or stopped short is unreadable) OK\n";
+    }
+
+    // Several in one write, behind a line a pull cut short: each is read,
+    // the first one too.
+    {
+        const fs::path file = seabass::testing::scratchRoot() / "pending_deletion_manifest_torn.jsonl";
+        std::ofstream(file, std::ios::binary | std::ios::trunc) << "{\"filePath\":\"/Volumes/STICK/Contents/cut";
+        std::vector<PendingDeletion> several(2);
+        several[0].filePath = "/Volumes/STICK/Contents/one.mp3";
+        several[1].filePath = "/Volumes/STICK/Contents/two.mp3";
+        PendingDeletionManifest manifest(seabass::pathToUtf8(file));
+        manifest.append(several);
+        const auto listed = manifest.list();
+        for (const PendingDeletion &one : several) {
+            assert(std::any_of(listed.begin(), listed.end(), [&](const PendingDeletion &entry) { return entry.filePath == one.filePath; })
+                   && "each of the two is on the list");
+        }
+        fs::remove(file);
+        std::cout << "case 10 (several behind a cut line) OK\n";
     }
 
     std::cout << "all cases passed\n";

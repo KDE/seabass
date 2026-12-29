@@ -58,6 +58,8 @@ public:
     // with nothing naming it, which Free Up Space reads this
     // file and only this file to find.
     void append(PendingDeletion entry);
+    // The same for several, in one durable write.
+    void append(std::vector<PendingDeletion> entries);
 
     std::vector<PendingDeletion> list() const;
 
