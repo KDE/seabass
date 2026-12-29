@@ -664,17 +664,23 @@ int main(int argc, char **argv)
         struct Import : ScriptedChange
         {
             using ScriptedChange::ScriptedChange;
+            // Both, as an import does: the undo looks into every library
+            // its save did not back up (#640), and these two do not read.
+            std::vector<BackupTarget> libraries;
             std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override
             {
                 auto targets = ScriptedChange::filesToBackup(ctx);
                 targets[0].removeOnRestoreIfAbsent = true;
+                targets.insert(targets.end(), libraries.begin(), libraries.end());
                 return targets;
             }
         };
-        start(std::make_unique<Import>("test:import", pathToUtf8(song), [song] {
+        auto import = std::make_unique<Import>("test:import", pathToUtf8(song), [song] {
             write(song, "audio");
             return ChangeOutcome::success();
-        }));
+        });
+        import->libraries = {{pathToUtf8(db), "open-file-wait"}, {pathToUtf8(pdb), "open-file-wait"}};
+        start(std::move(import));
         ended([&] { return error().empty() && fs::exists(song); }, "imported");
         OtherProgram player(song);
         player.open();

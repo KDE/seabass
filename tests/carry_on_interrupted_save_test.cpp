@@ -717,9 +717,9 @@ class BulkChange : public PendingChange
 {
 public:
     BulkChange(std::vector<std::pair<fs::path, fs::path>> audio, std::vector<fs::path> analysis, std::string analysisBytes,
-               std::vector<std::string> standIns)
+               std::vector<std::string> standIns, std::vector<std::string> alsoBackedUp = {})
         : m_audio(std::move(audio)), m_analysis(std::move(analysis)), m_analysisBytes(std::move(analysisBytes)),
-          m_standIns(std::move(standIns))
+          m_standIns(std::move(standIns)), m_alsoBackedUp(std::move(alsoBackedUp))
     {
     }
     QString id() const override { return QStringLiteral("test:bulk"); }
@@ -736,6 +736,9 @@ public:
             targets.push_back({pathToUtf8(file), "carry-on-test", true});
         }
         for (const auto &file : m_standIns) {
+            targets.push_back({file, "carry-on-test"});
+        }
+        for (const auto &file : m_alsoBackedUp) {
             targets.push_back({file, "carry-on-test"});
         }
         return targets;
@@ -784,6 +787,7 @@ private:
     std::vector<fs::path> m_analysis;
     std::string m_analysisBytes;
     std::vector<std::string> m_standIns;
+    std::vector<std::string> m_alsoBackedUp;  // and left as they are
 };
 
 // Whether a case takes the stick's folder away (pull()), or only a folder
@@ -5128,7 +5132,10 @@ int main(int argc, char **argv)
             pulled = false;
             if (part == "a song") {
                 session->stage(std::make_unique<BulkChange>(std::vector<std::pair<fs::path, fs::path>>{{source, song}},
-                                                            std::vector<fs::path>{}, std::string(), texts));
+                                                            std::vector<fs::path>{}, std::string(), texts,
+                                                            // As an import does: an undo looks into every library
+                                                            // its save did not back up (#640), and these do not read.
+                                                            std::vector<std::string>{pathToUtf8(pdb), pathToUtf8(db)}));
             } else {
                 session->stage(std::make_unique<HalfChange>(QStringLiteral("test:35t"), false, db, texts, false, false));
             }

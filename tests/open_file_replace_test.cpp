@@ -1693,10 +1693,11 @@ int main()
             }
             const std::string what = std::string("undo ") + (removes ? "removes" : "puts back")
                                      + " a song whose open alone fails with " + std::to_string(error) + ": ";
-            const SaveLoopResult saved = stick.save({std::make_shared<ScriptedChange>("writes", "engine", pathToUtf8(song), [&](SaveContext &) {
+            const auto writes = std::make_shared<ScriptedChange>("writes", "engine", pathToUtf8(song), [&](SaveContext &) {
                 write(song, "after!");
                 return ChangeOutcome::success();
-            })});
+            });
+            const SaveLoopResult saved = removes ? stick.save(stick.withLibraries(writes)) : stick.save({writes});
             check(saved.error.isEmpty() && !saved.backups.empty(), what + "saved: " + saved.error.toStdString());
             infrastructure::openWithoutSharingErrorForTesting() = [&](const std::string &path) {
                 return pathFromUtf8(path) == song ? error : 0u;
@@ -1721,13 +1722,16 @@ int main()
         const bool library = infrastructure::isLibraryFile(name);
         const fs::path file = library ? stick.db.parent_path() / name : stick.root / "Contents" / name;
         fs::create_directories(file.parent_path());
-        const SaveLoopResult saved = stick.save({std::make_shared<ScriptedChange>("creates", "engine", pathToUtf8(file), [&](SaveContext &) {
+        const auto creates = std::make_shared<ScriptedChange>("creates", "engine", pathToUtf8(file), [&](SaveContext &) {
             write(file, "ours");
             return ChangeOutcome::success();
-        })});
+        });
+        const SaveLoopResult saved = library ? stick.save({creates}) : stick.save(stick.withLibraries(creates));
         check(saved.error.isEmpty() && !saved.backups.empty(), "a removal refused: saved: " + saved.error.toStdString());
+        bool reached = false;
         infrastructure::backup::FilesystemBackupStore::setBeforeRemoveEntryForTesting([&](const std::string &target) {
             if (pathFromUtf8(target).filename() == file.filename()) {
+                reached = true;
                 infrastructure::doubtAboutNameForTesting = [&](const fs::path &asked) {
                     return asked.filename() == file.filename() ? std::make_error_code(std::errc::read_only_file_system) : std::error_code();
                 };
@@ -1736,6 +1740,7 @@ int main()
         const SaveLoopResult undone = stick.save({std::make_shared<RestoreBackupsChange>(saved.backups)});
         infrastructure::backup::FilesystemBackupStore::setBeforeRemoveEntryForTesting(nullptr);
         infrastructure::doubtAboutNameForTesting = nullptr;
+        check(reached, std::string("the undo comes as far as removing ") + name + ": " + undone.error.toStdString());
         const QString reason = QString::fromStdString(std::make_error_code(std::errc::read_only_file_system).message());
         check(fs::exists(file) && !undone.error.isEmpty() && !undone.error.contains("could not be put back")
                   && !undone.error.contains("could not be written")
