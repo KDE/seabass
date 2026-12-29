@@ -359,7 +359,8 @@ QImage CoverCache::cover(const QString &localPath, int side)
     if (!info.isFile()) {
         archiveEntry = infrastructure::local::browsedBackupEntryFor(
             pathFromUtf8(localPath.toStdString()));
-        if (!archiveEntry) {
+        // A whole song is not unpacked for the picture inside it.
+        if (!archiveEntry || isAudioFile(localPath)) {
             return {};
         }
     }

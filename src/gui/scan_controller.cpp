@@ -692,6 +692,8 @@ QVariantList s_playlistNodesForTesting;
 // longer look for the art file, so an Engine row naming art that is not
 // on the stick reads the same as one whose art is there, and only the
 // image itself finds out, at display time.
+// A track whose cover is on another stick gets the one inside its own file
+// instead: a title and artist alone do not say which picture is right (#644).
 std::shared_ptr<const FallbackArtwork> borrowRekordboxArt(const std::vector<domain::Track> &engineTracks,
                                                           const std::vector<domain::Track> &rekordboxTracks)
 {
@@ -707,6 +709,12 @@ std::shared_ptr<const FallbackArtwork> borrowRekordboxArt(const std::vector<doma
     }
     auto fallback = std::make_shared<FallbackArtwork>();
     for (const auto &track : engineTracks) {
+        if (track.artworkElsewhere) {
+            if (track.streamingSource.empty() && !track.filePath.empty()) {
+                (*fallback)[track.sourceId] = track.filePath;
+            }
+            continue;
+        }
         const auto key = domain::titleArtistKey(track);
         if (!key) {
             continue;
@@ -783,6 +791,9 @@ ScanTaskResult runScanTask(LibraryCatalogCache *catalogCache, QString format, QS
         tracksResult.tracks = std::move(read.tracks);
         tracksResult.damage = std::move(read.damage);
 
+        if (catalog == "engine") {
+            tracksResult.fallbackArtwork = borrowRekordboxArt(tracksResult.tracks, {});
+        }
         if (catalog == "engine" && !siblingRekordboxPath.isEmpty()) {
             try {
                 // A second catalog read, for the art only, through the

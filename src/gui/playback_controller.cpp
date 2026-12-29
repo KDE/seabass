@@ -1354,8 +1354,10 @@ void PlaybackController::takeTrackInfo(const QString &format, const QString &lib
         }
         const QUrl url(artwork);
         const QString local = url.isLocalFile() ? url.toLocalFile() : artwork;
-        m_artworkIsFile = QFile::exists(local);
-        return m_artworkIsFile
+        const bool there = QFile::exists(local);
+        // The cover inside the song itself (#644) is no picture file.
+        m_artworkIsFile = there && url != QUrl(toLocalFileUrl(m_currentFilePath.toStdString()));
+        return there
             || infrastructure::local::browsedBackupEntryFor(pathFromUtf8(local.toStdString())).has_value();
     };
     if (!isThere(m_artworkPath)) {

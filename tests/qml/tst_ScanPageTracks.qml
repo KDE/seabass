@@ -1929,6 +1929,20 @@ TestCase {
         realPlayback.stop();
     }
 
+    // #644: an Engine row whose cover is a link to another stick, of a song
+    // rekordbox has no cover for here: the picture inside its own file, not
+    // the one of a song that has the same title and artist.
+    function test_anEngineRowWithItsCoverElsewhereShowsTheOneInItsFile() {
+        browseFixture.holdCoversElsewhere();
+        browseFixture.holdCues(3, false, true);
+        const scan = createTemporaryObject(controllerComponent, testCase);
+        scan.scan("engine", "/nonexistent/HELD/Engine Library", "/nonexistent/HELD/PIONEER");
+        tryVerify(() => !scan.busy && scan.tracks.trackCount() === 3, 10000, "the list read");
+        const track = scan.tracks.trackAt(0);
+        verify(track.filePath.endsWith("/held-1000.mp3"), track.filePath);
+        verify(String(track.artworkPath).endsWith("/held-1000.mp3"), track.artworkPath);
+        browseFixture.releaseCues();
+    }
     // The scan itself, without the page: a rekordbox scan publishes the
     // list, then the cues; one cancelled between the two publishes once,
     // and the cues, when the read lets go, never arrive.

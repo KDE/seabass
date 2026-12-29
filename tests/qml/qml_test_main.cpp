@@ -4444,6 +4444,10 @@ public:
     // The next holdCues: its first n rows name an artist, album or key
     // export.pdb could not read (Track::namesUnread, #506).
     int m_namesUnread = 0;
+    // The next holdCues: Engine's rows link to covers on another stick
+    // (Track::artworkElsewhere, #644).
+    bool m_coversElsewhere = false;
+    Q_INVOKABLE void holdCoversElsewhere() { m_coversElsewhere = true; }
     Q_INVOKABLE void holdNamesUnread(int n) { m_namesUnread = n; }
     // The next holdCues: its catalog read had to leave out `leftOut`
     // track entries of a damaged export.pdb, and its playlists when
@@ -4483,6 +4487,7 @@ public:
         const bool manyArtists = std::exchange(m_manyArtists, false);
         const bool genreVariants = std::exchange(m_genreVariants, false);
         const int namesUnread = std::exchange(m_namesUnread, 0);
+        const bool coversElsewhere = std::exchange(m_coversElsewhere, false);
         const QString myTags = std::exchange(m_myTags, QString());
         const std::string firstTitle = std::exchange(m_firstTitle, QString()).toStdString();
         const std::string firstArtist = std::exchange(m_firstArtist, QString()).toStdString();
@@ -4499,7 +4504,7 @@ public:
         const std::string extra = extraPlaylist.toStdString();
         const std::string files = filesRoot.isEmpty() ? std::string("/nonexistent/HELD/Contents")
                                                       : filesRoot.toStdString();
-        auto stage = [gate, trackCount, reversedPlaylist, withFiles, manyArtists, genreVariants, namesUnread, myTags, firstTitle, firstArtist, damage, present, missing, distinct, extra, files](seabass::gui::LibraryCatalogCache::Detail detail,
+        auto stage = [gate, trackCount, reversedPlaylist, withFiles, manyArtists, genreVariants, namesUnread, coversElsewhere, myTags, firstTitle, firstArtist, damage, present, missing, distinct, extra, files](seabass::gui::LibraryCatalogCache::Detail detail,
                                                           const std::string &format, const std::string &,
                                                           std::vector<seabass::domain::Track> &tracks,
                                                           seabass::gui::LibraryCatalogCache::StageNotes &notes,
@@ -4572,6 +4577,10 @@ public:
                     // rekordbox copy of the same song has a real one.
                     track.artworkPath = format == "engine" ? missing
                         : distinct.empty() ? present : distinct[static_cast<size_t>(i)];
+                    if (format == "engine" && coversElsewhere) {
+                        track.artworkPath.clear();
+                        track.artworkElsewhere = true;
+                    }
                     if (format == "engine") {
                         // Engine keeps its cues in the catalog.
                         seabass::domain::CuePoint cue;
